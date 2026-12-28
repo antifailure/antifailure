@@ -136,6 +136,9 @@ func TestFull_CleanIsFalseWhenAnyCheckFoundSomething(t *testing.T) {
 	require.False(t, insights.Full{
 		Regression: &insights.Diff{NewQueries: []insights.Query{{Text: "x"}}},
 	}.Clean())
+	require.False(t, insights.Full{
+		Rehearsal: &insights.Rehearsal{RecordsUnread: []string{"Not checked: lost records."}},
+	}.Clean())
 	require.True(t, insights.Full{Regression: &insights.Diff{}}.Clean())
 }
 
@@ -145,7 +148,7 @@ func TestExplain_NamesTheChecksTheManifestTurnedOff(t *testing.T) {
 	// found nothing, which is the difference between a clean bill of health
 	// and no examination.
 	out := insights.Full{Off: []string{"the plan diff, because insights.plan_diff is false"}}.Explain()
-	require.Contains(t, out, "Turned off in the manifest:")
+	require.Contains(t, out, "Turned off in antifailure.yaml:")
 	require.Contains(t, out, "plan_diff")
 }
 

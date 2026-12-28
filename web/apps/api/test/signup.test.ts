@@ -378,7 +378,7 @@ describe('self serve signup', {
     const message = (called.body as { error?: { message?: string } }).error?.message ?? ''
     assert.match(
       message,
-      /holding 3 of 3 environments on the free plan/,
+      /holding 3 of 3 app copies on the free plan/,
       `the fourth environment was not refused by the free plan. The API said: ${message}`,
     )
   })

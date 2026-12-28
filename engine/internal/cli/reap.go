@@ -53,21 +53,22 @@ func newEnvReapCommand(e *Env) *cobra.Command {
 	var dryRun, yes bool
 	cmd := &cobra.Command{
 		Use:   "reap",
-		Short: "Remove environments past their lifetime. Lists them unless you add --yes",
+		Short: "Remove app copies past their lifetime. Lists them unless you add --yes",
 		Long: strings.TrimSpace(`
-Finds the environments on this machine that have outlived the lifetime they
-were created with. Without --yes it lists them and removes nothing. Use --yes in
-a scheduled job.
+Finds the app copies on this machine that have outlived the lifetime they were
+created with. Without --yes it lists them and removes nothing. Use --yes in a
+scheduled job.
 
-Each environment's lifetime comes from runtime.ttl in the project that created
-it. Another project's settings never apply to it.
+Each app copy's lifetime comes from runtime.ttl in the project that created it.
+Another project's settings never apply to it.
 
-It skips an environment that a command is using, and one with no recorded
-lifetime. For those, use 'af env prune --older-than'. To keep an environment
-longer, use 'af env extend'.`),
+It skips an app copy that a command is using, and one with no recorded lifetime.
+For those, use 'af env prune --older-than'. To keep an app copy longer, use
+'af env extend'.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			o, err := orchestrator(e, "", false)
+			o, err := orchestratorWithManifest3(e, lifecycleOptions{anyBranch: true})
 			if err != nil {
 				return err
 			}
@@ -140,7 +141,7 @@ func reportReap(e *Env, result *env.ReapResult, dryRun bool) error {
 	}
 
 	if len(docs) == 0 {
-		e.Out.Printf("Nothing has expired. %d environments on this machine. Nothing was removed.\n",
+		e.Out.Printf("Nothing has expired. %d app copies on this machine. Nothing was removed.\n",
 			result.Scanned)
 		return nil
 	}
@@ -161,11 +162,11 @@ func reportReap(e *Env, result *env.ReapResult, dryRun bool) error {
 	e.Out.Println("")
 	if dryRun {
 		e.Out.Printf("  %s would be removed. Nothing has been removed.\n",
-			plural(len(docs), "environment", "environments"))
+			plural(len(docs), "app copy", "app copies"))
 		e.Out.Hint("Remove exactly these with", "af env reap --yes")
 		return nil
 	}
-	e.Out.Printf("  %d of %d environments removed, %d resources.\n",
+	e.Out.Printf("  %d of %d app copies removed, %d resources.\n",
 		removed, result.Scanned, result.Removed())
 	if summary.Deferred > 0 {
 		// Said out loud rather than left to be inferred from a table, because
@@ -207,15 +208,16 @@ func newEnvExtendCommand(e *Env) *cobra.Command {
 	var reason string
 	cmd := &cobra.Command{
 		Use:   "extend <environment>",
-		Short: "Keep an environment longer, up to its maximum lifetime",
+		Short: "Keep an app copy longer, up to its maximum lifetime",
 		Long: strings.TrimSpace(`
-Moves the time an environment expires, so 'af env reap' leaves it alone.
+Moves the time an app copy expires, so 'af env reap' leaves it alone.
 
-The limit is runtime.max_ttl, counted from when the environment was created. If
-you ask for more, you get the maximum and the command tells you.`),
+The limit is runtime.max_ttl, counted from when the app copy was created. If you
+ask for more, you get the maximum and the command tells you.
+`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			o, err := orchestrator(e, "", false)
+			o, err := orchestratorWithManifest3(e, lifecycleOptions{anyBranch: true})
 			if err != nil {
 				return err
 			}
@@ -240,7 +242,7 @@ you ask for more, you get the maximum and the command tells you.`),
 				e.Out.Printf("%s now expires at %s, which is its maximum lifetime.\n",
 					got.EnvID, got.ExpiresAt.Format(time.RFC3339))
 				e.Out.Println("  That is less than you asked for. Raise runtime.max_ttl " +
-					"in the manifest if this environment genuinely needs longer.")
+					"in antifailure.yaml if this app copy really needs longer.")
 				return nil
 			}
 			e.Out.Printf("%s now expires at %s.\n",

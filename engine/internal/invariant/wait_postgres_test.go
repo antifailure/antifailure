@@ -10,6 +10,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/invariant"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -109,7 +110,7 @@ func TestAPolledInvariantHoldsOnceAWorkerHasFinishedTheJobs(t *testing.T) {
 
 	s := invariant.Run(ctx, conn, []schema.Invariant{{
 		Name: "jobs-finish", SQL: unfinishedJobs, Wait: "100ms", Timeout: "5s",
-	}}, invariant.Options{Clock: clk})
+	}}, invariant.Options{Clock: clk, Redact: redact.New()})
 	pauses := stop()
 
 	require.Len(t, s.Results, 1)
@@ -146,7 +147,7 @@ func TestAPolledInvariantThatNeverHoldsTimesOutWithTheLastPollsRows(t *testing.T
 
 	s := invariant.Run(ctx, conn, []schema.Invariant{{
 		Name: "jobs-finish", SQL: unfinishedJobs, Wait: "250ms", Timeout: "1s",
-	}}, invariant.Options{Clock: clk})
+	}}, invariant.Options{Clock: clk, Redact: redact.New()})
 	pauses := stop()
 
 	r := s.Results[0]

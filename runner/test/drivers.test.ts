@@ -5,7 +5,7 @@
 
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
@@ -83,6 +83,36 @@ test('a driver module and the registry make the same claim about being driveable
         'lies the moment anything reads it.',
     );
     assert.equal(module.surface, surface, `${surface}.ts declares a different surface`);
+  }
+});
+
+test('the runner README names the same surfaces as built that the registry does', () => {
+  // The README is what a contributor or an evaluator reads first, and it once
+  // said desktop and iOS were not built long after both had driven real
+  // applications. The registry is the source of truth, so the README's
+  // Surfaces table is checked against it row by row: every surface exactly
+  // once, `built` for an available one and `not built` for the rest.
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const start = readme.indexOf('\n## Surfaces\n');
+  assert.ok(start >= 0, 'runner/README.md has no "## Surfaces" section');
+  const rest = readme.slice(start + 1);
+  const next = rest.indexOf('\n## ');
+  const section = next >= 0 ? rest.slice(0, next) : rest;
+
+  const rows = new Map<string, string>();
+  for (const match of section.matchAll(/^\|\s*`([a-z]+)`\s*\|\s*([^|]+?)\s*\|/gm)) {
+    const [, surface, status] = match;
+    assert.ok(!rows.has(surface!), `runner/README.md lists ${surface} twice`);
+    rows.set(surface!, status!);
+  }
+  // Named rather than derived from the table, so an emptied table fails here
+  // instead of passing a loop that compared nothing.
+  assert.deepEqual([...rows.keys()].sort(), [...surfaces()].sort(),
+    'the Surfaces table in runner/README.md and the registry in driver.ts list different surfaces');
+  for (const surface of surfaces()) {
+    const want = driverFor(surface).available ? 'built' : 'not built';
+    assert.equal(rows.get(surface), want,
+      `runner/README.md says ${surface} is "${rows.get(surface)}", and the registry says ${want}`);
   }
 });
 
@@ -1123,7 +1153,7 @@ test('never 1: a program that contradicts itself after a silence is failed, not 
   assert.equal(declared!.outcome.verdict, 'fail', declared!.outcome.detail);
   assert.equal(declared!.outcome.cause, 'expectation-not-met', declared!.outcome.detail);
   assert.match(declared!.outcome.detail, /showed "rollback started", which this workflow says the program must never show/);
-  assert.ok(declared!.outcome.reproduction.includes('Must never show: rollback started'),
+  assert.ok(declared!.outcome.reproduction.includes('Must never show: "rollback started"'),
     `the reproduction does not say what must never show: ${declared!.outcome.reproduction.join(' | ')}`);
 
   // The control: the same program with nothing declared is still accepted on
@@ -1446,9 +1476,11 @@ test('a queued parse respects the budget and preserves finished output', async (
   // ceiling at all, and a program that exited having written more than the
   // budget could pay to parse held the driver for the whole parse. Here that is
   // six thousand lines, about 72 KB written in ONE write and then an exit,
-  // parsed at 100 ms a kilobyte: seven seconds of parsing behind a 1500 ms
+  // parsed at 200 ms a kilobyte: fourteen seconds of parsing behind a 4000 ms
   // budget, where a bounded drain returns after the budget plus the one batch
-  // already in the emulator, at most MAX_BATCH or 1.6 s at this rate.
+  // already in the emulator, at most MAX_BATCH or 3.2 s at this rate. The budget
+  // was 1500 ms, and a busy Windows machine needed longer than that to start the
+  // program and see it exit.
   //
   // It was three hundred lines on a one millisecond timer, and that was two
   // assumptions about the host. Windows ticks its timer every 15.6 ms, so the
@@ -1462,7 +1494,7 @@ test('a queued parse respects the budget and preserves finished output', async (
   const triggers = ['startup', 'keys-pending', 'after-key', 'quiet', 'exited', 'exited-over-budget'] as const;
   for (const trigger of triggers) {
     await t.test(trigger, { timeout: 15_000 }, async (t) => {
-      const budgetMs = trigger === 'exited' ? 4_000 : 1_500;
+      const budgetMs = trigger === 'exited' || trigger === 'exited-over-budget' ? 4_000 : 1_500;
       // These controls need a pending parse even if the pty coalesces all the
       // finite output into one chunk. `quiet` holds that first parse across
       // the deadline. `exited` holds it for longer than a settle's own ceiling
@@ -1479,7 +1511,7 @@ test('a queued parse respects the budget and preserves finished output', async (
       // that on a pull request that touched no runner code.
       const slow = slowParse(t, trigger === 'quiet' || trigger === 'keys-pending' ? budgetMs + 500
         : trigger === 'exited' ? 3_200 : undefined,
-        trigger === 'exited-over-budget' ? 100 : PARSE_MS_PER_KB);
+        trigger === 'exited-over-budget' ? 200 : PARSE_MS_PER_KB);
       const writer = 'setInterval(() => process.stdout.write("still going\\n"), 1);';
       const finite = 'process.stdout.write("still going\\n".repeat(100) + "the burst ended\\n");';
       const longExit = 'process.stdout.write("still going\\n".repeat(6000) + "the burst ended\\n");';
@@ -1501,7 +1533,7 @@ test('a queued parse respects the budget and preserves finished output', async (
       });
       let raced;
       try {
-        raced = await withinReach(work, trigger === 'exited' ? 10_000 : 5_000);
+        raced = await withinReach(work, budgetMs === 4_000 ? 10_000 : 5_000);
       } finally {
         // Even a broken drain must release its real child after the assertion
         // timer wins. Removing the delay lets that finite captured tail finish.
@@ -1522,7 +1554,7 @@ test('a queued parse respects the budget and preserves finished output', async (
       assert.equal(outcome.cause, 'budget-exhausted', outcome.detail);
       assert.match(outcome.detail, trigger === 'keys-pending' ? /keys still to send/
         : trigger === 'quiet' ? /screen finished drawing/
-        : trigger === 'exited-over-budget' ? /exited with code 0, but the budget of 1500 ms ran out before the 10 by 40 screen finished drawing/
+        : trigger === 'exited-over-budget' ? /exited with code 0, but the budget of 4000 ms ran out before the 10 by 40 screen finished drawing/
         : /program still writing/);
     });
   }
@@ -1595,7 +1627,7 @@ test('a failed terminal workflow carries steps a person can follow', async () =>
       args: [fixture('menu-tui.mjs')],
       screen: { rows: 12, cols: 50 },
       input: ['<down>', '<enter>'],
-      expect: ['"Forty posts are live."'],
+      expect: ['"Forty posts are live."', 'Published'],
     }],
   });
   const outcome = results[0]!.outcome;
@@ -1606,7 +1638,11 @@ test('a failed terminal workflow carries steps a person can follow', async () =>
     `the invocation and the terminal size are missing:\n${how}`);
   assert.match(how, /2\. Press down/);
   assert.match(how, /3\. Press enter/);
-  assert.match(how, /Expected: "Forty posts are live\."/);
+  // Each expectation on its own, because each is judged on its own: joined with
+  // a space these read as the one sentence `"Forty posts are live." Published`.
+  // The quoted one keeps its own quotes rather than gaining escaped ones.
+  assert.ok(outcome.reproduction.includes('Expected: "Forty posts are live.", "Published"'),
+    `the expectations are not listed one by one:\n${how}`);
   assert.match(how, /Got: /);
   // A grid of cells is a picture rather than an instruction, and the report
   // writes one entry per line where its columns would stop lining up. The

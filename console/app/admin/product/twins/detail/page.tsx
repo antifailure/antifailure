@@ -1,5 +1,6 @@
 "use client";
 
+import { runKindWord, wordFor } from "@/lib/tone";
 import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -22,8 +23,9 @@ import {
   type Fact,
 } from "@/components/admin/primitives";
 import { bytes } from "@/lib/format";
-import { duration } from "@/lib/loadshapes";
-import { expiryPhrase, toneForStanding, type RunStanding } from "@/lib/productshapes";
+import { duration, runStateOf, verdictOf } from "@/lib/loadshapes";
+import { RunOutcome } from "@/components/load/primitives";
+import { expiryPhrase, stateBeside, toneForStanding, type RunStanding } from "@/lib/productshapes";
 import {
   useTwin,
   type TwinDetail,
@@ -53,7 +55,7 @@ export default function ProductTwinDetailPage() {
     // when the id resolves.
     <Suspense
       fallback={
-        <Page title="Twin">
+        <Page title="App copy">
           <CardSkeleton count={2} />
         </Page>
       }
@@ -70,13 +72,13 @@ function TwinDetailView() {
 
   if (!id) {
     return (
-      <AdminPage title="Twin" lede="One temporary copy of a customer's app, and the runs on it.">
+      <AdminPage title="App copy" lede="One temporary copy of a customer's app, and the runs on it.">
         <Card>
           <Empty
-            title="No twin named"
-            action={<LinkButton href="/admin/product/twins">Open the twin list</LinkButton>}
+            title="No app copy named"
+            action={<LinkButton href="/admin/product/twins">Open the app copy list</LinkButton>}
           >
-            This page needs a twin in its address. Open one from the list.
+            This page needs an app copy in its address. Open one from the list.
           </Empty>
         </Card>
       </AdminPage>
@@ -88,7 +90,7 @@ function TwinDetailView() {
       state={state}
       framed
       skeleton={
-        <Page title="Twin">
+        <Page title="App copy">
           <CardSkeleton count={3} />
         </Page>
       }
@@ -151,8 +153,8 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
         </a>
       ) : null,
     },
-    { label: "Runtime", value: twin.runtime, mono: true },
-    { label: "Environment id", value: twin.envId, mono: true },
+    { label: "Runs on", value: twin.runtime, mono: true },
+    { label: "App copy id", value: twin.envId, mono: true },
     { label: "Created by", value: twin.createdBy, mono: true },
     { label: "Created", value: <When value={twin.createdAt} /> },
     { label: "Last event applied", value: <When value={twin.updatedAt} /> },
@@ -198,42 +200,41 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
             Every run for {twin.orgSlug}
           </LinkButton>
           <LinkButton href={`/admin/product/runs?environmentId=${encodeURIComponent(twin.id)}`}>
-            Every run on this twin
+            Every run on this app copy
           </LinkButton>
         </span>
       }
     >
       <div className="space-y-6">
-        <Card title="This twin">
+        <Card title="This app copy">
           <Facts facts={facts} />
         </Card>
 
         <Card
-          title="Masked copy"
-          note="The database copy this twin started from."
+          title="Database copy"
+          note="The database copy this app copy started from."
         >
           {twin.goldenVersion === null ? (
-            <Empty title="This twin names no masked copy">
-              A twin shows this after its first scan is reported.
+            <Empty title="This app copy names no database copy">
+              An app copy shows this after its first scan is reported.
             </Empty>
           ) : twin.golden === null ? (
             <Empty title="No record of that version">
-              The twin names <span className="font-mono text-[12px]">{twin.goldenVersion}</span> but no such masked copy was reported here. Nothing has failed, and it may still be
-              verified.
+              The app copy names <span className="font-mono text-[12px]">{twin.goldenVersion}</span> but no such database copy was reported here. Nothing has failed, and the copy may still have passed its scan.
             </Empty>
           ) : (
             <Facts
               facts={[
                 { label: "Version", value: twin.golden.version, mono: true },
                 {
-                  label: "Verified",
+                  label: "Scan for personal data",
                   value: twin.golden.verified ? (
-                    <Badge tone="pass">verified</Badge>
+                    <Badge tone="pass">passed</Badge>
                   ) : (
                     <span className="flex flex-wrap items-center gap-2">
-                      <Badge tone="warn">not verified</Badge>
+                      <Badge tone="warn">not passed</Badge>
                       <span className="text-[12.5px] text-muted">
-                        This copy has no verified scan report.
+                        No passed scan was reported for this copy.
                       </span>
                     </span>
                   ),
@@ -257,8 +258,8 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
             keyOf={(r) => r.id}
             href={(r) => `/admin/product/runs/detail?kind=agent&id=${encodeURIComponent(r.id)}`}
             empty={
-              <EmptyList title="No agent run on this twin">
-                Nothing has run on this twin yet. For a pull request, the first run usually
+              <EmptyList title="No agent run on this app copy">
+                Nothing has run on this app copy yet. For a pull request, the first run usually
                 appears within a minute.
               </EmptyList>
             }
@@ -272,7 +273,7 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
             keyOf={(r) => r.id}
             href={(r) => `/admin/product/runs/detail?kind=load&id=${encodeURIComponent(r.id)}`}
             empty={
-              <EmptyList title="No load run on this twin">
+              <EmptyList title="No load run on this app copy">
                 Load runs start only when somebody asks for one, and they appear here.
               </EmptyList>
             }
@@ -281,15 +282,15 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
 
         <Card
           title="Deletion requests"
-          note="A request is sent first, and confirmed when the twin is gone."
+          note="A request is sent first, and confirmed when the app copy is gone."
         >
           <DataTable
             columns={TEARDOWN_COLUMNS}
             rows={twin.teardowns}
             keyOf={(t) => t.id}
             empty={
-              <EmptyList title="Nobody has asked to delete this twin">
-                No deletion was requested. If this twin has expired, automatic cleanup has not
+              <EmptyList title="Nobody has asked to delete this app copy">
+                No deletion was requested. If this app copy has expired, automatic cleanup has not
                 reached it yet.
               </EmptyList>
             }
@@ -303,18 +304,15 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
 /**
  * The standing, with the run's own state word beside it only when they differ.
  *
- * The pairing is the point: a load run whose state is `succeeded` and whose
- * standing is `failed` ran to completion and found a failure, and seeing both
- * is what stops somebody reading the green word and closing the tab. When they
- * agree there is nothing to reconcile, and "FAILED failed" said the same thing
- * twice in two type sizes.
+ * When they agree there is nothing to reconcile, and "FAILED failed" or
+ * "PASSED complete" said the same thing twice in two type sizes.
  */
 function Outcome({ standing, state }: { standing: RunStanding; state: string }) {
-  const word = state.replace(/_/g, " ");
+  const word = stateBeside(standing, state, wordFor(state));
   return (
     <span className="flex flex-wrap items-center gap-1.5">
       <Badge tone={toneForStanding(standing)}>{standing}</Badge>
-      {word === standing ? null : <span className="text-[12px] text-muted">{word}</span>}
+      {word === null ? null : <span className="text-[12px] text-muted">{word}</span>}
     </span>
   );
 }
@@ -330,7 +328,7 @@ const AGENT_COLUMNS = [
     header: "Run",
     cell: (r: TwinRunSummary) => (
       <span className="block min-w-0">
-        <span className="block truncate font-medium text-ink">{r.kind}</span>
+        <span className="block truncate font-medium text-ink">{runKindWord(r.kind)}</span>
         <span className="block truncate font-mono text-[12px] text-muted">{r.id.slice(0, 8)}</span>
       </span>
     ),
@@ -378,20 +376,17 @@ const AGENT_COLUMNS = [
 const LOAD_COLUMNS = [
   {
     key: "workload",
-    header: "Workload",
+    header: "Saved test",
     cell: (r: TwinWorkloadSummary) => (
       <span className="block truncate font-medium text-ink">{r.workload}</span>
     ),
   },
   {
-    key: "standing",
-    header: "Outcome",
-    cell: (r: TwinWorkloadSummary) => <Outcome standing={r.standing} state={r.state} />,
-  },
-  {
     key: "verdict",
     header: "Result",
-    cell: (r: TwinWorkloadSummary) => <StatusChip value={r.verdict} />,
+    cell: (r: TwinWorkloadSummary) => (
+      <RunOutcome verdict={verdictOf(r.verdict)} state={runStateOf(r.state)} />
+    ),
   },
   {
     key: "failure",

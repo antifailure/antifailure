@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
@@ -16,7 +17,7 @@ import (
 // agents. It is in the notes rather than only in the load section, because the
 // database insights read differently for it: they include the queries the load
 // run made, which a reader would otherwise have to guess at.
-const duringAgentsNote = "load ran at the same time as the agents, so its latency was measured while the agents were driving the environment, and the agents ran while it was under load. The database insights include the queries the load run made."
+const duringAgentsNote = "load ran at the same time as the agents, so speed was measured while the agents used the app copy, and the agents ran while the app was under load. The database insights include the queries the load test made."
 
 // noResultCause is the cause a load phase reports when it ends and hands back
 // neither a report nor a reason. Reaching it is itself a defect, and it still
@@ -171,11 +172,18 @@ func startLoad(fn func() loadOutcome) (wait func() loadOutcome) {
 // path that returns before load starts can hold one and join it for free.
 type pendingLoad struct {
 	wait func() loadOutcome
+	// sending is true from start until the load has finished, which can be
+	// long before join. The invariants are asked less often while it is.
+	sending atomic.Bool
 }
 
 // start begins the load phase beside the agents.
 func (p *pendingLoad) start(fn func() loadOutcome) {
-	p.wait = startLoad(fn)
+	p.sending.Store(true)
+	p.wait = startLoad(func() loadOutcome {
+		defer p.sending.Store(false)
+		return fn()
+	})
 }
 
 // join waits for the load phase and applies its outcome to the run. It runs

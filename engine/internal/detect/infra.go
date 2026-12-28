@@ -75,18 +75,14 @@ var localModuleSource = regexp.MustCompile(`(?m)^\s*source\s*=\s*"(\.{1,2}/[^"]*
 // moduleBlockOpen matches the line that opens a module block.
 var moduleBlockOpen = regexp.MustCompile(`(?m)^\s*module\s+"[^"]*"\s*\{`)
 
-// Analyze reports every Terraform root module in the repository.
-func (a *InfraAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
-	files := r.WithExtension(".tf")
-	if len(files) == 0 {
-		return nil, nil
-	}
-
+// TerraformRoots are the directories that are applied on their own: the ones that
+// hold Terraform and that no other one calls as a module.
+func TerraformRoots(r *Repo) []string {
 	// Every directory holding Terraform, and every directory something calls
 	// as a module. The difference is what gets drafted.
 	holds := map[string]bool{}
 	called := map[string]bool{}
-	for _, p := range files {
+	for _, p := range r.WithExtension(".tf") {
 		dir := dirOf(p)
 		holds[dir] = true
 		body, ok := r.ReadString(p)
@@ -106,6 +102,17 @@ func (a *InfraAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 		roots = append(roots, dir)
 	}
 	sort.Strings(roots)
+	return roots
+}
+
+// Analyze reports every Terraform root module in the repository.
+func (a *InfraAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
+	files := r.WithExtension(".tf")
+	if len(files) == 0 {
+		return nil, nil
+	}
+
+	roots := TerraformRoots(r)
 
 	if len(roots) == 0 {
 		// Terraform is here and every directory of it is called by another,
@@ -126,7 +133,7 @@ func (a *InfraAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 			Kind: KindNote, Subject: "infrastructure", Analyzer: a.Name(),
 			Confidence: High, Evidence: files[0],
 			Detail: fmt.Sprintf(
-				"This repository has %d Terraform root modules and a manifest may name %d. "+
+				"This repository has %d Terraform root modules and antifailure.yaml may name %d. "+
 					"Name the ones that build production under infrastructure.paths by hand.",
 				len(roots), MaxInfraRoots),
 		}}, nil

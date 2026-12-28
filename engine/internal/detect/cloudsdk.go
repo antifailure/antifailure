@@ -183,7 +183,7 @@ func unnamedCloudServices(deps map[string]string) []Finding {
 				"%s depends on %s, so this application calls the %s service %s, and the catalog "+
 					"has no host for it. Requests to it are refused, because the default is block, "+
 					"and the refusal says no rule matches rather than naming the service. Add an "+
-					"entry for it, or write the rule into egress by hand.",
+					"entry for it, or write the rule under egress by hand.",
 				g.evidence, g.pkg, cloudDisplayName(g.cloud), g.token),
 		})
 	}

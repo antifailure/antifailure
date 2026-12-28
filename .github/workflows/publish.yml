@@ -71,6 +71,10 @@ permissions:
 # file still stops it. A manual run ignores this and uses its input.
 env:
   AF_CHANNEL: live
+  # Git gives up on a crawling download and checkout tries again. The reason and
+  # the numbers are at the top of ci.yml.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
 
 # Two runs for one commit must not race each other. Different commits run in
 # parallel, and promotion is serialized separately by its own group below.
@@ -95,6 +99,8 @@ jobs:
       channel: ${{ steps.resolve.outputs.channel }}
       published: ${{ steps.release.outputs.published }}
       rehearsal: ${{ steps.resolve.outputs.rehearsal }}
+      superseded: ${{ steps.superseded.outputs.superseded }}
+      held: ${{ steps.hold.outputs.held }}
     steps:
       # Runs before checkout, because checkout needs the full sha. A short
       # sha typed into the input is expanded here, and anything that does not
@@ -186,6 +192,7 @@ jobs:
                 echo ''
                 echo "$reason"
               } >> "$GITHUB_STEP_SUMMARY"
+              echo "held=true" >> "$GITHUB_OUTPUT"
               echo "::error title=Publishing is on hold::$reason"
               exit 1
             fi
@@ -283,10 +290,33 @@ jobs:
           echo "published=$published" >> "$GITHUB_OUTPUT"
           echo "$TAG published=$published"
 
+      # GitHub's own key may not release a commit, or move a tag to it, once the
+      # workflow files on main are others: the "workflows" right that needs cannot be
+      # given to it. On 2026-12-27 a finished, signed build was refused at the last step
+      # for that. Main has a newer commit whenever this says so, and that one is built.
+      - name: GitHub still lets this commit be released
+        id: superseded
+        if: steps.release.outputs.published != 'true' && steps.resolve.outputs.rehearsal != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          own=$(gh api "repos/$REPO/git/trees/$SHA:.github/workflows" --jq .sha)
+          main=$(gh api "repos/$REPO/git/trees/main:.github/workflows" --jq .sha)
+          superseded=false
+          if [ "$own" != "$main" ]; then
+            superseded=true
+            echo "::notice title=A newer commit gets the build::The workflow files on main changed after $SHA, and GitHub does not let a workflow release such a commit. Nothing is wrong with it. The next green commit on main is built instead."
+          fi
+          echo "superseded=$superseded" >> "$GITHUB_OUTPUT"
+          echo "superseded=$superseded"
+
   build:
     name: build ${{ matrix.os }}-${{ matrix.arch }}
     needs: plan
-    if: needs.plan.outputs.published != 'true'
+    if: needs.plan.outputs.published != 'true' && needs.plan.outputs.superseded != 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -409,7 +439,7 @@ jobs:
     needs: plan
     # Skipped only for a rehearsal, which proves the signing path without
     # building or pushing a sidecar image. Every other run needs it.
-    if: needs.plan.outputs.rehearsal != 'true'
+    if: needs.plan.outputs.rehearsal != 'true' && needs.plan.outputs.superseded != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -697,6 +727,8 @@ jobs:
       needs.build.result == 'success' &&
       (needs.sidecar.result == 'success' || (needs.sidecar.result == 'skipped' && needs.plan.outputs.rehearsal == 'true'))
     runs-on: ubuntu-latest
+    outputs:
+      superseded: ${{ steps.superseded.outputs.superseded }}
     # The only job that writes anything back to the repository.
     #
     # The checks that protect a publish, and where each one lives:
@@ -938,8 +970,28 @@ jobs:
           NOTES
           cat release-notes.md
 
-      - name: Release
+      # Asked again, because main may have moved while this was built and signed.
+      - name: GitHub still lets this commit be released
+        id: superseded
         if: needs.plan.outputs.rehearsal != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          own=$(gh api "repos/$REPO/git/trees/$SHA:.github/workflows" --jq .sha)
+          main=$(gh api "repos/$REPO/git/trees/main:.github/workflows" --jq .sha)
+          superseded=false
+          if [ "$own" != "$main" ]; then
+            superseded=true
+            echo "::notice title=A newer commit gets the build::The workflow files on main changed after $SHA, and GitHub does not let a workflow release such a commit. Nothing is wrong with it. The next green commit on main is built instead."
+          fi
+          echo "superseded=$superseded" >> "$GITHUB_OUTPUT"
+          echo "superseded=$superseded"
+
+      - name: Release
+        if: needs.plan.outputs.rehearsal != 'true' && steps.superseded.outputs.superseded != 'true'
         # Created as a draft with the tag and the commit named, so the release
         # is complete before anybody can see it. It is a prerelease and never
         # the latest, which is the pointer promotion moves later.
@@ -965,7 +1017,7 @@ jobs:
           body_path: release-notes.md
 
       - name: The draft has every asset, then it is published as a prerelease
-        if: needs.plan.outputs.rehearsal != 'true'
+        if: needs.plan.outputs.rehearsal != 'true' && steps.superseded.outputs.superseded != 'true'
         # Eleven assets: six archives, checksums.txt and its bundle, the SBOM
         # and its bundle, and the notices. A count that is short means a
         # platform is missing, so the release stays a draft.
@@ -996,6 +1048,8 @@ jobs:
       !cancelled() &&
       needs.plan.result == 'success' &&
       needs.plan.outputs.rehearsal != 'true' &&
+      needs.plan.outputs.superseded != 'true' &&
+      needs.publish.outputs.superseded != 'true' &&
       needs.sidecar.result == 'success' &&
       (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && needs.plan.outputs.published == 'true'))
     runs-on: ubuntu-latest
@@ -1158,3 +1212,44 @@ jobs:
             if [ -f "$RUNNER_TEMP/promote.log" ]; then cat "$RUNNER_TEMP/promote.log"; else echo "no decision was made"; fi
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # A build that failed was red in a list nobody opens, and customers went on getting
+  # the one before it. One issue, as ci-watch.yml keeps it, closed by the next build
+  # that is the latest release. A hold is somebody's decision and leaves none.
+  tell:
+    name: a failed build leaves an issue
+    needs: [plan, build, sidecar, publish, promote]
+    if: >-
+      always() &&
+      needs.plan.result != 'skipped' &&
+      needs.plan.outputs.channel == 'live' &&
+      needs.plan.outputs.held != 'true' &&
+      (contains(needs.*.result, 'failure') || needs.promote.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open the issue, or close it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FAILED: ${{ contains(needs.*.result, 'failure') }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="A build for customers was not published"
+          existing=$(gh issue list --state open --search "\"${title}\" in:title" --json number --jq '.[0].number // empty')
+          if [ "$FAILED" != "true" ]; then
+            if [ -n "$existing" ]; then
+              gh issue close "$existing" --comment "The build of ${SHA} was published: ${RUN_URL}"
+            fi
+            exit 0
+          fi
+          body="The build of ${SHA} failed, so customers still get the one before it. The run says where: ${RUN_URL}"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

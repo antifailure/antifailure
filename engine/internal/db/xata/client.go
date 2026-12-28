@@ -160,7 +160,7 @@ type Credentials struct {
 // APIError is a non 2xx answer from Xata, in the document's ErrorResponse
 // shape: a message, a code, and an optional detail and hint.
 type APIError struct {
-	Status  int
+	Status  int    `json:"-"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Detail  string `json:"detail"`
@@ -172,23 +172,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	detail := e.Message
-	if detail == "" {
-		detail = strings.TrimSpace(e.Body)
-	}
-	if e.Code != "" {
-		detail = e.Code + ": " + detail
-	}
-	if e.Detail != "" {
-		detail += " (" + e.Detail + ")"
-	}
-	if e.Hint != "" {
-		detail += ". " + e.Hint
-	}
-	if detail == "" {
-		detail = "no message"
-	}
-	return fmt.Sprintf("xata: HTTP %d: %s", e.Status, detail)
+	return fmt.Sprintf("xata: HTTP %d: the database service refused the request. Check the project and API permissions or try later", e.Status)
 }
 
 // NotFound reports whether an error is Xata saying the thing is not there.
@@ -234,13 +218,13 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("db.xata: encode the request: %w", err)
+			return errors.New("db.xata: invalid database service request")
 		}
 		reader = bytes.NewReader(encoded)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base()+path, reader)
 	if err != nil {
-		return fmt.Errorf("db.xata: build the request: %w", err)
+		return errors.New("db.xata: invalid database service request")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key.Reveal())
 	req.Header.Set("Accept", "application/json")
@@ -250,7 +234,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("db.xata: %s %s: %w", method, path, err)
+		return fmt.Errorf("db.xata: %w", airgap.NoAnswer(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -259,7 +243,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	// about this process's memory.
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return fmt.Errorf("db.xata: read the response to %s %s: %w", method, path, err)
+		return fmt.Errorf("db.xata: HTTP %d: %w", resp.StatusCode, airgap.NoAnswer(err))
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -274,7 +258,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("db.xata: decode the response to %s %s: %w", method, path, err)
+		return fmt.Errorf("db.xata: HTTP %d: the answer could not be read", resp.StatusCode)
 	}
 	return nil
 }
@@ -384,6 +368,31 @@ func (c *Client) Credentials(ctx context.Context, id string) (Credentials, error
 	return out, nil
 }
 
+// RotateCredentials gives a branch's database user a new password and waits
+// until the credentials call answers with it. Xata answers the request before
+// the rotation is done.
+func (c *Client) RotateCredentials(ctx context.Context, id string, current Credentials) error {
+	path := c.branchesPath() + "/" + url.PathEscape(id) + "/credentials/rotate"
+	if err := c.do(ctx, http.MethodPost, path, map[string]string{"username": current.Username}, nil); err != nil {
+		return err
+	}
+	for waited := time.Duration(0); ; waited += c.pollInterval() {
+		now, err := c.Credentials(ctx, id)
+		if err != nil {
+			return err
+		}
+		if now.Password != "" && now.Password != current.Password {
+			return nil
+		}
+		if waited >= c.pollTimeout() {
+			return fmt.Errorf("db.xata: the copy still had its old password %s after Xata accepted a rotation", waited)
+		}
+		if err := c.sleep(ctx, c.pollInterval()); err != nil {
+			return err
+		}
+	}
+}
+
 // ConnectionString is the credentials call reduced to the one value the engine
 // hands an environment, as a secret.
 //
@@ -399,7 +408,7 @@ func (c *Client) ConnectionString(ctx context.Context, id string) (secrets.Value
 	}
 	if creds.ConnectionString == "" {
 		return secrets.Value{}, fmt.Errorf(
-			"db.xata: branch %s returned credentials with no connection string", id)
+			"db.xata: the branch returned credentials with no connection string")
 	}
 	return secrets.NewFrom(creds.ConnectionString, "xata branch "+id), nil
 }
@@ -492,10 +501,10 @@ func (c *Client) AwaitReady(ctx context.Context, id string) (Branch, error) {
 		}
 		if time.Now().After(deadline) {
 			return last, fmt.Errorf(
-				"db.xata: branch %s was still %q after %s; a branch that does not become "+
+				"db.xata: the branch was still %q after %s; a branch that does not become "+
 					"ready is a different problem from one that is ready and refusing "+
 					"connections, and this says which",
-				id, describeStatus(b.Status), c.pollTimeout())
+				describeStatus(b.Status), c.pollTimeout())
 		}
 		if err := c.sleep(ctx, c.pollInterval()); err != nil {
 			return last, err
@@ -505,6 +514,16 @@ func (c *Client) AwaitReady(ctx context.Context, id string) (Branch, error) {
 
 // describeStatus is what a timeout message says the branch was doing.
 func describeStatus(s BranchStatus) string {
+	switch s.StatusType {
+	case "", "STATUS_TYPE_HEALTHY", "STATUS_TYPE_TRANSIENT", "STATUS_TYPE_FAULT", "STATUS_TYPE_HIBERNATED", "STATUS_TYPE_UNSPECIFIED":
+	default:
+		return "unknown"
+	}
+	switch s.Lifecycle.State {
+	case "", "ready", "creating", "updating", "upgrading", "unknown":
+	default:
+		return "unknown"
+	}
 	switch {
 	case s.Lifecycle.State != "" && s.StatusType != "":
 		return s.Lifecycle.State + "/" + s.StatusType

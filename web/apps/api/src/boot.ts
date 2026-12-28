@@ -55,6 +55,7 @@ import { appConfigFrom, InstallationTokens } from './github/app.ts'
 import { RealRepositoryApi } from './github/api.ts'
 import { sweepGenerations, sweepTeardowns, type LifecycleDeps } from './github/lifecycle.ts'
 import { sweepSetups } from './github/setup.ts'
+import { RealAppHooks, redeliverFrom, sweepFailedDeliveries } from './github/redeliver.ts'
 import { pricesFrom } from './providers/pricing.ts'
 import { retentionFromEnv, startMaintenance } from './maintenance.ts'
 import { freshness, recordingStopped } from './analytics/read.ts'
@@ -74,11 +75,14 @@ import {
 import { POSTHOG_REGIONS, postHogRegionFrom, postHogSummary } from './analytics/posthog.ts'
 import { createPostHogSink, postHogSinkSummary } from './analytics/posthog-sink.ts'
 import { agentrailConfigFrom, agentrailSummary, startAgentrail } from './analytics/agentrail.ts'
+import { createSender } from './alerts/send.ts'
+import { startAlertsWorker } from './alerts/worker.ts'
 import { startWebsiteRefreshWorker } from './website-refresh.ts'
 import { ArtifactStores } from './artifacts/store.ts'
 import { PostgresArtifactStore } from './artifacts/postgres-store.ts'
 import { sweepExpiredArtifacts } from './artifacts/sweep.ts'
 import { artifactQuotaBytesFrom, describeArtifactQuota } from './artifacts/routes.ts'
+import { rateLimitFactorFrom } from './ratelimit.ts'
 
 function required(name: string, ...fallbacks: string[]): string {
   for (const n of [name, ...fallbacks]) {
@@ -564,6 +568,12 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
   // to notice would be a customer's identity administrator.
   const appBaseUrl = process.env.AF_APP_BASE_URL ?? process.env.AF_ENV_URL
   const secureCookies = process.env.AF_INSECURE_COOKIES !== '1'
+  const looser = rateLimitFactorFrom(process.env.AF_RATE_LIMIT_FACTOR, secureCookies)
+  if ('refused' in looser) {
+    console.error(looser.refused)
+    process.exit(2)
+  }
+  if (looser.factor > 1) console.log(`rate limits are ${looser.factor} times the declared ones, for a test environment`)
   if (hooks.beforeServer) {
     await hooks.beforeServer({
       pool,
@@ -599,7 +609,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
   // two can never disagree about which backends this process can reach.
   const artifactStores = new ArtifactStores(new PostgresArtifactStore())
 
-  const { app, ingestLimiter, authLimiter, failures } = createServer({
+  const { app, ingestLimiter, authLimiter, failures, metrics } = createServer({
     pool,
     adminPool,
     artifactStores,
@@ -610,6 +620,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
     // same variable. Two readers is how a community and an enterprise server
     // end up disagreeing about whether a cookie is Secure.
     secureCookies,
+    rateLimitFactor: looser.factor,
     trustedProxyHops,
     appBaseUrl,
     signInAllowlist,
@@ -662,6 +673,19 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
         log: (message) => console.log(message),
       })
     : null
+
+  // The timer of each repository, and what is sent when a check changes. See
+  // alerts/worker.ts. On the application pool, so it runs on every installation.
+  const alerts = startAlertsWorker({
+    pool,
+    clock: systemClock,
+    github,
+    send: createSender(),
+    keyring,
+    mailer: emailSignIn?.mailer ?? null,
+    hostedRequiredPlan,
+    consoleBase: appBaseUrl ?? null,
+  })
 
   // Partitions, kept ahead of the writes. Skipped when this process is not the
   // one that owns the schema, because it is DDL and needs the migration role.
@@ -810,7 +834,17 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
   // paying for. Both had to be started HERE and not merely written, which is the
   // failure this repository has shipped more than once: a sweeper with a comment
   // saying what it keeps under control, and no caller.
-  if (githubApi) {
+  if (githubApi && appConfig) {
+    const hooks = new RealAppHooks(appConfig, systemClock)
+    let redeliveryFailure: string | null = null
+    const asking = redeliverFrom(process.env.AF_GITHUB_REDELIVER)
+    console.log(
+      {
+        new: 'failed GitHub deliveries are asked for again, and those from before this began are only counted',
+        all: 'failed GitHub deliveries are asked for again, also those from before this began (AF_GITHUB_REDELIVER is 1)',
+        none: 'failed GitHub deliveries are counted and not asked for again (AF_GITHUB_REDELIVER is 0)',
+      }[asking],
+    )
     const lifecycle: LifecycleDeps = {
       pool,
       clock: systemClock,
@@ -831,6 +865,26 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
         // repository. Same deps, same interval, same reason it is started here:
         // a queue nothing sweeps is a table of rows that say "queued" forever.
         void sweepSetups(lifecycle).catch((err) => console.error('setup sweep', err))
+        // GitHub does not send a failed delivery again unless it is asked to, so
+        // this is what brings back an event that arrived while the database was
+        // away or while a deploy was ending the process that had it.
+        void sweepFailedDeliveries({ pool, asking, clock: systemClock, hooks, holder: lifecycle.holder, metrics })
+          .then((run) => {
+            if (run.ran) redeliveryFailure = null
+            if (run.asked || run.recovered || run.givenUp) {
+              console.log(
+                `github redelivery: ${run.asked} asked for again, ${run.recovered} handled since, ${run.givenUp} given up`,
+              )
+            }
+          })
+          .catch((err) => {
+            // Once for each new reason. A network without GitHub, or a wrong key,
+            // fails the same way every minute, and the health page goes on saying
+            // that the pass does not finish.
+            const reason = err instanceof Error ? err.message : String(err)
+            if (reason !== redeliveryFailure) console.error('github redelivery sweep', err)
+            redeliveryFailure = reason
+          })
       },
       60 * 1000,
     )
@@ -841,8 +895,8 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
     )
   } else {
     console.log(
-      'no GitHub App: pull request checks and comments are not published, and no teardown ' +
-        'request can reach a workflow run',
+      'no GitHub App: pull request checks and comments are not published, no teardown ' +
+        'request can reach a workflow run, and no failed delivery is asked for again',
     )
   }
 
@@ -874,6 +928,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
         // deploy, and a deploy is exactly when an operator is looking.
         void Promise.resolve()
           .then(() => websiteRefresh?.stop())
+          .then(() => alerts.stop())
           .then(() => hooks.beforeClose?.())
           .then(() => failures.flush())
           .catch((err) => console.error('failure store flush on shutdown', err))
@@ -902,6 +957,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
           }
           void Promise.resolve()
             .then(() => websiteRefresh?.stop())
+            .then(() => alerts.stop())
             .then(() => hooks.beforeClose?.())
             .then(() => failures.flush())
             .catch((err) => console.error('failure store flush on close', err))

@@ -81,6 +81,7 @@ type RunnerInstallJSON struct {
 	Files        int    `json:"files"`
 	Node         string `json:"node"`
 	Browser      string `json:"browser"`
+	BrowserError string `json:"browser_error,omitempty"`
 	Dependencies string `json:"dependencies"` // locked or unlocked
 	Complete     bool   `json:"complete"`
 }
@@ -117,6 +118,10 @@ func newRunnerInstallCommand(e *Env) *cobra.Command {
 			}
 
 			e.Out.Section("Installing the runner")
+			finished, err := runnerpath.BeginInstall(target)
+			if err != nil {
+				return aferrors.Wrap(err, aferrors.AFAGT004, "detail", err.Error())
+			}
 			copied, err := copyTree(source, target)
 			if err != nil {
 				return aferrors.Wrap(err, aferrors.AFAGT004,
@@ -132,8 +137,11 @@ func newRunnerInstallCommand(e *Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := finished(); err != nil {
+				return aferrors.Wrap(err, aferrors.AFAGT004, "detail", err.Error())
+			}
 
-			browser := "skipped"
+			browser, browserError := "skipped", ""
 			if !skipBrowser {
 				if err := runIn(cmd.Context(), target, "npx", "playwright", "install", "chromium"); err != nil {
 					// Not fatal. The runner is installed and usable the moment
@@ -141,7 +149,7 @@ func newRunnerInstallCommand(e *Env) *cobra.Command {
 					// undo the rest.
 					e.Out.Printf("  %s the browser could not be downloaded: %v\n",
 						e.Out.S(StyleWarn, SymbolWarn), err)
-					browser = "failed"
+					browser, browserError = "failed", err.Error()
 				} else {
 					browser = "chromium"
 					e.Out.Println("  chromium installed")
@@ -169,9 +177,13 @@ func newRunnerInstallCommand(e *Env) *cobra.Command {
 			if e.Out.Format == FormatJSON {
 				return e.Out.JSON(RunnerInstallJSON{
 					Path: target, Files: copied, Node: node,
-					Browser: browser, Dependencies: lockState(locked),
+					Browser: browser, BrowserError: browserError, Dependencies: lockState(locked),
 					Complete: browser == "chromium",
 				})
+			}
+			if browser == "failed" {
+				e.Out.Println("\n  The runner is installed and has no browser yet. Run 'af runner install' again.")
+				return nil
 			}
 			e.Out.Printf("\n  Ready. %s will find it without a flag.\n", e.Out.S(StyleBold, "af test"))
 			return nil
@@ -356,6 +368,9 @@ func checkRunner(ctx context.Context, target string) []runnerCheck {
 		})
 	}
 	out = append(out, runnerCheck{label: "runner", symbol: SymbolOK, detail: target, decides: true})
+	if c, ok := versionCheck(state); ok {
+		out = append(out, c)
+	}
 	depCheck := dependencyCheck(state)
 	out = append(out, depCheck)
 	out = append(out, nodeCheck(nodeVersion(ctx), state))
@@ -394,6 +409,27 @@ func checkRunner(ctx context.Context, target string) []runnerCheck {
 		}
 	}
 	return out
+}
+
+// versionCheck says whether the installed copy is the runner that came with this af.
+// It has no answer for a runner that is not the installed copy. An old one still
+// runs, so it is a warning, and af setup installs it again.
+func versionCheck(s runnerpath.State) (runnerCheck, bool) {
+	if old := s.Old(); old != "" {
+		return runnerCheck{
+			label: "version", symbol: SymbolWarn,
+			detail:  "not the runner that came with this af. " + old,
+			remedy:  "Replace it with: af runner install",
+			decides: true,
+		}, true
+	}
+	if s.Unknown() {
+		return runnerCheck{
+			label: "version", symbol: SymbolSkip,
+			detail: "not compared, because no runner source came with this af",
+		}, true
+	}
+	return runnerCheck{}, false
 }
 
 // passedOverChecks names the runners nearer than the one being reported on

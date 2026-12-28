@@ -195,6 +195,12 @@ func unmatchedRule(a Assignment) Rule {
 	c := a.Column
 	cc := canonical(a.Table, c)
 	r := Rule{Table: a.Table.String(), Column: c.Name}
+	// What Assign decided is what the file says. Only the ones that are emptied
+	// have a sentence of their own below, which tells the reader what to do.
+	if a.Transform != "" && a.Transform != "nullify" && a.Transform != "empty_json" {
+		r.Transform, r.Link, r.Why = a.Transform, linkFor(a), a.Why+" Until somebody says otherwise."
+		return r
+	}
 	const because = "Nothing recognised this column, so it is emptied until somebody says otherwise."
 	// Match Assign's adaptToShape logic for unmatched columns.
 	// Priority: JSON -> uniqueness (for sensitive) -> NOT NULL sensitive -> nullable non-unique -> non-sensitive.

@@ -605,6 +605,15 @@
   content: counter(n);
   color: var(--pg-ink-2);
 }
+.hm .told .story-steps li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.hm .told .story-steps + .cell-text {
+  margin-top: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--pg-line-2);
+}
 .hm .facts {
   display: grid;
   gap: 16px var(--gut);
@@ -627,12 +636,6 @@
   .hm .facts {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-}
-
-.hm .part-lead {
-  margin-bottom: 20px;
-  font-size: clamp(18px, 1.4vw, 21px);
-  letter-spacing: -0.02em;
 }
 
 /* ---------- phones ---------- */
@@ -741,6 +744,23 @@
 }
 .hm .roles .acts {
   margin-top: 20px;
+}
+@media (min-width: 600px) and (max-width: 860px), (min-width: 1181px) {
+  .hm.in .roles .cell {
+    display: grid;
+    grid-template: auto auto auto 1fr / minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 24px;
+  }
+  .hm .roles .cell > .shot {
+    grid-area: 1 / 2 / 5 / 3;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    align-self: center;
+  }
+  .hm .roles .acts {
+    align-self: end;
+  }
 }
 /* ---------- long answers in two columns: the claim, then what is behind it ---------- */
 .hm .rows > div {

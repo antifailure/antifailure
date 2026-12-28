@@ -22,7 +22,7 @@ import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { sql } from 'drizzle-orm'
-import { handleDelivery } from '../src/github/webhook.ts'
+import { handleDelivery as handleOnly } from '../src/github/webhook.ts'
 import { FakeRepositoryApi } from '../src/github/fakeapi.ts'
 import {
   CONTROL_PLANE_VARIABLE,
@@ -40,6 +40,14 @@ import {
 } from '../src/github/setup.ts'
 import { available, callProcedure, dropOrg, signInAs, startApi, type ApiHarness } from './harness.ts'
 import type { Clock } from '../src/clock.ts'
+
+/** The handler, with a GitHub that is as the event says. An event given a `late` is
+ *  an old one, and then GitHub stays as it was. */
+const hub = new FakeRepositoryApi()
+const handleDelivery: typeof handleOnly = (pool, clock, event, payload, deps) => {
+  if (!deps.late) hub.happened(event, payload)
+  return handleOnly(pool, clock, event, payload, { api: hub, ...deps })
+}
 
 const hasDatabase = await available()
 

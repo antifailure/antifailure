@@ -405,7 +405,7 @@ services:
 	lines := log.snapshot()
 	require.GreaterOrEqual(t, len(lines), 3)
 	require.Contains(t, lines[0], "af cron run tick", "the cron line is not first")
-	require.Contains(t, lines[1], "the environment provides store as a datastore", "the datastore line is not second")
+	require.Contains(t, lines[1], "the app copy provides store as a datastore", "the datastore line is not second")
 	// buildOneFrom announces a build before the builder runs, so the line it
 	// prints first is not the builder's own. What matters is that every build
 	// line comes after both skip lines.
@@ -433,4 +433,57 @@ func TestBuildParallel_VerboseLinesAreNamed(t *testing.T) {
 	lines := log.snapshot()
 	require.Contains(t, lines, "web: step one")
 	require.NotContains(t, lines, "step one", "the verbose line reached the terminal without its service")
+}
+
+func TestOptionalBuild(t *testing.T) {
+	for _, which := range []string{"side", "main", "both"} {
+		t.Run(which, func(t *testing.T) {
+			body := strings.Replace(parallelManifest("side", "main"), "path: side", "path: side\n    optional: true", 1)
+			body = strings.Replace(body, "kind: worker\n    command: node main.js", "kind: web\n    port: 8080", 1)
+			started, sideDone := make(chan struct{}), make(chan struct{})
+			o, _ := parallelOrchestrator(t, body, 2, false, func(ctx context.Context, req build.Request) (build.Result, error) {
+				if req.Service == "side" {
+					<-started
+					defer close(sideDone)
+					if which != "main" {
+						return build.Result{}, errors.New("missing sample")
+					}
+					return build.Result{ImageRef: "extra"}, nil
+				}
+				close(started)
+				<-sideDone
+				if which != "side" {
+					return build.Result{}, errors.New("main broke")
+				}
+				return build.Result{ImageRef: "app"}, ctx.Err()
+			})
+			got := waitBuilds(t, buildsAsync(t.Context(), o, nil))
+			if which != "side" {
+				require.ErrorContains(t, got.err, "main broke")
+				return
+			}
+			require.NoError(t, got.err)
+			require.Len(t, got.specs, 2)
+			require.True(t, got.specs[0].Optional)
+			require.Equal(t, "missing sample", got.specs[0].SkipReason)
+			require.Equal(t, "app", got.specs[1].Image)
+			require.Equal(t, 1, got.built)
+		})
+	}
+}
+
+func TestOptionalPreviousBuild(t *testing.T) {
+	body := strings.Replace(parallelManifest("side", "main"), "path: side", "path: side\n    optional: true", 1)
+	o, _ := parallelOrchestrator(t, body, 2, false, func(_ context.Context, req build.Request) (build.Result, error) {
+		if req.Service == "side" {
+			return build.Result{}, errors.New("bad image")
+		}
+		return build.Result{ImageRef: "app"}, nil
+	})
+	specs, err := o.buildPreviousRelease(t.Context(), &session{}, o.opts.Root, o.opts.Manifest, nil)
+	require.NoError(t, err)
+	require.Len(t, specs, 2)
+	require.True(t, specs[0].Optional)
+	require.Equal(t, "bad image", specs[0].SkipReason)
+	require.Equal(t, "app", specs[1].Image)
 }

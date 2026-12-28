@@ -82,6 +82,7 @@ import type { Clock } from '../clock.ts'
 import type { WorkloadKind } from './bodies.ts'
 import { decodeReport, writeReport, ReportRefused } from './results.ts'
 import { settleCancelForRun } from './commands.ts'
+import { projectScheduledEvent, scheduledRunIdOf, type Reporter } from '../alerts/scheduled.ts'
 
 /** The event types this file handles. Exported so ingest.ts declares them in
  *  one place and the drift test on the engine side reads that one place. */
@@ -118,15 +119,19 @@ const TERMINAL_FROM_ENGINE = new Set(['succeeded', 'failed', 'cancelled', 'timed
 export async function projectWorkloadEvent(
   db: Db,
   clock: Clock,
-  orgId: string,
-  /** The token the batch was authenticated with, which is the same string
+  /** Who the batch was authenticated as. The id of the token is the same string
    *  `claimRun` writes into `lease_holder`. It is what says whether the sender
    *  still holds the run it is talking about. */
-  holder: string,
+  engine: Reporter,
   event: { type: string; sequence?: number; occurredAt: string; payload?: Record<string, unknown> },
 ): Promise<string | null> {
+  const { orgId, tokenId: holder } = engine
   const payload = event.payload ?? {}
   const runId = typeof payload.workload_run_id === 'string' ? payload.workload_run_id.trim() : ''
+  const scheduled = scheduledRunIdOf(runId)
+  if (scheduled !== null) {
+    return projectScheduledEvent(db, engine, clock.now(), scheduled, { type: event.type, payload })
+  }
   if (!UUID.test(runId)) {
     return (
       'Stored, but this event carries no workload_run_id that could name a run. Every ' +

@@ -134,6 +134,26 @@ func isBase(base string, list ...string) bool {
 	return false
 }
 
+// DependencyNames are the package manifests and lockfiles that are known by name,
+// in lower case. The ones pip reads are known by IsPipRequirements. The supply
+// chain check says for each of them whether it reads it, and a test there walks
+// this list.
+var DependencyNames = []string{
+	"package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json",
+	"go.mod", "go.sum",
+	"pipfile", "pipfile.lock", "poetry.lock", "pyproject.toml", "uv.lock",
+	"gemfile", "gemfile.lock", "cargo.toml", "cargo.lock",
+	"composer.json", "composer.lock", "mix.exs", "mix.lock",
+	"pubspec.yaml", "pubspec.lock", "gradle.lockfile",
+}
+
+// IsPipRequirements reports whether a path is a requirements or constraints
+// file, by the names that pythonPackages knows.
+func IsPipRequirements(p string) bool {
+	base := strings.ToLower(path.Base(p))
+	return pythonPackages(p, base, path.Ext(base))
+}
+
 // pythonPackages reports a file pip installs from or pins with: requirements.txt,
 // requirements-dev.txt, dev-requirements.txt, requirements/dev.txt, and the same
 // with constraints.
@@ -147,6 +167,16 @@ func pythonPackages(p, base, ext string) bool {
 		}
 	}
 	return false
+}
+
+// sourceEndings are the endings of source code.
+var sourceEndings = []string{
+	".go", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+	".py", ".pyw", ".pyx", ".rb", ".rake", ".java", ".kt", ".kts", ".groovy", ".php", ".phtml", ".rs", ".cs", ".vb", ".fs", ".fsx",
+	".ex", ".exs", ".erl", ".hrl", ".scala", ".swift", ".m", ".mm",
+	".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".clj", ".cljs", ".cljc", ".hs", ".ml", ".mli",
+	".vue", ".svelte", ".astro", ".dart", ".lua", ".pl", ".pm", ".sh", ".bash", ".zsh", ".ksh", ".fish", ".bat", ".cmd",
+	".ps1", ".psm1", ".proto", ".graphql", ".gql", ".r", ".jl", ".zig", ".nim", ".sol",
 }
 
 // pathRules is the classification table, most specific first.
@@ -215,11 +245,7 @@ var pathRules = []pathRule{
 		name: "path.pipeline", surface: SurfacePipeline,
 		why: "it configures continuous integration",
 		match: func(p, base, ext string) bool {
-			return strings.HasPrefix(p, ".github/") ||
-				strings.HasPrefix(p, ".gitlab/") ||
-				strings.HasPrefix(p, ".circleci/") ||
-				strings.HasPrefix(p, ".buildkite/") ||
-				isBase(base, ".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml", ".travis.yml")
+			return IsPipeline(p)
 		},
 	},
 	{
@@ -259,21 +285,14 @@ var pathRules = []pathRule{
 		name: "path.dependency", surface: SurfaceDependency,
 		why: "it is a package manifest or a lockfile",
 		match: func(p, base, ext string) bool {
-			return isBase(base, "package.json", "package-lock.json", "yarn.lock",
-				"pnpm-lock.yaml", "npm-shrinkwrap.json", "go.mod", "go.sum",
-				"pipfile", "pipfile.lock", "poetry.lock", "pyproject.toml",
-				"gemfile", "gemfile.lock", "cargo.toml", "cargo.lock",
-				"composer.json", "composer.lock", "mix.exs", "mix.lock",
-				"pubspec.yaml", "pubspec.lock", "gradle.lockfile") ||
-				pythonPackages(p, base, ext)
+			return isBase(base, DependencyNames...) || pythonPackages(p, base, ext)
 		},
 	},
 	{
 		name: "path.asset", surface: SurfaceAsset,
 		why: "it is something the application serves",
 		match: func(p, base, ext string) bool {
-			return hasExt(ext, ".css", ".scss", ".sass", ".less", ".html", ".htm",
-				".hbs", ".ejs", ".erb", ".haml", ".pug", ".liquid", ".twig",
+			return IsTemplate(p) || hasExt(ext, ".css", ".scss", ".sass", ".less",
 				".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".avif",
 				".woff", ".woff2", ".ttf", ".otf", ".eot",
 				".mp3", ".mp4", ".webm", ".wav", ".pdf")
@@ -309,12 +328,7 @@ var pathRules = []pathRule{
 		name: "path.code", surface: SurfaceCode,
 		why: "it is application source",
 		match: func(p, base, ext string) bool {
-			return hasExt(ext, ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
-				".py", ".rb", ".java", ".kt", ".kts", ".php", ".rs", ".cs", ".fs",
-				".ex", ".exs", ".erl", ".scala", ".swift", ".m", ".mm",
-				".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".clj", ".cljs",
-				".vue", ".svelte", ".astro", ".dart", ".lua", ".pl", ".sh", ".bash",
-				".ps1", ".proto", ".graphql", ".gql", ".r", ".jl", ".zig", ".nim")
+			return hasExt(ext, sourceEndings...)
 		},
 	},
 	{
@@ -351,18 +365,34 @@ func SurfaceOf(p string, m *schema.Manifest) Surface {
 	return s
 }
 
+// IsTemplate reports whether a served file can hold code, such as a loop. The other
+// kinds of template have no rule, and what no rule knows holds every check.
+func IsTemplate(p string) bool {
+	return hasExt(strings.ToLower(path.Ext(p)), ".html", ".htm", ".hbs", ".ejs", ".erb", ".haml", ".pug", ".liquid", ".twig")
+}
+
+// IsPipeline reports whether a file configures continuous integration, whatever
+// another rule makes of its name, such as a test_api.yml.
+func IsPipeline(p string) bool {
+	return strings.HasPrefix(p, ".github/") ||
+		strings.HasPrefix(p, ".gitlab/") ||
+		strings.HasPrefix(p, ".circleci/") ||
+		strings.HasPrefix(p, ".buildkite/") ||
+		isBase(strings.ToLower(path.Base(p)), ".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml", ".travis.yml")
+}
+
 func baseSurface(p string, m *schema.Manifest) (Surface, string, string) {
 	p = path.Clean(strings.ReplaceAll(p, "\\", "/"))
 	base := strings.ToLower(path.Base(p))
 	ext := strings.ToLower(path.Ext(p))
 
 	if isBase(base, "antifailure.yaml", "antifailure.yml") {
-		return SurfaceManifest, "path.manifest", "it is the antifailure manifest"
+		return SurfaceManifest, "path.manifest", "it is antifailure.yaml"
 	}
 	if m != nil && m.Database != nil && m.Database.MaskingRules != "" {
 		if path.Clean(m.Database.MaskingRules) == p {
 			return SurfaceMasking, "manifest.masking_rules",
-				"the manifest names it as the masking rules file"
+				"antifailure.yaml names it as the masking rules file"
 		}
 	}
 	if s, rule, why, ok := manifestRule(p, m); ok {
@@ -400,7 +430,7 @@ func manifestRule(p string, m *schema.Manifest) (Surface, string, string, bool) 
 	if best < 0 {
 		return "", "", "", false
 	}
-	why := "the manifest's change rule " + win.Path + " claims it"
+	why := "antifailure.yaml's change rule " + win.Path + " claims it"
 	if win.Note != "" {
 		why = win.Note
 	}
@@ -485,13 +515,13 @@ func serviceFacts(f File, m *schema.Manifest) []Fact {
 	sort.Strings(names)
 	out := make([]Fact, 0, len(names))
 	for _, n := range names {
-		why := "the manifest declares the service " + n + " at this path"
+		why := "antifailure.yaml declares the service " + n + " at this path"
 		if best == 0 {
 			// A service declared at the repository root claims every file,
 			// which is true and says nothing about this one. Saying which is
 			// the difference between a reader trusting the attribution and
 			// wondering why a migration belongs to the web service.
-			why = "the manifest declares the service " + n +
+			why = "antifailure.yaml declares the service " + n +
 				" at the repository root, so every file in the repository is part of it"
 		}
 		out = append(out, Fact{
@@ -538,7 +568,7 @@ func hostFacts(f File, engine *policy.Engine) []Fact {
 	}
 	seen := map[string]int{}
 	var order []string
-	for _, line := range f.AddedLines {
+	for _, line := range f.forRules() {
 		if len(order) >= MaxHostsPerFile {
 			break
 		}
@@ -573,9 +603,9 @@ func hostFacts(f File, engine *policy.Engine) []Fact {
 			// below is true of it. The decision's own reason is.
 			why = "an added line names " + host + ". " + d.Reason()
 		} else if d.Matched() {
-			why = "an added line names " + host + ", which the manifest routes to mode " + string(d.Mode)
+			why = "an added line names " + host + ", which antifailure.yaml routes to mode " + string(d.Mode)
 		} else {
-			why = "an added line names " + host + ", which no egress rule matches, so the default of " +
+			why = "an added line names " + host + ", which no rule for outside calls matches, so the default of " +
 				string(d.Mode) + " applies"
 		}
 		out = append(out, Fact{

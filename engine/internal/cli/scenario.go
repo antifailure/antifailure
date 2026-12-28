@@ -43,6 +43,7 @@ a check could not be measured.`),
 			if err != nil {
 				return err
 			}
+			sayOlderCopy(cmd.Context(), e, o, branch)
 			e.Out.Section("Running scenarios")
 
 			results, err := o.Scenarios(cmd.Context(), env.ScenarioOptions{
@@ -79,7 +80,7 @@ a check could not be measured.`),
 			return scenarioExit(results)
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to test (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to test (default: the current branch)")
 	cmd.Flags().Int64Var(&seed, "seed", 1, "Use the same number to send the same schedule again")
 	cmd.Flags().IntVar(&concurrency, "concurrency", 20, "The most requests to have running at once")
 	cmd.Flags().StringSliceVar(&only, "only", nil, "Run only these scenarios, by name")

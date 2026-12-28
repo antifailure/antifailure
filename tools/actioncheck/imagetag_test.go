@@ -273,3 +273,57 @@ func TestTheImageTagStepRefusesATagNoRegistryAccepts(t *testing.T) {
 		})
 	}
 }
+
+// Every merge has to end in an image, because publish.yml tags the image of the
+// commit it releases. Two runs in one group can lose one of them: the older is
+// cancelled, or it is replaced while it waits.
+func TestNothingCancelsAnImageRunThatPublishes(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", imageWorkflow))
+	if err != nil {
+		t.Fatalf("could not read the workflow: %v", err)
+	}
+	var parsed struct {
+		Concurrency struct {
+			Group  string `yaml:"group"`
+			Cancel string `yaml:"cancel-in-progress"`
+		} `yaml:"concurrency"`
+	}
+	if err := yaml.Unmarshal(body, &parsed); err != nil {
+		t.Fatalf("could not parse the workflow: %v", err)
+	}
+	// What a runner puts there for one run. The comparisons are worked out here
+	// from the event, and an expression that is not in the list fails in paste.
+	render := func(event, ref, runID string) (group, cancel string) {
+		pull, own := "false", runID
+		if event == "pull_request" {
+			pull, own = "true", "newest"
+		}
+		values := map[string]string{
+			"github.workflow": "control-plane-image",
+			"github.ref":      ref,
+			"github.event_name != 'pull_request' && github.run_id || 'newest'": own,
+			"github.event_name == 'pull_request'":                              pull,
+		}
+		return paste(t, parsed.Concurrency.Group, values), paste(t, parsed.Concurrency.Cancel, values)
+	}
+	for _, c := range []struct{ name, event, ref string }{
+		{"a merge to main", "push", "refs/heads/main"},
+		{"a pushed version tag", "push", "refs/tags/v1.8.1"},
+		{"a manual run", "workflow_dispatch", "refs/heads/main"},
+	} {
+		first, cancel := render(c.event, c.ref, "1")
+		second, _ := render(c.event, c.ref, "2")
+		if first == second {
+			t.Errorf("two runs for %s share the group %q, so the older one can end without an image", c.name, first)
+		}
+		if cancel != "false" {
+			t.Errorf("a run for %s can be cancelled: cancel-in-progress is %q", c.name, cancel)
+		}
+	}
+	first, cancel := render("pull_request", "refs/pull/7/merge", "1")
+	second, _ := render("pull_request", "refs/pull/7/merge", "2")
+	if first != second || cancel != "true" {
+		t.Errorf("a newer push to a pull request no longer cancels the run before it: groups %q and %q, cancel %q",
+			first, second, cancel)
+	}
+}

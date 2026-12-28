@@ -271,6 +271,30 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
   // A menu that was opened lies over what is under it until it is closed.
   const opened = [...document.querySelectorAll('[aria-expanded=true]')].flatMap((e) => [...(e.getAttribute('aria-controls') ?? '').split(/\s+/).map((id) => id && document.getElementById(id)), e.nextElementSibling]);
   const popup = (e: Element) => { for (let c: Element | null = e; c && c !== document.body; c = c.parentElement) if (opened.includes(c) || c.matches('[role=menu], [role=listbox], [role=tooltip], [popover], dialog[open]')) return true; return false; };
+  // Something still fading in is on its way, and one that never ends is not.
+  const arriving = document.getAnimations().filter((a) => a.playState === 'running' && Number.isFinite(Number(a.effect?.getComputedTiming().endTime ?? Infinity))).map((a) => (a.effect as KeyframeEffect).target);
+  // A dialog that does not say it is one: a layer over the whole window, with a
+  // control of its own that can be pressed. What it lies on waits until it is closed.
+  // A menu that slides in is there a moment before its controls can be pressed.
+  // A layer with nothing on it is one that was left behind, and is a finding. The entries
+  // of an open picker can be pressed as well, and only the keyboard's own one says so.
+  const PRESSED = `${CONTROLS}, [role=option], [role=menuitemradio], [role=menuitemcheckbox], [role=treeitem]`;
+  const layers = new Map<Element, boolean>();
+  const isDialog = (cover: Element, e: Element): boolean => {
+    for (let c: Element | null = cover; c && c !== document.body && !c.contains(e); c = c.parentElement) {
+      if (!layers.has(c)) {
+        const whole = [c, ...c.children].some((x) => { const b = x.getBoundingClientRect(); return css(x).position === 'fixed' && b.left <= 0 && b.top <= 0 && b.right >= innerWidth && b.bottom >= innerHeight; });
+        const layer = c;
+        layers.set(c, whole && [...c.querySelectorAll<HTMLElement>(PRESSED)].some((x) => {
+          if (x.checkVisibility() && !off(x) && arriving.some((t) => t && layer.contains(t) && t.contains(x))) return true;
+          const b = x.getBoundingClientRect(); const hit = shown(x) && !off(x) ? document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) : null;
+          return !!hit && x.contains(hit);
+        }));
+      }
+      if (layers.get(c)) return true;
+    }
+    return false;
+  };
   for (const e of controls) {
     if (off(e) || (modal && !modal.contains(e)) || css(e).pointerEvents === 'none') continue;
     bring(e);
@@ -290,7 +314,7 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
       if (hit === e || e.contains(hit) || hit.contains(e) || labels.some((l) => l.contains(hit))) { reached = true; break; }
       cover = hit;
     }
-    if (asked > 0 && !reached && cover && !(popup(cover) && !popup(e))) push('control_covered', e, { coveredBy: where(cover) }, { other: nameOf(cover) || cover.tagName.toLowerCase() });
+    if (asked > 0 && !reached && cover && !(popup(cover) && !popup(e)) && !isDialog(cover, e)) push('control_covered', e, { coveredBy: where(cover) }, { other: nameOf(cover) || cover.tagName.toLowerCase() });
   }
 
   // A control past the edge of the box it is in, with nothing a person can
@@ -431,6 +455,7 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
       else if (/user-scalable\s*=\s*(?:no|0)|maximum-scale\s*=\s*1(?:\.0*)?(?![\d.])/i.test(meta)) push('zoom_locked', document.body, { viewport: meta.slice(0, 120) });
       for (const e of document.querySelectorAll<HTMLElement>('button, a[href], [role=button]')) {
         if (!e.checkVisibility() || e.checkVisibility({ opacityProperty: true }) || e.closest('[aria-hidden=true], [inert]')) continue;
+        if (arriving.some((t) => t?.contains(e))) continue;
         const r = e.getBoundingClientRect(); const name = nameOf(e);
         // Skip links wait for the keyboard, off the page.
         if (r.width >= 16 && r.height >= 16 && r.right > 0 && r.bottom > 0 && name && !/^skip/i.test(name)) { push('hidden_until_hover', e, {}); break; }

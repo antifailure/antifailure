@@ -2,41 +2,38 @@ import type { Post } from "@/lib/blog";
 
 export const MIGRATION_LOCKS: Post = {
   slug: "what-staging-misses-about-migrations",
-  title: "Why migration timing changes with your data",
-  dek: "A migration can pass on staging and still hold a long lock in production. Rehearse it at realistic row counts before you deploy.",
-  summary: "How data volume, query plans, and lock duration affect a Postgres migration.",
+  title: "Why a quick database change can freeze your app",
+  dek: "A change can take a moment on a small test database and block a big one for much longer. Try it on data the size of yours first.",
+  summary: "Why the same Postgres change is quick on a small database and slow on a big one, and how to find out before you ship it.",
   published: "2026-08-29",
-  updated: "2026-09-26",
-  tags: ["Postgres", "Migrations", "Testing"],
+  updated: "2026-12-27",
+  tags: ["Postgres", "Testing"],
   body: (
     <>
-      <p>A schema change can be valid SQL, pass review, and work on staging while still holding a costly lock in production. The difference often lies in the data the statement has to read or rewrite.</p>
-      <p>A small test database helps check correctness. To understand migration cost, you also need realistic row counts, data distributions, and observations from the database while the statement runs.</p>
+      <p>Some database changes are one line long. They pass every test, and then your app stops answering when you ship them. Often the difference is how much data you have.</p>
+      <p>Postgres, a popular database, sometimes has to copy a whole table to make a change. While it does that, nobody can read the table or write to it. This is called a lock. With five orders, it is over before you notice. With millions, your customers wait.</p>
 
-      <h2>Lock mode and lock duration answer different questions</h2>
-      <p>A migration linter can identify statements that request strong locks. The time those locks remain held depends on the work Postgres performs, the available resources, and other activity in the database.</p>
-      <p>That distinction matters for a type change that rewrites a table. The SQL may be a single line, but Postgres has to process the existing rows while holding the required lock.</p>
+      <h2>What to ask about a change</h2>
+      <p>First, does it need a lock that makes people wait? A tool can often tell from the text of the change.</p>
+      <p>Then, how long does the lock last? The text cannot tell you that. It depends on your data, your machine and what else is running.</p>
 
-      <h2>What to carry into a rehearsal</h2>
+      <h2>How to try it first</h2>
       <ul>
-        <li><strong>Row counts.</strong> A rewrite on a large table can take much longer than the same change on a fixture database.</li>
-        <li><strong>Data distribution.</strong> Skew, nulls, and large accounts affect planner choices. Uniform seed data may produce different query plans.</li>
-        <li><strong>Concurrent activity.</strong> Other sessions can wait for a migration or delay its lock acquisition. A quiet branch alone does not reproduce production contention.</li>
-        <li><strong>Environment differences.</strong> Hardware, indexes, and storage conditions affect timing. Treat rehearsal measurements as observations of that environment.</li>
+        <li><strong>Use enough rows.</strong> Copying a big table takes much longer than copying a small one.</li>
+        <li><strong>Use data like yours.</strong> A few very big accounts or many empty fields can change how Postgres does the work.</li>
+        <li><strong>Remember the traffic.</strong> On your live app, other work can make the change wait, or wait for it. A quiet copy does not show that.</li>
+        <li><strong>Remember the machine.</strong> A faster or slower computer gives a different time. Your result is a guide for your live app, and it can be off.</li>
       </ul>
 
-      <h2>What Antifailure measures</h2>
-      <p>Antifailure applies pending migrations to a disposable branch of a masked database. It records statement durations, samples locks from another connection, observes table rewrites, and compares query plans.</p>
-      <p>Lock sampling records the strongest mode held per table, a lower bound on its duration, and whether another session was observed waiting. The report also includes migration lint findings and suggested changes.</p>
-      <p>In a recorded orders-app demo, changing <code>total_cents</code> to <code>bigint</code> rewrote the orders table. The report recorded an <code>AccessExclusiveLock</code> on that table for at least 10.5 seconds. That is a measurement from the demo branch, not a forecast for another database.</p>
+      <h2>What Antifailure does</h2>
+      <p>Antifailure runs your change on a throwaway copy of your database with made-up names. It measures how long each step takes, which tables were locked, and for at least how long. It shows whether anything had to wait, which tables were copied whole, and which database questions may now take longer. It also suggests safer ways to make the change.</p>
+      <p>We recorded one run on our demo shop. The change made the <code>total_cents</code> column of the orders table bigger. The table was locked for at least 9.5 seconds. Your own database will give a different number.</p>
 
-      <h2>Plan the path back</h2>
-      <p>Reverting application code does not undo every schema or data change. Dropping a column removes data; a backfill may create values an older release does not expect.</p>
-      <p>For a column type change, consider an expand-and-contract sequence: add a new column, backfill in batches, move reads and writes, and remove the old column in a later migration. Rehearse the sequence and check compatibility with the previous release.</p>
+      <h2>A safer way to change a column</h2>
+      <p>Do it in small steps. Add a new column. Fill it a few rows at a time. Switch your app to it. Remove the old column last, when nothing uses it any more.</p>
+      <p>Try the steps on a copy too, and check that the last version of your app still works with the changed database. Going back to old code does not bring back data that you deleted.</p>
 
-      <h2>Put the findings in the review</h2>
-      <p>A useful report names the statement, the affected table, the observed lock, and the conditions of the test. Your team can then decide whether to change the migration, adjust its timeout, or gather more evidence before deployment.</p>
-      <p><a href="/docs/concepts/insights">Read the migration rehearsal guide</a> to set up the checks for your repository.</p>
+      <p><a href="/docs/concepts/insights">Read how to test your database changes</a>.</p>
     </>
   ),
 };

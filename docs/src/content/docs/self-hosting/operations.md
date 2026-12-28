@@ -73,7 +73,7 @@ plane records about its own failures](#what-the-control-plane-records-about-its-
 
 ## What the alerts mean
 
-Six of the ten rules in `observability/alerts/antifailure.rules.yml` have a
+Nine of the thirteen rules in `observability/alerts/antifailure.rules.yml` have a
 section here. `ControlPlaneAvailabilityBudgetBurningSlowly`, `ControlPlaneIsSlow`,
 `TheFailureStoreIsLosingFailures` and `TheFailureStoreCannotWrite` do not; read
 their annotations. They read the counters the control plane keeps itself, so they
@@ -116,6 +116,55 @@ The one to act on immediately. An engine treats a rejection as delivery and does
 not send that event again, so every rejected event is permanently lost and the
 environment it described may never advance again in the dashboard. The reason is
 on the ingestion response and in the API log for that batch.
+
+### GitHubDeliveriesAreNotGettingThrough, GitHubDeliveriesWereLost
+
+GitHub sends a webhook delivery once. When this control plane could not take it,
+because the database was away, a handler failed, or a deploy ended the process,
+GitHub writes the failure into its own log and does nothing more. The control
+plane reads that log every minute and counts the failures on the **System health**
+page. It asks for each one again: within about a minute, then after 5 and 15
+minutes, then 1, 4 and 12 hours, six times in all and within the three days
+GitHub keeps it. A delivery the ledger has as handled is never asked for.
+
+A delivery that failed before the control plane began to do this is only counted.
+The page says how many there are. To ask for those as well, set
+`AF_GITHUB_REDELIVER=1`. With `AF_GITHUB_REDELIVER=0` it asks for nothing and only
+counts. The moment it began is `asks_from` in `github_redelivery_sweep`, and a
+restart does not change it.
+
+Set it to `0` while a release from before this setting can still receive
+webhooks, which is during the first rolling upgrade. Before you roll back to such a
+release, set it to `0` or stop the newer one. The older one takes an event that
+comes late for one that happened just now, and could count an approval that was
+withdrawn since.
+
+The first alert means something has been waiting for an hour. The second means a
+delivery was given up on, and what it asked for did not happen, usually a pull
+request's check. The rows say which:
+
+```sql
+SELECT event, action, first_failed_at, asks, last_status, state, reason
+FROM github_redeliveries
+WHERE state <> 'recovered' ORDER BY first_failed_at;
+```
+
+For a pull request, pushing a commit or pressing **Re-run** on the check brings it
+back. After an outage that lost the event a workflow run was waiting for, the
+control plane starts that run again once, because the first one ended with nobody
+to report to.
+
+You can press **Redeliver** in the App's advanced settings yourself. Wait a
+minute after the failure. Within the first minute the control plane may not know
+yet that the event failed, and then it can take an old removal, suspension or
+**Re-run** for one that happened just now. An event that gives access is safe at
+any time, because GitHub is asked first.
+
+### FailedGitHubDeliveriesAreNotBeingRead
+
+No pass has finished for fifteen minutes, so a delivery that fails now is not
+counted anywhere. The log line is `github redelivery sweep`. A wrong
+`AF_GITHUB_APP_ID` or `AF_GITHUB_APP_PRIVATE_KEY` is the usual cause.
 
 ### IngestionHasStopped
 
@@ -501,8 +550,9 @@ own, and would need the engine to report them. `af logs web` and the run
 outcomes on the same page are what you have for that side.
 
 `GET /metrics` on the control plane, in the Prometheus text format. It reads no
-tables: everything exposed is a counter the process kept itself, and several
-replicas each expose their own for Prometheus to sum.
+tables: everything exposed is a number the process kept itself. Several replicas
+each expose their own counters for Prometheus to sum. The two gauges about GitHub
+deliveries are the same number on every replica, so take their maximum.
 
 The dashboard is `observability/dashboards/control-plane.json`, importable as it
 is. Its panels and the alert rules are both checked against the exporter by a

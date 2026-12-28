@@ -11,6 +11,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 )
 
 // The masking run, and it is a different shape from the Postgres one on
@@ -83,6 +84,10 @@ type MaskResult struct {
 	Unclassified []masking.Assignment
 	// CopiedUnchanged names the columns that ship exactly as they were.
 	CopiedUnchanged []string
+	// ReplacedKeys names the columns with JSON in which keys were replaced.
+	ReplacedKeys []verify.ReplacedKeys
+	// Masked is what the scan of the copy has to know.
+	Masked *verify.Masked
 }
 
 // Mask applies a masking plan to a ClickHouse database.
@@ -133,8 +138,9 @@ func Mask(ctx context.Context, url secrets.Value, opts MaskOptions) (MaskResult,
 			"detail", masking.DescribeProblems(plan.Problems))
 	}
 
+	var keys masking.Keys
 	for _, tp := range plan.Tables {
-		rows, values, err := maskTable(ctx, c, byName[tp.Table.Name], tp, opts)
+		rows, values, err := maskTable(ctx, c, byName[tp.Table.Name], tp, opts, &keys)
 		res.Rows += rows
 		res.Values += values
 		if err != nil {
@@ -143,6 +149,8 @@ func Mask(ctx context.Context, url secrets.Value, opts MaskOptions) (MaskResult,
 		res.Tables++
 		progress(fmt.Sprintf("masked %s (%d rows, %d distinct values)", tp.Table.Name, rows, values))
 	}
+	res.ReplacedKeys = keys.Replaced()
+	res.Masked = plan.Masked("")
 	return res, nil
 }
 
@@ -153,7 +161,7 @@ func Mask(ctx context.Context, url secrets.Value, opts MaskOptions) (MaskResult,
 // the row count are checked against it, and only then does the name move. A
 // failure at any point before the exchange leaves the table exactly as it was.
 func maskTable(
-	ctx context.Context, c *client, t table, tp masking.TablePlan, opts MaskOptions,
+	ctx context.Context, c *client, t table, tp masking.TablePlan, opts MaskOptions, keys *masking.Keys,
 ) (rows int64, values int64, err error) {
 	shadow := "__af_shadow_" + safeSuffix(t.name)
 	maps := make([]string, len(tp.Columns))
@@ -177,7 +185,7 @@ func maskTable(
 	}
 
 	for i, a := range tp.Columns {
-		n, err := buildValueMap(ctx, c, t, a, maps[i], opts)
+		n, err := buildValueMap(ctx, c, t, a, maps[i], opts, keys)
 		if err != nil {
 			return 0, values, err
 		}
@@ -243,7 +251,7 @@ func maskTable(
 // buildValueMap reads the distinct values of one column, masks each once, and
 // writes the pairs into a table the rewrite joins against.
 func buildValueMap(
-	ctx context.Context, c *client, t table, a masking.Assignment, name string, opts MaskOptions,
+	ctx context.Context, c *client, t table, a masking.Assignment, name string, opts MaskOptions, keys *masking.Keys,
 ) (int64, error) {
 	transform, ok := masking.Lookup(a.Transform)
 	if !ok {
@@ -255,9 +263,7 @@ func buildValueMap(
 	// customer across both stores because this identity does not name the
 	// store, and a field spelled differently here would be the whole cross
 	// store guarantee quietly broken for ClickHouse only.
-	col := masking.Column{
-		Schema: a.Table.Schema, Table: a.Table.Name, Name: a.Column.Name, Link: a.Link,
-	}
+	col := keys.Column(a.Table, a)
 
 	nullable := a.Column.Nullable
 	var buf bytes.Buffer

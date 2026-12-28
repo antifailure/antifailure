@@ -48,6 +48,21 @@ export function toneForStanding(standing: RunStanding): ChipTone {
   return "neutral";
 }
 
+const SAID_BY_THE_STANDING: Partial<Record<RunStanding, readonly string[]>> = {
+  passed: ["complete", "completed", "succeeded", "success"],
+  failed: ["complete", "completed", "succeeded", "failure"],
+};
+
+/**
+ * The run's own state, for the words beside its outcome, or null when the
+ * outcome already says it. "Passed" beside "complete" is one fact twice.
+ * Anything this does not know is shown.
+ */
+export function stateBeside(standing: RunStanding, state: string, word: string): string | null {
+  if (word === standing || SAID_BY_THE_STANDING[standing]?.includes(state)) return null;
+  return word;
+}
+
 /**
  * How long is left before a twin's lifetime runs out, or how long it has been
  * over.
@@ -157,7 +172,7 @@ export function metricsFor(result: Record<string, unknown> | null): Measurement[
     // persona could not be created, and passed-plus-failed alone renders that
     // as a run with no failures.
     return [
-      { label: "Workflows", value: n("workflows") },
+      { label: "Tasks", value: n("workflows") },
       { label: "Passed", value: n("workflows_passed") },
       { label: "Failed", value: n("workflows_failed") },
       { label: "Flaky", value: n("workflows_flaky") },

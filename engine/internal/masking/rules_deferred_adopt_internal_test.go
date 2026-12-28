@@ -86,7 +86,8 @@ func TestDraftLeavesADefaultChildOfARewrittenParentToThePlanner(t *testing.T) {
 	tables[0].Columns[0].Nullable = false
 	rs, err := NewRuleSet(nil)
 	require.NoError(t, err)
-	first := rs.Assign(tables)
+	// The way af mask init reads it, with the keys planned.
+	first := rs.WithDeferredKeys().Assign(tables)
 	rules := DraftRules(tables, first)
 	var names []string
 	for _, r := range rules {

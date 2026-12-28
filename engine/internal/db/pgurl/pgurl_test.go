@@ -152,9 +152,8 @@ func TestNewRefusesARoleThatCannotCreateDatabases(t *testing.T) {
 	ctx := context.Background()
 	requireSuperuser(t, admin)
 
-	const role = "af_pgurl_test_nocreate"
-	execAdmin(t, admin, "DROP ROLE IF EXISTS "+role)
-	execAdmin(t, admin, fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD 'test' NOCREATEDB", role))
+	role := testRole()
+	execAdmin(t, admin, fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD %s NOCREATEDB", role, testVerifier(t, "test")))
 	t.Cleanup(func() { execAdmin(t, admin, "DROP ROLE IF EXISTS "+role) })
 
 	_, err := New(ctx, Options{
@@ -239,6 +238,7 @@ func TestBranchRefusesAGoldenNothingScanned(t *testing.T) {
 	// must not then happen is that anybody branches it: the branch would carry
 	// production data that no scan ever looked at.
 	spec := testSpec()
+	spec.Version = p.major
 	spec.Verify = nil
 	gv, err := p.RefreshGolden(ctx, spec)
 	require.NoError(t, err)
@@ -408,6 +408,18 @@ func TestARefreshSurvivesAConnectionTheMaskingLeftOpen(t *testing.T) {
 	require.NotEmpty(t, gv.ID)
 }
 
+// The rules hash of a seed command is a label with a hyphen in it.
+func TestASeedCommandMakesAGolden(t *testing.T) {
+	p, ctx := newProvider(t)
+	spec := testSpec()
+	spec.Version, spec.RulesHash = p.major, "seed-0d1f2a3b4c"
+	gv, err := p.RefreshGolden(ctx, spec)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = p.DestroyGolden(context.Background(), gv.ID) })
+	require.Equal(t, "seed-0d1f2a3b4c", gv.RulesHash)
+	require.NoError(t, openAs(t, p, branchOf(t, p, gv.ID, testRole())).Ping(ctx))
+}
+
 func TestARefreshSweepsACandidateNothingCanBeUsing(t *testing.T) {
 	p, ctx := newProvider(t)
 
@@ -422,11 +434,16 @@ func TestARefreshSweepsACandidateNothingCanBeUsing(t *testing.T) {
 		CreatedAt: time.Now().Add(-24 * time.Hour).UTC(),
 	}))
 
-	refresh(t, p, ctx)
-
-	_, found, err := p.lookup(ctx, name)
-	require.NoError(t, err)
-	require.False(t, found, "an abandoned candidate survived a refresh, so a killed run leaks a copy of production")
+	// A refresh leaves old candidates alone while another one runs on the same
+	// server, and other packages refresh there too. The next refresh takes them.
+	found := true
+	for end := time.Now().Add(2 * time.Minute); found && time.Now().Before(end); {
+		refresh(t, p, ctx)
+		var err error
+		_, found, err = p.lookup(ctx, name)
+		require.NoError(t, err)
+	}
+	require.False(t, found, "an abandoned candidate survived every refresh, so a killed run leaks a copy of production")
 }
 
 // helpers
@@ -850,4 +867,20 @@ func replaceDatabase(t *testing.T, raw, name string) string {
 	require.NoError(t, err)
 	u.Path = "/" + name
 	return u.String()
+}
+
+func TestActiveCandidateSurvivesSweep(t *testing.T) {
+	p, ctx := newProvider(t)
+	visitor := *p
+	visitor.clock = clock.NewFake(p.clock.Now().Add(7 * time.Hour))
+	spec := testSpec()
+	spec.Version = p.major
+	spec.Mask = func(ctx context.Context, conn secrets.Value) error {
+		visitor.sweepCandidates(ctx)
+		queryURL(t, conn.Reveal(), "SELECT 1", new(int))
+		return nil
+	}
+	g, err := p.RefreshGolden(ctx, spec)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = p.DestroyGolden(ctx, g.ID) })
 }

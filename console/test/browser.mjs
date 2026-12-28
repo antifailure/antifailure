@@ -45,7 +45,22 @@ export function findBrowser() {
   return null;
 }
 
+const STARTS = 3;
+
+/** A Chrome that is up. On a busy machine one sometimes hangs while it starts and
+ *  the next one comes up at once, so a start that failed is made again from new. */
 export async function launch(binary) {
+  for (let turn = 1; ; turn++) {
+    try {
+      return await start(binary);
+    } catch (error) {
+      if (turn === STARTS) throw error;
+      console.error(`start ${turn} of ${STARTS} failed, starting another: ${error.message}`);
+    }
+  }
+}
+
+async function start(binary) {
   const profile = mkdtempSync(path.join(os.tmpdir(), "af-console-layout-"));
   const child = spawn(
     binary,

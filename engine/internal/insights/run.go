@@ -255,6 +255,8 @@ type Options struct {
 
 // Full is every check's answer.
 type Full struct {
+	// Skipped is independent of whether a rehearsal was available.
+	Skipped []SkippedMigration `json:"skipped,omitempty"`
 	// Stats is what the database noticed while the environment ran.
 	Stats Report `json:"stats"`
 	// Plans are this run's plans, for saving as somebody else's baseline.
@@ -302,7 +304,11 @@ func (f Full) IsBlocked() bool { return len(f.Blocked) > 0 }
 
 // Clean reports whether every check that ran found nothing.
 func (f Full) Clean() bool {
-	if f.Rehearsal != nil && (f.Rehearsal.Failed || len(f.Rehearsal.Lint) > 0) {
+	if len(f.Skipped) > 0 {
+		return false
+	}
+	if f.Rehearsal != nil && (f.Rehearsal.Failed || len(f.Rehearsal.Lint) > 0 || len(f.Rehearsal.Records) > 0 ||
+		len(f.Rehearsal.RecordsUnread) > 0) {
 		return false
 	}
 	if f.Regression != nil && !f.Regression.Empty() {
@@ -402,6 +408,9 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 			}
 			Extrapolate(&r, opts.Volume, opts.VolumeReason)
 			f.Rehearsal = &r
+			if r.Declined {
+				f.Blocked = append(f.Blocked, "the migrations were not checked: "+r.Error)
+			}
 			if r.Tool == ToolNone {
 				// The rehearsal ran and had nothing to rehearse, which is
 				// the same defect wearing different clothes: discovery
@@ -414,7 +423,7 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 				// A project that genuinely has no migrations says so, and
 				// the message names all three ways to say it.
 				blocked := "no migration tool was recognised anywhere in this repository, so " +
-					"the rehearsal had nothing to rehearse. Name the directory under " +
+					"the migration test had nothing to test. Name the directory under " +
 					"database.migrations, or turn the check off with " +
 					"insights.migration_rehearsal: false, or pass --no-rehearsal for one run"
 				f.Missing = append(f.Missing, blocked)

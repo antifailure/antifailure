@@ -521,6 +521,10 @@ export async function buildExport(
         why: 'stored as a hash and as ciphertext, and an export carrying either would be a way into your CI',
       },
       {
+        what: 'the timers and alerts of your repositories',
+        why: 'an address that alerts go to is a credential. The Alerts page shows everything else about them',
+      },
+      {
         what: 'session tokens',
         why: 'the same reason, and they expire anyway',
       },
@@ -529,6 +533,12 @@ export async function buildExport(
         why:
           'they are the per-run telemetry behind the runs above, they are partitioned by month, ' +
           'and a complete copy would be far larger than everything else here put together',
+      },
+      {
+        what: 'the history of each check',
+        why:
+          'what every check said in every run is not in this file yet. The Runs page shows it, ' +
+          'and deleting the organization deletes it with everything else',
       },
       {
         what: 'artifacts and reports',
@@ -562,12 +572,12 @@ function readme(doc: ExportDocument): string {
     '## What is in here',
     '',
     'The whole export is one JSON document. Every reference in it is the name you already',
-    'use: a repository is `owner/name`, a person is their login, an environment is its env id.',
+    'use: a repository is `owner/name`, a person is their login, an app copy is its env id.',
     'There is no internal identifier anywhere in the file.',
     '',
     '`files` holds text keyed by path, and those are the parts you can put straight back:',
     '',
-    '- `repositories/<owner>/<name>/masking.yaml` is a masking file the engine reads as it is.',
+    '- `repositories/<owner>/<name>/masking.yaml` is a masking file the af command reads as it is.',
     '  Commit it at the root of that repository and `af test` uses it.',
     '- `repositories/<owner>/<name>/egress.yaml` and `egress.yaml` are the `egress:` block from',
     '  `antifailure.yaml`. Paste the contents into that file.',

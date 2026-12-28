@@ -66,7 +66,7 @@ func TestParse_RejectsAScenarioWithNoPathAndABadStartAfter(t *testing.T) {
 		"    - path: a.yaml\n      start_after: soon\n"
 	msg := messages(problems(t, mustFail(t, body)))
 	require.Contains(t, msg, "The scenario has no path.")
-	require.Contains(t, msg, `The value "soon" is not a duration.`)
+	require.Contains(t, msg, `"soon" is not a duration.`)
 }
 
 func TestParse_AcceptsAScenarioTheEngineWouldRun(t *testing.T) {
@@ -361,4 +361,13 @@ load:
 	}, held,
 		"a delete almost always carries an id, so an unsafe list that only blocks the "+
 			"top level blocks the one case nobody sends")
+}
+
+func TestServiceCannotRequestPgurlAdmin(t *testing.T) {
+	for _, body := range []string{
+		minimal + "    env:\n      - name: PGURL_ADMIN_URL\ndatabase:\n  provider: pgurl\n",
+		minimal + "    env:\n      - name: OTHER\n        from: MY_ADMIN\ndatabase:\n  provider: pgurl\n  api_key_env: MY_ADMIN\n",
+	} {
+		require.Contains(t, messages(problems(t, mustFail(t, body))), "pgurl admin login")
+	}
 }

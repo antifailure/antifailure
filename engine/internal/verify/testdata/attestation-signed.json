@@ -15,7 +15,9 @@
         "column": "email",
         "detector": "email",
         "example": "looks like an email address",
-        "rows": 3
+        "rows": 3,
+        "read": 4,
+        "keep": "- {rule}"
       }
     ],
     "skipped": [
@@ -33,11 +35,41 @@
     ],
     "unruled": [
       "public.users.plan"
+    ],
+    "definitions": [
+      "the function public.notify holds what looks like real data (email)"
+    ],
+    "not_looked_at": [
+      "the server's log"
+    ],
+    "replaced_keys": [
+      {
+        "column": "public.users.settings",
+        "keys": 1000,
+        "more": true,
+        "keep": "keep_keys: true"
+      }
+    ],
+    "kept": [
+      {
+        "schema": "public",
+        "table": "users",
+        "column": "nick",
+        "looks": "person-name",
+        "rows": 3,
+        "read": 4,
+        "all": true,
+        "cut": true,
+        "later": {
+          "email": 2
+        },
+        "decided": true
+      }
     ]
   },
   "golden": "gv_20260913120000000000_c47a6bd6",
   "rules_hash": "c47a6bd655fef26e",
   "provenance": "gp1-0123456789abcdef0123",
   "public_key": "GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=",
-  "signature": "P+AJjDj3b8/xEn5R41YJAH8OG8WcplOwsMKfznjzvYghaqp6QkYIcwf7iQDEmvXt2nTl2xGkYOPDmQlaTOtPDQ=="
+  "signature": "hENtE1YSjC1Pmi1+cxqlrqBdwGxhfZdW+scP+m6vZ+qqDWK2CqCXAcRiURnrnU8NLZS+wuT63vsXPypnmvWFAw=="
 }

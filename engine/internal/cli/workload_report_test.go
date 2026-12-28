@@ -43,6 +43,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -223,7 +224,7 @@ func reporterAndOutput(t *testing.T, url string) (*hostedReporter, *clock.Fake, 
 			return ""
 		},
 	}
-	h, err := newHostedReporter(e, stateDir, "pr-42")
+	h, err := newHostedReporter(e, stateDir, "pr-42", "", "")
 	require.NoError(t, err)
 	require.NotNil(t, h, "a token was configured and no reporter was built")
 	t.Cleanup(h.Close)
@@ -811,7 +812,7 @@ func TestWithNoTokenNothingIsBuiltAndNothingIsSent(t *testing.T) {
 		Redactor: redact.New(),
 		Getenv:   func(string) string { return "" },
 	}
-	h, err := newHostedReporter(e, t.TempDir(), "pr-42")
+	h, err := newHostedReporter(e, t.TempDir(), "pr-42", "", "")
 	require.NoError(t, err)
 	require.Nil(t, h)
 
@@ -914,3 +915,86 @@ func TestAControlPlaneThatCannotReportCancelsSaysSoOnce(t *testing.T) {
 // flat collapses every run of whitespace to one space, so an assertion about a
 // sentence is not also an assertion about the terminal's wrap width.
 func flat(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// ---------------------------------------------------------------------------
+// The timer
+// ---------------------------------------------------------------------------
+
+// A run the timer started reports with the identity GitHub gives the job, so a
+// repository needs no secret for it. Any other run is held under a lease by one
+// token, and does not.
+func TestARunOfTheTimerReportsWithTheIdentityOfTheJob(t *testing.T) {
+	const id = "scheduled-" + testRunID
+	var traded int
+	f, _ := newFakePlane(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/identity":
+			_, _ = w.Write([]byte(`{"value":"signed-by-github"}`))
+		case controlplane.EngineTokenPath:
+			require.Equal(t, "Bearer signed-by-github", r.Header.Get("authorization"))
+			traded++
+			_, _ = w.Write([]byte(`{"token":"aft_` + strings.Repeat("b", 40) + `"}`))
+		default:
+			require.Equal(t, "Bearer aft_"+strings.Repeat("b", 40), r.Header.Get("authorization"))
+			f.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	e := &Env{
+		Out: NewOutput(&bytes.Buffer{}, &bytes.Buffer{}), Clock: clock.New(), Redactor: redact.New(),
+		Getenv: func(k string) string {
+			return map[string]string{
+				"AF_CONTROL_PLANE_URL":           srv.URL,
+				"ACTIONS_ID_TOKEN_REQUEST_URL":   srv.URL + "/identity?v=1",
+				"ACTIONS_ID_TOKEN_REQUEST_TOKEN": "runner",
+			}[k]
+		},
+	}
+
+	other, err := newHostedReporter(e, t.TempDir(), "pr-42", testRunID, "")
+	require.NoError(t, err)
+	require.Nil(t, other, "a run held under a lease must not report with a token that changes")
+
+	root := t.TempDir()
+	git := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("commit", "-q", "--allow-empty", "-m", "one")
+	head := git("rev-parse", "HEAD")
+	h, err := newHostedReporter(e, t.TempDir(), "main-1", id, root)
+	require.NoError(t, err)
+	require.NotNil(t, h)
+	h.Claim(context.Background(), id, workload.BrowserWorkflow)
+	ctx := h.Start(context.Background(), workload.BrowserWorkflow)
+	h.Finish(ctx, resultFor(workload.StateSucceeded, workload.VerdictPass))
+
+	sent := f.sent()
+	require.Len(t, sent, 2)
+	require.Equal(t, "workload.started", sent[0].Type)
+	require.Equal(t, id, sent[0].Payload["workload_run_id"])
+	require.Equal(t, "workload.finished", sent[1].Type)
+	require.Equal(t, id, sent[1].Payload["workload_run_id"])
+	require.Equal(t, 1, traded)
+	// The control plane takes the run only from a job that has the commit it was
+	// started for.
+	require.Equal(t, head, sent[0].Payload["checked_out"])
+	require.Equal(t, head, sent[1].Payload["checked_out"])
+
+	// A token that is set as well proves nothing about the job, and is not used.
+	getenv := e.Getenv
+	e.Getenv = func(k string) string {
+		if k == "AF_CONTROL_PLANE_TOKEN" {
+			return "aft_" + strings.Repeat("c", 40)
+		}
+		return getenv(k)
+	}
+	h, err = newHostedReporter(e, t.TempDir(), "main-1", id, root)
+	require.NoError(t, err)
+	h.Claim(context.Background(), id, workload.BrowserWorkflow)
+	h.Finish(h.Start(context.Background(), workload.BrowserWorkflow), resultFor(workload.StateSucceeded, workload.VerdictPass))
+	require.Equal(t, 2, traded)
+}

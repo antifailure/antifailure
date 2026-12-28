@@ -107,7 +107,7 @@ func (c *Client) ClaimWorkload(ctx context.Context, envID string) (*WorkloadRun,
 	}
 
 	var out claimResponse
-	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+	if err := decodeAnswer(res.Body, &out); err != nil {
 		return nil, fmt.Errorf("controlplane: the response was not the expected shape: %w", err)
 	}
 	if out.Run == nil {
@@ -201,7 +201,7 @@ func (c *Client) Heartbeat(ctx context.Context, runID string) (*bool, error) {
 	}
 
 	var out heartbeatResponse
-	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+	if err := decodeAnswer(res.Body, &out); err != nil {
 		return nil, fmt.Errorf("controlplane: the response was not the expected shape: %w", err)
 	}
 	return out.CancelRequested, nil

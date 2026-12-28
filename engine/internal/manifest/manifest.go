@@ -230,7 +230,7 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 	}
 	if doc.Kind == 0 {
 		return nil, &Errors{Path: displayPath, Problems: []Problem{{
-			Message: "The manifest is empty.",
+			Message: "antifailure.yaml is empty.",
 			Hint:    "Run 'af init' to generate one from your repository.",
 		}}}
 	}
@@ -247,8 +247,8 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 		// document to it would defeat the check entirely. A document this
 		// large is not a manifest, so refusing is both safe and correct.
 		return nil, &Errors{Path: displayPath, Problems: []Problem{{
-			Message: fmt.Sprintf("The manifest has more than %d nodes.", maxNodes),
-			Hint:    "A manifest describes services; it does not contain them. This is almost always a generated or checked in file that does not belong here.",
+			Message: fmt.Sprintf("antifailure.yaml has more than %d nodes.", maxNodes),
+			Hint:    "antifailure.yaml describes services. It does not contain them. This is almost always a generated or checked in file that does not belong here.",
 		}}}
 	}
 	if aliasProblem != nil {
@@ -295,7 +295,16 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 	m.Version = version
 	// Recorded before normalize, which fills defaults in: ChecksOnly reads the
 	// keys the author wrote, not the sections normalization gave values to.
-	m.SetDeclaredKeys(topLevelKeys(&doc))
+	keys := topLevelKeys(&doc)
+	if declaredAt(&doc, "load.enabled") {
+		keys = append(keys, "load.enabled")
+	}
+	m.SetDeclaredKeys(keys)
+	for i, s := range m.Services {
+		if n := nodeAt(&doc, fmt.Sprintf("services[%d].port", i)); n != nil && s.Port > 0 {
+			m.Services[i].PortGuessed = n.LineComment == portNote(s.Port)
+		}
+	}
 
 	normalize(&m, root)
 	if problems := validate(&m, &doc, root); len(problems) > 0 {
@@ -347,7 +356,7 @@ func afterManifest(dec *yaml.Decoder, displayPath string) error {
 		}
 		return &Errors{Path: displayPath, Problems: []Problem{{
 			Line: content.Line, Column: content.Column,
-			Message: "The manifest holds a second YAML document, and nothing in it would be read.",
+			Message: "antifailure.yaml holds a second YAML document, and nothing in it would be read.",
 			Hint:    "Remove the '---' before it and keep every section in one document.",
 		}}}
 	}
@@ -400,7 +409,7 @@ func findAlias(n *yaml.Node, path string, budget *int) *Problem {
 	if n.Kind == yaml.AliasNode {
 		return &Problem{
 			Line: n.Line, Column: n.Column, Path: path,
-			Message: "YAML anchors and aliases are not allowed in a manifest.",
+			Message: "YAML anchors and aliases are not allowed in antifailure.yaml.",
 			Hint:    "Write the value out. Expansion is how a small file becomes a large one.",
 		}
 	}
@@ -420,8 +429,8 @@ func checkDepth(n *yaml.Node, path string, depth int, budget *int) *Problem {
 	if depth > maxDepth {
 		return &Problem{
 			Line: n.Line, Column: n.Column, Path: path,
-			Message: fmt.Sprintf("The manifest nests deeper than %d levels.", maxDepth),
-			Hint:    "Nothing in a manifest needs that depth; this usually means a generated file.",
+			Message: fmt.Sprintf("antifailure.yaml nests deeper than %d levels.", maxDepth),
+			Hint:    "Nothing in antifailure.yaml needs that depth. This usually means a generated file.",
 		}
 	}
 	for _, c := range n.Content {
@@ -443,6 +452,7 @@ func unknownFieldProblems(err error, doc *yaml.Node) []Problem {
 		return nil
 	}
 	out := make([]Problem, 0, min(len(te.Errors), maxProblems))
+	used := map[*yaml.Node]bool{}
 	for _, msg := range te.Errors {
 		if len(out) >= maxProblems {
 			out = append(out, Problem{
@@ -451,6 +461,10 @@ func unknownFieldProblems(err error, doc *yaml.Node) []Problem {
 				Hint: "Fix these first; the rest are often the same mistake repeated.",
 			})
 			break
+		}
+		if p, ok := typeProblem(msg, doc, used); ok {
+			out = append(out, p)
+			continue
 		}
 		p := Problem{Message: cleanOne(msg)}
 		if l, ok := parseLine(msg); ok {
@@ -461,7 +475,7 @@ func unknownFieldProblems(err error, doc *yaml.Node) []Problem {
 			if near := suggest(field, keysAt(doc, p.Line)); near != "" {
 				p.Hint = fmt.Sprintf("Did you mean %q?", near)
 			} else {
-				p.Hint = "The manifest reference lists every key. Unknown keys are refused so that a typo cannot silently change an environment."
+				p.Hint = "The antifailure.yaml reference lists every key. Unknown keys are refused so that a typo cannot silently change an app copy."
 			}
 		}
 		out = append(out, p)
@@ -577,7 +591,7 @@ var knownKeys = []string{
 	"version", "name", "services", "database", "datastores", "egress", "personas", "auth", "workflows",
 	"invariants", "insights", "change", "explore", "fidelity",
 	"load", "policy", "runtime", "github", "infrastructure", "stacks", "workspace", "var_files",
-	"path", "kind", "build", "command", "port", "health_path", "health_timeout",
+	"path", "kind", "build", "command", "port", "health_path", "health_timeout", "optional",
 	"env", "replicas", "resources", "schedule", "method", "migrate", "depends_on",
 	"strategy", "dockerfile", "target", "context", "image", "external", "args", "allow_hosts",
 	"required", "sandbox", "value", "from", "scope", "cpu", "memory",
@@ -644,6 +658,7 @@ var knownKeys = []string{
 	// the list itself, what counts as a pass, what the result depends on, and
 	// the policy key for a failing one.
 	"checks", "expect_exit", "inputs", "check_failed", "unevaluated",
+	"must_happen", "invariant_healed", "always",
 	"masking", "cleanup", "review", "security",
 	"p95_increase", "error_rate", "query_count_increase", "require",
 	"ttl", "max_ttl", "idle_sleep", "domain", "namespace_prefix", "kubeconfig_context",
@@ -682,7 +697,7 @@ var knownKeys = []string{
 	"headroom_bytes", "max_fill_bytes", "delay", "jitter", "writers", "commits_before_fault",
 	"synchronous_commit", "recovery_timeout", "chaos_failure", "chaos_unverified",
 	// The interface block. enabled, duration, ignore, kind and path are above.
-	"ui", "reason",
+	"ui", "reason", "service_crash",
 }
 
 func editDistance(a, b string) int {
@@ -811,4 +826,18 @@ func topLevelKeys(doc *yaml.Node) []string {
 		keys = append(keys, root.Content[i].Value)
 	}
 	return keys
+}
+
+// Include the number so that editing just the value clears the guess.
+func portNote(port int) string {
+	return fmt.Sprintf("# Starting point. af init guessed port %d.", port)
+}
+
+// MarkPortGuesses puts the note beside the value it describes.
+func MarkPortGuesses(doc *yaml.Node, services []schema.Service) {
+	for i, s := range services {
+		if s.PortGuessed && s.Port > 0 {
+			nodeAt(doc, fmt.Sprintf("services[%d].port", i)).LineComment = portNote(s.Port)
+		}
+	}
 }

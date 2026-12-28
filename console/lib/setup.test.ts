@@ -40,7 +40,7 @@ test("an opened setup names the pull request and links to it", () => {
 
 test("a present workflow is a pass with nothing to do", () => {
   const line = describeSetup(row({ state: "present" }));
-  assert.equal(line.label, "Workflow present");
+  assert.equal(line.label, "Set up");
   assert.equal(line.tone, "pass");
   assert.equal(line.href, null);
   assert.equal(line.detail, null);

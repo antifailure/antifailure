@@ -25,22 +25,23 @@ type observeDecisions func(ctx context.Context, limit int) (decisions []local.De
 
 // newInspectEgressTool builds inspect_egress_firewall.
 //
-// Synchronous and read only. It observes what already happened rather than
-// running an experiment, so there is nothing to submit and nothing to poll.
+// Synchronous. It observes what already happened rather than running an
+// experiment, so there is nothing to submit and nothing to poll. Not read only,
+// because it brings the copy up to date with the code first.
 func newInspectEgressTool(p *Project, observe observeDecisions) *Tool {
 	return &Tool{
-		Name:     "inspect_egress_firewall",
-		Title:    "Check what the environment reached outside",
-		ReadOnly: true,
-		Description: "Report which outside hosts the environment may reach, which ones it did " +
-			"reach, and whether the network rules held. For each call under a sandbox " +
-			"rule, it says whether your app's own key was swapped for a sandbox key " +
-			"or was sent out. Call it after a test run, or when an outside call " +
-			"fails. You can also pass requests in probe to learn what the rules would " +
-			"do with each. That needs no running environment and sends nothing. The " +
-			"rules come from antifailure.yaml and cannot be changed from here. If the " +
-			"log cannot be read, the result is INCONCLUSIVE and the counts are left " +
-			"out. It changes nothing.",
+		Name:  "inspect_egress_firewall",
+		Title: "Check which outside calls your app made",
+		Description: "Report which outside hosts the app copy may reach, which ones it did " +
+			"reach, and whether the network rules (egress in antifailure.yaml) held. For " +
+			"each call under a sandbox rule, it says whether your app's own key was " +
+			"swapped for a sandbox key or was sent out. Call it after a test run, or when " +
+			"an outside call fails. You can also pass requests in probe to learn what the " +
+			"rules would do with each. That needs no running app copy and sends nothing. " +
+			"The rules come from antifailure.yaml and cannot be changed from here. If the " +
+			"log cannot be read, the result is INCONCLUSIVE and the counts are left out. " +
+			"If you edited the code, it first rebuilds the services that changed, and it " +
+			"is INCONCLUSIVE until the new code has been used.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -48,8 +49,8 @@ func newInspectEgressTool(p *Project, observe observeDecisions) *Tool {
 				"project_id": projectIDSchema(),
 				"probe": {
 					Type: "array", MaxItems: 20,
-					Description: "Optional. Requests to check against the rules, each with a method and a " +
-						"URL. Nothing is sent, and no environment is needed.",
+					Description: "Optional. Requests to check against the rules, each with a " +
+						"method and a URL. Nothing is sent, and no app copy is needed.",
 					Items: &Schema{
 						Type:     "object",
 						Required: []string{"method", "url"},
@@ -101,6 +102,8 @@ type egressResult struct {
 	Probes       []probeResultDoc `json:"probes,omitempty"`
 	Metrics      []Metric         `json:"metrics,omitempty"`
 	EvidenceNote string           `json:"evidence_note,omitempty"`
+	// Copy says which code the running copy had. Absent when the call used no copy.
+	Copy *copyDoc `json:"copy,omitempty"`
 }
 
 type egressPolicyDoc struct {
@@ -137,7 +140,11 @@ type containmentDoc struct {
 	Substituted int `json:"credential_substituted"`
 	// Unsubstituted is the count this tool exists to report.
 	Unsubstituted int `json:"sandbox_credential_not_substituted"`
-	HostOnly      int `json:"decided_on_host_only"`
+	// FromPages is how many of those a page in the test browser sent, and Unknown is
+	// how many of a page's calls went through a connection nobody read.
+	FromPages int `json:"sandbox_credential_sent_by_a_page"`
+	Unknown   int `json:"page_calls_credential_unknown"`
+	HostOnly  int `json:"decided_on_host_only"`
 	// Stream and StreamHosts are the connections nothing looked inside,
 	// because they were not HTTP. Reported separately from host_only, which
 	// they are always part of, because host_only says a path was not seen and
@@ -199,8 +206,8 @@ func inspectEgress(
 		// validator, and the safety subsystem is therefore not established.
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The project's egress policy did not compile, so this server cannot " +
-				"say what the environment is allowed to reach.",
+			Detail: "The network rules under egress in antifailure.yaml could not be used, so " +
+				"this server cannot say what the app copy may reach.",
 			wrapped: err,
 		}
 	}
@@ -220,7 +227,13 @@ func inspectEgress(
 		}
 	}
 
+	ctx, use := withCopyUse(ctx)
+	// Asking what the rules would do needs no copy, so it does not rebuild one.
+	use.asIs = len(probes) > 0
 	decisions, available, obsErr := observe(ctx, limit)
+	if fault := notCurrentFault(obsErr); fault != nil {
+		return nil, fault
+	}
 	out.Observed = available
 	var findings []report.Finding
 
@@ -230,10 +243,10 @@ func inspectEgress(
 		// or reporting zero requests as though that were a measurement, would
 		// be a monitoring failure presented as a clean bill of health.
 		out.Verdict = VerdictInconclusive
-		out.Unavailable = unavailableReason(obsErr)
-		out.Summary = "The decision log could not be read, so this says nothing about what " +
-			"the environment reached. The declared policy below is what the manifest asks " +
-			"for, not evidence that it was enforced. " + out.Unavailable
+		out.Unavailable, out.Copy = unavailableReason(obsErr), use.answer()
+		out.Summary = "The log of outside calls could not be read, so this says nothing about " +
+			"what the app copy reached. The rules below are what antifailure.yaml asks " +
+			"for. They do not prove that the rules were applied. " + out.Unavailable
 		out.Findings = boundFindings(nil)
 		return out, nil
 	}
@@ -242,17 +255,21 @@ func inspectEgress(
 	doc := describeContainment(c)
 	out.Containment = &doc
 
+	// Each finding's Where is rebuilt from the hosts themselves rather than
+	// cleaned as the joined string the egress package wrote. A host is the
+	// application's to choose, and one with a comma in it would split into
+	// pieces that each pass as a name.
+	summary := egress.Summarise(decisions)
 	if f := egress.CredentialFinding(c); f != nil {
+		f.Where = safeHostList(summary.UnsubstitutedHosts)
 		findings = append(findings, *f)
 	}
 	// The same surprise detection af ci uses, ranked by the same manifest
 	// policy, so the two cannot disagree about what counts as a surprise.
-	if f := egress.Finding(egress.Summarise(decisions), p.Gate); f != nil {
+	if f := egress.Finding(summary, p.Gate); f != nil {
+		f.Where = safeHostList(summary.Surprises)
+		f.Detail += " The base branch was not asked here, so this may be older than the change. af ci compares the two."
 		findings = append(findings, *f)
-	}
-	for i := range findings {
-		// The application chose which hosts it calls.
-		findings[i].Where, _ = safeIdentifierList(findings[i].Where)
 	}
 	out.Findings = boundFindings(findings)
 	out.Metrics = egressMetrics(c)
@@ -268,23 +285,35 @@ func inspectEgress(
 		out.Verdict = VerdictPass
 	}
 	out.Summary = egressSummary(c, fail, warn, len(decisions))
+	out.Verdict, out.Summary, out.Copy = use.settled(ctx, p, out.Verdict, out.Summary)
 
 	if c.Total > 0 {
-		out.EvidenceNote = "The full decision log is on the environment. Read it with " +
-			"af net log -o json, which now carries the substitution and rate limit fields " +
-			"this summary is built from."
+		out.EvidenceNote = "The app copy has the full log of outside calls. Read it with af " +
+			"net log -o json."
 	}
 	return out, nil
+}
+
+// safeHostList writes a list of hosts as one line, for a finding's Where and
+// for the summary: each one checked, each named once, and no more of them than
+// the list of hosts itself shows.
+func safeHostList(hosts []string) string {
+	shown, more := safeHosts(hosts, maxHostsReported)
+	line := strings.Join(shown, ", ")
+	if more > 0 {
+		line += fmt.Sprintf(" and %d more", more)
+	}
+	return line
 }
 
 // unavailableReason turns an observation failure into one sentence, without
 // letting an engine error string reach the caller verbatim.
 func unavailableReason(err error) string {
 	if err == nil {
-		return "No environment is running for this branch, so there is no decision log yet. " +
-			"Bring one up with af up."
+		return "No app copy is running for this branch, so there is no log of outside calls " +
+			"yet. Start one with af up."
 	}
-	return withCause("The environment's decision log could not be read.", err)
+	return withCause("The app copy's log of outside calls could not be read.", err)
 }
 
 func describePolicy(eng *policy.Engine) egressPolicyDoc {
@@ -300,9 +329,9 @@ func describePolicy(eng *policy.Engine) egressPolicyDoc {
 		shown = shown[:maxRulesReported]
 		doc.Truncated = true
 		doc.Note = fmt.Sprintf(
-			"This project declares %d rules and the %d most specific are shown. "+
-				"They are listed in the order that decides, so the ones withheld are the "+
-				"least specific. Use af net policy for the whole list.",
+			"This project has %d rules and the %d most specific are shown. They are listed in "+
+				"the order that decides, so the ones left out are the least specific. Use "+
+				"af net policy for the whole list.",
 			len(rules), maxRulesReported)
 	}
 	for _, r := range shown {
@@ -332,22 +361,30 @@ func describeContainment(c egress.Containment) containmentDoc {
 		Decisions: c.Total, Allowed: c.Allowed, Refused: c.Refused,
 		Captured: c.Captured, Mocked: c.Mocked, Sandbox: c.Sandbox,
 		Substituted: c.Substituted, Unsubstituted: c.SandboxUnsubstituted,
-		HostOnly: c.HostOnly, Stream: c.Stream, StreamHosts: c.StreamHosts,
+		FromPages: c.BrowserUnsubstituted, Unknown: c.BrowserUnknown,
+		HostOnly: c.HostOnly, Stream: c.Stream,
 		RateLimited: c.RateLimited, HeldMs: c.WaitedMs,
 		HostsTotal: len(c.Hosts),
 	}
+	var more int
+	doc.StreamHosts, more = safeHosts(c.StreamHosts, maxHostsReported)
 	hosts := c.Hosts
 	if len(hosts) > maxHostsReported {
 		hosts = hosts[:maxHostsReported]
 		doc.Truncated = true
 		doc.Note = fmt.Sprintf(
-			"%d hosts were reached and the %d most notable are shown, worst first: any "+
-				"host that carried an unreplaced credential comes first, then any the "+
-				"manifest does not declare.", len(c.Hosts), maxHostsReported)
+			"%d hosts were reached and the %d most notable are shown, worst first: any host "+
+				"that got a key which was not swapped comes first, then any that "+
+				"antifailure.yaml does not list.", len(c.Hosts), maxHostsReported)
+	}
+	if more > 0 {
+		doc.Note = strings.TrimSpace(doc.Note + fmt.Sprintf(
+			" For %d hosts only the name was checked and not the content of the calls. The "+
+				"first %d are listed, in name order.", len(c.StreamHosts), len(doc.StreamHosts)))
 	}
 	for _, h := range hosts {
 		doc.Hosts = append(doc.Hosts, hostDoc{
-			Host: h.Host, Modes: h.Modes, Requests: h.Requests,
+			Host: safeHost(h.Host), Modes: h.Modes, Requests: h.Requests,
 			Allowed: h.Allowed, Refused: h.Refused,
 			Substituted: h.Substituted, Unsubstituted: h.Unsubstituted,
 			Declared: h.Declared,
@@ -376,35 +413,47 @@ func egressMetrics(c egress.Containment) []Metric {
 
 func egressSummary(c egress.Containment, fail, warn, read int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Read %d decisions: %d allowed out, %d refused, %d captured, %d mocked. ",
+	fmt.Fprintf(&b, "Read %d outside calls: %d allowed out, %d refused, %d saved and not "+
+		"sent, %d answered by a mock. ",
 		read, c.Allowed, c.Refused, c.Captured, c.Mocked)
 	switch {
 	case c.SandboxUnsubstituted > 0:
 		fmt.Fprintf(&b,
-			"%d of the %d sandbox calls left without the credential being replaced, so the "+
-				"application's own credential reached the provider. ",
+			"%d of the %d calls under a sandbox rule left without the key being swapped, so "+
+				"the app's own key reached the provider. ",
 			c.SandboxUnsubstituted, c.Sandbox)
 	case c.Sandbox > 0:
-		fmt.Fprintf(&b, "All %d sandbox calls had the credential replaced on the way out. ",
+		fmt.Fprintf(&b, "In all %d calls under a sandbox rule the key was swapped for a test "+
+			"key on the way out. ",
 			c.Sandbox)
+	}
+	if c.BrowserUnsubstituted > 0 {
+		fmt.Fprintf(&b, "%d of those came from a page in the test browser. ", c.BrowserUnsubstituted)
+	}
+	if c.BrowserUnknown > 0 {
+		fmt.Fprintf(&b, "For %d calls that a page made under a sandbox rule, it could not be "+
+			"seen whether they carried a key. ", c.BrowserUnknown)
 	}
 	if c.HostOnly > 0 {
 		fmt.Fprintf(&b,
-			"%d decisions were made on the host alone, without seeing the path or method, "+
-				"so a rule naming paths could only half apply. ", c.HostOnly)
+			"%d calls were decided by the host alone, without seeing the path or method. A "+
+				"rule that names paths could only partly apply to them. ", c.HostOnly)
 	}
 	if c.Stream > 0 {
 		// Named hosts rather than a count alone, because the count says how
 		// much was not inspected and the names say what. A twin whose broker
 		// traffic was never read is a twin with a blind spot somebody should
 		// be able to point at.
+		//
+		// The same checked and bounded list the document carries, so the
+		// sentence read first cannot repeat a name the list withheld.
 		fmt.Fprintf(&b,
-			"%d of those were not HTTP at all: %s were decided on the name in the TLS "+
-				"handshake and nothing inside those connections was read, or could be. ",
-			c.Stream, strings.Join(c.StreamHosts, ", "))
+			"%d of those were not HTTP: %s were decided by the host name alone, because the "+
+				"content of those connections cannot be read. ",
+			c.Stream, safeHostList(c.StreamHosts))
 	}
 	if fail == 0 && warn == 0 {
-		b.WriteString("Nothing the project's policy treats as a problem.")
+		b.WriteString("Nothing that the project's policy counts as a problem.")
 	} else {
 		fmt.Fprintf(&b, "%d findings stop a merge and %d are reported only.", fail, warn)
 	}
@@ -447,7 +496,7 @@ func runProbes(eng *policy.Engine, args map[string]any) ([]probeResultDoc, *Faul
 			}
 			out = append(out, probeResultDoc{
 				Request: clip(echo, 200),
-				Error:   "This is not a request the policy can be asked about.",
+				Error:   "The rules cannot be checked for this request.",
 			})
 			continue
 		}

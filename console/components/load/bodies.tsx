@@ -35,7 +35,7 @@ export function KindHeader({ kind }: { kind: Kind }) {
       </div>
       <p className="mt-2 max-w-[74ch] text-[13px] leading-6 text-muted">{fact.what}</p>
       <p className="mt-2 max-w-[74ch] text-[12.5px] leading-6 text-dim">
-        <span className="font-medium text-muted">Reproducible:</span> {fact.reproducible}
+        <span className="font-medium text-muted">Runs the same way again:</span> {fact.reproducible}
       </p>
     </div>
   );
@@ -86,7 +86,7 @@ export function BodyView({ body, manifest = false }: { body: Body | null; manife
   if (body === null) {
     return (
       <Empty title="This version cannot be read">
-        The saved settings do not match this kind of workload, so they cannot be shown.
+        The saved settings do not match this kind of saved test, so they cannot be shown.
       </Empty>
     );
   }
@@ -188,7 +188,7 @@ export function BodyView({ body, manifest = false }: { body: Body | null; manife
   return (
     <>
       <Facts>
-        <Fact label="Workflows">
+        <Fact label="Tasks">
           <Selection names={body.select} noun={knobs.selects} />
         </Fact>
       </Facts>
@@ -221,12 +221,12 @@ export function ManifestBlock({ block, heading }: { block: string; heading?: str
         <CopyButton
           value={block}
           label="Copy the block"
-          said="Workflow block copied to the clipboard"
+          said="Task block copied to the clipboard"
         />
       </div>
       <p className="mt-1 max-w-[74ch] text-[12.5px] leading-6 text-muted">
         Commit this block to your repository before you run this version.{" "}
-        <code className="font-mono">af test --only</code> reads workflows from antifailure.yaml,
+        <code className="font-mono">af test --only</code> reads tasks from antifailure.yaml,
         so it cannot find this one until then.
       </p>
       {/* overflow-x-auto by hand rather than the shared .scroll-x helper, which
@@ -515,7 +515,7 @@ export function BodyFields({ kind, draft }: { kind: Kind; draft: BodyDraft }): R
           label={`${knobs.selects.charAt(0).toUpperCase()}${knobs.selects.slice(1)}s`}
           hint={
             knobs.select === "required"
-              ? `Names from antifailure.yaml, separated by commas. Required, so that a name added later does not change this workload.`
+              ? `Names from antifailure.yaml, separated by commas. Required, so that a name added later does not change this saved test.`
               : (knobs.emptyMeans ?? undefined)
           }
           error={shown("select")}

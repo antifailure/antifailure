@@ -38,6 +38,8 @@ type sidecarConfig struct {
 	Internal       []string                 `json:"internal"`
 	EnvID          string                   `json:"env_id"`
 	MockPacks      []string                 `json:"mock_packs,omitempty"`
+	CodeNames      []string                 `json:"code_names,omitempty"`
+	CodeValues     []string                 `json:"code_values,omitempty"`
 	Credentials    map[string]string        `json:"credentials,omitempty"`
 	Resolver       string                   `json:"resolver,omitempty"`
 	CACert         string                   `json:"ca_cert,omitempty"`
@@ -86,7 +88,7 @@ func (r *Runtime) networkGate(proxyIP string, resources corev1.ResourceRequireme
 
 // namespaceFor builds the environment's namespace.
 func (r *Runtime) namespaceObject(envID string) *corev1.Namespace {
-	labels := labelsFor(envID, "namespace")
+	labels := r.owner.Mark(labelsFor(envID, "namespace"))
 	if r.ttl > 0 {
 		now := r.clock.Now()
 		labels[dockerutil.LabelExpires] = strconv.FormatInt(now.Add(r.ttl).UTC().Unix(), 10)
@@ -376,6 +378,9 @@ func internalNames(namespace string, services []provider.ServiceSpec) []string {
 	return out
 }
 
+// proxyContainer is the sidecar's container in its pod.
+const proxyContainer = "proxy"
+
 // proxyObjects builds the sidecar's Secret, Deployment and Service.
 func (r *Runtime) proxyObjects(
 	ctx context.Context,
@@ -400,6 +405,7 @@ func (r *Runtime) proxyObjects(
 		Internal:  internalNames(namespace, spec.Services),
 		EnvID:     envID,
 		MockPacks: spec.MockPacks,
+		CodeNames: spec.CodeNames, CodeValues: spec.CodeValues,
 		// The sidecar forwards to an endpoint, so the port goes on here and
 		// nowhere else. A pod's nameserver is a bare address.
 		Credentials:    credentials,
@@ -464,7 +470,7 @@ func (r *Runtime) proxyObjects(
 				Spec: corev1.PodSpec{
 					AutomountServiceAccountToken: falseRef(),
 					Containers: []corev1.Container{{
-						Name:  "proxy",
+						Name:  proxyContainer,
 						Image: proxyRef,
 						Args:  []string{"-config", configPath},
 						Env:   env,
@@ -478,13 +484,17 @@ func (r *Runtime) proxyObjects(
 						},
 						VolumeMounts: []corev1.VolumeMount{{
 							Name: "config", MountPath: "/etc/antifailure", ReadOnly: true,
+						}, {
+							// Its private sockets: what it decided, and the browser's
+							// entrance. No other pod can see them.
+							Name: "sockets", MountPath: "/tmp",
 						}},
 						SecurityContext: &corev1.SecurityContext{
 							AllowPrivilegeEscalation: falseRef(),
 							SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-							// The sidecar reads its configuration and writes
-							// its decisions to stdout. It opens no file, so
-							// there is nothing for a writable root to be for.
+							// The sidecar reads its configuration, writes its
+							// decisions to stdout and keeps its sockets in a
+							// volume, so nothing needs a writable root.
 							ReadOnlyRootFilesystem: trueRef(),
 							RunAsNonRoot:           trueRef(),
 							RunAsUser:              int64Ref(65532),
@@ -509,6 +519,9 @@ func (r *Runtime) proxyObjects(
 						VolumeSource: corev1.VolumeSource{
 							Secret: &corev1.SecretVolumeSource{SecretName: ProxyName},
 						},
+					}, {
+						Name:         "sockets",
+						VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
 					}},
 				},
 			},
@@ -652,6 +665,11 @@ func containerFor(spec provider.EnvSpec, s provider.ServiceSpec, migration bool)
 		// entrypoint starting the server would run the application instead of
 		// the migration and report success when it was killed.
 		c.Command = []string{"/bin/sh", "-c", command}
+	} else if !migration {
+		// The kubelet expands $(NAME) and turns each pair of dollars into one.
+		for _, arg := range s.Args {
+			c.Args = append(c.Args, strings.ReplaceAll(arg, "$", "$$"))
+		}
 	}
 	if !migration && s.Port > 0 {
 		c.Ports = []corev1.ContainerPort{{ContainerPort: int32(s.Port), Protocol: corev1.ProtocolTCP}}
@@ -831,6 +849,7 @@ func oneShotContainer(
 		// stance job runs in the store's image and must not start the store a
 		// second time.
 		c.Command = []string{"/bin/sh", "-c", command}
+		c.Args = nil
 	}
 	return c
 }

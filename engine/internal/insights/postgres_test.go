@@ -2,18 +2,22 @@ package insights_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -489,7 +493,7 @@ func TestRehearse_SamplesTheLockAMigrationHolds(t *testing.T) {
 
 	// A deliberately long held lock. pg_sleep inside the same transaction as
 	// the ALTER keeps the ACCESS EXCLUSIVE lock held for long enough that the
-	// sampler, which asks every 250 milliseconds, cannot miss it.
+	// sampler, which asks every 50 milliseconds, cannot miss it.
 	r := rehearse(t, db, map[string]string{
 		"001_slow.sql": "ALTER TABLE orders ADD COLUMN slow_col text;\nSELECT pg_sleep(1);\n",
 	})
@@ -506,6 +510,377 @@ func TestRehearse_SamplesTheLockAMigrationHolds(t *testing.T) {
 		"ALTER TABLE ADD COLUMN takes the strongest lock there is, and that is the point")
 	require.GreaterOrEqual(t, found.HeldMS, 500.0,
 		"a lock held for a second must be reported as held for most of a second")
+}
+
+// A migration that is over before the first periodic sample is the
+// common case, not the edge one. 0052 of this repository took 54ms to 73ms and
+// held ACCESS EXCLUSIVE on two tables until its COMMIT, and the rehearsal
+// reported no table locked and a longest lock of 0ms, which a reader takes as
+// a measurement. Nothing is slept here: the two statements are catalogue only,
+// so the whole file is over in milliseconds, which is the shape being tested.
+func TestRehearse_SeesTheLocksOfAMigrationShorterThanOneSample(t *testing.T) {
+	db, done := requireDatabase(t, "insightsshortlock")
+	defer done()
+
+	r := rehearse(t, db, map[string]string{
+		"001_quick.sql": "ALTER TABLE orders ADD COLUMN quick text;\n" +
+			"ALTER TABLE users ADD COLUMN quick text;\n",
+	})
+	require.False(t, r.Failed, r.Error)
+	t.Logf("the migrations took %.3fms and held %+v", r.TotalMS, r.Locks)
+
+	for _, table := range []string{"orders", "users"} {
+		var found *insights.LockHold
+		for i := range r.Locks {
+			if r.Locks[i].Table == table {
+				found = &r.Locks[i]
+			}
+		}
+		require.NotNil(t, found,
+			"%s was held in ACCESS EXCLUSIVE until COMMIT and the rehearsal saw no lock on it; "+
+				"locks seen: %+v, the run took %.1fms", table, r.Locks, r.TotalMS)
+		require.Equal(t, "AccessExclusiveLock", found.Mode, table)
+	}
+	for _, note := range r.Missing {
+		require.NotContains(t, note, "pg_locks",
+			"every lock was seen before COMMIT, so nothing about them is missing")
+	}
+}
+
+// The time before a lock is not time under it, and nine files that each hold a
+// table for a moment do not hold it for the length of the whole run.
+func TestRehearse_ALockTakenLateIsNotCountedFromTheStart(t *testing.T) {
+	db, done := requireDatabase(t, "insightslatelock")
+	defer done()
+
+	files := map[string]string{}
+	for i := 1; i <= 4; i++ {
+		files[fmt.Sprintf("00%d_late.sql", i)] = fmt.Sprintf(
+			"SELECT pg_sleep(0.24);\nALTER TABLE users ADD COLUMN late%d text;\n", i)
+	}
+	// The mistake adds the wait of every file in every run, so it exceeds the limit
+	// in all three. A COMMIT that is slow, which holds the lock too, does not.
+	var r insights.Rehearsal
+	var altering float64
+	for attempt := 1; attempt <= 3; attempt++ {
+		if attempt > 1 {
+			_, err := db.conn.Exec(context.Background(), "ALTER TABLE users DROP COLUMN late1, DROP COLUMN late2, DROP COLUMN late3, DROP COLUMN late4")
+			require.NoError(t, err)
+		}
+		r = rehearse(t, db, files)
+		require.False(t, r.Failed, r.Error)
+		altering = 0
+		for _, s := range r.Statements {
+			if strings.HasPrefix(s.SQL, "ALTER") {
+				altering += s.MS
+			}
+		}
+		require.Len(t, r.Locks, 1)
+		if r.Locks[0].HeldMS <= 3*250+altering {
+			break
+		}
+		t.Logf("run %d: held %.1fms, the ALTERs took %.1fms", attempt, r.Locks[0].HeldMS, altering)
+	}
+	// Every file waits 240 milliseconds before its ALTER, so counting that wait
+	// gives 960 and more.
+	require.LessOrEqual(t, r.Locks[0].HeldMS, 3*250+altering,
+		"the ALTERs took %.1fms together", altering)
+}
+
+// A migration can lock what the sampler's own query reads. The two then wait
+// for each other where Postgres cannot see it.
+func TestRehearse_AMigrationThatLocksTheCatalogueStillEnds(t *testing.T) {
+	for name, sql := range map[string]string{
+		"insightsreindex": "REINDEX TABLE pg_catalog.pg_class;",
+		"insightsauthid":  "LOCK TABLE pg_catalog.pg_authid IN ACCESS EXCLUSIVE MODE;",
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, done := requireDatabase(t, name)
+			defer done()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			set := insights.Discover(migrationsFS(map[string]string{
+				"001_system.sql": sql + "\nALTER TABLE orders ADD COLUMN q text;\n",
+			}))
+			r, err := insights.Rehearse(ctx, db.conn, db.watch, db.url, set,
+				&insights.SQLApplier{}, insights.LargeTableRows)
+			require.NoError(t, err)
+			require.NoError(t, ctx.Err(), "the rehearsal waited for itself")
+			require.False(t, r.Failed, r.Error)
+			require.Contains(t, strings.Join(r.Missing, "\n"), "pg_locks could not be read")
+		})
+	}
+}
+
+// refusedReads watches the connection the lock sampler reads on, and brings about the
+// one moment the test is about, by what it sees and not by the clock. The migration
+// waits at a gate until a read has started that the locked catalogue will refuse. When
+// that read ends, the sampler is held until the migration is done and waits for it.
+type refusedReads struct {
+	side *pgx.Conn
+	db   uint32 // The database, as the server numbers it.
+
+	mu     sync.Mutex
+	opened bool
+	after  int // Reads refused once the gate was open.
+	err    error
+	// The sampler's settings are its first query and the migrations' clock starts
+	// right after them. It goes on once the migration has waited for waitedFor.
+	settled, goesOn time.Time
+}
+
+// Advisory locks, because taking one reads nothing that REINDEX of pg_class locks.
+const (
+	catalogueLocked = 1 // The migration takes it once it has the catalogue.
+	gate            = 2 // The test holds it, and the migration's last statement wants it.
+)
+
+// waitedFor is how long the migration is left waiting. Its commit has to take less, or
+// its own time could not be told from the wait.
+const waitedFor = 2 * time.Second
+
+func (w *refusedReads) TraceQueryStart(
+	ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData,
+) context.Context {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.opened || w.err != nil || !strings.Contains(q.SQL, "pg_locks") {
+		return ctx
+	}
+	var free bool
+	if w.err = w.side.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", catalogueLocked).Scan(&free); w.err != nil {
+		return ctx
+	}
+	open := gate
+	if free {
+		open = catalogueLocked
+	}
+	_, w.err = w.side.Exec(ctx, "SELECT pg_advisory_unlock($1)", open)
+	w.opened = !free
+	return ctx
+}
+
+func (w *refusedReads) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryEndData) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.settled.IsZero() {
+		w.settled = time.Now()
+	}
+	var pg *pgconn.PgError
+	if !w.opened || !errors.As(q.Err, &pg) || pg.Code != "55P03" {
+		return
+	}
+	if w.after > 0 {
+		// Once the migration goes on, its COMMIT still has the catalogue, and a read
+		// that is refused then keeps nobody waiting.
+		var waits bool
+		if waits, w.err = w.migrationIsDone(ctx); !waits {
+			return
+		}
+	}
+	if w.after++; w.after > 1 {
+		return
+	}
+	for done := false; !done && w.err == nil; {
+		done, w.err = w.migrationIsDone(ctx)
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(waitedFor)
+	w.goesOn = time.Now()
+}
+
+// migrationIsDone reports whether the last statement was answered and the transaction
+// is still open. It asks the function under pg_stat_activity, because the view reads
+// more of the catalogue.
+func (w *refusedReads) migrationIsDone(ctx context.Context) (done bool, err error) {
+	err = w.side.QueryRow(ctx, `SELECT count(*) > 0 FROM pg_stat_get_activity(NULL)
+		WHERE datid = $1 AND state = 'idle in transaction' AND query = $2`,
+		w.db, lastStatement()).Scan(&done)
+	return done, err
+}
+
+func lastStatement() string { return fmt.Sprintf("SELECT pg_advisory_lock(%d)", gate) }
+
+// The read that is refused costs the migration a second at most, however many
+// reads fall due meanwhile, and none of it counts as the migration's own time.
+//
+// The reads are counted and not timed. The length of the whole rehearsal is also
+// connecting and planning, and on a slow machine those alone took longer than the
+// read that the limit was there to catch. The server ends each read after its
+// lock_timeout, so one read of a second is a second at most.
+func TestRehearse_AReadThatIsRefusedDoesNotHoldTheMigrationUp(t *testing.T) {
+	db, done := requireDatabase(t, "insightsrefused")
+	defer done()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	side, err := pgx.Connect(ctx, db.url.Reveal())
+	require.NoError(t, err)
+	defer func() { _ = side.Close(context.Background()) }()
+	_, err = side.Exec(ctx, "SELECT pg_advisory_lock($1)", gate)
+	require.NoError(t, err)
+
+	reads := &refusedReads{side: side}
+	require.NoError(t, side.QueryRow(ctx,
+		"SELECT oid FROM pg_database WHERE datname = current_database()").Scan(&reads.db))
+	// Asked once now, so that nothing about the question is looked up under the lock.
+	early, err := reads.migrationIsDone(ctx)
+	require.NoError(t, err)
+	require.False(t, early)
+	cfg, err := pgx.ParseConfig(db.url.Reveal())
+	require.NoError(t, err)
+	cfg.Tracer = reads
+	watch, err := pgx.ConnectConfig(ctx, cfg)
+	require.NoError(t, err)
+	defer func() { _ = watch.Close(context.Background()) }()
+
+	set := insights.Discover(migrationsFS(map[string]string{"001_reindex.sql": fmt.Sprintf(
+		"REINDEX TABLE pg_catalog.pg_class;\nALTER TABLE orders ADD COLUMN q text;\n"+
+			"SELECT pg_advisory_lock(%d);\n%s;\n", catalogueLocked, lastStatement())}))
+	r, err := insights.Rehearse(ctx, db.conn, watch, db.url, set,
+		&insights.SQLApplier{}, insights.LargeTableRows)
+	require.NoError(t, reads.err)
+	require.NoError(t, err)
+	require.False(t, r.Failed, r.Error)
+	require.True(t, reads.opened, "no read started while the catalogue was locked")
+
+	require.Equal(t, 1, reads.after,
+		"the migration was done and waited for more than the one read under way")
+	var limit string
+	require.NoError(t, watch.QueryRow(ctx, "SHOW lock_timeout").Scan(&limit))
+	require.Equal(t, "1s", limit, "how long the server lets one read wait")
+	// The migration commits after the sampler went on. Its own time would reach that far
+	// if the wait were counted, and stops waitedFor short of it otherwise.
+	require.Less(t, r.TotalMS, float64(reads.goesOn.Sub(reads.settled).Milliseconds()-100),
+		"the wait for the read is not the migration's")
+	require.Contains(t, strings.Join(r.Missing, "\n"), "pg_locks could not be read")
+}
+
+// A lock that a block of code gave back is not one the migration still has.
+func TestRehearse_ALockThatWasGivenBackIsNotHeldUntilTheEnd(t *testing.T) {
+	db, done := requireDatabase(t, "insightsgivenback")
+	defer done()
+	r := rehearse(t, db, map[string]string{"001_block.sql": "DO $$ BEGIN " +
+		"LOCK TABLE orders IN ACCESS EXCLUSIVE MODE; RAISE EXCEPTION 'x'; " +
+		"EXCEPTION WHEN OTHERS THEN NULL; END $$;\nSELECT pg_sleep(1.2);\n"})
+	require.False(t, r.Failed, r.Error)
+	for _, l := range r.Locks {
+		require.LessOrEqual(t, l.HeldMS, 250.0, "%+v", l)
+	}
+}
+
+// A command that finds nothing to do has no locks to have missed.
+func TestRehearse_AnOwnCommandWithNothingToDoMissedNoLock(t *testing.T) {
+	db, done := requireDatabase(t, "insightsnothing")
+	defer done()
+	_, err := db.conn.Exec(context.Background(), "CREATE TABLE schema_migrations (version varchar PRIMARY KEY)")
+	require.NoError(t, err)
+	set := insights.Discover(fstest.MapFS{"db/migrate/1_a.rb": {Data: []byte("x")}})
+	r, err := insights.Rehearse(context.Background(), db.conn, db.watch, db.url, set,
+		&opaqueApplier{url: db.url, sql: []string{"CREATE TABLE IF NOT EXISTS schema_migrations (version varchar)"}},
+		insights.LargeTableRows)
+	require.NoError(t, err)
+	require.False(t, r.LocksNotObserved)
+	require.NotContains(t, strings.Join(r.Missing, "\n"), "pg_locks")
+}
+
+// A project's own command has no pending SQL files, so what it did is known
+// only from the server.
+func TestRehearse_SaysTheLocksOfAnOwnCommandWereNotObserved(t *testing.T) {
+	db, done := requireDatabase(t, "insightsrailsquick")
+	defer done()
+	set := insights.Discover(fstest.MapFS{"db/migrate/1_a.rb": {Data: []byte("x")}})
+	r, err := insights.Rehearse(context.Background(), db.conn, db.watch, db.url, set,
+		&opaqueApplier{url: db.url, sql: []string{"ALTER TABLE orders ADD COLUMN quick text"}},
+		insights.LargeTableRows)
+	require.NoError(t, err)
+	require.False(t, r.Failed, r.Error)
+	require.Empty(t, r.Pending)
+	require.Equal(t, len(r.Locks) == 0, r.LocksNotObserved)
+	if r.LocksNotObserved {
+		require.Contains(t, strings.Join(r.Missing, "\n"), "does not mean no lock was taken")
+	}
+}
+
+// A statement that cannot run in a transaction ends the one before it, so a file can
+// commit in the middle. The lock taken before that commit is seen like any other.
+func TestRehearse_SeesALockTakenBeforeAStatementThatRunsAlone(t *testing.T) {
+	db, done := requireDatabase(t, "insightsmidfile")
+	defer done()
+	r := rehearse(t, db, map[string]string{"001_mixed.sql": "LOCK TABLE orders IN ACCESS EXCLUSIVE MODE;\n" +
+		"CREATE TABLE beside (id int);\nCREATE INDEX CONCURRENTLY beside_id ON beside (id);\n"})
+	require.False(t, r.Failed, r.Error)
+	var modes []string
+	for _, l := range r.Locks {
+		if l.Table == "orders" || l.Table == "public.orders" {
+			modes = append(modes, l.Mode)
+		}
+	}
+	require.Contains(t, modes, "AccessExclusiveLock", "%+v", r.Locks)
+}
+
+// It also has no COMMIT of its own to look before, so when no read landed on its
+// lock the empty list is not evidence that there was none.
+func TestRehearse_SaysTheLocksOfAStatementThatRunsAloneWereNotObserved(t *testing.T) {
+	db, done := requireDatabase(t, "insightsalone")
+	defer done()
+	r := rehearse(t, db, map[string]string{"001_alone.sql": "CREATE INDEX CONCURRENTLY quick_total ON orders (id);\n"})
+	require.False(t, r.Failed, r.Error)
+	require.Equal(t, len(r.Locks) == 0, r.LocksNotObserved)
+	if r.LocksNotObserved {
+		require.Contains(t, strings.Join(r.Missing, "\n"), "no lock was seen in")
+	}
+}
+
+// ownTool applies the migrations the way a project's own migrate command does:
+// on its own connection, committing when it likes, with no way for the
+// rehearsal to ask it to wait before COMMIT.
+type ownTool struct{}
+
+func (ownTool) Name() string { return "own-tool" }
+
+func (ownTool) Apply(
+	ctx context.Context, url secrets.Value, pending []insights.Migration,
+) ([]insights.StatementTiming, error) {
+	conn, err := pgx.Connect(ctx, url.Reveal())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	for _, m := range pending {
+		if _, err := conn.Exec(ctx, m.SQL); err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+// The same short migration, applied by a tool the rehearsal does not drive.
+// Nothing can see its lock unless a periodic sample happens to land on it, so
+// an empty list is not evidence, and the rehearsal has to say so instead of
+// reporting no table locked.
+func TestRehearse_SaysTheLocksWereNotObservedWhenNothingCouldSeeThem(t *testing.T) {
+	db, done := requireDatabase(t, "insightsunseen")
+	defer done()
+
+	set := insights.Discover(migrationsFS(map[string]string{
+		"001_quick.sql": "ALTER TABLE orders ADD COLUMN quick text;",
+	}))
+	r, err := insights.Rehearse(context.Background(), db.conn, db.watch, db.url,
+		set, ownTool{}, insights.LargeTableRows)
+	require.NoError(t, err)
+	require.False(t, r.Failed, r.Error)
+
+	if len(r.Locks) > 0 {
+		// A periodic sample landed on the lock, which a machine that takes a
+		// quarter of a second over one catalogue change can do. Then it was
+		// observed, and saying it was not would be the opposite untruth.
+		require.False(t, r.LocksNotObserved)
+		return
+	}
+	require.True(t, r.LocksNotObserved,
+		"no lock was seen and nothing could have seen one, which is not the same as none")
+	require.Contains(t, strings.Join(r.Missing, "\n"), "does not mean no lock was taken")
 }
 
 func TestRehearse_LintsAgainstTheBranchesRealRowCounts(t *testing.T) {
@@ -1094,6 +1469,7 @@ func TestCollect_CreatesTheStatisticsViewItself(t *testing.T) {
 
 	var id int64
 	_ = db.conn.QueryRow(ctx, "SELECT id AS run_before_collect FROM orders WHERE user_id = $1 LIMIT 1", 7).Scan(&id)
+	invariant.Run(ctx, db.conn, []schema.Invariant{{Name: "ours", SQL: "SELECT id AS asked_by_us FROM orders WHERE total_cents < 0"}}, invariant.Options{})
 	// Every statement, not the slowest twenty. The view covers the whole server,
 	// and suites running beside this one pushed the query above off the list.
 	r, err := insights.Collect(ctx, db.conn, 5000)
@@ -1104,6 +1480,7 @@ func TestCollect_CreatesTheStatisticsViewItself(t *testing.T) {
 	}
 	var seen bool
 	for _, q := range r.Queries {
+		require.NotContains(t, q.Text, "asked_by_us", "an invariant is our question and not the project's query")
 		// By a name only that statement has. "orders" is also in the statements
 		// that fill the table, so the report could drop every read and pass.
 		if strings.Contains(q.Text, "run_before_collect") {

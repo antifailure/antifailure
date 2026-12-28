@@ -97,6 +97,13 @@ func startBaseline(
 	if err != nil || !security.SelectionsWantBaseline(security.Select(reg, profile)) {
 		return nil
 	}
+	return beginBaseline(ctx, o, opts, record)
+}
+
+// beginBaseline begins the base twin.
+func beginBaseline(
+	ctx context.Context, o changeReader, opts env.BaselineTwinOptions, record func(func() error) error,
+) *earlyBaseline {
 	ctx, cancel := context.WithCancel(ctx)
 	b := &earlyBaseline{changeReader: o, cancel: cancel, done: make(chan struct{})}
 	go func() {
@@ -106,7 +113,7 @@ func startBaseline(
 			// is torn down. As an error it becomes the collector's note that the
 			// base could not be measured.
 			if v := recover(); v != nil {
-				b.twin, b.err = nil, fmt.Errorf("the base twin panicked: %v", v)
+				b.twin, b.err = nil, fmt.Errorf("the app copy of the old version crashed: %v", v)
 			}
 		}()
 		_ = record(func() error {

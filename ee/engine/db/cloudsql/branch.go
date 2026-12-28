@@ -154,6 +154,9 @@ func (p *Provider) Branch(ctx context.Context, version string, envID string) (br
 		}
 		if cleanupErr := p.removeCreated(ctx, name); cleanupErr != nil {
 			branch = partial
+			if in, err := p.api.getInstance(context.WithoutCancel(ctx), name); err == nil {
+				branch.CreatedAt, branch.New = in.CreateTime, true
+			}
 			rerr = errors.Join(rerr, cleanupErr)
 		}
 	}()
@@ -237,6 +240,7 @@ func (p *Provider) Branch(ctx context.Context, version string, envID string) (br
 		From:        version,
 		ProviderRef: name,
 		CreatedAt:   in.CreateTime,
+		New:         true,
 	}, nil
 }
 

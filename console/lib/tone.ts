@@ -67,3 +67,30 @@ export function toneFor(value: string | null | undefined): Tone {
   }
   return "neutral";
 }
+
+/** Stored values that a reader would not know, in the words the report uses. */
+const WORDS: Record<string, string> = {
+  pass: "passed",
+  fail: "failed",
+  warn: "warning",
+  torn_down: "deleted",
+  tearing_down: "being deleted",
+};
+
+/** A stored value as a person reads it. One with no entry keeps its own word. */
+export function wordFor(value: string): string {
+  return WORDS[value] ?? value.replace(/_/g, " ");
+}
+
+const RUN_KINDS: Record<string, string> = {
+  workflows: "Tasks",
+  agents: "Tasks",
+  test: "Tasks",
+  load: "Load test",
+};
+
+/** What a run did. The command reports "workflows" and this site says tasks. */
+export function runKindWord(kind: string): string {
+  const word = RUN_KINDS[kind] ?? wordFor(kind);
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}

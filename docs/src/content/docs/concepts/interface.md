@@ -24,6 +24,36 @@ them, so a change to a button reaches every page that shows it. A changed page t
 no link leads to is listed as not reached. In another framework, or when only a
 stylesheet changed, it has no changed pages to put first.
 
+**It opens the application you changed.** With more than one web service in
+`antifailure.yaml`, each one the change can reach is opened. One is left out only when
+every changed file belongs elsewhere and nothing in it uses one of them, and the report
+names it with the reason. These open them all:
+
+- a file that nothing assigns to a service, such as a shared package,
+- a migration, `antifailure.yaml` and any file it names, also through a symbolic link, the
+  `.env` beside it, `.dockerignore`, a Dockerfile,
+- a source file outside every service that is too large to read, cannot be read or is a
+  link. Inside a service it opens that one.
+
+When every service has a Dockerfile that can be read in full and none of them copies the
+changed file, only the first web service is opened. A submodule counts as copied when
+anything in it is. Every build goes by the `.dockerignore` at the top of the project, so one
+in another folder leaves nothing out.
+
+A web service is taken to be an API, and not opened, when no page of it is found and its
+folder has no template or component either. When it has one, the service is opened, and an
+answer that is data says that it has no pages. The first web service is never left out for
+this. A persona signs in to another service than the first only when its `sign_in_path`
+is a page there. Each service opened has the full `ui.duration`.
+
+**It leaves an application without pages alone.** When the start page is missing, it
+goes to the addresses your workflows start from, and then to a page found in your code.
+If none of them is a page and the addresses answer with data, there is no interface to
+inspect. A missing start page is a defect when a workflow starts there,
+or when your Next.js code has a page there or had one before the change. In another
+framework the report warns when the change takes away a route for `/`, or deletes, moves
+or edits a template. A home page lost in another way, such as a setting, is not seen.
+
 **It maps every flow.** A state is a place somebody can stand: a page, an open
 dialog, a chosen tab, the third step of a form. Every control in every state is
 used once, and forms are really submitted, both filled in and empty. Orders 17
@@ -34,7 +64,8 @@ and 18 count as one place. It maps up to 60 states, eight steps deep, and inspec
 something else, so it walks on from the change in every order: invite somebody,
 go back, open orders. There is no last flow, and it does not pretend there is.
 Every flow somebody could name has its turn, the ones that reach a page reading
-what your change writes come sooner, and the run stops when its time is spent.
+what your change writes come sooner. The walks end when the time is spent, or after
+five minutes or a third of `ui.duration`, whichever of the two is longer.
 The report says how likely the next flow was to show something new.
 
 **It breaks what the page depends on.** Requests are answered with errors, left

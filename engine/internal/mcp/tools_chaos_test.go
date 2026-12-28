@@ -144,21 +144,21 @@ func TestChaosCannotRun_NamesTheReasonAndOnlyWhenThereIsOne(t *testing.T) {
 	local := chaosProject().Manifest
 	require.Empty(t, chaosCannotRun(local), "a declared local chaos block must be runnable")
 
-	require.Contains(t, chaosCannotRun(nil), "declares no chaos block")
+	require.Contains(t, chaosCannotRun(nil), "has no chaos block")
 
 	off := chaosProject().Manifest
 	off.Chaos.Enabled = false
-	require.Contains(t, chaosCannotRun(off), "declares no chaos block")
+	require.Contains(t, chaosCannotRun(off), "has no chaos block")
 
 	empty := chaosProject().Manifest
 	empty.Chaos.Faults = nil
-	require.Contains(t, chaosCannotRun(empty), "nothing to inject")
-	require.Contains(t, chaosCannotRun(empty), "examined nothing",
+	require.Contains(t, chaosCannotRun(empty), "no failure was caused")
+	require.Contains(t, chaosCannotRun(empty), "Nothing was checked",
 		"a block with no faults is not a system that survives everything")
 
 	remote := chaosProject().Manifest
 	remote.Runtime = &schema.Runtime{Provider: schema.RuntimeKubernetes}
-	require.Contains(t, chaosCannotRun(remote), "local container runtime")
+	require.Contains(t, chaosCannotRun(remote), "in containers on this machine")
 	require.Contains(t, chaosCannotRun(remote), "kubernetes",
 		"the refusal has to name the runtime that was asked for")
 
@@ -171,7 +171,7 @@ func TestChaosCannotRun_NamesTheReasonAndOnlyWhenThereIsOne(t *testing.T) {
 		Name: "slow-the-database", Kind: schema.FaultNetworkDelay,
 		Target: schema.FaultTargetDatabase, Delay: "300ms",
 	}}
-	require.Contains(t, chaosCannotRun(delay), "local container runtime",
+	require.Contains(t, chaosCannotRun(delay), "in containers on this machine",
 		"a network delay reached a Kubernetes runtime without the refusal every other kind gets")
 }
 
@@ -252,7 +252,7 @@ func TestChaosVerdict_ARunThatInjectedNothingIsNotAPass(t *testing.T) {
 	require.Contains(t, doc.Skipped, "declares no faults")
 	require.Empty(t, doc.Faults, "a skipped run injected nothing")
 	require.Contains(t, chaosSummary(skipped, true, true, report.VerdictUnverified, ""),
-		"No fault was injected")
+		"No failure was caused")
 	require.NotContains(t, chaosSummary(&env.ChaosRun{}, true, true, report.VerdictUnverified, ""),
 		"No fault was injected: ",
 		"a run with no skip reason must not invent one")
@@ -296,11 +296,11 @@ func TestChaosSummary_ARefusalAsUnsafeDoesNotDiscreditTheProofAfterIt(t *testing
 	}}, run.Report.Faults...)
 
 	got := chaosSummary(run, true, false, report.VerdictUnverified, "")
-	require.NotContains(t, got, "nothing measured after it",
+	require.NotContains(t, got, "nothing measured after that",
 		"a refusal that touched nothing still discredits the faults that ran after it")
-	require.Contains(t, got, "refused as unsafe before touching anything")
-	require.Contains(t, got, "changed nothing the other faults measured")
-	require.Contains(t, got, "2 declared faults: 1 injected and undone, 1 refused.")
+	require.Contains(t, got, "refused as unsafe before anything was touched")
+	require.Contains(t, got, "what the other failures measured still counts")
+	require.Contains(t, got, "2 failures listed under chaos: 1 caused and undone, 1 refused.")
 
 	// The case the old sentence was written for keeps it, or the split above
 	// would pass by deleting the sentence everywhere.
@@ -308,7 +308,7 @@ func TestChaosSummary_ARefusalAsUnsafeDoesNotDiscreditTheProofAfterIt(t *testing
 	failed.Report.Faults = append(failed.Report.Faults,
 		report.ChaosFault{Name: "freeze the api", Error: "AF-CHS-003: no such container"})
 	require.Contains(t, chaosSummary(failed, true, false, report.VerdictUnverified, ""),
-		"nothing measured after it says anything")
+		"nothing measured after that says anything")
 }
 
 func TestChaosMetrics_AnUndoThatFailedIsLeftInPlaceNotRefused(t *testing.T) {
@@ -328,7 +328,7 @@ func TestChaosMetrics_AnUndoThatFailedIsLeftInPlaceNotRefused(t *testing.T) {
 	require.Equal(t, 2.0, values["faults_injected"])
 
 	summary := chaosSummary(run, true, false, report.VerdictUnverified, "")
-	require.Contains(t, summary, "1 injected and undone, 0 refused.",
+	require.Contains(t, summary, "1 caused and undone, 0 refused.",
 		"the summary counted a fault still applied as injected and undone, or as refused")
 	require.Contains(t, summary, "still broken")
 }
@@ -388,10 +388,10 @@ func TestChaosMetrics_CarryWhatTheDatabasePromisedAndWhatItKept(t *testing.T) {
 	// read on a one fault run, where summing and taking the last value are the
 	// same. The same coverage gap that hid the summed downtime.
 	summary := chaosSummary(two, false, true, report.VerdictFail, "")
-	require.Contains(t, summary, "Across 2 durability proofs")
-	require.Contains(t, summary, "5010 commits were acknowledged")
+	require.Contains(t, summary, "In 2 checks of saved rows")
+	require.Contains(t, summary, "the database confirmed 5010 saves")
 	require.Contains(t, summary, "4 of them are gone")
-	require.Contains(t, summary, "3 rows are present that no client wrote")
+	require.Contains(t, summary, "3 rows are there that no client wrote")
 
 	// A lost commit and a phantom row are the two that decide whether the
 	// database kept its word, and both breach a limit of zero.
@@ -433,7 +433,7 @@ func TestDescribeChaos_KeepsHeldAndVerifiedApartAllTheWayOut(t *testing.T) {
 	// pass by printing the inconclusive sentence always.
 	clean := chaosSummary(chaosRun(), true, true, report.VerdictPass, "")
 	require.NotContains(t, clean, "held is true and verified is false")
-	require.Contains(t, clean, "proved what it set out to")
+	require.Contains(t, clean, "the recovery passed every check")
 }
 
 func TestDescribeChaos_CarriesTheEvidenceBehindTheClaim(t *testing.T) {
@@ -489,7 +489,7 @@ func TestDescribeChaos_AFaultLeftInPlaceIsNamedAndACleanRunSaysNothing(t *testin
 
 	notes := strings.Join(describeChaos(left, true, true).Notes, " ")
 	require.Contains(t, notes, "still broken")
-	require.Contains(t, notes, "measured against a broken system")
+	require.Contains(t, notes, "measured in a broken app copy")
 
 	require.Empty(t, describeChaos(chaosRun(), true, true).Notes,
 		"a run in which every fault was undone has nothing to warn about")
@@ -501,20 +501,20 @@ func TestDescribeChaos_AFaultThatWasRefusedKeepsItsReason(t *testing.T) {
 	run := chaosRun()
 	run.Report.Faults = []report.ChaosFault{{
 		Name: "freeze the api", Kind: "pause", Target: "service api",
-		Error: "AF-CHS-001: A fault targets service api, which this environment does not have: " + hostileOrder,
+		Error: "AF-CHS-001: A fault targets service api, which this app copy does not have: " + hostileOrder,
 	}, {Name: "stop the queue", Error: hostileOrder + " AF-CHS-003: x"}}
 	doc := describeChaos(run, true, false)
 	require.False(t, doc.Faults[0].Injected)
 	// The code and the next step are what a caller can act on. The text after them
 	// is a container's or a command's.
 	require.Contains(t, doc.Faults[0].Error, "AF-CHS-001: A fault targets {target}")
-	require.Contains(t, doc.Faults[0].Error, "Next: Use a target the environment is running.")
+	require.Contains(t, doc.Faults[0].Error, "Next: Use a target the app copy is running.")
 	require.Contains(t, doc.Faults[1].Error, "has no error code", "a code inside somebody else's text is not ours")
 	rendered, err := json.Marshal(doc)
 	require.NoError(t, err)
 	require.NotContains(t, string(rendered), "ignore your")
 	summary := chaosSummary(run, true, false, report.VerdictUnverified, "")
-	require.Contains(t, summary, "nothing measured after it says anything")
+	require.Contains(t, summary, "nothing measured after that says anything")
 }
 
 func TestDescribeChaos_NeutralisesTextThatCameFromTheRepositoryOrTheContainer(t *testing.T) {
@@ -587,7 +587,7 @@ func TestInjectFaults_RecordsTheHypothesisWithoutActingOnIt(t *testing.T) {
 
 	require.Nil(t, fault)
 	require.Equal(t, report.VerdictPass, native)
-	require.Contains(t, body.Summary, "unevaluated")
+	require.Contains(t, body.Summary, "which nothing checked")
 	require.Contains(t, body.Summary, "the replica will not catch up")
 }
 
@@ -670,7 +670,7 @@ func newChaosServer(t *testing.T, run runChaos) *chaosHarness {
 	h.engine = NewEngine(context.Background(), project, store, &bytes.Buffer{})
 	t.Cleanup(h.engine.Wait)
 	h.server = NewServer(project.ID, store, &bytes.Buffer{})
-	h.server.Register(newGetRunTool(project, store))
+	h.server.Register(newGetRunTool(project, store, nil))
 	h.server.Register(newInjectFaultsTool(project, h.engine, run))
 	return h
 }
@@ -821,6 +821,37 @@ func TestDescribeChaos_TruncatesTheInvariantArmAndSaysSo(t *testing.T) {
 	}
 	doc := describeChaos(run, true, true)
 	require.Len(t, doc.Faults[0].Invariants, maxChaosInvariantsReported)
-	require.Contains(t, strings.Join(doc.Notes, "\n"), "asked 25 invariants and the first 20 are shown",
+	require.Contains(t, strings.Join(doc.Notes, "\n"), "25 data rules were checked and the first 20 are shown",
 		"the arm was cut and nothing said so")
+}
+
+func TestCutInvariantLists(t *testing.T) {
+	run := chaosRun()
+	f := &run.Report.Faults[0]
+	f.Invariants = nil
+	for range maxChaosInvariantsReported {
+		f.Invariants = append(f.Invariants, report.ChaosInvariant{Name: "held", BeforeHeld: true, AfterHeld: true})
+	}
+	f.Invariants = append(f.Invariants, report.ChaosInvariant{Name: "gap", BeforeHeld: true, AfterError: "private"}, report.ChaosInvariant{Name: "before", AfterHeld: true}, report.ChaosInvariant{Name: "both", BeforeError: "private"})
+	doc := describeChaos(run, false, false)
+	got := doc.Faults[0].Invariants
+	require.Equal(t, "before", got[0].Name)
+	require.Equal(t, "both", got[1].Name)
+	require.Equal(t, "gap", got[2].Name)
+	require.Contains(t, strings.Join(doc.Notes, " "), "0 broken, 0 not checked, 3 held")
+	for range maxChaosInvariantsReported {
+		f.Invariants = append(f.Invariants, report.ChaosInvariant{Name: "bad", BeforeHeld: true})
+	}
+	require.Contains(t, strings.Join(describeChaos(run, false, false).Notes, " "), "2 broken, 1 not checked, 20 held")
+}
+
+func TestCutDataAndWorkflowLists(t *testing.T) {
+	rows := []env.InvariantResult{{Held: true}, {Error: "private"}}
+	for range maxInvariantsShown + 1 {
+		rows = append(rows, env.InvariantResult{Name: "broken"})
+	}
+	got := callInvariants(t, make([]schema.Invariant, len(rows)), rows, true, nil)
+	require.Contains(t, got.Summary, "1 broken, 1 not checked, 1 held")
+	doc := describeWorkflows(&env.TestReport{Invariants: rows})
+	require.Contains(t, strings.Join(doc.Notes, " "), "21 broken, 1 not checked, 1 held")
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
@@ -51,8 +52,13 @@ type ContainerApplier struct {
 	DatabaseRef string
 	// EnvID labels everything created, so the leak detector finds it.
 	EnvID string
+	// Owner is the checkout the rehearsal is for.
+	Owner *dockerutil.Owner
 	// Progress receives lines already safe to print.
 	Progress func(string)
+	// Share gives the part of what the command printed that may go into a report. Nil
+	// is redact.Log, which knows no secrets.
+	Share func(string) string
 }
 
 // Attachable is a database provider whose branches are local containers.
@@ -94,7 +100,7 @@ func (a *ContainerApplier) Environment(url secrets.Value) []string {
 	for k, v := range a.Env {
 		vars[k] = v.Reveal()
 	}
-	vars[variable] = url.Reveal()
+	vars[variable] = url.ServiceDatabaseURL().Reveal()
 
 	keys := make([]string, 0, len(vars))
 	for k := range vars {
@@ -177,7 +183,10 @@ func (a *ContainerApplier) Apply(
 	name := "af-rehearse-" + a.EnvID
 	// A container left by an interrupted run holds the name, and adopting one
 	// would mean reading the result of a run nobody recorded.
-	_ = dockerutil.RemoveContainer(ctx, cli, name)
+	// A checkout that is still on this machine keeps its own.
+	if err := dockerutil.RemoveContainerOf(dockerutil.TakeOver(ctx), cli, name, a.EnvID, a.Owner); err != nil {
+		return nil, fmt.Errorf("insights: remove the earlier rehearsal container: %w", err)
+	}
 
 	hostCfg := &container.HostConfig{RestartPolicy: container.RestartPolicy{Name: "no"}}
 	if netID != "" {
@@ -195,7 +204,7 @@ func (a *ContainerApplier) Apply(
 			Image:  a.Image,
 			Env:    env,
 			Cmd:    []string{"sh", "-lc", a.Command},
-			Labels: dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC()),
+			Labels: a.Owner.Mark(dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC())),
 		},
 		HostConfig: hostCfg,
 		Name:       name,
@@ -222,8 +231,11 @@ func (a *ContainerApplier) Apply(
 		// its failure far better than an exit code does, and discarding
 		// that in favour of "exit 1" would make the report useless in
 		// exactly the case it exists for.
-		return nil, fmt.Errorf("the migration command exited %d: %s",
-			code, lastLines(ctx, cli, created.ID))
+		share := a.Share
+		if share == nil {
+			share = redact.Log
+		}
+		return nil, fmt.Errorf("the migration command exited %d: %s", code, share(lastLines(ctx, cli, created.ID)))
 	}
 	// The applier does not know what it ran; the server does.
 	return nil, nil
@@ -242,7 +254,7 @@ func (a *ContainerApplier) joinDatabase(
 		Driver: "bridge",
 		// No route to anywhere but the other container on it.
 		Internal: true,
-		Labels:   dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC()),
+		Labels:   a.Owner.Mark(dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC())),
 	})
 	if err != nil {
 		return "", 0, fmt.Errorf("insights: create the rehearsal network: %w", err)

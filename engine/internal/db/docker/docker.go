@@ -72,16 +72,6 @@ const (
 // form, and docker image rm already knows how to remove one.
 const ImageRepo = "antifailure/golden"
 
-// The password every managed container uses.
-//
-// It is a constant on purpose, and that is safe for a specific reason: these
-// containers publish only on the loopback interface, hold nothing but masked
-// data, and are destroyed with the environment. Generating a password per
-// branch would imply the password is a security boundary, and it is not; the
-// loopback binding is. Writing it down here is more honest than a generated
-// value that looks like a secret and protects nothing.
-const managedPassword = "antifailure-local-only"
-
 // Provider is the Docker backed database provider.
 type Provider struct {
 	cli   *client.Client
@@ -127,6 +117,8 @@ type Provider struct {
 	// project is the ProjectScope of the project this provider works for. Empty
 	// means unscoped, and an unscoped provider never sweeps a labelled candidate.
 	project string
+	// owner is the checkout this provider works for.
+	owner *dockerutil.Owner
 	// inflight holds the names of candidates this process is building right
 	// now, so that a sweep in this process never removes one of them.
 	inflight sync.Map
@@ -186,6 +178,10 @@ type Options struct {
 	// Empty means unscoped: the provider starts unlabelled candidates and never
 	// sweeps a labelled one.
 	Project string
+	// Owner is the checkout this provider works for. It is written on a branch
+	// and its storage, and another checkout's branch is neither used nor
+	// removed. Nil checks nothing.
+	Owner *dockerutil.Owner
 	// Clock is the time source.
 	Clock clock.Clock
 }
@@ -221,6 +217,7 @@ func New(opts Options) (*Provider, error) {
 		storageBytes: opts.StorageBytes,
 		ports:        dockerutil.NewPortAllocator(opts.PortFrom),
 		project:      opts.Project,
+		owner:        opts.Owner,
 	}, nil
 }
 
@@ -322,8 +319,8 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		_ = p.remove(cleanupCtx, c.id)
 	}()
 
-	conn := p.connString(c.port)
-	if err := p.waitReady(ctx, conn); err != nil {
+	conn := p.connString(c.port, c.password)
+	if err := p.openWithOwnPassword(ctx, conn, c.id, c.password); err != nil {
 		return provider.GoldenVersion{}, err
 	}
 	// Both of these run against the candidate and before anything is loaded
@@ -379,6 +376,9 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	changes := []string{
 		`LABEL ` + LabelManaged + `=` + dockerutil.ManagedValue,
 		`LABEL ` + LabelKind + `=golden`,
+		// The candidate's own password, which the commit would otherwise keep
+		// in the golden's configuration.
+		`ENV POSTGRES_PASSWORD=`,
 	}
 	if spec.RulesHash != "" {
 		changes = append(changes, `LABEL `+dockerutil.LabelRules+`=`+spec.RulesHash)
@@ -743,6 +743,11 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	if existing, ok, err := p.findBranch(ctx, envID); err != nil {
 		return provider.Branch{}, err
 	} else if ok {
+		// An engine that was killed between the start and the password leaves a
+		// running branch that answers to its golden's password only.
+		if err := p.adoptPassword(ctx, existing.ProviderRef); err != nil {
+			return provider.Branch{}, err
+		}
 		return existing, nil
 	}
 
@@ -817,7 +822,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	}
 
 	name := branchName(envID)
-	c, err := p.start(ctx, name, run, map[string]string{
+	c, err := p.start(ctx, name, run, p.owner.Mark(map[string]string{
 		LabelKind:   "branch",
 		LabelEnv:    envID,
 		LabelGolden: version,
@@ -827,17 +832,21 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		// already up is the one this caller asked for, and that question is
 		// about the image the caller named.
 		LabelBranchImage: p.branchImage,
-	}, p.branchPreload(goldenLabels(info)), p.storageMount(storage))
+	}), p.branchPreload(goldenLabels(info)), p.storageMount(storage))
 	if err != nil {
 		return provider.Branch{}, err
 	}
 	b := provider.Branch{
-		EnvID: envID, From: version, ProviderRef: c.id, CreatedAt: p.clock.Now().UTC(),
+		EnvID: envID, From: version, ProviderRef: c.id, CreatedAt: p.clock.Now().UTC(), New: true,
 	}
-	conn := p.connString(c.port)
-	if err := p.branchReady(ctx, conn, c.id, version); err != nil {
-		// The container exists and is recorded, so the caller can tear it
-		// down. Leaving it running and unusable would be worse.
+	conn := p.connString(c.port, c.password)
+	if err := p.branchReady(ctx, conn, c.id, version, c.password); err != nil {
+		// Removed, because it may still answer to its golden's password. The
+		// branch is returned all the same, so that the caller's record of it is
+		// settled and whatever else belongs to it is torn down.
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_ = p.remove(cleanupCtx, c.id)
 		return b, err
 	}
 	// The manifest's extensions, on the path everybody is actually on.
@@ -964,6 +973,33 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 	return nil
 }
 
+// CheckOwner refuses an environment whose branch or storage another checkout
+// made. An environment with neither is refused to nobody.
+func (p *Provider) CheckOwner(ctx context.Context, envID string) error {
+	if p.owner == nil {
+		return nil
+	}
+	containers, err := p.listContainers(ctx, "")
+	if err != nil {
+		return err
+	}
+	for _, c := range containers {
+		if c.Labels[LabelEnv] == envID && ofBranch(c.Labels) {
+			if err := p.owner.Check(ctx, c.Labels, "the environment "+envID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ofBranch reports whether a container is a branch or holds one's storage.
+// Every other container of this provider is a golden being made, which has no
+// environment.
+func ofBranch(labels map[string]string) bool {
+	return labels[LabelKind] == dockerutil.KindBranch || labels[LabelKind] == dockerutil.KindStorage
+}
+
 // ConnString returns a connection string for a branch.
 func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provider.ConnMode) (secrets.Value, error) {
 	if mode == provider.ConnPooled {
@@ -998,7 +1034,16 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provi
 			lastErr = perr
 			continue
 		}
-		return p.connString(port), nil
+		// The password is this container's own, read back from the environment
+		// it was started with rather than held anywhere. A container started by
+		// an older release carries the former shared constant in the same
+		// variable, so this connects to that one too.
+		password, ok := passwordFromContainer(info.Container.Config)
+		if !ok {
+			lastErr = fmt.Errorf("db.docker: the branch container %s declares no password", ref)
+			continue
+		}
+		return p.connString(port, password), nil
 	}
 	if lastErr != nil && cerrdefs.IsNotFound(lastErr) {
 		// Which of the two this is depends on what was asked for, and getting

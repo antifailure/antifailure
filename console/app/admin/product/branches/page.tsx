@@ -1,5 +1,6 @@
 "use client";
 
+import { wordFor } from "@/lib/tone";
 import { useState } from "react";
 import {
   Badge,
@@ -56,8 +57,8 @@ export default function ProductBranchesPage() {
               value: scope,
               onChange: (next) => setScope(next as BranchScope),
               options: [
-                { value: "orphaned", label: "Holding a twin after the pull request closed" },
-                { value: "live", label: "Holding a twin" },
+                { value: "orphaned", label: "Holding an app copy after the pull request closed" },
+                { value: "live", label: "Holding an app copy" },
                 { value: "all", label: "Every branch ever" },
               ],
             },
@@ -104,27 +105,27 @@ function BranchesEmpty({
         action={<Button onClick={onClear}>Clear the search</Button>}
       >
         No branch or repository matches with the filter above. A branch appears here only after
-        it has had an environment.
+        it has had an app copy.
       </EmptyList>
     );
   }
   if (scope === "orphaned") {
     return (
       <EmptyList title="Nothing is being held open after its pull request closed">
-        Every branch with a live twin still has an open pull request. Nothing needs cleaning up.
+        Every branch with a live app copy still has an open pull request. Nothing needs cleaning up.
       </EmptyList>
     );
   }
   if (scope === "live") {
     return (
-      <EmptyList title="No branch is holding a twin">
-        No environment is running now. Switch to every branch to see earlier ones.
+      <EmptyList title="No branch is holding an app copy">
+        No app copy is running now. Switch to every branch to see earlier ones.
       </EmptyList>
     );
   }
   return (
-    <EmptyList title="No branch has ever had an environment">
-      The first pull request on a connected repository creates an environment, and its branch
+    <EmptyList title="No branch has ever had an app copy">
+      The first pull request on a connected repository creates an app copy, and its branch
       appears here.
     </EmptyList>
   );
@@ -211,7 +212,7 @@ const COLUMNS: Column<BranchRow>[] = [
         </span>
         {b.orphaned ? (
           <span className="mt-1 block text-[12px] leading-5 text-muted">
-            The pull request is {b.pullRequestState} and a twin is still running.
+            The pull request is {b.pullRequestState} and an app copy is still running.
           </span>
         ) : null}
       </span>
@@ -219,7 +220,7 @@ const COLUMNS: Column<BranchRow>[] = [
   },
   {
     key: "twins",
-    header: "Twins",
+    header: "App copies",
     numeric: true,
     cell: (b) => (
       <span className="block">
@@ -238,7 +239,7 @@ const COLUMNS: Column<BranchRow>[] = [
           </span>
         </NavLink>
         <span className="block whitespace-nowrap text-[12px] font-normal text-muted">
-          newest is {b.latestState.replace(/_/g, " ")}
+          newest is {wordFor(b.latestState)}
         </span>
       </span>
     ),

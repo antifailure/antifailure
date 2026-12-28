@@ -181,11 +181,7 @@ func TestDatabaseRelayRealPostgresTLSAndContainment(t *testing.T) {
 			present, err := dockerutil.ImagePresent(ctx, cli, relayPostgresImage)
 			require.NoError(t, err)
 			if !present {
-				pull, err := cli.ImagePull(ctx, relayPostgresImage, client.ImagePullOptions{})
-				require.NoError(t, err)
-				_, err = io.Copy(io.Discard, pull)
-				require.NoError(t, err)
-				require.NoError(t, pull.Close())
+				require.NoError(t, dockerutil.PullImage(ctx, cli, relayPostgresImage, nil))
 			}
 			_, err = runtime.EnsureNetworks(ctx, id, nil)
 			require.NoError(t, err)
@@ -196,11 +192,11 @@ func TestDatabaseRelayRealPostgresTLSAndContainment(t *testing.T) {
 			httpCA, err := envcert.Generate("http-"+owner, time.Now())
 			require.NoError(t, err)
 			upstream := relayPostgres(t, ctx, cli, edge.Network.ID, owner, databaseCA)
-			routes := []provider.DatabaseRoute{{Port: 45000, Upstream: net.JoinHostPort(upstream, "5432")}, {Port: 45002, Upstream: net.JoinHostPort(upstream, "5432")}}
+			routes := []provider.DatabaseRoute{{Port: 45000, Upstream: net.JoinHostPort(upstream, "5432"), ServerName: relayFixtureHostname}, {Port: 45002, Upstream: net.JoinHostPort(upstream, "5432"), ServerName: relayFixtureHostname}}
 			forgedURL := ""
 			if inspectionCA {
 				forged := relayPostgres(t, ctx, cli, edge.Network.ID, owner, httpCA)
-				routes = append(routes, provider.DatabaseRoute{Port: 45001, Upstream: net.JoinHostPort(forged, "5432")})
+				routes = append(routes, provider.DatabaseRoute{Port: 45001, Upstream: net.JoinHostPort(forged, "5432"), ServerName: relayFixtureHostname})
 				forgedURL = relayURL(relayFixtureHostname, 45001, "af_relay_app", "verify-full")
 			}
 			query := "SELECT value || '|' || current_user || '|' || (SELECT ssl::text FROM pg_stat_ssl WHERE pid=pg_backend_pid()) FROM af_relay_migrated"
@@ -261,7 +257,19 @@ exec tail -f /dev/null`
 			}, time.Minute, 200*time.Millisecond)
 			assert.Contains(t, output, "AF-DB-NONROOT")
 			assert.Contains(t, output, "AF-DB-GOOD:migrated|af_relay_app|true")
-			assert.Contains(t, output, "AF-DB-ALIAS:migrated|af_relay_app|true", "changing the client hostname selected another destination")
+			assert.Contains(t, output, "AF-DB-ALIAS:failed", "the relay passed on a connection that asked for another database")
+			require.Eventually(t, func() bool {
+				decisions, err := runtime.Decisions(ctx, id, 100)
+				if err != nil {
+					return false
+				}
+				for _, d := range decisions {
+					if d.Host == relayFixtureHostname && !strings.Contains(d.Reason, "another.af-remote.invalid") && d.Method == "CONNECT" && !d.Allowed && d.Mode == "block" && strings.Contains(d.Reason, "TLS server name") && strings.Contains(d.Reason, relayFixtureHostname) {
+						return true
+					}
+				}
+				return false
+			}, 5*time.Second, 100*time.Millisecond, "no TLS refusal from the database relay for the alias")
 			assert.Contains(t, output, "AF-DB-DIRECT:contained")
 			if inspectionCA {
 				assert.Contains(t, output, "AF-DB-FORGERY:refused", "the sidecar's HTTP CA authenticated a database server")

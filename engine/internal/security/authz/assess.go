@@ -157,13 +157,13 @@ func AssessDetailed(base, cand *Snapshot, pol report.Policy) Assessment {
 	}
 	if !cand.Reachable {
 		out.Inconclusive = append(out.Inconclusive, Inconclusive{
-			Reason: "the twin did not answer, so no authorization reading was possible",
+			Reason: "the app copy did not answer, so who can open what could not be checked",
 		})
 		return out
 	}
 	if !cand.DetectorLive {
 		out.Inconclusive = append(out.Inconclusive, Inconclusive{
-			Reason: "the content detector could not be proven on this run, so a reading of the twin could not be trusted",
+			Reason: "the content detector could not be proven to work on this run, so its reading of the app copy could not be trusted",
 		})
 		return out
 	}

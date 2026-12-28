@@ -39,7 +39,7 @@ export default function AdministrationAnalyticsPage() {
       <div className="grid gap-5">
         <Card
           title="Consumption by organization"
-          note="One environment kept for an hour uses one environment-hour. Deleted environments still count."
+          note="One app copy kept for an hour counts as one hour. Deleted app copies still count."
           actions={
             <div className="min-w-0">
               <Field label="Window">
@@ -72,7 +72,7 @@ export default function AdministrationAnalyticsPage() {
 
         <Card title="How usage is counted">
           <p className="max-w-[72ch] px-4 py-4 text-[13px] leading-6 text-muted">
-            Totals include active and completed environments, even after cleanup. The daily
+            Totals include active and completed app copies, even after cleanup. The daily
             chart uses saved UTC totals, and today's bar is partial. Deleting an organization
             deletes its usage history. Records removed before usage history existed cannot be
             recovered.
@@ -90,8 +90,8 @@ export default function AdministrationAnalyticsPage() {
 function UsageTable({ usage }: { usage: AdminUsage }) {
   if (usage.rows.length === 0) {
     return (
-      <Empty title={`No environment ran in the ${windowLabel(usage.window)}`}>
-        No environment existed in that time. Try a longer window.
+      <Empty title={`No app copy ran in the ${windowLabel(usage.window)}`}>
+        No app copy existed in that time. Try a longer window.
       </Empty>
     );
   }
@@ -107,7 +107,7 @@ function UsageTable({ usage }: { usage: AdminUsage }) {
               <Th numeric>Hours in window</Th>
               <Th numeric>Last 24h</Th>
               <Th numeric>Daily cap</Th>
-              <Th numeric>Environments</Th>
+              <Th numeric>App copies</Th>
             </tr>
           </thead>
           <tbody>
@@ -147,7 +147,7 @@ function UsageTable({ usage }: { usage: AdminUsage }) {
                 <Td label="Daily cap" numeric>
                   {r.dayCapHours.toLocaleString()}
                 </Td>
-                <Td label="Environments" numeric>
+                <Td label="App copies" numeric>
                   {r.environments.toLocaleString()}
                   <span className="block text-[12px] text-dim">{r.live.toLocaleString()} live</span>
                 </Td>
@@ -236,7 +236,7 @@ function UsageTrend({ usage }: { usage: AdminUsage }) {
   const maximum = Math.max(...usage.series.map((point) => point.hours), 1);
   return (
     <figure className="border-b border-rule px-4 py-4">
-      <figcaption className="text-[13px] font-medium text-ink">Recorded environment-hours · UTC</figcaption>
+      <figcaption className="text-[13px] font-medium text-ink">Hours app copies ran · UTC</figcaption>
       <p className="mt-1 mb-4 text-[12px] leading-5 text-muted">
         Calendar days in this window. The first and last days are partial, so they differ from the totals below.
       </p>
@@ -244,7 +244,7 @@ function UsageTrend({ usage }: { usage: AdminUsage }) {
       <div className="flex h-36 items-end gap-1" aria-hidden="true">
         {usage.series.map((point) => (
           <div key={point.day} className="flex h-full min-w-0 flex-1 items-end" title={`${point.day}: ${point.hours} hours`}>
-            <div className="w-full rounded-t bg-ink" style={{ height: `${point.hours / maximum * 100}%` }} />
+            <div className="mx-auto w-full max-w-12 rounded-t bg-ink" style={{ height: `${point.hours / maximum * 100}%` }} />
           </div>
         ))}
       </div>

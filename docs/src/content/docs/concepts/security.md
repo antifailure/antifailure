@@ -46,6 +46,9 @@ One check runs whatever changed: every run reads the files in the repository for
 [leaked keys](/docs/concepts/leaked-keys). It needs no environment, so it also
 reports on a run whose environment did not start.
 
+A change to Terraform, Kubernetes or kustomize files is read as well, for what it
+would do to [the real setup](/docs/concepts/cloud-setup).
+
 A docs only or test only change routes none of the other security families,
 exactly as it routes no workflow today, which is what keeps the check fast. A change to a route runs
 the families that read a route; a change to a guard, a policy or a migration
@@ -61,6 +64,32 @@ organisation policy package, the entitlement catalogue and licence gating all ro
 there. A control is as often evaded by an
 absent rule as by a wrong one, so a change anywhere near the security edge is
 treated as a security change rather than as ordinary code.
+
+## New sources of packages
+
+When a change touches a dependency file, Antifailure looks for new places
+the project gets packages from. For Python it reads requirements and
+constraints files, `pyproject.toml`, `uv.lock`, `poetry.lock`, `Pipfile` and
+`Pipfile.lock`. It also reads the files that a requirements file pulls in with
+`-r` or `-c`. A finding can name any of these sources.
+
+- a package from git, from a download link, or from a folder outside the project
+- another package index, a page of links, or a host whose certificate is not
+  checked
+
+The check compares both versions of the file. Moving a line or changing a
+login for the same index raises no warning. The report leaves out logins.
+For npm the check reads added lines in `package.json`, `package-lock.json`
+and `npm-shrinkwrap.json`.
+
+The report names each changed dependency file that this check has no rules for,
+such as `go.mod`. If the check cannot read a Python file on either side of
+the change, the report says why and cannot say ready to merge. The check
+follows local files up to ten levels deep and reads up to 256 files per
+requirements file. It reports loops and does not fetch files over the network.
+
+If only a file with another name changes, such as `deps/base.txt`,
+the check does not run, even when a requirements file pulls that file in.
 
 ## Checking that one user cannot read another user's data
 
@@ -97,6 +126,57 @@ When a persona signs in and the manifest has no such object, or when only one
 account signs in and every object is its own, the report says under **Normal limits** that access between
 users was not tested, and gives the lines to add. It does not change the result.
 A project whose personas all have `login: none` does not get that line.
+
+## What the injection checks try
+
+They change one query parameter at a time, on every address with a query parameter
+that the run reached. They look for SQL, shell commands, templates, NoSQL operators
+and file paths.
+
+SQL injection is found on Postgres, also when the page hides its errors: the check
+sends a value that makes the database wait, and measures the answer. On MySQL it is
+found only when the page prints the database's error. Other databases are not covered.
+
+These are not tried:
+
+- Values in the body of a request, in a header, or in the path of an address.
+- Pages behind a sign-in. The checks send no session.
+- Two parameters at once. A page that answers only when two parameters are right may go
+  untested.
+- NoSQL operators in the name of a parameter, on an address that was asked with another
+  method than `GET`. Such an operator matches every record.
+- On an address that was asked with another method than `GET` or `HEAD`: a number, a date
+  or a uuid in quotes that stands beside another condition with `OR`, as in
+  `(id = 'value' OR shared)`. The value that finds it can match every record.
+
+The value `{"$ne":null}` is an operator too, and it is sent with every method. A page
+that decodes it on a `DELETE` can match every record of the copy.
+
+A page that excludes a value, as in `NOT (id = value)`, acts on every other record
+whatever the value is. The check sends `-1` with every method, so a `DELETE` like that
+can remove every record of the copy.
+
+If no address answered any of the attacks, for example because a firewall refused them,
+the report says that injection was not tested. One refusal counts as an answer: a `GET`
+address that accepts a number, and refuses a harmless word and an attack with the same
+status, 400, 404 or 422. It asks for a number, so the attack reached no query. An
+application that accepts words and refuses quotes cannot be told from a firewall, and
+counts as not tested.
+
+One case is counted wrongly. If a page answers 400 because its database refused the
+value, and a firewall in front of it answers attacks with 400 as well, the page counts as
+tested although no attack reached it.
+
+If only some addresses refused every attack, the report does not list which ones.
+
+A page can be too slow or too uneven to judge, for example because the machine is busy.
+It gets a second look after all the other addresses, and these second looks have two
+minutes together. A second look can find a flaw and never clears a page. A page that
+still cannot be judged, ended the wait early, or did not answer, is named as not tested,
+with its method, such as `GET`. The report says how long its answers took.
+
+The values do not write to the database. A page that saves what it receives still
+saves them, in the copy that the run deletes.
 
 ## Configuring what a finding does
 

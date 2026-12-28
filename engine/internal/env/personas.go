@@ -70,7 +70,7 @@ func (o *Orchestrator) provisionPersonas(
 		// problem with it. Refusing here is what stopped examples/go-api, a
 		// JSON API with no sign in, from ever running its one workflow.
 		if personas.NoAccountNeeded(err, list) {
-			o.progress("no persona signs in, so no accounts were created")
+			o.progress("no test user signs in, so no accounts were created")
 			return nil, nil
 		}
 		return nil, err
@@ -84,7 +84,7 @@ func (o *Orchestrator) provisionPersonas(
 	// One line before the accounts are written, counts only. Each account is
 	// created or updated through the auth admin API, and the names, emails and
 	// ids stay out of the log.
-	o.progress(fmt.Sprintf("personas: creating %d accounts", len(list)))
+	o.progress(fmt.Sprintf("test users: creating %d accounts", len(list)))
 	result, err := personas.Provision(ctx, adapter, deriver, list)
 	if err != nil {
 		return nil, err
@@ -146,7 +146,7 @@ func (o *Orchestrator) personaAdapter(
 			return nil, noop, err
 		}
 		return personas.NewSeedAdapter(personas.SeedOptions{
-			Command: auth.Seed, Dir: o.opts.Root, DatabaseURL: url,
+			Command: auth.Seed, Dir: o.opts.Root, DatabaseURL: url.ServiceDatabaseURL(),
 		}), noop, nil
 
 	case schema.AuthSupabaseAPI, schema.AuthClerk, schema.AuthAuth0, schema.AuthWorkOS:
@@ -213,7 +213,7 @@ func (o *Orchestrator) personaScheme(
 	if scheme, found, err := personas.DetectFromSchema(ctx, probe); err != nil {
 		return personas.Scheme{}, err
 	} else if found {
-		o.progress(fmt.Sprintf("personas will be created in the %s schema", scheme.Name))
+		o.progress(fmt.Sprintf("test users will be created in the %s schema", scheme.Name))
 		return withExtraSessions(scheme, auth), nil
 	}
 
@@ -236,7 +236,7 @@ func (o *Orchestrator) personaScheme(
 		return personas.Scheme{}, aferrors.Wrap(personas.ErrNoUsersTable, aferrors.AFDB022,
 			"detail", "no table that looks like a users table was found")
 	}
-	o.progress("personas will be created in " + scheme.Users.Name)
+	o.progress("test users will be created in " + scheme.Users.Name)
 	return withExtraSessions(scheme, auth), nil
 }
 

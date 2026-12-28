@@ -8,6 +8,8 @@ import (
 	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/lock"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // Fault is a tool level failure, addressed to a model rather than a person.
@@ -43,6 +45,10 @@ type Fault struct {
 	// the same words the CLI prints, and those are rendered as the fault's
 	// Cause. See describeCause.
 	wrapped error
+	// withoutCause keeps the engine's message out of the result, because its
+	// values can quote antifailure.yaml, a database or a command. The detail then
+	// says what there is to say. The server log still has the cause.
+	withoutCause bool
 }
 
 // FaultCode is the closed set of tool level failure reasons.
@@ -105,6 +111,14 @@ const (
 	// what it is doing, in the words the command line prints for the same
 	// refusal. It is retryable: the holder finishes and the branch clears.
 	FaultBranchLocked FaultCode = "BRANCH_LOCKED"
+	// FaultNotSetUp is a call that needs a project when there is none: no
+	// antifailure.yaml, or one that cannot be read.
+	FaultNotSetUp FaultCode = "NOT_SET_UP"
+	// FaultAlreadySetUp is set_up_project in a project that has
+	// antifailure.yaml. Nothing was changed.
+	FaultAlreadySetUp FaultCode = "ALREADY_SET_UP"
+	// FaultNeedsAnswer is a question only the caller or a person can answer.
+	FaultNeedsAnswer FaultCode = "NEEDS_ANSWER"
 	// FaultInternal is a defect in this server.
 	//
 	// The detail is a fixed sentence. Whatever went wrong is written to
@@ -195,6 +209,9 @@ type causeDocument struct {
 
 // document renders the caller facing form.
 func (f *Fault) document() faultDocument {
+	if f.withoutCause {
+		return faultDocument{Kind: "error", Code: string(f.Code), Detail: f.Detail, Field: f.Field, Retryable: f.Retryable}
+	}
 	return faultDocument{
 		Kind: "error", Code: string(f.Code), Detail: withCause(f.Detail, f.wrapped),
 		Field: f.Field, Retryable: f.Retryable, Cause: describeCause(f.wrapped),
@@ -220,10 +237,15 @@ func describeCause(err error) *causeDocument {
 	for name, value := range coded.Fields {
 		told.Fields[name] = causeValue(value)
 	}
+	message, next := told.Message(), told.NextStep()
+	if lock.HeldHere(err) {
+		// The catalog says to stop the holder, which is the server the caller talks to.
+		message, next = "Another tool of this server is using the app copy.", "Wait until it has ended, then ask again."
+	}
 	return &causeDocument{
 		Code:      string(coded.Code()),
-		Message:   safeText(told.Message(), 600),
-		Next:      safeText(told.NextStep(), 600),
+		Message:   safeText(message, 600),
+		Next:      safeText(next, 600),
 		More:      coded.DocsURL(),
 		Retryable: coded.Retryable(),
 	}
@@ -287,6 +309,9 @@ func withCause(detail string, err error) string {
 	}))
 	if err == nil {
 		return detail
+	}
+	if unknown := (*projectgit.BranchError)(nil); errors.As(err, &unknown) {
+		return detail + " " + branchUnknown(unknown)
 	}
 	reason := explainCause(err)
 	if reason != "" && strings.Contains(detail, reason) {

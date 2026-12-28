@@ -122,7 +122,7 @@ function Organizations({
     { key: "members", header: "Members", numeric: true, cell: (t) => t.members.toLocaleString() },
     {
       key: "environments",
-      header: "Environments",
+      header: "App copies",
       numeric: true,
       cell: (t) => t.environments.toLocaleString(),
     },

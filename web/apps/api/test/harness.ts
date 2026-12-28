@@ -20,6 +20,7 @@ import type { HostedRequiredPlan } from '../src/hosted.ts'
 import type { LeadNotifier } from '../src/enterprise/leads.ts'
 import type { PostHogSink } from '../src/analytics/posthog-sink.ts'
 import type { RepositoryApi } from '../src/github/api.ts'
+import { FakeRepositoryApi } from '../src/github/fakeapi.ts'
 import { ActionsKeys } from '../src/github/oidc.ts'
 import { MockPack, loadPack } from './mockpack.ts'
 
@@ -69,6 +70,8 @@ export async function available(): Promise<boolean> {
 }
 
 export interface ApiHarness {
+  /** The GitHub an installation acts through. Null when the test asked for no App. */
+  githubApi: RepositoryApi | null
   /** The Hono app itself, so a test can read the routes it actually serves
    *  rather than a list of the routes somebody remembered to write down. */
   app: ReturnType<typeof createServer>['app']
@@ -272,6 +275,9 @@ export async function startApi(options: StartApiOptions = {}): Promise<ApiHarnes
   const clock = new FakeClock()
   const github = new FakeGitHub(clock)
   const mailer = new RecordingMailer()
+  // An App that receives deliveries can also ask, in production always and so here.
+  const githubApi =
+    options.githubApi === undefined && options.githubWebhookSecret ? new FakeRepositoryApi() : options.githubApi ?? null
   const { app, analytics, failures } = createServer({
     pool,
     adminPool,
@@ -305,7 +311,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<ApiHarnes
     operatorSetsPlan: options.operatorSetsPlan ?? false,
     githubAppInstallUrl: options.githubAppInstallUrl,
     signupUrl: options.signupUrl,
-    githubApi: options.githubApi ?? null,
+    githubApi,
     ...(options.forgetInstallationToken
       ? { forgetInstallationToken: options.forgetInstallationToken }
       : {}),
@@ -331,7 +337,20 @@ export async function startApi(options: StartApiOptions = {}): Promise<ApiHarnes
     clock,
     github,
     mailer,
-    fetch: async (path, init) => app.fetch(new Request(`http://api.test${path}`, init)),
+    githubApi,
+    fetch: async (path, init) => {
+      // An event sent this way has just happened, so the GitHub of the test is as
+      // it says. A test about an old event sends it through late-delivery.test.ts.
+      const event = new Headers(init?.headers).get('x-github-event')
+      if (path === '/webhooks/github' && event && githubApi instanceof FakeRepositoryApi) {
+        try {
+          githubApi.happened(event, JSON.parse(String(init?.body)) as Record<string, unknown>)
+        } catch {
+          // Not JSON, which is what some of these tests are about.
+        }
+      }
+      return app.fetch(new Request(`http://api.test${path}`, init))
+    },
     async close() {
       await adminPool.close()
       await pool.close()

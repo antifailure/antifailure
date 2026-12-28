@@ -11,9 +11,9 @@ then run on realistic data that belongs to nobody.
 
 Masking only changes the copy. Antifailure copies your production database once
 with `pg_dump` and never writes to it. After masking,
-[a scan](/docs/concepts/verification) looks for personal data that is left. The
-scan cannot recognize names or street addresses, so your rules have to cover
-those.
+[a scan](/docs/concepts/verification) looks for personal data that is left. It
+also reads the columns that a rule keeps, and refuses the copy when they hold names of
+people or street addresses.
 
 ## Set it up
 
@@ -64,9 +64,16 @@ rules:
 | `link` | Columns with the same link mask the same value to the same result. |
 | `why` | One sentence for the next reader. `af mask plan` prints it. |
 | `satisfies_checks` | `true` says you checked that the result passes the column's `CHECK` constraints. |
+| `keep_keys` | `true` says that the keys inside the JSON of this column are names of fields, not of people. They stay, and the values are still masked. Only for `phone`, `string_fpe` and `postcode`. |
 
-The most specific rule wins, and the order in the file does not matter. Your rules
-always win over the built in ones.
+The most specific rule wins. When two of your rules are equally specific, the one that
+stands first in the file wins. A `*` in `table` does not make a rule less specific, and a
+`type` makes it more specific. So put a rule for one column above the rules for many. Your
+rules always win over the built in ones.
+
+A rule for a table also covers the same columns in tables that inherit from it with
+`INHERITS`, unless you write a rule for that table too. `preserve` is the exception.
+It applies only to the table it names, because the tables below have rows of their own.
 
 `af mask decide <schema.table.column> <transform> --why <reason>` writes one rule for you.
 
@@ -146,18 +153,49 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 | Column | What happens |
 | --- | --- |
-| `text`, `varchar` or `char` that can be null | Emptied with `nullify`, or hashed if it must be unique. |
-| Text that cannot be null | Copied unchanged, and counted. |
+| Text that can be null, `citext` included | Emptied with `nullify`. |
+| Text that cannot be null | Replaced with made up text of the same length. |
+| Text in a unique index, or that refers to another table | Replaced with `string_remap`, so values stay unique and joins work. |
 | JSON | Replaced with empty JSON. |
 | A list of text | Each element is replaced with generated text. |
+| A list of JSON, `bytea` or another type that can hold text | Emptied. |
+| `hstore`, `tsvector`, `ltree` | Emptied. |
+| `inet`, `cidr` | Replaced with an address from a documentation range. |
 | `bytea` | Emptied, or hashed if it must be unique or cannot be null. |
 | Enums, and references such as `regclass` | Kept. |
 | Numbers, dates, booleans, UUIDs | Kept, and not counted. |
-| Anything else, such as `citext`, `inet` or a list of numbers | Copied unchanged and counted, even when it can be null. |
+| A migration tool's own table, such as `_prisma_migrations` | The migration names are kept. Your app needs them to start. |
+| Anything else, such as a list of numbers or a point on a map | Copied unchanged, and counted. |
 
-The draft from `af mask init` already has a rule for text that cannot be null, which
-replaces it with generated text. To keep readable text, use `free_text`. To keep the real value, use `preserve` with
-a `why`.
+Text is never copied without a rule. If no safe replacement exists, the plan names
+the column and refuses to run.
+
+### If your app stops working on the masked copy
+
+Your app may need a real value in a column that no rule names, such as a status or
+a theme. The report then lists the columns that were replaced. To keep one:
+
+```sh
+af mask decide public.orders.status preserve --why "a fixed list of states"
+af golden refresh
+```
+
+Keep a column only when it holds nothing about a person.
+
+### Copies made by an earlier version
+
+Before this, text that cannot be null was copied unchanged. `af` does not use a copy
+made that way, and says so. Make a new one, then delete the old one, because it still
+holds that text:
+
+```sh
+af golden refresh
+af golden gc --yes
+```
+
+An environment that is already running keeps its database, with the old text in it.
+Replace it with `af down`, then `af up`. A copy that you published to a store before
+this still holds the text too: publish a new one and delete the old one from the store.
 
 A text column named `timezone`, `time_zone`, `tz`, `locale`, `currency`,
 `currency_code` or `country_code` is kept only if every sampled value is a real
@@ -205,6 +243,103 @@ their parent.
 Masking turns off a table's `UPDATE` triggers while it writes, then restores them.
 This needs the table's owner, or a role that may set `session_replication_role`.
 Without either, the column is refused and the triggers are named.
+
+The same is done for rules on `UPDATE`, for the triggers of partitions, and for
+those of a table that a foreign key updates.
+
+## What is cleaned outside your tables
+
+Rules cover the columns of tables. A copy holds data in other places too, and
+masking takes care of them without a rule:
+
+| Place | What happens in the copy |
+| --- | --- |
+| Materialized views | Emptied, then filled from the masked tables. One that was never filled stays empty. |
+| Large objects | Emptied. Their numbers stay, so a column that points at one still works. |
+| Statistics of the planner | Removed, then taken again from the masked rows. |
+| Foreign servers, with their user mappings and foreign tables | Removed, with every view on top of them. |
+| The `dblink` extension | Removed, with every view that uses it. |
+| Subscriptions | Not copied. |
+
+A foreign server has to go because the copy could reach your production database
+through it. Your app gets an error when it reads a foreign table in the copy.
+
+`af golden refresh` names each thing that it removed. If something cannot be
+cleaned, the refresh stops and says what it is. One example is a materialized view
+that reads another server through a function. Another is a role that is not a
+superuser: it cannot remove the old statistics of an empty table, or of a column
+whose statistics target is 0. The message names the table and the column and says what
+to change.
+
+Two materialized views that read each other through functions stop the refresh too,
+because neither can be filled first.
+
+A role that is not a superuser cannot remove the old statistics of a materialized
+view either. If there are any, a view that can read them stops the refresh before
+anything is masked. That is a view over `pg_stats`, and one that runs a query nobody
+can know beforehand, for example through `EXECUTE` in a function. The message names
+the view and the function.
+
+**Masking does not change your schema.** A default, a comment, a function or an
+enum label keeps its text. `af mask plan` names each one that holds what looks like
+an email address, a phone number, a key or a connection string with a password.
+
+## Phone numbers
+
+The `phone` transform writes numbers that nobody can have, in the form the originals
+had. The length, the spaces and the punctuation stay.
+
+| Original | In the copy |
+| --- | --- |
+| `+14155550132`, `+44 7700 900123` | the digits start with `1000`: `+10006281940`, `+10 0062 819403` |
+| `14155550132`, 11 to 13 digits, not starting with 0 | `10006281940` |
+| `00447700900123`, 00 and a country code | `00100062819403` |
+| `(415) 555-0132`, `07700 900123`, any other number | the digits start with `000`: `(000) 628-1940`, `00006 281940` |
+
+No real number starts with `+1000`. In the numbering plan of `+1`, an area code
+starts with 2 to 9. The [scan of the copy](/docs/concepts/verification) accepts
+exactly these numbers. It still finds every other number written with a `+` and
+without spaces, also in the same text.
+
+- **The same number becomes the same made up number**, in every table and every
+  database of a project. `+14155550132`, `1 (415) 555-0132` and `0014155550132` get the
+  same digits. A number without its country code, such as `(415) 555-0132`, gets other
+  digits.
+- **Without the `+`, a number needs 11 to 13 digits to match the one that has it.** Numbers
+  from Denmark, Norway and Singapore have 10 with their country code. So `+4512345678`
+  and `4512345678` get different digits. Store them in one form.
+- **A value can hold more than one number**, as in `+14155550132, +14155550199`. Each
+  of them becomes a made up number. When two numbers of different forms have only spaces
+  between them, more of their digits become 0, and they do not match other tables. A
+  comma always separates numbers, so `415,555,0132` counts as three short ones.
+- **Other words in the value are replaced too**, because they can be a name. Words that
+  say what a number is stay, such as `ext`, `tel` and `mobile`. The
+  [reference](/docs/reference/transforms) lists them.
+- **Two people can get the same made up number.** A `+` number with 11 digits
+  leaves ten million possibilities, and a number with 7 digits leaves ten thousand. So a
+  column with a unique index does not use `phone`. The built in rules use `hash_hex`
+  there, and a rule of your own is refused before anything changes.
+- **The country is not kept.** A constraint for the general form, such as
+  `^\+[1-9]\d{1,14}$`, accepts the new number. A phone library can read it and says
+  that it is not a valid number.
+- **A constraint for one country does not accept it**, for example `^\+44\d{10}$`. In a
+  `NOT NULL` column the plan then writes random numbers of that country. They can be
+  somebody's, so the scan refuses the copy. Use the general form in the constraint.
+- **A column that has a constraint and can be empty becomes empty**, unless a rule of
+  your own names `phone` for it.
+- **Fewer than 5 digits** are an extension or a part of a number. They only become
+  other digits.
+- **A phone number in an integer column** cannot start with 000. It becomes another
+  number with as many digits, which can be somebody's. Keep phone numbers as text.
+- If your own data has a number that starts with `+1000`, the scan accepts it. Written
+  like that, it reaches nobody. But an Egyptian mobile number that has a `+` and lacks
+  its country code can look the same, such as `+1000123456` for `010 0012 3456`.
+
+**A copy that an older version made is still used.** A made up number in it can be
+somebody's real number, and the scan does not see it when it has spaces or no `+`.
+Run `af golden refresh` once after the update. Every phone number in the copy then
+changes one time. When a project has more than one database, refresh all of them, so
+that the same number matches between them.
 
 ## Supabase projects
 

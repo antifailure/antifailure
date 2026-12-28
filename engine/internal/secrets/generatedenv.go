@@ -14,36 +14,55 @@ package secrets
 // line by hand is the only way to make a new one.
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/clock"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/lock"
 	"github.com/antifailure/antifailure/engine/internal/privatefs"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
+	"github.com/antifailure/antifailure/engine/internal/state"
 )
 
 // generatedEnvFile is the base name. The chain labels its source with it, so
 // af explain says generated.env where a value came from.
 const generatedEnvFile = "generated.env"
 
-// generatedLockWait is how long a writer waits for another af process to
-// finish. A lock file left by a crash blocks writers until this passes, and
-// the error names the file to remove.
-const generatedLockWait = 10 * time.Second
+// lockWait is how long a writer waits for each writer that is ahead of it, and for all
+// of them. One time for all refused writers while the others were getting done, and told
+// them to remove the lock of the one that was writing.
+type lockWait struct{ each, atMost time.Duration }
+
+var generatedWait = lockWait{each: 10 * time.Second, atMost: 2 * time.Minute}
 
 var generatedNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
 // GeneratedEnvPath is the file under a repository's state directory.
 func GeneratedEnvPath(root string) string {
 	return filepath.Join(root, ".antifailure", generatedEnvFile)
+}
+
+// ownGenerated refuses a generated file that came with the repository. What is
+// in it is known to everybody who can read the repository.
+func ownGenerated(path string) error {
+	return state.CheckOwn(context.Background(), filepath.Dir(path))
+}
+
+// newGeneratedEnvSource reads the generated file when it is af's own.
+func newGeneratedEnvSource(path string) *DotEnvSource {
+	return &DotEnvSource{Path: path, check: ownGenerated}
 }
 
 // RandomSecret returns 32 random bytes as 64 hex characters.
@@ -64,12 +83,13 @@ func RandomSecret() (string, error) {
 // read back unchanged from the dotenv format is refused, because a value that
 // is silently altered on the way in is a secret the application cannot check.
 //
-// The lock is a lock file created exclusively beside the generated file, not
-// flock. Creating a file that already exists fails on every platform af runs
-// on, so one writer at a time is guaranteed without a platform specific call.
-// Without the lock, two writers reading the file before either renames would
+// One writer at a time, through a lock file beside the generated file. One that a
+// crash left behind is taken over, and so is one without an owner, which is what
+// earlier versions wrote. Without the lock, two writers reading the file before either renames would
 // each write back only their own line and one name would be lost.
-func WriteGenerated(root, name, value string) error {
+//
+// An error that is a LockLeftError comes after the value was written.
+func WriteGenerated(root, name, value string) (err error) {
 	if !generatedNamePattern.MatchString(name) {
 		return fmt.Errorf("%q is not a variable name: use capitals, digits and underscores, starting with a letter", name)
 	}
@@ -77,14 +97,26 @@ func WriteGenerated(root, name, value string) error {
 		return err
 	}
 	path := GeneratedEnvPath(root)
+	if err := ownGenerated(path); err != nil {
+		return err
+	}
 	if err := privatefs.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
-	unlock, err := lockGenerated(path)
+	// Before the lock, because it starts git. That can take half a second on a busy
+	// machine, and everybody who waits for the lock would wait for that as well.
+	if err := refuseTracked(root, path); err != nil {
+		return err
+	}
+	unlock, err := lockGenerated(path, clock.New(), generatedWait)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() {
+		if left := unlock(); left != nil && err == nil {
+			err = &LockLeftError{Name: name, File: path + ".lock", Err: left}
+		}
+	}()
 	// Before any value is written: a repository that never ran af init has no
 	// .gitignore entry for .antifailure, and git add -A would commit the secrets.
 	// Under the lock, because the first writer renames a new .gitignore into
@@ -94,7 +126,6 @@ func WriteGenerated(root, name, value string) error {
 	if err := ensureDirIgnored(filepath.Dir(path)); err != nil {
 		return err
 	}
-
 	existing, err := readGeneratedFile(path)
 	if err != nil {
 		return err
@@ -112,11 +143,29 @@ func WriteGenerated(root, name, value string) error {
 	return writeGeneratedFile(path, body)
 }
 
+// LockLeftError says that a value was written and that the lock beside the file could
+// not be let go of afterwards. It is a warning and no failure.
+type LockLeftError struct {
+	Name, File string
+	Err        error
+}
+
+func (e *LockLeftError) Error() string {
+	return fmt.Sprintf("%s was written to %s, but the lock file %s could not be removed, so another write can fail until this command has ended (%v)",
+		e.Name, generatedEnvFile, e.File, e.Err)
+}
+
+func (e *LockLeftError) Unwrap() error { return e.Err }
+
 // GeneratedNames returns the sorted variable names in the file. Values are
 // never returned. A missing file is nil with no error: nothing has been
 // generated yet, which is an ordinary state.
 func GeneratedNames(root string) ([]string, error) {
-	body, err := readGeneratedFile(GeneratedEnvPath(root))
+	path := GeneratedEnvPath(root)
+	if err := ownGenerated(path); err != nil {
+		return nil, err
+	}
+	body, err := readGeneratedFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -151,55 +200,33 @@ func checkGeneratedValue(name, value string) error {
 	return nil
 }
 
-// lockGenerated takes the exclusive lock file and returns the release.
-func lockGenerated(path string) (func(), error) {
-	lock := path + ".lock"
-	deadline := time.Now().Add(generatedLockWait)
-	var refused time.Time // when an unbroken run of refusals began
-	for {
-		f, err := privatefs.CreateExclusive(lock)
-		if err == nil {
-			if err := f.Close(); err != nil {
-				_ = os.Remove(lock)
-				return nil, err
-			}
-			return func() { _ = os.Remove(lock) }, nil
-		}
-		if removing(runtime.GOOS, err) {
-			if refused.IsZero() {
-				refused = time.Now()
-			}
-			if time.Since(refused) < lockRemovalWait {
-				time.Sleep(5 * time.Millisecond)
-				continue
-			}
-		} else {
-			refused = time.Time{}
-		}
-		if !errors.Is(err, fs.ErrExist) {
-			return nil, err
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("%s is locked by another af process; if none is running, remove %s", generatedEnvFile, lock)
-		}
-		time.Sleep(5 * time.Millisecond)
+// lockGenerated takes the lock beside the generated file and returns the release.
+func lockGenerated(path string, c clock.Clock, wait lockWait) (func() error, error) {
+	file := path + ".lock"
+	held, err := lock.AcquireInTurn(context.Background(), file, c, "af generated secret", wait.each, wait.atMost)
+	if errors.Is(err, lock.ErrStillPassedOn) {
+		// Nothing about removing the file: somebody is writing.
+		return nil, fmt.Errorf("%s was in use for %s, by one af process after another, so nothing was written; run this again when they are done",
+			generatedEnvFile, wait.atMost)
 	}
+	if lock.IsHeld(err) {
+		// The catalog's sentence is about the lock of a branch.
+		var coded *aferrors.Error
+		errors.As(err, &coded)
+		// How long is what tells work that goes on from a lock that was left behind.
+		since, _ := time.Parse(time.RFC3339, coded.Fields["since"])
+		return nil, fmt.Errorf("%s is locked by another af process (process %s, which has had it for %s); if none is running, remove %s",
+			generatedEnvFile, coded.Fields["pid"], c.Since(since).Round(time.Second), file)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return func() error { return release(held) }, nil
 }
 
-// lockRemovalWait is how long refusals in a row are taken for a removal in
-// progress. In a row, because writers taking turns each remove the lock, and a
-// wait counted from the first of twenty turns ran out before the last. A
-// folder this process may not write to is refused the same way, and that one
-// has to be reported rather than waited on.
-const lockRemovalWait = 2 * time.Second
-
-// removing reports whether err is how Windows answers for a file somebody is
-// deleting at that moment. The name is still taken until the last handle
-// closes, and asking for it says access is denied rather than that it exists.
-// A second af process releasing the lock was enough to fail this one's write.
-func removing(goos string, err error) bool {
-	return goos == "windows" && errors.Is(err, fs.ErrPermission)
-}
+// release is replaced by a test, because a lock is only left behind where something
+// else keeps its file.
+var release = (*lock.Lock).Release
 
 // readGeneratedFile returns the bytes, or nil when the file does not exist.
 func readGeneratedFile(path string) ([]byte, error) {
@@ -305,4 +332,56 @@ func ensureDirIgnored(dir string) error {
 		return fmt.Errorf("the generated secrets cannot be written until %s exists: %w", path, err)
 	}
 	return nil
+}
+
+// refuseTracked stops a secret from being written into a file that git holds. An
+// ignore rule does nothing for a file that was committed before.
+//
+// Only git's own answer counts as "not tracked", or a folder that is in no
+// repository. When git cannot be asked, because it is missing or does not trust
+// the folder, nobody knows, and nothing is written.
+func refuseTracked(root, file string) error {
+	if !inRepository(root) {
+		return nil
+	}
+	name, err := filepath.Rel(root, file)
+	if err == nil {
+		_, err = projectgit.Output(context.Background(), root, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", name)
+	}
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return fmt.Errorf("git tracks %s, so a secret made there would be committed: run git rm --cached on it, commit that, and run this again", file)
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return nil
+	case errors.Is(err, projectgit.ErrNoRepository) && os.Getenv("GIT_DIR") != "":
+		// git status works there, so it would not show what is wrong.
+		return fmt.Errorf("GIT_DIR is set, and af does not follow it: there is no .git in %s or above it, so af cannot tell whether %s is tracked, and no secret was written there. If the repository in GIT_DIR does not track that file, unset GIT_DIR for this command", root, file)
+	}
+	return fmt.Errorf("git could not say whether it tracks %s, so no secret was written there: run git status in %s and fix what it says (%w)", file, root, err)
+}
+
+// inRepository reports whether the folder or one above it holds a repository.
+// The way up is the one git goes, which is not the way through a link.
+func inRepository(dir string) bool {
+	if os.Getenv("GIT_DIR") != "" {
+		return true
+	}
+	dir, err := filepath.Abs(dir)
+	if err == nil {
+		dir, err = filepath.EvalSymlinks(dir)
+	}
+	if err != nil {
+		return true
+	}
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil || !os.IsNotExist(err) {
+			return true
+		}
+		above := filepath.Dir(dir)
+		if above == dir {
+			return false
+		}
+		dir = above
+	}
 }

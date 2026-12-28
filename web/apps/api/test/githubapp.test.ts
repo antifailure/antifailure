@@ -13,6 +13,7 @@
 //     even when a handler is handed the wrong organization;
 //   - an uninstall does not delete the history of what happened.
 
+import { FakeRepositoryApi } from '../src/github/fakeapi.ts'
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
@@ -24,10 +25,18 @@ import {
   normalisePem,
   verifySignature,
 } from '../src/github/app.ts'
-import { handleDelivery, slugFor } from '../src/github/webhook.ts'
+import { handleDelivery as handleOnly, slugFor } from '../src/github/webhook.ts'
 import { CLAIM_TAKEOVER_MS, claimDelivery, closeDelivery } from '../src/github/deliveries.ts'
 import { available, startApi, dropOrg, type ApiHarness } from './harness.ts'
 import type { Clock } from '../src/clock.ts'
+
+/** The handler, with a GitHub that is as the event says. An event given a `late` is
+ *  an old one, and then GitHub stays as it was. */
+const hub = new FakeRepositoryApi()
+const handleDelivery: typeof handleOnly = (pool, clock, event, payload, deps) => {
+  if (!deps.late) hub.happened(event, payload)
+  return handleOnly(pool, clock, event, payload, { api: hub, ...deps })
+}
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -349,7 +358,7 @@ describe('what a delivery writes', {
   })
 
   test('the same installation arriving twice is not a second organization', async () => {
-    // GitHub redelivers. An endpoint that created a tenant per delivery would
+    // A delivery can arrive twice. An endpoint that created a tenant per delivery would
     // turn a retry into a duplicate customer.
     await handleDelivery(api.pool, clock, 'installation', {
       action: 'new_permissions_accepted',
@@ -617,7 +626,7 @@ describe('what a delivery writes', {
     // GitHub allows the rename because nobody on GitHub holds the name. This
     // table can: a repository deleted years ago is archived here, not removed.
     // Renaming onto it would violate the unique constraint and answer 500,
-    // which GitHub retries forever. So the delivery is answered, the old row
+    // and the same 500 however often it is sent. So the delivery is answered, the old row
     // is archived, and the outcome says the record starts over.
     const [org] = await api.admin<{ id: string }[]>`
       SELECT id FROM organizations WHERE github_login = 'delivery-test-org'`
@@ -739,7 +748,7 @@ describe('what a delivery writes', {
   })
 
   test('an event this control plane does not act on is answered, not failed', async () => {
-    // GitHub retries a 5xx. Answering 500 to an event that will be refused
+    // A 500 says we failed. Answering 500 to an event that will be refused
     // identically every time is a retry storm.
     for (const event of ['push', 'pull_request', 'member', 'organization', 'star']) {
       const out = await handleDelivery(api.pool, clock, event, { action: 'created' }, { github: api.github, analytics: api.analytics })
@@ -761,7 +770,7 @@ describe('what a delivery writes', {
 
   // -------------------------------------------------------------------------
   // Orderings. GitHub does not promise that deliveries arrive in the order the
-  // events happened: a delivery that answered 5xx is retried for hours, and two
+  // events happened: a delivery that answered 5xx comes back later, and two
   // deliveries in flight at once land in whatever order the network gives them.
   // So every ordering that can reach `suspended_at` gets a case here, because
   // that column is what sign-in reads to decide who may enter a tenant.
@@ -781,7 +790,7 @@ describe('what a delivery writes', {
         full_name: 'delivery-test-org/renamed',
         owner: { login: 'delivery-test-org', type: 'Organization' },
       },
-    }, { github: api.github, analytics: api.analytics })
+    }, { github: api.github, analytics: api.analytics, late: clock.now() })
     const [row] = await api.admin<{ suspended_at: Date | null }[]>`
       SELECT suspended_at FROM github_installations WHERE installation_id = 900123`
     assert.notEqual(
@@ -799,17 +808,16 @@ describe('what a delivery writes', {
     await handleDelivery(api.pool, clock, 'installation_repositories', {
       action: 'added',
       installation,
-      repositories_added: [{ id: 2, full_name: 'delivery-test-org/docs' }],
+      repositories_added: [{ id: 2002, full_name: 'delivery-test-org/after-uninstall' }],
       repositories_removed: [],
-    }, { github: api.github, analytics: api.analytics })
+    }, { github: api.github, analytics: api.analytics, late: clock.now() })
     const [row] = await api.admin<{ suspended_at: Date | null }[]>`
       SELECT suspended_at FROM github_installations WHERE installation_id = 900123`
     assert.notEqual(row!.suspended_at, null, 'an uninstalled App was reconnected by a repository list')
-    // The repository still lands: recording what the account owns is harmless
-    // and is not what grants anybody access.
+    // Nor is the repository recorded: there is no installation that covers it.
     const [repo] = await api.admin<{ archived_at: Date | null }[]>`
-      SELECT archived_at FROM repositories WHERE full_name = 'delivery-test-org/docs'`
-    assert.ok(repo)
+      SELECT archived_at FROM repositories WHERE full_name = 'delivery-test-org/after-uninstall'`
+    assert.equal(repo, undefined)
   })
 
   test('unsuspend and reinstall still clear the suspension', async () => {
@@ -1074,7 +1082,7 @@ describe('the webhook endpoint', {
     assert.equal(res.status, 400)
   })
 
-  test('an event this control plane ignores is 200, so GitHub does not retry it', async () => {
+  test('an event this control plane ignores is 200, so nobody sends it again', async () => {
     const res = await deliver('star', { action: 'created' })
     assert.equal(res.status, 200)
     assert.match(res.body, /"handled":false/)
@@ -1388,8 +1396,8 @@ describe('the webhook endpoint', {
   test('a pull request payload that names no account is answered, not thrown', async () => {
     // Every statement the lifecycle makes runs on a connection scoped to the
     // account the payload named, and an empty one is refused rather than
-    // silently matching nothing. A 500 here would be a delivery GitHub retries
-    // into the same 500 forever.
+    // silently matching nothing. A 500 here would be the same 500
+    // however often it is sent.
     const res = await deliver('pull_request', {
       action: 'opened',
       number: 1,

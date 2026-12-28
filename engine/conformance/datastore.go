@@ -390,6 +390,11 @@ func (h *dsHarness) branchIsIdempotent(ctx context.Context) {
 			"the engine retries after a timeout and a retry that creates a second resource "+
 			"is how an orphan is made", first.ProviderRef, second.ProviderRef)
 	}
+	saysWhatItMade(ctx, h.t, h.d, first)
+	if second.New {
+		h.t.Fatalf("the second Branch says that it made %q, which was there already; "+
+			"af would then delete a database that another checkout made", second.ProviderRef)
+	}
 	h.destroy(ctx, second)
 }
 

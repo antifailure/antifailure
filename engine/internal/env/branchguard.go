@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -232,15 +233,42 @@ func (o *Orchestrator) guardedBranch(
 ) (provider.Branch, bool, error) {
 	insp, ok := s.dbProv.(provider.BranchInspector)
 	if !ok {
-		if before != nil {
-			if err := before(ctx); err != nil {
+		gone := false
+		if mayKeep && o.wantsFresh(s) {
+			var err error
+			if gone, err = o.removeForFresh(ctx, s); err != nil {
 				return provider.Branch{}, false, err
 			}
 		}
+		earlier, err := o.mayHaveMadeBranch(ctx, s, branchEnvID)
+		if err != nil {
+			return provider.Branch{}, false, oldOneIsGone(gone, &provider.NotAskedError{Err: err})
+		}
+		if before != nil {
+			if err := before(ctx); err != nil {
+				return provider.Branch{}, false, oldOneIsGone(gone, err)
+			}
+		}
+		asked := o.opts.Clock.Now()
 		b, err := s.dbProv.Branch(ctx, version, branchEnvID)
-		return b, false, err
+		_, registered := o.extensions().DatabaseProviderNamed(s.dbProv.Name())
+		found := err == nil && wasFound(b, registered, asked)
+		if found && mayKeep && o.wantsFresh(s) {
+			if err := o.foundInstead(ctx, s); err != nil {
+				return provider.Branch{}, false, oldOneIsGone(gone, &provider.NotAskedError{Err: err})
+			}
+		}
+		if noted := o.noteMade(ctx, s, branchEnvID, b, found && !earlier); err == nil {
+			err = noted
+		}
+		return b, false, oldOneIsGone(gone, err)
 	}
 
+	if mayKeep && o.wantsFresh(s) {
+		if err := o.mayReplace(ctx, s); err != nil {
+			return provider.Branch{}, false, err
+		}
+	}
 	self, checkout, lockPath, regPath, now, unknown, err := o.branchIdentity()
 	if err != nil {
 		return provider.Branch{}, false, err
@@ -285,10 +313,22 @@ func (o *Orchestrator) guardedBranch(
 			"a checkout whose identity could not be established", "expiry", unknownExpiry(ex))
 	}
 
+	if s.keep && mayKeep {
+		// Whatever state the services are in. One that the change broke does not start,
+		// and the next edit is what mends it.
+		if (!ex.HasOwner || ex.Owner.OwnerHash == self.OwnerHash) && s.journal != nil &&
+			s.journal.HasCommitted(ctx, o.envID, s.dbProv.Name(), journal.KindDatabaseBranch, o.envID) {
+			o.renewOwner(ctx, s, branchEnvID, o.opts.Clock.Now().UTC().Add(o.ownerTTL()))
+			return ex.Branch, true, nil
+		}
+		return provider.Branch{}, false, aferrors.Coded(aferrors.AFDB051, "checkout",
+			"another checkout, or an earlier one", "expiry", unknownExpiry(ex))
+	}
+
 	// A checkout that already owns a running environment keeps its database, so
 	// af up on a running environment does not reset it under the running services.
 	if mayKeep && !o.opts.FreshDatabase && ex.HasOwner && ex.Owner.OwnerHash == self.OwnerHash && o.environmentIsUp(ctx, s) {
-		o.progress("Kept the existing database (the environment is already up). For a clean one run af up --fresh, or af down first.")
+		o.progress("Kept the existing database (the app copy is already up). For a clean one run af up --fresh, or af down first.")
 		o.renewOwner(ctx, s, branchEnvID, o.opts.Clock.Now().UTC().Add(o.ownerTTL()))
 		return ex.Branch, true, nil
 	}
@@ -297,19 +337,24 @@ func (o *Orchestrator) guardedBranch(
 	if dec.Err != nil {
 		o.noteNoRegistryHint(regPath, ex)
 		if dec.Superseded {
-			o.progress("Another job of this workflow run is using this environment's database. These jobs have to run one at a time for now: set max-parallel: 1 on the matrix, or put them in a concurrency group.")
+			o.progress("Another job of this workflow run is using this app copy's database. These jobs have to run one at a time for now: set max-parallel: 1 on the matrix, or put them in a concurrency group.")
 		}
 		return provider.Branch{}, false, dec.Err
 	}
 
 	line := dec.Line
 	if line == "" {
-		line = "A leftover database for this environment was found and reset."
+		line = "A leftover database for this app copy was found and reset."
 	}
 	o.progress(line)
 
 	if before != nil {
 		if err := before(ctx); err != nil {
+			return provider.Branch{}, false, err
+		}
+	}
+	if mayKeep && o.wantsFresh(s) {
+		if err := o.stopForFresh(ctx, s); err != nil {
 			return provider.Branch{}, false, err
 		}
 	}
@@ -345,8 +390,8 @@ func (o *Orchestrator) renewOwner(ctx context.Context, s *session, branchEnvID s
 
 // The lines a teardown prints when it leaves another owner's database alone.
 const (
-	olderRunLeftAloneLine = "The database of this environment belongs to an earlier run of this workflow, which may still be using it, so it was left alone."
-	notOursLeftAloneLine  = "The database of this environment was not made by this job, so it was left alone."
+	olderRunLeftAloneLine = "The database of this app copy belongs to an earlier run of this workflow, which may still be using it, so it was left alone."
+	notOursLeftAloneLine  = "The database of this app copy was not made by this job, so it was left alone."
 )
 
 // guardedDestroy runs destroy, which removes the database branch branchEnvID,
@@ -365,6 +410,22 @@ func (o *Orchestrator) guardedDestroy(
 ) error {
 	insp, ok := s.dbProv.(provider.BranchInspector)
 	if !ok {
+		// This provider cannot say whose branch it is. One that checks the owner
+		// on each removal needs no more, and for another the log has to say it.
+		_, checks := s.dbProv.(ownerChecker)
+		_, asks := s.dbProv.(branchOwner)
+		if s.unsure != nil && !checks && !asks {
+			if mine, err := inOwnLog(ctx, s, branchEnvID, func(rec journal.Record) bool {
+				return rec.Kind == journal.KindDatabaseBranch || rec.Kind == journal.Kind("database")
+			}); err != nil || !mine {
+				return errors.New(unsureReason(s.unsure, removalCommand))
+			}
+		}
+		if !checks && !asks {
+			if err := o.madeHere(ctx, s, branchEnvID, ref); err != nil {
+				return err
+			}
+		}
 		return destroy(ctx)
 	}
 
@@ -412,7 +473,7 @@ func (o *Orchestrator) guardedDestroy(
 		// A branch another job or run of this workflow now owns is that job's own
 		// database. This teardown is a quiet success and deletes nothing.
 		if dec.Superseded {
-			o.progress("The database of this environment now belongs to another run or job of this workflow, so it was left alone.")
+			o.progress("The database of this app copy now belongs to another run or job of this workflow, so it was left alone.")
 			return nil
 		}
 		o.noteNoRegistryHint(regPath, ex)
@@ -465,4 +526,69 @@ func (o *Orchestrator) environmentIsUp(ctx context.Context, s *session) bool {
 		}
 	}
 	return true
+}
+
+// A scratch copy is private to one operation. After an interrupted run it
+// can still hold an earlier golden. Replace it once under the owner guard
+// and verify the replacement before any caller touches its data.
+func (o *Orchestrator) scratchBranch(ctx context.Context, s *session, version, id string, before func(context.Context) error) (provider.Branch, error) {
+	var rec journal.Record
+	temporary := before == nil
+	if _, inspects := s.dbProv.(provider.BranchInspector); !inspects {
+		if before == nil {
+			id = temporaryID(s, id)
+		} else if there, err := o.ownDatabase(ctx, s, id); asRefusal(err) != nil {
+			// Somebody else's, and it stays. This one gets the record of a temporary copy,
+			// because the caller's own is for the name that is taken.
+			id, temporary = temporaryID(s, id), true
+		} else if err != nil {
+			return provider.Branch{}, err
+		} else if there {
+			// This one keeps its name, because af down looks for it by that.
+			if err := o.destroyDatabase(ctx, s, id); err != nil {
+				return provider.Branch{}, err
+			}
+			o.closeBranchRecords(ctx, s, id)
+		}
+	}
+	if temporary && s.journal != nil {
+		// So that af down finds it when this process is killed.
+		before = func(c context.Context) (err error) {
+			rec, err = s.journal.Intent(c, o.envID, s.dbProv.Name(), journal.KindDatabaseCopy, id,
+				map[string]string{journal.MadeBy: o.Owner().Hash})
+			return err
+		}
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		b, _, err := o.guardedBranch(ctx, s, version, id, false, before)
+		if rec.ID != 0 && b.ProviderRef != "" {
+			if noted := s.journal.Commit(context.WithoutCancel(ctx), rec.ID, b.ProviderRef); err == nil {
+				err = noted
+			}
+		} else if rec.ID != 0 && err != nil && refusedBeforeMaking(err) {
+			_ = s.journal.Compensated(context.WithoutCancel(ctx), rec.ID)
+		}
+		if err != nil {
+			// A reference beside an error is a copy that is unfinished.
+			if b.ProviderRef != "" {
+				c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+				defer cancel()
+				if derr := o.dropCopy(c, s, b); derr != nil {
+					// It is still there, so the caller can record what to remove.
+					return b, errors.Join(err, derr)
+				}
+			}
+			return provider.Branch{}, err
+		}
+		if b.From == version {
+			return b, nil
+		}
+		if attempt != 0 || b.EnvID != id || b.ProviderRef == "" {
+			break
+		}
+		if err := o.dropCopy(ctx, s, b); err != nil {
+			return provider.Branch{}, err
+		}
+	}
+	return provider.Branch{}, fmt.Errorf("the temporary copy for %s does not come from golden %s", id, version)
 }

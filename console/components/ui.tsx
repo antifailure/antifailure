@@ -14,14 +14,14 @@ import { useRouter } from "next/navigation";
 import { ApiError } from "@/lib/api";
 import { ago, when } from "@/lib/format";
 import { LogoMark } from "@/components/icons";
-import { toneFor, type Tone } from "@/lib/tone";
+import { runKindWord, toneFor, wordFor, type Tone } from "@/lib/tone";
 
 // Re-exported rather than moved outright. Sixteen files import `toneFor` and
 // `Tone` from here, and the reason it now LIVES in lib/ is that this file is a
 // .tsx: `node --test` strips types and cannot parse JSX, so nothing in it can
 // be tested, and the console's one shared colour decision was therefore the one
 // piece of logic in the design system no test could reach.
-export { toneFor };
+export { runKindWord, toneFor, wordFor };
 export type { Tone };
 
 /* -------------------------------------------------------------------------
@@ -47,7 +47,7 @@ export function Page({
             {title}
           </h1>
           {lede ? (
-            <p className="mt-2 max-w-[62ch] text-[13.5px] leading-6 text-muted">{lede}</p>
+            <p className="mt-2 max-w-[74ch] text-pretty text-[13.5px] leading-6 text-muted">{lede}</p>
           ) : null}
         </div>
         {actions ? (
@@ -154,7 +154,8 @@ export function Lede({ children }: { children: ReactNode }) {
 /**
  * A link that is the primary action. The same box as `Button` variant
  * "primary", because it does the same job and a person cannot see which of
- * them is an anchor.
+ * them is an anchor. Beside other controls it is their height, and only the
+ * full width one on a screen of its own is larger.
  */
 export function LinkButton({
   href,
@@ -174,8 +175,8 @@ export function LinkButton({
   return (
     <a
       href={href}
-      className={`inline-flex h-11 items-center justify-center gap-2.5 rounded-md px-4 text-[14px] font-medium transition-colors ${tone} ${
-        full ? "w-full" : ""
+      className={`inline-flex h-11 items-center justify-center gap-2.5 rounded-md font-medium transition-colors ${tone} ${
+        full ? "w-full px-4 text-[14px]" : "px-3.5 text-[13px] sm:h-9"
       }`}
     >
       {children}
@@ -258,15 +259,18 @@ export function Table({
 export function Th({
   children,
   numeric = false,
+  action = false,
 }: {
   children: ReactNode;
   numeric?: boolean;
+  /** The column of buttons at the end of a row, which sits against the right edge. */
+  action?: boolean;
 }) {
   return (
     <th
       scope="col"
       className={`whitespace-nowrap border-b border-rule px-4 py-2.5 text-[11px] font-medium uppercase tracking-[0.08em] text-dim ${
-        numeric ? "text-right" : ""
+        numeric || action ? "text-right" : ""
       }`}
     >
       {children}
@@ -278,6 +282,7 @@ export function Td({
   children,
   label,
   numeric = false,
+  action = false,
   mono = false,
   className = "",
 }: {
@@ -287,6 +292,8 @@ export function Td({
    *  names the row: that one leads the stacked record on its own. */
   label?: string;
   numeric?: boolean;
+  /** Set together with `action` on the `Th`. */
+  action?: boolean;
   mono?: boolean;
   className?: string;
 }) {
@@ -294,7 +301,7 @@ export function Td({
     <td
       data-label={label}
       className={`border-b border-rule px-4 py-2.5 align-middle text-ink ${
-        numeric ? "tnum text-right" : ""
+        numeric ? "tnum text-right" : action ? "text-right" : ""
       } ${mono ? "font-mono text-[12px]" : ""} ${className}`}
     >
       {/* One wrapper, so that when the table stacks on a phone the cell is a
@@ -414,14 +421,14 @@ export function When({ value }: { value: string | Date | null | undefined }) {
  */
 export function Badge({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
   const styles: Record<Tone, string> = {
-    pass: "text-pass bg-card",
+    pass: "text-pass bg-[rgba(30,122,58,0.1)]",
     fail: "text-fail bg-[rgba(179,38,30,0.1)]",
     warn: "text-warn bg-[rgba(138,90,0,0.12)]",
     neutral: "text-muted bg-[rgba(16,16,16,0.06)]",
   };
   return (
     <span
-      className={`inline-flex items-center rounded-sm px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-[0.05em] ${styles[tone]}`}
+      className={`inline-flex items-center rounded-sm px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-[0.05em] sm:whitespace-nowrap ${styles[tone]}`}
     >
       {children}
     </span>
@@ -572,7 +579,7 @@ export function Field({
  * maintain and a control that stops looking like the platform's.
  */
 export const selectClass =
-  "h-11 rounded-md border border-rule bg-card px-2.5 text-[13px] text-ink outline-none focus:border-rule-strong disabled:cursor-not-allowed disabled:opacity-60 sm:h-9";
+  "h-11 max-w-full rounded-md border border-rule bg-card px-2.5 text-[13px] text-ink outline-none focus:border-rule-strong disabled:cursor-not-allowed disabled:opacity-60 sm:h-9";
 
 export const inputClass =
   "mt-1.5 h-11 w-full rounded-md border border-rule bg-card px-2.5 text-[13px] text-ink outline-none placeholder:text-dim focus:border-rule-strong sm:h-9";
@@ -654,7 +661,7 @@ export function CommandBlock({
 }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <pre tabIndex={0} className="min-w-0 flex-1 overflow-x-auto rounded-md border border-rule bg-[rgba(16,16,16,0.03)] px-3 py-2.5 font-mono text-[12.5px] leading-6 text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
+      <pre tabIndex={0} className="min-w-0 flex-1 overflow-x-auto rounded-md border border-rule bg-[rgba(16,16,16,0.03)] px-3 py-[9px] font-mono text-[12.5px] leading-6 sm:py-[5px] text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
         <code>{command}</code>
       </pre>
       <CopyButton
@@ -744,7 +751,7 @@ export function Empty({
     <div className="px-6 py-12 text-center">
       <p className="text-[14px] font-medium text-ink">{title}</p>
       {children ? (
-        <p className="mx-auto mt-2 max-w-[46ch] text-[13px] leading-6 text-muted">{children}</p>
+        <p className="mx-auto mt-2 max-w-[46ch] text-balance text-[13px] leading-6 text-muted">{children}</p>
       ) : null}
       {action ? <div className="mt-5 flex justify-center">{action}</div> : null}
     </div>

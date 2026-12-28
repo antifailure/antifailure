@@ -2,6 +2,7 @@ import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
 import { startDefectApp, DEFECTS, type DefectApp } from './fixtures/uidefects/server.ts';
+import { limitCalls } from '../src/ui/limit.ts';
 import { focusWalk, probe } from '../src/ui/probe.ts';
 import { stress } from '../src/ui/stress.ts';
 import { placeholderIn, rawErrorIn } from '../src/ui/leak.ts';
@@ -15,7 +16,7 @@ after(async () => { await Promise.all([browser.close(), broken.close(), healthy.
 
 async function on(target: { url?: string; html?: string }, act: (pw: import('playwright').Page) => Promise<Reading>, width = 390): Promise<Reading> {
   const ctx = await browser.newContext({ viewport: { width, height: 844 } });
-  const pw = await ctx.newPage();
+  const pw = await ctx.newPage(); limitCalls(pw);
   try {
     if (target.url) await pw.goto(target.url, { waitUntil: 'load' });
     else await pw.setContent(`<!doctype html><html lang="en"><body style="font:16px/1.5 sans-serif;margin:16px">${target.html}</body></html>`);
@@ -42,6 +43,11 @@ describe('planted defects', { concurrency: 6 }, () => {
   }
 });
 
+/** sliding is a shade with a menu that is still past the left edge. */
+// As Base UI draws it: the shade says nothing, and stands beside the list and not around it.
+const picker = (list: string, entry: string, style = '') => `<button>Behind</button><div><div role="presentation" style="position:fixed;inset:0"></div><div style="position:absolute;left:40px;top:200px;${style}"><div role="${list}" aria-label="Team" style="background:#fff;width:200px"><div role="${entry}" tabindex="-1" style="padding:14px">Everybody</div><div role="${entry}" tabindex="-1" style="padding:14px">Design</div></div></div></div>`;
+const sliding = (moves: string) => `<style>@keyframes s{to{transform:translateX(0)}}nav{position:fixed;left:0;top:0;width:260px;height:100%;background:#fff;transform:translateX(-100%);${moves && `animation:s steps(1) ${moves}`}}</style><button>Behind</button><div><div style="position:fixed;inset:0;background:#0008"></div><nav><a href="#websites" style="display:block;min-height:48px">Websites</a></nav></div>`;
+
 describe('healthy pages a careless check gets wrong', { concurrency: 6 }, () => {
   const fine: Record<string, string> = {
     'a wide table in its own scroller': '<div style="overflow-x:auto"><table style="width:1200px"><tr><td>Wide</td></tr></table></div>',
@@ -52,10 +58,15 @@ describe('healthy pages a careless check gets wrong', { concurrency: 6 }, () => 
     'an opaque menu over text': '<p>Words under the menu that are long enough</p><div style="position:absolute;top:10px;left:10px;width:300px;height:80px;background:#fff">Menu item goes here</div>',
     'a sticky header over text': '<div style="position:sticky;top:0">Header words here</div><p style="margin-top:-30px">Scrolled words here</p>',
     'a covered control behind a dialog': '<button>Behind</button><div role="dialog" aria-modal="true" style="position:fixed;inset:0;background:#fff"><button>Close</button></div>',
+    'a layer over the page with a form on it, and no word that it is a dialog': '<button>Behind</button><div style="position:fixed;inset:0;background:#0008"><form style="background:#fff;margin:60px;padding:20px"><label>Name <input style="min-height:44px"></label> <button style="min-height:48px">Create</button></form></div>',
+    'a shade beside the dialog it belongs to': '<button>Behind</button><div><div style="position:fixed;inset:0;background:#0008"></div><section style="position:fixed;left:40px;top:200px;background:#fff;padding:20px"><button style="min-height:48px">Create</button></section></div>',
+    'a menu that still slides in over its shade': sliding('60s'),
+    ...Object.fromEntries([['listbox', 'option'], ['menu', 'menuitemradio'], ['menu', 'menuitemcheckbox'], ['tree', 'treeitem']].map(([list, entry]) => [`an open ${list} with a ${entry} beside its shade`, picker(list!, entry!)])),
     'a styled checkbox': '<label style="position:relative;display:inline-block;padding:12px"><input type="checkbox" style="position:absolute;left:12px"><span style="position:absolute;left:12px;width:20px;height:20px;background:#333"></span><span style="margin-left:30px">I agree</span></label>',
     'grey text on a disabled button': '<button disabled style="color:#bbb;background:#fff;height:44px">Save</button>',
     'prose about undefined': '<p>The value is undefined until the page loads, and null is returned.</p><pre>TypeError: x at /srv/app.js:1:2</pre>',
     'a small link in a sentence': '<p>Read <a href="#a">it</a> and <a href="#b">us</a> before you go any further today.</p>',
+    'a button still fading in': '<style>@keyframes in{from{opacity:0}to{opacity:1}}</style><div style="animation:in 60s steps(1) both"><button style="min-height:48px;min-width:96px">Continue</button></div><p>Step one of four</p>',
     'white text on a dark panel': '<div style="background:#111;padding:8px"><div style="background:rgba(255,255,255,.05)"><p style="color:#fff">Fine to read</p></div></div>',
     'text scrolled out of its box, over the next heading': '<div style="height:48px;overflow:hidden"><div>First line of a list</div><div>Second line of a list</div><div>Third line of a list</div></div><h2 style="margin:0">The next heading</h2>',
     'text that is fading in': '<style>@keyframes f{from{opacity:.1}to{opacity:.2}}</style><p style="animation:f 60s">Arriving in a moment</p>',
@@ -67,6 +78,15 @@ describe('healthy pages a careless check gets wrong', { concurrency: 6 }, () => 
 });
 
 describe('defects the fixture does not carry', { concurrency: 6 }, () => {
+  for (const [name, html] of Object.entries({
+    'the shade of a picker that was closed': picker('listbox', 'option', 'display:none'),
+    'the shade of a picker that lies over the picker too': picker('listbox', 'option', 'z-index:-1'),
+    'a shade left behind with nothing on it': '<button>Behind</button><div><div style="position:fixed;inset:0"></div></div>',
+    'a shade left behind over its own button': '<button>Behind</button><div><button style="min-height:48px">Create</button><div style="position:fixed;inset:0"></div></div>',
+    'a shade whose menu has slid away for good': sliding(''),
+    'a shade with something on it that never stops moving': sliding('60s infinite'),
+    'a bar with a button of its own that lies on another one': '<button style="position:absolute;left:20px;top:20px;width:60px;height:44px">Behind</button><div style="position:fixed;left:0;top:0;width:100%;height:120px;background:#fff"><button style="min-height:48px;margin-left:200px">Accept</button></div>',
+  })) test(name, async () => assert.ok((await on({ html }, full)).observations.some((o) => o.kind === 'control_covered' && o.control === 'Behind'), name));
   test('contrast over a gradient is said to be unmeasured, not passed', async () => {
     const r = await on({ html: '<div style="background:linear-gradient(#fff,#eee)"><p style="color:#ddd">Hard to say</p></div>' }, full);
     assert.deepEqual(r.observations, []);
@@ -106,7 +126,7 @@ describe('defects the fixture does not carry', { concurrency: 6 }, () => {
   // Read on a real phone, where the browser lays a page out wider than itself.
   const phone = async (meta: string, body: string) => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-    const pw = await ctx.newPage();
+    const pw = await ctx.newPage(); limitCalls(pw);
     try { await pw.setContent(`<!doctype html><html lang="en"><head>${meta}</head><body style="margin:16px">${body}</body></html>`); return kinds(await full(pw)); } finally { await ctx.close(); }
   };
   const wide = '<div style="width:1400px;background:#eee">A wide plan</div>'; const sized = '<meta name="viewport" content="width=device-width, initial-scale=1">';
@@ -128,4 +148,11 @@ test('words that leak and words that do not', () => {
   for (const s of ['The value is undefined until load', 'Nanny', 'NaN-proof', 'a null hypothesis', 'default: undefined is returned', 'Hello Ada', 'It\u2019s ready at the Caf\u00e9', 'S\u00c3O PAULO', '\u00c2ngela']) assert.equal(placeholderIn(s), undefined, s);
   for (const s of ['error: relation "orders" does not exist', 'SQLSTATE[42P01]', 'at Object.run (/srv/app/db.js:41:11)', 'connect ECONNREFUSED 10.0.0.1:5432', 'Traceback (most recent call last):']) assert.ok(rawErrorIn(s), s);
   for (const s of ['Meet at 10:30:15', 'We could not load your orders. Try again.', 'Your relation to the applicant', 'See https://example.test:8080/a/b']) assert.equal(rawErrorIn(s), undefined, s);
+});
+
+test('a button no finger can see is reported, at rest and in a loop that never ends', async () => {
+  const button = '<button style="min-height:48px;min-width:96px">Continue</button>';
+  for (const html of [`<div style="opacity:0">${button}</div>`, `<style>@keyframes in{from{opacity:0}to{opacity:1}}</style><div style="animation:in 60s steps(1) infinite">${button}</div>`]) {
+    assert.deepEqual(kinds(await on({ html }, full)), ['hidden_until_hover'], html);
+  }
 });

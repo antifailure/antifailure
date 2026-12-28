@@ -68,7 +68,7 @@ describe('an internal failure', { skip: hasDatabase ? false : 'no Postgres at AF
     // And it still says something, because a blank is its own defect: the
     // console renders this message under "That did not load", and an empty one
     // reads as a page that half rendered rather than as an answer.
-    assert.match(body, /Something went wrong on the control plane/)
+    assert.match(body, /Something went wrong in Antifailure/)
   })
 
   it('still passes through the messages somebody wrote for the reader', async () => {
@@ -89,7 +89,7 @@ describe('an internal failure', { skip: hasDatabase ? false : 'no Postgres at AF
     assert.equal(response.status, 403)
     const body = await response.text()
     assert.ok(
-      !body.includes('Something went wrong on the control plane'),
+      !body.includes('Something went wrong in Antifailure'),
       `a refusal was replaced by the internal message: ${body}`,
     )
   })

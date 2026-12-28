@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -100,4 +102,80 @@ func TestReportJSONIsNotWrittenUnlessAskedFor(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Empty(t, entries)
+}
+
+func TestInvariantEvidenceStaysLocal(t *testing.T) {
+	run := report.Run{Invariants: []report.Invariant{
+		{Name: "missing-owner", Columns: []string{"privatecolumn"}, Rows: [][]string{{"privatecell"}}, More: true, Note: "The last 3 checks could not reach the database.", WatchError: "privatenote"},
+		{Name: "unavailable", Error: "privateerror"},
+	}}
+	run.Findings = []report.Finding{*unevaluatedFinding(run, report.Policy{Unevaluated: report.LevelFail})}
+	run.Chaos = &report.Chaos{Faults: []report.ChaosFault{{Name: "fault", Injected: true, Invariants: []report.ChaosInvariant{
+		{Name: "after", BeforeHeld: true, Rows: [][]string{{"privateafter"}}, Columns: []string{"privateheader"}},
+		{Name: "unasked", BeforeError: "privatebefore", AfterError: "privaterecovery"},
+	}}}}
+	run.Findings = append(run.Findings, report.Finding{Rule: "chaos.invariant.unevaluated", Level: report.LevelWarn, Detail: "privatecopy"})
+	outputs := runOutputs(t, run)
+	outputs["direct comment"] = run.Comment()
+	var b bytes.Buffer
+	e := checkEnv(t, &b)
+	e.Getenv = func(k string) string { return map[string]string{"CI": "1"}[k] }
+	writeReport(e, run, "", "")
+	outputs["CI"] = b.String()
+	for name, body := range outputs {
+		if strings.HasPrefix(name, "terminal, ") {
+			for _, marker := range []string{"privatecolumn", "privatecell", "privateerror", "privatenote"} {
+				require.Contains(t, body, marker, name)
+			}
+			continue
+		}
+		require.NotContains(t, body, "private", name)
+		if name != "report JSON" {
+			require.Contains(t, body, "more than 1 row", name)
+			require.Contains(t, body, "violated, 1 row", name)
+			require.Contains(t, body, "Run `af ci` locally", name)
+		}
+	}
+	var shared report.Run
+	require.NoError(t, json.Unmarshal([]byte(outputs["report JSON"]), &shared))
+	require.Equal(t, 1, shared.Invariants[0].WithheldRows)
+	require.True(t, shared.Invariants[0].More)
+	require.True(t, shared.Invariants[0].Violated())
+	require.NotEmpty(t, shared.Invariants[1].Error)
+	require.False(t, shared.Invariants[1].Violated())
+	require.Equal(t, 1, shared.Chaos.Faults[0].Invariants[0].WithheldRows)
+}
+
+func TestAfTestInvariantEvidence(t *testing.T) {
+	for _, format := range []Format{FormatText, FormatJSON} {
+		for _, marker := range []string{"", "CI", "GITLAB_CI"} {
+			var b bytes.Buffer
+			e := checkEnv(t, &b)
+			e.Out.Format = format
+			e.Getenv = func(k string) string { return map[string]string{marker: "1"}[k] }
+			rep := &env.TestReport{Invariants: []env.InvariantResult{
+				{Name: "unowned", Columns: []string{"privatecolumn"}, Rows: [][]string{{"privatecell"}}, More: true, Note: "First seen earlier.", WatchError: "privatenote"},
+				{Name: "unasked", Error: "privateerror"},
+			}}
+			fault := report.Finding{Rule: "chaos.invariant.broken_by_fault", Level: report.LevelFail, Title: "broken", Detail: "invariant no-orphans returned no rows before the fault and 2 rows violate it after the recovery.", Count: 2}
+			out := &checked{Test: rep, Run: report.Run{Invariants: reportInvariants(rep.Invariants), Findings: []report.Finding{fault}}}
+			require.Error(t, finishTest(e, nil, out))
+			require.Contains(t, b.String(), "no-orphans")
+			require.Contains(t, b.String(), "2 rows")
+			if marker == "" {
+				require.Contains(t, b.String(), "privatecell")
+				require.Contains(t, b.String(), "privateerror")
+				require.Contains(t, b.String(), "privatenote")
+			} else {
+				require.NotContains(t, b.String(), "private")
+				require.Contains(t, b.String(), "unowned")
+				require.Contains(t, b.String(), "unasked")
+				require.Contains(t, b.String(), "more than 1 row")
+			}
+		}
+	}
+}
+
+func TestInvariantHelp(t *testing.T) {
+	require.NotContains(t, newInvariantsCommand(&Env{}).Long, `\n`)
 }

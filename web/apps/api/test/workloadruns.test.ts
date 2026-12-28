@@ -227,7 +227,7 @@ describe('a workload run', { skip: hasDatabase ? false : 'no Postgres at AF_TEST
       `expected exactly one to win, got ${JSON.stringify(outcomes)}: ${JSON.stringify([a.body, b.body]).slice(0, 900)}`,
     )
     const refused = a.status === 200 ? b : a
-    assert.match(JSON.stringify(refused.body), /already .* against that environment/)
+    assert.match(JSON.stringify(refused.body), /already .* against that app copy/)
 
     const live = await h.admin<{ n: string }[]>`
       SELECT count(*) AS n FROM workload_runs wr

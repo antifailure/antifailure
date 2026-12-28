@@ -19,6 +19,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
 )
 
@@ -44,7 +45,9 @@ type ownImage struct {
 	sure bool
 	// dockerfile builds the image, relative to the repository root. Empty when
 	// the repository has several and nothing says which.
-	dockerfile string
+	dockerfile  string
+	target      string
+	rootContext bool
 }
 
 // publishedHere reports whether this repository publishes an image, and how it
@@ -53,10 +56,13 @@ type ownImage struct {
 func publishedHere(r *Repo, image string) (ownImage, bool) {
 	repo := imageRepository(image)
 	dockerfiles := applicationDockerfiles(r)
-	if repo == "" || (len(dockerfiles) == 0 && !holdsPackage(r)) {
+	if repo == "" {
 		return ownImage{}, false
 	}
 	own, ok := publisher(r, repo)
+	if len(dockerfiles) == 0 && own.dockerfile == "" && !holdsPackage(r) {
+		return ownImage{}, false
+	}
 	if ok && own.dockerfile == "" && len(dockerfiles) == 1 {
 		own.dockerfile = dockerfiles[0]
 	}
@@ -205,7 +211,7 @@ func composeDefault(s string) string {
 func applicationDockerfiles(r *Repo) []string {
 	var out []string
 	for _, p := range r.Files() {
-		if !isExamplePath(p) && isDockerfile(path.Base(p)) {
+		if !isExamplePath(p) && !helperFolder.MatchString(p) && isDockerfile(path.Base(p)) {
 			out = append(out, p)
 		}
 	}
@@ -293,6 +299,8 @@ func builtByWorkflow(r *Repo, repo string) (ownImage, bool) {
 			own := ownImage{sure: true, why: fmt.Sprintf("%s builds and publishes %s.", p, repo)}
 			if built >= 0 {
 				own.dockerfile = builds[built].dockerfile(r)
+				own.target = builds[built].target
+				own.rootContext = normalizeDir(builds[built].context) == ""
 			}
 			return own, true
 		}
@@ -303,8 +311,8 @@ func builtByWorkflow(r *Repo, repo string) (ownImage, bool) {
 // buildStep is one step of a job that builds an image, and the repositories it
 // tags the image with.
 type buildStep struct {
-	file, context string
-	images        []string
+	file, context, target string
+	images                []string
 	// names are the last parts of the tags that cannot be read in full.
 	names []string
 }
@@ -372,7 +380,7 @@ func buildSteps(job *yaml.Node, outer map[string]yaml.Node) (builds []buildStep,
 			metadata = append(metadata, taggedImages(with("images"))...)
 			named = append(named, partNames(with("images"))...)
 		case strings.HasPrefix(step.Uses, "docker/build-push-action@"):
-			builds = append(builds, buildStep{file: with("file"), context: with("context"),
+			builds = append(builds, buildStep{file: with("file"), context: with("context"), target: with("target"),
 				images: append(taggedImages(with("tags")), outputNames(with("outputs"))...), names: partNames(with("tags"))})
 		case strings.HasPrefix(step.Uses, "docker/bake-action@"):
 			// What it builds is in a file of its own, which is not read.
@@ -479,7 +487,7 @@ func askGitForRemotes(root string) (addresses []string, known bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "config", "--local", "--get-regexp", `^remote\..*\.url$`).Output()
+	out, err := projectgit.Output(ctx, root, "config", "--local", "--get-regexp", `^remote\..*\.url$`)
 	var exit *exec.ExitError
 	if err != nil {
 		// Exit 1 is git's own "there are none".

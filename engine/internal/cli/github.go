@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,20 +62,17 @@ const (
 // edits are the valuable part and nothing here can reproduce them.
 func writeWorkflow(root string, force bool) (string, workflowOutcome, error) {
 	path := filepath.Join(root, filepath.FromSlash(WorkflowPath))
-	existing, err := os.ReadFile(path) //nolint:gosec // the path is under the repository we were pointed at
+	existing, err := readPlain(root, path)
 	switch {
 	case err == nil && bytes.Equal(existing, workflowTemplate):
 		return path, workflowUnchanged, nil
 	case err == nil && !force:
 		return path, workflowDiffers, nil
-	case err != nil && !os.IsNotExist(err):
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return path, workflowDiffers, fmt.Errorf("github: read %s: %w", path, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return path, workflowDiffers, fmt.Errorf("github: create %s: %w", filepath.Dir(path), err)
-	}
-	if err := writeAtomic(path, workflowTemplate, 0o644); err != nil {
-		return path, workflowDiffers, err
+	if err := writePlain(root, path, workflowTemplate, 0o644, 0o755); err != nil {
+		return path, workflowDiffers, fmt.Errorf("github: %w", err)
 	}
 	return path, workflowWritten, nil
 }
@@ -234,8 +233,10 @@ func newGitHubCommand(env *Env) *cobra.Command {
 		Use:   "github",
 		Short: "Run Antifailure on this repository's pull requests",
 		Long: strings.TrimSpace(`
-Pull request checks run in your own GitHub Actions, so the masked data stays on
-your runner. They need one workflow file, and 'af github init' writes it.`),
+Pull request checks run in your own GitHub Actions, so the data with personal
+details replaced stays on your runner. They need one Actions file, and
+'af github init' writes it.
+`),
 	}
 	cmd.AddCommand(newGitHubInitCommand(env))
 	return cmd
@@ -245,24 +246,25 @@ func newGitHubInitCommand(env *Env) *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Write the GitHub Actions workflow that checks every pull request",
+		Short: "Write the GitHub Actions file that checks every pull request",
 		Long: strings.TrimSpace(`
 Writes .github/workflows/antifailure.yml. You need an antifailure.yaml first.
 'af init' writes the same file when the repository has a github.com remote.
 
-You can run it twice. It leaves a workflow file you edited alone unless you add
+You can run it twice. It leaves an Actions file you edited alone unless you add
 --force. If antifailure.yaml has no github block, it adds one with three
 settings: the mode, whether to leave a comment, and the policy for forks.
 
-It then prints the names of the secrets and the variable the check can use.
-Every secret is optional, and values are never printed.`),
+It then prints the names of the secrets and the variable the check can use. Every
+secret is optional, and values are never printed.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runGitHubInit(cmd.Context(), env, force)
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false,
-		"Replace a workflow file that differs from the template")
+		"Replace an Actions file that differs from the template")
 	return cmd
 }
 
@@ -346,7 +348,7 @@ func runGitHubInit(_ context.Context, env *Env, force bool) error {
 // way af init parses its own draft, so a block that broke the document fails
 // the command rather than reaching the file.
 func ensureGitHubBlock(path, root string) (bool, error) {
-	body, err := os.ReadFile(path) //nolint:gosec // the manifest we already loaded
+	body, err := readPlain(root, path)
 	if err != nil {
 		return false, fmt.Errorf("github: read %s: %w", path, err)
 	}
@@ -366,7 +368,7 @@ func ensureGitHubBlock(path, root string) (bool, error) {
 	if _, err := manifest.Parse([]byte(b.String()), path, root); err != nil {
 		return false, aferrors.Coded(aferrors.AFGH004, "path", path, "detail", validationDetail(err))
 	}
-	if err := writeAtomic(path, []byte(b.String()), 0o644); err != nil {
+	if err := writePlain(root, path, []byte(b.String()), 0o644, 0o755); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -408,13 +410,13 @@ func optionalSecrets(m *schema.Manifest) []string {
 func secretPurpose(name string, m *schema.Manifest) string {
 	switch {
 	case name == "ANTHROPIC_API_KEY":
-		return "lets the agents drive the workflows; without it the workflows are reported unverified"
+		return "lets the agents run the tasks. Without it the tasks are reported unverified"
 	case name == "AF_MASKING_KEY":
-		return "keeps masked values stable between goldens; without it each refresh masks afresh"
+		return "keeps the fake values the same between database copies. Without it each refresh makes new ones"
 	case name == "STRIPE_TEST_SECRET_KEY":
 		return "the test mode key the sandbox rule sends instead of the live one"
 	case m != nil && m.Database != nil && name == m.Database.SourceURLEnv:
-		return "the read only connection string the golden is masked from; without it the database starts empty"
+		return "the read only connection string the database copy is made from. Without it the database starts empty"
 	}
 	return ""
 }

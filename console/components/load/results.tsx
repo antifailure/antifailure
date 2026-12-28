@@ -115,19 +115,19 @@ function Workflows({ result }: { result: RunResult }) {
           role="alert"
           className="border-b border-rule bg-[rgba(138,90,0,0.07)] px-4 py-2.5 text-[12.5px] leading-6 text-warn"
         >
-          This run had {count(result.workflows)} workflows and none of them passed, failed or came back flaky, so nothing was checked. The
+          This run had {count(result.workflows)} tasks and none of them passed, failed or came back flaky, so nothing was checked. The
           blocked and unverified counts show why.
         </p>
       ) : null}
       <dl className="grid grid-cols-2 gap-x-6 gap-y-5 px-4 py-4 sm:grid-cols-4">
-        <Stat label="Workflows" value={count(result.workflows)} />
+        <Stat label="Tasks" value={count(result.workflows)} />
         <Stat label="Passed" value={count(result.workflowsPassed)} />
         <Stat label="Failed" value={count(result.workflowsFailed)} tone={failed ? "fail" : undefined} />
         <Stat label="Flaky" value={count(result.workflowsFlaky)} tone={flaky ? "warn" : undefined} />
         <Stat
           label="Blocked"
           value={count(result.workflowsBlocked)}
-          note="never reached your app"
+          note="could not be finished"
           tone={(result.workflowsBlocked ?? 0) > 0 ? "warn" : undefined}
         />
         <Stat
@@ -427,7 +427,7 @@ export function RefusedRoutes({ routes }: { routes: string[] }) {
         Not on the safe list
       </p>
       <p className="mt-1 max-w-[74ch] text-[12.5px] leading-6 text-muted">
-        {routes.length === 1 ? "One route was" : `${routes.length} routes were`} in this workload but not sent, because no safe pattern in antifailure.yaml matched. This
+        {routes.length === 1 ? "One route was" : `${routes.length} routes were`} in this saved test but not sent, because no safe pattern in antifailure.yaml matched. This
         is the default. It keeps a test from repeating a request such as POST /checkout and
         charging cards.
       </p>
@@ -467,7 +467,7 @@ export function Thresholds({ thresholds }: { thresholds: ThresholdVerdict[] }) {
   if (thresholds.length === 0) {
     return (
       <Empty title="No pass criteria">
-        antifailure.yaml sets no pass criteria for this workload, so its numbers were not
+        antifailure.yaml sets no pass criteria for this saved test, so its numbers were not
         judged.
       </Empty>
     );
@@ -743,7 +743,7 @@ export function Routes({ routes }: { routes: RouteMetric[] }) {
 export function EvidenceList({ evidence }: { evidence: EvidenceItem[] }) {
   if (evidence.length === 0) {
     return (
-      <Empty title="No evidence recorded">
+      <Empty title="No files recorded">
         This run stored no files. It may have produced none, or they were not recorded here.
       </Empty>
     );

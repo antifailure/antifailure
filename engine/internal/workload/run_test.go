@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/load"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/sqlload"
 	"github.com/antifailure/antifailure/engine/internal/workload"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -446,7 +448,7 @@ func TestTeardownThatLeavesResourcesBehindSaysSo(t *testing.T) {
 
 	res := execute(t, context.Background(), r, workload.Request{Kind: "observed_load"},
 		func(o *workload.Options) { o.Teardown = true })
-	require.Contains(t, res.Detail, "resources still pending")
+	require.Contains(t, res.Detail, "resources are still left")
 }
 
 func TestTeardownFailureIsReportedRatherThanSwallowed(t *testing.T) {
@@ -455,7 +457,7 @@ func TestTeardownFailureIsReportedRatherThanSwallowed(t *testing.T) {
 
 	res := execute(t, context.Background(), r, workload.Request{Kind: "observed_load"},
 		func(o *workload.Options) { o.Teardown = true })
-	require.Contains(t, res.Detail, "could not be torn down")
+	require.Contains(t, res.Detail, "could not be removed")
 	require.Contains(t, res.Detail, "docker daemon")
 }
 
@@ -680,7 +682,31 @@ func TestAnInvariantThatCouldNotRunIsUnverifiedRatherThanHeld(t *testing.T) {
 	}
 	res := execute(t, context.Background(), r, workload.Request{Kind: "browser_workflow"}, nil)
 	require.Equal(t, workload.VerdictUnverified, res.Thresholds[0].Value)
-	require.Contains(t, res.Thresholds[0].Detail, "could not be evaluated")
+	require.Contains(t, res.Thresholds[0].Detail, "could not be checked")
+	require.Equal(t, workload.VerdictUnverified, res.Verdict, "the run did not look, so it did not pass")
+}
+
+// policy.invariant_healed and policy.must_happen can fail a run. af test, af ci
+// and a workload have to agree about it.
+func TestAPolicyThatFailsForWhatTheWatchSawFailsTheWorkloadToo(t *testing.T) {
+	for _, rule := range []string{env.RuleInvariantHealed, env.RuleMustHappen} {
+		for level, want := range map[report.Level]string{
+			report.LevelFail: workload.VerdictFail, report.LevelWarn: workload.VerdictPass,
+		} {
+			r := mixRunner()
+			r.testReport = &env.TestReport{
+				Passed: 1, Results: make([]env.WorkflowResult, 1),
+				InvariantFindings: []report.Finding{{Rule: rule, Level: level, Title: "This run never did it: refunds.", Detail: "marker-from-a-row"}},
+			}
+			res := execute(t, context.Background(), r, workload.Request{Kind: "browser_workflow"}, nil)
+			require.Equal(t, want, res.Verdict, "%s at %s", rule, level)
+			require.Equal(t, level == report.LevelFail, r.testReport.AnyFailed())
+			if level == report.LevelFail {
+				require.Contains(t, res.Detail, "never did it")
+				require.NotContains(t, res.Detail, "marker-from-a-row")
+			}
+		}
+	}
 }
 
 func TestAnExplorationCountsGoalsRatherThanAnsweringWithOneBoolean(t *testing.T) {
@@ -1058,4 +1084,124 @@ func TestAnExplorationThatNeverRanIsStillBlockedAndStillExitsNonZero(t *testing.
 	require.Equal(t, workload.VerdictBlocked, res.Verdict)
 	require.NotEqual(t, workload.VerdictPass, res.Verdict,
 		"nobody looked and the run reported a pass")
+}
+
+func TestInvariantWorkloadPrivacy(t *testing.T) {
+	r := mixRunner()
+	r.testReport = &env.TestReport{Passed: 1, Invariants: []env.InvariantResult{
+		{Name: "ok", Held: true, Description: "privatedescription"},
+		{Name: "broken", Rows: [][]string{{"privatecell"}}, Columns: []string{"privatecolumn"}},
+		{Name: "blocked", Error: "privateerror"},
+	}}
+	res := execute(t, context.Background(), r, workload.Request{Kind: "browser_workflow"}, nil)
+	body, err := json.Marshal(res)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "private")
+	require.Contains(t, string(res.Native), "1 row")
+}
+
+// A run on a machine of its own brings the environment up, and the answer when that
+// fails is a result that says so, with whatever did come up removed.
+func TestARunBringsItsEnvironmentUpFirst(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		err   error
+		state workload.State
+	}{
+		{"it comes up", nil, workload.StateSucceeded},
+		{"it does not", errors.New("web did not start"), workload.StateFailed},
+		{"it ran out of time", context.DeadlineExceeded, workload.StateTimedOut},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := &fakeRunner{envID: "main-1", testReport: &env.TestReport{Passed: 1}}
+			up := 0
+			res := execute(t, context.Background(), r, workload.Request{Kind: "agents"}, func(o *workload.Options) {
+				o.BringUp = func(context.Context) (bool, string, error) { up++; return true, "", c.err }
+			})
+			require.Equal(t, 1, up)
+			require.Equal(t, c.state, res.State)
+			require.Equal(t, 1, r.downCalls, "an environment that half came up was left standing")
+			if c.err != nil {
+				require.Equal(t, workload.VerdictBlocked, res.Verdict)
+				require.Nil(t, res.Measured.Workflows, "the work ran against nothing")
+			}
+			if c.state == workload.StateFailed {
+				require.Equal(t, "the run could not get an environment: web did not start", res.Detail)
+			}
+		})
+	}
+}
+
+// An environment that somebody else brought up is theirs, however the run ends.
+func TestARunLeavesAnEnvironmentItDidNotMake(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		stopped bool
+		err     error
+	}{
+		{"it passes", false, nil},
+		{"it cannot be used", false, errors.New("web is exited")},
+		{"it is stopped", true, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := &fakeRunner{envID: "main-1", testReport: &env.TestReport{Passed: 1}}
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			execute(t, ctx, r, workload.Request{Kind: "agents"}, func(o *workload.Options) {
+				o.BringUp = func(context.Context) (bool, string, error) {
+					if c.stopped {
+						stop()
+					}
+					return false, "", c.err
+				}
+			})
+			require.Zero(t, r.downCalls, "it removed an environment that was there before")
+		})
+	}
+}
+
+// Stopped while the environment starts, and stopped while the work runs: what
+// this run made goes away in both.
+func TestAStoppedRunRemovesWhatItMade(t *testing.T) {
+	for _, during := range []string{"the start", "the work"} {
+		t.Run(during, func(t *testing.T) {
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			r := &fakeRunner{envID: "main-1", testReport: &env.TestReport{Passed: 1}}
+			res := execute(t, ctx, r, workload.Request{Kind: "agents"}, func(o *workload.Options) {
+				o.BringUp = func(ctx context.Context) (bool, string, error) {
+					stop()
+					if during == "the start" {
+						return true, "", ctx.Err()
+					}
+					return true, "", nil
+				}
+			})
+			require.Equal(t, 1, r.downCalls)
+			require.True(t, r.downSawAlive, "the removal was cancelled together with the run")
+			require.NotEqual(t, workload.VerdictPass, res.Verdict)
+		})
+	}
+}
+
+func TestARunNamesWhatItLeaves(t *testing.T) {
+	for name, c := range map[string]struct {
+		err      error
+		teardown bool
+		says     bool
+	}{
+		"it passes":               {says: true},
+		"it does not start":       {err: errors.New("web did not start"), says: true},
+		"it was told to clean up": {teardown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &fakeRunner{envID: "main-1", testReport: &env.TestReport{Passed: 1}}
+			res := execute(t, context.Background(), r, workload.Request{Kind: "agents"}, func(o *workload.Options) {
+				o.Teardown = c.teardown
+				o.BringUp = func(context.Context) (bool, string, error) { return false, "the database br-7", c.err }
+			})
+			require.Equal(t, c.teardown, res.Teardown != nil)
+			require.Equal(t, c.says, strings.Contains(res.Detail, "the database br-7 was there before this run"), res.Detail)
+		})
+	}
 }

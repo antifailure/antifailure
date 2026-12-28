@@ -54,15 +54,18 @@ func TestATeardownAgainstAnUnreachableProviderSaysSoAndTheNextOneFinishesIt(t *t
 	scenario(t)
 	cli := requireDocker(t)
 	dir := chaosRepo(t)
-	envID := env.EnvID("chaostest", "chaos/partition")
+	o := orchestratorOver(t, dir, "chaos/partition")
+	envID := o.EnvID()
 
-	netName := "af-chaos-partition-" + envID
-	t.Cleanup(func() { _, _ = cli.NetworkRemove(context.Background(), netName, client.NetworkRemoveOptions{}) })
-	_, err := cli.NetworkCreate(t.Context(), netName, client.NetworkCreateOptions{Labels: ownedByUs(envID)})
+	volName := "af-chaos-partition-" + envID
+	t.Cleanup(func() {
+		_, _ = cli.VolumeRemove(context.Background(), volName, client.VolumeRemoveOptions{Force: true})
+	})
+	_, err := cli.VolumeCreate(t.Context(), client.VolumeCreateOptions{Name: volName, Labels: ownedByUs(o)})
 	require.NoError(t, err)
 
 	journalAs(t, filepath.Join(dir, env.StateDir), envID,
-		journal.Record{Provider: "local", Kind: journal.KindNetwork, IdemKey: netName})
+		journal.Record{Provider: "local", Kind: journal.KindVolume, IdemKey: volName})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -93,7 +96,7 @@ func TestATeardownAgainstAnUnreachableProviderSaysSoAndTheNextOneFinishesIt(t *t
 		t.Logf("teardown refused to start: %v", perr)
 	}
 
-	require.True(t, networkExists(t, cli, netName),
+	require.True(t, volumeExists(t, cli, volName),
 		"the resource was removed while the daemon was unreachable, which means the "+
 			"partition was not injected and this test is proving nothing")
 
@@ -105,7 +108,7 @@ func TestATeardownAgainstAnUnreachableProviderSaysSoAndTheNextOneFinishesIt(t *t
 	require.NoError(t, err)
 	require.Empty(t, healed.Pending,
 		"the second teardown did not finish the job: %s", pendingSummary(healed))
-	require.False(t, networkExists(t, cli, netName),
+	require.False(t, volumeExists(t, cli, volName),
 		"the journal did not remember what was left, which is what AF-RUN-030's message promises")
 
 	for _, rec := range journalRecords(t, filepath.Join(dir, env.StateDir), envID) {

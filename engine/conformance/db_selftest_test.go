@@ -3,6 +3,7 @@ package conformance_test
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/conformance"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/testutil/fakes"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
@@ -117,8 +119,13 @@ func TestDatabaseSuiteChild(t *testing.T) {
 		default:
 			t.Fatalf("no backend named %q", backend)
 		}
-		if fault == "" {
+		switch fault {
+		case "":
 			return p
+		case crowded:
+			return &crowdedServer{Database: p, refusals: 3}
+		case tooEarly:
+			return &crowdedServer{Database: p, refusals: math.MaxInt}
 		}
 		p = fakes.Break(p, fault)
 		if u, ok := p.(fakes.Uninjectable); ok {
@@ -313,6 +320,43 @@ func TestTheSuitePassesAgainstAProviderThatKeepsItsGuarantees(t *testing.T) {
 		t.Run(b.Name, func(t *testing.T) {
 			passed, out := runChild(t, child{backend: inMemory, behavior: b.Name})
 			requireRan(t, b.Name, passed, out)
+		})
+	}
+}
+
+const (
+	crowded  fakes.Fault = "another-package-has-the-place-for-a-moment"
+	tooEarly fakes.Fault = "refuses-a-free-place-for-good"
+)
+
+// crowdedServer refuses a place below the limit a number of times.
+type crowdedServer struct {
+	provider.Database
+	refusals int
+}
+
+func (c *crowdedServer) Branch(ctx context.Context, version, env string) (provider.Branch, error) {
+	if env == "env_conformancelimit00" && c.refusals > 0 {
+		c.refusals--
+		return provider.Branch{}, aferrors.Coded(aferrors.AFDB006, "limit", "4")
+	}
+	return c.Database.Branch(ctx, version, env)
+}
+
+// The Windows job has one server for every package. The limit test failed there
+// when another package had a branch for a moment.
+func TestTheLimitWaitsForAPlaceAnotherPackageHas(t *testing.T) {
+	t.Parallel()
+	const name = "Concurrency_RespectsTheDeclaredLimit"
+	for fault, want := range map[fakes.Fault]bool{crowded: true, tooEarly: false} {
+		t.Run(string(fault), func(t *testing.T) {
+			t.Parallel()
+			passed, out := runChild(t, child{backend: inMemory, behavior: name, fault: fault})
+			if want {
+				requireRan(t, name, passed, out)
+			} else if passed || !strings.Contains(out, "AF-DB-006") {
+				t.Fatalf("a provider that refuses below its limit must fail with that error:\n%s", out)
+			}
 		})
 	}
 }

@@ -512,7 +512,7 @@ workflows:
     description: Create an account and confirm the welcome email arrives.
     persona: ghost
 `
-	require.Contains(t, messages(problems(t, mustFail(t, body))), "not a declared persona")
+	require.Contains(t, messages(problems(t, mustFail(t, body))), "not a declared test user")
 }
 
 func TestParse_RejectsAWorkflowWithNoPersonaAtAll(t *testing.T) {
@@ -522,7 +522,7 @@ workflows:
   - name: sign-up
     description: Create an account and confirm the welcome email arrives.
 `
-	require.Contains(t, messages(problems(t, mustFail(t, body))), "names no persona")
+	require.Contains(t, messages(problems(t, mustFail(t, body))), "names no test user")
 }
 
 func TestParse_RejectsATooShortWorkflowDescription(t *testing.T) {
@@ -894,7 +894,7 @@ chaos:
 		// The diversity block, when enabled, is part of what the environment
 		// will be, so the page that explains the effective configuration says
 		// how many personality varied agents run and which personalities.
-		"Diversity", "3 per workflow", "aggressive_diversity mix", "high variance",
+		"Diversity", "3 per task", "aggressive_diversity mix", "high variance",
 		"skeptic, explorer",
 		// The chaos block, when enabled, is the one part of the effective
 		// configuration that says something will be BROKEN, so a reader has
@@ -1191,7 +1191,7 @@ workflows:
     description: Sign in to the portal, then to the console, and open the plan page.
     personas: [operator, onwer]
 `)))
-	require.Contains(t, msg, `signs in as "onwer", which is not a declared persona`)
+	require.Contains(t, msg, `signs in as "onwer", which is not a declared test user`)
 }
 
 func TestParse_RejectsAWorkflowSigningInAsThePersonaTwice(t *testing.T) {
@@ -1299,4 +1299,27 @@ func TestDatabaseMigrations_Validated(t *testing.T) {
 	_, err := parse(t, "version: 1\nname: shop\nservices:\n  - name: web\n    port: 3000\n"+
 		"database:\n  migration:\n    dir: db/migrations\n")
 	require.Contains(t, messages(problems(t, err)), "migrations")
+}
+
+func TestServiceArgs(t *testing.T) {
+	body := minimal + "    args: [serve, 'a b', '$PORT', '']\n"
+	m := mustParse(t, body)
+	require.Equal(t, []string{"serve", "a b", "$PORT", ""}, m.Services[0].Args)
+	require.Contains(t, manifest.Explain(m, 100), `args ["serve" "a b" "$PORT" ""]`)
+	_, err := parse(t, body+"    command: start\n")
+	require.ErrorContains(t, err, "Use either args or command")
+	cron := mustParse(t, "version: 1\nname: shop\nservices:\n  - name: clean\n    kind: cron\n    schedule: '0 0 * * *'\n    args: [clean]\n")
+	require.False(t, cron.Services[0].IsHTTPCron())
+}
+
+func TestOptionalServiceRules(t *testing.T) {
+	const side = "  - name: helper\n    kind: worker\n    command: run\n    optional: true\n"
+	m := mustParse(t, minimal+side)
+	require.False(t, m.Services[0].Optional)
+	require.True(t, m.Services[1].Optional)
+	require.Contains(t, manifest.Explain(m, 90), "optional: keep going")
+	_, err := parse(t, minimal+"    optional: true\n")
+	require.Contains(t, messages(problems(t, err)), `main web service "web"`)
+	_, err = parse(t, minimal+"    depends_on: [helper]\n"+side)
+	require.Contains(t, messages(problems(t, err)), `"web" needs "helper"`)
 }

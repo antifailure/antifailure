@@ -156,7 +156,7 @@ func TestDriveWorkflows_NoCacheReachesTheChecksRunner(t *testing.T) {
 			Name:   "shop",
 			Checks: []schema.Check{{Name: "unit", Command: "true", Inputs: []string{"go.mod"}}},
 		}},
-		cfg: Config{Getenv: func(string) string { return "" }},
+		cfg: Config{Getenv: func(string) string { return "" }, RefuseFork: noFork},
 	}
 	ctx := context.Background()
 

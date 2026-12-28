@@ -684,6 +684,7 @@ const defaultTuning = `{
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
         "checks[].env[]": "FOO_FLAG",
+        "checks[].image": "python:3.13",
         "database.provider": "docker",
         "chaos.faults[].kind": "process_kill",
         "database.golden.schedule": "0 3 * * *",
@@ -695,6 +696,7 @@ const defaultTuning = `{
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
         "invariants[].timeout": "30s",
+        "invariants[].always": false,
         "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "statement_statistics",
@@ -715,6 +717,7 @@ const defaultTuning = `{
         "terminal_workflows[].never[]": "rollback started",
         "security.access.objects[].route": "/api/orders/{id}",
         "services[].build.strategy": "image",
+        "services[].optional": false,
         "services[].depends_on": [
           "dep"
         ],
@@ -724,7 +727,9 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "services[].command",
         "checks[].env",
+        "checks[].service",
         "chaos.faults[].delay",
         "chaos.faults[].jitter",
         "chaos.faults[].service",
@@ -762,6 +767,7 @@ const defaultTuning = `{
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
         "checks[].env[]": "FOO_FLAG",
+        "checks[].image": "python:3.13",
         "database.provider": "docker",
         "chaos.faults[].kind": "disk_fill",
         "chaos.faults[].max_fill_bytes": 1073741824,
@@ -774,6 +780,7 @@ const defaultTuning = `{
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
         "invariants[].timeout": "30s",
+        "invariants[].always": false,
         "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "declared",
@@ -804,9 +811,11 @@ const defaultTuning = `{
         "datastores[].from": "primary"
       },
       "prune": [
+        "services[].args",
         "chaos.faults[].delay",
         "chaos.faults[].jitter",
         "checks[].service",
+        "checks[].image",
         "chaos.faults[].service",
         "chaos.faults[].process",
         "database.source_url_env",
@@ -834,6 +843,7 @@ const defaultTuning = `{
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
         "checks[].env[]": "FOO_FLAG",
+        "checks[].image": "python:3.13",
         "database.provider": "docker",
         "chaos.faults[].kind": "network_delay",
         "chaos.faults[].delay": "300ms",
@@ -848,6 +858,7 @@ const defaultTuning = `{
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
         "invariants[].timeout": "30s",
+        "invariants[].always": false,
         "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "statement_statistics",
@@ -868,6 +879,7 @@ const defaultTuning = `{
         "terminal_workflows[].never[]": "rollback started",
         "security.access.objects[].route": "/api/orders/{id}",
         "services[].build.strategy": "image",
+        "services[].optional": false,
         "services[].depends_on": [
           "dep"
         ],
@@ -877,7 +889,9 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "services[].args",
         "checks[].env",
+        "checks[].image",
         "chaos.faults[].service",
         "chaos.faults[].process",
         "chaos.faults[].headroom_bytes",
@@ -913,6 +927,7 @@ const defaultTuning = `{
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
         "checks[].env[]": "FOO_FLAG",
+        "checks[].image": "python:3.13",
         "database.provider": "docker",
         "chaos.faults[].kind": "container_kill",
         "chaos.faults[].target": "service",
@@ -928,6 +943,7 @@ const defaultTuning = `{
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
         "invariants[].timeout": "30s",
+        "invariants[].always": false,
         "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "statement_statistics",
@@ -947,6 +963,7 @@ const defaultTuning = `{
         "terminal_workflows[].never[]": "rollback started",
         "security.access.objects[].route": "/api/orders/{id}",
         "services[].build.strategy": "image",
+        "services[].optional": false,
         "services[].depends_on": [
           "dep"
         ],
@@ -956,7 +973,9 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "services[].args",
         "checks[].env",
+        "checks[].image",
         "chaos.faults[].delay",
         "chaos.faults[].jitter",
         "chaos.faults[].process",
@@ -1699,7 +1718,18 @@ func TestSchemaConstraintReport(t *testing.T) {
 // come back ENFORCED.
 //
 // 1001 is 1000 plus services.build.external, a boolean, and it is ENFORCED.
-const wantConstraints = 1001
+//
+// 1005 is 1001 plus the four of a check's image: its type, both lengths and the
+// pattern. The source base carries it, and prunes env and service, which cannot
+// stand beside it.
+// 1007 is that plus policy.service_crash, a string with an enum.
+// The service args list adds four checks and services.optional one.
+//
+// 1018 is that plus 6: the type of an invariant's always and of its must_happen,
+// and the policy keys must_happen and invariant_healed, a string with an enum
+// each. always is pinned to false in every base, because the timeout pinned
+// beside it contradicts it and the validator refuses the pair.
+const wantConstraints = 1018
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

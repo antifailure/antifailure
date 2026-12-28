@@ -33,7 +33,7 @@ const SAMPLES = [
     "BEGIN;\nCREATE INDEX CONCURRENTLY orders_status_idx ON orders (status);\nCOMMIT;",
   ],
   ["Run code this box cannot read", "DO $$\nBEGIN\n  EXECUTE 'ALTER TABLE orders ADD COLUMN note text';\nEND $$;"],
-  ["A migration with nothing to report", T + "ALTER TABLE orders ADD COLUMN total_cents_wide bigint;"],
+  ["A change with nothing to report", T + "ALTER TABLE orders ADD COLUMN total_cents_wide bigint;"],
 ];
 
 /* ---------- the answer ---------- */
@@ -170,7 +170,7 @@ function statement(s, i, firstFix, solo) {
   for (const n of s.notes)
     h += `<p class="bx-n ${n.level}">${n.level === "red" ? `<span class="bx-tag">warning</span>` : n.level === "unsure" ? `<span class="bx-tag quiet">check</span>` : ""}${md(n.text)}</p>`;
   if (access(s.sql))
-    h += `<p class="bx-n unsure"><span class="bx-tag quiet">not checked</span>This box reads locks. It does not check privileges or row security.</p>`;
+    h += `<p class="bx-n unsure"><span class="bx-tag quiet">not checked</span>This box looks at locks. It does not look at who may see or change your data.</p>`;
   return h + safe + "</div></div>";
 }
 
@@ -188,9 +188,9 @@ function beside(r) {
   const all = r.statements.length > r.unread,
     waits = r.statements.some((s) => s.top >= 5 && !momentary(s));
   if (r.statements.some((s) => isSample(s.sql)))
-    return `<aside class="bx-gap"><h3>On a copy, it held for at least 9.5 seconds</h3><p>A recorded run on our demo app, with 5,999,697 orders. The line had passed every test on 5.</p>${bars()}<p>The limit is 2 seconds, so the check failed before the merge.</p>${yours()}</aside>`;
+    return `<aside class="bx-gap"><h3>On a copy, it held for at least 9.5 seconds</h3><p>A recorded run on our demo app, with about 6 million orders. The line had passed every test on 5.</p>${bars()}<p>The limit is 2 seconds, so the check failed before the merge.</p>${yours()}</aside>`;
   if (!all && r.statements.some((s) => /MySQL/.test(s.unread)))
-    return `<aside class="bx-gap"><h3>Antifailure is for Postgres</h3><p>It does not test MySQL or MongoDB migrations. If you also use Postgres, paste a Postgres migration or try an example.</p></aside>`;
+    return `<aside class="bx-gap"><h3>Antifailure is for Postgres</h3><p>It does not test MySQL or MongoDB changes. If you also use Postgres, paste a Postgres change or try an example.</p></aside>`;
   const title = !all
     ? "This page only reads SQL. A copy runs it."
     : r.statements.some(refuses)
@@ -198,7 +198,7 @@ function beside(r) {
       : waits
         ? "How long? Only a copy can say"
         : "Does the app still work? Only a copy can say";
-  return `<aside class="bx-gap"><h3>${title}</h3><p>Antifailure runs your migration on a masked copy of production, times every lock, then has agents use your app.</p><div class="bx-eg"><p>A different line, timed on our demo app:</p><code>${esc(RUN.sql)}</code>${bars(1)}<p>It has 5,999,697 orders. The limit is 2 seconds, so the check failed.</p></div>${yours()}</aside>`;
+  return `<aside class="bx-gap"><h3>${title}</h3><p>Antifailure runs your change on a copy of your real database with made-up names. It times every lock, then agents use your app.</p><div class="bx-eg"><p>A different line, timed on our demo app:</p><code>${esc(RUN.sql)}</code>${bars(1)}<p>It has about 6 million orders. The limit is 2 seconds, so the check failed.</p></div>${yours()}</aside>`;
 }
 
 /* ---------- the box itself ---------- */
@@ -250,7 +250,7 @@ function mount(el, signal, o = {}) {
       ...o,
     };
   el.classList.add("bx");
-  el.innerHTML = `<form class="bx-form"><label class="bx-label" for="${id}">${esc(opt.label)}</label><textarea class="bx-sql" id="${id}" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste a Postgres migration">${esc(opt.sql)}</textarea><div class="bx-bar"><div class="bx-pick"><button type="button" aria-haspopup="menu" aria-expanded="false">More examples <svg width="9" height="6" viewBox="0 0 9 6" fill="none" stroke="currentColor" aria-hidden="true"><path d="m.5.8 4 4 4-4"/></svg></button><div class="bx-menu" role="menu" aria-label="Sample migrations" hidden></div></div><span class="bx-sent">Read in your browser. Nothing is sent.</span><button class="bx-go" type="submit"><span>Check it</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M1 8h14M9 2l6 6-6 6"/></svg></button></div></form><p class="bx-say" role="status"></p><div class="bx-answer" hidden></div>`;
+  el.innerHTML = `<form class="bx-form"><label class="bx-label" for="${id}">${esc(opt.label)}</label><textarea class="bx-sql" id="${id}" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste a Postgres database change">${esc(opt.sql)}</textarea><div class="bx-bar"><div class="bx-pick"><button type="button" aria-haspopup="menu" aria-expanded="false">More examples <svg width="9" height="6" viewBox="0 0 9 6" fill="none" stroke="currentColor" aria-hidden="true"><path d="m.5.8 4 4 4-4"/></svg></button><div class="bx-menu" role="menu" aria-label="Sample migrations" hidden></div></div><span class="bx-sent">Read in your browser. Nothing is sent.</span><button class="bx-go" type="submit"><span>Check it</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M1 8h14M9 2l6 6-6 6"/></svg></button></div></form><p class="bx-say" role="status"></p><div class="bx-answer" hidden></div>`;
   const form = $(".bx-form", el),
     ta = $(".bx-sql", el),
     out = $(".bx-answer", el),
@@ -272,7 +272,7 @@ function mount(el, signal, o = {}) {
       out.hidden = false;
       const t = "That is too long for this box.";
       say.textContent = t;
-      out.innerHTML = `<div class="bx-found"><div class="bx-found-head"><p class="bx-big">${t}</p><p>It reads up to ${LONGEST.toLocaleString("en-US")} characters. Paste one migration at a time.</p></div></div>`;
+      out.innerHTML = `<div class="bx-found"><div class="bx-found-head"><p class="bx-big">${t}</p><p>It reads up to ${LONGEST.toLocaleString("en-US")} characters. Paste one change at a time.</p></div></div>`;
       return false;
     }
     const r = read(src),
@@ -286,7 +286,7 @@ function mount(el, signal, o = {}) {
     if (!r.statements.length) {
       const t = src.trim() ? "There are only comments in the box." : "The box is empty.";
       say.textContent = t;
-      out.innerHTML = `<div class="bx-found"><div class="bx-found-head"><p class="bx-big">${t}</p><p>Paste a Postgres migration, or try an example.</p></div></div>`;
+      out.innerHTML = `<div class="bx-found"><div class="bx-found-head"><p class="bx-big">${t}</p><p>Paste a Postgres database change, or try an example.</p></div></div>`;
       fire("box:answer", verdict(src));
       return false;
     }
@@ -299,7 +299,7 @@ function mount(el, signal, o = {}) {
       .map((s, i) => statement(s, i, firstFix, r.statements.length === 1))
       .join(
         "",
-      )}${r.statements.length > cap ? `<button class="bx-more" type="button">Show the other ${r.statements.length - cap}</button>` : ""}${r.statements.length > r.unread ? `<p class="bx-rules">Checked against 17 rules. This box cannot see your rows, views, column types or row security. <a class="bx-link" href="${RULES}">See the rules</a></p>` : ""}</div>${opt.side ? beside(r) : ""}`;
+      )}${r.statements.length > cap ? `<button class="bx-more" type="button">Show the other ${r.statements.length - cap}</button>` : ""}${r.statements.length > r.unread ? `<p class="bx-rules">Checked against 17 rules. This box cannot see your rows, views, column types or access rules. <a class="bx-link" href="${RULES}">See the rules</a></p>` : ""}</div>${opt.side ? beside(r) : ""}`;
     out.classList.toggle("bx-one", !opt.side);
     $$("pre", out).forEach((p) => {
       if (p.scrollHeight > p.clientHeight + 1 || p.scrollWidth > p.clientWidth + 1) p.tabIndex = 0;

@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/events"
+	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/internal/telemetry"
 )
@@ -116,15 +117,21 @@ func runID(at time.Time, envID string) string {
 // The identity is on all three, not only the first, for the reason
 // identity.go states in full: the sink drops the OLDEST events of a failed
 // batch, so an identity carried on only the first event is an identity that
-// goes missing in precisely the case it is needed.
+// goes missing in precisely the case it is needed. The commit in the working
+// tree is on all of them too: a job started for main can check out something
+// else, and its result must not raise or clear an alert about main.
 func (o *Orchestrator) runFields(id, kind string) []events.Field {
-	return append(o.identity(), events.F("run_id", id), events.F("kind", kind))
+	fields := append(o.identity(), events.F("run_id", id), events.F("kind", kind))
+	if head := CheckedOut(o.opts.Root); head != "" {
+		fields = append(fields, events.F("checked_out", head))
+	}
+	return fields
 }
 
 // reportRunStarted says an agent run began.
 func (o *Orchestrator) reportRunStarted(s *session, id, kind string, at time.Time, workflows int) {
 	o.event(s, events.AgentStarted,
-		fmt.Sprintf("running %d workflow(s)", workflows),
+		fmt.Sprintf("running %d task(s)", workflows),
 		append(o.runFields(id, kind),
 			events.F("started_at", at.UTC().Format(time.RFC3339Nano)),
 			events.F("workflows", workflows))...)
@@ -210,10 +217,20 @@ func (o *Orchestrator) ReportDecisions(ctx context.Context, s *session) {
 	// answers with an empty list rather than a Docker error when the proxy
 	// container does not exist, so the quiet common case stays quiet and a
 	// real failure to read still gets said out loud.
-	decisions, err := o.Decisions(ctx, MaxReportedDecisions)
+	//
+	// Only this checkout's own sidecar is read, because what is read here leaves
+	// the machine. The commands that show the log here read whichever is up.
+	decisions, err := evenLate(ctx, func(ctx context.Context) ([]local.Decision, error) {
+		rt, err := o.sidecarRuntime(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer rt.close()
+		return rt.OwnDecisions(ctx, o.envID, MaxReportedDecisions)
+	})
 	if err != nil {
-		o.progress("the egress decisions could not be read, so the console will not show " +
-			"what this environment reached for: " + err.Error())
+		o.progress("the log of outside calls could not be read, so the console will not show " +
+			"what this app copy tried to reach: " + err.Error())
 		return
 	}
 	for _, d := range decisions {

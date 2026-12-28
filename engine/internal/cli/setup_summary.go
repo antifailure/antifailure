@@ -36,31 +36,31 @@ func (r *setupRun) summary() setupSummary {
 func (r *setupRun) summaryWorks(m *schema.Manifest, s *setupSummary) {
 	switch {
 	case r.upInfo != nil:
-		line := fmt.Sprintf("The environment %s is up, %s", r.upInfo.EnvID, plural(r.upInfo.Services, "service", "services"))
+		line := fmt.Sprintf("The app copy %s is up, %s", r.upInfo.EnvID, plural(r.upInfo.Services, "service", "services"))
 		if r.upInfo.URL != "" {
 			line += ", reachable at " + r.upInfo.URL
 		}
 		s.Works = append(s.Works, line)
-	case !r.downed && r.stage("an environment").state == StageDone:
-		s.Works = append(s.Works, "The environment is up: "+r.stage("an environment").detail)
+	case !r.downed && r.alreadyUp != "":
+		s.Works = append(s.Works, "The app copy is up: "+r.alreadyUp)
 	}
 	if m != nil && len(m.Personas) > 0 {
 		names := make([]string, 0, len(m.Personas))
 		for _, p := range m.Personas {
 			names = append(names, p.Name)
 		}
-		s.Works = append(s.Works, fmt.Sprintf("%s to sign in as: %s", plural(len(names), "persona", "personas"), strings.Join(names, ", ")))
+		s.Works = append(s.Works, fmt.Sprintf("%s to sign in as: %s", plural(len(names), "test user", "test users"), strings.Join(names, ", ")))
 	}
 	switch {
 	case r.goldenInfo != nil:
-		s.Works = append(s.Works, fmt.Sprintf("The golden %s, made in this run: %d rows across %d tables",
+		s.Works = append(s.Works, fmt.Sprintf("The database copy %s, made in this run: %d rows across %d tables",
 			r.goldenInfo.Version, r.goldenInfo.Rows, r.goldenInfo.Tables))
 	case r.stage("a golden").state == StageDone:
-		s.Works = append(s.Works, "The golden: "+r.stage("a golden").detail)
+		s.Works = append(s.Works, "The database copy: "+r.stage("a golden").detail)
 	}
 	if r.report != nil {
 		if passed := verdictNames(r.report, "pass"); len(passed) > 0 {
-			s.Works = append(s.Works, fmt.Sprintf("%s passed: %s", plural(len(passed), "workflow", "workflows"), strings.Join(passed, ", ")))
+			s.Works = append(s.Works, fmt.Sprintf("%s passed: %s", plural(len(passed), "task", "tasks"), strings.Join(passed, ", ")))
 		}
 	}
 }
@@ -70,6 +70,7 @@ func (r *setupRun) summaryAssumed(m *schema.Manifest, s *setupSummary) {
 		for _, id := range SortedKeys(r.initOut.Assumed) {
 			s.Assumed = append(s.Assumed, id+": "+r.initOut.Assumed[id])
 		}
+		s.Assumed = append(s.Assumed, r.initOut.Report.DeploymentNotes...)
 		if r.initOut.Res != nil {
 			for _, line := range imageSources(r.initOut.Res) {
 				s.Assumed = append(s.Assumed, line.text)
@@ -77,10 +78,10 @@ func (r *setupRun) summaryAssumed(m *schema.Manifest, s *setupSummary) {
 		}
 	}
 	if m != nil && m.Database != nil && m.Database.SourceURLEnv == "" {
-		s.Assumed = append(s.Assumed, "database.source = no: environments start from the schema alone, with no copy of production")
+		s.Assumed = append(s.Assumed, "database.source = no: app copies start from the schema alone, with no copy of production")
 	}
 	if r.maskWritten != nil && len(r.maskWritten.Automatic) > 0 {
-		s.Assumed = append(s.Assumed, fmt.Sprintf("%s chosen for you by the masking planner; af mask plan shows each one and af mask decide changes one",
+		s.Assumed = append(s.Assumed, fmt.Sprintf("%s chosen for you by the masking planner. af mask plan shows each one and af mask decide changes one",
 			plural(len(r.maskWritten.Automatic), "column", "columns")))
 	}
 	if len(r.generated) > 0 {
@@ -95,11 +96,14 @@ func (r *setupRun) summaryAssumed(m *schema.Manifest, s *setupSummary) {
 			}
 		}
 		s.Assumed = append(s.Assumed, fmt.Sprintf("%s written for the network, %d of them block",
-			plural(len(m.Egress.Rules), "egress rule", "egress rules"), blocked))
+			plural(len(m.Egress.Rules), "outside call rule", "outside call rules"), blocked))
 	}
 }
 
 func (r *setupRun) summaryNotCovered(m *schema.Manifest, s *setupSummary) {
+	if r.upInfo != nil {
+		s.NotCovered = append(s.NotCovered, r.upInfo.Untested...)
+	}
 	if r.initOut != nil {
 		var unset []string
 		for _, d := range r.initOut.Report.Env {
@@ -125,8 +129,8 @@ func (r *setupRun) summaryNotCovered(m *schema.Manifest, s *setupSummary) {
 	if r.report != nil {
 		if open := verdictNames(r.report, "blocked", "unverified"); len(open) > 0 {
 			s.NotCovered = append(s.NotCovered, fmt.Sprintf(
-				"%s did not reach a verdict about the application: %s. An expectation written as a sentence cannot be checked without a model key: set one with af model set anthropic, or quote the text the page should show",
-				plural(len(open), "workflow", "workflows"), strings.Join(open, ", ")))
+				"%s got no result: %s. An expectation written as a sentence cannot be checked without a model key. Set one with af model set anthropic, or quote the text the page should show",
+				plural(len(open), "task", "tasks"), strings.Join(open, ", ")))
 		}
 	}
 	if len(r.kept) > 0 {
@@ -134,7 +138,7 @@ func (r *setupRun) summaryNotCovered(m *schema.Manifest, s *setupSummary) {
 			plural(len(r.kept), "column", "columns"), strings.Join(r.kept, ", ")))
 	}
 	s.NotCovered = append(s.NotCovered,
-		"Anything the manifest does not describe, such as background workers, was not started or tested by this run.")
+		"Anything antifailure.yaml does not list, such as background workers, was not started or tested by this run.")
 }
 
 // thirdPartyLines says which outside hosts the environment does not reach
@@ -206,15 +210,15 @@ func planRows(stages []stage) []setupPlanRow {
 		return setupPlanRow{name: name, observed: "not checked until it runs", state: stepNeeds, would: would}
 	}
 	return []setupPlanRow{
-		fromStage(stepNameMachine, "Docker", "stop here if Docker is not reachable; setup never installs it"),
+		fromStage(stepNameMachine, "Docker", "stop here if Docker is not reachable. Setup never installs it"),
 		fromStage(stepNameRunner, "the agent runner", "install the runner when it is not there"),
 		fromStage(stepNameManifest, "a manifest", "draft antifailure.yaml from the repository when there is none"),
-		fromStage(stepNameDatabase, "the database source", "ask whether production is copied, and which variable holds it"),
+		fromStage(stepNameDatabase, "the database source", "ask whether to copy production, and which variable holds its connection string"),
 		unobserved(stepNameValues, "make the values it can make, and ask once for the rest"),
 		fromStage(stepNameMasking, "masking rules", "write masking.yaml when absent, then ask about each undecided column"),
-		fromStage(stepNameGolden, "a golden", "refresh the masked copy unless a verified one exists"),
-		fromStage(stepNameEnvironment, "an environment", "bring the environment up unless it is running"),
-		unobserved(stepNameWorkflows, "run every workflow, unless --skip-test"),
+		fromStage(stepNameGolden, "a golden", "make a new database copy unless a verified one exists"),
+		fromStage(stepNameEnvironment, "an environment", "start the app copy unless it is running"),
+		unobserved(stepNameWorkflows, "run every task, unless --skip-test"),
 	}
 }
 

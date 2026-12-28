@@ -76,7 +76,7 @@ type stanceProposal struct {
 var stanceProposals = map[string]stanceProposal{
 	"clickhouse": {
 		stance: schema.StanceGolden,
-		because: "the events are here rather than in Postgres, so a twin without them tests " +
+		because: "the events are here rather than in Postgres, so an app copy without them tests " +
 			"every chart and every analytics migration against nothing",
 	},
 	"redis": {
@@ -97,11 +97,11 @@ var stanceProposals = map[string]stanceProposal{
 	"mongodb": {
 		stance: schema.StanceGolden,
 		because: "this holds application records rather than a cache, so an empty one is a " +
-			"twin of nothing",
+			"a copy of nothing",
 	},
 	"mysql": {
 		stance: schema.StanceGolden,
-		because: "a MySQL beside the Postgres holds records the application reads, so a twin " +
+		because: "a MySQL beside the Postgres holds records the application reads, so an app copy " +
 			"with it empty answers every query against that half of the product with nothing",
 	},
 }
@@ -202,7 +202,7 @@ func (p ProposedDatastore) UnprovisionableNote() string {
 	}
 	return fmt.Sprintf(
 		"%s runs %s (%s). The stance for it would be %s%s, because %s. "+
-			"It is not in the manifest, because this build brings up %s and would refuse a "+
+			"It is not in antifailure.yaml, because this build brings up %s and would refuse a "+
 			"datastore it has no provider for.",
 		p.Evidence, p.Name, p.Image, p.Stance, from, p.Because, engines)
 }

@@ -420,17 +420,9 @@ func TestTheRepositoryItselfHasNoUnexcusedGap(t *testing.T) {
 	if err := floorCheck("capabilities", len(caps), minCapabilities, "the load is broken"); err != nil {
 		t.Fatal(err)
 	}
-	reach := map[string]map[string][]site{}
-	for _, s := range surfaces {
-		found := callSites(loaded, s.dirs, recv)
-		total := 0
-		for _, sites := range found {
-			total += len(sites)
-		}
-		if err := floorCheck("call sites from "+s.key, total, minCallSites, "it was not read"); err != nil {
-			t.Fatal(err)
-		}
-		reach[s.key] = found
+	reach, _, _, err := reachOf(loaded, recv)
+	if err != nil {
+		t.Fatal(err)
 	}
 	rows, err := exemptions(repoRoot)
 	if err != nil {

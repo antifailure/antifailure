@@ -13,6 +13,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
 // A support bundle is a thing somebody sends to a stranger, which is the only
@@ -54,11 +55,12 @@ func newSupportBundleCommand(e *Env) *cobra.Command {
 		Short: "Write a zip of logs, settings and machine checks, with secrets removed",
 		Long: strings.TrimSpace(`
 Writes a zip to attach to a bug report. It holds your settings, the 'af doctor'
-result, the state of the environment, recent service logs and recent outside
-calls. Known secrets are removed first.
+result, the state of the app copy, recent service logs and recent outside calls.
+Known secrets are removed first.
 
 It lists every file it included, here and in contents.json inside the zip. Open
-the zip and read it before you send it.`),
+the zip and read it before you send it.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r := redact.New()
@@ -95,8 +97,9 @@ the zip and read it before you send it.`),
 
 			// The manifest, with the source URL variable's value never in it
 			// because the manifest names the variable rather than the value.
-			if body, mErr := json.MarshalIndent(m, "", "  "); mErr == nil {
-				if err := add("manifest.json", "the effective configuration", string(body)); err != nil {
+			settings := report.SharedSettings(m)
+			if body, mErr := json.MarshalIndent(settings, "", "  "); mErr == nil {
+				if err := add("manifest.json", "your settings, with defaults filled in", string(body)); err != nil {
 					return err
 				}
 			}
@@ -105,8 +108,8 @@ the zip and read it before you send it.`),
 			// default width rather than at whatever this terminal happens to
 			// be. A support bundle whose line lengths depend on the sender's
 			// window is a support bundle that diffs against itself.
-			if body := manifest.Explain(m, 0); body != "" {
-				if err := add("explain.txt", "every default resolved", body); err != nil {
+			if body := manifest.Explain(settings, 0); body != "" {
+				if err := add("explain.txt", "every default filled in", body); err != nil {
 					return err
 				}
 			}
@@ -174,7 +177,7 @@ the zip and read it before you send it.`),
 	// naming it after what it is beats matching a sibling's word for something
 	// else.
 	cmd.Flags().StringVar(&out, "archive", "", "Where to write the zip (default: af-support-<time>.zip in this directory)")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to collect from (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to collect from (default: the current branch)")
 	return cmd
 }
 

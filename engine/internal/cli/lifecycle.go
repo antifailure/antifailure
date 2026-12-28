@@ -2,10 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 
@@ -17,16 +17,20 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/hud"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/pkg/extension"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // UpJSON is the machine readable form of af up.
 type UpJSON struct {
-	EnvID  string `json:"env_id"`
-	URL    string `json:"url,omitempty"`
-	Golden string `json:"golden,omitempty"`
+	Untested []string `json:"untested,omitempty"`
+	EnvID    string   `json:"env_id"`
+	URL      string   `json:"url,omitempty"`
+	Golden   string   `json:"golden,omitempty"`
 	// EmptySource says the golden was built from nothing, which the text
 	// form says in a sentence during the run.
 	EmptySource bool          `json:"empty_source"`
@@ -115,6 +119,11 @@ type lifecycleOptions struct {
 	silent bool
 	// fresh forces a fresh database branch even when an existing one could be reused.
 	fresh bool
+	// takeOver lets af down remove what no checkout can be found for.
+	takeOver bool
+	// anyBranch is for a command about every environment on this machine. It does
+	// not use its own, so it goes on when the branch cannot be told.
+	anyBranch bool
 	// manifest, when set, is used instead of one read from disk, and root is
 	// the directory it describes. This is how a command that drafted a
 	// manifest in memory runs on it without writing a file nobody committed.
@@ -162,7 +171,11 @@ func progressEmitter(env2 *Env, opts lifecycleOptions, r *redact.Redactor) func(
 		if opts.silent {
 			return
 		}
-		progressFor(env2).Step(r.String(line))
+		line = r.String(line)
+		if sharedLog(env2) {
+			line = redact.Log(line)
+		}
+		progressFor(env2).Step(line)
 	}
 }
 
@@ -195,7 +208,14 @@ func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestra
 		root = repoRoot(path)
 	}
 	if branch == "" {
-		branch = currentBranch(root)
+		var err error
+		branch, err = currentBranch(root)
+		if err != nil && !opts.anyBranch {
+			return nil, nil, err
+		}
+		if err != nil {
+			branch = "default"
+		}
 	}
 
 	// The command's own redactor, not one more. The orchestrator registers every
@@ -214,6 +234,15 @@ func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestra
 	// af test and af down emit events about the same environment and a run that
 	// appeared in the console and then stopped reporting is worse than one that
 	// never appeared.
+	var chain *secrets.Chain
+	blockUnconfigured(m, func(name string) bool {
+		if chain == nil {
+			chain = secrets.LocalChain(root, env2.Getenv, extension.Default, env2.Keyring())
+		}
+		_, _, found, lookupErr := chain.Lookup(context.Background(), name)
+		// Leave a failed lookup to the normal resolution path, which reports it.
+		return found || lookupErr != nil
+	})
 	cpURL, cpToken := signedInControlPlane(env2)
 	o, err := env.New(env.Options{
 		Root: root, Manifest: m, Branch: branch, Clock: env2.Clock,
@@ -221,7 +250,7 @@ func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestra
 		Rebuild: rebuild, Redactor: r, Verbose: env2.Out.Verbose, Getenv: env2.Getenv,
 		ControlPlaneURL: cpURL, ControlPlaneToken: cpToken,
 		Progress:      progressEmitter(env2, opts, r),
-		FreshDatabase: fresh,
+		FreshDatabase: fresh, TakeOver: opts.takeOver,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -237,22 +266,14 @@ func repoRoot(manifestPath string) string {
 	return "."
 }
 
-// currentBranch asks git what branch is checked out.
-//
-// A repository is the normal case and not a requirement: somebody trying the
-// tool in a directory that is not one gets an environment called default
-// rather than an error about git.
-func currentBranch(root string) string {
-	cmd := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD")
-	out, err := cmd.Output()
-	if err != nil {
-		return "default"
+// currentBranch is the branch that is checked out, or default without one. The
+// error is a *projectgit.BranchError and says what to do about it.
+func currentBranch(root string) (string, error) {
+	branch, err := projectgit.Branch(root)
+	if unknown := (*projectgit.BranchError)(nil); errors.As(err, &unknown) {
+		return "", fmt.Errorf("%w. Name the branch with --branch if the command takes it. To need no flag: %s", err, unknown.Do)
 	}
-	branch := strings.TrimSpace(string(out))
-	if branch == "" || branch == "HEAD" {
-		return "default"
-	}
-	return branch
+	return branch, err
 }
 
 // currentRepository is owner/name for whatever this checkout is.
@@ -270,7 +291,7 @@ func currentRepository(e *Env, root string) string {
 	if r := strings.TrimSpace(e.Getenv("GITHUB_REPOSITORY")); r != "" {
 		return r
 	}
-	out, err := exec.Command("git", "-C", root, "remote", "get-url", "origin").Output()
+	out, err := projectgit.Output(context.Background(), root, "remote", "get-url", "origin")
 	if err != nil {
 		return ""
 	}
@@ -404,23 +425,25 @@ func newUpCommand(e *Env) *cobra.Command {
 	var only []string
 	cmd := &cobra.Command{
 		Use:   "up",
-		Short: "Start an environment for the current branch",
+		Short: "Start an app copy for the current branch",
 		Long: strings.TrimSpace(`
 Starts a temporary copy of your app. It builds your services, makes a database
-from the masked copy (the 'af golden' commands manage it), closes the network
-and starts everything. If it is interrupted, 'af down' cleans up what it made.
+from the safe database copy (the 'af golden' commands manage it), closes the
+network and starts everything. If it is interrupted, 'af down' cleans up what it
+made.
 
-An environment can start with a problem, such as a test user that could not be
+An app copy can start with a problem, such as a test user that could not be
 created. The command still exits 0. The text output prints a Degraded line for
 each problem and the JSON output lists them under degraded, so check there too.
 
-It ends with a table of how long each phase took.`),
+It ends with a table of how long each phase took.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if live && e.Out.Format == FormatJSON {
 				return fmt.Errorf(
 					"up: --hud draws a dashboard and --format json writes a document, " +
-						"and one stream cannot be both; drop one of them")
+						"and one output cannot be both. Use only one of them")
 			}
 			// The same gate af ci applies, at the other door. `af up` is
 			// what a dispatch runs and what somebody writing their own
@@ -448,16 +471,19 @@ It ends with a table of how long each phase took.`),
 					e.Out.Printf("  Only %s, of %d services.\n", strings.Join(kept, ", "), len(m.Services))
 				}
 			}
-			o, err := orchestratorWithManifest3(e, opts)
+			o, m, err := orchestratorWithManifest2(e, opts)
 			if err != nil {
 				return err
 			}
 
+			if m.ChecksOnly() {
+				return fmt.Errorf("antifailure.yaml has checks but no app service to start. Run af test to run the checks")
+			}
 			var view *dashboard
 			if live {
 				view = attachDashboard(e, o)
 			} else {
-				e.Out.Subject("Bringing up "+o.EnvID(), "branch "+o.Branch())
+				e.Out.Subject("Starting "+o.EnvID(), "branch "+o.Branch())
 			}
 
 			var res *env.Result
@@ -479,50 +505,57 @@ It ends with a table of how long each phase took.`),
 				// there panicked and printed a Go stack trace over the error
 				// that had just been diagnosed correctly.
 				if res != nil {
-					renderServices(e, res.Services)
+					renderUpServices(e, res.Services, false)
+					upErr = withDegraded(e, res.Degraded, upErr)
 					// The time is most useful exactly here: a run that failed
 					// in one phase still says how long each earlier phase took.
 					renderPhases(e, res.Phases)
 				}
-				reportStanding(cmd.Context(), e, o)
+				// Another checkout's environment is not what this run left behind.
+				var coded *aferrors.Error
+				if !aferrors.As(upErr, &coded) || coded.Code() != aferrors.AFRUN057 && coded.Code() != aferrors.AFRUN058 {
+					reportStanding(cmd.Context(), e, o)
+				}
 				return upErr
 			}
 
 			if e.Out.Format == FormatJSON {
 				return e.Out.JSON(UpJSON{
-					EnvID: res.EnvID, URL: res.URL, Golden: res.Golden, Proxied: res.Proxied,
+					Untested: untestedProviders(m),
+					EnvID:    res.EnvID, URL: res.URL, Golden: res.Golden, Proxied: res.Proxied,
 					EmptySource: res.EmptySource,
 					Built:       res.Built, Cached: res.Cached,
 					Duration: res.Duration.Round(1e9).String(),
 					Services: servicesJSON(res.Services),
-					Degraded: degradedOrEmpty(res.Degraded),
+					Degraded: degradedOrEmpty(e, res.Degraded),
 					Phases:   phasesOrEmpty(res.Phases),
 				})
 			}
 
 			e.Out.Println("")
-			renderServices(e, res.Services)
-			for _, d := range res.Degraded {
-				e.Out.Printf("  %s %s\n", e.Out.S(StyleBold, "Degraded"), e.Out.Wrap(d, 11))
+			renderUpServices(e, res.Services, true)
+			for _, note := range untestedProviders(m) {
+				e.Out.Note(StyleWarn, note)
 			}
+			renderDegraded(e, res.Degraded)
 			e.Out.Println("")
 			if res.URL != "" {
 				e.Out.Printf("  %s  %s\n", e.Out.S(StyleBold, "Open"), e.Out.S(StyleAccent, res.URL))
 			}
 			if res.Proxied {
 				e.Out.Printf("  %s\n", e.Out.Wrap(
-					"Every outbound request goes through the egress proxy, and anything the policy "+
-						"does not allow is refused with a decision you can read. Ask about one with "+
+					"All outside calls go through the gateway. It refuses anything your settings "+
+						"do not allow and records why. To ask about one, run "+
 						"'af net explain'.", 2))
 			}
 			renderPhases(e, res.Phases)
-			e.Out.Printf("  Tear it down with %s\n", e.Out.S(StyleBold, "af down"))
+			e.Out.Printf("  Remove it with %s\n", e.Out.S(StyleBold, "af down"))
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to start an environment for (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to start an app copy for (default: the current branch)")
 	cmd.Flags().BoolVar(&rebuild, "rebuild", false, "Build every image again, even when an identical one exists")
-	cmd.Flags().BoolVar(&fresh, "fresh", false, "Start with a new database and delete this environment's existing one")
+	cmd.Flags().BoolVar(&fresh, "fresh", false, "Start with a new database and delete the one this app copy has now")
 	cmd.Flags().BoolVar(&live, "hud", false,
 		"Show a live dashboard, or one line per event when there is no terminal")
 	cmd.Flags().StringSliceVar(&only, "only", nil,
@@ -567,13 +600,13 @@ func onlyServices(m *schema.Manifest, names []string) (*schema.Manifest, []strin
 			continue
 		}
 		if _, ok := byName[name]; !ok {
-			return nil, nil, fmt.Errorf("up: --only names %q, and the manifest has no service by that name; "+
-				"it has %s", name, strings.Join(all, ", "))
+			return nil, nil, fmt.Errorf("up: --only names %q, and antifailure.yaml has no service by that name. "+
+				"It has %s", name, strings.Join(all, ", "))
 		}
 		visit(name)
 	}
 	if len(want) == 0 {
-		return nil, nil, fmt.Errorf("up: --only was given no service names; the manifest has %s", strings.Join(all, ", "))
+		return nil, nil, fmt.Errorf("up: --only was given no service names. antifailure.yaml has %s", strings.Join(all, ", "))
 	}
 	for _, ds := range m.Datastores {
 		if ds.Rebuild != nil && ds.Rebuild.Service != "" {
@@ -643,7 +676,7 @@ func reportStanding(ctx context.Context, e *Env, o *env.Orchestrator) {
 		e.Out.Printf("  %d %s still up.\n", total, noun)
 	}
 	e.Out.Printf("  %s\n", e.Out.Wrap(
-		"That is on purpose: a failed run leaves the environment standing so you can look "+
+		"That is on purpose. A failed run leaves the app copy up so you can look "+
 			"at it, and 'af logs' reads from it. Remove it with 'af down'.", 2))
 }
 
@@ -682,7 +715,7 @@ func servicesJSON(services []provider.RunningService) []ServiceJSON {
 	out := make([]ServiceJSON, 0, len(services))
 	for _, s := range services {
 		instances := s.Instances
-		if instances < 1 {
+		if instances < 1 && s.State != provider.NotStarted {
 			// A runtime that predates instance counts reports none, and none
 			// is not what it is running.
 			instances = 1
@@ -722,12 +755,34 @@ func appliedSize(s provider.RunningService) string {
 	return ""
 }
 
+// Show the app first, even when a side service failed earlier.
+func renderUpServices(e *Env, services []provider.RunningService, started bool) {
+	for _, svc := range services {
+		if svc.State != provider.NotStarted {
+			renderServices(e, []provider.RunningService{svc})
+		}
+	}
+	for _, svc := range services {
+		if svc.State != provider.NotStarted {
+			continue
+		}
+		if started {
+			e.Out.Printf("  Started without %s: %s\n", svc.Name, svc.Detail)
+		} else {
+			renderServices(e, []provider.RunningService{svc})
+		}
+	}
+}
+
 func renderServices(e *Env, services []provider.RunningService) {
 	if e.Out.Format == FormatJSON || len(services) == 0 {
 		return
 	}
 	for _, s := range services {
 		symbol := SymbolFail
+		if s.State == provider.NotStarted {
+			symbol = SymbolSkip
+		}
 		if s.Ready {
 			symbol = SymbolOK
 		}
@@ -816,23 +871,27 @@ func lastLines(s string, n int) []string {
 // webhook.registration, were deleted.
 func newDownCommand(e *Env) *cobra.Command {
 	var branch string
+	var takeOver bool
 	cmd := &cobra.Command{
 		Use:   "down",
-		Short: "Delete the environment and everything it created",
+		Short: "Delete the app copy and everything it created",
 		Long: strings.TrimSpace(`
-Deletes the containers, networks and database this environment created. Each
-one was written to a cleanup log before it was made, so nothing is missed after
-a crash. To see what is running first, use 'af status'.
+Deletes the containers, networks and database this app copy created. Each one
+was written to a cleanup log before it was made, so nothing is missed after a
+crash. To see what is running first, use 'af status'.
 
 If one thing cannot be deleted, it still tries the rest. It then lists what is
-left and exits 10. Run it again to retry.`),
+left and exits 10. Run it again to retry.
+
+Another checkout with the same project name and branch has the same app copy
+name. This command leaves that checkout's app copy alone.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			o, err := orchestrator(e, branch, false)
+			o, err := orchestratorWithManifest3(e, lifecycleOptions{branch: branch, takeOver: takeOver})
 			if err != nil {
 				return err
 			}
-			e.Out.Subject("Tearing down "+o.EnvID(), "branch "+o.Branch())
+			e.Out.Subject("Removing "+o.EnvID(), "branch "+o.Branch())
 			td, downErr := o.Down(cmd.Context())
 			if downErr != nil {
 				return downErr
@@ -867,7 +926,9 @@ left and exits 10. Run it again to retry.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to delete (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to delete (default: the current branch)")
+	cmd.Flags().BoolVar(&takeOver, "take-over", false,
+		"Also delete an app copy whose checkout af cannot find, such as one from an older af")
 	return cmd
 }
 
@@ -918,12 +979,12 @@ func newStatusCommand(e *Env) *cobra.Command {
 				}
 				e.Out.Printf("  No service is running, but %d %s still up from a run that did not finish.\n", left, noun)
 				e.Out.Printf("  %s\n", e.Out.Wrap(
-					"A failed af up leaves what it made standing so it can be looked at. "+
-						"Remove it with 'af down', or bring the rest up with 'af up'.", 2))
+					"A failed af up leaves what it made so you can look at it. "+
+						"Remove it with 'af down', or start the rest with 'af up'.", 2))
 				return nil
 			}
 			if len(res.Services) == 0 {
-				e.Out.Empty("Nothing is running for this branch.", "Bring it up with", "af up")
+				e.Out.Empty("Nothing is running for this branch.", "Start it with", "af up")
 				return nil
 			}
 			renderServices(e, res.Services)
@@ -933,7 +994,7 @@ func newStatusCommand(e *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to show (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to show (default: the current branch)")
 	return cmd
 }
 
@@ -960,10 +1021,35 @@ func phasesOrEmpty(p []phasetime.Timing) []phasetime.Timing {
 	return p
 }
 
-// degradedOrEmpty keeps the JSON field an array, never null.
-func degradedOrEmpty(d []string) []string {
+func renderDegraded(e *Env, degraded []string) {
+	clean := reasonCleaner(e)
+	for _, d := range degraded {
+		e.Out.Printf("  %s %s\n", e.Out.S(StyleBold, "Degraded"), e.Out.Wrap(clean(d), 11))
+	}
+}
+
+// degradedError is a failed af up that left something else wrong as well.
+type degradedError struct {
+	error
+	degraded []string
+}
+
+func (e *degradedError) Unwrap() error { return e.error }
+
+// withDegraded says what is wrong besides err: here in the text form, and in the
+// error itself for the JSON form.
+func withDegraded(e *Env, degraded []string, err error) error {
+	if len(degraded) == 0 {
+		return err
+	}
+	renderDegraded(e, degraded)
+	return &degradedError{err, degraded}
+}
+
+// degradedOrEmpty cleans the lines for the JSON field and keeps it an array, never null.
+func degradedOrEmpty(e *Env, d []string) []string {
 	if d == nil {
 		return []string{}
 	}
-	return d
+	return redact.Copy(d, reasonCleaner(e), nil)
 }

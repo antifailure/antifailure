@@ -188,8 +188,8 @@ export async function findings(db: Db): Promise<Finding[]> {
         kind: 'allow',
         rule,
         says:
-          `Allow is the one mode where a side effect reaches the real ${rule.host} from an ` +
-          `environment running unreviewed code against a copy of production data. ` +
+          `Allow lets an app copy, which runs code nobody has reviewed yet, reach the real ` +
+          `${rule.host}. ` +
           `Approved${rule.approvedBy ? ` by ${rule.approvedBy}` : ''}.`,
         severity: 'review',
       })

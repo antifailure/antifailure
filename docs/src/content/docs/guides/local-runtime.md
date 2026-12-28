@@ -117,7 +117,7 @@ services:
 ## An emulator that never starts listening
 
 ```
-AF-RUN-049 The probe emulator started but did not accept connections at af-emu-probe:8080 within 3m0s, so the environment was removed.
+AF-RUN-049 The probe emulator started but did not accept connections at af-emu-probe:8080 within 3m0s, so the app copy was removed.
 ```
 
 An emulator is a third party container, and starting one is not the same thing
@@ -165,7 +165,7 @@ correct for your shell but not for the image's.
 
 ```
 AF-RUN-009 No free port was found in the range 46000-47999 to publish the
-environment on.
+app copy on.
 ```
 
 Usually environments that were never torn down. `af env list` shows them and
@@ -183,18 +183,17 @@ one repository need different answers.
 AF_PORT_RANGE_START=51000 af up
 ```
 
-A port that is free when Antifailure reserves it can be taken by something else
+A port that is free when Antifailure picks it can be taken by something else
 before the daemon binds it. That is retried on a fresh port rather than
-reported, so the address `af up` prints is the one that was bound, which is not
-always the one a service was told at startup: an application that builds
-absolute URLs from `AF_PUBLIC_URL` or `AF_ENV_URL` may name the port it lost.
-Bringing the environment up again after freeing the port gives every container
-the same answer.
+reported. Every service's port is bound before the first service is created, so
+the address `af up` prints is also the one each service reads in
+`AF_PUBLIC_URL` and `AF_ENV_URL`, and a link an application builds from either
+opens this environment.
 
 ## Networks
 
 ```
-AF-RUN-052 The environment's network could not be created, because Docker has
+AF-RUN-052 The app copy's network could not be created, because Docker has
 no free address range: Docker has handed out every address range it is allowed
 to. The daemon holds 30 networks, and 14 of them are Antifailure networks with
 no container attached
@@ -254,7 +253,7 @@ info` is where that number comes from.
 ```
 AF-RUN-010 Writing to /Users/you/.antifailure failed because the disk is full;
 the state directory is required.
-AF-RUN-020 Docker has no room left for the environment: no space left on device
+AF-RUN-020 Docker has no room left for the app copy: no space left on device
 ```
 
 `af golden gc` lists the goldens past the number you keep, and

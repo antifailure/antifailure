@@ -57,11 +57,34 @@ func TestAnInspectionThatDidNotHappenIsNotAPass(t *testing.T) {
 	require.Empty(t, levels(&uiinspect.Report{Verdict: "skipped"}, nil, nil), "an application with no pages owes nobody an interface")
 }
 
+func TestAMissingHomePageIsAWarningWithAReasonAndALimitWithout(t *testing.T) {
+	r := &uiinspect.Report{Verdict: "skipped", HomeMissing: 404}
+	r.HomeUnknown("this change deletes templates/home.html")
+	require.Equal(t, map[string]report.Level{"ui.home_missing /": report.LevelWarn}, levels(r, nil, nil))
+	require.Equal(t, `"/" answers 404, and this change deletes templates/home.html. Nobody could tell whether there was a page before.`, r.Findings[0].Detail)
+	require.Empty(t, r.Missing)
+
+	with := &uiinspect.Report{Verdict: "fail", HomeMissing: 410, Findings: []uiinspect.Finding{finding("text_clipped", "defect", "/admin")}}
+	with.HomeUnknown("the change could not be read")
+	require.Len(t, with.Findings, 2)
+	require.Equal(t, "home_missing", with.Findings[0].Kind)
+
+	quiet := &uiinspect.Report{Verdict: "skipped", HomeMissing: 404}
+	quiet.HomeUnknown("")
+	require.Empty(t, levels(quiet, nil, nil))
+	require.Equal(t, []string{`"/" answers 404, and no page was looked for there.`}, quiet.Missing)
+
+	there := &uiinspect.Report{Verdict: "pass"}
+	there.HomeUnknown("this change deletes templates/home.html")
+	require.Empty(t, there.Findings, "nothing is missing")
+	require.Empty(t, there.Missing)
+}
+
 func TestAnAcceptedFindingIsQuietAndCounted(t *testing.T) {
 	r := &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{finding("text_clipped", "defect", "/a"), finding("text_clipped", "defect", "/b")}}
 	cfg := &schema.UI{Ignore: []schema.UIIgnore{{Kind: "text_clipped", Path: "/a", Reason: "a marquee"}}}
 	require.Equal(t, map[string]report.Level{"ui.text_clipped /b": report.LevelFail}, levels(r, cfg, nil))
-	require.Contains(t, uiinspect.Summary(r, cfg), "1 accepted by the manifest")
+	require.Contains(t, uiinspect.Summary(r, cfg), "1 accepted by antifailure.yaml")
 }
 
 func TestOneUnreadableFindingDoesNotTakeTheOthers(t *testing.T) {
@@ -233,4 +256,27 @@ func TestOnlyAProvenIdenticalTreeLetsADefectOff(t *testing.T) {
 	}
 	blocked := &uiinspect.Report{Verdict: "blocked", NoChange: true}
 	require.Equal(t, map[string]report.Level{"ui.unverified ": report.LevelFail}, levels(blocked, nil, nil), "nobody looked, which an empty change does not excuse")
+}
+
+// The database that was stopped for the check could not be started again, so the
+// inspection ended there. The text it had seen break before that is still broken.
+func TestAnInspectionThatStoppedKeepsWhatItHadFound(t *testing.T) {
+	larger := uiinspect.Finding{Kind: "text_breaks_when_larger", Severity: "advice", URL: "/orders", Detail: "Two lines overlap."}
+	stopped := &uiinspect.Report{Verdict: "blocked", Detail: "The inspection stopped: no database.", Findings: []uiinspect.Finding{larger}}
+	got := uiinspect.Findings(stopped, nil, report.Configure(nil))
+	require.Len(t, got, 2)
+	require.Equal(t, uiinspect.RuleUnverified, got[0].Rule, "why it stopped comes first")
+	require.Equal(t, report.LevelFail, got[0].Level)
+	require.Equal(t, "The inspection of the interface did not finish", got[0].Title)
+	require.Equal(t, "The inspection stopped: no database.", got[0].Detail)
+	require.Equal(t, "ui.text_breaks_when_larger", got[1].Rule)
+	require.Equal(t, "/orders", got[1].Where)
+	require.Equal(t, report.LevelWarn, got[1].Level)
+
+	accepted := uiinspect.Findings(stopped, &schema.UI{Ignore: []schema.UIIgnore{{Kind: "text_breaks_when_larger"}}}, report.Configure(nil))
+	require.Len(t, accepted, 1, "what the project accepted stays accepted")
+
+	nothing := uiinspect.Findings(&uiinspect.Report{Verdict: "blocked"}, nil, report.Configure(nil))
+	require.Len(t, nothing, 1)
+	require.Equal(t, "The interface was not inspected", nothing[0].Title)
 }

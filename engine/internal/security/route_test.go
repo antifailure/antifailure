@@ -185,3 +185,21 @@ func TestSelect_DocsOnlyChangeRoutesNoFamily(t *testing.T) {
 	}
 	require.Empty(t, security.Select(reg, p), "a docs-only change routes no security family")
 }
+
+// A list of packages in a folder of tests is a test by its path. It is installed
+// all the same, so the family that reads such lists runs.
+func TestSelect_APackageListInAnyFolderReachesItsFamily(t *testing.T) {
+	t.Parallel()
+	reg := security.NewRegistry()
+	reg.Register(supplyFamily())
+	for path, want := range map[string]bool{"tests/package.json": true, "pom.xml": true, "tests/data.json": false} {
+		file := change.File{Path: path, Status: change.StatusAdded}
+		if want {
+			file.For = []change.Reader{change.DependencyCheck}
+		}
+		p := change.Analyze(change.Options{Files: []change.File{file}})
+		require.False(t, p.Everything, "the control: the plan is narrow")
+		_, got := selectionByName(security.Select(reg, p), "supply_chain")
+		require.Equal(t, want, got, path)
+	}
+}

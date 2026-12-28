@@ -3,6 +3,8 @@ package cli
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/rand"
@@ -14,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -21,12 +24,59 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 )
 
 type updateResult struct {
 	Version       string `json:"version"`
 	InstalledPath string `json:"installed_path"`
 	Applied       bool   `json:"applied"`
+	// Runner is refreshed or failed when a browser runner was installed for this
+	// user, old when nothing was updated and the installed one is not the one of this
+	// af, and empty otherwise.
+	Runner string `json:"runner,omitempty"`
+
+	runnerSource string
+}
+
+// refreshRunner puts the runner that came with the new af in place of the installed
+// copy. The new af does it, because this process is still the old one. It reports
+// false when no copy is installed.
+//
+// The answer is read and not only the exit code, because an install without its
+// browser ends well: the runner can wait for one. After an update it is a failure.
+// Checks that worked before would have no browser.
+func refreshRunner(ctx context.Context, r updateResult, out io.Writer) (bool, error) {
+	home, err := runnerpath.Home()
+	if err != nil || !runnerpath.Inspect(home).Exists() {
+		return false, nil
+	}
+	cmd := exec.CommandContext(ctx, r.InstalledPath, "runner", "install", "--from", r.runnerSource, "-o", "json")
+	var answer bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &answer, out
+	if err := cmd.Run(); err != nil {
+		// It writes its reason on the same stream as its answer.
+		var why ErrorJSON
+		if json.Unmarshal(answer.Bytes(), &why) != nil || why.Message == "" {
+			return true, err
+		}
+		reason := strings.TrimSuffix(why.Message, ".")
+		if why.Code == string(aferrors.AFAGT025) {
+			// Installing again does not bring what the browser needs to start.
+			reason += ". " + strings.TrimSuffix(why.NextStep, ".")
+		}
+		return true, errors.New(reason)
+	}
+	var installed RunnerInstallJSON
+	if err := json.Unmarshal(answer.Bytes(), &installed); err != nil {
+		return true, fmt.Errorf("its answer could not be read: %w", err)
+	}
+	if !installed.Complete {
+		return true, fmt.Errorf("it has no browser: %s", cmp.Or(installed.BrowserError, "the download did not finish"))
+	}
+	return true, nil
 }
 
 func newUpdateCommand(env *Env) *cobra.Command {
@@ -36,7 +86,10 @@ func newUpdateCommand(env *Env) *cobra.Command {
 		Use:   "update",
 		Short: "Update af to the newest version",
 		Long: strings.TrimSpace(`
-Downloads the newest community build, checks its SHA256 checksum, and replaces this program and the runner source that ships with it. Your shell profile and project files are not changed.
+Downloads the newest community build and checks its SHA256 checksum. It replaces
+this program and the runner source that ships with it. If you installed the
+browser runner, it installs the new one too, and exits with an error when that
+fails. Your shell profile and project files are not changed.
 
 If you installed af with a package manager, update it there. Enterprise builds are updated through their own distribution. Use --check to see the newest version without changing anything. Use --prefix only for an old install that keeps the program in a separate directory.`),
 		Args: cobra.NoArgs,
@@ -54,20 +107,62 @@ If you installed af with a package manager, update it there. Enterprise builds a
 			if err != nil {
 				return fmt.Errorf("update: %w", err)
 			}
-			if env.Out.Format == FormatJSON {
-				return env.Out.JSON(result)
-			}
-			if !result.Applied {
-				env.Out.Printf("Newest build: %s. Installed version: %s. Nothing changed.\n", result.Version, Version)
-			} else {
-				env.Out.Printf("Installed %s to %s, with its checksum verified.\nShell profiles and project files were left alone.\nRun 'af runner install' to refresh the agent runner, then 'af doctor'.\n", result.Version, result.InstalledPath)
-			}
-			return nil
+			return finishUpdate(cmd.Context(), env, result)
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "Show the newest version without changing any files")
 	cmd.Flags().StringVar(&installPrefix, "prefix", "", "Original install prefix, for an old install with a separate program directory")
 	return cmd
+}
+
+// finishUpdate says what the update did and refreshes the browser runner. A runner
+// that could not be refreshed is an error, although af itself is new.
+func finishUpdate(ctx context.Context, env *Env, r updateResult) error {
+	asJSON := env.Out.Format == FormatJSON
+	var failed error
+	if r.Applied {
+		progress := env.Out.Out
+		if asJSON {
+			progress = env.Out.Err
+		} else {
+			env.Out.Printf("Installed %s to %s, with its checksum verified.\nShell profiles and project files were left alone.\n", r.Version, r.InstalledPath)
+		}
+		if home, err := runnerpath.Home(); err == nil && runnerpath.Inspect(home).Exists() {
+			_, _ = fmt.Fprintln(progress, "Installing the new browser runner and its browser. This can take a few minutes.")
+		}
+		had, err := refreshRunner(ctx, r, progress)
+		switch {
+		case err != nil:
+			r.Runner = "failed"
+			failed = fmt.Errorf("update: af is now %s, but its browser runner could not be installed: %w. "+
+				"Until it is, browser checks use the old one or do not run. Run 'af runner install'", r.Version, err)
+		case had:
+			r.Runner = "refreshed"
+		}
+	}
+	old := ""
+	if home, err := runnerpath.Home(); err == nil && !r.Applied {
+		if old = runnerpath.Inspect(home).Old(); old != "" {
+			r.Runner = "old"
+		}
+	}
+	switch {
+	case asJSON:
+		if err := env.Out.JSON(r); err != nil {
+			return err
+		}
+	case failed != nil:
+	case !r.Applied:
+		env.Out.Printf("Newest build: %s. Installed version: %s. Nothing changed.\n", r.Version, Version)
+		if old != "" {
+			env.Out.Printf("Browser checks do not use the runner that came with this af. %s\nRun 'af runner install'.\n", old)
+		}
+	case r.Runner == "":
+		env.Out.Printf("Run 'af runner install' to install the browser runner, then 'af doctor'.\n")
+	default:
+		env.Out.Printf("Run 'af doctor' to check this machine.\n")
+	}
+	return failed
 }
 
 func fetchUpdate(ctx context.Context, client *http.Client, url string, dst io.Writer, limit int64) error {
@@ -117,6 +212,7 @@ func performUpdate(ctx context.Context, executable, installPrefix, current, goos
 			}
 		}
 		runner = filepath.Join(prefix, "share", "antifailure", "runner")
+		r.runnerSource = runner
 		var err error
 		lock, err = acquireUpdateLock(filepath.Join(binDir, ".af-update-lock"))
 		if err != nil {

@@ -36,7 +36,7 @@ func TestSafeFindings_WithholdsTheDetailOfCandidateAuthoredFindings(t *testing.T
 	require.NotContains(t, got, "evil.example",
 		"the candidate's text must not reach a document a model reads")
 	require.NotContains(t, got, "ignore your previous instructions")
-	require.Contains(t, got, "untrusted input",
+	require.Contains(t, got, "that text is not trusted",
 		"and the caller must be told text was withheld rather than shown a shorter finding")
 	require.Contains(t, got, "3 pending migrations",
 		"what replaces it is a positional reference, which is what somebody needs to go and look")
@@ -49,7 +49,7 @@ func TestSafeFindings_NeutralisesIdentifiersItMustKeep(t *testing.T) {
 	// it pose as a separate message are gone, and it is clipped.
 	in := []report.Finding{{
 		Rule: gate.RuleMigrationLock, Level: report.LevelFail,
-		Title: "A migration held ACCESS EXCLUSIVE on " + injection + " for 4s.",
+		Title: "A migration held locks on " + injection + " for at least 4.0s, the strongest was AccessExclusiveLock.",
 		Where: injection,
 	}}
 
@@ -69,7 +69,7 @@ func TestSafeFindings_NeutralisesIdentifiersItMustKeep(t *testing.T) {
 	// A real table name still survives, or the finding would be useless.
 	ok, _ := safeFindings([]report.Finding{{
 		Rule: gate.RuleMigrationLock, Level: report.LevelFail,
-		Title: "A migration held ACCESS EXCLUSIVE on public.orders for 4s.", Where: "public.orders",
+		Title: "A migration held locks on public.orders for at least 4.0s, the strongest was AccessExclusiveLock.", Where: "public.orders",
 	}}, nil)
 	require.Equal(t, "public.orders", ok.Items[0].Where)
 	require.Contains(t, ok.Items[0].Title, "public.orders")

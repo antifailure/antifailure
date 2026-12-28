@@ -3,6 +3,7 @@ package provider_test
 import (
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,8 +96,11 @@ func TestAGoldenIdentifierMatchesThePatternTheMCPServerPublishes(t *testing.T) {
 	published := regexp.MustCompile(`^gv_[0-9]{8,20}_[0-9a-f]{4,32}$`)
 	at := time.Date(2026, 9, 7, 6, 4, 45, 999_999_999, time.UTC)
 
-	require.Regexp(t, published, provider.NewGoldenVersionID(at, "74234e98"),
-		"the identifier no longer matches the pattern the MCP server accepts")
+	for _, hash := range []string{"74234e98", "seed-0d1f2a3b4c", "empty", "a-b"} {
+		require.Regexp(t, published, provider.NewGoldenVersionID(at, hash),
+			"the identifier no longer matches the pattern the MCP server accepts")
+	}
+	require.NotEqual(t, provider.NewGoldenVersionID(at, "seed-0d1f2a3b4c"), provider.NewGoldenVersionID(at, "seed-0d1f2a3b4d"))
 }
 
 func TestAShortHashIsPaddedAndALongOneIsTruncated(t *testing.T) {
@@ -111,4 +115,20 @@ func TestAShortHashIsPaddedAndALongOneIsTruncated(t *testing.T) {
 	require.Equal(t, "gv_20260101000000000000_abcdef12",
 		provider.NewGoldenVersionID(at, "abcdef1234567890"),
 		"a hash longer than eight characters is truncated to eight")
+}
+
+func TestValidVersion(t *testing.T) {
+	t.Parallel()
+	for version, want := range map[string]bool{
+		provider.NewGoldenVersionID(time.Now(), "abc"): true,
+		"v1.2-B_c":                        true,
+		strings.Repeat("a", 128):          true,
+		strings.Repeat("a", 129):          false,
+		"":                                false,
+		"g\n":                             false,
+		"g h":                             false,
+		"g` [click](https://example.org)": false,
+	} {
+		require.Equal(t, want, provider.ValidVersion(version), "%q", version)
+	}
 }

@@ -156,9 +156,9 @@ func TestPrintChaos_SaysWhatTheProjectsOwnRulesSaidOnBothSides(t *testing.T) {
 		report.ChaosInvariant{Name: "orders-have-a-customer", BeforeHeld: true, Rows: [][]string{{"7"}, {"9"}}},
 		report.ChaosInvariant{Name: "no-negative-balance", Rows: [][]string{{"2"}}},
 	))
-	require.Contains(t, out, "      invariant      every-account-exists: before the fault held; after the recovery held\n")
-	require.Contains(t, out, "      invariant      orders-have-a-customer: before the fault held; after the recovery violated, 2 rows\n")
-	require.Contains(t, out, "      invariant      no-negative-balance: before the fault violated; after the recovery violated, 1 row\n")
+	require.Contains(t, out, "      data rule      every-account-exists: before the fault held; after the recovery held\n")
+	require.Contains(t, out, "      data rule      orders-have-a-customer: before the fault held; after the recovery violated, 2 rows\n")
+	require.Contains(t, out, "      data rule      no-negative-balance: before the fault violated; after the recovery violated, 1 row\n")
 }
 
 // TestPrintChaos_AnInvariantNobodyAskedIsNotPrintedAsHeld is the silent pass
@@ -169,7 +169,7 @@ func TestPrintChaos_AnInvariantNobodyAskedIsNotPrintedAsHeld(t *testing.T) {
 		Name: "no-negative-balance", BeforeHeld: true,
 		AfterError: "the database did not answer a query after the fault",
 	}))
-	require.Contains(t, out, "      invariant      no-negative-balance: before the fault held; "+
+	require.Contains(t, out, "      data rule      no-negative-balance: before the fault held; "+
 		"after the recovery not asked: the database did not answer a query after the fault\n")
 	require.NotContains(t, out, "after the recovery held")
 
@@ -195,7 +195,7 @@ func TestPrintChaos_PrintsTheArmWhenTheFaultItselfEndedInAnError(t *testing.T) {
 		}},
 	}}}}
 	out := printed(t, run)
-	require.Contains(t, out, "      invariant      no-negative-balance: before the fault held; "+
+	require.Contains(t, out, "      data rule      no-negative-balance: before the fault held; "+
 		"after the recovery not asked: the database did not answer a query after the fault\n")
 
 	// And the fault is not described as one that could not be injected. It
@@ -221,5 +221,5 @@ func TestPrintChaos_AFaultThatNeverWentInStillSaysSo(t *testing.T) {
 // TestPrintChaos_PrintsNothingWhenNoInvariantIsDeclared is the liveness arm,
 // and the requirement that a project which declares none sees no change.
 func TestPrintChaos_PrintsNothingWhenNoInvariantIsDeclared(t *testing.T) {
-	require.NotContains(t, printed(t, crashRun("in production", true, amcheckPassed)), "invariant")
+	require.NotContains(t, printed(t, crashRun("in production", true, amcheckPassed)), "data rule")
 }

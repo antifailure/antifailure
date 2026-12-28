@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
 import { startDefectApp, type DefectApp } from './fixtures/uidefects/server.ts';
+import { limitCalls } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 import { probe } from '../src/ui/probe.ts';
 import { drawUser, MIX, population } from '../src/ui/population.ts';
@@ -12,7 +13,7 @@ before(async () => { [browser, broken, healthy] = await Promise.all([chromium.la
 after(async () => { await Promise.all([browser.close(), broken.close(), healthy.close()]); });
 const open = async (o: OpenOptions) => {
   const c = await browser.newContext({ viewport: { width: o.viewport.width, height: o.viewport.height }, isMobile: o.viewport.mobile, hasTouch: o.viewport.mobile, ...(o.colorScheme ? { colorScheme: o.colorScheme } : {}), ...(o.reducedMotion ? { reducedMotion: o.reducedMotion } : {}) });
-  const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
+  const pw = await c.newPage(); limitCalls(pw); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
 };
 const crowd = (app: DefectApp, users = 12) => population({ open, starts: ['double-submit', 'overflow', 'crash'].map((p) => `${app.url}/${p}`), seed: 'crowd', users, steps: 4, inspect: (pw, touch) => probe(pw, { touch }) });
 
@@ -54,4 +55,23 @@ test('what one visitor met because this machine lost a file is no finding of the
   assert.deepEqual(r.observations, []);
   assert.equal(r.users, 4);
   assert.deepEqual(r.missing, ['The network of this machine changed while a page was loading, so what broke on that visit was not judged: / lost its script /app.js.']);
+});
+
+test('a page this machine lost is opened again, and one the application lost is not', { timeout: 120_000 }, async () => {
+  const visit = async (how?: 'internetdisconnected' | 'connectionreset') => {
+    const r = await population({ open: async (o) => {
+      const p = await open(o); let lose = how !== undefined;
+      await p.pw.context().route('http://shop.test/**', (r) => {
+        if (lose && r.request().url().endsWith('/next')) { lose = false; return r.abort(how); }
+        return r.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><title>Shop</title><link rel="icon" href="data:,"><meta name="viewport" content="width=device-width"><p>Shop</p><a href="/next">Next</a></html>' });
+      });
+      return p;
+    }, starts: ['http://shop.test/'], seed: 'lost page', users: 4, steps: 3 });
+    assert.equal(r.users, 4, r.missing.join(' '));
+    return r.choices;
+  };
+  const calm = await visit();
+  assert.ok(calm.every((all) => !all.includes('left')) && calm.some((all) => all.slice(0, -1).some((c) => c.endsWith('Next'))), JSON.stringify(calm));
+  assert.deepEqual(await visit('internetdisconnected'), calm);
+  assert.ok((await visit('connectionreset')).some((all) => all.includes('left')));
 });

@@ -38,7 +38,15 @@ func TestABranchPreloadsStatementStatistics(t *testing.T) {
 
 	gv, err := p.RefreshGolden(ctx, provider.GoldenSpec{
 		Version: 17, RulesHash: "stats1234", Provenance: "gp1-statement-statistics",
-		Mask:   func(context.Context, secrets.Value) error { return nil },
+		// The copy being prepared can be thrown away, so it skips what protects a
+		// database from a power cut. The branch below must not.
+		Mask: func(ctx context.Context, u secrets.Value) error {
+			conn, err := pgx.Connect(ctx, u.Reveal())
+			require.NoError(t, err)
+			defer func() { _ = conn.Close(ctx) }()
+			require.Equal(t, "off off", crashSafety(ctx, t, conn))
+			return nil
+		},
 		Verify: func(context.Context, secrets.Value) (string, error) { return `{"ok":true}`, nil },
 	})
 	require.NoError(t, err)
@@ -67,6 +75,8 @@ func TestABranchPreloadsStatementStatistics(t *testing.T) {
 	require.Contains(t, preload, "pg_stat_statements",
 		"the branch's server must have been started with the module preloaded")
 
+	require.Equal(t, "on on", crashSafety(ctx, t, conn))
+
 	// And it records: a statement run before the view existed is in the view
 	// once it does, which is what lets the insights create it after the fact.
 	var n int
@@ -86,4 +96,11 @@ func TestABranchPreloadsStatementStatistics(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 	require.True(t, seen, "the module must record statements run before the view was created")
+}
+
+func crashSafety(ctx context.Context, t *testing.T, conn *pgx.Conn) string {
+	t.Helper()
+	var s string
+	require.NoError(t, conn.QueryRow(ctx, "SELECT current_setting('fsync') || ' ' || current_setting('full_page_writes')").Scan(&s))
+	return s
 }

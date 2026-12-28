@@ -73,6 +73,20 @@ export type DispatchCause =
   | 'inputs-refused'
   | 'github-refused'
 
+/**
+ * Every workflow_dispatch input this control plane sends to a customer's workflow.
+ *
+ * GitHub refuses the whole dispatch when the file does not declare one of them. So
+ * `dispatch` takes no other name, the refusal below names all of these, and
+ * tools/actioncheck compares this list with the inputs of
+ * examples/github-workflow.yml and of this repository's own workflow file.
+ */
+export const DISPATCH_INPUTS = [
+  'command', 'workflows', 'duration', 'scale', 'seed', 'concurrency', 'run_id',
+] as const
+
+export type DispatchInputs = { [name in (typeof DISPATCH_INPUTS)[number]]?: string }
+
 export interface DispatchBlocker {
   /** Which state this is. Tests assert the cause and not the sentence, so that
    *  rewording a message cannot quietly turn a behaviour test into a spelling
@@ -100,9 +114,9 @@ export function blockerFor(cause: DispatchCause, s: Subject, said = ''): Dispatc
   const owner = s.repository.split('/')[0] ?? s.repository
   const messages: Record<DispatchCause, string> = {
     'no-app-configured':
-      'This control plane has no GitHub App configured, so it cannot ask GitHub to run ' +
+      'This installation has no GitHub App configured, so it cannot ask GitHub to run ' +
       'anything. Set AF_GITHUB_APP_ID, AF_GITHUB_APP_PRIVATE_KEY and ' +
-      'AF_GITHUB_APP_WEBHOOK_SECRET on the control plane and restart it.',
+      'AF_GITHUB_APP_WEBHOOK_SECRET on the server and restart it.',
     'app-not-installed':
       `The Antifailure GitHub App is not installed on ${s.repository}. Add that repository ` +
       `to the App's installation in the ${owner} organization on GitHub, under Settings, ` +
@@ -129,10 +143,10 @@ export function blockerFor(cause: DispatchCause, s: Subject, said = ''): Dispatc
       `trigger list from the default branch, so adding it on ${s.ref ?? 'a feature branch'} ` +
       `alone changes nothing.`,
     'inputs-refused':
-      `${s.workflow} in ${s.repository} does not declare the inputs this console sends. Its ` +
-      `workflow_dispatch block needs inputs named command, workflows, duration and scale, plus ` +
-      `seed and concurrency once you use the reproducible-run and load-ceiling controls, all of ` +
-      `which examples/github-workflow.yml already carries. Copy its workflow_dispatch block over.`,
+      `${s.workflow} in ${s.repository} does not declare every input this console sends. Its ` +
+      `workflow_dispatch block needs inputs named ${DISPATCH_INPUTS.slice(0, -1).join(', ')} and ` +
+      `${DISPATCH_INPUTS.at(-1)}. examples/github-workflow.yml declares all of them. Copy its ` +
+      `workflow_dispatch block over.`,
     'github-refused':
       `GitHub would not start ${s.workflow} in ${s.repository}` +
       (said ? `, and gave the reason as: ${said}` : '') +

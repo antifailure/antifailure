@@ -6,7 +6,10 @@ import "./agent-chat.css";
 
 type Line = { code: string; means: string };
 type Talk = {
+  /** what the button says. In the chat FIX comes after it */
   ask: string;
+  /** the tool that made the copy of the app */
+  copy: string;
   /** what the agent did, how it went, and the real tool of ours that it called */
   tried: [did: string, result: string, tool: string];
   plan: string;
@@ -16,6 +19,9 @@ type Talk = {
   again: [did: string, result: string];
 };
 
+/** Without it an agent answers the question and stops. Its spaces do not break, so a phone never puts "it." on a line alone. */
+const FIX = "If\u00a0not,\u00a0fix\u00a0it.";
+
 /**
  * Three questions for a coding agent. The tool names are the ones it really calls (engine/internal/mcp), and every
  * line of code says beside it what it means, so the chat can be followed without knowing any of it.
@@ -23,7 +29,8 @@ type Talk = {
 const TALKS: Talk[] = [
   {
     ask: "Is this change safe to ship?",
-    tried: ["Tried the change.", "Checkout stops.", "rehearse_migration_safety"],
+    copy: "check_change",
+    tried: ["Tried the change.", "Checkout stops.", "check_change"],
     plan: "Not yet. I’ll do it in small steps, so nobody has to wait.",
     file: "orders.sql",
     was: { code: "ALTER COLUMN total_cents TYPE bigint;", means: "Everybody waits" },
@@ -32,7 +39,8 @@ const TALKS: Talk[] = [
   },
   {
     ask: "Can customers still pay?",
-    tried: ["Tried to buy something.", "Can’t pay.", "run_browser_workflows"],
+    copy: "check_change",
+    tried: ["Tried to buy something.", "Can’t pay.", "check_change"],
     plan: "No. The Pay button is switched off. I’ll turn it back on.",
     file: "checkout.tsx",
     was: { code: "<button disabled>Pay</button>", means: "Nobody can press it" },
@@ -41,6 +49,7 @@ const TALKS: Talk[] = [
   },
   {
     ask: "Can it handle a crowd?",
+    copy: "start_environment",
     tried: ["Sent a crowd.", "Orders load too slowly.", "run_load_test"],
     plan: "Not yet. It loads every order at once. I’ll load one page at a time.",
     file: "orders.ts",
@@ -72,10 +81,12 @@ export function AgentChat() {
     <figure className="chat">
       <figcaption>Example chat</figcaption>
       <div className="talks">
-        {TALKS.map(({ ask, tried: [did, result, tool], plan, file, was, now, again }, n) => (
+        {TALKS.map(({ ask, copy, tried: [did, result, tool], plan, file, was, now, again }, n) => (
           <ol key={ask} data-shown={n === asked || undefined} data-play={n === asked && presses ? (presses % 2 ? "a" : "b") : undefined}>
-            <li className="you">{ask}</li>
-            <Call tool="start_environment">Copied your app</Call>
+            <li className="you">
+              {ask} {FIX}
+            </li>
+            <Call tool={copy}>Copied your app</Call>
             <Call bad tool={tool}>
               {did} <b>{result}</b>
             </Call>

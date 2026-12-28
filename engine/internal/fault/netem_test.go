@@ -63,6 +63,7 @@ type netemDaemon struct {
 
 	imagePresent bool
 	pullErr      error
+	pullSays     string
 
 	creates  []client.ContainerCreateOptions
 	starts   int
@@ -241,16 +242,19 @@ func (d *netemDaemon) ImagePull(_ context.Context, _ string, _ client.ImagePullO
 	if d.pullErr != nil {
 		return nil, d.pullErr
 	}
-	d.imagePresent = true
-	return pulledImage{}, nil
+	d.imagePresent = d.pullSays == ""
+	return pulledImage{body: strings.NewReader(d.pullSays)}, nil
 }
 
 // pulledImage is the stream a pull returns. Only Read and Close are reached,
-// because the injector drains the stream and closes it.
-type pulledImage struct{ client.ImagePullResponse }
+// because the injector reads the stream to its end and closes it.
+type pulledImage struct {
+	client.ImagePullResponse
+	body io.Reader
+}
 
-func (pulledImage) Read([]byte) (int, error) { return 0, io.EOF }
-func (pulledImage) Close() error             { return nil }
+func (p pulledImage) Read(b []byte) (int, error) { return p.body.Read(b) }
+func (pulledImage) Close() error                 { return nil }
 
 func netemInjector(t *testing.T, d *netemDaemon) *fault.Injector {
 	t.Helper()
@@ -448,6 +452,15 @@ func TestNetworkDelay_APullThatFailsNamesTheCommandThatFixesIt(t *testing.T) {
 	require.Contains(t, err.Error(), "docker pull "+pinnedNetemImage,
 		"the refusal must say the one command that makes the fault possible on this machine")
 	require.Empty(t, d.creates, "a helper was created from an image that could not be pulled")
+}
+
+func TestNetworkDelay_APullThatFailsOnTheWaySaysWhatTheRegistrySaid(t *testing.T) {
+	d := newNetemDaemon()
+	d.imagePresent = false
+	d.pullSays = `{"errorDetail":{"message":"toomanyrequests: slow down"},"error":"toomanyrequests: slow down"}`
+	_, err := netemInjector(t, d).InjectInto(t.Context(), "tgt", delayFault(300*time.Millisecond, 0))
+	require.ErrorContains(t, err, "could not be pulled (toomanyrequests: slow down)")
+	require.Equal(t, 1, d.pulls)
 }
 
 func TestNetworkDelay_ValidateRefusesEveryMisstatedDelay(t *testing.T) {

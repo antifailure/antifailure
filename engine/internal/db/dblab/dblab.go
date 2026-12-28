@@ -552,7 +552,15 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	// derived from the environment rather than generated, which is what makes
 	// this findable without the journal.
 	if existing, err := p.client.GetClone(ctx, cloneID); err == nil {
-		return p.branchFrom(existing, envID, version), nil
+		// The clone names its snapshot, and that golden can be older than the
+		// one asked for now. A snapshot that is gone answers for itself.
+		from := existing.SnapshotID()
+		if golden, ok, err := p.findGolden(ctx, from); err != nil {
+			return provider.Branch{}, err
+		} else if m, ours := decodeMeta(golden.Message); ok && ours {
+			from = m.Version
+		}
+		return p.branchFrom(existing, envID, from), nil
 	} else if !NotFound(err) {
 		return provider.Branch{}, p.wrapAuth(err)
 	}
@@ -595,6 +603,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		return provider.Branch{}, err
 	}
 	b := p.branchFrom(clone, envID, version)
+	b.New = true
 	if err := p.waitReady(ctx, p.connString(clone)); err != nil {
 		// The clone exists and is recorded, so the caller can tear it down.
 		// Leaving it running and unusable would be worse.
@@ -627,27 +636,18 @@ func (p *Provider) Reset(ctx context.Context, b provider.Branch) error {
 
 // Destroy removes a branch. Removing one that is already gone succeeds.
 //
-// Both the recorded reference and the derived identifier are removed, and that
-// is not belt and braces: the two can differ, because a Branch value handed
-// back by a failed create carries the identifier the create used while the
-// engine may know it under nothing at all. Teardown by one alone would report
-// success and leave a running Postgres, which is exactly the leak the journal
-// exists to prevent.
+// The identifier made from the environment counts only without a recorded reference. Two
+// checkouts can share it, so it can name a clone that the caller did not ask about.
 func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
-	refs := map[string]bool{}
-	if b.ProviderRef != "" {
-		refs[b.ProviderRef] = true
+	ref := b.ProviderRef
+	if ref == "" && b.EnvID != "" {
+		ref = PrefixEnv + cloneSafe(b.EnvID)
 	}
-	if b.EnvID != "" {
-		refs[PrefixEnv+cloneSafe(b.EnvID)] = true
-	}
-	if len(refs) == 0 {
+	if ref == "" {
 		return fmt.Errorf("db.dblab: the branch has neither an identifier nor an environment")
 	}
-	for ref := range refs {
-		if err := p.client.DeleteClone(ctx, ref); err != nil {
-			return fmt.Errorf("db.dblab: remove the branch %s: %w", ref, err)
-		}
+	if err := p.client.DeleteClone(ctx, ref); err != nil {
+		return fmt.Errorf("db.dblab: remove the branch %s: %w", ref, err)
 	}
 	return nil
 }
@@ -888,16 +888,12 @@ func (p *Provider) cloneID(b provider.Branch) string {
 }
 
 func (p *Provider) branchFrom(c Clone, envID, version string) provider.Branch {
-	from := version
-	if from == "" {
-		from = c.SnapshotID()
-	}
 	created := c.CreatedAt.Time
 	if created.IsZero() {
 		created = p.clock.Now().UTC()
 	}
 	return provider.Branch{
-		EnvID: envID, From: from, ProviderRef: c.ID, CreatedAt: created,
+		EnvID: envID, From: version, ProviderRef: c.ID, CreatedAt: created,
 	}
 }
 

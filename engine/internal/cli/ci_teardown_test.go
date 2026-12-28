@@ -35,12 +35,12 @@ func teardownOutput(t *testing.T, td *env.Teardown, err error) string {
 
 func TestTeardownThatRemovedEverythingReadsAsItAlwaysDid(t *testing.T) {
 	got := teardownOutput(t, &env.Teardown{EnvID: "af-1", Removed: 4}, nil)
-	require.Contains(t, got, "torn down, 4 resources removed")
+	require.Contains(t, got, "cleaned up, 4 resources removed")
 }
 
 func TestTeardownThatLeftSomethingBehindNamesEachThing(t *testing.T) {
 	// The daemon refused two removals. Before this, the only line printed was
-	// "torn down, 3 resources removed", which is true and is the half that does
+	// "cleaned up, 3 resources removed", which is true and is the half that does
 	// not matter.
 	got := teardownOutput(t, &env.Teardown{
 		EnvID:   "af-1",
@@ -51,7 +51,7 @@ func TestTeardownThatLeftSomethingBehindNamesEachThing(t *testing.T) {
 		},
 	}, nil)
 
-	require.Contains(t, got, "torn down, 3 resources removed")
+	require.Contains(t, got, "cleaned up, 3 resources removed")
 	require.Contains(t, got, "2 resources are still there")
 	require.Contains(t, got, "container/a1b2c3d4: device or resource busy")
 	require.Contains(t, got, "network/af-1-inner: has active endpoints")
@@ -63,7 +63,7 @@ func TestTeardownThatCouldNotRunAtAllSaysSo(t *testing.T) {
 	// reads exactly like a run configured with --keep.
 	got := teardownOutput(t, nil, errors.New("cannot reach the Docker daemon at unix:///var/run/docker.sock"))
 
-	require.Contains(t, got, "teardown did not run")
+	require.Contains(t, got, "cleanup did not run")
 	require.Contains(t, got, "cannot reach the Docker daemon")
 	require.Contains(t, got, "af down")
 }

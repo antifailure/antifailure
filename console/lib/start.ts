@@ -94,12 +94,12 @@ export const OPTIONS: readonly Option[] = [
   {
     path: "ci",
     title: "Checks on pull requests",
-    detail: "Every pull request gets its own environment, and a check with the results.",
+    detail: "Every pull request gets its own app copy, and a check with the results.",
   },
   {
     path: "terminal",
     title: "From my terminal",
-    detail: "Start an environment on your machine in a few minutes, and see it here.",
+    detail: "Start an app copy on your machine in a few minutes, and see it here.",
   },
   {
     path: "hosted",
@@ -205,12 +205,12 @@ export function guideFor(path: Path, origin: string, installUrl: string | null |
           "The App needs Contents: write to open that pull request. The workflow asks for contents: read, pull-requests: write and id-token: write. The last one lets a job prove who it is without a stored secret.",
         next: {
           href: "/environments",
-          label: "Open environments",
+          label: "Open app copies",
           note: "Each repository is listed there until its setup pull request is merged.",
         },
         docs: {
           href: "https://antifailure.dev/docs/getting-started/pull-requests",
-          label: "An environment per pull request",
+          label: "An app copy per pull request",
         },
       };
     case "terminal":
@@ -234,15 +234,15 @@ export function guideFor(path: Path, origin: string, installUrl: string | null |
           {
             value: "af setup",
             said: "af setup copied to the clipboard",
-            note: "Run this in your project folder. It writes antifailure.yaml from your repository, starts an environment and runs your first test.",
+            note: "Run this in your project folder. It writes antifailure.yaml from your repository, starts an app copy and runs your first test.",
           },
         ],
         permissions:
-          "The credential from af login can read environments and runs and write events. Ask for more with --scope. It lasts ninety days, and af logout revokes it everywhere.",
+          "The credential from af login can read app copies and runs and write events. Ask for more with --scope. It lasts ninety days, and af logout revokes it everywhere.",
         next: {
           href: "/cli#first-run",
           label: "Open the command line page",
-          note: "It covers your whole first run, from starting an environment to deleting it. It also lists every credential in this organization.",
+          note: "It covers your whole first run, from starting an app copy to deleting it. It also lists every credential in this organization.",
         },
         docs: {
           href: "https://antifailure.dev/docs/getting-started/quickstart",
@@ -265,15 +265,15 @@ export function guideFor(path: Path, origin: string, installUrl: string | null |
           },
         ],
         permissions:
-          "mcp:read reads projects, environments, runs and reported network activity. mcp:write starts environments and test workflows, and requests cleanup. Neither gives more access than your role has. The credential expires after ninety days.",
+          "mcp:read reads projects, app copies, runs and reported network activity. mcp:write starts app copies and test tasks, and requests cleanup. Neither gives more access than your role has. The credential expires after ninety days.",
         next: {
           href: "/environments",
-          label: "Open environments",
-          note: "Your agent sees what this console shows. New environments start through the repository's own workflow, so connect a repository first.",
+          label: "Open app copies",
+          note: "Your agent sees what this site shows. New app copies start through the repository's own workflow, so connect a repository first.",
         },
         docs: {
           href: "https://antifailure.dev/docs/reference/mcp#connecting-to-the-control-plane",
-          label: "Connecting to the control plane",
+          label: "Connecting to Antifailure",
         },
       };
   }

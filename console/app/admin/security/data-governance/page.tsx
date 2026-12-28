@@ -599,8 +599,8 @@ function Orphans() {
 
 const CONFIRMED = [
   { value: "", label: "All rules" },
-  { value: "no", label: "Not confirmed" },
-  { value: "yes", label: "Confirmed" },
+  { value: "no", label: "Not approved" },
+  { value: "yes", label: "Approved" },
 ];
 
 function Masking() {
@@ -624,12 +624,12 @@ function Masking() {
     { key: "transform", header: "Transform", mono: true, cell: (m) => m.transform },
     {
       key: "confirmed",
-      header: "Confirmed",
+      header: "Approval",
       cell: (m) =>
         m.confirmed ? (
-          <StatusChip value="Confirmed" tone="pass" />
+          <StatusChip value="Approved" tone="pass" />
         ) : (
-          <StatusChip value="Not confirmed" tone="warn" />
+          <StatusChip value="Not approved" tone="warn" />
         ),
     },
     {
@@ -648,11 +648,11 @@ function Masking() {
   return (
     <Card
       title="Columns customers mask in their own databases"
-      note="A masking rule names a column to mask before its data is copied into a twin. A column with no rule is not masked."
+      note="A masking rule names a column to mask before its data is copied into an app copy."
     >
       <FilterBar
         filters={[
-          { label: "Confirmed", value: confirmed, onChange: setConfirmed, options: CONFIRMED },
+          { label: "Approval", value: confirmed, onChange: setConfirmed, options: CONFIRMED },
         ]}
       />
       <Loaded state={rows} skeleton={<TableSkeleton rows={5} cols={6} />}>

@@ -67,6 +67,33 @@ func (s InvariantSide) Evaluated() bool { return s.Error == "" }
 // Violated reports whether this side was shown to be broken.
 func (s InvariantSide) Violated() bool { return s.Error == "" && !s.Held }
 
+// InvariantOutcome keeps the two answers without the query, rows or error.
+type InvariantOutcome struct {
+	Name                        string
+	BeforeHeld, AfterHeld       bool
+	BeforeUnasked, AfterUnasked bool
+	AfterRows                   int  `json:",omitempty"`
+	AfterMore                   bool `json:",omitempty"`
+}
+
+// Summary takes a display name because the agent only accepts identifiers.
+func (o InvariantOutcome) Summary(name string) string {
+	side := func(held, unasked bool) string {
+		if unasked {
+			return "not asked"
+		}
+		if held {
+			return "held"
+		}
+		return "violated"
+	}
+	after := side(o.AfterHeld, o.AfterUnasked)
+	if o.AfterRows > 0 {
+		after += " by " + rowCountText(o.AfterRows, o.AfterMore)
+	}
+	return fmt.Sprintf("%s: before the fault %s, after the recovery %s.", name, side(o.BeforeHeld, o.BeforeUnasked), after)
+}
+
 // InvariantCheck is one invariant asked on both sides of the fault.
 type InvariantCheck struct {
 	Name        string        `json:"name"`
@@ -93,10 +120,10 @@ func runInvariants(ctx context.Context, opts Options) []InvariantSide {
 	conn, err := pgx.Connect(ctx, opts.URL)
 	if err != nil {
 		return unevaluatedSides(opts.Invariants,
-			fmt.Errorf("connecting to the database to ask it: %w", err))
+			"connecting to the database to ask it", err, opts.Redact)
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-	return sidesOf(invariant.Run(ctx, conn, opts.Invariants, invariant.Options{}))
+	return sidesOf(invariant.Run(ctx, conn, opts.Invariants, invariant.Options{Redact: opts.Redact}), opts.Redact)
 }
 
 // sidesOf carries what the statements said into this package's shape.
@@ -107,23 +134,33 @@ func runInvariants(ctx context.Context, opts Options) []InvariantSide {
 // million rows does not pull a million rows back, and keeps "could not ask"
 // apart from "asked and violated". A second implementation of that would be a
 // second set of answers to drift from this one.
-func sidesOf(s invariant.Summary) []InvariantSide {
+func sidesOf(s invariant.Summary, red invariant.Redactor) []InvariantSide {
 	out := make([]InvariantSide, 0, len(s.Results))
 	for _, r := range s.Results {
 		side := InvariantSide{Held: r.Held, Columns: r.Columns, Rows: r.Rows, More: r.More}
 		if r.Err != nil {
-			side.Error = r.Err.Error()
+			side.Error = said(r.Err, red)
 		}
 		out = append(out, side)
 	}
 	return out
 }
 
-// unevaluatedSides is one side per invariant, each saying why it was not asked.
-func unevaluatedSides(invs []schema.Invariant, err error) []InvariantSide {
+// said is what an error says. Postgres quotes values in its messages, so
+// without a redactor nothing of it is told.
+func said(err error, red invariant.Redactor) string {
+	if red == nil {
+		return "it could not be asked"
+	}
+	return invariant.Quote(err.Error(), 500, red)
+}
+
+// unevaluatedSides is one side per invariant, each saying why it was not asked:
+// what was being done, in our words, and the error.
+func unevaluatedSides(invs []schema.Invariant, what string, err error, red invariant.Redactor) []InvariantSide {
 	out := make([]InvariantSide, 0, len(invs))
 	for range invs {
-		out = append(out, InvariantSide{Error: err.Error()})
+		out = append(out, InvariantSide{Error: what + ": " + said(err, red)})
 	}
 	return out
 }
@@ -170,37 +207,46 @@ func sideAt(sides []InvariantSide, i int) InvariantSide {
 // is a failure.
 func (r *Result) judgeInvariants() {
 	for _, c := range r.Invariants {
+		outcome := &InvariantOutcome{Name: c.Name, BeforeHeld: c.Before.Held, AfterHeld: c.After.Held, BeforeUnasked: !c.Before.Evaluated(), AfterUnasked: !c.After.Evaluated()}
 		switch {
 		case !c.Before.Evaluated() || !c.After.Evaluated():
 			which, why := "after the recovery", c.After.Error
 			if !c.Before.Evaluated() {
 				which, why = "before the fault", c.Before.Error
+				if c.After.Violated() {
+					outcome.AfterRows, outcome.AfterMore = len(c.After.Rows), c.After.More
+					why += ". After the recovery " + invariantRowsSay(c.After)
+				}
 			}
 			r.Unverified = append(r.Unverified, Problem{
-				Rule:  RuleInvariantUnevaluated,
-				Title: "An invariant could not be asked of this database",
-				Detail: fmt.Sprintf("invariant %s was not asked %s: %s. Whether the fault broke a rule this project "+
-					"states about its own data is not established.", c.Name, which, oneLine(why)),
-				Fix: "Check that the database answers a query after this fault and that the invariant's statement runs " +
-					"against it by hand. An invariant that could not be asked is not an invariant that held.",
+				Invariant: outcome,
+				Rule:      RuleInvariantUnevaluated,
+				Count:     invariantRowCount(c.After),
+				Title:     "A data rule could not be checked on this database",
+				Detail: fmt.Sprintf("data rule %s was not checked %s: %s. So we do not know if the fault broke this "+
+					"rule about your data.", c.Name, which, oneLine(why)),
+				Fix: "Check that the database answers a query after this fault and that the data rule's statement runs " +
+					"against it by hand. A data rule that could not be checked has not held.",
 			})
 		case !c.Before.Held:
 			r.Unverified = append(r.Unverified, Problem{
-				Rule:  RuleInvariantAlreadyViolated,
-				Title: "An invariant was already violated before the fault",
-				Detail: fmt.Sprintf("invariant %s did not hold BEFORE the fault, so nothing this run measured about it "+
-					"is attributable to the fault. After the recovery %s.", c.Name, invariantAfterSays(c.After)),
-				Fix: "Fix the data or the invariant and run the fault again. While it is violated before the fault goes " +
+				Invariant: outcome,
+				Rule:      RuleInvariantAlreadyViolated,
+				Title:     "A data rule was already broken before the fault",
+				Detail: fmt.Sprintf("data rule %s did not hold BEFORE the fault, so nothing this run measured about it "+
+					"can be blamed on the fault. After the recovery %s.", c.Name, invariantAfterSays(c.After)),
+				Fix: "Fix the data or the data rule and run the fault again. While it is broken before the fault goes " +
 					"in, this run cannot say whether the fault breaks it.",
 			})
 		case !c.After.Held:
 			r.Problems = append(r.Problems, Problem{
-				Rule:  RuleInvariantBroken,
-				Count: invariantRowCount(c.After),
-				Title: "An invariant held before the fault and does not hold after the recovery",
-				Detail: fmt.Sprintf("invariant %s returned no rows before the fault and %s after the recovery, "+
-					"so the fault broke a rule this project states about its own data.%s",
-					c.Name, invariantRowsSay(c.After), invariantBecause(c.Description)),
+				Invariant: outcome,
+				Rule:      RuleInvariantBroken,
+				Count:     invariantRowCount(c.After),
+				Title:     "A data rule held before the fault and does not hold after the recovery",
+				Detail: fmt.Sprintf("data rule %s returned no rows before the fault and %s after the recovery, "+
+					"so the fault broke a rule about your own data.",
+					c.Name, invariantRowsSay(c.After)),
 				Fix: "Keep this database. A rule that held before the crash and does not hold after it is a durability " +
 					"defect in what the application wrote, not a problem with the check.",
 			})
@@ -223,13 +269,20 @@ func invariantAfterSays(s InvariantSide) string {
 // the rest. Printing the kept count as a total would understate a check that
 // matched a million rows by a million.
 func invariantRowsSay(s InvariantSide) string {
-	switch {
-	case s.More:
-		return fmt.Sprintf("more than %d rows violate it", len(s.Rows))
-	case len(s.Rows) == 1:
+	if !s.More && len(s.Rows) == 1 {
 		return "1 row violates it"
+	}
+	return rowCountText(len(s.Rows), s.More) + " violate it"
+}
+
+func rowCountText(n int, more bool) string {
+	switch {
+	case more:
+		return fmt.Sprintf("more than %d rows", n)
+	case n == 1:
+		return "1 row"
 	default:
-		return fmt.Sprintf("%d rows violate it", len(s.Rows))
+		return fmt.Sprintf("%d rows", n)
 	}
 }
 
@@ -238,21 +291,10 @@ func invariantRowsSay(s InvariantSide) string {
 // count, because Count is read as a total and "5" beside a check that matched
 // a million would be wrong in the direction that reassures.
 func invariantRowCount(s InvariantSide) int {
-	if s.More {
+	if !s.Violated() || s.More {
 		return 0
 	}
 	return len(s.Rows)
-}
-
-// invariantBecause appends the manifest's own description of the rule, which
-// is the sentence that says what the violation MEANS to this project. The
-// engine cannot write it and the project already has.
-func invariantBecause(description string) string {
-	d := oneLine(description)
-	if d == "" {
-		return ""
-	}
-	return " The manifest says of it: " + d
 }
 
 // oneLine flattens text that came from a database or an error into something

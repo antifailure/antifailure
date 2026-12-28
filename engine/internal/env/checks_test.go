@@ -137,6 +137,9 @@ func TestTest_ChecksOnlyReturnsWithoutAnEnvironment(t *testing.T) {
 // the run, and when they cannot be asked each one reports as blocked with the
 // reason, the same as a run that had workflows.
 func TestTest_InvariantsOnlyReportsThemAsBlockedWhenTheDataCannotBeAsked(t *testing.T) {
+	// Without this the test found the database of any other project called shop
+	// on the same machine, asked it, and had nothing to report.
+	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:1")
 	m := &schema.Manifest{Name: "shop",
 		Invariants: []schema.Invariant{{Name: "no-orphans", SQL: "SELECT 1 WHERE false"}},
 	}
@@ -180,4 +183,14 @@ func TestCheckResultsOf_CarriesTheCacheNote(t *testing.T) {
 	})
 	require.Equal(t, "ignored", got[0].CacheNote)
 	require.Empty(t, got[1].CacheNote)
+}
+
+func TestPgurlAgentCheckRequiresLogin(t *testing.T) {
+	o := orchestrator(t, &schema.Database{Provider: schema.DBPgURL}, map[string]string{})
+	o.opts.Manifest.Checks = []schema.Check{{Name: "permissions", Service: "web", Command: "true"}}
+	results, err := o.RunChecks(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, check.VerdictBlocked, results[0].Verdict)
+	require.Contains(t, results[0].Detail, "cannot verify the pgurl login")
 }

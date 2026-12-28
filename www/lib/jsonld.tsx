@@ -103,7 +103,7 @@ export function SiteJsonLd() {
       description: SITE_DESCRIPTION_LONG,
       applicationCategory: "DeveloperApplication",
       applicationSubCategory: SITE_CATEGORY,
-      operatingSystem: "Linux, macOS",
+      operatingSystem: "Linux, macOS, Windows",
       codeRepository: REPO_URL,
       downloadUrl: absoluteUrl("/install.sh"),
       programmingLanguage: ["Go", "TypeScript", "SQL"],

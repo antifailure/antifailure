@@ -2,8 +2,8 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
-	"os/exec"
 	"sort"
 	"strings"
 
@@ -11,6 +11,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -34,17 +35,18 @@ func newChangeCommand(e *Env) *cobra.Command {
 	var branch, base, head, diff, output string
 	cmd := &cobra.Command{
 		Use:   "change",
-		Short: "See which tests your change needs, from its diff",
+		Short: "Show which tests your change needs, from its diff",
 		Long: strings.TrimSpace(`
-Lists what your diff touches and which checks cover it. A check that is
-selected but unavailable means something changed and nothing will test it.
+Lists what your diff touches and which checks cover it. If a check is
+selected but cannot run, something changed and nothing will test it.
 
 It does not say whether a change is safe. A file it does not recognize selects
-every check. Without antifailure.yaml, it uses a draft made from your
-repository and does not save the draft.
+every check. Without antifailure.yaml, it makes a draft from your repository and
+does not save it.
 
-In a GitHub Actions job it writes one output per check, so a later step can
-skip work this change does not need.`),
+In a GitHub Actions job it writes one output per check, so a later step can skip
+work this change does not need.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			profile, m, drafted, err := changeProfile(cmd.Context(), e, branch,
@@ -137,6 +139,9 @@ func changeProfile(
 			p, cErr := o.Change(ctx, opts)
 			return p, m, true, cErr
 		}
+		if unknown := (*projectgit.BranchError)(nil); errors.As(oErr, &unknown) {
+			return nil, nil, false, oErr
+		}
 	}
 	p, err := change.ForRepo(ctx, nil, change.Source{
 		Root:     root,
@@ -153,8 +158,7 @@ func changeProfile(
 // working directory, which is right for a diff handed in with --diff and
 // wrong in a way that shows up immediately for one read out of git.
 func gitRoot(dir string) string {
-	cmd := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel")
-	out, err := cmd.Output()
+	out, err := projectgit.Output(context.Background(), dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return dir
 	}

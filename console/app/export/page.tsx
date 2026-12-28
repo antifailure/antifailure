@@ -108,7 +108,7 @@ function Download() {
     <Standalone title={`Export of ${held.organization}`} width={460}>
       <Lede>
         A complete copy, taken before anything was deleted. One JSON file, {bytes(held.sizeBytes)}:
-        people, repositories, masking rules, network rules, environments, runs, results, billing
+        people, repositories, masking rules, network rules, app copies, runs, results, billing
         history and the audit log.
       </Lede>
 
@@ -149,7 +149,7 @@ function Download() {
         </h2>
         <p className="mt-2 text-[12.5px] leading-5 text-muted">
           Inside the file, <span className="font-mono text-[11.5px]">files</span> maps each path to its text. Put the masking file at the root of the repository it
-          names. Put the egress block into{" "}
+          names. Put the outside call rules, under egress, into{" "}
           <span className="font-mono text-[11.5px]">antifailure.yaml</span>.
         </p>
       </div>

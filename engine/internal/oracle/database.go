@@ -203,7 +203,8 @@ func Capture(ctx context.Context, conn Conn, opts DatabaseOptions) (*Snapshot, e
 // Child partitions are left out because selecting from the partitioned parent
 // already returns their rows, and listing both would report every partitioned
 // row twice. Views are left out because they are derived: a view that differs
-// does so because its tables differ, and the tables are already here.
+// does so because its tables differ, and the tables are already here. The receipt
+// of a copy's own login is left out because it differs in every copy by design.
 func listTables(ctx context.Context, tx pgx.Tx) ([]Table, error) {
 	const q = `
 SELECT n.nspname, c.relname, c.reltuples::bigint
@@ -214,6 +215,7 @@ WHERE c.relkind IN ('r', 'p')
   AND n.nspname NOT IN ('pg_catalog', 'information_schema')
   AND n.nspname NOT LIKE 'pg\_toast%'
   AND n.nspname NOT LIKE 'pg\_temp%'
+  AND NOT (n.nspname = '_antifailure' AND c.relname = 'copy_login')
 ORDER BY n.nspname, c.relname`
 	rows, err := tx.Query(ctx, q)
 	if err != nil {

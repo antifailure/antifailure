@@ -860,7 +860,7 @@ export default function StartPage() {
             onClick={leave}
             className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted hover:text-ink"
           >
-            {hadAnswer ? "Back to environments" : "Skip for now"}
+            {hadAnswer ? "Back to app copies" : "Skip for now"}
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" aria-hidden>
               <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.4" />
             </svg>
@@ -893,7 +893,7 @@ export default function StartPage() {
                       {checkoutBusy ? "Opening checkout" : "Continue to checkout"}
                     </Button>
                   ) : (
-                    <LinkButton href="/environments">Open environments</LinkButton>
+                    <LinkButton href="/environments">Open app copies</LinkButton>
                   )
                 ) : (
                   <Button variant="primary" disabled={!canContinue(step, setup.uses)} onClick={forward}>

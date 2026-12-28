@@ -24,22 +24,23 @@ func newChaosCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "chaos",
-		Short: "Break the environment on purpose and check that it recovers",
+		Short: "Break the app copy on purpose and check that it recovers",
 		Long: strings.TrimSpace(`
 Causes the failures listed under chaos in antifailure.yaml, one at a time, and
-reports how the environment recovered. Examples are killing a process, stopping
-or freezing a container, and cutting a container off from the network.
+reports how the app copy recovered. Examples are killing a process, stopping or
+freezing a container, and cutting a container off from the network.
 
-The failures are real, but they only reach containers this environment created.
+The failures are real, but they only reach containers this app copy created.
 The network proxy that blocks outside calls is never a target.
 
-When a failure hits the database, writers keep committing rows during it.
-Afterwards the command checks that every confirmed commit is still there and
-that no unknown row appeared.
+When a failure hits the database, writers keep saving rows during it.
+Afterwards the command checks that every confirmed save is still there and that
+no unknown row appeared.
 
-Anything it could not check is reported as unverified. A failure that changed
+Anything it could not check is reported as not checked. A failure that changed
 nothing is refused. The command exits non-zero when a finding is set to fail
-under policy in antifailure.yaml.`),
+under policy in antifailure.yaml.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -48,13 +49,13 @@ under policy in antifailure.yaml.`),
 			}
 			if m.Chaos == nil || !m.Chaos.Enabled {
 				if e.Out.Format == FormatJSON {
-					return e.Out.JSON(ChaosJSON{Held: true, Verified: true,
-						Skipped: "this manifest declares no chaos block, or declares one that is off"})
+					return e.Out.JSON(ChaosJSON{
+						Skipped: "antifailure.yaml has no chaos block, or the block is turned off"})
 				}
 				e.Out.Println("")
 				e.Out.Empty(
-					"This manifest declares no faults. They are the failures a rehearsal injects "+
-						"into its own environment so that a recovery can be proved rather than hoped for, "+
+					"antifailure.yaml lists no faults. A fault is a failure this command causes on purpose "+
+						"in its own app copy, to prove that the app recovers, "+
 						"and they are described at https://antifailure.dev/docs/guides/chaos", "", "")
 				return nil
 			}
@@ -63,6 +64,7 @@ under policy in antifailure.yaml.`),
 			// the package that decides what the findings MEAN and the two
 			// cannot share a name in one function.
 			policy := report.Configure(m.Policy)
+			sayOlderCopy(cmd.Context(), e, o, branch)
 			run, err := o.RunChaos(cmd.Context(), policy)
 			if err != nil {
 				return err
@@ -71,6 +73,10 @@ under policy in antifailure.yaml.`),
 				return nil
 			}
 
+			if sharedLog(e) {
+				shared := (report.Run{Chaos: &run.Report, Findings: run.Findings}).ForSharing()
+				run = &env.ChaosRun{Report: *shared.Chaos, Findings: shared.Findings}
+			}
 			held, verified := gate.ChaosHolds(run.Findings)
 			if e.Out.Format == FormatJSON {
 				if err := e.Out.JSON(ChaosJSON{
@@ -93,7 +99,7 @@ under policy in antifailure.yaml.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to break (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to break (default: the current branch)")
 	return cmd
 }
 
@@ -113,7 +119,7 @@ func printChaos(e *Env, run *env.ChaosRun) {
 			continue
 		case f.Error != "" && f.Injected && !f.Undone:
 			e.Out.Status(SymbolWarn, f.Name, f.Kind+" on "+f.Target)
-			e.Out.Note(StyleDim, "Injected and not undone, so this environment is still broken: "+f.Error)
+			e.Out.Note(StyleDim, "Injected and not undone, so this app copy is still broken: "+f.Error)
 			printChaosInvariants(e, f)
 			continue
 		case f.Error != "":
@@ -194,9 +200,13 @@ func printChaos(e *Env, run *env.ChaosRun) {
 // the fault after the recovery" on the one screen this arm exists for.
 func printChaosInvariants(e *Env, f report.ChaosFault) {
 	for _, i := range f.Invariants {
-		e.Out.Printf("      invariant      %s\n", e.Out.Wrap(
-			fmt.Sprintf("%s: before the fault %s; after the recovery %s",
-				i.Name, i.BeforeSays(), i.AfterSays()), chaosValueIndent))
+		text := e.Out.Wrap(fmt.Sprintf("%s: before the fault %s; after the recovery %s",
+			i.Name, i.BeforeSays(), i.AfterSays()), chaosValueIndent)
+		lines := strings.Split(text, "\n")
+		for n := range lines {
+			lines[n] = oneLineOnly(lines[n])
+		}
+		e.Out.Printf("      data rule      %s\n", strings.Join(lines, "\n"))
 	}
 }
 

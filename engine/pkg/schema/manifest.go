@@ -105,8 +105,10 @@ type Service struct {
 	Kind          ServiceKind `json:"kind,omitempty" yaml:"kind,omitempty"`
 	Build         *Build      `json:"build,omitempty" yaml:"build,omitempty"`
 	Command       string      `json:"command,omitempty" yaml:"command,omitempty"`
+	Args          []string    `json:"args,omitempty" yaml:"args,omitempty"`
 	Port          int         `json:"port,omitempty" yaml:"port,omitempty"`
 	HealthPath    string      `json:"health_path,omitempty" yaml:"health_path,omitempty"`
+	Optional      bool        `json:"optional,omitempty" yaml:"optional,omitempty"`
 	HealthTimeout string      `json:"health_timeout,omitempty" yaml:"health_timeout,omitempty"`
 	Env           []EnvVar    `json:"env,omitempty" yaml:"env,omitempty"`
 	Replicas      int         `json:"replicas,omitempty" yaml:"replicas,omitempty"`
@@ -118,6 +120,8 @@ type Service struct {
 	Method    string   `json:"method,omitempty" yaml:"method,omitempty"`
 	Migrate   string   `json:"migrate,omitempty" yaml:"migrate,omitempty"`
 	DependsOn []string `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
+	// PortGuessed records a comment from init. It is not a setting.
+	PortGuessed bool `json:"-" yaml:"-"`
 }
 
 // IsHTTPCron reports whether this is a platform cron: a service of kind cron
@@ -129,7 +133,7 @@ type Service struct {
 // the web container that nothing ever invoked, so the whole scheduled part of a
 // pipeline was untested while the environment reported it ready.
 func (s Service) IsHTTPCron() bool {
-	return s.Kind == ServiceCron && s.Command == "" && s.HealthPath != ""
+	return s.Kind == ServiceCron && s.Command == "" && len(s.Args) == 0 && s.HealthPath != ""
 }
 
 // DefaultCronTimeout is how long a fired scheduled route may take to answer when
@@ -1036,6 +1040,13 @@ type Check struct {
 	// it on the host. The name must be a declared web or worker service: a
 	// cron service has no container of its own to run anything in.
 	Service string `json:"service,omitempty" yaml:"service,omitempty"`
+	// Image is a container image, such as python:3.13 or node:24, that the check
+	// runs in. The container has a copy of the files git tracks and the packages
+	// the project's lockfile names, reaches the environment's network and the
+	// copy of the database, and holds nothing of the engine: no variable, no
+	// credential, no process, no Docker socket. A check on the host could read
+	// all of those.
+	Image string `json:"image,omitempty" yaml:"image,omitempty"`
 	// Timeout is how long the command may run before it is stopped and the
 	// check fails. A Go duration no longer than two hours. Empty is
 	// DefaultCheckTimeout.
@@ -1117,6 +1128,20 @@ func (m *Manifest) SetDeclaredKeys(keys []string) {
 	for _, k := range keys {
 		m.declared[k] = true
 	}
+}
+
+// AutomaticLoad distinguishes an omitted switch from an explicit opt-out.
+// A manifest built in code can omit Load to get the web default.
+func (m *Manifest) AutomaticLoad() bool {
+	if m == nil || m.declared["load.enabled"] || (m.Load != nil && (m.Load.Enabled || m.declared == nil)) {
+		return false
+	}
+	for _, s := range m.Services {
+		if s.Kind == ServiceWeb {
+			return true
+		}
+	}
+	return false
 }
 
 // ChecksOnly reports whether the manifest declares checks and nothing that
@@ -1269,6 +1294,12 @@ type Invariant struct {
 	// Timeout is how long, from the first evaluation, the invariant may take
 	// to hold. Setting it makes the invariant eventual; see the type comment.
 	Timeout string `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+	// Always says the rule may not be broken for a moment, so a break seen
+	// during the workflows counts even when it heals.
+	Always bool `json:"always,omitempty" yaml:"always,omitempty"`
+	// MustHappen turns the statement around: it selects what the run should
+	// have made. See invariant.Expected for what meets it.
+	MustHappen bool `json:"must_happen,omitempty" yaml:"must_happen,omitempty"`
 }
 
 // Insights configures the Postgres native checks.
@@ -2000,6 +2031,14 @@ type Policy struct {
 	// could not run. Defaults to fail: a gap in the run is not a pass. Set warn
 	// to record it and exit zero, or ignore to drop it.
 	Unevaluated PolicyLevel `json:"unevaluated,omitempty" yaml:"unevaluated,omitempty"`
+	// MustHappen is an invariant with must_happen that the run never did.
+	// Defaults to warn: it says how far the run got, and not that the change
+	// broke anything.
+	MustHappen PolicyLevel `json:"must_happen,omitempty" yaml:"must_happen,omitempty"`
+	// InvariantHealed is an invariant that was broken for a while during the
+	// workflows and held again after them. Defaults to warn. One with always
+	// is a broken invariant instead and does not come here.
+	InvariantHealed PolicyLevel `json:"invariant_healed,omitempty" yaml:"invariant_healed,omitempty"`
 	// Review is a finding from the static code reviewer, the LLM-backed lane
 	// that reads the change's added lines for correctness defects. It defaults
 	// to warn rather than fail, because the reviewer is probabilistic and must
@@ -2020,6 +2059,10 @@ type Policy struct {
 	// UI is a defect in the interface that the change can reach. It defaults to
 	// fail. One the change cannot reach is a warning whatever this says.
 	UI PolicyLevel `json:"ui,omitempty" yaml:"ui,omitempty"`
+	// ServiceCrash is a service that ended by itself, ran out of memory or
+	// logged a crash while the environment was in use. It defaults to fail.
+	// What the base branch does as well is a warning whatever this says.
+	ServiceCrash PolicyLevel `json:"service_crash,omitempty" yaml:"service_crash,omitempty"`
 	// Security maps each dynamic security check key, "security.<family>.<rule>"
 	// such as security.authz.idor, to what a finding on it does to the check.
 	//

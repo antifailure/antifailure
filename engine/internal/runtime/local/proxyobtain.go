@@ -341,13 +341,8 @@ func (j *proxyImageJob) pull(ctx context.Context, ref, local string) error {
 	pullCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
-	rc, err := j.daemon.ImagePull(pullCtx, ref, client.ImagePullOptions{})
-	if err != nil {
+	if err := dockerutil.PullImage(pullCtx, j.daemon, ref, j.heard); err != nil {
 		return j.streamFailure(ctx, pullCtx, budget, "fetching "+ref, err)
-	}
-	streamErr := j.readPullStream(rc)
-	if streamErr != nil {
-		return j.streamFailure(ctx, pullCtx, budget, "fetching "+ref, streamErr)
 	}
 
 	// The authoritative check, and the reason a stale published image cannot be
@@ -431,50 +426,6 @@ func (j *proxyImageJob) build(ctx context.Context, local string) error {
 		return j.streamFailure(ctx, buildCtx, budget, "compiling the egress proxy", err)
 	}
 	return nil
-}
-
-// readPullStream reads a pull's progress, reporting what it is doing and
-// refusing on a failure the stream carries.
-//
-// THE STREAM CAN CARRY THE FAILURE. ImagePull returns a reader and a nil error
-// for a pull that goes wrong part way through, exactly as ImageBuild does, and
-// a caller that drains it and asks no questions reports a successful fetch of
-// an image that is not there. That is why this decodes rather than discards.
-func (j *proxyImageJob) readPullStream(rc io.ReadCloser) error {
-	defer func() { _ = rc.Close() }()
-	dec := json.NewDecoder(rc)
-	said := map[string]bool{}
-	for {
-		var msg struct {
-			Status      string `json:"status"`
-			Error       string `json:"error"`
-			ErrorDetail struct {
-				Message string `json:"message"`
-			} `json:"errorDetail"`
-		}
-		if err := dec.Decode(&msg); err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			// A truncated stream is not a finished pull. The inspect after this
-			// would catch it anyway, and saying which of the two happened is
-			// the difference between a network to look at and an image to
-			// remove.
-			return fmt.Errorf("reading the pull's progress: %w", err)
-		}
-		if detail := msg.ErrorDetail.Message; detail != "" {
-			return errors.New(detail)
-		}
-		if msg.Error != "" {
-			return errors.New(msg.Error)
-		}
-		// One line per distinct status rather than one per layer per status,
-		// which for a two layer image is four lines instead of forty.
-		if s := strings.TrimSpace(msg.Status); s != "" && !said[s] {
-			said[s] = true
-			j.heard(s)
-		}
-	}
 }
 
 // readBuildStream reads a build's output as it arrives, reporting each step

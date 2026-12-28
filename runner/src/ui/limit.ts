@@ -12,7 +12,7 @@
 // limit is not left to whoever writes the next one. It is put on the client's
 // own methods, once, for every page this process ever has.
 
-import type { Page } from 'playwright';
+import type { BrowserContext, Page, Request, Route } from 'playwright';
 
 /** PATIENCE is how long a page has to answer one question. Every question the
  *  runner asks is answered in well under a second by a page that can answer at
@@ -42,7 +42,8 @@ export function unlessSilent<T>(instead: T): (e: unknown) => T {
 }
 
 /** OWN are the calls whose waiting is the point, and which always end by a limit
- *  the client itself holds: a navigation, a wait, and closing. */
+ *  the client itself holds, or that is put on it where it is called: a navigation, a
+ *  wait, and closing. */
 const OWN = /^(?:goto|reload|goBack|goForward|setContent|waitFor\w*|pause|close|route\w*|unroute\w*|on|once|off|addListener|removeListener|removeAllListeners|expect\w*)$/;
 
 /** ARRIVES are the calls that end on another document, which has not been asked
@@ -53,27 +54,76 @@ let patience = PATIENCE; let silent = SILENT;
 /** setPatience is for tests, which cannot wait half a minute. */
 export function setPatience(ms?: number): void { patience = ms ?? PATIENCE; silent = Math.min(SILENT, patience); }
 
-const quiet = new WeakSet<object>();
-/** SilentAt is told the address of a page that left a question unanswered. */
-export type SilentAt = (url: string) => void;
+/** quiet are the pages that left a question open, with the address it was held against. */
+const quiet = new WeakMap<object, string>();
+/** SilentAt is told the address of a page that left a question unanswered, and
+ *  again, with back, when the same document answers after all. */
+export type SilentAt = (url: string, back?: boolean) => void;
 /** Who is told, by context, so that a tab or a window a page opens is heard
  *  too. And whose keyboard and mouse these are, which they do not say. */
 const told = new WeakMap<object, SilentAt>(); const owner = new WeakMap<object, Page>();
+/** asked is the newest page that a context set out to open and whose document has not
+ *  been read to its end. One that freezes as it opens never gets there, and it goes on
+ *  holding the process when its tab is closed and in no list any more. */
+const asked = new WeakMap<BrowserContext, { readonly url: string; page: Page | undefined }>();
+function follow(context: BrowserContext): void {
+  const pageOfRequest = (r: Request): Page | undefined => {
+    // A request without a frame is the first one of a tab that is not there yet.
+    try { return r.frame().page(); } catch { return undefined; }
+  };
+  const top = (r: Request): boolean => {
+    if (!r.isNavigationRequest()) return false;
+    try { return r.frame().parentFrame() === null; } catch { return true; }
+  };
+  context.on('request', (r) => { if (top(r)) asked.set(context, { url: r.url(), page: pageOfRequest(r) }); });
+  // Nothing opens after one that failed, or that was answered with no page.
+  const over = (r: Request) => { if (asked.get(context)?.url === r.url()) asked.delete(context); };
+  context.on('requestfailed', over);
+  const watch = (page: Page) => {
+    const last = asked.get(context);
+    if (last) last.page ??= page;
+    page.on('domcontentloaded', () => { if (asked.get(context)?.page === page) asked.delete(context); });
+  };
+  context.pages().forEach(watch);
+  context.on('page', watch);
+}
+/** heldAgainst is the address of the page that is to blame. A page and the tab it
+ *  opened run in one process, so a tab that freezes as it opens takes the healthy page
+ *  beside it along. A tab that was read to its end is well, and is not named. */
+function heldAgainst(page: Page): string {
+  const newest = asked.get(page.context())?.url ?? '';
+  return /^https?:/.test(newest) ? newest : page.url();
+}
+/** goneBefore is what an answer to a question asked now will prove: that a tab which is
+ *  closed already has let go of the process. */
+function goneBefore(page: Page | undefined): () => void {
+  const context = page?.context(); const last = context && asked.get(context);
+  if (!context || !last?.page?.isClosed()) return () => undefined;
+  return () => { if (asked.get(context) === last) asked.delete(context); };
+}
 /** fellSilent remembers it once, here, because the callers cannot be relied on:
  *  many take a question that failed for a page that has moved on. */
 function fellSilent(page: Page): void {
   // Once for each document: what is asked after it is about the same silence.
   if (quiet.has(page)) return;
-  quiet.add(page);
-  try { told.get(page.context())?.(page.url()); } catch { /* It has closed, and nobody is waiting for it. */ }
+  const at = heldAgainst(page);
+  quiet.set(page, at);
+  try { told.get(page.context())?.(at); } catch { /* It has closed, and nobody is waiting for it. */ }
+}
+/** spokeAgain takes it back: a page that answers late is slow and not silent. */
+function spokeAgain(page: Page): void {
+  const at = quiet.get(page);
+  if (at === undefined) return;
+  quiet.delete(page);
+  try { told.get(page.context())?.(at, true); } catch { /* It has closed. */ }
 }
 /** silences counts them, and names an address that was silent in two documents.
  *  One late answer on a busy machine is not a page that never answers: the next
  *  visit looks at it, and what the late one was asked for has a line of its own. */
-export function silences(): { hear: (url: string) => void; named: () => string[] } {
+export function silences(): { hear: SilentAt; named: () => string[] } {
   const times = new Map<string, number>();
   return {
-    hear: (url) => { times.set(url, (times.get(url) ?? 0) + 1); },
+    hear: (url, back) => { times.set(url, Math.max(0, (times.get(url) ?? 0) + (back ? -1 : 1))); },
     named: () => [...times].filter(([, n]) => n > 1).map(([url]) => url),
   };
 }
@@ -87,6 +137,56 @@ export async function answerWithin<T>(what: string, ms: number, asked: Promise<T
   const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new PageSilent(what, ms)), ms); });
   asked.catch(() => undefined);
   try { return await Promise.race([asked, late]); } finally { clearTimeout(timer); }
+}
+
+/** OPENING is how long one thing may take that has to happen before there is a page to
+ *  ask: a window, a tab, or what is attached to them. A machine that has everything to
+ *  do opens a tab within a few seconds. */
+const OPENING = 15_000;
+/** CLOSING is how long anybody waits for a window to be gone. Nothing is read from it. */
+const CLOSING = 10_000;
+let opening = OPENING; let closing = CLOSING;
+/** setOpening is for tests, which cannot wait that long. */
+export function setOpening(ms?: number): void { opening = ms ?? OPENING; closing = ms ?? CLOSING; }
+
+/** NotOpened is a browser that did not do its part. No page was asked anything, so
+ *  none is to blame, and this is no PageSilent. */
+export class NotOpened extends Error {
+  constructor(what: string, ms: number) {
+    super(`the browser did not finish ${what} within ${ms >= 1_000 ? `${Math.round(ms / 1_000)} seconds` : `${ms} ms`}`);
+    this.name = 'NotOpened';
+  }
+}
+
+/** Step is one thing asked of the browser on the way to a page. Its name is in the
+ *  message when it does not end. */
+export type Step = <T>(what: string, asked: Promise<T>) => Promise<T>;
+const step: Step = async (what, asked) => {
+  const ms = opening;
+  try { return await answerWithin(what, ms, asked); } catch (e) { throw e instanceof PageSilent ? new NotOpened(what, ms) : e; }
+};
+/** ofTheBrowser is one thing asked of the browser itself while a page is looked at: a
+ *  direct line to it, or that requests are held. The client waits for these without end. */
+export const ofTheBrowser: Step = step;
+type Closes = { close(): Promise<unknown> };
+
+/** shut closes a window and does not wait for it for ever. One that never closes has
+ *  nothing more to say, and what was found in it is not held up. */
+export async function shut(window: Closes): Promise<void> {
+  try { await answerWithin('closing a window', closing, window.close()); } catch (e) { if (!(e instanceof PageSilent)) throw e; }
+}
+
+/** openWindow opens a window and gets it ready. The client has no limit for either, and
+ *  a browser with too much to do has left a tab unopened for as long as anybody waited.
+ *  One that does not come is tried once more, and then it is said. What comes after all,
+ *  when nobody waits for it, is closed, or each try would leave a window behind. */
+export async function openWindow<W extends Closes, T>(open: () => Promise<W>, ready: (window: W, step: Step) => Promise<T>): Promise<T> {
+  const once = async (): Promise<T> => {
+    const asked = open();
+    const window = await step('opening a window', asked).catch((e: unknown) => { void asked.then(shut).catch(() => undefined); throw e; });
+    try { return await ready(window, step); } catch (e) { void shut(window).catch(() => undefined); throw e; }
+  };
+  return once().catch((e: unknown) => { if (e instanceof NotOpened) return once(); throw e; });
 }
 
 const LIMITED = Symbol('limited');
@@ -116,11 +216,20 @@ function limitMethods(kind: string, one: object | null | undefined): void {
       // What answers at once, a locator or an address, is handed back as it is.
       if (!(got instanceof Promise)) return got;
       const page = pageOf(this, kind);
+      const released = goneBefore(page);
       const named = args.map((a) => (a !== null && typeof a === 'object' ? (a as { timeout?: unknown }).timeout : undefined)).find((t): t is number => typeof t === 'number' && t > 0);
       const ms = named !== undefined ? named + GRACE : page && quiet.has(page) ? silent : patience;
       return answerWithin(`${kind}.${name}`, ms, got).then(
-        (v) => { if (page) quiet.delete(page); return v as unknown; },
-        (e: unknown) => { if (page && e instanceof PageSilent) fellSilent(page); throw e; },
+        (v) => { released(); if (page) spokeAgain(page); return v as unknown; },
+        (e: unknown) => {
+          if (page && e instanceof PageSilent) {
+            fellSilent(page);
+            // The question is still with the page. Its answer counts when it comes, also
+            // when nobody asks this page anything more.
+            got.then(() => spokeAgain(page), () => undefined);
+          }
+          throw e;
+        },
       );
     } });
   }
@@ -131,10 +240,24 @@ function limitMethods(kind: string, one: object | null | undefined): void {
  *  one costs nothing. When silentAt is given it hears of every page of this
  *  one's context that does not answer. */
 export function limitCalls(pw: Page, silentAt?: SilentAt): void {
-  if (silentAt) told.set(pw.context(), silentAt);
+  if (silentAt) {
+    if (!told.has(pw.context())) follow(pw.context());
+    told.set(pw.context(), silentAt);
+  }
   for (const hand of [pw.keyboard, pw.mouse, pw.touchscreen]) owner.set(hand, pw);
   limitMethods('page', pw);
   limitMethods('frame', pw.mainFrame());
   limitMethods('locator', pw.locator('html'));
   limitMethods('keyboard', pw.keyboard); limitMethods('mouse', pw.mouse); limitMethods('touchscreen', pw.touchscreen);
+}
+
+/** whileItLasts is an answer to a request, which can come when the page that asked is
+ *  closed. Then nobody waits for it and nothing is sent, and the error of it, which no
+ *  call of ours receives, would end the whole inspection. What was fetched for it is
+ *  gone with the page as well. Any other error is passed on. */
+export function whileItLasts(answer: (route: Route) => Promise<unknown>): (route: Route) => Promise<void> {
+  return async (route) => {
+    try { await answer(route); }
+    catch (e) { if (!/has been closed|has been disposed|Target closed/.test(e instanceof Error ? e.message : String(e))) throw e; }
+  };
 }

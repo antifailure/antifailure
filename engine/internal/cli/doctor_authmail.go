@@ -31,15 +31,15 @@ func checkAuthMail(_ context.Context, env *Env, _ Prober) CheckResult {
 	path, err := manifest.Find(env.WorkDir)
 	if err != nil {
 		r.Status = CheckSkip
-		r.Detail = "no manifest, so there is no database provider to read the mailer from"
-		r.Remediation = "No action needed here; the manifest check above says what to do."
+		r.Detail = "found no antifailure.yaml, so there is no database provider to check for mail settings"
+		r.Remediation = "No action needed here. The antifailure.yaml check above says what to do."
 		return r
 	}
 	m, err := manifest.Load(path)
 	if err != nil {
 		r.Status = CheckSkip
-		r.Detail = "not checked because the manifest did not load"
-		r.Remediation = "No action needed here; the manifest check above says what to do."
+		r.Detail = "not checked because antifailure.yaml did not load"
+		r.Remediation = "No action needed here. The antifailure.yaml check above says what to do."
 		return r
 	}
 	return describeAuthMail(m)
@@ -51,17 +51,17 @@ func describeAuthMail(m *schema.Manifest) CheckResult {
 	r := CheckResult{Name: "Outbound auth mail"}
 	if m.Database == nil || m.Database.Provider != schema.DBSupabase {
 		r.Status = CheckSkip
-		r.Detail = "this project does not use a Supabase branch, so there is no branch mailer to report on"
+		r.Detail = "this project does not use a Supabase branch, so there are no branch mail settings to check"
 		r.Remediation = "No action needed."
 		return r
 	}
 	r.Status = CheckSkip
-	r.Detail = "not observed: af up clears the branch's mail provider before any service starts, " +
-		"then reads the settings back; if that cannot be confirmed it stops and removes the " +
-		"environment (AF-DB-050). What remains is " +
-		"Supabase's built-in mailer, which only delivers to your team's addresses, so a sign-in code " +
+	r.Detail = "not checked here: af up removes the branch's mail provider before any service starts, " +
+		"then reads the settings back. If it cannot confirm this, it stops and removes the " +
+		"app copy (AF-DB-050). That leaves " +
+		"Supabase's built-in mail, which only delivers to your team's addresses. A sign-in code " +
 		"or magic link for a test user will not arrive."
-	r.Remediation = "To exercise sign-in without mail, use login: session in the persona, or give the " +
-		"branch SMTP of your own. See https://antifailure.dev/docs/guides/personas"
+	r.Remediation = "To test sign-in without mail, set login: session on the test user, or give the " +
+		"branch your own SMTP server. See https://antifailure.dev/docs/guides/personas"
 	return r
 }

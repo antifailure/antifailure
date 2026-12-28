@@ -3,21 +3,23 @@ package cli
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/ghevent"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
-// Whether a pull request changes nothing but plain prose, which is the one kind
-// of change af ci answers without starting an environment.
+// Whether a change is nothing but plain prose, which is the one kind that af ci
+// and af test answer without starting an environment.
 //
 // It does not use the categories of af change. Those say which checks a file is
 // likely to matter to, and a wrong guess there costs a line in a report. Here a
@@ -54,19 +56,67 @@ func nothingToCheck(ctx context.Context, e *Env) string {
 	if pr.BaseRef == "" || pr.BaseRef != pr.DefaultBranch {
 		return ""
 	}
-	top, err := exec.CommandContext(ctx, "git", "-C", e.WorkDir, "rev-parse", "--show-toplevel").Output()
+	top, err := projectgit.Output(ctx, e.WorkDir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return ""
 	}
 	root := strings.TrimRight(string(top), "\r\n")
-	files, ok := changedProse(ctx, root, pr.BaseSHA)
+	files, ok := changedProse(ctx, root, pr.BaseSHA, false)
 	if !ok {
 		return ""
 	}
-	if mayBeRead(ctx, e, root, files) {
+	if mayBeRead(ctx, e, root, files) || hasReader(ctx, change.Source{Root: projectFolder(e, root), Base: pr.BaseSHA, Getenv: e.Getenv}) {
 		return ""
 	}
 	return nothingButProse
+}
+
+// nothingToCheckOnDisk is the same question for af test, which measures the files
+// as they are on disk against the branch they will be merged into.
+//
+// In a pull request job both are asked. The exit status is a check on the commit
+// there, so what af ci would run, this runs.
+func nothingToCheckOnDisk(ctx context.Context, e *Env) string {
+	if pr, err := ghevent.Read(e.Getenv); (err != nil || pr != nil) && nothingToCheck(ctx, e) == "" {
+		return ""
+	}
+	root := gitRoot(e.WorkDir)
+	name, err := change.ResolveBase(ctx, root, e.Getenv)
+	if err != nil {
+		return ""
+	}
+	base, err := projectgit.Output(ctx, root, "rev-parse", "--verify", "--quiet", name+"^{commit}")
+	if err != nil {
+		return ""
+	}
+	files, ok := changedProse(ctx, root, strings.TrimSpace(string(base)), true)
+	if !ok || mayBeRead(ctx, e, root, files) ||
+		hasReader(ctx, change.Source{Root: projectFolder(e, root), WorkingTree: true, Getenv: e.Getenv}) {
+		return ""
+	}
+	return nothingButProse
+}
+
+// hasReader reports whether one of the checks that read the change itself wants a
+// file of it, or whether that cannot be established. The names said prose, and a
+// name is not the last word: docs/run.md can begin with #!/bin/sh, and a rule of
+// the project can call a folder of prompts code. The code review reads both, so
+// "no check reads it" would be false, and it asks here what the review asks.
+func hasReader(ctx context.Context, of change.Source) bool {
+	files, _, _, truncated, err := change.Read(ctx, of)
+	return err != nil || truncated || slices.ContainsFunc(files, func(f change.File) bool {
+		return len(f.For) > 0 || f.Hides || f.LeftOut
+	})
+}
+
+// projectFolder is where the manifest is, which is where the rules of the project
+// are looked for on the base. It can be a folder of the repository. The change is
+// read as a whole from there too.
+func projectFolder(e *Env, root string) string {
+	if file, err := manifest.Find(e.WorkDir); err == nil {
+		return filepath.Dir(file)
+	}
+	return root
 }
 
 // changedProse lists what the pull request changes when all of it is prose, and
@@ -77,13 +127,19 @@ func nothingToCheck(ctx context.Context, e *Env) string {
 // not in the checkout. The raw format carries the file modes, so a link, a
 // submodule and a change of mode show. Renames are off, so a moved file is an
 // entry under its old name and another under its new one.
-func changedProse(ctx context.Context, root, base string) ([]string, bool) {
+//
+// onDisk reads the files as they are on disk instead of the commit, with the new
+// ones git has not been told about.
+func changedProse(ctx context.Context, root, base string, onDisk bool) ([]string, bool) {
 	if !fullHash.MatchString(base) {
 		return nil, false
 	}
 	git := func(args ...string) (string, bool) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1")
+		cmd, err := projectgit.Command(ctx, root, args...)
+		if err != nil {
+			return "", false
+		}
+		cmd.Env = append(cmd.Env, "GIT_NO_REPLACE_OBJECTS=1")
 		out, err := cmd.Output()
 		return string(out), err == nil
 	}
@@ -93,27 +149,47 @@ func changedProse(ctx context.Context, root, base string) ([]string, bool) {
 	if from = strings.TrimSpace(from); !ok || !fullHash.MatchString(from) {
 		return nil, false
 	}
-	out, ok := git("diff", "--raw", "-z", "--no-renames", "--no-relative", "--no-abbrev",
-		"--no-ext-diff", "--ignore-submodules=none", from, "HEAD", "--")
-	if !ok || out == "" {
+	diff := func(what ...string) (string, bool) {
+		return git(append(append([]string{"diff", "--raw", "-z", "--no-renames", "--no-relative", "--no-abbrev",
+			"--no-ext-diff", "--ignore-submodules=none"}, what...), "--")...)
+	}
+	var out string
+	var files []string
+	if onDisk {
+		// What is staged can differ from what is on disk, and either can be what is
+		// committed next.
+		var staged string
+		if out, ok = diff(from); ok {
+			staged, ok = diff("--cached", from)
+			out += staged
+		}
+		if !ok {
+			return nil, false
+		}
+		files, ok = newProse(git, root)
+	} else {
+		out, ok = diff(from, "HEAD")
+	}
+	if !ok || out == "" && len(files) == 0 {
 		return nil, false
 	}
 
 	// A link anywhere in the tree is another name for some file. What a check or a
 	// service reads through it is not the name that changed, so with one present
 	// the names prove nothing.
-	tree, ok := git("ls-tree", "-r", "-z", "HEAD")
-	if !ok || strings.HasPrefix(tree, "120000 ") || strings.Contains(tree, "\x00120000 ") {
+	if hasLink(git, "ls-tree", "-r", "-z", "HEAD") || onDisk && hasLink(git, "ls-files", "-s", "-z") {
 		return nil, false
 	}
 
 	// ":<old mode> <new mode> <old hash> <new hash> <status>", then the name.
+	if out == "" {
+		return files, true
+	}
 	fields := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	if len(fields)%2 != 0 {
 		return nil, false
 	}
 	const absent, regular = "000000", "100644"
-	var files []string
 	for i := 0; i < len(fields); i += 2 {
 		entry := strings.Fields(strings.TrimPrefix(fields[i], ":"))
 		if len(entry) != 5 || !isProse(fields[i+1]) {
@@ -125,6 +201,34 @@ func changedProse(ctx context.Context, root, base string) ([]string, bool) {
 			}
 		}
 		files = append(files, fields[i+1])
+	}
+	return files, true
+}
+
+// hasLink reports whether a listing of files with their modes has a link in it, or
+// could not be made.
+func hasLink(git func(...string) (string, bool), listing ...string) bool {
+	tree, ok := git(listing...)
+	return !ok || strings.HasPrefix(tree, "120000 ") || strings.Contains(tree, "\x00120000 ")
+}
+
+// newProse lists the files git has not been told about when each is a plain file
+// of prose. git names a repository inside this one as a directory.
+func newProse(git func(...string) (string, bool), root string) ([]string, bool) {
+	out, ok := git("ls-files", "--others", "--exclude-standard", "-z")
+	if !ok {
+		return nil, false
+	}
+	var files []string
+	for _, f := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
+		if f == "" {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(f)))
+		if err != nil || !isProse(f) || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 != 0 && runtime.GOOS != "windows" {
+			return nil, false
+		}
+		files = append(files, f)
 	}
 	return files, true
 }

@@ -73,6 +73,11 @@ func touchedSurfaces(p *change.Profile) map[change.Surface]bool {
 	for _, f := range p.Facts {
 		touched[f.Surface] = true
 	}
+	// A package list in a folder of tests, or one that a rule calls something else,
+	// is classified by that, and is installed all the same.
+	if p.Reads(change.DependencyCheck) {
+		touched[change.SurfaceDependency] = true
+	}
 	return touched
 }
 

@@ -232,7 +232,7 @@ func Plan(queue []Run, runtimes []Runtime, held Held, cfg Config, now time.Time)
 			decisions = append(decisions, Decision{
 				Run: run, Position: position,
 				Reason: fmt.Sprintf(
-					"The organization is holding %d of %d environments. This starts when one is freed.",
+					"The organization is holding %d of %d app copies. This starts when one is freed.",
 					byOrg[run.Org], cfg.Limits.PerOrg),
 			})
 			continue
@@ -242,7 +242,7 @@ func Plan(queue []Run, runtimes []Runtime, held Held, cfg Config, now time.Time)
 			decisions = append(decisions, Decision{
 				Run: run, Position: position,
 				Reason: fmt.Sprintf(
-					"%s is holding %d of %d environments. This starts when one is freed.",
+					"%s is holding %d of %d app copies. This starts when one is freed.",
 					run.Repo, byRepo[run.Repo], cfg.Limits.PerRepo),
 			})
 			continue

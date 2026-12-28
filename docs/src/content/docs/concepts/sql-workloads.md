@@ -209,7 +209,7 @@ This starts a second environment from your base branch with the same data, and r
 same transactions on both:
 
 ```
-  Latency is p50 / p95 / p99. The change and the verdict are on the p95.
+  Latency is p50 / p95 / p99. The change and the result are on the p95.
   UNIT                     BASE       THIS BUILD  P95 CHANGE  MOVED     CAN SEE
   checkout       10 / 44 / 98ms  13 / 61 / 210ms      +38.6%  worse         19%
     insert item   4 / 12 / 30ms   5 / 44 / 180ms     +266.0%  worse         22%
@@ -246,7 +246,7 @@ If the other image cannot open the data for another reason, you get its own mess
 
 ```
 AF-DB-044: The database build postgres:16-alpine could not open the data in
-the masked copy gv_20260927070738148927_rebase20. The server said: 2026-09-27
+the safe database copy gv_20260927070738148927_rebase20. The server said: 2026-09-27
 07:08:10.280 UTC [1] FATAL: database files are incompatible with server /
 2026-09-27 07:08:10.280 UTC [1] DETAIL: The data directory was initialized by
 PostgreSQL version 17, which is not compatible with this version 16.15.

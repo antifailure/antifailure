@@ -28,13 +28,14 @@ func (a AccessNotTested) line(drafted bool) string {
 		if lines == "" {
 			return
 		}
-		b.WriteString(" " + intro + "\n\n  ```yaml\n")
+		fence := strings.Repeat("`", max(3, longestBacktickRun(lines)+1))
+		b.WriteString(" " + intro + "\n\n  " + fence + "yaml\n")
 		for _, l := range strings.Split(strings.TrimRight(lines, "\n"), "\n") {
 			b.WriteString("  " + l + "\n")
 		}
-		b.WriteString("  ```\n\n ")
+		b.WriteString("  " + fence + "\n\n ")
 	}
-	fenced("The check needs a second account. Add it to the `personas` list in antifailure.yaml:", a.Persona)
+	fenced("The check needs a second account. Add a test user to the `personas` list in antifailure.yaml:", a.Persona)
 	fenced("The check needs one object that belongs to one account, with a text that is nowhere else. "+
 		"Add this to antifailure.yaml and put in the values of a real object from your test data:", a.Block)
 	return strings.TrimRight(b.String(), " \n")

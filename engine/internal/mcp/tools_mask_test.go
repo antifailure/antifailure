@@ -534,7 +534,7 @@ func TestApplyMasking_TheResultTellsTheCallerToVerifyAfterwards(t *testing.T) {
 	}, nil)
 	require.Nil(t, fault)
 
-	require.Contains(t, body.Summary, "not proof that the data is now safe")
+	require.Contains(t, body.Summary, "does NOT prove that the data is safe now")
 }
 
 func TestApplyMasking_TheResultReportsCountsAndNoValues(t *testing.T) {
@@ -557,7 +557,7 @@ func TestApplyMasking_ARefusedPlanIsReportedAsNothingWritten(t *testing.T) {
 		errors.New("the plan has 2 problems and will not be run"))
 
 	require.NotNil(t, fault)
-	require.Contains(t, fault.Detail, "before any data was rewritten")
+	require.Contains(t, fault.Detail, "before any data was changed")
 	require.True(t, fault.Retryable)
 }
 
@@ -566,8 +566,8 @@ func TestApplyMasking_PartialProgressIsReported(t *testing.T) {
 	_, _, fault := runMaskApplyFor(t, masking.Result{Rows: 20000, Tables: 1},
 		errors.New("connection lost"))
 	require.NotNil(t, fault)
-	require.Contains(t, fault.Detail, "20000 committed rows")
-	require.Contains(t, fault.Detail, "partly rewritten")
+	require.Contains(t, fault.Detail, "20000 saved rows")
+	require.Contains(t, fault.Detail, "only partly masked")
 	require.False(t, fault.Retryable)
 }
 
@@ -575,8 +575,8 @@ func TestApplyMasking_ExecutionErrorWithoutProgressDoesNotPromiseNoWrites(t *tes
 	t.Parallel()
 	_, _, fault := runMaskApplyFor(t, masking.Result{}, errors.New("connection lost"))
 	require.NotNil(t, fault)
-	require.Contains(t, fault.Detail, "branch must be verified")
-	require.NotContains(t, fault.Detail, "before any data was rewritten")
+	require.Contains(t, fault.Detail, "the verify question before you use this database")
+	require.NotContains(t, fault.Detail, "before any data was changed")
 }
 
 func TestApplyMasking_AResumedRunSaysItsCountsAreNotTheWholeTable(t *testing.T) {
@@ -586,5 +586,5 @@ func TestApplyMasking_AResumedRunSaysItsCountsAreNotTheWholeTable(t *testing.T) 
 	}, nil)
 	require.Nil(t, fault)
 
-	require.Contains(t, body.Summary, "resumed from a checkpoint")
+	require.Contains(t, body.Summary, "went on where an earlier one stopped")
 }

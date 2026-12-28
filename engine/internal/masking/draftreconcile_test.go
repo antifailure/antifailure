@@ -56,16 +56,25 @@ func reconcileFirstPass(t *testing.T, tables []masking.Table) []masking.Assignme
 	return rs.Assign(tables)
 }
 
+// The referenced hash is text no rule names. The first pass used to copy it and
+// say nothing, and now it refuses it by name, before anything is drafted.
+func TestDraftRefusals_TheReferencedHashIsRefusedInTheFirstPass(t *testing.T) {
+	hash := reconcileFind(t, reconcileFirstPass(t, reconcileHashTables()), "public.mcp_oauth_codes", "hash")
+	require.Contains(t, hash.Problem, "mcp_oauth_tokens_code_hash_fkey")
+}
+
 // TestDraftRefusals_ReportsTheReferencedHashAndKeepsItsRule is the case that
 // broke init: fine in the first pass, refused when the drafted rule is read
-// back. The refusal is reported, and the rule stays in the draft.
+// back. The refusal is reported, and the rule stays in the draft. The first pass
+// refuses this column itself now, so its answer is written by hand here.
 func TestDraftRefusals_ReportsTheReferencedHashAndKeepsItsRule(t *testing.T) {
 	tables := reconcileHashTables()
 	first := reconcileFirstPass(t, tables)
-
-	before := reconcileFind(t, first, "public.mcp_oauth_codes", "hash")
-	require.Empty(t, before.Problem, "the built in rules alone raise no Problem for the referenced hash")
-	require.Empty(t, before.Transform, "the hash is unmatched, so the first pass names no transform")
+	for i := range first {
+		if first[i].Table.String() == "public.mcp_oauth_codes" && first[i].Column.Name == "hash" {
+			first[i].Problem, first[i].Transform = "", "hash_hex"
+		}
+	}
 
 	refused, err := masking.DraftRefusals(tables, first, nil, nil)
 	require.NoError(t, err)

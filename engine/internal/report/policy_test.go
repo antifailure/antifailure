@@ -68,7 +68,7 @@ func TestVerdict_AWarningWithNoWorkflowsSaysSo(t *testing.T) {
 	r := run()
 	r.Findings = []report.Finding{warning("migration_lock")}
 	require.Equal(t, report.VerdictWarn, r.Verdict())
-	require.Contains(t, r.Headline(), "No workflows ran")
+	require.Contains(t, r.Headline(), "No tasks ran")
 }
 
 func TestMarkdown_FindingsAreWorstFirstAndKeepTheirOrderWithin(t *testing.T) {
@@ -163,6 +163,13 @@ func TestConfigure_ReviewCanBeRaised(t *testing.T) {
 	t.Parallel()
 	p := report.Configure(&schema.Policy{Review: schema.PolicyFail})
 	require.Equal(t, report.LevelFail, p.Review)
+}
+
+func TestConfigure_ACrashFailsUnlessTheManifestSaysOtherwise(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, report.LevelFail, report.Configure(nil).ServiceCrash)
+	require.Equal(t, report.LevelWarn,
+		report.Configure(&schema.Policy{ServiceCrash: schema.PolicyWarn}).ServiceCrash)
 }
 
 func TestConfigure_TheManifestOverridesEveryLevel(t *testing.T) {

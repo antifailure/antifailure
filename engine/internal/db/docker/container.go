@@ -27,6 +27,12 @@ type started struct {
 	id   string
 	name string
 	port int
+	// password is the random superuser password this container was started
+	// with. It is held here so the callers that build a connection string
+	// right after start have it in hand. ConnString, which runs in a later
+	// process that never saw this value, reads it back from the container's
+	// own environment instead.
+	password string
 }
 
 // dataDir is where Postgres keeps its data directory, and it is deliberately
@@ -114,12 +120,28 @@ func (p *Provider) startWithRetry(
 		return started{}, err
 	}
 
+	// The server does not take this from its environment when the data directory
+	// is already filled, as a branch's is. ownPassword gives it to the role.
+	password, err := newContainerPassword()
+	if err != nil {
+		return started{}, err
+	}
+
 	all := map[string]string{
 		LabelManaged: dockerutil.ManagedValue,
 		LabelCreated: p.clock.Now().UTC().Format(time.RFC3339),
 	}
 	for k, v := range labels {
 		all[k] = v
+	}
+
+	cmd := append(serverCmd(preload), "-c", hbaSetting)
+	if labels[LabelKind] == "candidate" {
+		// A candidate that fails is removed and never repaired, and one that
+		// works is stopped cleanly before it is saved, so protection against a
+		// power cut only costs time here: masking a million rows wrote 92 GB.
+		// A branch is started without these and keeps the server's defaults.
+		cmd = append(cmd, "-c", "fsync=off", "-c", "full_page_writes=off")
 	}
 
 	hostPort := network.MustParsePort("5432/tcp")
@@ -140,9 +162,9 @@ func (p *Provider) startWithRetry(
 			// with, so a local branch and a CI branch measure the same thing.
 			// A committed golden image keeps the entrypoint, so this holds
 			// for a candidate, a golden and a branch alike.
-			Cmd: serverCmd(preload),
+			Cmd: cmd,
 			Env: []string{
-				"POSTGRES_PASSWORD=" + managedPassword,
+				"POSTGRES_PASSWORD=" + password,
 				"POSTGRES_USER=antifailure",
 				"POSTGRES_DB=antifailure",
 				"PGDATA=" + dataDir,
@@ -158,9 +180,7 @@ func (p *Provider) startWithRetry(
 		HostConfig: &container.HostConfig{
 			Binds: binds,
 			PortBindings: network.PortMap{hostPort: []network.PortBinding{{
-				// Loopback only. This is the security boundary that makes the
-				// fixed password acceptable: the database is unreachable from
-				// anywhere but this machine.
+				// Loopback only, so nothing outside this machine reaches it.
 				HostIP:   netip.MustParseAddr("127.0.0.1"),
 				HostPort: strconv.Itoa(port),
 			}}},
@@ -188,6 +208,13 @@ func (p *Provider) startWithRetry(
 		return started{}, fmt.Errorf("db.docker: create the container %s: %w", name, err)
 	}
 
+	if err := p.writeHBA(ctx, resp.ID, hbaClosed); err != nil {
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_ = p.remove(cleanupCtx, resp.ID)
+		return started{}, err
+	}
+
 	if _, err := p.cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
 		// Without cancellation so that a container created but not started is
 		// removed even when the context was cancelled. The wait is bounded so
@@ -213,7 +240,7 @@ func (p *Provider) startWithRetry(
 		}
 		return started{}, fmt.Errorf("db.docker: start the container %s: %w", name, err)
 	}
-	return started{id: resp.ID, name: name, port: port}, nil
+	return started{id: resp.ID, name: name, port: port, password: password}, nil
 }
 
 func isNoSpace(err error) bool {
@@ -229,13 +256,9 @@ func (p *Provider) ensureImage(ctx context.Context, ref string) error {
 	if err := airgap.CheckImage(airgap.SiteImagePull, ref); err != nil {
 		return fmt.Errorf("db.docker: %s is not present locally and cannot be pulled: %w", ref, err)
 	}
-	rc, err := p.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
-	if err != nil {
+	if err := dockerutil.PullImage(ctx, p.cli, ref, nil); err != nil {
 		return fmt.Errorf("db.docker: pull %s: %w", ref, err)
 	}
-	// The stream has to be drained before the pull is finished, or the image
-	// is only partly present when the next call inspects it.
-	dockerutil.Discard(rc)
 	if _, err := p.cli.ImageInspect(ctx, ref); err != nil {
 		return fmt.Errorf("db.docker: %s is not present after pulling it: %w", ref, err)
 	}
@@ -407,6 +430,24 @@ var errRemoveStillThere = errors.New("container still exists")
 // the container is gone, so a caller never believes a container is removed
 // while it still exists.
 func (p *Provider) remove(ctx context.Context, ref string) error {
+	if p.owner != nil {
+		insp, err := p.cli.ContainerInspect(ctx, ref, client.ContainerInspectOptions{})
+		if cerrdefs.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("db.docker: look at %s before removing it: %w", ref, err)
+		}
+		if insp.Container.Config != nil && ofBranch(insp.Container.Config.Labels) {
+			if err := p.owner.Check(ctx, insp.Container.Config.Labels,
+				"container "+strings.TrimPrefix(insp.Container.Name, "/")); err != nil {
+				return err
+			}
+		}
+		// By the id that was looked at, because the name can move to another
+		// container before the removal.
+		ref = insp.Container.ID
+	}
 	_, err := p.cli.ContainerRemove(ctx, ref, client.ContainerRemoveOptions{
 		Force: true,
 		// The anonymous volume Postgres creates for its data directory goes
@@ -524,6 +565,9 @@ func (p *Provider) findBranch(ctx context.Context, envID string) (provider.Branc
 		if c.Labels[LabelEnv] != envID {
 			continue
 		}
+		if err := p.owner.Check(ctx, c.Labels, "the database of "+envID); err != nil {
+			return provider.Branch{}, false, err
+		}
 		if c.State != "running" {
 			// A stopped branch is not a usable one. Removing it lets the
 			// caller create a fresh container rather than hand an environment
@@ -576,10 +620,10 @@ func namedImage(image string) string {
 }
 
 // connString builds the connection string for a published port.
-func (p *Provider) connString(port int) secrets.Value {
+func (p *Provider) connString(port int, password string) secrets.Value {
 	return secrets.NewFrom(fmt.Sprintf(
 		"postgres://antifailure:%s@127.0.0.1:%d/antifailure?sslmode=disable",
-		managedPassword, port), "docker")
+		password, port), "docker")
 }
 
 // statisticsLibrary is the module every container this provider starts

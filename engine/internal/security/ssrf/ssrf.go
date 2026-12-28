@@ -163,7 +163,8 @@ func Detect(decisions []local.Decision, targets []change.Target, pol report.Poli
 	index := map[string]*sink{}
 	var order []string
 	for _, d := range decisions {
-		if d.Host == "" || !refused(d) || !isInternalTarget(d.Host) {
+		// What a page asks the browser for is not something a server was coaxed into.
+		if d.Browser || d.Host == "" || !refused(d) || !isInternalTarget(d.Host) {
 			continue
 		}
 		rule := RuleInternalHost
@@ -206,7 +207,7 @@ func Detect(decisions []local.Decision, targets []change.Target, pol report.Poli
 			Rule:  string(s.rule),
 			Level: level,
 			Title: title,
-			Detail: fmt.Sprintf("the firewall refused %s to %s, an internal target, during the workflows",
+			Detail: fmt.Sprintf("the firewall refused %s to %s, an internal address, during the tasks",
 				plural(s.count, "outbound request", "outbound requests"), internalLabel(s.host)),
 			Fix:   fix,
 			Count: s.count,

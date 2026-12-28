@@ -84,9 +84,9 @@ function Connection() {
   if (!organization) {
     return (
       <Standalone title="Join an organization first" width={520}>
-        <Lede>Your account is signed in but does not belong to an organization. Open the console to finish setup or ask an owner to add you, then return here.</Lede>
+        <Lede>Your account is signed in but does not belong to an organization. Open the dashboard to finish setup or ask an owner to add you, then return here.</Lede>
         <div className="mt-6 flex flex-wrap gap-3">
-          <LinkButton href="/environments">Open the console</LinkButton>
+          <LinkButton href="/environments">Open the dashboard</LinkButton>
           <Button onClick={session.reload}>Check again</Button>
         </div>
       </Standalone>

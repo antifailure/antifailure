@@ -27,7 +27,7 @@ export function SiteLayout({
   return (
     <>
       <Topbar />
-      <div className="relative flex min-h-[calc(100vh-36px)] flex-col">
+      <div className="relative flex min-h-[calc(100vh-36px)] lg:min-h-[calc(100vh-44px)] flex-col">
         <Header isSticky isStickyOverlay={overlay} />
         <main id="main" tabIndex={-1} className={cn("flex min-w-0 flex-1 flex-col", className)}>
           <SitewideSections closing={closing}>{children}</SitewideSections>

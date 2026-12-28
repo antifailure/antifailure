@@ -441,7 +441,7 @@ function Generations({
                     ) : null}
                     {g.envId ? (
                       <GenerationFact
-                        label="Environment"
+                        label="App copy"
                         value={<span className="font-mono">{g.envId}</span>}
                       />
                     ) : null}

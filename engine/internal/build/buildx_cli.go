@@ -59,11 +59,16 @@ func (b *DockerBuilder) buildxAvailable(ctx context.Context) (string, bool) {
 // builder selectors prevents a user's unrelated remote builder from receiving
 // the build context. `docker build` (unlike `docker buildx build`) uses that
 // daemon's bundled default builder when no builder override is supplied.
+//
+// Buildx asks git about the folder its context names, unless it is told not to
+// with both of the last two. The context is a stream here, named "-", so the
+// folder would be one of that name in the project, and git would take it for a
+// repository if a clone made it look like one.
 func dockerBuildEnv() []string {
 	blocked := map[string]bool{
 		"DOCKER_HOST": true, "DOCKER_CONTEXT": true,
 		"DOCKER_DEFAULT_PLATFORM": true, "BUILDX_BUILDER": true,
-		"BUILDKIT_HOST": true,
+		"BUILDKIT_HOST": true, "BUILDX_GIT_INFO": true, "BUILDX_GIT_LABELS": true,
 	}
 	var out []string
 	for _, entry := range os.Environ() {
@@ -72,7 +77,7 @@ func dockerBuildEnv() []string {
 			out = append(out, entry)
 		}
 	}
-	return out
+	return append(out, "BUILDX_GIT_INFO=false", "BUILDX_GIT_LABELS=false")
 }
 
 // attemptBuildx sends the exact context tar and managed labels used by the
@@ -91,7 +96,7 @@ func (b *DockerBuilder) attemptBuildx(
 		return log, buildErr, err
 	}
 	if req.Progress != nil {
-		req.Progress(cacheNotUsedNotice)
+		req.notice(cacheNotUsedNotice)
 	}
 	// The builder is kept: only the cache is dropped, so the retry still runs
 	// on the builder the operator chose.

@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -508,19 +509,51 @@ func (lastNameTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	return str(familyNames[s.intn(len(familyNames))]), nil
 }
 
-// phoneTransform replaces a number while keeping its shape.
+// phoneTransform replaces each number in a value with one that nobody can have.
 //
-// Shape preservation is the whole difficulty. A column may hold E.164, a
-// national format with spaces and dashes, or a bare run of digits, and a check
-// constraint or a client side validator often depends on which. Rewriting only
-// the digits, in place, keeps every separator and the length exactly as they
-// were.
+// Rewriting every digit at random made numbers that somebody has, and the scan
+// of the copy rightly refused each one written with a plus. So the first digits
+// are fixed. After country code 1 comes an area code, and an area code starts
+// with 2 to 9 (the NXX format of the North American Numbering Plan), so +1 000
+// is nobody's number and cannot become one. A code that is only unassigned, such
+// as +999, which the ITU reserves for a future service, does not promise that,
+// and common phone libraries cannot even read it. The numbers for fiction, 555
+// 0100 to 0199, are a hundred for each area code.
+//
+// People write more than a number into such a field: whose it is, or when to
+// call. Those letters are replaced as well, one by one.
+//
+// internal/verify excuses exactly madeUpInternational behind a plus.
 type phoneTransform struct{}
+
+const (
+	// madeUpInternational starts a number that carries its country code.
+	madeUpInternational = "1000"
+	// madeUpNational starts one that does not. No area is known by 000. A few
+	// countries dial abroad with 000, and no country code starts with 0, so a
+	// number long enough to be read that way gets a fourth 0.
+	madeUpNational     = "000"
+	madeUpNationalLong = "0000"
+	// shortestWholeNumber is the fewest digits of a whole number: a few small
+	// countries have no longer ones. Anything shorter is an extension or a part.
+	shortestWholeNumber = 5
+	// withCountryCode is how many digits a number without a plus needs to be read
+	// as one with a country code. Supabase keeps numbers that way. A national
+	// number that does not start with 0 has ten or fewer nearly everywhere.
+	withCountryCode = 11
+	// longestNumber is the most digits a number has in ITU-T E.164, and
+	// longestWithoutPlus the most that people write without a plus, as in
+	// 55 11 91234 5678. More of them are two numbers.
+	longestNumber      = 15
+	longestWithoutPlus = 13
+	// partOfNumber is how many digits the first of two numbers has at least.
+	partOfNumber = 7
+)
 
 func (phoneTransform) Name() string { return "phone" }
 
 func (phoneTransform) Describe() string {
-	return "Replaces the digits of a phone number in place, keeping its length, punctuation, and country prefix so that format checks still pass."
+	return "Replaces the digits of each phone number in the value, keeping the length and the punctuation. A number with a country code becomes one that starts with 1000, any other one starts with 000, and nobody can have either. Fewer than five digits only become other digits. Words beside the number are replaced too, except the ones that say what it is: ext, extn, extension, x, tel, sms, whatsapp, fax, mobile, sip, rcs, client, messenger, unknown and anonymous."
 }
 
 func (phoneTransform) PreservesUniqueness() bool { return false }
@@ -529,30 +562,169 @@ func (phoneTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if nullOK(in) {
 		return nil, nil
 	}
-	if *in == "" {
-		return in, nil
+	if out, ok, err := inJSON(phoneTransform{}, k, c, *in); ok || err != nil {
+		return out, err
 	}
-	s := newPRFStream(k.Sub(c), *in)
 	runes := []rune(*in)
-	digitsSeen := 0
-	for i, r := range runes {
-		if !unicode.IsDigit(r) {
-			continue
-		}
-		digitsSeen++
-		// The first three digits after a plus are the country calling code.
-		// Changing them turns a valid number into one no validator accepts, so
-		// they are kept.
-		if runes[0] == '+' && digitsSeen <= 2 {
-			continue
-		}
-		// A leading zero in a national format is significant, so it stays.
-		if i == 0 && r == '0' {
-			continue
-		}
-		runes[i] = rune('0' + s.intn(10))
-	}
+	letters := phoneLetters(runes)
+	subkey := k.Sub(c)
+	makeUpNumbers(subkey, runes)
+	replaceWords(newPRFStream(subkey, *in), runes, letters)
 	return str(string(runes)), nil
+}
+
+// makeUpNumbers replaces the digits of every number in a value.
+func makeUpNumbers(subkey []byte, runes []rune) {
+	for start := 0; start < len(runes); {
+		end := endOfNumber(runes, start)
+		makeUpNumber(subkey, runes[start:end])
+		start = end
+	}
+}
+
+// replaceWords replaces the marked letters. A word that comes out as one that says
+// what a number is, such as x, is drawn again: it would make the digits behind it an
+// extension.
+func replaceWords(s *prfStream, runes []rune, letters []bool) {
+	last := latinSmall
+	for start := 0; start < len(runes); start++ {
+		end := start
+		for end < len(runes) && letters[end] {
+			end++
+		}
+		if end == start {
+			continue
+		}
+		was, before := slices.Clone(runes[start:end]), last
+		for again := true; again; again = phoneWords[strings.ToLower(string(runes[start:end]))] {
+			last = before
+			for i, r := range was {
+				runes[start+i], last = otherLetter(s, r, last)
+			}
+		}
+		start = end
+	}
+}
+
+// insideNumber reports whether r can stand between the digits of one number.
+func insideNumber(r rune) bool {
+	switch r {
+	case '.', '(', ')', '/', ' ':
+		return true
+	}
+	return unicode.In(r, unicode.Zs, unicode.Pd, unicode.Cf)
+}
+
+// endOfNumber returns where the number that starts at start ends. A plus starts
+// the next one, and so does whatever cannot stand inside a number, such as a comma
+// or a letter. A slash can be a part of a number, and stands between two when a
+// whole one is before it. Two numbers of the same form are two with any separator.
+func endOfNumber(runes []rune, start int) int {
+	digits, end := 0, start
+	for ; end < len(runes); end++ {
+		r := runes[end]
+		if unicode.IsDigit(r) {
+			digits++
+		} else if end > start && (!insideNumber(r) || r == '/' && digits >= partOfNumber) {
+			break
+		}
+	}
+	if digits < 2*partOfNumber {
+		return end
+	}
+	least := partOfNumber
+	if strings.HasPrefix(strings.TrimLeftFunc(string(runes[start:end]), notDigit), "00") {
+		least += len("00")
+	}
+	before := 0
+	for i := start; i < end; i++ {
+		if unicode.IsDigit(runes[i]) {
+			before++
+		} else if before >= least && twoAlike(runes[start:i], runes[i:end]) {
+			return i
+		}
+	}
+	return end
+}
+
+// twoAlike reports whether next begins with another number of the same form as
+// before, as in "555-0132 555-0199", which has too few digits to say so itself.
+func twoAlike(before, next []rune) bool {
+	first := strings.TrimFunc(string(before), notDigit)
+	second := strings.TrimLeftFunc(string(next), notDigit)
+	form, rest := formOf(first), formOf(second)
+	return strings.HasPrefix(rest, form) && !strings.HasPrefix(rest[len(form):], "0")
+}
+
+func notDigit(r rune) bool { return !unicode.IsDigit(r) }
+
+// formOf writes 0 for every digit.
+func formOf(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsDigit(r) {
+			return '0'
+		}
+		return r
+	}, s)
+}
+
+// makeUpNumber replaces the digits of one number.
+func makeUpNumber(subkey []byte, number []rune) {
+	var digits []rune
+	for _, r := range number {
+		if unicode.IsDigit(r) {
+			digits = append(digits, r)
+		}
+	}
+	if len(digits) == 0 {
+		return
+	}
+	plus := number[0] == '+'
+	prefix, whole, longest := "", digits, longestWithoutPlus
+	switch {
+	case len(digits) < shortestWholeNumber:
+		if plus {
+			prefix = "1"
+		} else if digits[0] == '0' {
+			prefix = "0"
+		}
+	case plus, len(digits) >= withCountryCode && len(digits) <= longestWithoutPlus && digits[0] != '0':
+		prefix = madeUpInternational
+	case len(digits) >= withCountryCode && digits[0] == '0' && digits[1] == '0' && digits[2] != '0':
+		// 00 is how most countries dial abroad, and stands for the plus.
+		prefix, whole = "00"+madeUpInternational, digits[2:]
+		longest = longestNumber + len("00")
+	case len(digits) >= withCountryCode:
+		prefix = madeUpNationalLong
+	default:
+		prefix = madeUpNational
+	}
+	if plus {
+		longest = longestNumber
+	}
+	// Drawn from the digits alone, so the same number written in another way still
+	// gets the same digits after the first ones.
+	s := newPRFStream(subkey, string(whole))
+	seen, zeros := 0, 0
+	for i, r := range number {
+		if !unicode.IsDigit(r) {
+			// Two numbers of different forms, and nothing says where the second one
+			// starts. So it starts with 000 wherever that is.
+			if len(digits) > longest && seen >= shortestWholeNumber {
+				zeros = len(madeUpNational)
+			}
+			continue
+		}
+		if seen < len(prefix) {
+			number[i] = rune(prefix[seen])
+		} else if zeros > 0 {
+			number[i] = '0'
+		} else {
+			number[i] = rune('0' + s.intn(10))
+		}
+		seen++
+		zeros--
+	}
 }
 
 // addressTransform replaces a street address.
@@ -800,7 +972,7 @@ type stringFPETransform struct{}
 func (stringFPETransform) Name() string { return "string_fpe" }
 
 func (stringFPETransform) Describe() string {
-	return "Replaces a string with one of the same length, keeping digits as digits and letters as letters so a format check still matches."
+	return "Replaces a string with one of the same length, keeping digits as digits and letters as letters of the same alphabet so a format check still matches."
 }
 
 func (stringFPETransform) PreservesUniqueness() bool { return false }
@@ -812,8 +984,12 @@ func (stringFPETransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if *in == "" {
 		return in, nil
 	}
+	if out, ok, err := inJSON(stringFPETransform{}, k, c, *in); ok || err != nil {
+		return out, err
+	}
 	s := newPRFStream(k.Sub(c), *in)
 	runes := []rune(*in)
+	last := latinSmall
 	for i, r := range runes {
 		switch {
 		case unicode.IsDigit(r):
@@ -822,6 +998,8 @@ func (stringFPETransform) Apply(k *Key, c Column, in *string) (*string, error) {
 			runes[i] = rune('a' + s.intn(26))
 		case r >= 'A' && r <= 'Z':
 			runes[i] = rune('A' + s.intn(26))
+		default:
+			runes[i], last = otherLetter(s, r, last)
 		}
 		// Everything else is punctuation or structure and is left alone, which
 		// is what preserves the format.
@@ -1004,7 +1182,7 @@ func (emptyJSONTransform) Name() string { return "empty_json" }
 
 func (emptyJSONTransform) Describe() string {
 	return "Replaces a JSON value with an empty one of the same kind, an object or an array. " +
-		"This is what empties a JSON column that cannot hold null, which nullify cannot do."
+		"A bare null stays. This is what empties a JSON column that cannot hold null, which nullify cannot do."
 }
 
 // Every row becomes the same two characters, so nothing is distinct afterwards.
@@ -1013,6 +1191,9 @@ func (emptyJSONTransform) PreservesUniqueness() bool { return false }
 func (emptyJSONTransform) Apply(_ *Key, _ Column, in *string) (*string, error) {
 	if nullOK(in) {
 		return in, nil
+	}
+	if strings.TrimSpace(*in) == "null" {
+		return in, nil // empty already, and an application tells it from an object
 	}
 	// The kind is decided by the first character that is not whitespace, which
 	// is what Postgres itself renders: an array starts with `[` and everything

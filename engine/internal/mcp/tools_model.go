@@ -124,8 +124,8 @@ type modelKeyResult struct {
 }
 
 const modelKeyNote = "No tool on this server reads, returns or stores a model key. This " +
-	"result carries a fingerprint and the name of the place the key was found, and there " +
-	"is no argument anywhere that would produce the key itself."
+	"result has a fingerprint and the name of the place where the key was found. Nothing " +
+	"you can pass returns the key itself."
 
 func newDescribeModelKeyTool(p *Project, read readModelKey) *Tool {
 	return &Tool{
@@ -174,11 +174,11 @@ func describeModelKey(state modelKeyState) modelKeyResult {
 		out.Searched = append(out.Searched, safeText(s, 120))
 	}
 	if !state.Configured {
-		out.Summary = "No model key is configured, so runs use the deterministic planner. " +
-			"That is a supported mode: workflows still run, still drive a real browser and " +
-			"still produce a verdict. What a key adds is turning a workflow written as a " +
-			"sentence into one the runner follows without being told every field. The " +
-			"searched list is where one can go, in the order they are asked."
+		out.Summary = "No model key is set, so the browser agents follow fixed rules. That " +
+			"works: tasks (workflows in antifailure.yaml) still run in a real browser and " +
+			"still get a verdict. With a key, a task can be one sentence, and you do not " +
+			"have to describe every field. searched lists the places where a key can go, " +
+			"in the order they are read."
 		return out
 	}
 
@@ -201,25 +201,25 @@ func describeModelKey(state modelKeyState) modelKeyResult {
 		out.Provider, orNotRecorded(out.Model), orNotRecorded(out.Source))
 	switch {
 	case state.Capped:
-		b.WriteString("Calls go through a control plane, so the monthly cap on that " +
-			"provider is checked before the sealed key is decrypted. ")
+		b.WriteString("Calls go through a control plane, so the monthly limit for that " +
+			"provider is checked before the stored key is used. ")
 	case out.UncappedControlPlane != "":
-		fmt.Fprintf(&b, "Calls go STRAIGHT TO THE PROVIDER, so any monthly cap set on %s "+
-			"is not in force for this key and there is no ceiling on what a run can spend. ",
+		fmt.Fprintf(&b, "Calls go STRAIGHT TO THE PROVIDER, so a monthly limit set on %s does "+
+			"not apply to this key, and nothing limits what a run can spend. ",
 			out.UncappedControlPlane)
 	default:
-		b.WriteString("Calls go straight to the provider, with no monthly cap. ")
+		b.WriteString("Calls go straight to the provider, with no monthly limit. ")
 	}
 	if out.AlsoSetIn != "" {
-		fmt.Fprintf(&b, "A second key is also set in %s and is NOT the one being used, "+
-			"which is what to look at if a key that was just changed made no difference. ",
+		fmt.Fprintf(&b, "A second key is also set in %s and is NOT the one being used. Look "+
+			"at this first if you changed a key and nothing changed. ",
 			out.AlsoSetIn)
 	}
 	if out.LastVerified == "" {
-		b.WriteString("This exact key has never been proven to work here; " +
-			"verify_model_key proves it with one cheap call.")
+		b.WriteString("Nothing has checked yet that this key works. verify_model_key checks " +
+			"it with one cheap call.")
 	} else {
-		fmt.Fprintf(&b, "This exact key was last proven to work at %s.", out.LastVerified)
+		fmt.Fprintf(&b, "This key last worked in a check at %s.", out.LastVerified)
 	}
 	out.Summary = strings.TrimSpace(b.String())
 	return out
@@ -314,8 +314,8 @@ func describeModelProbe(state modelProbeState) modelProbeResult {
 	out := modelProbeResult{Kind: "model_probe", KeyNote: modelKeyNote}
 	if !state.Configured {
 		out.Outcome = "not-configured"
-		out.Summary = "No model key is configured, so there was nothing to test and no " +
-			"call was made. Runs use the deterministic planner, which needs no key. " +
+		out.Summary = "No model key is set, so there was nothing to test and no call was " +
+			"made. The browser agents then follow fixed rules, which need no key. " +
 			"describe_model_key lists the places a key can go."
 		return out
 	}
@@ -339,14 +339,14 @@ func describeModelProbe(state modelProbeState) modelProbeResult {
 
 	if state.OK {
 		out.Summary = fmt.Sprintf(
-			"The key works. %s answered as %s in %.0fms, and this exact key is now recorded "+
-				"as proven so describe_model_key can say so.",
+			"The key works. %s answered as %s in %.0fms, and describe_model_key now says that "+
+				"this key works.",
 			orNotRecorded(out.Provider), orNotRecorded(out.Model), out.LatencyMS)
 		return out
 	}
 	out.Summary = fmt.Sprintf(
-		"The key does not work: %s. A run needing the model would fail this way partway "+
-			"through. %s",
+		"The key does not work: %s. A run that needs the model would fail in the middle for "+
+			"the same reason. %s",
 		orNotRecorded(out.Outcome), orNotRecorded(out.NextStep))
 	return out
 }
@@ -366,14 +366,23 @@ func describeModelProbe(state modelProbeState) modelProbeResult {
 // an export beats .env, .env beats the encrypted store, the store beats the
 // keyring, and anything an enterprise build registered comes last. A second
 // ordering invented here would be a second thing to get wrong.
-func (f *orchestratorFactory) modelChain() *secrets.Chain {
+//
+// The fork gate comes first. The chain also reads the checkout's own .env, which
+// belongs to whoever wrote the change.
+func (f *orchestratorFactory) modelChain() (*secrets.Chain, error) {
+	if err := f.refused(); err != nil {
+		return nil, err
+	}
 	return secrets.LocalChain(
-		f.project.Root, f.cfg.Getenv, extension.Default, secrets.NewSystemKeyring())
+		f.project.Root, f.cfg.Getenv, extension.Default, secrets.NewSystemKeyring()), nil
 }
 
 // modelKey resolves the key and reports everything about it except the key.
 func (f *orchestratorFactory) modelKey(ctx context.Context) (modelKeyState, error) {
-	chain := f.modelChain()
+	chain, err := f.modelChain()
+	if err != nil {
+		return modelKeyState{}, err
+	}
 	cfg, err := model.Resolve(ctx, chain)
 	if err != nil {
 		return modelKeyState{}, err
@@ -469,7 +478,11 @@ func (f *orchestratorFactory) controlPlaneOrigin() string {
 func (f *orchestratorFactory) probeModel(
 	ctx context.Context, timeout time.Duration,
 ) (modelProbeState, error) {
-	cfg, err := model.Resolve(ctx, f.modelChain())
+	chain, err := f.modelChain()
+	if err != nil {
+		return modelProbeState{}, err
+	}
+	cfg, err := model.Resolve(ctx, chain)
 	if err != nil {
 		return modelProbeState{}, err
 	}

@@ -106,7 +106,7 @@ func TestChecks_VerdictArithmetic(t *testing.T) {
 			},
 			wantVerdict:    report.VerdictBlocked,
 			wantUnverified: true,
-			wantHeadline:   "1 workflow could not be carried through. Nothing here counts against the change.",
+			wantHeadline:   "1 task could not finish. Nothing here counts against the change.",
 		},
 		{
 			name: "declared workflows never ran, a check passed: a dead environment is not hidden",
@@ -127,7 +127,7 @@ func TestChecks_VerdictArithmetic(t *testing.T) {
 			},
 			wantVerdict:    report.VerdictPass,
 			wantUnverified: false,
-			wantHeadline:   "All 2 workflows passed, and 2 checks passed.",
+			wantHeadline:   "All 2 tasks passed, and 2 checks passed.",
 		},
 		{
 			name: "workflows pass, checks pass and invariants held",
@@ -139,7 +139,7 @@ func TestChecks_VerdictArithmetic(t *testing.T) {
 			},
 			wantVerdict:    report.VerdictPass,
 			wantUnverified: false,
-			wantHeadline:   "All 2 workflows passed, 1 check passed, and 1 invariant held.",
+			wantHeadline:   "All 2 tasks passed, 1 check passed, and 1 data rule held.",
 		},
 		{
 			name: "workflows pass and a check failed at warn",
@@ -162,7 +162,7 @@ func TestChecks_VerdictArithmetic(t *testing.T) {
 			},
 			wantVerdict:    report.VerdictUnverified,
 			wantUnverified: true,
-			wantHeadline:   "1 workflow ran without proving anything either way.",
+			wantHeadline:   "1 task ran without proving anything either way.",
 		},
 		{
 			name:           "no workflows and no checks is still blocked",
@@ -246,7 +246,7 @@ func TestChecks_SectionOrder(t *testing.T) {
 	md := r.Markdown()
 	workflowAt := indexOf(md, "| `checkout` |")
 	checkAt := indexOf(md, "| `unit` |")
-	invariantAt := indexOf(md, "Invariant")
+	invariantAt := indexOf(md, "Data rule")
 	require.NotEqual(t, -1, workflowAt)
 	require.NotEqual(t, -1, checkAt)
 	require.NotEqual(t, -1, invariantAt)

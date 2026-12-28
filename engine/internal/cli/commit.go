@@ -1,11 +1,12 @@
 package cli
 
 import (
-	"os/exec"
+	"context"
 	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/ghevent"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // pullRequestHead is the last commit of the pull request, when that is what this
@@ -24,7 +25,7 @@ func pullRequestHead(e *Env) string {
 	if err != nil || pr == nil {
 		return ""
 	}
-	at, err := exec.Command("git", "-C", e.WorkDir, "rev-parse", "HEAD").Output()
+	at, err := projectgit.Output(context.Background(), e.WorkDir, "rev-parse", "HEAD")
 	if err != nil {
 		return ""
 	}
@@ -38,7 +39,7 @@ func pullRequestHead(e *Env) string {
 // them on a checkout of depth 1, which is what the checkout action makes unless
 // it is told otherwise.
 func commitParents(dir string) []string {
-	body, err := exec.Command("git", "-C", dir, "cat-file", "commit", "HEAD").Output()
+	body, err := projectgit.Output(context.Background(), dir, "cat-file", "commit", "HEAD")
 	if err != nil {
 		return nil
 	}

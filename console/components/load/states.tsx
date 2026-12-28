@@ -29,7 +29,7 @@ export function LoadError({
   error,
   retry,
   back,
-  reading = "workloads and their runs",
+  reading = "saved tests and their runs",
   needs = "workloads.view",
 }: {
   error: ApiError;

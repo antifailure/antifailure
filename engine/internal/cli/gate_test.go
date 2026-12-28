@@ -8,13 +8,20 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 func defaultGate() report.Policy { return report.Configure(nil) }
@@ -38,15 +45,16 @@ func TestGate_ALockOverTheFailingThresholdReachesTheReport(t *testing.T) {
 	require.Len(t, findings, 1)
 	require.Equal(t, ruleMigrationLock, findings[0].Rule)
 	require.Equal(t, report.LevelFail, findings[0].Level)
-	require.Contains(t, findings[0].Title, "AccessExclusiveLock on orders")
-	require.Contains(t, findings[0].Title, "4.2s")
+	require.Equal(t, "A migration held locks on orders for at least 4.2s, the strongest was AccessExclusiveLock.",
+		findings[0].Title, "the time is of every lock, and not of the strongest alone")
+	require.Contains(t, findings[0].Detail, "the strongest may have been held for less")
 	require.Contains(t, findings[0].Detail, "Another session was seen waiting on it")
 
 	r := report.Run{Findings: findings, Migration: migration,
 		Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
 	require.Equal(t, report.VerdictFail, r.Verdict())
 	out := r.Markdown()
-	require.Contains(t, out, "AccessExclusiveLock on orders")
+	require.Contains(t, out, "the strongest was AccessExclusiveLock")
 	require.Contains(t, out, "`migration_lock`")
 	// The evidence as well as the answer.
 	require.Contains(t, out, "| `orders` | AccessExclusiveLock |")
@@ -62,6 +70,85 @@ func TestGate_ALockBetweenTheThresholdsWarnsAndDoesNotFail(t *testing.T) {
 		Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
 	require.Equal(t, report.VerdictWarn, r.Verdict())
 	require.NoError(t, ciExit(r), "a warning must not fail the build")
+}
+
+// A time without a look in which a lock over the limit fits is a check that did not
+// run. A shorter one is a normal limit.
+func TestGate_LocksNobodyLookedAtForAsLongAsTheLimitAreNotChecked(t *testing.T) {
+	t.Parallel()
+	project := report.Configure(&schema.Policy{MigrationLock: &schema.LockPolicy{WarnMS: 100, FailMS: 5000}})
+	strict := report.Configure(&schema.Policy{MigrationLock: &schema.LockPolicy{WarnMS: 100, FailMS: 700}})
+	tiny := report.Configure(&schema.Policy{MigrationLock: &schema.LockPolicy{WarnMS: 45, FailMS: 50}})
+	accepts := report.Configure(&schema.Policy{Unevaluated: schema.PolicyWarn})
+	for _, c := range []struct {
+		name    string
+		unread  float64
+		cutOff  bool
+		policy  report.Policy
+		level   report.Level
+		says    string
+		checked bool
+	}{
+		{name: "below", unread: 1999, policy: defaultGate(), checked: true},
+		{name: "equal", unread: 2000, policy: defaultGate(), level: report.LevelFail, says: "was not read for 2.0s, and the limit for a lock is 2.0s"},
+		{name: "above", unread: 4300, policy: defaultGate(), level: report.LevelFail, says: "was not read for 4.3s, and the limit for a lock is 2.0s"},
+		{name: "below the project's higher limit", unread: 4300, policy: project, checked: true},
+		{name: "above the project's lower limit", unread: 800, policy: strict, level: report.LevelFail, says: "the limit for a lock is 700ms"},
+		{name: "a normal time, over a very low limit", unread: 250, policy: tiny, checked: true},
+		{name: "more than a normal time, over a very low limit", unread: 251, policy: tiny, level: report.LevelFail, says: "the limit for a lock is 50ms"},
+		{name: "the project accepts what was not checked", unread: 4300, policy: accepts, level: report.LevelWarn, says: "4.3s"},
+		{name: "lost, and below", unread: 900, cutOff: true, policy: defaultGate(), level: report.LevelFail, says: "was lost before the migrations ended, and for up to 900ms"},
+	} {
+		full := lockRun(40, false)
+		note := insights.LocksUnread + "1.9s at a time, so a lock may have been held that much longer"
+		full.Rehearsal.LocksUnreadMS, full.Rehearsal.LocksCutOff = c.unread, c.cutOff
+		full.Missing = []string{note}
+		findings, migration := migrationFindings(full, c.policy)
+		run := report.Run{Findings: findings, Migration: migration,
+			Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
+		out := run.Markdown()
+		if c.checked {
+			require.Empty(t, findings, c.name)
+			require.Contains(t, migration.Notes, note, c.name)
+			require.Contains(t, out, "Ready to merge", c.name)
+			continue
+		}
+		require.Len(t, findings, 1, c.name)
+		require.Equal(t, "migration_lock_not_checked", findings[0].Rule, c.name)
+		require.Equal(t, c.level, findings[0].Level, c.name)
+		require.Contains(t, findings[0].Detail, c.says, c.name)
+		require.NotContains(t, migration.Notes, note, "%s: the note calls it a normal limit", c.name)
+		require.NotContains(t, out, "Ready to merge", c.name)
+		require.Equal(t, c.level == report.LevelFail, ciExit(run) != nil, c.name)
+	}
+}
+
+// What was seen over the limit fails, whatever went unseen beside it.
+func TestGate_ALockSeenOverTheLimitFailsBesideATimeWithoutALook(t *testing.T) {
+	t.Parallel()
+	full := lockRun(4200, false)
+	full.Rehearsal.LocksUnreadMS = 3000
+	findings, _ := migrationFindings(full, report.Configure(&schema.Policy{Unevaluated: schema.PolicyWarn}))
+	require.Len(t, findings, 2)
+	i := slices.IndexFunc(findings, func(f report.Finding) bool { return f.Rule == ruleMigrationLock })
+	require.GreaterOrEqual(t, i, 0)
+	require.Equal(t, report.LevelFail, findings[i].Level)
+	run := report.Run{Findings: findings, Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
+	require.Contains(t, run.Markdown(), "Not ready to merge")
+}
+
+func TestGate_TheReportSaysHowOftenLocksAreLookedAt(t *testing.T) {
+	t.Parallel()
+	full := lockRun(900, false)
+	full.Rehearsal.Locks = append(full.Rehearsal.Locks, insights.LockHold{
+		Table: "customers", Mode: "AccessExclusiveLock", Blocking: true,
+	})
+	findings, migration := migrationFindings(full, defaultGate())
+	out := report.Run{Findings: findings, Migration: migration}.Markdown()
+	require.Contains(t, out, "Sampled every "+insights.LockSampleInterval.String()+
+		", so each figure is a lower bound", "the line under the table of locks")
+	require.Contains(t, out, "| `customers` | AccessExclusiveLock | not seen long enough to time | yes |",
+		"a lock that one look saw has no time, and 0ms would be one")
 }
 
 func TestGate_ALockUnderBothThresholdsIsNotAFinding(t *testing.T) {
@@ -162,6 +249,14 @@ func TestGate_TurnedOffChecksAreSaidRatherThanPassedOver(t *testing.T) {
 	require.Contains(t, r.Markdown(), "no migration tool was recognised")
 }
 
+// egressFinding is the one finding of a run that has no base.
+func egressFinding(e *report.Egress, p report.Policy) *report.Finding {
+	for _, f := range egressFindings(e, p, nil) {
+		return &f
+	}
+	return nil
+}
+
 func TestGate_InsightsTurnedOffIsSaidBeforeAnythingIsOpened(t *testing.T) {
 	t.Parallel()
 	// A manifest that turns the checks off must not pay for a session and a
@@ -170,7 +265,7 @@ func TestGate_InsightsTurnedOffIsSaidBeforeAnythingIsOpened(t *testing.T) {
 	// nothing.
 	var run report.Run
 	findings := readDatabase(context.Background(), nil, nil, defaultGate(),
-		insights.Config{Enabled: false}, &run, "", "")
+		insights.Config{Enabled: false}, &run, "", "", false)
 	require.Nil(t, findings)
 	require.Len(t, run.Notes, 1)
 	require.Contains(t, run.Notes[0], "insights.enabled is false")
@@ -234,6 +329,48 @@ func TestGate_AFailedTeardownDoesNotReportPass(t *testing.T) {
 	require.Contains(t, r.Markdown(), "provider unreachable")
 }
 
+// What may be somebody else's is said, and is not the change's fault. Next to something
+// that this run surely left it does not hide that.
+func TestGate_ALeftoverThatMayBeSomebodyElsesDoesNotFailTheChange(t *testing.T) {
+	t.Parallel()
+	e := &Env{Redactor: redact.New()}
+	maybe := provider.PendingResource{Kind: "database", ID: "af-1", Reason: "af may have made the database demo-1", Unproven: true}
+	sure := provider.PendingResource{Kind: "volume", ID: "v", Reason: "no answer"}
+	for _, c := range []struct {
+		left  []provider.PendingResource
+		twin  []env.Leftover
+		fails bool
+	}{
+		{[]provider.PendingResource{maybe}, nil, false},
+		{nil, []env.Leftover{{Line: "database demo-1", Unproven: true}}, false},
+		{[]provider.PendingResource{maybe, sure}, nil, true},
+		{[]provider.PendingResource{maybe}, []env.Leftover{{Line: "volume v"}}, true},
+	} {
+		td := &env.Teardown{Pending: c.left}
+		for _, workflow := range []string{report.VerdictPass, report.VerdictBlocked} {
+			r := report.Run{Cleanup: cleanupOf(cleanerFor(e), td, nil), Workflows: []report.Workflow{{Name: "checkout", Verdict: workflow}}}
+			addLeftover(e, &r, c.twin)
+			want := workflow
+			f := cleanupFinding(r.Cleanup, defaultGate())
+			require.Equal(t, c.fails, f != nil)
+			if f != nil {
+				r.Findings, want = []report.Finding{*f}, report.VerdictFail
+			}
+			require.Equal(t, want, r.Verdict())
+			require.Contains(t, r.Markdown(), "demo-1")
+			require.Equal(t, !c.fails, strings.Contains(r.Markdown(), "This does not count against the change."))
+		}
+		if c.twin == nil {
+			said := teardownOutput(t, td, nil)
+			require.Contains(t, said, "demo-1")
+			require.Equal(t, !c.fails, strings.Contains(said, "This does not count against the change."))
+		}
+	}
+	// A failed teardown is one, whatever else was left.
+	broken := cleanupOf(cleanerFor(e), &env.Teardown{Pending: []provider.PendingResource{maybe}}, errors.New("no answer"))
+	require.Equal(t, report.LevelFail, cleanupFinding(broken, defaultGate()).Level)
+}
+
 func TestGate_ACleanTeardownIsNotAFinding(t *testing.T) {
 	t.Parallel()
 	require.Nil(t, cleanupFinding(&report.Cleanup{Removed: 7}, defaultGate()))
@@ -265,7 +402,7 @@ func TestGate_AVerificationThatCouldNotRunIsNotAFinding(t *testing.T) {
 	r := report.Run{Verification: v,
 		Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
 	require.Equal(t, report.VerdictPass, r.Verdict())
-	require.Contains(t, r.Markdown(), "Masking was not checked on this branch")
+	require.Contains(t, r.Markdown(), "The app copy's database was not scanned for personal data")
 }
 
 func TestGate_ACleanVerificationSaysWhatItCovered(t *testing.T) {
@@ -384,15 +521,15 @@ func TestWorkflowsUnverified_EveryWorkflowBlockedIsAFinding(t *testing.T) {
 	f := workflowsUnverifiedFinding(run, defaultGate())
 	require.NotNil(t, f, "a run that verified nothing must produce a finding")
 	require.Equal(t, report.LevelFail, f.Level, "the default has to be the one that does not lie")
-	require.Contains(t, f.Title, "No workflow reached a verdict")
+	require.Contains(t, f.Title, "No task got a result")
 }
 
 // A manifest that declares no workflows is the same fact wearing a hat.
 func TestWorkflowsUnverified_NoWorkflowsAtAllIsAlsoAFinding(t *testing.T) {
 	f := workflowsUnverifiedFinding(report.Run{}, defaultGate())
 	require.NotNil(t, f)
-	require.Contains(t, f.Title, "No workflows ran")
-	require.Contains(t, f.Detail, "declares no workflows",
+	require.Contains(t, f.Title, "No tasks ran")
+	require.Contains(t, f.Detail, "lists no tasks",
 		"a manifest with no workflows is the one case where saying so is true")
 }
 
@@ -412,10 +549,10 @@ func TestWorkflowsUnverified_NoWorkflowsAtAllIsAlsoAFinding(t *testing.T) {
 func TestWorkflowsUnverified_DeclaredButNoneRanIsNotAMissingManifest(t *testing.T) {
 	f := workflowsUnverifiedFinding(report.Run{Declared: 3}, defaultGate())
 	require.NotNil(t, f)
-	require.NotContains(t, f.Detail, "declares no workflows",
+	require.NotContains(t, f.Detail, "lists no tasks",
 		"the manifest declares three, and saying it declares none sends the reader "+
 			"to edit the one file that is not the problem")
-	require.Contains(t, f.Detail, "declares 3 workflows",
+	require.Contains(t, f.Detail, "lists 3 tasks",
 		"the reason has to say what the manifest actually asked for")
 }
 
@@ -427,8 +564,8 @@ func TestWorkflowsUnverified_DeclaredButNoneRanIsNotAMissingManifest(t *testing.
 func TestWorkflowsUnverified_DeclaredButNoneRanPointsAwayFromTheManifest(t *testing.T) {
 	f := workflowsUnverifiedFinding(report.Run{Declared: 1}, defaultGate())
 	require.NotNil(t, f)
-	require.Contains(t, f.Detail, "not the thing to change")
-	require.NotContains(t, f.Fix, "Add a workflow",
+	require.Contains(t, f.Detail, "not change antifailure.yaml to fix this")
+	require.NotContains(t, f.Fix, "Add a task",
 		"the fix must not send the reader to the manifest either")
 }
 
@@ -436,7 +573,7 @@ func TestWorkflowsUnverified_DeclaredButNoneRanPointsAwayFromTheManifest(t *test
 func TestWorkflowsUnverified_DeclaredCountReadsAsProse(t *testing.T) {
 	f := workflowsUnverifiedFinding(report.Run{Declared: 1}, defaultGate())
 	require.NotNil(t, f)
-	require.Contains(t, f.Detail, "declares 1 workflow and")
+	require.Contains(t, f.Detail, "lists 1 task and")
 }
 
 // Results that exist but reached no verdict are a third state, and keep the
@@ -449,8 +586,8 @@ func TestWorkflowsUnverified_BlockedResultsKeepTheirOwnReason(t *testing.T) {
 	}}
 	f := workflowsUnverifiedFinding(run, defaultGate())
 	require.NotNil(t, f)
-	require.Contains(t, f.Detail, "Every workflow was blocked")
-	require.NotContains(t, f.Detail, "declares no workflows")
+	require.Contains(t, f.Detail, "Every task was blocked")
+	require.NotContains(t, f.Detail, "lists no tasks")
 }
 
 // One verdict about the application is enough to clear it.

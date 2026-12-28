@@ -11,6 +11,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/oracle"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -102,13 +103,13 @@ func newExplainErrorTool(p *Project) *Tool {
 		Name:     "explain_error",
 		Title:    "Explain an Antifailure error",
 		ReadOnly: true,
-		Description: "Look up an Antifailure error and what to do about it. Call it as soon as " +
-			"an af command exits non-zero or a tool call is refused, before you guess " +
-			"or retry. Give it an error code such as AF-DB-006, the full error text, " +
-			"or the exit code. It returns the meaning, the next step, whether a plain " +
-			"retry could work, the exit code and the documentation page. The message " +
-			"can contain {placeholders}, which your own error had filled in. It " +
-			"changes nothing and needs no environment.",
+		Description: "Look up an Antifailure error and what to do about it. Call it as soon " +
+			"as an af command exits non-zero or a tool call is refused, before you guess " +
+			"or retry. Give it an error code such as AF-DB-006, the full error text, or " +
+			"the exit code. It returns the meaning, the next step, whether a plain retry " +
+			"could work, the exit code and the documentation page. The message can " +
+			"contain {placeholders}, which your own error had filled in. It changes " +
+			"nothing and needs no app copy.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -289,27 +290,31 @@ func exitCodeMeaning(n int) string {
 	case aferrors.ExitSuccess:
 		return "success"
 	case aferrors.ExitFailure:
-		return "a generic failure with no more specific class"
+		return "a general failure with no more exact group"
 	case aferrors.ExitUsage:
 		return "the command was invoked wrongly"
 	case aferrors.ExitConfiguration:
-		return "the manifest or the configuration is wrong, so fix the file rather than retrying"
+		return "antifailure.yaml or another setting is wrong, so fix it and do not just retry"
 	case aferrors.ExitAuth:
 		return "authentication or authorisation failed"
 	case aferrors.ExitProvider:
-		return "a provider failed, and this class is usually worth retrying"
+		return "an outside service failed, and it usually helps to try again"
 	case aferrors.ExitPolicyDenied:
-		return "the project's own policy refused it, which is the gate working rather than breaking"
+		return "the project's own policy refused it, so the check did its job and nothing is " +
+			"broken"
 	case aferrors.ExitVerification:
-		return "a verification failed, such as masking that left something that still looks real"
+		return "a scan failed, for example because the data still holds something that looks " +
+			"like real personal data"
 	case aferrors.ExitTestFailure:
 		return "the checks ran and something about the change failed them"
 	case aferrors.ExitInterruptedClean:
-		return "nothing was verified: the run was refused or reached no verdict, or the work was interrupted or did not finish"
+		return "nothing was checked: the run was refused or reached no verdict, or the work " +
+			"was interrupted or did not finish"
 	case aferrors.ExitInterruptedDirty:
-		return "it was interrupted with resources still pending cleanup, so run af down or af env reap"
+		return "it was interrupted and some of what it created is still there, so run af down " +
+			"or af env reap"
 	default:
-		return "not a status this build's catalog assigns"
+		return "a status that this version of Antifailure does not use"
 	}
 }
 
@@ -317,39 +322,39 @@ func explainErrorSummary(out errorExplanation) string {
 	var b strings.Builder
 	switch {
 	case len(out.Asked) == 0 && out.ExitCode == nil:
-		return "Nothing was asked about. Pass a code such as AF-DB-006, the error text to " +
-			"read codes out of, or the process exit status."
+		return "Nothing was asked about. Pass a code such as AF-DB-006, the error text, or " +
+			"the exit code."
 	case len(out.Asked) == 0:
 		fmt.Fprintf(&b, "No Antifailure error code was given or found. ")
 	case len(out.Entries) == 1:
 		e := out.Entries[0]
-		fmt.Fprintf(&b, "%s is a %s error. %s Retrying the identical operation %s. ",
+		fmt.Fprintf(&b, "%s is a %s error. %s Trying the same thing again %s. ",
 			e.Code, e.Area, e.NextStep,
 			retryWord(e.Retryable))
 	default:
-		fmt.Fprintf(&b, "%d %s explained below, worst read first in the order you gave them. ",
+		fmt.Fprintf(&b, "%d %s explained below, in the order you gave them. ",
 			out.Shown, plural(out.Shown, "code is", "codes are"))
 	}
 	if len(out.Unknown) > 0 {
 		fmt.Fprintf(&b,
-			"%s not in this build's catalog, which usually means a newer engine produced "+
-				"it; check the version. ", strings.Join(out.Unknown, ", "))
+			"%s not known to this version of Antifailure. A newer version probably wrote it, "+
+				"so check the version. ", strings.Join(out.Unknown, ", "))
 	}
 	if out.ExitCode != nil {
 		fmt.Fprintf(&b, "Exit status %d means %s. ", out.ExitCode.Code, out.ExitCode.Means)
 	}
 	if len(out.Asked) > 0 && len(out.Entries) == 0 && len(out.Unknown) == 0 {
-		b.WriteString("Not every failure carries a code: a crash, a runtime error inside " +
-			"your own application and a network timeout all reach you without one. ")
+		b.WriteString("Not every failure has a code. A crash, an error inside your own app " +
+			"and a network timeout have none. ")
 	}
 	return strings.TrimSpace(b.String())
 }
 
 func retryWord(retryable bool) string {
 	if retryable {
-		return "unchanged could succeed"
+		return "without a change could work"
 	}
-	return "unchanged will fail the same way, so change something first"
+	return "without a change will fail the same way, so change something first"
 }
 
 // -----------------------------------------------------------------------
@@ -363,13 +368,13 @@ func newExplainConfigTool(p *Project) *Tool {
 		Title:    "Show this project's settings",
 		ReadOnly: true,
 		Description: "Show the settings this project runs with, including every default. Use " +
-			"it to answer why a host is blocked, why a check did not run, or which " +
-			"limit decided a result. Call it before you suggest a change to " +
-			"antifailure.yaml, and after a result you did not expect. It only reads " +
-			"antifailure.yaml, so it works with no environment running and changes " +
-			"nothing. It never returns a secret value, only variable names and where " +
-			"each value would come from. It also leaves out the text of migrate and " +
-			"seed commands, invariant SQL and oracle request bodies.",
+			"it to answer why a host is blocked, why a check did not run, or which limit " +
+			"decided a result. Call it before you suggest a change to antifailure.yaml, " +
+			"and after a result you did not expect. It only reads antifailure.yaml, so it " +
+			"needs no app copy and changes nothing. It never returns a secret value, only " +
+			"variable names and where each value would come from. It also leaves out the " +
+			"text of migrate and seed commands, the SQL and descriptions of your data " +
+			"rules, and the bodies of the requests under oracle.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -381,13 +386,16 @@ func newExplainConfigTool(p *Project) *Tool {
 						"all", "services", "database", "egress", "checks",
 						"policy", "personas", "invariants", "workflows",
 					},
-					Description: "Optional, default all. Return one part only. services: what the " +
-						"environment runs. database: the provider, the golden and the masking " +
-						"file. egress: the network rules, in the order they apply. checks: " +
-						"whether migration tests, query comparison, oracle and fidelity are on, " +
-						"and their settings. policy: the limits and levels that decide a result. " +
-						"personas, invariants and workflows: the test users, data checks and " +
-						"browser tests, by name.",
+					Description: "Optional, default all. Return one part only. services: what " +
+						"the app copy runs. database: where it comes from, the settings " +
+						"of the safe database copy (golden) and the file with the masking " +
+						"rules. egress: the rules for outside calls, in the order the " +
+						"file has them. checks: whether four checks are on, with their " +
+						"settings. They are migration tests, query comparison, the " +
+						"comparison with the old version (oracle) and how closely the " +
+						"copy matches production (fidelity). policy: the limits and " +
+						"levels that decide a result. personas, invariants and workflows: " +
+						"the test users, data rules and tasks, by name.",
 				},
 			},
 		},
@@ -431,6 +439,7 @@ type declaredServiceDoc struct {
 	Path          string   `json:"path,omitempty"`
 	Build         string   `json:"build_strategy,omitempty"`
 	HealthPath    string   `json:"health_path,omitempty"`
+	Optional      bool     `json:"optional,omitempty"`
 	HealthTimeout string   `json:"health_timeout,omitempty"`
 	Schedule      string   `json:"schedule,omitempty"`
 	HasMigrate    bool     `json:"runs_migrations"`
@@ -515,26 +524,28 @@ type personaDoc struct {
 }
 
 type declaredInvariantDoc struct {
-	Name string `json:"name"`
-	// Description is the manifest's own sentence. The SQL is not reproduced.
-	Description string `json:"description,omitempty"`
+	Name        string `json:"name"`
 	SQLWithheld bool   `json:"sql_withheld"`
+	// MustHappen says the statement selects what a run must have done, and
+	// Always that a break counts even when it heals.
+	MustHappen bool `json:"must_happen,omitempty"`
+	Always     bool `json:"always,omitempty"`
 }
 
 func describeConfiguration(p *Project, section string) *configurationDoc {
 	if section == "" {
 		section = "all"
 	}
-	m := p.Manifest
+	m := report.SharedSettings(p.Manifest)
 	out := &configurationDoc{
 		Kind: "effective_configuration", Section: section,
 		Application:     neutralize(m.Name, 200),
 		ManifestVersion: m.Version,
 		Withheld: []string{
 			"every secret value, because a value is a credential and a variable name is not",
-			"the text of migrate, seed and service commands, and of every invariant's SQL, " +
-				"because they are free form text from the repository",
-			"oracle probe headers and bodies, for the same reason",
+			"the text of migrate, seed and service commands, and the SQL and description of " +
+				"every data rule, because they are free text from the repository",
+			"the headers and bodies of the requests under oracle, for the same reason",
 		},
 	}
 	want := func(name string) bool { return section == "all" || section == name }
@@ -581,14 +592,10 @@ func describeConfiguration(p *Project, section string) *configurationDoc {
 		}
 	}
 	if want("invariants") {
-		for i, inv := range m.Invariants {
-			if i >= maxInvariantsShown {
-				break
-			}
+		for _, inv := range m.Invariants {
 			out.Invariants = append(out.Invariants, declaredInvariantDoc{
 				Name:        neutralize(inv.Name, maxIdentifierBytes),
-				Description: neutralize(inv.Description, 300),
-				SQLWithheld: true,
+				SQLWithheld: true, MustHappen: inv.MustHappen, Always: inv.Always,
 			})
 		}
 	}
@@ -606,6 +613,7 @@ func describeService(s schema.Service) declaredServiceDoc {
 		Name: neutralize(s.Name, maxIdentifierBytes), Kind: string(s.Kind),
 		Port:          s.Port,
 		HealthPath:    neutralize(s.HealthPath, 200),
+		Optional:      s.Optional,
 		HealthTimeout: neutralize(s.HealthTimeout, 40),
 		Schedule:      neutralize(s.Schedule, 100),
 		HasMigrate:    s.Migrate != "",
@@ -635,14 +643,14 @@ func describeService(s schema.Service) declaredServiceDoc {
 func describeEgressConfig(e *schema.Egress) *egressConfigDoc {
 	doc := &egressConfigDoc{
 		Rules: []egressRuleDoc{},
-		Note: "The rules are listed as the manifest writes them, which is not the order " +
-			"they decide in. Use inspect_egress_firewall for the resolved policy in " +
-			"decision order and to ask what would happen to a request you name.",
+		Note: "The rules are listed as antifailure.yaml writes them, which is not the order " +
+			"they decide in. Use inspect_egress_firewall to see them in the order that " +
+			"decides, and to ask what would happen to a request you name.",
 	}
 	if e == nil {
 		doc.Default = "deny"
-		doc.Note = "This manifest declares no egress block, so the environment reaches " +
-			"nothing on the network. " + doc.Note
+		doc.Note = "antifailure.yaml has no egress block, so the app copy reaches nothing " +
+			"outside. " + doc.Note
 		return doc
 	}
 	doc.Default = string(e.Default)
@@ -687,7 +695,7 @@ func describeChecks(m *schema.Manifest) *checksDoc {
 	}
 	doc.Insights = ins
 	if !ins.Enabled {
-		doc.Off = append(doc.Off, "insights, so no migration is rehearsed and no query is compared")
+		doc.Off = append(doc.Off, "insights, so no migration is tested and no query is compared")
 	}
 
 	if o := m.Oracle; o != nil {
@@ -697,7 +705,7 @@ func describeChecks(m *schema.Manifest) *checksDoc {
 			FailOn: neutralize(o.FailOn, 20),
 		}
 		if oc.FailOn == "" {
-			oc.FailOn = "none, so every difference is reported and none of them fails"
+			oc.FailOn = nothingFails
 		}
 		for i, pr := range o.Probes {
 			if i >= maxProbesReported {
@@ -707,7 +715,8 @@ func describeChecks(m *schema.Manifest) *checksDoc {
 		}
 		doc.Oracle = oc
 		if !oc.Enabled {
-			doc.Off = append(doc.Off, "the oracle, so this change is not compared against the release it replaces")
+			doc.Off = append(doc.Off, "oracle, so this change is not compared with the "+
+				"version it replaces")
 		}
 	}
 
@@ -718,7 +727,8 @@ func describeChecks(m *schema.Manifest) *checksDoc {
 		}
 		doc.Fidelity = fc
 		if !fc.Enabled {
-			doc.Off = append(doc.Off, "the fidelity inventory, so nothing measures how close the copy is")
+			doc.Off = append(doc.Off, "fidelity, so nothing measures how closely the app copy "+
+				"matches production")
 		}
 	}
 	return doc
@@ -749,6 +759,8 @@ func describePolicyConfig(p report.Policy) *policyDoc {
 			{Rule: "coverage", Level: string(p.Coverage)},
 			{Rule: "check_failed", Level: string(p.CheckFailed)},
 			{Rule: "unevaluated", Level: string(p.Unevaluated)},
+			{Rule: "must_happen", Level: string(p.MustHappen)},
+			{Rule: "invariant_healed", Level: string(p.InvariantHealed)},
 		},
 	}
 }
@@ -756,28 +768,28 @@ func describePolicyConfig(p report.Policy) *policyDoc {
 func configurationSummary(p *Project, doc *configurationDoc, section string) string {
 	var b strings.Builder
 	m := p.Manifest
-	fmt.Fprintf(&b, "%s declares %d %s", doc.Application,
+	fmt.Fprintf(&b, "%s declares %d %s", aName(doc.Application),
 		len(m.Services), plural(len(m.Services), "service", "services"))
 	if m.Database != nil {
-		fmt.Fprintf(&b, " against %s Postgres %d", m.Database.Provider, m.Database.Version)
+		fmt.Fprintf(&b, " against %s Postgres %d", aName(string(m.Database.Provider)), m.Database.Version)
 	}
 	rules := 0
 	def := "deny"
 	if m.Egress != nil {
 		rules, def = len(m.Egress.Rules), string(m.Egress.Default)
 	}
-	fmt.Fprintf(&b, ", with the network defaulting to %s and %d %s named. ",
-		def, rules, plural(rules, "host rule", "host rules"))
+	fmt.Fprintf(&b, ". Outside calls are set to %s by default, and %d %s listed. ",
+		aName(def), rules, plural(rules, "rule for a host is", "rules for hosts are"))
 
 	if doc.Checks != nil && len(doc.Checks.Off) > 0 {
-		fmt.Fprintf(&b, "Turned off in this manifest: %s. ", strings.Join(doc.Checks.Off, "; "))
+		fmt.Fprintf(&b, "Turned off in antifailure.yaml: %s. ", strings.Join(doc.Checks.Off, "; "))
 	}
 	if section != "all" {
 		fmt.Fprintf(&b, "Only the %s section was asked for. ", section)
 	}
-	b.WriteString("Every value here is the resolved one, defaults included, so a setting " +
-		"absent from antifailure.yaml still appears with what it actually resolves to. " +
-		"No secret value passes through this tool.")
+	b.WriteString("Every value here is the one that is used, defaults included. A setting " +
+		"that antifailure.yaml leaves out still appears. No secret value passes through " +
+		"this tool.")
 	return b.String()
 }
 
@@ -885,8 +897,8 @@ func planChecks(ctx context.Context, analyse analyseChange, base, head string) (
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
 			Detail: "The diff could not be read, so nothing here says what this change " +
-				"touches. The usual cause is a base ref this checkout does not have, " +
-				"which happens in a shallow clone; name one it does have as base.",
+				"touches. The usual cause is that this checkout does not have the base " +
+				"branch, because the clone is shallow. Pass a ref that it has as base.",
 			Retryable: true,
 			wrapped:   err,
 		}
@@ -934,8 +946,8 @@ func planChecks(ctx context.Context, analyse analyseChange, base, head string) (
 	for i, f := range profile.Facts {
 		if i >= maxFactsReported {
 			out.Note = fmt.Sprintf(
-				"%d facts were produced and the first %d are shown. The plan above covers "+
-					"all of them; run af change for the rest.", out.FactsTotal, maxFactsReported)
+				"%d facts were found and the first %d are shown. The plan above covers all of "+
+					"them. Run af change for the rest.", out.FactsTotal, maxFactsReported)
 			break
 		}
 		path, _ := safePath(f.Path)
@@ -973,7 +985,7 @@ func changeSummary(profile *change.Profile, doc *changePlanDoc) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d changed %s between %s and %s. ",
 		profile.Files, plural(profile.Files, "path", "paths"),
-		orUnnamed(doc.Base), orUnnamed(doc.Head))
+		aName(orUnnamed(doc.Base)), aName(orUnnamed(doc.Head)))
 
 	willRun, gaps := slices.Clone(profile.OwnChecks), []string(nil)
 	for _, s := range doc.Plan {
@@ -987,25 +999,23 @@ func changeSummary(profile *change.Profile, doc *changePlanDoc) string {
 	if len(willRun) == 0 {
 		b.WriteString("No check will run for this change. ")
 	} else {
-		fmt.Fprintf(&b, "These will run: %s. ", strings.Join(willRun, ", "))
+		fmt.Fprintf(&b, "These will run: %s. ", strings.Join(checkedNames(willRun), ", "))
 	}
 	if len(gaps) > 0 {
 		fmt.Fprintf(&b,
-			"This change touches something %s %s cover and this project configures "+
-				"neither, so nothing is going to look at it. ",
-			plural(len(gaps), "the check", "the checks"), strings.Join(gaps, " and "))
+			"This change touches something that %s %s would cover, and this project has not "+
+				"set that up, so nothing will look at it. ",
+			plural(len(gaps), "the check", "the checks"), strings.Join(checkedNames(gaps), " and "))
 	}
 	if doc.EverythingSelected {
-		b.WriteString("Every check is held because the classification was incomplete " +
-			"rather than because the diff selected each one: a path no rule recognises " +
-			"selects everything, which is the fail safe direction. ")
+		b.WriteString("Every check is selected, because some changed files could not be " +
+			"matched to a check. A file that no rule recognizes selects every check. ")
 	}
 	if doc.DiffTruncated {
-		b.WriteString("The diff was larger than this analysis reads, so the classification " +
-			"is incomplete and every check is held for that reason. ")
+		b.WriteString("The diff was larger than this tool reads, so every check is selected. ")
 	}
 	if len(doc.Unclassified) > 0 {
-		fmt.Fprintf(&b, "%d %s no rule claimed, listed under unclassified_paths. ",
+		fmt.Fprintf(&b, "%d %s that no rule recognizes, listed under unclassified_paths. ",
 			len(profile.Unclassified),
 			plural(len(profile.Unclassified), "path is one", "paths are ones"))
 	}
@@ -1030,20 +1040,20 @@ func newInvariantsTool(p *Project, run runInvariants) *Tool {
 	return &Tool{
 		Name:  "check_data_invariants",
 		Title: "Check that the data is still correct",
-		// Read only, and enforced rather than promised: every statement runs
-		// inside a transaction Postgres opened READ ONLY, so a write is
-		// refused by the database rather than trusted not to happen.
-		ReadOnly: true,
-		Description: "Run this project's invariants against the environment's database and " +
-			"report which ones fail. An invariant is a SQL query that must return no " +
-			"rows, such as orders with no customer. Use it after a migration, after a " +
-			"workflow fails, or while you write an invariant. It catches a flow that " +
-			"looks fine on screen and saves bad data. Needs a running environment. " +
-			"Each query runs in a read-only transaction, so it changes nothing. It " +
-			"returns which invariant failed, how many rows came back and their column " +
-			"names. It never returns the rows, because they come from a copy of " +
-			"production. To see them, a person can run af invariants. A project with " +
-			"no invariants gets INCONCLUSIVE, because nothing was checked.",
+		// Not read only, because it brings the copy up to date with the code first.
+		// The statements are: each runs inside a transaction Postgres opened READ
+		// ONLY, so a write is refused by the database.
+		Description: "Run this project's data rules (invariants in antifailure.yaml) against " +
+			"the app copy's database and report which ones fail. A data rule is a SQL " +
+			"query that must return no rows, such as orders with no customer. Use it " +
+			"after a migration, after a task fails, or while you write a data rule. It " +
+			"catches a flow that looks fine on screen and saves bad data. Needs a running " +
+			"app copy. Each query runs in a read-only transaction. If you edited the " +
+			"code, it first rebuilds the services that changed and keeps the database. It " +
+			"shows up to 60 results, broken rules first, with names and row counts. It " +
+			"never returns the rows, because they come from a copy of production. To see " +
+			"them, a person can run af invariants. A project with no data rules gets " +
+			"INCONCLUSIVE, because nothing was checked.",
 		Input: &Schema{
 			Type:       "object",
 			Required:   []string{"project_id"},
@@ -1079,11 +1089,12 @@ type invariantsResult struct {
 	// instead of concluding there were none.
 	RowsWithheld bool   `json:"rows_withheld"`
 	EvidenceNote string `json:"evidence_note,omitempty"`
+	// Copy says which code the running copy had. Absent when the call used no copy.
+	Copy *copyDoc `json:"copy,omitempty"`
 }
 
 type invariantResultDoc struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
+	Name string `json:"name"`
 	// Held is meaningless when Error is set, which is why Violated is a field
 	// of its own rather than the negation of Held.
 	Held     bool `json:"held"`
@@ -1092,10 +1103,9 @@ type invariantResultDoc struct {
 	Rows int `json:"rows_returned"`
 	// More reports that the statement returned more rows than were collected,
 	// so Rows is a floor rather than the count.
-	More       bool     `json:"more_rows_than_collected,omitempty"`
-	Columns    []string `json:"columns,omitempty"`
-	Error      string   `json:"error,omitempty"`
-	DurationMS int64    `json:"duration_ms"`
+	More       bool   `json:"more_rows_than_collected,omitempty"`
+	Error      string `json:"error,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
 	// Checks is how many times a polled invariant was evaluated, present only
 	// for one with a timeout. TimedOut says the timeout passed while the
 	// invariant still returned rows, and WaitedMS is the time from the first
@@ -1105,10 +1115,40 @@ type invariantResultDoc struct {
 	TimedOut bool  `json:"timed_out,omitempty"`
 }
 
+// A violation on either side comes first even if the other side has no answer.
+func ruleRank(broken, unchecked bool) int {
+	if broken {
+		return 0
+	}
+	if unchecked {
+		return 1
+	}
+	return 2
+}
+
+// rankRules sorts a private copy and counts only the part the reader cannot see.
+func rankRules[T any](rows []T, limit int, rank func(T) int) string {
+	slices.SortStableFunc(rows, func(a, b T) int { return rank(a) - rank(b) })
+	if len(rows) <= limit {
+		return ""
+	}
+	var hidden [3]int
+	for _, r := range rows[limit:] {
+		hidden[rank(r)]++
+	}
+	return fmt.Sprintf("%d more omitted (%d broken, %d not checked, %d held).", len(rows)-limit, hidden[0], hidden[1], hidden[2])
+}
+
+func rankedInvariants(results []env.InvariantResult, limit int) ([]env.InvariantResult, string) {
+	rows := env.SharedInvariants(results)
+	note := rankRules(rows, limit, func(r env.InvariantResult) int { return ruleRank(r.Violated(), r.Error != "") })
+	return rows, note
+}
+
 func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *Fault) {
 	out := invariantsResult{
 		Kind: "invariant_check", Results: []invariantResultDoc{},
-		Declared: len(p.Manifest.Invariants), RowsWithheld: true,
+		Declared: len(invariant.Rules(p.Manifest.Invariants)), RowsWithheld: true,
 	}
 
 	if out.Declared == 0 {
@@ -1116,40 +1156,44 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 		// reporting that as PASS is the monitoring failure this whole product
 		// exists to refuse.
 		out.Verdict = VerdictInconclusive
-		out.Summary = "This project declares no invariants, so nothing was asked of the " +
-			"data and this says nothing about it. Add an invariants block to " +
-			"antifailure.yaml: a read only statement that must return no rows."
+		out.Summary = "This project has no data rules (invariants in antifailure.yaml), so " +
+			"nothing was checked and this says nothing about the data. Add one under " +
+			"invariants: a read-only SQL query that must return no rows."
+		if n := len(invariant.MustHappen(p.Manifest.Invariants)); n > 0 {
+			out.Summary = fmt.Sprintf("This project has no data rule that must hold, so nothing was "+
+				"checked. It has %d with must_happen, which only a run can answer: use "+
+				"run_browser_workflows.", n)
+		}
 		return out, nil
 	}
 
+	ctx, use := withCopyUse(ctx)
 	results, available, err := run(ctx)
+	if fault := notCurrentFault(err); fault != nil {
+		return nil, fault
+	}
 	out.Asked = available
 	if !available {
 		out.Verdict = VerdictInconclusive
-		out.Unavailable = invariantsUnavailable(err)
-		out.Summary = "The invariants could not be put to the database, so this says " +
-			"nothing about the data. " + out.Unavailable
+		out.Unavailable, out.Copy = invariantsUnavailable(err), use.answer()
+		out.Summary = "The data rules could not be run on the database, so this says nothing " +
+			"about the data. " + out.Unavailable
 		return out, nil
 	}
 
-	for _, r := range results {
+	rows, omitted := rankedInvariants(results, maxInvariantsShown)
+	for n, r := range rows {
+		name := neutralize(r.Name, maxIdentifierBytes)
+		if strings.TrimSpace(name) == "" {
+			name = fmt.Sprintf("unnamed rule %d", n+1)
+		}
 		doc := invariantResultDoc{
-			Name:        neutralize(r.Name, maxIdentifierBytes),
-			Description: neutralize(r.Description, 300),
-			Held:        r.Held, Violated: r.Violated(),
-			Rows: len(r.Rows), More: r.More,
+			Name: name,
+			Held: r.Held, Violated: r.Violated(),
+			Rows: report.RowCount(r.Rows, r.WithheldRows), More: r.More,
 			Error:      invariantNotAsked(r.Error),
 			DurationMS: r.DurationMs,
 			Checks:     r.Attempts, WaitedMS: r.WaitedMs, TimedOut: r.TimedOut,
-		}
-		for i, c := range r.Columns {
-			if i >= 32 {
-				break
-			}
-			// A column name is a bounded identifier and is treated as one.
-			// The VALUES underneath it are not reported at all.
-			safe, _ := safeIdentifier(c)
-			doc.Columns = append(doc.Columns, safe)
 		}
 		switch {
 		case r.Error != "":
@@ -1173,7 +1217,7 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 	switch {
 	case out.Violated > 0:
 		out.Verdict = VerdictFail
-	case out.Errored > 0:
+	case out.Errored > 0 || len(results) < out.Declared:
 		out.Verdict = VerdictInconclusive
 	default:
 		out.Verdict = VerdictPass
@@ -1189,8 +1233,12 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 		{Name: "invariants_errored", Value: float64(out.Errored), Unit: "invariants"},
 	}
 	out.Summary = invariantsSummary(out)
-	out.EvidenceNote = "Run af invariants for the same questions with the offending rows " +
-		"printed, which this result withholds."
+	if out.Truncated {
+		out.Summary += " " + omitted + " Run af invariants locally to see them."
+	}
+	out.Verdict, out.Summary, out.Copy = use.settled(ctx, p, out.Verdict, out.Summary)
+	out.EvidenceNote = "Run af invariants to check the same rules and see the rows that break " +
+		"them. This result leaves the rows out."
 	return out, nil
 }
 
@@ -1209,17 +1257,17 @@ func invariantNotAsked(err string) string {
 
 func invariantsUnavailable(err error) string {
 	if err == nil {
-		return "No environment is running for this branch, so there is no database to ask. " +
-			"Bring one up with af up."
+		return "No app copy is running for this branch, so there is no database to check. " +
+			"Start one with af up."
 	}
-	return withCause("The environment's database could not be reached.", err)
+	return withCause("The app copy's database could not be reached.", err)
 }
 
 func invariantsSummary(out invariantsResult) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Asked %d %s of the environment's data: %d held, %d violated, %d could "+
-		"not be evaluated. ",
-		out.Declared, plural(out.Declared, "invariant", "invariants"),
+	fmt.Fprintf(&b, "Checked %d %s on the app copy's data: %d held, %d broken, %d could not "+
+		"be checked. ",
+		out.Declared, plural(out.Declared, "data rule", "data rules"),
 		out.Held, out.Violated, out.Errored)
 
 	switch {
@@ -1227,19 +1275,21 @@ func invariantsSummary(out invariantsResult) string {
 		var broken []string
 		for _, r := range out.Results {
 			if r.Violated && len(broken) < 5 {
-				broken = append(broken, r.Name)
+				broken = append(broken, aName(r.Name))
 			}
 		}
-		fmt.Fprintf(&b, "The data is wrong: %s returned rows and must not. ",
-			strings.Join(broken, ", "))
-	case out.Errored > 0:
-		b.WriteString("Nothing was shown to be broken, and something could not be asked, " +
-			"so this is INCONCLUSIVE rather than a pass. ")
+		fmt.Fprintf(&b, "%s returned rows. ", strings.Join(broken, ", "))
+		if rest := out.Violated - len(broken); rest > 0 {
+			fmt.Fprintf(&b, "%d other rules failed. ", rest)
+		}
+	case out.Errored > 0 || out.Held < out.Declared:
+		b.WriteString("No rule was shown to be broken, but at least one could not be checked. " +
+			"So this is INCONCLUSIVE and not a pass. ")
 	default:
-		b.WriteString("Every declared invariant holds. ")
+		b.WriteString("Every data rule holds. ")
 	}
-	b.WriteString("The rows themselves are not reproduced here, because they come out of " +
-		"a copy of production; the count and the column names are.")
+	b.WriteString("The rows are not shown here, because they come from a copy of production. " +
+		"Only the count is shown.")
 	return b.String()
 }
 
@@ -1257,16 +1307,16 @@ func newCompareReleasesTool(p *Project, eng *Engine, compare compareReleases) *T
 		// and removed again before it returns.
 		ReadOnly: false,
 		Description: "Run your change next to the version it replaces and report every " +
-			"difference in the responses and the database. Use it to find changes you " +
-			"did not mean to make. It starts a second environment from the old " +
-			"version, on the same masked data, and sends both the same requests. A " +
-			"field or row your change no longer returns is critical. An extra field " +
-			"is minor. It takes many minutes and needs a second environment, so it " +
-			"returns a run_id at once. Poll it with get_rehearsal_run, or stop it " +
-			"with cancel_rehearsal_run. INCONCLUSIVE means the comparison did not " +
-			"finish, so it says nothing about your change. It returns which request " +
-			"and field differed, and the kind of difference. It never returns the two " +
-			"values. The second environment is always deleted at the end.",
+			"difference in the responses and the database. Use it to find changes you did " +
+			"not mean to make. It starts a second app copy from the old version, on the " +
+			"same database copy with personal details replaced, and sends both the same " +
+			"requests. A field or row your change no longer returns is critical. An extra " +
+			"field is minor. It takes many minutes, so it returns a run_id at once. Poll " +
+			"it with get_rehearsal_run, or stop it with cancel_rehearsal_run. " +
+			"INCONCLUSIVE means the comparison did not finish, so it says nothing about " +
+			"your change. It returns which request and field differed, and the kind of " +
+			"difference. It never returns the two values. The second app copy is always " +
+			"deleted at the end.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -1293,9 +1343,9 @@ func newCompareReleasesTool(p *Project, eng *Engine, compare compareReleases) *T
 				// run, because it is knowable now and the caller can act on it.
 				return nil, &Fault{
 					Code: FaultSafetyUnavailable,
-					Detail: "This project declares no oracle probes, so there is nothing to " +
-						"send to either side and no comparison to make. Add an oracle block " +
-						"with probes to antifailure.yaml first.",
+					Detail: "antifailure.yaml lists no requests under oracle, so there is " +
+						"nothing to send to the two versions and nothing to compare. Add " +
+						"an oracle block with probes to antifailure.yaml first.",
 				}
 			}
 			baseRef, _ := args["baseline_ref"].(string)
@@ -1316,15 +1366,15 @@ func runComparison(
 	if eng.Cancelled(ctx, runID) {
 		return "", nil, faultf(FaultRunNotCancellable, "This run was cancelled before it started.")
 	}
-	eng.Phase(ctx, runID, "bringing the baseline up beside the candidate")
+	eng.Phase(ctx, runID, "starting the old version beside your change")
 
 	res, err := compare(ctx, baseRef)
 	if err != nil {
 		return "", nil, &Fault{
 			Code: FaultSafetyUnavailable,
 			Detail: "The comparison could not be completed, so it says nothing about the " +
-				"change. It needs a baseline revision this checkout can resolve and enough " +
-				"room for a second environment.",
+				"change. It needs a ref of the old version that this checkout has, and " +
+				"enough room for a second app copy.",
 			Retryable: true,
 			wrapped:   err,
 		}
@@ -1347,7 +1397,7 @@ func runComparison(
 		return "", nil, &Fault{
 			Code: FaultSafetyUnavailable,
 			Detail: "This project's oracle.fail_on is not one of none, minor, major or " +
-				"critical, so there is no threshold to judge a difference against.",
+				"critical, so there is no limit to judge a difference by.",
 		}
 	}
 
@@ -1383,19 +1433,19 @@ func comparisonFindings(in []oracle.Finding, threshold oracle.Severity) []report
 		if threshold != 0 && f.Severity >= threshold {
 			level = report.LevelFail
 		}
-		fix := "If this difference is the change you meant to make, nothing needs doing. " +
-			"If it is not, it is a regression the baseline did not have."
+		fix := "If this difference is the change you meant to make, nothing needs doing. If " +
+			"it is not, your change broke something that worked before."
 		if f.Hint != "" {
 			fix = digestFix(f.Hint)
 		}
 		where, _ := safeIdentifier(f.Where)
 		out = append(out, report.Finding{
 			Rule: "oracle_" + string(f.Kind), Level: level,
-			Title: fmt.Sprintf("%s: %s.", f.SeverityName, comparisonTitle(f.Kind)),
+			Title: fmt.Sprintf("%s: %s.", aName(f.SeverityName), comparisonTitle(f.Kind)),
 			Where: where,
 			Detail: comparisonDetail(f) +
-				" The two values are not reproduced here, because they are a response body " +
-				"or a row from a copy of production. Read them with af oracle.",
+				" The two values are not shown here, because they come from a response or a " +
+				"row in a copy of production. Read them with af oracle.",
 			Fix: fix,
 		})
 	}
@@ -1414,13 +1464,14 @@ func digestFix(hint string) string {
 		entries = append(entries, "`"+m[1]+"`")
 	}
 	if len(entries) == 0 {
-		return "This looks like a value that each side computes for itself, so it differs on every build. " +
-			"Run 'af oracle' in a terminal to read which entry to add to oracle.ignore.fields."
+		return "This looks like a value that each version makes for itself, so it differs " +
+			"every time. Run 'af oracle' in a terminal to read which entry to add to " +
+			"oracle.ignore.fields."
 	}
-	return "This looks like a salted secret or a chain digest, which each side computes for itself, so it differs " +
-		"on every build. If that is what it is, add " + strings.Join(entries, " and ") + " to oracle.ignore.fields. " +
-		"The entry applies to that name in every table and every response, so confirm that nothing else by that " +
-		"name matters first."
+	return "This looks like a secret or a checksum that each version makes for itself, so it " +
+		"differs every time. If that is what it is, add " + strings.Join(entries, " and ") + " to " +
+		"oracle.ignore.fields. The entry applies to that name in every table and " +
+		"every response, so first make sure that nothing else with that name matters."
 }
 
 // responsePath is a place in a JSON response without a space, so it is not a sentence.
@@ -1435,22 +1486,22 @@ func comparisonDetail(f oracle.Finding) string {
 	phase := ""
 	switch f.Phase {
 	case oracle.PhaseMigration:
-		phase = " It was already there before any request was sent, so it is what the two " +
-			"sets of migrations did rather than what the two applications did."
+		phase = " It was already there before any request was sent, so the migrations of the " +
+			"two versions caused it, and not the two apps."
 	case oracle.PhaseTraffic:
-		phase = " It appeared while the requests were running, so it is what the two " +
-			"applications did rather than what the migrations did."
+		phase = " It appeared while the requests were running, so the two apps caused it, and " +
+			"not the migrations."
 	}
 	switch f.Kind {
 	case oracle.KindRowMissing, oracle.KindRowExtra, oracle.KindRowChanged:
-		return "One row differs. It is identified by its primary key, which is a value out " +
-			"of the database and is not repeated here." + phase
+		return "One row differs. Its primary key is a value from the database, so it is not " +
+			"shown here." + phase
 	}
 	if f.Path == "" {
 		return strings.TrimSpace(phase)
 	}
 	if !responsePath.MatchString(f.Path) {
-		return "The place in the response is held back, because the application names it." + phase
+		return "The place in the response is left out, because the app chooses its name." + phase
 	}
 	return "At " + f.Path + " in the response." + phase
 }
@@ -1460,17 +1511,17 @@ func comparisonTitle(k oracle.Kind) string {
 	case oracle.KindTransport:
 		return "one side answered and the other did not"
 	case oracle.KindStatusClass:
-		return "the status moved between the success, client error and server error classes"
+		return "the status changed between success, client error and server error"
 	case oracle.KindStatus:
-		return "the status changed inside its class"
+		return "the status changed, and it is still the same kind of status"
 	case oracle.KindContentType:
-		return "the response changed media type"
+		return "the response changed its content type"
 	case oracle.KindHeader:
 		return "a compared header changed"
 	case oracle.KindBodyMissing:
-		return "the candidate stopped returning something the baseline returned"
+		return "your change no longer returns something that the old version returned"
 	case oracle.KindBodyExtra:
-		return "the candidate returned something the baseline did not"
+		return "your change returned something that the old version did not"
 	case oracle.KindBodyType:
 		return "a value changed type"
 	case oracle.KindBodyValue:
@@ -1480,19 +1531,19 @@ func comparisonTitle(k oracle.Kind) string {
 	case oracle.KindBodyOrder:
 		return "an array has the same members in a different order"
 	case oracle.KindBodyBytes:
-		return "a non JSON body did not match"
+		return "a response that is not JSON did not match"
 	case oracle.KindBodyParse:
-		return "a body declared JSON does not parse on one side"
+		return "a response that says it is JSON could not be read on one side"
 	case oracle.KindRowMissing:
-		return "the candidate did not write a row the baseline wrote"
+		return "your change did not write a row that the old version wrote"
 	case oracle.KindRowExtra:
-		return "the candidate wrote a row the baseline did not"
+		return "your change wrote a row that the old version did not"
 	case oracle.KindRowChanged:
-		return "a row present on both sides has columns that disagree"
+		return "a row exists on both sides and its values differ"
 	case oracle.KindTableMissing:
-		return "the candidate does not have a table the baseline has"
+		return "your change does not have a table that the old version has"
 	case oracle.KindTableExtra:
-		return "the candidate has a table the baseline does not"
+		return "your change has a table that the old version does not"
 	case oracle.KindColumns:
 		return "a table's columns differ between the two sides"
 	default:
@@ -1525,8 +1576,8 @@ func comparisonMetrics(r *oracle.Result, threshold oracle.Severity) []Metric {
 func comparisonEvidence(res *env.OracleResult) []Evidence {
 	out := []Evidence{{
 		URI: "af://oracle", Kind: "command",
-		Note: "Run af oracle for the full comparison, including the two values this " +
-			"result withholds.",
+		Note: "Run af oracle for the full comparison, with the two values that this result " +
+			"leaves out.",
 	}}
 	if !res.BaselineTornDown {
 		// A leak somebody has to finish by hand. It is evidence rather than a
@@ -1534,8 +1585,8 @@ func comparisonEvidence(res *env.OracleResult) []Evidence {
 		branch, _ := safeIdentifier(res.BaselineBranch)
 		out = append(out, Evidence{
 			URI: "af://environment/" + branch, Kind: "leaked_environment",
-			Note: "The baseline environment may still be up. Remove it with af down and " +
-				"this branch name.",
+			Note: "The app copy of the old version may still be up. Remove it with af down " +
+				"and this branch name.",
 		})
 	}
 	return out
@@ -1579,7 +1630,7 @@ func describeComparison(res *env.OracleResult) *comparisonDoc {
 			break
 		}
 		name, _ := safeIdentifier(pr.Name)
-		doc.Probes = append(doc.Probes, fmt.Sprintf("%s: baseline %d, candidate %d, %d %s",
+		doc.Probes = append(doc.Probes, fmt.Sprintf("%s: old version %d, your change %d, %d %s",
 			name, pr.Baseline.Status, pr.Candidate.Status,
 			pr.Findings, plural(pr.Findings, "difference", "differences")))
 	}
@@ -1605,17 +1656,17 @@ func describeIgnored(ig oracle.Ignored) []string {
 			neutralize(strings.Join(ig.Headers, ", "), 300)))
 	}
 	if len(ig.Fields) > 0 {
-		out = append(out, fmt.Sprintf("%d field %s from the manifest: %s",
+		out = append(out, fmt.Sprintf("%d field %s from antifailure.yaml: %s",
 			len(ig.Fields), plural(len(ig.Fields), "pattern", "patterns"),
 			neutralize(strings.Join(ig.Fields, ", "), 300)))
 	}
 	out = append(out, fmt.Sprintf(
-		"numbers equal within %g relative tolerance", ig.FloatTolerance))
+		"numbers that differ by less than a fraction of %g", ig.FloatTolerance))
 	for i, n := range ig.Normalisers {
 		if i >= 8 {
 			break
 		}
-		line := fmt.Sprintf("the %s normaliser made %d %s equal",
+		line := fmt.Sprintf("%s: %d %s counted as equal",
 			neutralize(n.Name, 64), n.Count, plural(n.Count, "value", "values"))
 		if n.Widest != "" {
 			// The widest gap absorbed is what turns "timestamps are
@@ -1635,10 +1686,10 @@ func comparisonSummary(
 	var b strings.Builder
 	counts := oracle.Count(r.Findings)
 
-	fmt.Fprintf(&b, "Sent %d %s to both sides from one golden. ",
+	fmt.Fprintf(&b, "Sent %d %s to both versions, which started from the same database copy. ",
 		len(r.Probes), plural(len(r.Probes), "request", "requests"))
 	if len(r.Findings) == 0 {
-		b.WriteString("The two sides were identical on everything compared. ")
+		b.WriteString("The two versions were the same in everything that was compared. ")
 	} else {
 		fmt.Fprintf(&b, "%d %s: %d critical, %d major, %d minor. ",
 			len(r.Findings), plural(len(r.Findings), "difference", "differences"),
@@ -1647,26 +1698,26 @@ func comparisonSummary(
 
 	switch {
 	case native == report.VerdictFail:
-		fmt.Fprintf(&b, "At least one is %s or worse, which this project's oracle.fail_on "+
-			"says stops a merge. ", threshold.String())
+		fmt.Fprintf(&b, "At least one is %s or worse, and oracle.fail_on in antifailure.yaml "+
+			"says that this stops a merge. ", threshold.String())
 	case threshold == 0 && len(r.Findings) > 0:
-		b.WriteString("This project's oracle.fail_on is none, so every difference is " +
-			"reported and none of them fails. Nothing here was judged. ")
+		b.WriteString("oracle.fail_on in antifailure.yaml is none, so every difference is " +
+			"listed and none of them fails. Nothing here was judged. ")
 	case len(r.Findings) > 0:
-		fmt.Fprintf(&b, "None reaches %s, which is where this project's oracle.fail_on "+
-			"stops a merge. ", threshold.String())
+		fmt.Fprintf(&b, "None reaches %s, the level at which oracle.fail_on in "+
+			"antifailure.yaml stops a merge. ", threshold.String())
 	}
 
 	if !res.BaselineTornDown {
-		b.WriteString("The baseline environment may still be up and is named in the " +
-			"evidence; remove it with af down. ")
+		b.WriteString("The app copy of the old version may still be up. The evidence names " +
+			"it. Remove it with af down. ")
 	}
 	if len(r.Notes) > 0 {
 		fmt.Fprintf(&b, "%d %s could not be compared and are named in the detail. ",
 			len(r.Notes), plural(len(r.Notes), "thing", "things"))
 	}
 	if hypothesis != "" {
-		fmt.Fprintf(&b, "Your stated hypothesis, unevaluated: %q.",
+		fmt.Fprintf(&b, "What you said you expected, which nothing checked: %q.",
 			neutralize(hypothesis, 500))
 	}
 	return strings.TrimSpace(b.String())
@@ -1696,10 +1747,11 @@ func (f *orchestratorFactory) analyseChange(
 func (f *orchestratorFactory) invariants(
 	ctx context.Context,
 ) ([]env.InvariantResult, bool, error) {
-	o, err := f.build()
+	o, err := f.current(ctx)
 	if err != nil {
 		return nil, false, err
 	}
+	copyUseOf(ctx).unusedAfterRebuild()
 	results, err := o.RunInvariants(ctx)
 	if err != nil {
 		return nil, false, err

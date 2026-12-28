@@ -5,16 +5,18 @@
 // below and not a claim about anybody's real visitors: a rate from here means
 // "of the people described by that table", and carries its interval.
 
-import { PageSilent, unlessSilent } from './limit.ts';
+import { PageSilent, unlessSilent, whileItLasts } from './limit.ts';
 import type { Request } from 'playwright';
 import type { Viewport } from '../explore.ts';
 import { destructive } from '../explore.ts';
 import { Seeded, fnv1a } from '../random.ts';
 import { fillForm, settle } from './conditions.ts';
-import { find } from './control.ts';
+import { find, patiently } from './control.ts';
 import { template } from './map.ts';
+import { retryNetworkChange } from '../navigate.ts';
+import { MACHINE } from './watch.ts';
 import { rate } from './stats.ts';
-import { doubleSubmit, inBatches, listControls, repeated, trackPosts, type Watched } from './sweep.ts';
+import { doubleSubmit, inBatches, listControls, sentTwice, trackPosts, type Watched } from './sweep.ts';
 import type { OpenOptions, Reading, UIObservation, UserRate } from './types.ts';
 
 export const MIX = {
@@ -109,13 +111,14 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
   const found: UIObservation[] = []; const missing = new Set<string>(); const places = new Set<string>(); const choices: string[] = []; const looked = new Set<string>();
   const p = await o.open({ viewport: user.viewport, colorScheme: user.dark ? 'dark' : 'light', reducedMotion: user.reducedMotion ? 'reduce' : 'no-preference' });
   const { pw, watch } = p;
+  const ends = o.until === undefined ? {} : { until: o.until };
   const took = (r: Reading) => { found.push(...r.observations); for (const m of r.missing) missing.add(m); };
   try {
     let open = 0; let calls = 0;
-    const posts = trackPosts(pw);
+    const posts = await trackPosts(pw);
     const cdp = user.cpu > 1 ? await pw.context().newCDPSession(pw).catch(() => undefined) : undefined;
     await cdp?.send('Emulation.setCPUThrottlingRate', { rate: user.cpu }).catch(() => undefined);
-    await pw.route('**/*', async (route) => {
+    await pw.route('**/*', whileItLasts(async (route) => {
       const r: Request = route.request();
       if (!/^(?:fetch|xhr)$/.test(r.resourceType())) { await route.fallback(); return; }
       open++;
@@ -125,22 +128,33 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
         if (user.network.loses > 0 && fnv1a(`${o.seed}|${user.index}|${calls++}`) % 1000 < user.network.loses * 1000) { watch.owns(r); await route.abort('connectionreset'); return; }
         await route.fallback().catch(() => undefined);
       } finally { open--; }
-    });
+    }));
     const start = o.starts[user.index % o.starts.length]!;
     const origin = new URL(start).origin;
-    await pw.goto(start, { waitUntil: 'load', timeout: 30_000 });
-    for (let step = 0; step < o.steps; step++) {
+    // The page this machine lost while it was being opened, when its network changed.
+    let lost: string | undefined;
+    pw.on('request', (r) => { if (r.isNavigationRequest() && r.frame() === pw.mainFrame()) lost = undefined; });
+    pw.on('requestfailed', (r) => { if (r.isNavigationRequest() && r.frame() === pw.mainFrame() && r.method() === 'GET' && MACHINE.test(r.failure()?.errorText ?? '')) lost = r.url(); });
+    const go = (url: string) => retryNetworkChange(() => pw.goto(url, { waitUntil: 'load', timeout: 30_000 }));
+    /** arrive waits until the page is still. What stands in place of a page this machine
+     *  lost is the browser's own error and no other site, so that page is opened again. */
+    const arrive = async () => {
       await settle(pw, 5_000, 300);
+      for (let i = 0; i < 3 && lost !== undefined && !pw.url().startsWith('http'); i++) { const to = lost; lost = undefined; await go(to).catch(() => undefined); await settle(pw, 5_000, 300); }
+    };
+    await go(start);
+    for (let step = 0; step < o.steps; step++) {
+      await arrive();
       // Off to somebody else's site is where this visit ends and another begins.
-      if (new URL(pw.url()).origin !== origin) { choices.push('left'); await watch.take(); await pw.goto(start); await settle(pw, 5_000, 300); }
+      if (new URL(pw.url()).origin !== origin) { choices.push('left'); await watch.take(); await go(start); await arrive(); }
       const at = template(pw.url()); places.add(at);
       took(await watch.take());
       if (o.inspect && !looked.has(at)) { looked.add(at); found.push(...(await o.inspect(pw, user.viewport.mobile)).observations); }
       const roll = rng.next();
-      if (step > 0 && roll < user.goesBack) { choices.push('back'); watch.did('going back'); await pw.goBack({ timeout: 8_000 }).catch(() => undefined); if (!pw.url().startsWith(origin)) await pw.goto(start); continue; }
+      if (step > 0 && roll < user.goesBack) { choices.push('back'); watch.did('going back'); await pw.goBack({ timeout: 8_000 }).catch(() => undefined); if (!pw.url().startsWith(origin)) await go(start); continue; }
       if (roll > 1 - user.reloads) { choices.push('reload'); watch.did('reloading'); await pw.reload({ timeout: 15_000 }).catch(() => undefined); continue; }
       const can = (await listControls(pw)).filter((c) => !c.away && !destructive(c.name));
-      if (can.length === 0) { choices.push('start again'); await pw.goto(start); continue; }
+      if (can.length === 0) { choices.push('start again'); await go(start); continue; }
       // People look at the top of a page first and press buttons more than links.
       const weigh = can.map((c, i) => (c.role === 'button' ? 3 : 1) / Math.sqrt(i + 1));
       let w = rng.next() * weigh.reduce((a, b) => a + b, 0); let i = 0;
@@ -151,9 +165,9 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
       const url = pw.url(); const before = await pw.evaluate(() => document.body.innerText).catch(unlessSilent('')); posts.sent = [];
       try {
         const loc = await find(pw, { name: c.name, role: c.as });
-        if (user.input === 'keyboard') { await loc.focus({ timeout: 2_000 }); await pw.keyboard.press('Enter'); if (twice) await pw.keyboard.press('Enter'); }
+        if (user.input === 'keyboard') { await patiently(loc, (timeout) => loc.focus({ timeout }), 2_000, { ...ends, by: 'keyboard' }); await pw.keyboard.press('Enter'); if (twice) await pw.keyboard.press('Enter'); }
         else {
-          await loc.click({ timeout: 2_500, noWaitAfter: true, trial: true });
+          await patiently(loc, (timeout) => loc.click({ timeout, noWaitAfter: true, trial: true }), 2_500, ends);
           const b = await loc.boundingBox(); if (!b) continue;
           const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
           const press = () => (user.input === 'touch' ? pw.touchscreen.tap(x, y) : pw.mouse.click(x, y));
@@ -171,9 +185,9 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
       let quiet = pw.url() === url;
       while (quiet && open > 0 && Date.now() - began < user.patienceMs) { await pw.waitForTimeout(100); quiet = pw.url() === url && await pw.evaluate(() => document.body.innerText).catch(unlessSilent('')) === before; }
       if (quiet && open > 0) found.push({ kind: 'no_feedback', severity: 'advice', url, control: c.name, confidence: 'high', detail: `After pressing "${c.name}" nothing on the page changed for ${(user.patienceMs / 1000).toFixed(1)}s while the request was still out, which is as long as this person waits.`, fix: 'Show that it is working the moment it is pressed.', measured: { waitedMs: user.patienceMs } });
-      if (twice) { await settle(pw, 3_000, 300); const hit = repeated(posts.sent); if (hit) found.push(doubleSubmit(url, c.name, hit)); }
+      if (twice) { await settle(pw, 3_000, 300); const hit = await sentTwice(posts, c.as); if (hit) found.push(doubleSubmit(url, c.name, hit)); }
     }
-    await settle(pw, 5_000, 300); places.add(template(pw.url()));
+    await arrive(); places.add(template(pw.url()));
     took(await watch.take());
     return { user, found, missing, places, choices };
   } finally { await p.close(); }

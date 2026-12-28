@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/cli"
+	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 )
 
@@ -118,7 +119,7 @@ func (s *screen) text() []string {
 // and what it shows once the run is closed.
 func runUnderStatusLine(t *testing.T, width int, color bool, label string, records []string) (live, closed []string, raw string) {
 	t.Helper()
-	var buf syncBuffer
+	var buf cilive.Buffer
 	out := cli.NewOutput(&buf, &buf)
 	out.TTY, out.Color, out.Width = true, color, width
 	clk := clock.NewFake(epoch)
@@ -233,7 +234,7 @@ func TestProgress_StatusLineFitsTheRowItIsDrawnOn(t *testing.T) {
 		for _, color := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%d/color=%v", c.width, color), func(t *testing.T) {
 				t.Parallel()
-				var buf syncBuffer
+				var buf cilive.Buffer
 				out := cli.NewOutput(&buf, &buf)
 				out.TTY, out.Color, out.Width = true, color, c.width
 				clk := clock.NewFake(epoch)
@@ -263,7 +264,7 @@ func TestProgress_StatusLineFitsTheRowItIsDrawnOn(t *testing.T) {
 // and a pane resized in the middle of a long run.
 func TestProgress_StatusLineFollowsTheTerminalItIsDrawnOn(t *testing.T) {
 	t.Parallel()
-	var buf syncBuffer
+	var buf cilive.Buffer
 	out := cli.NewOutput(&buf, &buf)
 	// What DetectWidth reported at startup, at or above its floor of 40.
 	out.TTY, out.Width = true, 110
@@ -294,7 +295,7 @@ func TestProgress_StatusLineFollowsTheTerminalItIsDrawnOn(t *testing.T) {
 // partial line with it.
 func TestProgress_StatusLineWaitsForAPartialLineToEnd(t *testing.T) {
 	t.Parallel()
-	var buf syncBuffer
+	var buf cilive.Buffer
 	out := cli.NewOutput(&buf, &buf)
 	out.TTY, out.Width = true, 80
 	clk := clock.NewFake(epoch)

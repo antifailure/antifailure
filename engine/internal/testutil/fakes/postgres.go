@@ -595,6 +595,7 @@ func (d *PostgresDatabase) Branch(ctx context.Context, version, envID string) (p
 		d.state.firstOf[version] = target
 	}
 	d.state.mu.Unlock()
+	b.New = true
 	return b, nil
 }
 
@@ -660,9 +661,9 @@ func (d *PostgresDatabase) Inventory(ctx context.Context) ([]provider.Resource, 
 	}
 
 	d.state.mu.Lock()
-	envOf := make(map[string]string, len(d.state.branches))
-	for env, b := range d.state.branches {
-		envOf[b.ProviderRef] = env
+	envOf := make(map[string]provider.Branch, len(d.state.branches))
+	for _, b := range d.state.branches {
+		envOf[b.ProviderRef] = b
 	}
 	d.state.mu.Unlock()
 
@@ -681,7 +682,7 @@ func (d *PostgresDatabase) Inventory(ctx context.Context) ([]provider.Resource, 
 			// absence of a field.
 			kind = "pool"
 		}
-		out = append(out, provider.Resource{Kind: kind, ID: n, EnvID: envOf[n]})
+		out = append(out, provider.Resource{Kind: kind, ID: n, EnvID: envOf[n].EnvID, CreatedAt: envOf[n].CreatedAt})
 	}
 	return out, nil
 }

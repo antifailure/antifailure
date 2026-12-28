@@ -34,10 +34,12 @@ func tree(files map[string]string) fstest.MapFS {
 
 func run(t *testing.T, name string, files map[string]string) *detect.Result {
 	t.Helper()
-	res, err := detect.Run(context.Background(), tree(files), name, detect.Options{
+	fsys := tree(files)
+	res, err := detect.Run(context.Background(), fsys, name, detect.Options{
 		Clock: clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
 	})
 	require.NoError(t, err)
+	checkDeploymentAddition(t, name, fsys, res)
 	return res
 }
 
@@ -228,7 +230,8 @@ CMD ["node", "server.js"]
 	require.Equal(t, schema.BuildDockerfile, svc.Build.Strategy)
 	require.Equal(t, "Dockerfile", svc.Build.Dockerfile)
 	require.Equal(t, "runner", svc.Build.Target, "the final stage is the one that ships")
-	require.Equal(t, "node server.js", svc.Command)
+	require.Empty(t, svc.Command)
+	require.Empty(t, svc.Args)
 }
 
 // The other multi stage shape, and by far the more common one: the builder is
@@ -480,7 +483,8 @@ CMD ["node", "server.js"]
 	svc := serviceNamed(t, res.Draft, "antifailure-example-next-app")
 	require.Equal(t, 3000, svc.Port)
 	require.Equal(t, schema.BuildDockerfile, svc.Build.Strategy)
-	require.Equal(t, "node server.js", svc.Command,
+	require.Empty(t, svc.Args)
+	require.Empty(t, svc.Command,
 		"the command the image runs beats a package script of equal confidence")
 
 	// The whole point. A draft that does not validate is never written, so the
@@ -565,7 +569,10 @@ func TestRun_DockerfileEntrypointAndCommandCombine(t *testing.T) {
 	})
 	// An image with both runs the entrypoint with the command as arguments,
 	// which is the semantics the runtime has to reproduce.
-	require.Equal(t, "/bin/app --serve", serviceNamed(t, res.Draft, "svc").Command)
+	svc := serviceNamed(t, res.Draft, "svc")
+	require.Empty(t, svc.Command)
+	require.Empty(t, svc.Args)
+	require.Equal(t, 9000, svc.Port)
 }
 
 func TestRun_DockerfileLineContinuationsAreJoined(t *testing.T) {

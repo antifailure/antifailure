@@ -288,11 +288,11 @@ test("the connection line counts repositories and groups the App's states by wha
   assert.equal(connectionSummary(1, []), "Installed on 1 repository");
   assert.equal(
     connectionSummary(4, [row("opened", "a"), row("present", "b"), row("queued", "c"), row("failed", "d")]),
-    "Installed on 4 repositories, pull request open on 1, workflow merged on 1, opening a pull request on 1, 1 needs attention on the environments page",
+    "Installed on 4 repositories, pull request open on 1, workflow merged on 1, opening a pull request on 1, 1 needs attention on the App copies page",
   );
   assert.equal(
     connectionSummary(2, [row("needs_permission", "a"), row("leased", "b")]),
-    "Installed on 2 repositories, opening a pull request on 1, 1 needs attention on the environments page",
+    "Installed on 2 repositories, opening a pull request on 1, 1 needs attention on the App copies page",
   );
 });
 

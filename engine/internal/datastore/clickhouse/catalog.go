@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -89,6 +90,9 @@ func (t table) maskingTable(database string) masking.Table {
 	for _, c := range t.writableColumns() {
 		cols = append(cols, masking.ColumnInfo{
 			Name: c.name, Type: c.typ, Nullable: c.nullable(),
+			// The server keeps no unique index. The sorting key is what an
+			// engine that replaces or sums rows takes for one.
+			InUnique: slices.Contains(t.sortingKey, c.name),
 		})
 	}
 	return masking.Table{

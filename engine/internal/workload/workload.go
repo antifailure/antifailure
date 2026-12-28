@@ -311,7 +311,7 @@ func Parse(req Request) (*Plan, error) {
 		p.refuseLoadShape(req, kind)
 		if trimmed(req.Seed) != "" {
 			p.Refusals = append(p.Refusals, refuse("seed", kind,
-				"af test has no --seed flag; a workflow is planned rather than sampled"))
+				"af test has no --seed flag; a task is planned rather than sampled"))
 		}
 		// af test --concurrency bounds how many independent workflows run at
 		// once. Left empty it stays 0, which the runner reads as its own
@@ -349,7 +349,7 @@ func Parse(req Request) (*Plan, error) {
 	case Exploration:
 		if len(names) == 0 {
 			return nil, aferrors.Coded(aferrors.AFWLD004, "kind", string(kind),
-				"detail", "af explore with no --only walks every goal in the manifest, "+
+				"detail", "af explore with no --only walks every goal in antifailure.yaml, "+
 					"which is a different run from the one that was saved")
 		}
 		p.refuseLoadShape(req, kind)

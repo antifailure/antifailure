@@ -50,14 +50,13 @@ function Masking({ repository }: { repository: string }) {
     <div className="space-y-6">
       <Card
         title="Rules"
-        note="What is replaced when your data is copied. A proposed rule was suggested by a scan and nobody has approved it yet."
+        note="What is replaced when your data is copied. A suggested rule came from a scan, and nobody has approved it yet."
       >
         <Loaded state={rules} skeleton={<TableSkeleton rows={5} cols={4} />}>
           {(rows) =>
             rows.length === 0 ? (
               <Empty title="No masking rules">
-                A scan of this repository's database schema suggests the first rules. It has not
-                run yet.
+                A scan of this repository's database suggests the first rules. It has not run yet.
               </Empty>
             ) : (
               <TableWrap>
@@ -82,7 +81,7 @@ function Masking({ repository }: { repository: string }) {
                         <Td label="Reason" className="max-w-[34ch]">{r.reason ?? "--"}</Td>
                         <Td label="State">
                           <Badge tone={r.confirmed ? "pass" : "warn"}>
-                            {r.confirmed ? "confirmed" : "proposed"}
+                            {r.confirmed ? "approved" : "suggested"}
                           </Badge>
                         </Td>
                       </Row>
@@ -96,14 +95,14 @@ function Masking({ repository }: { repository: string }) {
       </Card>
 
       <Card
-        title="Scan reports"
-        note="One for each masked copy. Verified means the report was checked against the rules in force at the time."
+        title="Database copies"
+        note="Each copy is scanned for personal data. Passed means the scan found none, and only then can a test use the copy."
       >
         <Loaded state={goldens} skeleton={<TableSkeleton rows={4} cols={5} />}>
           {(rows) =>
             rows.length === 0 ? (
-              <Empty title="No masked copies yet">
-                When you make a masked copy of your database, its scan report appears here. The af golden refresh command makes one.
+              <Empty title="No database copies yet">
+                Copies of your database appear here with the result of their scan. The af golden refresh command makes one.
               </Empty>
             ) : (
               <TableWrap>
@@ -111,7 +110,7 @@ function Masking({ repository }: { repository: string }) {
                   <thead>
                     <tr>
                       <Th>Version</Th>
-                      <Th>Verified</Th>
+                      <Th>Scan</Th>
                       <Th numeric>Tables</Th>
                       <Th numeric>Columns</Th>
                       <Th numeric>Masked</Th>
@@ -125,9 +124,9 @@ function Masking({ repository }: { repository: string }) {
                       return (
                         <Row key={g.version}>
                           <Td mono>{g.version}</Td>
-                          <Td label="Verified">
+                          <Td label="Scan">
                             <Badge tone={g.verified ? "pass" : "warn"}>
-                              {g.verified ? "verified" : "unverified"}
+                              {g.verified ? "passed" : "not passed"}
                             </Badge>
                           </Td>
                           <Td label="Tables" numeric>{report?.tables ?? "--"}</Td>
@@ -164,7 +163,7 @@ export default function MaskingPage() {
     >
       <Page
         title="Masking"
-        lede="Masking replaces sensitive values in copied data before tests use it. Review the rules, and the scan report for each masked copy of your database."
+        lede="Masking replaces sensitive values in copied data before tests use it. Review the rules, and see what the scan for personal data said about each copy."
       >
         <WithRepository>{(repository) => <Masking repository={repository} />}</WithRepository>
       </Page>

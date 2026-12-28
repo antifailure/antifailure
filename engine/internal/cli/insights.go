@@ -3,13 +3,17 @@ package cli
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
 func newInsightsCommand(e *Env) *cobra.Command {
@@ -20,20 +24,22 @@ func newInsightsCommand(e *Env) *cobra.Command {
 		Use:   "insights",
 		Short: "Check your migrations and queries against production-like data",
 		Long: strings.TrimSpace(`
-Runs your migrations on a temporary copy of the masked database and times each
-statement, so you see a slow migration before you deploy. It also compares query
-plans before and after, and compares this environment's queries with a report
-you saved from your base branch.
+Runs your migrations on a temporary database made from your safe database copy
+and times each statement, so you see a slow migration before you deploy. It also compares query
+plans before and after, and compares this app copy's queries with a report you
+saved from your base branch.
 
 If a migration removes something, it also runs your previous release against the
 migrated database. During a rolling deploy, both releases use that database.
 
-Exits 5 when a migration fails and 8 when the previous release breaks. Exits 7
-when your migrations could not be tested. Checks you turned off are listed by
-name.`),
+Exits 5 when a migration fails. Exits 8 when the previous release breaks, or when
+a migration loses records, unless policy.migration_failed in antifailure.yaml is
+set to warn or ignore. Exits 7 when your migrations could not be tested. Checks
+you turned off are listed by name.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			o, err := orchestrator(e, branch, false)
+			o, manifest, err := orchestratorWithManifest(e, branch)
 			if err != nil {
 				return err
 			}
@@ -66,6 +72,7 @@ name.`),
 				return err
 			}
 
+			applyRecordPolicy(&full, report.Configure(manifest.Policy))
 			if save != "" {
 				body, mErr := json.MarshalIndent(
 					insights.BaselineOf(full), "", "  ")
@@ -78,34 +85,45 @@ name.`),
 				}
 			}
 
-			if e.Out.Format != FormatJSON {
-				e.Out.Section("Database insights")
-				if brief {
-					e.Out.Raw(briefInsights(e.Out, full))
-				} else {
-					e.Out.Raw(full.Explain())
-				}
-			}
-
-			if e.Out.Format != FormatJSON && opts.Baseline == nil && !brief {
-				e.Out.Println(e.Out.Wrap(
-					"No baseline, so query counts are not compared. Save one on main with "+
-						"--save and pass it here with --baseline: a query running 412 times "+
-						"means nothing without knowing it ran 4 times before.", 0))
-			}
-			return insightsResult(e, full)
+			return showInsights(e, full, brief, opts.Baseline != nil)
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 20, "How many queries to show")
 	cmd.Flags().StringVar(&baseline, "baseline", "", "Compare with a report you saved earlier")
 	cmd.Flags().StringVar(&save, "save", "", "Save this report to compare with later")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	cmd.Flags().BoolVar(&skipRehearsal, "no-rehearsal", false,
 		"Skip running the migrations. No temporary database is made")
 	cmd.Flags().StringVar(&against, "against", "",
 		"Commit of the previous release, overriding antifailure.yaml")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
 	return cmd
+}
+
+// showInsights prints the run. Everybody who can read a build log can read it
+// there, so a database error that can quote a row is replaced first.
+func showInsights(e *Env, full insights.Full, brief, compared bool) error {
+	if sharedLog(e) && full.Rehearsal.Broke() {
+		r := *full.Rehearsal
+		r.Error = report.SharedMigrationError(r.Error)
+		full.Rehearsal = &r
+	}
+	if e.Out.Format != FormatJSON {
+		e.Out.Section("Database insights")
+		if brief {
+			e.Out.Raw(briefInsights(e.Out, full))
+		} else {
+			e.Out.Raw(full.Explain())
+		}
+	}
+
+	if e.Out.Format != FormatJSON && !compared && !brief {
+		e.Out.Println(e.Out.Wrap(
+			"No baseline, so query counts are not compared. Save one on main with "+
+				"--save and pass it here with --baseline: a query running 412 times "+
+				"means nothing without knowing it ran 4 times before.", 0))
+	}
+	return insightsResult(e, full)
 }
 
 // insightsResult renders the run in whichever format was asked for and
@@ -143,11 +161,18 @@ func insightsResult(e *Env, full insights.Full) error {
 
 // insightsBreaks is the proven breaks, and only the proven breaks.
 func insightsBreaks(full insights.Full) error {
-	if full.Rehearsal != nil && full.Rehearsal.Failed {
+	if full.Rehearsal.Broke() {
 		// A migration that fails on a branch with production's shape is one
 		// that would have failed in production, so exiting zero would turn
 		// the whole check into a note nobody reads.
-		return aferrors.Coded(aferrors.AFDB030, "detail", full.Rehearsal.Error)
+		return aferrors.Coded(aferrors.AFDB030, "detail", coverage.Flatten(full.Rehearsal.Error))
+	}
+	if r := full.Rehearsal; r != nil {
+		for _, c := range r.Records {
+			if c.Kind == insights.RecordLoss {
+				return aferrors.Coded(aferrors.AFDB031, "rule", gate.RuleRecordLoss, "detail", coverage.Flatten(c.Detail))
+			}
+		}
 	}
 	if full.Rolling.Failed() {
 		// Non zero for the same reason, and only for a proven break. A
@@ -222,4 +247,21 @@ func rollingDetail(r *insights.Rolling) string {
 		return broken[0]
 	}
 	return "the previous release fails against the migrated schema"
+}
+
+// Apply the same decision before rendering either format and deciding the exit.
+func applyRecordPolicy(full *insights.Full, p report.Policy) {
+	if full.Rehearsal == nil {
+		return
+	}
+	if p.MigrationFailed == report.LevelIgnore {
+		full.Rehearsal.Records = slices.DeleteFunc(full.Rehearsal.Records, func(c insights.RecordChange) bool {
+			return c.Kind == insights.RecordLoss
+		})
+	}
+	for i, c := range full.Rehearsal.Records {
+		if c.Kind == insights.RecordLoss && p.MigrationFailed == report.LevelWarn {
+			full.Rehearsal.Records[i].Kind = insights.RecordRemoval
+		}
+	}
 }

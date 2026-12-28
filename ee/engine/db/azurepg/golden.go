@@ -5,6 +5,7 @@ package azurepg
 // Golden lifecycle: refresh, list, destroy.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -277,10 +278,9 @@ func (p *Provider) ListGoldens(ctx context.Context) ([]provider.GoldenVersion, e
 			continue
 		}
 		meta := decodeMetadata(s.Tags)
-		created, _ := time.Parse(time.RFC3339Nano, s.Tags[createdTagKey])
 		out = append(out, provider.GoldenVersion{
 			ID:          version,
-			CreatedAt:   created,
+			CreatedAt:   createdAt(s),
 			SizeBytes:   s.Properties.Storage.StorageSizeGB * 1024 * 1024 * 1024,
 			RulesHash:   meta.RulesHash,
 			Provenance:  meta.Provenance,
@@ -351,4 +351,10 @@ func (p *Provider) branchesFrom(ctx context.Context, version string) ([]string, 
 		}
 	}
 	return out, nil
+}
+
+// createdAt is when a server was made, from the tag, or nothing.
+func createdAt(s *server) time.Time {
+	at, _ := time.Parse(time.RFC3339Nano, cmp.Or(s.Tags[branchedTagKey], s.Tags[createdTagKey]))
+	return at
 }

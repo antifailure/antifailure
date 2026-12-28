@@ -155,7 +155,9 @@ func (r *Runtime) launchService(
 
 	// The service itself is on a network with no route out, which is also a
 	// network the host cannot publish a port from. A forwarder on both sides
-	// is what makes it reachable without giving the service a way out.
+	// is what makes it reachable without giving the service a way out. Up
+	// started it before this service was created, so this reads the port it
+	// already holds, and starts one only for a caller that published nothing.
 	hostPort := 0
 	if s.Kind == "web" && s.Port > 0 {
 		p, ingressErr := r.startIngress(ctx, spec, s, nets, journal)
@@ -233,6 +235,9 @@ func (r *Runtime) startInstance(
 	var id string
 	fingerprint := r.serviceFingerprint(spec, s, proxyIP, "")
 	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		if err := r.checkExisting(ctx, existing.Container); err != nil {
+			return "", err
+		}
 		switch {
 		case existing.Container.State != nil && existing.Container.State.Running && r.runsImage(ctx, existing.Container, s.Image) &&
 			existing.Container.Config != nil && existing.Container.Config.Labels[configurationLabel] == fingerprint:
@@ -250,7 +255,7 @@ func (r *Runtime) startInstance(
 		return id, nil
 	}
 
-	created, err := r.create(ctx, spec, s, nets, proxyIP, name, "", []string{s.Name})
+	created, err := r.create(ctx, spec, s, nets, proxyIP, name, "", "", []string{s.Name})
 	if err != nil {
 		return "", err
 	}
@@ -296,6 +301,11 @@ func (r *Runtime) runsImage(ctx context.Context, existing container.InspectRespo
 }
 
 // create makes a container without starting it.
+//
+// oneShot is the name suffix of a command that runs to completion, and empty
+// for a service's own container. It is recorded as oneShotLabel, so that the
+// next run can tell a container this one left behind from a service that
+// happens to hold the same name.
 func (r *Runtime) create(
 	ctx context.Context,
 	spec provider.EnvSpec,
@@ -304,11 +314,16 @@ func (r *Runtime) create(
 	proxyIP string,
 	name string,
 	overrideCmd string,
+	oneShot string,
 	aliases []string,
 ) (string, error) {
 	labels := r.managed(dockerutil.KindService, spec.EnvID)
 	labels[dockerutil.LabelService] = s.Name
+	if oneShot != "" {
+		labels[oneShotLabel] = oneShot
+	}
 	labels[dockerutil.LabelServiceKind] = s.Kind
+	labels[checkEnvLabel] = checkEnvNames(spec, s)
 	labels[configurationLabel] = r.serviceFingerprint(spec, s, proxyIP, overrideCmd)
 
 	cfg := &container.Config{
@@ -326,6 +341,8 @@ func (r *Runtime) create(
 	case s.Command != "":
 		cfg.Cmd = []string{"/bin/sh", "-c", s.Command}
 		cfg.Entrypoint = []string{}
+	default:
+		cfg.Cmd = s.Args
 	}
 
 	// The sidecar address arrives as a string and HostConfig takes a
@@ -411,22 +428,28 @@ func ingressName(envID, service string) string {
 
 // startIngress publishes a service on the host's loopback.
 //
-// The port was reserved before any service started, so that the service could
-// be told its own address, and the daemon binds it here, after that service has
-// been built and started. Anything else on the machine can take it in between,
-// which is the half of the race the allocator cannot close and this loop is the
-// other half of. A conflict is retried on a fresh port rather than reported,
-// because the situation is transient by construction and reporting it turns a
-// port bump into a failed `af up`. Anything that is not a conflict, a
-// permission refusal or an unreachable daemon, surfaces on the first attempt
-// rather than being retried into a longer wait for the same answer.
+// Up calls it for every web service before it creates the first one, because
+// a service is told its own address when it is created, and the only address
+// that can be promised is one the daemon has already bound. The allocator says
+// a port was free when it looked. Anything else on the machine can take it
+// before the bind, which is the half of the race the allocator cannot close
+// and this loop is the other half of. A conflict is retried on a fresh port
+// rather than reported, because the situation is transient by construction and
+// reporting it turns a port bump into a failed `af up`. Anything that is not a
+// conflict, a permission refusal or an unreachable daemon, surfaces on the
+// first attempt rather than being retried into a longer wait for the same
+// answer.
 //
-// A retry moves the address, and the containers already created were told the
-// old one in AF_PUBLIC_URL and AF_ENV_URL, so those two go stale. That is worth
-// it against the whole environment failing, and it is as far as the staleness
-// reaches: the address `af up` prints comes from this function's answer and the
-// one `af status` prints is read back off the forwarder itself, so only a
-// variable baked into a container at creation can name the port that was lost.
+// A retry moves the address, and that is harmless only while nobody has been
+// told the old one. The bind used to come after the service had been built and
+// started, so a port lost in that time stayed in AF_PUBLIC_URL and AF_ENV_URL
+// inside every container already created. Two environments starting in the
+// same minute both reserved the lowest free port, and the one that lost mailed
+// sign in links that opened the other.
+//
+// Asked again for a service that is already published, it finds the forwarder
+// and answers with the port it holds. That is how launchService learns the
+// address, and how a second Up addresses the same environment.
 func (r *Runtime) startIngress(
 	ctx context.Context,
 	spec provider.EnvSpec,
@@ -439,12 +462,30 @@ func (r *Runtime) startIngress(
 		return 0, err
 	}
 	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		if err := r.checkExisting(ctx, existing.Container); err != nil {
+			return 0, err
+		}
 		if p, ok := publishedPort(existing.Container.NetworkSettings.Ports); ok {
+			// A previous up may have corrected the port for that run.
+			if cfg := existing.Container.Config; cfg != nil && cfg.Image == proxyimage.Tag() && dockerutil.IsOurs(cfg.Labels) {
+				if err := r.forwardPort(ctx, existing.Container.ID, s.Port); err != nil {
+					return 0, err
+				}
+			}
 			return p, nil
 		}
 		if rmErr := dockerutil.RemoveContainer(ctx, r.cli, existing.Container.ID); rmErr != nil {
 			return 0, rmErr
 		}
+	}
+
+	// The forwarder is bound before its service exists, so it is told the
+	// environment's network and dials nothing outside it. Without that, a
+	// connection made while the service is still being built would look the
+	// name up through the host's resolvers, search domains and all.
+	within, err := r.networkSubnet(ctx, nets.inner)
+	if err != nil {
+		return 0, err
 	}
 
 	// Falling back to allocating one here keeps a caller that did not reserve
@@ -458,7 +499,7 @@ func (r *Runtime) startIngress(
 				return 0, err
 			}
 		}
-		err := r.createIngress(ctx, spec, s, nets, name, hostPort)
+		err := r.createIngress(ctx, spec, s, nets, name, hostPort, within)
 		if err == nil {
 			// Written back so that the caller's own record of the address, and
 			// every service created after this one, name the port the daemon
@@ -498,6 +539,7 @@ func (r *Runtime) createIngress(
 	nets networks,
 	name string,
 	hostPort int,
+	within string,
 ) error {
 	port, err := network.ParsePort(strconv.Itoa(s.Port) + "/tcp")
 	if err != nil {
@@ -513,7 +555,7 @@ func (r *Runtime) createIngress(
 			// nothing of its own.
 			Image:        proxyimage.Tag(),
 			Labels:       labels,
-			Cmd:          ingressCommand(s),
+			Cmd:          ingressCommand(s, within),
 			ExposedPorts: network.PortSet{port: struct{}{}},
 		},
 		HostConfig: &container.HostConfig{
@@ -561,15 +603,17 @@ func (r *Runtime) createIngress(
 }
 
 // ingressCommand is the forwarder's command line: the sidecar binary in forward
-// mode, accepting on the service's port and relaying to the service's name.
+// mode, accepting on the service's port and relaying to the service's name,
+// at an address inside within, the environment's network, and nowhere else.
 //
 // The flag names are the sidecar's, and a test reads them out of the source
 // this binary carries, so renaming one there fails that test rather than every
 // published port at the next af up.
-func ingressCommand(s provider.ServiceSpec) []string {
+func ingressCommand(s provider.ServiceSpec, within string) []string {
 	return []string{
 		"-forward-listen", ":" + strconv.Itoa(s.Port),
 		"-forward-to", net.JoinHostPort(s.Name, strconv.Itoa(s.Port)),
+		"-forward-within", within,
 	}
 }
 
@@ -793,14 +837,61 @@ func (r *Runtime) runOnceAs(
 	if err := journal(kindContainer, name); err != nil {
 		return err
 	}
-	id, err := r.create(ctx, spec, s, nets, proxyIP, name, command, aliases)
+	// A run that was killed while this command ran never reached the removal
+	// below, and one whose removal was cut short did not finish it, so the
+	// container is still there holding the name, which is the same on every
+	// run. The create would be refused as a conflict, on this af up and on
+	// every one after it until somebody ran af down. startInstance replaces a
+	// container an interrupted run left for exactly this reason, and a command
+	// that runs to completion has nothing worth reusing, so whatever holds the
+	// name goes, running or not, when it is provably one of these commands'
+	// containers: a run that was killed outright can leave the command still
+	// running in it. Anything else holding the name stops the run, as the
+	// create's conflict always did, because the name is also what a service
+	// called <service>-migrate or <store>-stance gets, and a running service
+	// is not ours to delete. Through dockerutil, so a container this engine did
+	// not label is refused rather than removed.
+	//
+	// The messages name the container rather than the role, because a stance's
+	// role already starts with "the" and a migration's does not.
+	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		var labels map[string]string
+		if existing.Container.Config != nil {
+			labels = existing.Container.Config.Labels
+		}
+		if dockerutil.IsOurs(labels) {
+			if err := r.checkExisting(ctx, existing.Container); err != nil {
+				return err
+			}
+		}
+		if dockerutil.IsOurs(labels) && !leftoverOneShot(labels, spec.EnvID, s.Name, suffix) {
+			return aferrors.Coded(aferrors.AFRUN040, "detail", fmt.Sprintf(
+				"%s, the name this environment runs a migration or stance command under, "+
+					"is already held by another Antifailure container (service %s) that no "+
+					"earlier run of the command left behind, so it is left alone; rename that "+
+					"service so that its name does not end in -migrate or -stance, then start "+
+					"the environment again",
+				name, labelOr(labels, dockerutil.LabelService, "unknown")))
+		}
+		if rmErr := dockerutil.RemoveContainer(ctx, r.cli, existing.Container.ID); rmErr != nil {
+			detail := fmt.Sprintf("removing %s, which an earlier run left behind: %v", name, rmErr)
+			if errors.Is(rmErr, dockerutil.ErrNotOurs) {
+				detail = fmt.Sprintf("a container Antifailure did not create is already called %s, "+
+					"the name this environment runs a migration or stance command under; "+
+					"rename or remove that container, then start the environment again", name)
+			}
+			return aferrors.Wrap(rmErr, aferrors.AFRUN040, "detail", detail)
+		}
+	}
+	id, err := r.create(ctx, spec, s, nets, proxyIP, name, command, suffix, aliases)
 	if err != nil {
 		return err
 	}
-	if err := r.installCA(ctx, id, spec); err != nil {
-		return err
-	}
 	var output string
+	// Arranged as soon as the container exists rather than once it has been
+	// prepared: a certificate that could not be copied in used to return
+	// before this, and left a container that was created and never started
+	// under the name the next run needs.
 	defer func() {
 		// The container is removed on any exit path. The 60 second budget is
 		// longer than InterruptWait, so we use CleanupContextWithin to keep
@@ -809,6 +900,9 @@ func (r *Runtime) runOnceAs(
 		defer cancel()
 		_ = dockerutil.RemoveContainer(cleanupCtx, r.cli, id)
 	}()
+	if err := r.installCA(ctx, id, spec); err != nil {
+		return err
+	}
 
 	if _, err := r.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
 		return aferrors.Wrap(err, aferrors.AFRUN040,
@@ -826,6 +920,43 @@ func (r *Runtime) runOnceAs(
 			"code", strconv.FormatInt(code, 10)+"\n"+output)
 	}
 	return nil
+}
+
+// oneShotLabel is stamped on the container of a command that runs to
+// completion, a migration or a stance command, with the suffix its name was
+// made from.
+const oneShotLabel = "dev.antifailure.one-shot"
+
+// leftoverOneShot says whether a container found under a one shot command's
+// name is one that an earlier run of that same command left behind, and so is
+// safe to remove, running or not.
+//
+// The name alone proves nothing: it is also the name of a service called
+// <service>-migrate or <store>-stance in the same environment. So the
+// container must belong to this environment, be of the service kind, and
+// either carry oneShotLabel with this command's suffix, or, for one an
+// earlier release made before that label existed, run in the image of the
+// service that owns the command (owner) while not being that service. A
+// service's own container always carries its own name as the service label,
+// and owner is never the suffix of a name it lends, so no service matches.
+func leftoverOneShot(labels map[string]string, envID, owner, suffix string) bool {
+	if !dockerutil.IsOurs(labels) ||
+		labels[dockerutil.LabelKind] != dockerutil.KindService ||
+		labels[dockerutil.LabelEnv] != envID {
+		return false
+	}
+	if mark, ok := labels[oneShotLabel]; ok {
+		return mark == suffix
+	}
+	return owner != "" && owner != suffix && labels[dockerutil.LabelService] == owner
+}
+
+// labelOr is a label's value, or fallback when the container does not carry it.
+func labelOr(labels map[string]string, key, fallback string) string {
+	if v := labels[key]; v != "" {
+		return v
+	}
+	return fallback
 }
 
 // Readiness is polled on a backoff. The first wait is short, because a service
@@ -861,23 +992,61 @@ func (r *Runtime) waitReady(
 		// Nothing to poll from here. A worker is ready when it is running, and
 		// asking for more would mean inventing a protocol the application does
 		// not speak.
-		return r.confirmStillRunning(ctx, s, id)
+		_, err := r.confirmStillRunning(ctx, s, id)
+		return err
 	}
 
 	deadline := r.clock.Now().Add(timeout)
 	// Any status means ready, so a redirect does too. Only one to another page of
 	// the service's own is followed, because that page may still be starting and
 	// what runs next would measure it.
-	hc := airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 0)
-	page := airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 5)
+	hc, page := askers()
 	wait := readyFirstWait
 	lastReport := r.clock.Now()
+	nextCheck := lastReport.Add(2 * time.Second)
+	var previous int
+	var hint, watcher string
 	for {
-		if err := r.confirmStillRunning(ctx, s, id); err != nil {
+		envID, err := r.confirmStillRunning(ctx, s, id)
+		if err != nil {
 			return err
 		}
-		if r.probe(ctx, hc, page, s, hostPort) {
-			return nil
+		if ask(ctx, hc, page, s.HealthPath, hostPort) == nil {
+			// Asked again, because the service can exit between the first
+			// question and the answer.
+			_, err := r.confirmStillRunning(ctx, s, id)
+			return err
+		}
+		if now := r.clock.Now(); envID != "" && !now.Before(nextCheck) && now.Before(deadline) {
+			if watcher == "" {
+				watcher = r.watchPorts(ctx, envID, id, deadline.Sub(now))
+				if watcher != "" {
+					defer r.removeContained(ctx, watcher)
+				}
+			}
+			var raw string
+			if watcher != "" {
+				raw = r.listeners(ctx, watcher)
+			}
+			port, note := otherPort(s, raw)
+			if note != "" {
+				hint = note
+			}
+			if port != 0 && port == previous {
+				ok, err := r.tryPort(ctx, envID, s, port, hostPort, hc, page)
+				if err != nil {
+					return err
+				}
+				if ok {
+					if _, err := r.confirmStillRunning(ctx, s, id); err != nil {
+						return err
+					}
+					progress(fmt.Sprintf("%s listens on %d, not on %d. Using %d. Write port: %d in antifailure.yaml to skip this check.", s.Name, port, s.Port, port, port))
+					return nil
+				}
+			}
+			previous = port
+			nextCheck = r.clock.Now().Add(2 * time.Second)
 		}
 		// Measured on the clock, so the line means ten seconds of waiting
 		// whatever the poll interval has grown to. Counting polls would make it
@@ -891,9 +1060,13 @@ func (r *Runtime) waitReady(
 			if health == "" {
 				health = "/"
 			}
-			return aferrors.Coded(aferrors.AFRUN004,
+			failure := aferrors.Coded(aferrors.AFRUN004,
 				"service", s.Name, "timeout", timeout.Round(time.Second).String(),
 				"health", health)
+			if hint != "" {
+				failure.Entry.Message += " " + hint
+			}
+			return failure
 		}
 		select {
 		case <-ctx.Done():
@@ -904,14 +1077,25 @@ func (r *Runtime) waitReady(
 	}
 }
 
-// probe reports whether the service answered.
+func askers() (hc, page *http.Client) {
+	return airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 0),
+		airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 5)
+}
+
+// Ask asks a service that runs already the question that a start waits for.
+func Ask(ctx context.Context, healthPath string, hostPort int) error {
+	hc, page := askers()
+	return ask(ctx, hc, page, healthPath, hostPort)
+}
+
+// ask returns nil when the service answered, and otherwise why it did not.
 //
 // Any HTTP status counts, including a 500. Readiness here means the process is
 // listening and routing, not that the application is healthy: a service that
 // answers 500 has started, and reporting it as never having started would send
 // somebody looking at the runtime instead of at their own handler.
-func (r *Runtime) probe(ctx context.Context, hc, page *http.Client, s provider.ServiceSpec, hostPort int) bool {
-	path := s.HealthPath
+func ask(ctx context.Context, hc, page *http.Client, healthPath string, hostPort int) error {
+	path := healthPath
 	if path == "" {
 		path = "/"
 	}
@@ -921,7 +1105,7 @@ func (r *Runtime) probe(ctx context.Context, hc, page *http.Client, s provider.S
 	target := fmt.Sprintf("http://127.0.0.1:%d%s", hostPort, path)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return false
+		return err
 	}
 	resp, err := hc.Do(req)
 	if err == nil && airgap.LeadsInside(resp) {
@@ -930,34 +1114,63 @@ func (r *Runtime) probe(ctx context.Context, hc, page *http.Client, s provider.S
 	}
 	if err != nil {
 		// A service that speaks something other than HTTP still counts as
-		// ready once it accepts a connection, so the port is tried directly
+		// ready once it holds a connection, so the port is tried directly
 		// before giving up on this round.
 		conn, dialErr := airgap.Dial(airgap.SiteServiceProbe, "tcp",
 			net.JoinHostPort("127.0.0.1", strconv.Itoa(hostPort)), 2*time.Second)
 		if dialErr != nil {
-			return false
+			return dialErr
 		}
-		_ = conn.Close()
-		return s.HealthPath == ""
+		defer func() { _ = conn.Close() }()
+		if healthPath == "" && staysOpen(conn) {
+			return nil
+		}
+		return err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
-	return true
+	return nil
+}
+
+// openFor is how long a connection has to stay open to count as answered.
+const openFor = 250 * time.Millisecond
+
+// staysOpen reports whether something behind the port took the connection.
+//
+// On Linux, Docker accepts a connection to a published port before it knows
+// whether anything in the container listens, and closes it when nothing does.
+// Taking the accepted connection as the answer reported a service as ready while
+// it was still starting, and one that had crashed as running. A service that
+// speaks first sends a byte, and one that waits for its client keeps the
+// connection open.
+func staysOpen(conn net.Conn) bool {
+	if err := conn.SetReadDeadline(time.Now().Add(openFor)); err != nil {
+		return false
+	}
+	n, err := conn.Read(make([]byte, 1))
+	if n > 0 {
+		return true
+	}
+	var timeout net.Error
+	return errors.As(err, &timeout) && timeout.Timeout()
 }
 
 // confirmStillRunning turns a container that has already exited into an error
 // naming the exit code, rather than letting the readiness loop wait out its
 // whole timeout on something that will never answer.
-func (r *Runtime) confirmStillRunning(ctx context.Context, s provider.ServiceSpec, id string) error {
+func (r *Runtime) confirmStillRunning(ctx context.Context, s provider.ServiceSpec, id string) (string, error) {
 	insp, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
-		return aferrors.Wrap(err, aferrors.AFRUN040,
+		return "", aferrors.Wrap(err, aferrors.AFRUN040,
 			"detail", fmt.Sprintf("inspecting %s: %v", s.Name, err))
 	}
 	if insp.Container.State == nil || insp.Container.State.Running {
-		return nil
+		if cfg := insp.Container.Config; cfg != nil {
+			return cfg.Labels[dockerutil.LabelEnv], nil
+		}
+		return "", nil
 	}
-	return aferrors.Coded(aferrors.AFRUN005,
+	return "", aferrors.Coded(aferrors.AFRUN005,
 		"service", s.Name, "code", strconv.Itoa(insp.Container.State.ExitCode))
 }
 

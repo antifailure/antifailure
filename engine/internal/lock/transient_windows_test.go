@@ -4,6 +4,7 @@ package lock
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -63,6 +64,39 @@ func TestAcquire_StopsWaitingForARemoveThatNeverFinishes(t *testing.T) {
 	require.Contains(t, err.Error(), "still being let go after 2s")
 	require.GreaterOrEqual(t, took, settleWithin, "it gave up before its own bound")
 }
+
+// A lock that cannot even be read after two seconds can be left behind, and that is
+// said.
+func TestRelease_SaysWhenItCouldNotReadItsOwnLock(t *testing.T) {
+	path, release := pendingRemove(t, time.Hour)
+	defer release()
+	err := (&Lock{path: path}).Release()
+	require.ErrorIs(t, err, refusal)
+	require.ErrorContains(t, err, path)
+}
+
+// A folder this process may not write to is refused with the same error as a remove
+// in progress, and nobody waits for that one.
+func TestAcquireWithin_ReportsAFolderItMayNotWriteToAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	require.NoError(t, err)
+	// 0x2 is the right to add a file.
+	sd, err := windows.SecurityDescriptorFromString("D:P(D;;0x2;;;WD)(A;OICI;FA;;;" + user.User.Sid.String() + ")")
+	require.NoError(t, err)
+	dacl, _, err := sd.DACL()
+	require.NoError(t, err)
+	require.NoError(t, windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil))
+	require.ErrorIs(t, os.WriteFile(filepath.Join(dir, "probe"), nil, 0o600), refusal,
+		"the folder can be written to, so this checks nothing")
+	_, err = AcquireWithin(t.Context(), filepath.Join(dir, "lock"), settlingClock, "af up", time.Minute)
+	require.ErrorContains(t, err, "lock: stage")
+	require.NotContains(t, err.Error(), "being let go")
+}
+
+// refusal is what a look at such a name fails with.
+const refusal = windows.ERROR_ACCESS_DENIED
 
 // pendingRemove takes the lock at a fresh path and marks it deleted through a
 // handle that keeps the remove pending until hold has passed. release closes

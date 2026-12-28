@@ -39,6 +39,7 @@ import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
 import type { Db } from '@antifailure/db'
 import { parseBody, type WorkloadBody, type WorkloadKind } from './bodies.ts'
+import { scheduledHeartbeat, scheduledRunIdOf, type Reporter } from '../alerts/scheduled.ts'
 
 /**
  * How long a run is believed without a word from the engine.
@@ -398,8 +399,8 @@ export async function startRun(db: Db, input: StartInput): Promise<StartOutcome>
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
       message:
-        `This workload is already ${live[0].state} against that environment, as run ` +
-        `${live[0].id}. Two copies of one workload against one environment measure ` +
+        `This saved test is already ${live[0].state} against that app copy, as run ` +
+        `${live[0].id}. Two copies of one saved test against one app copy measure ` +
         `each other rather than the application. Cancel it, or wait for it to finish.`,
     })
   }
@@ -489,8 +490,14 @@ export async function claimRun(
  */
 export async function heartbeat(
   db: Db,
-  input: { runId: string; holder: string; now: Date },
+  input: { runId: string; holder: string; engine: Reporter; now: Date },
 ): Promise<{ held: boolean; cancelRequested: boolean }> {
+  // A run of the timer has no lease, because no other engine is ever given it,
+  // and nothing cancels one from here.
+  const scheduled = scheduledRunIdOf(input.runId)
+  if (scheduled !== null) {
+    return { held: await scheduledHeartbeat(db, input.engine, scheduled, input.now), cancelRequested: false }
+  }
   const now = input.now.toISOString()
   const rows = await db.execute<{ id: string; cancel_requested_at: Date | null }>(sql`
     UPDATE workload_runs SET

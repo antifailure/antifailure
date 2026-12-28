@@ -200,5 +200,5 @@ func TestSeed_AResourceTheEnvironmentDoesNotRouteIsReportedRatherThanCreatedElse
 	require.Contains(t, report, `bucket "`+seededBucket+`" is reproduced`,
 		"the bucket that IS routed was not reproduced, so the refusal above may be "+
 			"reporting a broken environment rather than a policy. The seeding said:\n%s", report)
-	require.Contains(t, report, "1 of 2 declared cloud resources are reproduced")
+	require.Contains(t, report, "1 of 2 listed cloud resources are copied into the app copy")
 }

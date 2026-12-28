@@ -305,6 +305,7 @@ func (o *Orchestrator) LoadCompare(
 	if err != nil {
 		return nil, err
 	}
+	defer candidateOrch.Using("af load compare")()
 	// The URL matters only to the HTTP mix. A SQL comparison talks to the
 	// database directly and an environment that serves nothing over HTTP is a
 	// perfectly good one to run transactions against, so refusing here on a
@@ -367,7 +368,7 @@ func (o *Orchestrator) LoadCompare(
 			defer cancel()
 			if td, downErr := baseline.Down(c); downErr == nil {
 				result.BaselineTornDown = true
-				progress("the base environment is torn down, " +
+				progress("the base app copy is torn down, " +
 					plural(td.Removed, "resource", "resources") + " removed")
 			}
 		}()
@@ -630,50 +631,50 @@ func loadCompareNotes(r *LoadCompareResult) []string {
 	switch {
 	case r.Rounds <= 1:
 		notes = append(notes, "the two sides were measured once each, the base branch first "+
-			"and this build second, so the second met a host the first had just warmed, and "+
-			"that lands on this build every time rather than on either side by chance")
+			"and this build second. The second run met a machine the first had just warmed up. "+
+			"That happens to this build every time, so it is not left to chance")
 	case r.Rounds%2 == 1:
-		notes = append(notes, fmt.Sprintf("each side was sent %d rounds of %s, interleaved "+
-			"so that neither side always went first; with an odd number of rounds the two "+
-			"sides' slots cannot be balanced, so a steady drift across the comparison is "+
-			"reduced rather than cancelled", r.Rounds, r.RoundDuration))
+		notes = append(notes, fmt.Sprintf("each side was sent %d rounds of %s, taking turns "+
+			"so that neither side always went first. With an odd number of rounds the two "+
+			"sides cannot get equal turns, so a steady drift during the comparison is "+
+			"made smaller but not removed", r.Rounds, r.RoundDuration))
 	default:
-		notes = append(notes, fmt.Sprintf("each side was sent %d rounds of %s, interleaved "+
-			"in a balanced order, so a host warming or cooling steadily across the comparison "+
-			"lands on both sides equally; it does not cancel a neighbour on the host that "+
-			"spikes during one round, and the rounds are sequential rather than simultaneous "+
-			"because two environments sending at once would contend with each other",
+		notes = append(notes, fmt.Sprintf("each side was sent %d rounds of %s, taking turns "+
+			"in a balanced order, so a machine that warms or cools steadily during the comparison "+
+			"affects both sides equally. It does not remove a spike from other work on the machine "+
+			"during one round. The rounds run one after another, "+
+			"because two app copies sending at once would slow each other down",
 			r.Rounds, r.RoundDuration))
 	}
 	if r.Rounds >= 2 {
-		notes = append(notes, "each route's change is measured round against round: the "+
-			"p95 columns are each side's per round p95s averaged on a log scale, and the "+
-			"interval around the change comes from how much the rounds disagreed with each "+
-			"other, which includes the host's own noise between rounds; a route that too few "+
-			"rounds sent on both sides is left unresolved rather than judged")
+		notes = append(notes, "each route's change is measured round against round. The "+
+			"p95 columns are each side's per round p95s averaged on a log scale. The "+
+			"range around the change comes from how much the rounds disagreed with each "+
+			"other, which includes the machine's own noise between rounds. A route that too few "+
+			"rounds sent on both sides gets no result")
 	} else {
-		notes = append(notes, "with one round each, the only resolution available is the "+
-			"single run band, which models how far a p95 could land from itself inside one "+
-			"run and cannot see the noise between two runs; on the host this change was "+
-			"measured on, that band labelled a build that differed by a comment as regressed")
+		notes = append(notes, "with one round each, the only measure of noise is the "+
+			"single run band. It estimates how far a p95 could land from itself inside one "+
+			"run and cannot see the noise between two runs. On the machine this was "+
+			"measured on, that band called a build that differed by one comment slower")
 	}
 	if r.Warmup > 0 {
 		notes = append(notes, fmt.Sprintf("each side was first sent %s of the same mix and "+
 			"that was discarded, so neither side's numbers include a cold start", r.Warmup))
 	} else {
-		notes = append(notes, "no warm-up was sent, so an environment brought up for this "+
-			"comparison carries its cold start, its empty caches and its unopened connections, "+
+		notes = append(notes, "no warm-up was sent, so an app copy started for this "+
+			"comparison has its cold start, its empty caches and its unopened connections "+
 			"in its numbers")
 	}
-	notes = append(notes, "both sides branched the same golden "+short(r.Golden)+", so they "+
+	notes = append(notes, "both sides started from the same database copy "+short(r.Golden)+", so they "+
 		"answered queries over the same rows, and round for round the seed made the request "+
-		"sequence the same; neither makes the machine, the neighbours on the host or the time "+
+		"sequence the same. Neither makes the machine, the other work on it or the time "+
 		"of day the same")
 	if len(r.RefusedBaseline) != len(r.RefusedCandidate) {
 		notes = append(notes, fmt.Sprintf(
 			"the two sides refused different numbers of routes as unsafe, %d against %d, "+
-				"so a route present on one side only may be a manifest change rather than "+
-				"a change in what the application serves",
+				"so a route present on one side only may come from a change to antifailure.yaml "+
+				"and not from a change in what the app serves",
 			len(r.RefusedBaseline), len(r.RefusedCandidate)))
 	}
 	// Last, and empty unless a database build was named, which is what keeps

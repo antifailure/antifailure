@@ -68,7 +68,7 @@ export default function OperationsInfrastructurePage() {
   return (
     <AdminPage
       href="/admin/operations/infrastructure"
-      lede="Whether this installation is working, what is running on it, what did not stop, and what can reach the internet from an environment."
+      lede="Whether this installation is working, what is running on it, what did not stop, and what can reach the internet from an app copy."
     >
       <div className="space-y-6">
         <HealthSection />
@@ -180,7 +180,7 @@ function HealthSection() {
 const TWIN_COLUMNS: Column<Twin>[] = [
   {
     key: "env",
-    header: "Environment",
+    header: "App copy",
     cell: (t) => (
       <>
         <span className="block truncate font-medium text-ink">{t.repository}</span>
@@ -231,8 +231,8 @@ function FleetSection() {
 
   return (
     <Card
-      title="Environments"
-      note="Every environment on this installation, across every organization."
+      title="App copies"
+      note="Every app copy on this installation, across every organization."
     >
       <FilterBar
         filters={[
@@ -261,17 +261,17 @@ function FleetSection() {
                     ? "Nothing is past its expiry"
                     : scope === "live"
                       ? "Nothing is running"
-                      : "No environment has ever been created here"
+                      : "No app copy has ever been created here"
                 }
               >
                 {scope === "overdue"
-                  ? "Every running environment is within its lifetime. This is good."
+                  ? "Every running app copy is within its lifetime. This is good."
                   : scope === "live"
-                    ? "No environment is running now. Change the filter to see deleted ones."
-                    : "The first environment appears when a customer opens a pull request on a connected repository."}
+                    ? "No app copy is running now. Change the filter to see deleted ones."
+                    : "The first app copy appears when a customer opens a pull request on a connected repository."}
               </EmptyList>
             }
-            footer={<Capped shown={rows.length} noun={{ one: "environment", many: "environments" }} />}
+            footer={<Capped shown={rows.length} noun={{ one: "app copy", many: "app copies" }} />}
           />
         )}
       </Loaded>
@@ -347,7 +347,7 @@ function FleetTeardown({ onDone }: { onDone: () => void }) {
   return (
     <div className="space-y-3 border-t border-rule px-4 py-4">
       <Field
-        label="Why delete every environment"
+        label="Why delete every app copy"
         hint="Required. It is recorded with every request this creates."
       >
         <input
@@ -355,13 +355,13 @@ function FleetTeardown({ onDone }: { onDone: () => void }) {
           value={reason}
           maxLength={500}
           onChange={(e) => setReason(e.target.value)}
-          placeholder="Runtime provider incident, reclaiming everything"
+          placeholder="Outage where app copies run, deleting everything"
           autoComplete="off"
         />
       </Field>
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="danger" disabled={trimmed === ""} onClick={begin}>
-          Delete every environment shown
+          Delete every app copy shown
         </Button>
         {done ? (
           <span role="status" className="max-w-[46ch] text-[12.5px] leading-5 text-muted">
@@ -372,7 +372,7 @@ function FleetTeardown({ onDone }: { onDone: () => void }) {
 
       <Confirm
         open={open}
-        title="Delete every running environment?"
+        title="Delete every running app copy?"
         // The count, not a word. It is the server's own answer to what this
         // touches, and it cannot be typed without being read.
         phrase={radius ? String(radius.environments) : undefined}
@@ -393,7 +393,7 @@ function FleetTeardown({ onDone }: { onDone: () => void }) {
           <>
             <p className="text-ink">
               This asks for {radius.environments.toLocaleString()}{" "}
-              {radius.environments === 1 ? "environment" : "environments"} across{" "}
+              {radius.environments === 1 ? "app copy" : "app copies"} across{" "}
               {radius.organizations.toLocaleString()}{" "}
               {radius.organizations === 1 ? "organization" : "organizations"} to be deleted, along with {radius.runs.toLocaleString()} {radius.runs === 1 ? "run" : "runs"}.
             </p>
@@ -403,8 +403,7 @@ function FleetTeardown({ onDone }: { onDone: () => void }) {
               </p>
             ) : null}
             <p>
-              This only records requests. An environment leaves the list above when its runtime
-              confirms it is gone. A request that cannot reach anything shows in the table
+              This only records requests. An app copy leaves the list above when the machine running it confirms it is gone. A request that cannot reach anything shows in the table
               below.
             </p>
           </>
@@ -500,7 +499,7 @@ function TeardownSection() {
               <EmptyList title={openOnly ? "Nothing is waiting to be deleted" : "Nothing has ever been deleted"}>
                 {openOnly
                   ? "Every deletion that was asked for is confirmed. Change the filter to see the history."
-                  : "Requests to delete an environment appear here. Environments also expire on their own, and a health check above counts the overdue ones."}
+                  : "Requests to delete an app copy appear here. App copies also expire on their own, and a health check above counts the overdue ones."}
               </EmptyList>
             }
             footer={<Capped shown={rows.length} noun={{ one: "request", many: "requests" }} />}
@@ -623,6 +622,7 @@ function FirewallSection() {
  * is capped it says what to do about it rather than only that it happened.
  */
 function Capped({ shown, noun }: { shown: number; noun: { one: string; many: string } }) {
+  if (shown === 0) return null;
   const things = `${shown} ${shown === 1 ? noun.one : noun.many}`;
   const capped = shown >= FLEET_LIMIT;
   return (

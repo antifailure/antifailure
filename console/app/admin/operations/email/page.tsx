@@ -31,7 +31,6 @@
 
 import { useState } from "react";
 import {
-  Badge,
   Button,
   Card,
   CardSkeleton,
@@ -376,7 +375,7 @@ function WhatIsNotRecorded() {
           join an organization. No other notification is an email.
         </p>
         <p className="max-w-[70ch] text-dim">
-          <Badge tone="neutral">what would change this</Badge> A delivery record needs a new table, and a signed webhook that receives the
+          <span className="font-medium text-ink">What would change this:</span> A delivery record needs a new table, and a signed webhook that receives the
           provider&apos;s delivery and bounce events.
         </p>
       </div>

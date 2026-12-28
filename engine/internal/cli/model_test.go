@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -198,8 +199,8 @@ func TestModelShow_NoKeyIsNotAFailure(t *testing.T) {
 	t.Parallel()
 	res := runModelCLI(t, t.TempDir(), nil, newMemoryRing(), "", "model", "show")
 	require.Zero(t, res.code)
-	require.Contains(t, res.stdout, "deterministic planner")
-	require.Contains(t, res.stdout, "supported mode")
+	require.Contains(t, res.stdout, "built-in planner")
+	require.Contains(t, res.stdout, "That is fine")
 	// Where a key can go, rather than only that there is not one. The place a
 	// key most often belongs is the .env that does not exist yet.
 	require.Contains(t, res.stdout, "this shell's environment")
@@ -501,7 +502,7 @@ func TestModelTest_NoKeyIsNotAFailure(t *testing.T) {
 	res := runModelCLI(t, t.TempDir(), nil, newMemoryRing(), "", "model", "test")
 	require.Zero(t, res.code)
 	require.Contains(t, res.stdout, "nothing to test")
-	require.Contains(t, res.stdout, "deterministic planner")
+	require.Contains(t, res.stdout, "built-in planner")
 }
 
 // ---------------------------------------------------------------------------
@@ -522,8 +523,8 @@ func TestDoctor_ReportsTheModelKey(t *testing.T) {
 
 		check := findCheck(t, report, "Model key")
 		require.Equal(t, cli.CheckPass, check.Status)
-		require.Contains(t, check.Detail, "deterministic planner")
-		require.Contains(t, check.Remediation, "supported")
+		require.Contains(t, check.Detail, "built-in planner")
+		require.Contains(t, check.Remediation, "You can run without a model key")
 	})
 
 	t.Run("an unverified key warns rather than passing", func(t *testing.T) {
@@ -566,4 +567,24 @@ func findCheck(t *testing.T, report cli.DoctorReport, name string) cli.CheckResu
 	}
 	t.Fatalf("no check named %q in %d checks", name, len(report.Checks))
 	return cli.CheckResult{}
+}
+
+func TestModelRemove_ARefusalLeavesTheKey(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".antifailure"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".antifailure", "model-verified.json"), []byte("{}"), 0o600))
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-Af"}} {
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	ring := newMemoryRing()
+	require.NoError(t, ring.Set(secrets.DefaultKeyringService, "ANTHROPIC_API_KEY", "sk-in-ring"))
+
+	res := runModelCLI(t, dir, nil, ring, "", "model", "rm", "anthropic")
+	require.NotZero(t, res.code)
+	require.Contains(t, res.stderr, "AF-RUN-056")
+	kept, err := ring.Get(secrets.DefaultKeyringService, "ANTHROPIC_API_KEY")
+	require.NoError(t, err)
+	require.Equal(t, "sk-in-ring", kept)
 }

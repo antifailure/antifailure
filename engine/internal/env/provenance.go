@@ -1,6 +1,7 @@
 package env
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -9,7 +10,9 @@ import (
 	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/verify"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -98,6 +101,8 @@ type provenance struct {
 	Subset string
 	// Postgres is the major version the golden holds.
 	Postgres int
+	// OldSeed is a golden that the version before a change filled, for one run.
+	OldSeed bool
 }
 
 // provenanceScheme prefixes every digest.
@@ -128,6 +133,10 @@ func (p provenance) digest() string {
 	write("rules", orNone(p.Rules))
 	write("subset", orNone(p.Subset))
 	write("postgres", strconv.Itoa(p.Postgres))
+	if p.OldSeed {
+		// Only then, so that every other golden keeps its identity.
+		write("seeded by", "the version before a change")
+	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return provenanceScheme + "-" + hex.EncodeToString(sum[:10])
 }
@@ -231,9 +240,108 @@ func (o *Orchestrator) provenanceOf() (provenance, error) {
 	if db := o.opts.Manifest.Database; db != nil {
 		p.Source = db.SourceURLEnv
 		p.Seed = db.Seed
+		p.OldSeed = db.Seed != "" && o.opts.SeedRoot != ""
 		p.Subset = subsetIdentity(db.Subset)
 	}
 	return p, nil
+}
+
+// leftByDefaults is what a copy made under an earlier masking.DefaultsVersion still holds.
+var leftByDefaults = map[int]string{
+	1: "copied text as it was where no rule named the column and it could not be empty",
+	2: "could leave a name as it was in a column of phone numbers or codes",
+}
+
+// goldenFromOldDefaults says that a golden here was made for this project by a
+// version whose built in decisions let something stand. It is not branched, because
+// its recipe is another one, and a refusal that says only that no golden fits, or that
+// the source is not set, would not tell anybody why. store is the name of a datastore,
+// or empty for the primary database, and source is the variable that names production
+// when this machine does not hold it. Nil when there is no such golden.
+func (o *Orchestrator) goldenFromOldDefaults(goldens []provider.GoldenVersion, store, source string) error {
+	old := o.oldGoldenIdentities()
+	for _, g := range goldens {
+		left := leftByDefaults[old[strings.TrimSuffix(g.Provenance, storeSuffix(store))]]
+		if left == "" || !strings.HasSuffix(g.Provenance, storeSuffix(store)) {
+			continue
+		}
+		said := aferrors.Coded(aferrors.AFMSK001, "version", g.ID)
+		said.Entry.Message = "The safe database copy " + g.ID + " was made by an earlier version of af, which " + left +
+			". It is not used any more."
+		said.Entry.NextStep = o.howToRenew(store, source) + " Then delete the old one with 'af golden gc --yes'."
+		return said
+	}
+	return nil
+}
+
+// howToRenew says how this machine gets a new copy. source is the variable that names
+// production when this machine does not hold it. Only the database's copies are
+// published, so a datastore is always refreshed here.
+func (o *Orchestrator) howToRenew(store, source string) string {
+	if source == "" {
+		return "Run 'af golden refresh' to make a new one."
+	}
+	if published, err := o.goldenStore(); store == "" && err == nil && published != nil {
+		return "Run 'af golden refresh' with this version of af on the machine that publishes, then 'af golden pull' here."
+	}
+	return "Set " + source + " here, then run 'af golden refresh'."
+}
+
+// oldCopyInUse is said of a database that an app copy keeps. It is not refused, because
+// somebody may be working in it.
+const oldCopyInUse = "%s of this app copy was made from a copy by an earlier version of af and can hold names. %s"
+
+// howToReplace says how an app copy gets off an old copy of the database. While there is
+// no new one, 'af down' would only take a working app copy away, so that comes first.
+func (o *Orchestrator) howToReplace(ctx context.Context, goldens []provider.GoldenVersion) string {
+	const swap = "Run 'af down', then 'af up'"
+	db := o.opts.Manifest.Database
+	want, err := o.GoldenIdentity()
+	if usable, _ := SelectGolden(goldens, want); err != nil || usable != nil || db == nil || db.SourceURLEnv == "" {
+		return swap + "."
+	}
+	missing := ""
+	if url, err := o.sourceURL(ctx); err == nil && url.IsZero() {
+		missing = db.SourceURLEnv
+	}
+	return o.howToRenew("", missing) + " When it is there: " + swap + "."
+}
+
+// storeSuffix is what a datastore's goldens carry behind the project's identity.
+func storeSuffix(store string) string {
+	if store == "" {
+		return ""
+	}
+	return ":" + store
+}
+
+// MarkOldGoldens marks the goldens this project made under an earlier version of the
+// built in decisions.
+func (o *Orchestrator) MarkOldGoldens(goldens []provider.GoldenVersion) {
+	old := o.oldGoldenIdentities()
+	for i := range goldens {
+		goldens[i].FromOlderAF = old[goldens[i].Provenance] > 0
+	}
+}
+
+// oldGoldenIdentities is what this project's goldens recorded under each earlier
+// version of the built in decisions, with that version. It is empty when the rules
+// cannot be read, which every caller refuses on its own.
+func (o *Orchestrator) oldGoldenIdentities() map[string]int {
+	p, err := o.provenanceOf()
+	if err != nil {
+		return nil
+	}
+	declared, err := o.declaredRules()
+	if err != nil {
+		return nil
+	}
+	out := map[string]int{}
+	for v := 1; v < masking.DefaultsVersion; v++ {
+		p.Rules = rulesHashOf(declared, v)
+		out[p.digest()] = v
+	}
+	return out
 }
 
 // subsetIdentity describes the slice a manifest asks for, and is empty when it
@@ -295,5 +403,17 @@ func (o *Orchestrator) GoldenIdentity() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return p.digest(), nil
+}
+
+// oldSeedIdentity is what a golden records that af ci had the version before a
+// change fill. The run deletes it, so one that is there was left by a run that was
+// killed, or belongs to one that goes on. af golden gc removes the first kind.
+func (o *Orchestrator) oldSeedIdentity() (string, error) {
+	p, err := o.provenanceOf()
+	if err != nil {
+		return "", err
+	}
+	p.OldSeed = true
 	return p.digest(), nil
 }

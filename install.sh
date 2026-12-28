@@ -45,6 +45,33 @@ need() {
   command -v "$1" >/dev/null 2>&1 || die "$1 is required and was not found"
 }
 
+# Before anything is asked for or written. Arguments were once ignored, so
+# --help installed the newest build and added a line to the reader's profile.
+if [ $# -gt 0 ]; then
+  case "$1" in
+    -h | --help)
+      cat <<'USAGE'
+Installs af on this machine. Run it without arguments:
+
+  curl -fsSL https://antifailure.dev/install.sh | sh
+
+Settings are environment variables, given to sh:
+
+  AF_VERSION=latest       the build or release to install
+  AF_PREFIX=DIR           where to install (default: ~/.antifailure)
+  AF_BIN_DIR=DIR          where to put af (default: AF_PREFIX/bin)
+  AF_NO_MODIFY_PATH=1     do not add af to your shell profile
+
+  curl -fsSL https://antifailure.dev/install.sh | AF_NO_MODIFY_PATH=1 sh
+
+Nothing was installed.
+USAGE
+      exit 0
+      ;;
+    *) die "this installer takes no arguments, and it was given $1. Nothing was installed. Run it with --help to see its settings." ;;
+  esac
+fi
+
 need uname
 need tar
 # probe_url asks a URL what it answers, WITHOUT following a redirect and
@@ -836,6 +863,20 @@ node_note() {
   fi
 }
 
+# af runner install made a copy for this user, and af test runs that copy. An
+# install of a new af leaves it as it was, so this says when the two differ.
+runner_note() {
+  copy="${HOME:-}/.antifailure/runner"
+  [ -n "${HOME:-}" ] && [ -f "$copy/src/main.ts" ] || return 0
+  old=$(cd "$runner_dir" && find src package.json package-lock.json tsconfig.json -type f 2>/dev/null \
+    | while IFS= read -r f; do cmp -s "$f" "$copy/$f" || { echo old; break; }; done)
+  [ -n "$old" ] || return 0
+  say ""
+  say "Browser checks still use the old runner in ~/.antifailure/runner. Replace it with:"
+  say ""
+  say "  af runner install"
+}
+
 wrote=""
 reason=""
 if [ -n "${GITHUB_PATH:-}" ]; then
@@ -968,6 +1009,7 @@ else
   next_steps_full "$(display_path "$BIN_DIR")"
 fi
 node_note
+runner_note
 # The brace opened on the second line closes on the line below, and nothing may
 # follow it, on that line or after it. Whatever did would be outside the brace,
 # so a download that stopped just before it would run the whole installer and

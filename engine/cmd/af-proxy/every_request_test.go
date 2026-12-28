@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -64,12 +65,17 @@ func (r *spelledRig) openH2(t *testing.T, cleartext bool) send {
 		opened++
 		return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 	}
-	t.Cleanup(tr.CloseIdleConnections)
+	// A ClientConn is one connection and cannot dial another. The transport by itself can,
+	// although the first is good: it hands a new connection to the request before it puts
+	// it where the next request looks.
+	conn, err := tr.NewClientConn(t.Context(), scheme, net.JoinHostPort(spelledHost, scheme))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
 	return func(method, path string) (int, string, error) {
 		req, err := http.NewRequestWithContext(t.Context(), method, scheme+"://"+spelledHost+path, nil)
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer from-the-app")
-		resp, err := tr.RoundTrip(req)
+		resp, err := conn.RoundTrip(req)
 		if err != nil {
 			return 0, "", err
 		}
@@ -359,7 +365,10 @@ func TestWhatAConnectionCarriesStillArrives(t *testing.T) {
 		}
 		return true
 	}
+	asked := 0 // each one gets one line in the log, which can come after its answer
+	logged := func() bool { return len(rig.decided()) == asked }
 	request := func(first string, headers ...string) string {
+		asked++
 		var b strings.Builder
 		b.WriteString(first + "\r\nHost: " + spelledHost + "\r\n")
 		for _, h := range headers {
@@ -456,19 +465,25 @@ func TestWhatAConnectionCarriesStillArrives(t *testing.T) {
 
 			// The service answers before it read a stream to its end. What is left of the
 			// body is not taken for a request, so the connection ends with the answer.
+			require.Eventually(t, logged, 5*time.Second, time.Millisecond, "a line of a request before this one is missing")
 			conn = rig.raw(t, way)
-			before := len(rig.decided())
+			early := request("POST /early HTTP/1.1", "Content-Type: application/grpc", "Content-Length: 40000000")
 			go func(conn net.Conn) {
-				_, _ = io.WriteString(conn, request("POST /early HTTP/1.1", "Content-Type: application/grpc", "Content-Length: 40000000"))
+				_, _ = io.WriteString(conn, early)
 				_, _ = conn.Write(bytes.Repeat([]byte("GET /v1/charges HTTP/1.1\r\n\r\n"), 1<<20))
 			}(conn)
-			resp, err = http.ReadResponse(bufio.NewReader(conn), nil)
+			reader = bufio.NewReader(conn)
+			resp, err = http.ReadResponse(reader, nil)
 			require.NoError(t, err)
 			require.Equal(t, 200, resp.StatusCode)
 			require.True(t, resp.Close)
 			_ = resp.Body.Close()
+			// The proxy really ends it, and does not only say so.
+			require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+			_, err = io.Copy(io.Discard, reader)
+			require.NotErrorIs(t, err, os.ErrDeadlineExceeded, "the connection is still open after a body that nobody read")
 			_ = conn.Close()
-			require.Eventually(t, func() bool { return len(rig.decided()) == before+1 }, 5*time.Second, time.Millisecond)
+			require.Eventually(t, logged, 5*time.Second, time.Millisecond, "one line for the request, and none for what is in its body")
 
 			// A websocket, which is decided once and then belongs to both ends.
 			conn = rig.raw(t, way)
@@ -482,6 +497,9 @@ func TestWhatAConnectionCarriesStillArrives(t *testing.T) {
 				last := lines[len(lines)-1]
 				return last.Status == 101 && last.Allowed && strings.HasSuffix(last.Reason, "nothing sent inside it was looked at.")
 			}, 5*time.Second, time.Millisecond, "the log says what was not looked at")
+			for _, rec := range rig.decided() {
+				require.NotEqual(t, "/v1/charges", rec.Path, "a body was read as a request")
+			}
 		})
 	}
 }
@@ -735,7 +753,7 @@ func TestALiveCredentialInATrailerIsNotPassedOn(t *testing.T) {
 	var mu sync.Mutex
 	var got []byte
 	rig.service.answer = func(w http.ResponseWriter, r *http.Request) bool {
-		if r.URL.Path == "/quiet" {
+		if strings.HasPrefix(r.URL.Path, "/quiet/") {
 			_, _ = io.ReadAll(r.Body)
 			mu.Lock()
 			got = fmt.Append(got, r.Trailer)
@@ -769,22 +787,34 @@ func TestALiveCredentialInATrailerIsNotPassedOn(t *testing.T) {
 		defer mu.Unlock()
 		require.NotContains(t, string(got), liveKey())
 	}
+	// Each request has a path of its own. A stream reaches the service before it is refused,
+	// and the service can note it only when the next case has begun. Nothing but the streams
+	// may ever arrive, under any path.
+	quiet := func(way, kind string) string { return "/quiet/" + strings.ReplaceAll(way, " ", "-") + "/" + kind }
+	streams := []string{"/duplex"}
+	onlyStreams := func(t *testing.T) {
+		t.Helper()
+		for _, path := range rig.service.take() {
+			require.Contains(t, streams, path, "the service was asked")
+		}
+	}
 	for _, way := range everyHTTP1 {
 		for _, kind := range []string{"text/plain", "application/grpc"} {
 			t.Run(way+"/"+kind, func(t *testing.T) {
-				rig.service.take()
 				before := len(rig.decided())
 				conn := rig.raw(t, way)
-				_, err := io.WriteString(conn, start("/quiet", kind)+end)
+				path := quiet(way, kind)
+				if kind != "text/plain" {
+					streams = append(streams, path)
+				}
+				_, err := io.WriteString(conn, start(path, kind)+end)
 				require.NoError(t, err)
 				status, body, err := readAnswer(bufio.NewReader(conn), "POST")
 				require.NoError(t, err)
 				require.Equal(t, 403, status)
 				require.NotContains(t, body, liveKey())
 				last(t, before)
-				if kind == "text/plain" {
-					require.Empty(t, rig.service.take(), "the service was asked")
-				}
+				onlyStreams(t)
 			})
 		}
 		t.Run(way+"/after the answer began", func(t *testing.T) {
@@ -820,16 +850,20 @@ func TestALiveCredentialInATrailerIsNotPassedOn(t *testing.T) {
 					return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 				}
 				defer tr.CloseIdleConnections()
-				req, err := http.NewRequestWithContext(t.Context(), "POST", scheme+"://"+spelledHost+"/quiet", io.MultiReader(strings.NewReader("abc")))
+				req, err := http.NewRequestWithContext(t.Context(), "POST", scheme+"://"+spelledHost+quiet(way, kind), io.MultiReader(strings.NewReader("abc")))
 				require.NoError(t, err)
 				req.Header.Set("Content-Type", kind)
 				req.Trailer = http.Header{"X-Sum": {liveKey()}}
+				if kind != "text/plain" {
+					streams = append(streams, quiet(way, kind))
+				}
 				resp, err := tr.RoundTrip(req)
 				require.NoError(t, err)
 				_ = resp.Body.Close()
 				if kind == "text/plain" {
 					require.Equal(t, 403, resp.StatusCode)
 				}
+				onlyStreams(t)
 				mu.Lock()
 				defer mu.Unlock()
 				require.NotContains(t, string(got), liveKey())

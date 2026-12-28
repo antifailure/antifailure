@@ -87,7 +87,7 @@ function serve() {
 
 const MEASURE = `(() => {
   const card = [...document.querySelectorAll("section")].find(
-    (s) => s.querySelector("h2")?.textContent === "Verdicts",
+    (s) => s.querySelector("h2")?.textContent === "Results",
   );
   if (!card || !card.querySelector("table")) return { ready: false };
   const text = card.innerText;

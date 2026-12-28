@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/antifailure/antifailure/engine/internal/controlplane"
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -45,11 +46,12 @@ type EnvJSON struct {
 func newEnvCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "env",
-		Short: "List and clean up the environments on this machine",
+		Short: "List and clean up the app copies on this machine",
 		Long: strings.TrimSpace(`
-An environment is a temporary copy of your app. These commands work on every
-environment on this machine, whichever project created it. They read the
-containers that exist now, so the list is always current.`),
+An app copy is a temporary copy of your app. These commands work on every app
+copy on this machine, whichever project created it. They read the containers
+that exist now, so the list is always current.
+`),
 	}
 	cmd.AddCommand(newEnvListCommand(e))
 	cmd.AddCommand(newEnvPruneCommand(e))
@@ -66,14 +68,15 @@ func newEnvPullCommand(e *Env) *cobra.Command {
 	var baseURL string
 	cmd := &cobra.Command{
 		Use:   "pull <environment>",
-		Short: "Show what the control plane has recorded about an environment",
+		Short: "Show what the control plane has recorded about an app copy",
 		Long: strings.TrimSpace(`
-Prints an environment's branch, state, preview URL and masked copy version, as
-recorded by the control plane. The control plane is the hosted or self-hosted
+Prints an app copy's branch, state, preview URL and safe database copy version,
+as recorded by the control plane. The control plane is the hosted or self-hosted
 server behind the Antifailure console.
 
-It changes nothing on this machine. You need to be signed in: run 'af login',
-or set AF_CONTROL_PLANE_TOKEN to an engine token on a build machine.`),
+It changes nothing on this machine. You need to be signed in: run 'af login', or
+set AF_CONTROL_PLANE_TOKEN to an engine token on a build machine.
+`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := controlPlaneClient(e, baseURL)
@@ -107,7 +110,7 @@ or set AF_CONTROL_PLANE_TOKEN to an engine token on a build machine.`),
 				e.Out.Printf("  runtime        %s\n", env.Runtime)
 			}
 			if env.GoldenVersion != "" {
-				e.Out.Printf("  golden         %s\n", env.GoldenVersion)
+				e.Out.Printf("  database copy  %s\n", env.GoldenVersion)
 			}
 			e.Out.Printf("  created        %s\n", env.CreatedAt.UTC().Format(time.RFC3339))
 			return nil
@@ -270,7 +273,7 @@ func groupEnvironments(items []provider.Resource) []environment {
 func newEnvListCommand(e *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "List the environments on this machine",
+		Short: "List the app copies on this machine",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			envs, err := listEnvironments(cmd.Context(), e)
@@ -291,7 +294,7 @@ func newEnvListCommand(e *Env) *cobra.Command {
 				return e.Out.JSON(docs)
 			}
 			if len(envs) == 0 {
-				e.Out.Empty("Nothing is running on this machine.", "Bring one up with", "af up")
+				e.Out.Empty("Nothing is running on this machine.", "Start an app copy with", "af up")
 				return nil
 			}
 			rows := make([][]string, 0, len(envs))
@@ -303,7 +306,7 @@ func newEnvListCommand(e *Env) *cobra.Command {
 				})
 			}
 			e.Out.Table([]Column{
-				Col("ENVIRONMENT"), Num("RESOURCES"), Num("RUNNING"), Num("AGE"), Flex("SERVICES"),
+				Col("APP COPY"), Num("RESOURCES"), Num("RUNNING"), Num("AGE"), Flex("SERVICES"),
 			}, rows)
 			e.Out.Println("")
 			e.Out.Hint("Remove one with", "af down --branch <branch>")
@@ -382,7 +385,8 @@ func (p runtimePruner) environments(ctx context.Context) ([]environment, error) 
 }
 
 func (p runtimePruner) down(ctx context.Context, envID string) (provider.Teardown, error) {
-	return p.rt.Down(ctx, envID)
+	// The person chose every environment on the machine by its age.
+	return p.rt.Down(dockerutil.AnyOwner(ctx), envID)
 }
 
 func (p runtimePruner) close() error { return p.rt.Close() }
@@ -403,19 +407,20 @@ func newEnvPruneCommand(e *Env) *cobra.Command {
 	var dryRun, yes, orphaned bool
 	cmd := &cobra.Command{
 		Use:   "prune",
-		Short: "Remove environments older than a cutoff. Lists them unless you add --yes",
+		Short: "Remove app copies older than a cutoff. Lists them unless you add --yes",
 		Long: strings.TrimSpace(`
-Lists the environments on this machine that are older than a day. Without --yes
-it removes nothing. Add --yes to remove what it listed. Use --older-than to
-change the cutoff.
+Lists the app copies on this machine that are older than a day. Without --yes it
+removes nothing. Add --yes to remove what it listed. Use --older-than to change
+the cutoff.
 
 This covers every project on the machine, not only the current one. To remove
-only environments past their own lifetime, use 'af env reap'.
+only app copies past their own lifetime, use 'af env reap'.
 
-Use --orphaned to find what a killed run left behind: environments with
-networks and nothing running. Docker has about thirty address ranges for
-networks, and no environment can start when they run out. With --orphaned the
-cutoff is one hour. Networks that Antifailure did not label are never touched.`),
+Use --orphaned to find what a killed run left behind: app copies with networks
+and nothing running. Docker has about thirty address ranges for networks, and no
+app copy can start when they run out. With --orphaned the cutoff is one hour.
+Networks that Antifailure did not label are never touched.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			rt, err := inventoryRuntime(cmd.Context(), e)
@@ -429,9 +434,9 @@ cutoff is one hour. Networks that Antifailure did not label are never touched.`)
 		},
 	}
 	cmd.Flags().BoolVar(&orphaned, "orphaned", false,
-		"Only environments that have networks and nothing attached or running")
+		"Only app copies that have networks and nothing attached or running")
 	cmd.Flags().DurationVar(&olderThan, "older-than", pruneCutoff,
-		"Only environments older than this")
+		"Only app copies older than this")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
 		"List what would be removed and stop. This is the default")
 	cmd.Flags().BoolVar(&yes, "yes", false,
@@ -490,8 +495,8 @@ func runPrune(ctx context.Context, e *Env, opts pruneOptions, p pruner) error {
 	heading := fmt.Sprintf("Older than %s on this machine, from every repository that has built here:\n\n", cutoff)
 	if opts.orphaned {
 		proceed = fmt.Sprintf("af env prune --orphaned --older-than %s --yes", cutoff)
-		nothing = fmt.Sprintf("Nothing on this machine has been orphaned for longer than %s. Nothing was removed.\n", cutoff)
-		heading = fmt.Sprintf("Orphaned on this machine for longer than %s, networks with nothing attached "+
+		nothing = fmt.Sprintf("Nothing on this machine has been left behind for longer than %s. Nothing was removed.\n", cutoff)
+		heading = fmt.Sprintf("Left behind on this machine for longer than %s: networks with nothing attached "+
 			"and nothing running, from every repository that has built here:\n\n", cutoff)
 	}
 
@@ -519,7 +524,7 @@ func runPrune(ctx context.Context, e *Env, opts pruneOptions, p pruner) error {
 		printPrunePlan(e, stale)
 		e.Out.Println("")
 		e.Out.Printf("  %s would be removed, %d resources. Nothing has been removed.\n",
-			plural(len(stale), "environment", "environments"), countResources(stale))
+			plural(len(stale), "app copy", "app copies"), countResources(stale))
 		e.Out.Hint("Remove exactly these with", proceed)
 		return nil
 	}
@@ -558,7 +563,7 @@ func runPrune(ctx context.Context, e *Env, opts pruneOptions, p pruner) error {
 		}
 	} else {
 		e.Out.Printf("\n  %s removed, %d resources.\n",
-			plural(len(stale), "environment", "environments"), doc.ResourcesRemoved)
+			plural(len(stale), "app copy", "app copies"), doc.ResourcesRemoved)
 	}
 	if pending > 0 {
 		return aferrors.Coded(aferrors.AFRUN030, "count", fmt.Sprint(pending))
@@ -589,7 +594,7 @@ func printPrunePlan(e *Env, envs []environment) {
 		})
 	}
 	e.Out.Table([]Column{
-		Col("ENVIRONMENT"), Num("RESOURCES"), Num("RUNNING"), Num("AGE"), Flex("SERVICES"),
+		Col("APP COPY"), Num("RESOURCES"), Num("RUNNING"), Num("AGE"), Flex("SERVICES"),
 	}, rows)
 }
 
@@ -661,7 +666,7 @@ func contains(items []string, want string) bool {
 // namespaces on a cluster and there is nothing on the local daemon to find. A
 // manifest is what says which, so it is read when there is one.
 func inventoryRuntime(ctx context.Context, e *Env) (provider.Runtime, error) {
-	if o, _, err := orchestratorWithManifest(e, ""); err == nil {
+	if o, _, err := orchestratorWithManifest2(e, lifecycleOptions{anyBranch: true}); err == nil {
 		return o.Runtime(ctx)
 	}
 	// Outside a repository there is no manifest to ask, and the only runtime

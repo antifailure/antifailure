@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BUDGET_SPENT, budgetDetail, finalJudgement, sessionsFor, withinBudget,
+  BUDGET_SPENT, budgetDetail, finalJudgement, finaliseWorkflowResult, sessionsFor, withinBudget,
+  type RawWorkflowResult,
 } from '../src/execute.ts';
 import type { Persona } from '../src/login.ts';
 import type { Snapshot, Workflow } from '../src/workflow.ts';
@@ -209,8 +210,7 @@ test('a quoted expectation missing from a healthy page names the expectation and
     `the cell does not name the missing expectation: ${result.detail.slice(0, CELL)}`);
   assert.ok(!/shows an error|showed a failure/i.test(result.detail),
     `the detail claims an error on a healthy page: ${result.detail}`);
-  assert.ok(result.detail.includes('No error was showing. Instead it showed: "Journal Monday: walked to the harbour.'),
-    `the detail does not say what was showing: ${result.detail}`);
+  assert.doesNotMatch(result.detail, /walked to the harbour/);
   assert.ok(result.detail.endsWith(STUCK), 'the planner\'s own sentence is kept, after the facts');
 });
 
@@ -223,13 +223,13 @@ test('several missing expectations are all named, and a met one is not', () => {
     result.detail);
 });
 
-test('a page genuinely showing an error still says so, quotes it and names what was missing', () => {
+test('a page genuinely showing an error still says so, keeps it private and names what was missing', () => {
   const broken = { ...healthyJournal, text: 'Journal\nSomething went wrong. Please try later.' };
   const result = finalJudgement(
     { name: 'w', description: 'd', expect: ['"Entry for Sunday"'] }, broken, STUCK, []);
   assert.equal(result.cause, 'expectation-not-met');
   assert.ok(result.detail.includes(
-    'The page shows an error rather than what was expected. It says: "Something went wrong."'),
+    'The page shows an error rather than what was expected.'),
   result.detail);
   assert.ok(result.detail.includes('"Entry for Sunday" was not found.'), result.detail);
   assert.ok(!result.detail.includes('No error was showing'), result.detail);
@@ -251,4 +251,38 @@ test('a budget detail names the budget, how far in, the attempt and the last ste
 test('withinBudget settles to the work when it finishes in time, and to the spent marker when it does not', async () => {
   assert.equal(await withinBudget(Promise.resolve('done'), 1_000), 'done');
   assert.equal(await withinBudget(new Promise<string>(() => undefined), 20), BUDGET_SPENT);
+});
+
+// The reproduction's expected line is what a person reads before going to look
+// for themselves. Expectations are judged one by one, and joined with a space
+// the control plane's own view-the-environment-matrix read
+// `Expected: Repository Branch State Created`, a phrase no page shows.
+test('a failed web workflow lists each expectation on its own in its reproduction', () => {
+  const workflow = {
+    name: 'view-the-environment-matrix',
+    description: 'See every environment with its repository, branch and state',
+    expect: ['Repository', 'Branch', 'State', '"Created"'],
+  } as Workflow;
+  const raw: RawWorkflowResult = {
+    workflow,
+    outcome: {
+      verdict: 'fail',
+      cause: 'expectation-not-met',
+      detail: '"Created" was not found.',
+      attempts: [],
+      reproduction: [],
+    },
+    steps: ['Open /environments'],
+    evidence: { video: '', trace: '', screenshot: '', console: [], failed: [] },
+    durationMs: 5,
+    startedAt: '2026-12-12T00:00:00.000Z',
+    finishedAt: '2026-12-12T00:00:01.000Z',
+    observed: {},
+  };
+  const how = finaliseWorkflowResult(raw, []).outcome.reproduction;
+  // An expectation its author quoted keeps its own quotes rather than gaining
+  // escaped ones, so the line reads the way the manifest does.
+  assert.ok(how.includes('Expected: "Repository", "Branch", "State", "Created"'),
+    `the expectations are not listed one by one:\n${how.join('\n')}`);
+  assert.equal(how[how.length - 1], 'Got: "Created" was not found.');
 });

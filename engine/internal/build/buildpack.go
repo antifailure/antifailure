@@ -3,10 +3,15 @@ package build
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"golang.org/x/mod/semver"
+	"gopkg.in/yaml.v3"
 )
 
 // A buildpack writes a Dockerfile for a service that does not have one.
@@ -69,7 +74,7 @@ type detector func(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 // Ordered by how specific the evidence is. Go before Node, because a Go
 // service with a small frontend has both a go.mod and a package.json, and the
 // go.mod is the one that says what the service is.
-var buildpacks = []detector{goBuildpack, nodeBuildpack, pythonBuildpack, rubyBuildpack}
+var buildpacks = []detector{goBuildpack, nodeBuildpack, pythonBuildpack, rubyBuildpack, phpBuildpack}
 
 func at(dir, name string) string {
 	if dir == "" || dir == "." {
@@ -85,6 +90,8 @@ type nodeManager struct {
 	lockfile    string
 	installArgs string
 	corepack    bool
+	pin         string
+	early       bool
 }
 
 // Ordered so that a repository with several lockfiles picks the one its
@@ -98,7 +105,33 @@ var nodeManagers = []nodeManager{
 	{name: "npm", lockfile: "package-lock.json", installArgs: "npm ci"},
 }
 
-var nvmrcVersion = regexp.MustCompile(`^v?(\d+)`)
+var toolNode = regexp.MustCompile(`(?m)^\s*nodejs\s+(\S+)`)
+
+// under is the part of a fileSet below one folder.
+type under struct {
+	fs  fileSet
+	dir string
+}
+
+func (u under) Has(p string) bool            { return u.fs.Has(path.Join(u.dir, p)) }
+func (u under) Read(p string) ([]byte, bool) { return u.fs.Read(path.Join(u.dir, p)) }
+
+// nodeWorkspaceAbove returns the folder of the nearest workspace that dir is a
+// member of, when that folder is neither dir nor the context root.
+func nodeWorkspaceAbove(fs fileSet, dir string) string {
+	dir = path.Clean("./" + dir)
+	for _, m := range nodeManagers {
+		if fs.Has(at(dir, m.lockfile)) {
+			return ""
+		}
+	}
+	for up := path.Dir(dir); up != "." && !strings.HasPrefix(up, ".."); up = path.Dir(up) {
+		if isNodeWorkspace(under{fs, up}) {
+			return up
+		}
+	}
+	return ""
+}
 
 func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool) {
 	pkgPath := at(dir, "package.json")
@@ -106,18 +139,27 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	if !ok {
 		return nil, false
 	}
-	var pkg struct {
+	type nodePackage struct {
 		Name    string            `json:"name"`
 		Scripts map[string]string `json:"scripts"`
 		Engines struct {
 			Node string `json:"node"`
 		} `json:"engines"`
+		Volta          struct{ Node string }
 		PackageManager string `json:"packageManager"`
+		Workspaces     json.RawMessage
 	}
+	var pkg nodePackage
 	// A package.json that does not parse is still evidence this is a Node
 	// service. Refusing here would send the user to the buildpack that fits
 	// worst rather than to the error that says what is wrong with their file.
 	_ = json.Unmarshal(raw, &pkg)
+
+	// A workspace in a folder is read as if that folder were the root.
+	base := nodeWorkspaceAbove(fs, dir)
+	if base != "" {
+		fs, dir = under{fs, base}, strings.TrimPrefix(path.Clean("./"+dir), base+"/")
+	}
 
 	// The fallback when nothing is found. npm install rather than npm ci: ci
 	// refuses to run at all without a lockfile, so a Dockerfile that reaches
@@ -125,16 +167,33 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	// would get a build that fails on a message about npm ci's usage rather
 	// than about anything the developer did.
 	mgr := nodeManager{name: "npm", installArgs: "npm install --no-audit --no-fund"}
-	found := false
-	// The lockfile at the repository root governs a monorepo package, so both
-	// places are checked and the nearer one wins.
-	for _, m := range nodeManagers {
-		if fs.Has(at(dir, m.lockfile)) || fs.Has(m.lockfile) {
-			mgr, found = m, true
+	found, own := false, false
+	for _, folder := range []string{dir, ""} {
+		for _, m := range nodeManagers {
+			if fs.Has(at(folder, m.lockfile)) {
+				mgr, found, own = m, true, folder == dir
+				break
+			}
+		}
+		if found {
 			break
 		}
 	}
-	if name, _, cut := strings.Cut(pkg.PackageManager, "@"); cut {
+	manager := pkg.PackageManager
+	versionDirs := []string{dir}
+	conflict := false
+	if dir != "" && dir != "." && !own {
+		var root nodePackage
+		b, _ := fs.Read("package.json")
+		_ = json.Unmarshal(b, &root)
+		manager = orDefault(manager, root.PackageManager)
+		if nodeMember(fs, dir, root.Workspaces) {
+			versionDirs = append(versionDirs, "")
+			pkg.Engines.Node, conflict = workspaceNode(pkg.Engines.Node, root.Engines.Node)
+			pkg.Volta.Node = orDefault(pkg.Volta.Node, root.Volta.Node)
+		}
+	}
+	if name, _, cut := strings.Cut(manager, "@"); cut {
 		for _, m := range nodeManagers {
 			if m.name == name {
 				mgr, found = m, true
@@ -143,8 +202,34 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 		}
 	}
 
-	major := nodeMajor(fs, dir, pkg.Engines.Node)
+	if dir != "" && dir != "." && len(versionDirs) == 1 {
+		// A version file at the top of the repository counts for every folder.
+		versionDirs = append(versionDirs, "")
+	}
+	major := nodeMajor(fs, versionDirs, pkg.Engines.Node, pkg.Volta.Node)
+	if pin, _, _ := strings.Cut(manager, "+"); pinnedManager.MatchString(pin) && strings.HasPrefix(pin, mgr.name+"@") {
+		mgr.pin = pin
+	} else if mgr.name == "pnpm" && manager == "" {
+		lock := mgr.lockfile
+		if own {
+			lock = at(dir, lock)
+		}
+		raw, _ := fs.Read(lock)
+		if match := pnpmLockPin.FindSubmatch(raw); match != nil {
+			mgr.pin = "pnpm@" + string(match[1])
+		} else if match := pnpmLockVersion.FindSubmatch(raw); match != nil {
+			mgr.pin = "pnpm@" + map[string]string{"5.4": "7", "6.0": "8", "9.0": "10"}[string(match[1])]
+		}
+	}
+	for _, hook := range []string{"install", "preinstall", "postinstall", "prepare"} {
+		if strings.TrimSpace(pkg.Scripts[hook]) != "" {
+			mgr.early = true
+		}
+	}
 	hasBuild := pkg.Scripts["build"] != ""
+	if hasBuild && mgr.name == "npm" {
+		mgr.installArgs += " --include=dev"
+	}
 	start := command
 	if start == "" {
 		switch {
@@ -164,7 +249,11 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	// root's build script rather than the package's; and it starts the
 	// process from the root, where `pnpm run start` is somebody else's start.
 	if dir != "" && dir != "." {
-		return nodeNestedBuildpack(fs, dir, mgr, found, major, pkg.Name, hasBuild, start, command, port), true
+		bp := nodeNestedBuildpack(fs, dir, base, mgr, found, major, pkg.Name, hasBuild, start, command, port)
+		if conflict {
+			bp.Why += " The Node versions do not overlap, so the build uses the service's version."
+		}
+		return bp, true
 	}
 
 	var b strings.Builder
@@ -174,7 +263,7 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	if mgr.corepack {
 		// Pinned by package.json's packageManager field when there is one, so
 		// the version that installs is the version the repository declares.
-		b.WriteString(corepackBuild)
+		b.WriteString(mgr.enable(corepackBuild))
 	}
 	if mgr.name == "bun" {
 		b.WriteString("RUN npm install -g bun\n")
@@ -182,7 +271,12 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	// Only the files the install reads, so a source edit does not invalidate
 	// the dependency layer. This is the difference between a five second
 	// rebuild and a three minute one.
-	b.WriteString("COPY " + strings.Join(nodeInstallInputs(fs, dir, mgr), " ") + " ./\n")
+	mgr.early = mgr.early || isNodeWorkspace(fs)
+	if mgr.early {
+		b.WriteString("COPY . .\n")
+	} else {
+		b.WriteString("COPY " + strings.Join(nodeInstallInputs(fs, dir, mgr), " ") + " ./\n")
+	}
 	// The directory has to exist even when the install created nothing,
 	// because the runtime stage copies it unconditionally and COPY --from
 	// fails on a path that is not there. An application with no dependencies
@@ -194,10 +288,15 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	b.WriteString("WORKDIR /app\n")
 	b.WriteString("ENV NODE_ENV=production\n")
 	if mgr.corepack {
-		b.WriteString(corepackRuntime)
+		b.WriteString(mgr.enable(corepackRuntime))
 	}
-	b.WriteString("COPY --from=deps /app/node_modules ./node_modules\n")
-	b.WriteString("COPY . .\n")
+	// Install hooks can put tools in subfolders beside node_modules.
+	if mgr.early {
+		b.WriteString("COPY --from=deps /app /app\n")
+	} else {
+		b.WriteString("COPY --from=deps /app/node_modules ./node_modules\n")
+		b.WriteString("COPY . .\n")
+	}
 	if hasBuild {
 		fmt.Fprintf(&b, "RUN %s run build\n", mgr.name)
 	}
@@ -243,7 +342,7 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 // build that cannot install is not a trade anybody would take. It is also how
 // a hand written workspace Dockerfile does it.
 func nodeNestedBuildpack(
-	fs fileSet, dir string, mgr nodeManager, found bool, major, name string,
+	fs fileSet, dir, base string, mgr nodeManager, found bool, major, name string,
 	hasBuild bool, start, command string, port int,
 ) *Buildpack {
 	dir = strings.TrimSuffix(dir, "/")
@@ -257,7 +356,7 @@ func nodeNestedBuildpack(
 		fmt.Fprintf(&b, "FROM node:%s-bookworm-slim AS runtime\n", major)
 		b.WriteString("WORKDIR /app\n")
 		if mgr.corepack {
-			b.WriteString(corepackBuild)
+			b.WriteString(mgr.enable(corepackBuild))
 		}
 		if mgr.name == "bun" {
 			b.WriteString("RUN npm install -g bun\n")
@@ -265,40 +364,58 @@ func nodeNestedBuildpack(
 		// The whole workspace, because the install reads files from all of
 		// it. node_modules and .git are not in the context for a generated
 		// build, so this is source.
-		b.WriteString("COPY . .\n")
+		// pnpm records its store under the install user's home. Use the
+		// same user at start so it can reuse that store and write caches.
+		if mgr.name == "pnpm" && mgr.pin != "" {
+			b.WriteString("RUN chown node:node /app\nCOPY --chown=node:node . .\nUSER node\n")
+		} else {
+			b.WriteString("COPY . .\n")
+		}
+		if base != "" {
+			fmt.Fprintf(&b, "WORKDIR /app/%s\n", base)
+		}
+		// Build scripts can import a sibling's source. Install the workspace
+		// together and limit the build itself to the service and its dependencies.
 		fmt.Fprintf(&b, "RUN %s\n", mgr.installArgs)
 		b.WriteString("ENV NODE_ENV=production\n")
 		if hasBuild {
 			fmt.Fprintf(&b, "RUN %s\n", workspaceBuild(fs, dir, mgr, name))
 		}
-		why = fmt.Sprintf("%s/package.json and the %s workspace at the root put this on Node %s, "+
+		where := "at the root"
+		if base != "" {
+			where = "in " + base
+		}
+		why = fmt.Sprintf("%s/package.json and the %s workspace %s put this on Node %s, "+
 			"so the whole workspace installs from %s and the service starts from %s.",
-			dir, mgr.name, major, orDefault(mgr.lockfile, "the root package.json"), dir)
+			path.Join(base, dir), mgr.name, where, major, orDefault(mgr.lockfile, "the root package.json"), path.Join(base, dir))
 	} else {
 		fmt.Fprintf(&b, "FROM node:%s-bookworm-slim AS deps\n", major)
 		fmt.Fprintf(&b, "WORKDIR /app/%s\n", dir)
 		if mgr.corepack {
-			b.WriteString(corepackBuild)
+			b.WriteString(mgr.enable(corepackBuild))
 		}
 		if mgr.name == "bun" {
 			b.WriteString("RUN npm install -g bun\n")
 		}
-		inputs := []string{at(dir, "package.json")}
-		for _, candidate := range []string{mgr.lockfile, ".npmrc", ".yarnrc.yml"} {
-			if candidate != "" && fs.Has(at(dir, candidate)) {
-				inputs = append(inputs, at(dir, candidate))
-			}
+		inputs := nodeInstallInputs(fs, dir, mgr)
+		if mgr.early {
+			b.WriteString("COPY . /app\n")
+		} else {
+			b.WriteString("COPY " + strings.Join(inputs, " ") + " ./\n")
 		}
-		b.WriteString("COPY " + strings.Join(inputs, " ") + " ./\n")
 		fmt.Fprintf(&b, "RUN mkdir -p node_modules && %s\n\n", mgr.installArgs)
 		fmt.Fprintf(&b, "FROM node:%s-bookworm-slim AS runtime\n", major)
 		b.WriteString("WORKDIR /app\n")
 		b.WriteString("ENV NODE_ENV=production\n")
 		if mgr.corepack {
-			b.WriteString(corepackRuntime)
+			b.WriteString(mgr.enable(corepackRuntime))
 		}
-		b.WriteString("COPY . .\n")
-		fmt.Fprintf(&b, "COPY --from=deps /app/%s/node_modules ./%s/node_modules\n", dir, dir)
+		if mgr.early {
+			b.WriteString("COPY --from=deps /app /app\n")
+		} else {
+			b.WriteString("COPY . .\n")
+			fmt.Fprintf(&b, "COPY --from=deps /app/%s/node_modules ./%s/node_modules\n", dir, dir)
+		}
 		fmt.Fprintf(&b, "WORKDIR /app/%s\n", dir)
 		if hasBuild {
 			fmt.Fprintf(&b, "RUN %s run build\n", mgr.name)
@@ -311,7 +428,7 @@ func nodeNestedBuildpack(
 		}
 	}
 	if workspace {
-		fmt.Fprintf(&b, "WORKDIR /app/%s\n", dir)
+		fmt.Fprintf(&b, "WORKDIR %s\n", path.Join("/app", base, dir))
 	}
 	if port > 0 {
 		fmt.Fprintf(&b, "ENV PORT=%d\nEXPOSE %d\n", port, port)
@@ -341,6 +458,27 @@ func isNodeWorkspace(fs fileSet) bool {
 	}
 	w := strings.TrimSpace(string(root.Workspaces))
 	return w != "" && w != "null" && w != "[]" && w != "{}"
+}
+
+func nodeMember(fs fileSet, dir string, raw json.RawMessage) bool {
+	var packages []string
+	var config struct{ Packages []string }
+	if data, ok := fs.Read("pnpm-workspace.yaml"); ok {
+		_ = yaml.Unmarshal(data, &config)
+	} else if json.Unmarshal(raw, &packages) != nil {
+		_ = json.Unmarshal(raw, &config)
+	}
+	member := false
+	for _, pattern := range append(packages, config.Packages...) {
+		p, exclude := strings.CutPrefix(pattern, "!")
+		if ok, _ := regexp.MatchString("^"+globToRegexp(strings.TrimPrefix(p, "./"))+"$", dir); ok {
+			if exclude {
+				return false
+			}
+			member = true
+		}
+	}
+	return member
 }
 
 // workspaceBuild is the command that builds one member of a workspace.
@@ -407,47 +545,153 @@ const (
 	corepackRuntime = "ENV COREPACK_HOME=/opt/corepack\nCOPY --from=deps /opt/corepack /opt/corepack\nRUN corepack enable\n"
 )
 
+var pinnedManager = regexp.MustCompile(`^(pnpm|yarn)@[0-9]+\.[0-9]+\.[0-9]+$`)
+var pnpmLockPin = regexp.MustCompile(`(?m)^    packageManagerDependencies:\s+pnpm:\s+specifier: ['"]?(\d+\.\d+\.\d+)['"]?\s*$`)
+var pnpmLockVersion = regexp.MustCompile(`(?m)^lockfileVersion:\s*['"]?(5\.4|6\.0|9\.0)['"]?\s*$`)
+
+func (m nodeManager) enable(recipe string) string {
+	if m.pin == "" {
+		return strings.Replace(recipe, "RUN corepack enable", "RUN command -v corepack >/dev/null || npm install -g corepack\nRUN corepack enable", 1)
+	}
+	install := "npm install -g " + m.pin
+	if m.name == "pnpm" {
+		step := "ENV PATH=/opt/corepack/bin:$PATH"
+		if recipe == corepackBuild {
+			step += "\nRUN " + install + " --prefix /opt/corepack"
+		}
+		return strings.Replace(recipe, "RUN corepack enable", step, 1)
+	}
+	if strings.HasPrefix(m.pin, "yarn@") && !strings.HasPrefix(m.pin, "yarn@1.") {
+		install = "npm install -g corepack && corepack enable && corepack install -g " + m.pin
+	}
+	return strings.Replace(recipe, "RUN corepack enable", "RUN mkdir -p /opt/corepack && (command -v corepack >/dev/null && corepack enable || "+install+")", 1)
+}
+
 // nodeInstallInputs lists the files the dependency install reads.
 func nodeInstallInputs(fs fileSet, dir string, mgr nodeManager) []string {
 	inputs := []string{at(dir, "package.json")}
 	for _, candidate := range []string{mgr.lockfile, ".npmrc", ".yarnrc.yml", "pnpm-workspace.yaml"} {
-		if p := at(dir, candidate); fs.Has(p) {
+		if p := at(dir, candidate); candidate != "" && fs.Has(p) {
 			inputs = append(inputs, p)
-		} else if dir != "" && fs.Has(candidate) {
-			inputs = append(inputs, candidate)
 		}
 	}
 	return inputs
 }
 
-func nodeMajor(fs fileSet, dir, engines string) string {
+func nodeMajor(fs fileSet, dirs []string, engines, volta string) string {
 	if v := majorFromRange(engines); v != "" {
 		return v
 	}
-	for _, p := range []string{at(dir, ".nvmrc"), ".nvmrc"} {
-		if raw, ok := fs.Read(p); ok {
-			if m := nvmrcVersion.FindSubmatch([]byte(strings.TrimSpace(string(raw)))); m != nil {
-				return string(m[1])
+	for _, dir := range dirs {
+		for _, file := range []string{".nvmrc", ".node-version", ".tool-versions"} {
+			if raw, ok := fs.Read(at(dir, file)); ok {
+				if file == ".tool-versions" {
+					m := toolNode.FindSubmatch(raw)
+					if m == nil {
+						continue
+					}
+					raw = m[1]
+				}
+				if v := majorFromRange(string(raw)); v != "" {
+					return v
+				}
 			}
 		}
+	}
+	if v := majorFromRange(volta); v != "" {
+		return v
 	}
 	// The newest release that has been an LTS long enough that a repository
 	// with no declared version is more likely to work on it than to break.
 	return "22"
 }
 
-// majorFromRange pulls a major version out of a semver range like ">=20.9.0"
-// or "^22". It takes the first number it finds, which is the floor of every
-// range anyone writes in an engines field.
-func majorFromRange(s string) string {
-	m := regexp.MustCompile(`(\d+)`).FindStringSubmatch(s)
-	if m == nil {
-		return ""
+// Test the bounds together. An upper bound alone is not a version pin.
+var nodeBound = regexp.MustCompile(`^(>=?|<=?|[=~^])?v?((\d+)(?:\.[0-9xX*]+){0,2})$`)
+
+// Workspace hooks run on the same Node as the member's build.
+func workspaceNode(member, root string) (string, bool) {
+	for _, m := range strings.Split(member, "||") {
+		for _, r := range strings.Split(root, "||") {
+			if v := majorFromRange(m + " " + r); v != "" {
+				return v, false
+			}
+		}
 	}
-	if n, err := strconv.Atoi(m[1]); err == nil && n >= 8 && n < 100 {
-		return m[1]
+	return member, majorFromRange(member) != "" && majorFromRange(root) != ""
+}
+
+// Latest stable releases from nodejs.org/dist/index.tab on 2026-12-26.
+// Check the release in the image, not just the first day of each major.
+var nodeReleases = []string{
+	"v20.20.2", "v22.24.0", "v24.24.0", "v26.15.1", "v18.20.8",
+	"v16.20.2", "v14.21.3", "v12.22.12", "v10.24.1", "v8.17.0",
+}
+
+// "20.x" is the same as "20".
+var nodeAny = regexp.MustCompile(`(\d)(?:\.[xX*])+`)
+var nodeNumber = regexp.MustCompile(`\d+`)
+
+func majorFromRange(s string) string {
+	s = nodeAny.ReplaceAllString(s, "$1")
+	read := false
+	for _, branch := range strings.Split(s, "||") {
+		terms := strings.Fields(branch)
+		if len(terms) == 0 {
+			continue
+		}
+		first := nodeBound.FindStringSubmatch(terms[0])
+		if first == nil {
+			continue
+		}
+		read = read || !slices.ContainsFunc(terms, func(t string) bool { return !nodeBound.MatchString(t) })
+		// Keep the first named major when it works.
+		fallback := ""
+		for _, release := range nodeReleases {
+			if !nodeFits(release, terms) {
+				continue
+			}
+			major := semver.Major(release)[1:]
+			if major == first[3] {
+				return major
+			}
+			fallback = orDefault(fallback, major)
+		}
+		if fallback != "" {
+			return fallback
+		}
+	}
+	// A range that this cannot read still names a version.
+	if n, err := strconv.Atoi(nodeNumber.FindString(s)); !read && err == nil && n >= 8 && n < 100 {
+		return strconv.Itoa(n)
 	}
 	return ""
+}
+
+func nodeFits(release string, terms []string) bool {
+	for _, term := range terms {
+		m := nodeBound.FindStringSubmatch(term)
+		if m == nil {
+			return false
+		}
+		bound := "v" + m[2]
+		cmp := semver.Compare(release, bound)
+		switch m[1] {
+		case ">", ">=", "<", "<=":
+			if !strings.Contains(bound, ".") {
+				cmp = semver.Compare(semver.Major(release), bound)
+			}
+			if m[1] == ">" && cmp <= 0 || m[1] == ">=" && cmp < 0 ||
+				m[1] == "<" && cmp >= 0 || m[1] == "<=" && cmp > 0 {
+				return false
+			}
+		default:
+			if semver.Major(release) != "v"+m[3] || cmp < 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // ---------------------------------------------------------------- Python
@@ -475,6 +719,10 @@ func pythonBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, boo
 			break
 		}
 	}
+	if chosen == nil && !fs.Has(at(dir, "pyproject.toml")) && fs.Has(at(dir, "setup.py")) {
+		chosen = &pyManager{"setup.py", "pip install --no-cache-dir .", "setup.py"}
+		chosenPath = at(dir, chosen.file)
+	}
 	if chosen == nil && !fs.Has(at(dir, "pyproject.toml")) {
 		return nil, false
 	}
@@ -496,12 +744,20 @@ func pythonBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, boo
 	// Unbuffered output, or a crash loses the traceback that explains it, and
 	// no .pyc files, which only grow the image.
 	b.WriteString("ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1\n")
-	b.WriteString("COPY " + chosenPath + " ./\n")
-	if chosen.file != "pyproject.toml" && fs.Has(at(dir, "pyproject.toml")) {
-		b.WriteString("COPY " + at(dir, "pyproject.toml") + " ./\n")
+	early := fs.Has(at(dir, "pyproject.toml")) || fs.Has(at(dir, "setup.py"))
+	install := chosen.install
+	if early {
+		b.WriteString("COPY . .\n")
+		if dir != "" && dir != "." && dir == path.Dir(chosenPath) {
+			install = "cd " + quote(dir) + " && " + install
+		}
+	} else {
+		b.WriteString("COPY " + chosenPath + " ./\n")
 	}
-	fmt.Fprintf(&b, "RUN %s\n", chosen.install)
-	b.WriteString("COPY . .\n")
+	fmt.Fprintf(&b, "RUN %s\n", install)
+	if !early {
+		b.WriteString("COPY . .\n")
+	}
 	if port > 0 {
 		fmt.Fprintf(&b, "ENV PORT=%d\nEXPOSE %d\n", port, port)
 	}
@@ -543,22 +799,45 @@ func pythonVersion(fs fileSet, dir string) string {
 
 var goDirectiveRe = regexp.MustCompile(`(?m)^go\s+(\d+\.\d+)`)
 
-func goBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool) {
-	modPath := at(dir, "go.mod")
-	raw, ok := fs.Read(modPath)
-	if !ok {
-		if raw, ok = fs.Read("go.mod"); !ok {
-			return nil, false
+// goLocalReplaceRe finds a replace directive that points at a folder. Its
+// target has to be there before the modules can be downloaded.
+var goLocalReplaceRe = regexp.MustCompile(`(?m)=>\s*\.\.?/`)
+
+// goProgramRe finds the name in a command that starts a program from the working
+// directory, such as "./server --verbose".
+var goProgramRe = regexp.MustCompile(`^\./([A-Za-z0-9_][A-Za-z0-9_.-]*)(?:\s|$)`)
+
+// goRunScript stands in for the go command in an image without a toolchain. It
+// drops "run", the flags of go run and the package.
+const goRunScript = `'#!/bin/sh' 'shift' 'while [ "${1#-}" != "$1" ]; do shift; done' 'shift' 'exec /app "$@"'`
+
+// goModuleOf returns the folder of the go.mod that governs dir, which is the
+// nearest one at or above it. That is the rule the go command follows.
+func goModuleOf(fs fileSet, dir string) (string, []byte, bool) {
+	for at := path.Clean("./" + dir); ; at = path.Dir(at) {
+		if raw, ok := fs.Read(path.Join(at, "go.mod")); ok {
+			return at, raw, true
 		}
-		modPath = "go.mod"
+		if at == "." || at == ".." || strings.HasPrefix(at, "../") {
+			return "", nil, false
+		}
 	}
+}
+
+func goBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool) {
+	mod, raw, ok := goModuleOf(fs, dir)
+	if !ok {
+		return nil, false
+	}
+	modPath := path.Join(mod, "go.mod")
 	version := "1.23"
 	if m := goDirectiveRe.FindSubmatch(raw); m != nil {
 		version = string(m[1])
 	}
+	// The package is named from its module, because the go command runs there.
 	pkg := "."
-	if dir != "" && dir != "." {
-		pkg = "./" + strings.TrimSuffix(dir, "/")
+	if in := path.Clean("./" + dir); in != mod {
+		pkg = "./" + strings.TrimPrefix(in, mod+"/")
 	}
 
 	var b strings.Builder
@@ -567,13 +846,38 @@ func goBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool) {
 	b.WriteString("WORKDIR /src\n")
 	// The module cache is its own layer, so editing a source file does not
 	// re-download the dependency graph.
-	b.WriteString("COPY go.mod go.su[m] ./\n")
-	b.WriteString("RUN go mod download\n")
-	b.WriteString("COPY . .\n")
+	if mod != "." {
+		fmt.Fprintf(&b, "WORKDIR /src/%s\n", mod)
+	}
+	if goLocalReplaceRe.Match(raw) {
+		b.WriteString("COPY . /src\n")
+		b.WriteString("RUN go mod download\n")
+	} else {
+		fmt.Fprintf(&b, "COPY %s %s ./\n", modPath, path.Join(mod, "go.su[m]"))
+		b.WriteString("RUN go mod download\n")
+		b.WriteString("COPY . /src\n")
+	}
 	// Static, so the runtime stage can be a distroless base with no libc.
-	fmt.Fprintf(&b, "RUN CGO_ENABLED=0 go build -trimpath -o /out/app %s\n\n", pkg)
+	fmt.Fprintf(&b, "RUN CGO_ENABLED=0 go build -trimpath -o /out/app %s\n", pkg)
+	if strings.HasPrefix(command, "go run ") {
+		// The program is already built, so "go run ./x arg" starts it with arg.
+		fmt.Fprintf(&b, "RUN printf '%%s\\n' %s > /out/go && chmod 755 /out/go\n", goRunScript)
+	}
+	b.WriteString("\n")
 	b.WriteString("FROM gcr.io/distroless/static-debian12:nonroot AS runtime\n")
 	b.WriteString("COPY --from=build /out/app /app\n")
+	if command != "" {
+		// The runtime starts a command through /bin/sh, which this base does
+		// not have. The program is also put under the name the command uses.
+		b.WriteString("COPY --from=gcr.io/distroless/static-debian12:debug /busybox/busybox /bin/sh\n")
+		b.WriteString("WORKDIR /srv\n")
+		if m := goProgramRe.FindStringSubmatch(command); m != nil {
+			fmt.Fprintf(&b, "COPY --from=build /out/app /srv/%s\n", m[1])
+		}
+		if strings.HasPrefix(command, "go run ") {
+			b.WriteString("COPY --from=build /out/go /bin/go\n")
+		}
+	}
 	if port > 0 {
 		fmt.Fprintf(&b, "ENV PORT=%d\nEXPOSE %d\n", port, port)
 	}
@@ -681,7 +985,7 @@ func quote(s string) string {
 
 // BuildpackNames lists every buildpack, for documentation and for af doctor.
 func BuildpackNames() []string {
-	names := []string{"go", "node", "python", "ruby"}
+	names := []string{"go", "node", "php", "python", "ruby"}
 	sort.Strings(names)
 	return names
 }
@@ -752,4 +1056,16 @@ func DeclareBuildEnv(bp *Buildpack, names []string) (string, bool) {
 		return "", false
 	}
 	return out.String(), true
+}
+
+// The checkout supplies its PHP dependencies. A missing vendor directory
+// needs a Composer build and is not a ready to serve site.
+func phpBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool) {
+	if command != "" && command != "apache2-foreground" {
+		return nil, false
+	}
+	if dir != "" && dir != "." || !fs.Has("index.php") || !fs.Has("composer.json") || !fs.Has("vendor/autoload.php") {
+		return nil, false
+	}
+	return &Buildpack{Name: "php", Port: 80, Why: "The checkout has a PHP entry point and its Composer dependencies.", Dockerfile: "FROM php:8.3-apache\nCOPY --chown=www-data:www-data . /var/www/html/\n"}, true
 }

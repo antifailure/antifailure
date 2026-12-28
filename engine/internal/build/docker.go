@@ -12,6 +12,8 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -63,6 +65,21 @@ type Request struct {
 	EnvID string
 	// Progress receives build output a line at a time, already redacted.
 	Progress func(line string)
+	// Notice receives what the builder decided, such as a fall back to another
+	// builder. It is separate from Progress because the terminal hides build
+	// output unless verbose was asked for, and a fall back that only verbose
+	// shows is a silent one. Nil sends it to Progress.
+	Notice func(line string)
+}
+
+// notice says what the builder decided to whoever is listening.
+func (r Request) notice(line string) {
+	switch {
+	case r.Notice != nil:
+		r.Notice(line)
+	case r.Progress != nil:
+		r.Progress(line)
+	}
 }
 
 // Result is what a build produced.
@@ -238,7 +255,7 @@ func sanitizeTag(s string) string {
 // Build produces an image for one service.
 func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) {
 	if req.Context == nil {
-		return Result{}, aferrors.Coded(aferrors.AFBLD010, "service", req.Service)
+		return Result{}, aferrors.Coded(aferrors.AFBLD010, "service", req.Service, "path", "its folder")
 	}
 	ref := ImageRef(req)
 	res := Result{Service: req.Service, ImageRef: ref}
@@ -293,9 +310,7 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		if ctx.Err() != nil {
 			return res, b.startFailure(ctx.Err(), req)
 		}
-		if req.Progress != nil {
-			req.Progress(cacheNotUsedNotice)
-		}
+		req.notice(cacheNotUsedNotice)
 	}
 
 	log, buildErr, err := b.attempt(ctx, req, opts, extra, b.buildKit)
@@ -321,9 +336,7 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		if ctx.Err() != nil {
 			return res, b.startFailure(ctx.Err(), req)
 		}
-		if req.Progress != nil {
-			req.Progress(sessionFallbackNotice)
-		}
+		req.notice(sessionFallbackNotice)
 		log, buildErr, err = b.attempt(ctx, req, opts, extra, false)
 	}
 	if err != nil {
@@ -333,7 +346,7 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 	res.Log = log
 	res.Duration = b.clock.Since(started)
 	if buildErr != nil {
-		return res, buildFailure(buildErr, req, res.Duration.Round(time.Second).String())
+		return res, buildFailure(buildErr, req, res.Duration.Round(time.Second).String(), log...)
 	}
 	return res, nil
 }
@@ -354,7 +367,7 @@ func (b *DockerBuilder) buildWithBuildx(
 	res.Log = log
 	res.Duration = b.clock.Since(started)
 	if buildErr != nil {
-		return true, buildFailure(buildErr, req, res.Duration.Round(time.Second).String())
+		return true, buildFailure(buildErr, req, res.Duration.Round(time.Second).String(), log...)
 	}
 	if _, inspectErr := b.cli.ImageInspect(ctx, ref); inspectErr == nil {
 		return true, nil
@@ -414,7 +427,93 @@ func (e sanitizedBuildCause) Is(target error) bool {
 // manifest. DockerfilePath is relative to the context, so a separator in it is
 // exactly the condition: the Dockerfile is not at the root of what it is
 // being built from.
-func buildFailure(err error, req Request, duration string) error {
+func buildFailure(err error, req Request, duration string, log ...string) error {
+	failure := classifyBuildFailure(err, req, duration)
+	reason := strings.TrimSpace(err.Error())
+	for _, line := range log {
+		if diagnostic.MatchString(line) && !dockerInstruction.MatchString(line) && !strings.Contains(strings.ToLower(line), "warning:") {
+			reason = strings.TrimSpace(line)
+			break
+		}
+	}
+	if reason != "" {
+		failure.Entry.Message = "The build for {service} failed after {duration}. {reason}"
+		failure.Fields["reason"] = reason
+		switch {
+		case strings.Contains(reason, "VCS status") || strings.Contains(reason, "not a git repository"):
+			failure.Entry.NextStep = "Check that the build context contains the Git metadata the build reads."
+		case strings.Contains(reason, "exec format error"):
+			failure.Entry.NextStep = "Choose a base image built for the Docker host's CPU architecture."
+		case strings.Contains(reason, "EBADENGINE"):
+			failure.Entry.NextStep = "Use a Node version supported by the package named in this error."
+		case strings.Contains(reason, "ERR_PNPM_TARBALL_HTTP_STATUS"):
+			failure.Entry.NextStep = "Check that the package registry serves the version pinned in the lockfile."
+		case failure.Code() == aferrors.AFBLD001:
+			failure.Entry.NextStep = "Fix the failing build step shown above and run af up again."
+		}
+	}
+	if req.Context != nil {
+		if hint := missingInput(req.Context, strings.Join(log, "\n")+"\n"+reason); hint != "" {
+			failure.Entry.NextStep = hint
+		}
+	}
+	return failure
+}
+
+var missingCopy = regexp.MustCompile(`can't copy ['"]([\w.-]+)['"]: doesn't exist`)
+var missingOutput = regexp.MustCompile(`["']/(build|dist)/?["']: not found`)
+var missingEmbed = regexp.MustCompile(`([\w.-]+)/[\w.-]+\.go:\d+:\d+: pattern (build|dist)/\*: no matching files found`)
+var beforeDocker = regexp.MustCompile(`^((?:npm|pnpm|yarn|bun) run (build[\w:-]*)) && docker (?:buildx )?build `)
+
+func missingInput(c *Context, log string) string {
+	if match := missingCopy.FindStringSubmatch(log); match != nil && !c.Has(match[1]) && c.Has(".dockerignore") {
+		if info, err := os.Stat(filepath.Join(c.Root, match[1])); err == nil && info.Mode().IsRegular() {
+			return match[1] + " is on disk but was left out of the build. Check .dockerignore."
+		}
+	}
+	var dir, output string
+	if match := missingEmbed.FindStringSubmatch(log); match != nil {
+		dir, output = match[1], match[2]
+	} else if match := missingOutput.FindStringSubmatch(log); match != nil {
+		output = match[1]
+	} else if strings.Contains(log, "tar: dist: Cannot stat: No such file or directory") {
+		output = "dist"
+	} else {
+		return ""
+	}
+	file := at(dir, "package.json")
+	raw, _ := c.Read(file)
+	var pkg struct{ Scripts map[string]string }
+	if json.Unmarshal(raw, &pkg) != nil {
+		return ""
+	}
+	var step string
+	for _, script := range pkg.Scripts {
+		if match := beforeDocker.FindStringSubmatch(script); match != nil && pkg.Scripts[match[2]] != "" {
+			if step != "" && step != match[1] {
+				return ""
+			}
+			step = match[1]
+		}
+	}
+	if step != "" {
+		return fmt.Sprintf("Docker needs %s. %s runs '%s' before Docker. Run that step first.", at(dir, output), file, step)
+	}
+	if pkg.Scripts["build"] != "" {
+		for _, mgr := range nodeManagers {
+			if c.Has(at(dir, mgr.lockfile)) {
+				return fmt.Sprintf("The build needs %s. %s lists '%s run build'. Check that it makes this folder before you run af up.",
+					at(dir, output), file, mgr.name)
+			}
+		}
+	}
+	return ""
+}
+
+var diagnostic = regexp.MustCompile(`(?i)(?:^|\s)(?:error:|error obtaining VCS status|fatal:|E: |npm (?:err!|error)|ERR_PNPM_|failed to |cannot find|unable to locate|exec format error)|: (?:not found|no such file|permission denied|exec format error)`)
+var dockerInstruction = regexp.MustCompile(`(?i)(?:^|\] )(?:RUN|COPY|ADD|ENV|ARG)\s`)
+
+func classifyBuildFailure(err error, req Request, duration string) *aferrors.Error {
 	dir := path.Dir(req.DockerfilePath)
 	if req.Dockerfile != "" || dir == "." || dir == "/" || dir == "" {
 		return aferrors.Wrap(err, aferrors.AFBLD001,
@@ -441,6 +540,8 @@ func (b *DockerBuilder) attempt(
 	opts.Version = dockerbuild.BuilderV1
 	if buildKit {
 		opts.Version = dockerbuild.BuilderBuildKit
+	} else {
+		opts.BuildArgs = b.platformArgs(ctx, opts.BuildArgs)
 	}
 
 	resp, err := b.cli.ImageBuild(ctx, req.Context.tarWith(extra), opts)
@@ -460,8 +561,36 @@ func (b *DockerBuilder) attempt(
 	return log, buildErr, nil
 }
 
-const sessionFallbackNotice = "this daemon will not run BuildKit for a client with no session, " +
-	"so the build is being repeated on the legacy builder"
+const sessionFallbackNotice = "Docker Buildx is not installed or did not work, so this build uses " +
+	"Docker's old builder. It is slower and cannot run some Dockerfiles. Install the Docker Buildx plugin to fix it"
+
+// platformArgs adds the platform arguments that BuildKit sets by itself and the
+// old builder leaves empty.
+//
+// A Dockerfile that downloads supercronic-linux-$TARGETARCH asked for
+// supercronic-linux- on a machine with no Buildx, and failed on an address with
+// a missing part. An argument the project set wins. A daemon that will not say
+// what it runs on leaves the arguments as they were.
+func (b *DockerBuilder) platformArgs(ctx context.Context, set map[string]*string) map[string]*string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	v, err := b.cli.ServerVersion(ctx, client.ServerVersionOptions{})
+	if err != nil || v.Os == "" || v.Arch == "" {
+		return set
+	}
+	out := map[string]*string{}
+	for _, side := range []string{"TARGET", "BUILD"} {
+		for name, value := range map[string]string{
+			"OS": v.Os, "ARCH": v.Arch, "PLATFORM": v.Os + "/" + v.Arch,
+		} {
+			out[side+name] = &value
+		}
+	}
+	for name, value := range set {
+		out[name] = value
+	}
+	return out
+}
 
 // needsSession reports whether a build failed because BuildKit wanted a
 // session that this client never opened.
@@ -577,6 +706,12 @@ func (b *DockerBuilder) stream(r io.Reader, progress func(string)) ([]string, er
 // blocks that terminate it and writing the new entries in their place. Copying
 // every entry through a fresh writer would be correct and would also copy a
 // gigabyte of context to add four hundred bytes.
+//
+// So only the new entries are built, and the stored archive is read where it
+// lies, followed by them. It used to be written into a new buffer first, which
+// was the copy this is here to avoid, and the buffer then grew to take the
+// entries: a 32 MiB context allocated 100 MiB to gain one Dockerfile, on every
+// attempt the builder made.
 func (c *Context) tarWith(extra map[string]string) io.Reader {
 	if len(extra) == 0 {
 		return c.Tar()
@@ -587,7 +722,6 @@ func (c *Context) tarWith(extra map[string]string) io.Reader {
 		body = body[:len(body)-terminator]
 	}
 	var buf bytes.Buffer
-	buf.Write(body)
 	tw := tar.NewWriter(&buf)
 	for _, name := range sortedKeys(extra) {
 		content := extra[name]
@@ -608,7 +742,7 @@ func (c *Context) tarWith(extra map[string]string) io.Reader {
 	if err := tw.Close(); err != nil {
 		return failingReader{err}
 	}
-	return bytes.NewReader(buf.Bytes())
+	return io.MultiReader(bytes.NewReader(body), &buf)
 }
 
 type failingReader struct{ err error }

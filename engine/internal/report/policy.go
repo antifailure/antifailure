@@ -2,7 +2,9 @@ package report
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -97,6 +99,11 @@ type Policy struct {
 	// WorkflowsUnverified's to report. Defaults to fail, so a run in which
 	// nobody looked at the data does not read as a pass.
 	Unevaluated Level
+	// MustHappen is something the manifest says a run must do and this one
+	// never did. InvariantHealed is a rule that was broken for a while during
+	// the workflows and then held. Both are read by env.InvariantFindings.
+	MustHappen      Level
+	InvariantHealed Level
 	// Review is what a static code reviewer finding does to the check. It
 	// defaults to warn, not fail, because the reviewer is an LLM reading a diff
 	// and its findings are probabilistic: a warn advises without blocking a
@@ -130,6 +137,9 @@ type Policy struct {
 	// UI is what a defect in the interface does to the check when the change can
 	// reach it. One it cannot reach was there before, and is a warning.
 	UI Level
+	// ServiceCrash is a service that ended by itself or logged a crash while
+	// the environment was in use. What the base does as well is a warning.
+	ServiceCrash Level
 
 	// Security is the resolved level for each security policy key, keyed by the
 	// full "security.<family>.<rule>" name.
@@ -179,6 +189,10 @@ func Configure(in *schema.Policy) Policy {
 		// check that never started, is a run that did not look, and exiting zero
 		// on it reads as a pass. A project that accepts the gap sets warn.
 		Unevaluated: LevelFail,
+		// Warn by default. The first is about how far the run got, and a
+		// correct flow that writes in two steps can cause the second.
+		MustHappen:      LevelWarn,
+		InvariantHealed: LevelWarn,
 		// Advisory by default: an LLM review must not fail a build on its own
 		// account, so a project raises this deliberately when it trusts it.
 		Review: LevelWarn,
@@ -197,6 +211,9 @@ func Configure(in *schema.Policy) Policy {
 		// Fail by default. The finding was measured on a page this change
 		// reaches, which is the thing a rehearsal is run to learn.
 		UI: LevelFail,
+		// Fail by default. A worker that died is a broken change even when
+		// every page still answered.
+		ServiceCrash: LevelFail,
 	}
 	if in == nil {
 		return p
@@ -227,6 +244,8 @@ func Configure(in *schema.Policy) Policy {
 	set(&p.WorkflowsUnverified, in.WorkflowsUnverified)
 	set(&p.CheckFailed, in.CheckFailed)
 	set(&p.Unevaluated, in.Unevaluated)
+	set(&p.MustHappen, in.MustHappen)
+	set(&p.InvariantHealed, in.InvariantHealed)
 	set(&p.Review, in.Review)
 	if in.Coverage != nil {
 		set(&p.Coverage, in.Coverage.Level)
@@ -235,6 +254,7 @@ func Configure(in *schema.Policy) Policy {
 	set(&p.ChaosFailure, in.ChaosFailure)
 	set(&p.ChaosUnverified, in.ChaosUnverified)
 	set(&p.UI, in.UI)
+	set(&p.ServiceCrash, in.ServiceCrash)
 
 	// The security overrides. Each is a "security.<family>.<rule>" key mapped to
 	// a level. A value the manifest validator already refused never reaches
@@ -314,18 +334,38 @@ func (p Policy) LockLevel(heldMS float64) Level {
 // six months later is the rule name, which is also the manifest key that
 // decides what it does.
 type Finding struct {
+	Invariant *pgcrash.InvariantOutcome `json:"invariant,omitempty"`
 	// FromPage says the words quote something the change or its application
 	// chose: a page, a name in a migration, a message of a build or a database.
 	// They are written out as text in a comment, never as markup.
 	FromPage bool `json:"-"`
+	// Setup says that this is a gap in the project's setup, and nothing the change did.
+	Setup bool `json:"setup,omitempty"`
 	// NotChecked says that this finding reports something nobody could look at,
 	// and not something that was looked at and is wrong. The report then never
 	// says ready to merge, at any level.
 	NotChecked bool `json:"not_checked,omitempty"`
-	Rule       string
-	Level      Level
-	Title      string
-	Detail     string
+	// NewHere says that this run measured the base branch too, and that the base did
+	// not do this. The history of the checks knows a finding by its rule and place
+	// only, so it takes another crash of the same service for this one. Such a
+	// finding has a key of its own there, and the report never asks the history about
+	// it: the comparison in this run is the better answer.
+	NewHere bool `json:"new_here,omitempty"`
+	// Uncompared says that nobody could compare this with the base branch in this
+	// run. The history can then say that main has one, and not that it is the same.
+	Uncompared bool `json:"uncompared,omitempty"`
+	// Ask says that a warning is worth a look before the merge, and nobody but the author
+	// knows whether it was meant. It stands under the answer, and not in the fold.
+	Ask    bool `json:"ask,omitempty"`
+	Rule   string
+	Level  Level
+	Title  string
+	Detail string
+	// Quoted is what somebody else wrote and Detail does not repeat: the lines of a
+	// service, the message of a runtime. ForSharing puts a sentence of ours in its
+	// place, which says where to read it, and leaves Detail as it is. A place that
+	// forgets this field shows too little and never too much.
+	Quoted string `json:",omitempty"`
 	// Fix is what to write instead, when there is something to write.
 	Fix string
 	// Count is how many things this finding covers: hosts, resources,
@@ -336,6 +376,9 @@ type Finding struct {
 	// Where locates it: a table, a host, a migration file.
 	Where string
 }
+
+// Says is the detail and what it quotes, for the machine the run was on.
+func (f Finding) Says() string { return strings.TrimSpace(f.Detail + " " + f.Quoted) }
 
 // findingRank orders findings for display. Failures first, because somebody
 // scrolling to find the failure is the same as somebody not seeing it.

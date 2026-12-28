@@ -51,7 +51,7 @@ function billingOf(c: OrgContext) {
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
       message:
-        'This control plane is not configured to take payments. Set AF_STRIPE_SECRET_KEY, ' +
+        'This installation is not configured to take payments. Set AF_STRIPE_SECRET_KEY, ' +
         'AF_STRIPE_WEBHOOK_SECRET and AF_STRIPE_PRICE_TEAM.',
     })
   }
@@ -320,7 +320,7 @@ export const subscriptionsRouter = router({
       if (c.hostedRequiredPlan && input.plan !== c.hostedRequiredPlan) {
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
-          message: `This hosted control plane sells only the ${c.hostedRequiredPlan} plan.`,
+          message: `This installation sells only the ${c.hostedRequiredPlan} plan.`,
         })
       }
 

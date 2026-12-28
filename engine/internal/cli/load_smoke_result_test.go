@@ -73,7 +73,7 @@ func TestLoadSmokeMissingMeasurementsAreInconclusive(t *testing.T) {
 			run := report.Run{Workflows: []report.Workflow{{Name: "read", Verdict: "pass"}}}
 			run.Load = loadReport(tc.result, nil, tc.p95, 0.02, &run)
 			require.Equal(t, report.VerdictBlocked, run.Verdict())
-			require.Contains(t, run.Markdown(), "Load was inconclusive:")
+			require.Contains(t, run.Markdown(), "The load test gave no clear answer:")
 		})
 	}
 }

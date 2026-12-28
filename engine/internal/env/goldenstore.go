@@ -69,7 +69,7 @@ func (o *Orchestrator) publishGolden(
 	o.progress("publishing " + gv.ID + " to " + store.Name())
 
 	pubEnv := o.envID + "-publish"
-	branch, _, err := o.guardedBranch(ctx, s, gv.ID, pubEnv, false, nil)
+	branch, err := o.scratchBranch(ctx, s, gv.ID, pubEnv, nil)
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func (o *Orchestrator) publishGolden(
 		defer cancel()
 		// Removed whether or not the upload worked. A branch that outlives the
 		// publish is a copy of the data nobody is watching.
-		_ = o.guardedDestroy(c, s, pubEnv, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) })
+		_ = o.dropCopy(c, s, branch)
 	}()
 
 	// The dump is taken from this branch, so its mail provider comes off first.
@@ -254,6 +254,13 @@ func (o *Orchestrator) pullWithin(ctx context.Context, s *session, version strin
 	// for, and write access to the store is the trust boundary. What protects
 	// the data itself is Verify below, re-running the scan on what arrived.
 	if attested := attestedProvenance(attestation); attested != prov.digest() {
+		source := ""
+		if url, err := o.sourceURL(ctx); err == nil && url.IsZero() {
+			source = "the source database"
+		}
+		if old := o.goldenFromOldDefaults([]provider.GoldenVersion{{ID: version, Provenance: attested}}, "", source); old != nil {
+			return nil, old
+		}
 		return nil, aferrors.Coded(aferrors.AFDB015,
 			"version", version, "store", store.Name())
 	}

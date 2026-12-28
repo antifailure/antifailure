@@ -18,6 +18,7 @@ import (
 	dockerdb "github.com/antifailure/antifailure/engine/internal/db/docker"
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/golden"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
@@ -47,9 +48,9 @@ import (
 // the other side. The source became the 17 standing server while the golden
 // stayed 16, so pg_dump 17 read the source correctly and the dump it produced
 // carried SET transaction_timeout, which exists from 17 onward, and restoring
-// that into a 16 target failed on an unrecognized parameter. A client can be
-// too old for the source and too new for the target, and only the first of
-// those is a refusal pgcopy makes by name today.
+// that into a 16 target failed on an unrecognized parameter. A client that is too
+// old for the source is still refused by name. One that is newer than the target
+// now copies: see TestCopy_NewerToolsIntoAnOlderServer.
 //
 // Nothing here is version specific: the catalogue queries, COPY, generated and
 // identity columns, composite keys, materialized common table expressions and
@@ -287,6 +288,33 @@ func TestPull_RefusesAVersionWhosePublishDidNotFinish(t *testing.T) {
 	require.Contains(t, err.Error(), "no complete versions")
 }
 
+// A copy this project published before an upgrade is not somebody else's, and it is not
+// restored either.
+func TestPull_SaysThatAnOlderAfMadeTheCopy(t *testing.T) {
+	if os.Getenv("AF_SKIP_DOCKER") != "" {
+		t.Skip("skipped: AF_SKIP_DOCKER is set")
+	}
+	storeDir := t.TempDir()
+	store, err := golden.OpenStore(golden.KindLocal, storeDir, nil, nil)
+	require.NoError(t, err)
+	o, _, _, stop := requireOrchestrator(t, storeProject, "puller", "", storeDir)
+	defer stop()
+	identities := o.OldGoldenIdentitiesForTest()
+	require.NotEmpty(t, identities)
+	for old, version := range identities {
+		name := fmt.Sprintf("gv_madebyversion%d", version)
+		attestation := fmt.Sprintf(`{"provenance":%q}`, old)
+		require.NoError(t, store.Put(t.Context(), golden.DumpName(name), 3, strings.NewReader("abc")))
+		require.NoError(t, store.Put(t.Context(), golden.AttestationName(name), int64(len(attestation)), strings.NewReader(attestation)))
+		_, err = o.PullGolden(t.Context(), name)
+		require.ErrorContains(t, err, name+" was made by an earlier version of af")
+		// This machine has no production database, so it cannot make the new one.
+		var coded *aferrors.Error
+		require.True(t, aferrors.As(err, &coded))
+		require.Contains(t, coded.NextStep(), "on the machine that publishes, then 'af golden pull' here")
+	}
+}
+
 // requireSourceDatabase produces a real Postgres to play production.
 //
 // Two paths, and the reason for each. When AF_TEST_DATABASE_URL names a server
@@ -330,14 +358,22 @@ func sourceOnStandingServer(t *testing.T, ctx context.Context, base string) (str
 
 func sourceInItsOwnContainer(t *testing.T, ctx context.Context) (string, func()) {
 	t.Helper()
+	url, stop := emptyDatabase(t, ctx, testPostgresMajor)
+	require.NoError(t, pgcopy.Exec(ctx, secrets.New(url), sourceSchema))
+	return url, stop
+}
+
+// emptyDatabase starts a Postgres of this version with nothing in it.
+func emptyDatabase(t *testing.T, ctx context.Context, major int) (string, func()) {
+	t.Helper()
 	p, err := dockerdb.New(dockerdb.Options{
-		Version: testPostgresMajor, Clock: clock.New(), PortFrom: 46900,
+		Version: major, Clock: clock.New(), PortFrom: 46900,
 	})
 	if err != nil {
 		t.Skipf("skipped: no Docker daemon is reachable: %v", err)
 	}
 	gv, err := p.RefreshGolden(ctx, provider.GoldenSpec{
-		Version: testPostgresMajor, RulesHash: "store-test",
+		Version: major, RulesHash: "store-test",
 		Mask:   func(context.Context, secrets.Value) error { return nil },
 		Verify: func(context.Context, secrets.Value) (string, error) { return `{"rows":0}`, nil },
 	})
@@ -357,7 +393,6 @@ func sourceInItsOwnContainer(t *testing.T, ctx context.Context) (string, func())
 	require.NoError(t, err)
 	url, err := p.ConnString(ctx, branch, provider.ConnDirect)
 	require.NoError(t, err)
-	require.NoError(t, pgcopy.Exec(ctx, url, sourceSchema))
 
 	return url.Reveal(), func() {
 		c, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -617,4 +652,46 @@ func TestOrchestratorTeardown_LeavesGoldensItDidNotCreate(t *testing.T) {
 	require.False(t, ids[ours],
 		"the teardown left behind a golden it did create, so this test would pass "+
 			"even if teardown removed nothing at all")
+}
+
+type publishProbe struct {
+	*fakeDB
+	opened string
+}
+
+func (d *publishProbe) ConnString(_ context.Context, b provider.Branch, _ provider.ConnMode) (secrets.Value, error) {
+	d.opened = b.From
+	return secrets.Value{}, fmt.Errorf("stopped before dump")
+}
+func TestPublicationReadsACopyOfItsOwn(t *testing.T) {
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	db := &publishProbe{fakeDB: newFakeDB("probe")}
+	f.s.dbProv = db
+	ctx := t.Context()
+	left, err := db.Branch(ctx, "first", f.o.envID+"-publish")
+	require.NoError(t, err)
+	store, err := golden.OpenStore(golden.KindLocal, t.TempDir(), nil, nil)
+	require.NoError(t, err)
+	err = f.o.publishGolden(ctx, f.s, store, provider.GoldenVersion{ID: "second"}, "second-proof")
+	require.ErrorContains(t, err, "stopped before dump")
+	require.Equal(t, "second", db.opened)
+	// The one that was there can be another checkout's, so it stays. Its own went.
+	require.Equal(t, map[string]provider.Branch{left.EnvID: left}, db.branches)
+}
+
+// unfinishedDB makes the copy and then fails, as when its login cannot change.
+type unfinishedDB struct{ *fakeDB }
+
+func (d unfinishedDB) Branch(ctx context.Context, version, envID string) (provider.Branch, error) {
+	b, _ := d.fakeDB.Branch(ctx, version, envID)
+	return b, fmt.Errorf("the login could not be changed")
+}
+
+func TestAnUnfinishedTemporaryCopyIsRemoved(t *testing.T) {
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	db := unfinishedDB{newFakeDB("probe")}
+	f.s.dbProv = db
+	_, err := f.o.scratchBranch(t.Context(), f.s, "second", f.o.envID+"-verify", nil)
+	require.ErrorContains(t, err, "the login could not be changed")
+	require.Empty(t, db.branches)
 }

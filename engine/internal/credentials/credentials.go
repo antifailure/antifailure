@@ -29,7 +29,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -39,6 +38,7 @@ import (
 	"sync"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
@@ -57,6 +57,10 @@ const (
 	// key says whether it is used anywhere, and tests are full of ones made
 	// for them, so this warns where the same key in source fails.
 	KeyTestPrivateKey report.PolicyKey = "security.secret_exposure.private_key_in_test"
+	// KeyInOldTest is a key in a test file that was there before the change, which
+	// did not touch the file. Tests of code that looks for keys are full of made up
+	// ones, and stopping every change for them stops people who cannot know.
+	KeyInOldTest report.PolicyKey = "security.secret_exposure.in_untouched_test"
 	// KeyPublic is a live value its provider documents as safe to publish.
 	KeyPublic report.PolicyKey = "security.secret_exposure.public_identifier"
 	// KeyExcused is a key marked as made up for a test, in a file the change
@@ -71,6 +75,9 @@ const (
 // most repositories nothing reaches it, and what does is reported.
 const maxFile = 100 << 20
 
+// serviceAccount is what the detector calls a Google service account key.
+const serviceAccount = "GCP service account key"
+
 // largeFile is the size above which files are read one at a time, so that
 // several of them together do not decide how much memory the run needs.
 const largeFile = 8 << 20
@@ -83,6 +90,10 @@ type Options struct {
 	// Touched reads which files the change touches, so that a marked key in one
 	// of them gets looked at. It is asked only when a key is marked.
 	Touched func(context.Context) (Touched, error)
+	// SinceTarget reads which files a pull request touches, counted from the commit
+	// it goes into. It fails when this is no such pull request, and then no key counts
+	// as an old one: "not touched" could be a branch compared with itself.
+	SinceTarget func(context.Context) (Touched, error)
 	// Note takes a sentence for the report about something that is not a finding.
 	Note func(string)
 }
@@ -134,6 +145,7 @@ func (family) Keys() []security.KeySpec {
 	return []security.KeySpec{
 		spec(KeyInRepository, report.LevelFail),
 		spec(KeyTestPrivateKey, report.LevelWarn),
+		spec(KeyInOldTest, report.LevelWarn),
 		spec(KeyPublic, report.LevelIgnore),
 		spec(KeyExcused, report.LevelWarn),
 		spec(KeyNotChecked, report.LevelWarn),
@@ -143,6 +155,7 @@ func (family) Keys() []security.KeySpec {
 var titles = map[report.PolicyKey]string{
 	KeyInRepository:   "A live key is written in a file in the repository.",
 	KeyTestPrivateKey: "A private key is written in a test file.",
+	KeyInOldTest:      "A key is written in a test file that this change does not touch.",
 	KeyPublic:         "A live public identifier is written in a file in the repository.",
 	KeyExcused:        "A file this change touches holds a key marked as made up for a test.",
 	KeyNotChecked:     "Some files were not checked for leaked keys.",
@@ -155,6 +168,10 @@ var titles = map[report.PolicyKey]string{
 // unread tree to stop a merge has to be able to say so.
 func (f family) Probe(ctx context.Context, in security.Input) ([]report.Finding, error) {
 	res := scan(ctx, f.dir, f.maxFile)
+	// A project that ignores live keys has nothing to be told about old ones.
+	if in.Policy.Level(KeyInRepository) != report.LevelIgnore {
+		f.oldTests(ctx, res.hits)
+	}
 	var out []report.Finding
 	var live, excused []hit
 	for _, h := range res.hits {
@@ -381,7 +398,11 @@ func tracked(ctx context.Context, dir string) (string, []string, error) {
 
 func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd, err := projectgit.Command(ctx, dir, args...)
+	if err != nil {
+		said, _, _ := strings.Cut(err.Error(), "\n")
+		return nil, fmt.Errorf("git could not list its files: %s", said)
+	}
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err == nil {
@@ -452,13 +473,16 @@ func (g grouped) finding(level report.Level) report.Finding {
 	switch g.key {
 	case KeyPublic:
 		f.Detail = fmt.Sprintf("%s, %s: %s. The provider treats it as public, and it points at your live account.", path, on, g.provider)
-		f.Fix = "Load it from the environment, so a preview does not use the live account."
+		f.Fix = "Load it from an environment variable, so a preview does not use the live account."
+	case KeyInOldTest:
+		f.Detail = fmt.Sprintf("%s, %s: %s. It was there before this change. The value is not shown.", path, on, g.provider)
+		f.Fix = "If it was ever real, revoke it: anyone who can read the repository can use it." + testKey
 	case KeyTestPrivateKey:
 		f.Detail = fmt.Sprintf("%s, %s: %s. The value is not shown.", path, on, g.provider)
 		f.Fix = "If anything real trusts this key, replace it and take it out of the repository." + testKey
 	default:
 		f.Detail = fmt.Sprintf("%s, %s: %s. Anyone who can read the repository can use it. The value is not shown.", path, on, g.provider)
-		f.Fix = "Revoke the key first: deleting the line leaves it in the git history. Then load the new one from the environment." + testKey
+		f.Fix = "Revoke the key first: deleting the line leaves it in the git history. Then load the new one from an environment variable." + testKey
 	}
 	return f
 }
@@ -470,6 +494,36 @@ const (
 	notePointers = "Git LFS pointers read: "
 	noteUnknown  = "The change could not be read, so every key marked as made up for a test has to be looked at: "
 )
+
+// programText is a file of code, by its name. Settings that lie in a folder called
+// test, for an environment of that name, can hold a key that is used.
+var programText = regexp.MustCompile(`(?i)\.(?:[cm]?[jt]sx?|vue|svelte|go|py|rb|php|java|kts?|scala|cs|fs|vb|rs|swift|m|mm|c|cc|cpp|h|hpp|ex|exs|erl|clj|dart|lua|pl|r|jl|hs|ml)$`)
+
+// oldTests moves the keys in the code of tests that the pull request does not touch
+// to their own policy key. A Google service account key says whose it is, so nobody
+// made it up and it stays where it was. When this is no pull request, or nobody can
+// say what it touches, all stay.
+func (f family) oldTests(ctx context.Context, hits []hit) {
+	var isTouched Touched
+	for i, h := range hits {
+		if h.excused || h.key != KeyInRepository || h.provider == serviceAccount ||
+			!programText.MatchString(h.path) || change.SurfaceOf(h.path, nil) != change.SurfaceTest {
+			continue
+		}
+		if isTouched == nil {
+			if f.opts.SinceTarget == nil {
+				return
+			}
+			var err error
+			if isTouched, err = f.opts.SinceTarget(ctx); err != nil {
+				return
+			}
+		}
+		if !isTouched(h.path) {
+			hits[i].key = KeyInOldTest
+		}
+	}
+}
 
 // touched puts every marked key in a note, and returns the ones in files the
 // change touches. When nobody can say which those are, it returns all of them.

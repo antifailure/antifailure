@@ -184,15 +184,15 @@ const ContactForm = () => {
         </h3>
         <p className="mt-4 text-base leading-normal tracking-tight text-gray-new-30">
           {state.notified
-            ? "We will review your requirements and get back to you."
-            : "We will review your requirements. You can also book a call below to discuss them at a time that suits you."}
+            ? "We will read what you need and get back to you."
+            : "We will read what you need. You can also book a call below at a time that suits you."}
         </p>
         <p className="mt-4 text-base leading-normal tracking-tight text-gray-new-30">
-          You can also try the open-source engine with the{" "}
+          You can also try Antifailure for free with the{" "}
           <a className={inlineLinkClassName} href="/docs/getting-started/quickstart">
             quickstart
           </a>
-          . No account required.
+          . No account needed.
         </p>
         <button
           className={cn(outlinedButtonClassName, "mt-7 md:w-full")}
@@ -251,7 +251,7 @@ const ContactForm = () => {
         rows={4}
         required
         disabled={sending}
-        placeholder="Seats and roles, single sign-on, a security review, an agreement to sign, where your data has to stay."
+        placeholder="How many people, company sign-in, a security review, a contract, where your data has to stay."
         error={errors.message}
       />
 

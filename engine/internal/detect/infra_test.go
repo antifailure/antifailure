@@ -272,7 +272,7 @@ func TestInfra_RefusesToDraftMoreRootModulesThanAManifestMayName(t *testing.T) {
 		}
 	}
 	require.Len(t, notes, 1)
-	require.Contains(t, notes[0], "51 Terraform root modules and a manifest may name 50")
+	require.Contains(t, notes[0], "51 Terraform root modules and antifailure.yaml may name 50")
 }
 
 // stackPath names the nth stack directory, zero padded so the sort order is

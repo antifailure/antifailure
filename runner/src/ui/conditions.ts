@@ -8,8 +8,9 @@
 import type { Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { freshIdentity, identityValueFor } from '../workflow.ts';
-import { controls, find, waiting } from './control.ts';
-import { unlessSilent } from './limit.ts';
+import { click, controls, find, waiting } from './control.ts';
+import { offline } from './kept.ts';
+import { PageSilent, unlessSilent } from './limit.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
 import { newLines, saysEmpty, saysFailure, saysLoading, saysRefused, saysSuccess } from './words.ts';
 import { rawErrorIn } from './leak.ts';
@@ -33,6 +34,12 @@ export interface ActionState {
 }
 
 const MUTATING = /^(?:POST|PUT|PATCH|DELETE)$/;
+
+/** almostEmpty is a page with next to nothing on it, beside what it shows when all is well. */
+const almostEmpty = (now: PageState, healthy: PageState): boolean => {
+  const n = now.text.trim().length;
+  return n < 40 && n * 5 < healthy.text.trim().length;
+};
 
 /** judgeUnderFailure gives one cause one finding: the most specific that holds. */
 export function judgeUnderFailure(healthy: PageState, act: ActionState, what: string): UIObservation[] {
@@ -60,15 +67,19 @@ export function judgeUnderFailure(healthy: PageState, act: ActionState, what: st
   // it is by the reading that finds it, and not a second time as silence.
   const told = saysFailure(act.name ? appeared : text) || rawErrorIn(text) !== undefined;
 
-  // One word and a mark while the answer is still awaited is a page that is
-  // loading. How long it may go on is judged below.
-  if (text.length < 40 && text.length * 5 < healthy.text.trim().length && !(act.hung && loading)) {
+  // A form that was not there before, such as the one to sign in, is a page of its
+  // own, however few words it has.
+  const asks = Object.keys(after.fields).some((name) => !(name in healthy.fields));
+  // One word and a mark is a page that is loading, and that is not an empty one.
+  // How long it may go on is judged below. "Server Error (500)" is short as well,
+  // and it does say what happened.
+  if (!told && !asks && almostEmpty(after, healthy) && !loading) {
     add('blank_page', `${said} while ${what} left the page almost empty: ${text.length} characters where there are ${healthy.text.trim().length} when it works.`, 'Catch the failure at the page level and say what happened.');
   } else if (act.name && !told && first && MUTATING.test(first.method) && saysSuccess(appeared)) {
     add('false_success', `${said} said "${line(appeared, saysSuccess)}" when ${request} had failed because ${what}. The person leaves believing it worked.`, 'Check the response before saying it worked.');
   } else if (loading && !told) {
     if (act.hung) add('no_timeout', `${said} was still loading after 12 seconds because ${what}, with nothing said and no way out.`, 'Give the request a time limit and offer to try again.');
-    else add('stuck_loading', `${request} failed because ${what}, and 5 seconds later the page still says it is loading. It will say so forever.`, 'Handle the failed request: stop the loading state and say what happened.');
+    else add('stuck_loading', `${request} failed because ${what}, and 10 seconds later the page still says it is loading. It will say so forever.`, 'Handle the failed request: stop the loading state and say what happened.');
   } else if (!told && !act.hung && saysEmpty(appeared) && !saysEmpty(healthy.text)) {
     add('false_empty', `${request} failed because ${what}, and the page says "${line(appeared, saysEmpty)}". A failure is being shown as having no data.`, 'Tell the two apart: an empty answer is empty, a failed one is an error.');
   } else if (act.name && !told && !act.hung && appeared === '' ) {
@@ -150,7 +161,7 @@ interface Doable { readonly name: string; readonly form: boolean }
 const isCall = (r: Request) => /^(?:fetch|xhr)$/.test(r.resourceType());
 
 /** fail puts the condition on a page and records what it broke. */
-async function fail(page: Watched, condition: NetworkCondition): Promise<{ calls: { method: string; path: string }[]; lift: () => Promise<void> }> {
+export async function fail(page: Watched, condition: NetworkCondition): Promise<{ calls: { method: string; path: string }[]; lift: () => Promise<void> }> {
   const { pw, watch } = page;
   const calls: { method: string; path: string }[] = [];
   const note = (r: Request) => { watch.owns(r); calls.push({ method: r.method(), path: new URL(r.url()).pathname }); };
@@ -158,8 +169,8 @@ async function fail(page: Watched, condition: NetworkCondition): Promise<{ calls
   if (condition === 'offline') {
     const seen = (r: Request) => { if (isCall(r)) note(r); };
     pw.on('requestfailed', seen);
-    await pw.context().setOffline(true);
-    return { calls, lift: async () => { pw.off('requestfailed', seen); await pw.context().setOffline(false); watch.injecting = false; } };
+    offline.add(pw.context()); await pw.context().setOffline(true);
+    return { calls, lift: async () => { pw.off('requestfailed', seen); await pw.context().setOffline(false); offline.delete(pw.context()); watch.injecting = false; } };
   }
   await pw.route('**/*', async (route) => {
     if (!isCall(route.request())) { await route.fallback(); return; }
@@ -205,14 +216,24 @@ async function tickOne(pw: PWPage): Promise<boolean> {
   });
 }
 
-export async function fillForm(pw: PWPage, seed: string): Promise<void> {
-  const identity = freshIdentity(seed);
+/** shortName is an example that is small letters joined by hyphens, "checkout-friday",
+ *  and not the shape of a date. A field that shows one takes nothing else. */
+const shortName = (example: string): boolean => /^(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)+$/.test(example) && !/(?:^|-)([a-z])\1+(?:-|$)/.test(example);
+
+/** fillForm gives every field a value a person might enter. It returns the forms, by the
+ *  mark they were given, with a field that can be written in and did not take its value
+ *  in time. That is this computer being slow and says nothing of the form. */
+export async function fillForm(pw: PWPage, seed: string): Promise<string[]> {
+  const identity = freshIdentity(seed); const late: string[] = [];
   const fields = pw.locator('input:visible, textarea:visible, select:visible');
   for (let i = 0, n = Math.min(await fields.count(), 30); i < n; i++) {
     const f = fields.nth(i);
     try {
-      const info = await f.evaluate((e: HTMLInputElement) => ({ type: e.tagName === 'SELECT' ? 'select' : e.type, name: (e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? e.placeholder ?? e.name ?? '').trim(), value: e.value, required: e.required, digits: /^(?:numeric|decimal)$/.test(e.inputMode) && e.autocomplete !== 'one-time-code' && !/code|card|post|zip|phone|account/i.test(`${e.name} ${e.labels?.[0]?.textContent ?? ''}`), off: e.disabled || e.readOnly, min: e.min ?? '', max: e.max ?? '',
-        hint: `${(e.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' ')} ${e.placeholder ?? ''}` }));
+      const info = await f.evaluate((e: HTMLInputElement) => {
+        // Nobody can type into a closed drawer, also when a component stands in it.
+        const inert = (x: Element): boolean => { const root = x.getRootNode(); return !!x.closest('[inert]') || (root instanceof ShadowRoot && inert(root.host)); };
+        return { type: e.tagName === 'SELECT' ? 'select' : e.type, name: (e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? e.placeholder ?? e.name ?? '').trim(), value: e.value, required: e.required, digits: /^(?:numeric|decimal)$/.test(e.inputMode) && e.autocomplete !== 'one-time-code' && !/code|card|post|zip|phone|account/i.test(`${e.name} ${e.labels?.[0]?.textContent ?? ''}`), off: e.disabled || e.readOnly || inert(e), shows: e.placeholder ?? '', min: e.min ?? '', max: e.max ?? '',
+        hint: `${(e.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' ')} ${e.placeholder ?? ''}` }; });
       if (info.off) continue;
       if (info.type === 'checkbox' || info.type === 'radio') { if (info.required) await f.check({ timeout: SLOW }); continue; }
       if (info.value || /^(?:hidden|submit|button|file|image|reset|range|color)$/.test(info.type)) continue;
@@ -221,7 +242,10 @@ export async function fillForm(pw: PWPage, seed: string): Promise<void> {
       // A page that says which code to use has said what a real one looks like.
       const given = /(?:for example|for instance|e\.g\.|such as|example:)[,:]? +["\u201c]?([^\n,;"\u201d]{2,40}?)["\u201d]?(?:\.?(?: |$)(?=[A-Z]|$)|[,;\n]|$)/i.exec(info.hint)?.[1]?.replace(/\.$/, '')
         ?? (/code|coupon|voucher|promo/i.test(info.name) ? /\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{5,14}\b/.exec(info.hint)?.[0] : undefined);
-      await f.fill(typed[info.type] ?? given ?? (info.digits ? '3' : undefined) ?? identityValueFor(info.name || info.type, identity) ?? 'Antifailure test', { timeout: SLOW });
+      await f.fill(typed[info.type] ?? given ?? (info.digits ? '3' : undefined) ?? (info.type === 'text' && shortName(info.shows) ? 'antifailure-test' : undefined) ?? identityValueFor(info.name || info.type, identity) ?? 'Antifailure test', { timeout: SLOW }).catch(async (e: unknown) => {
+        if (e instanceof PageSilent || (e instanceof Error && e.name === 'TimeoutError' && await f.isEditable({ timeout: SLOW }).catch(() => false))) late.push(await f.evaluate((e) => e.closest('[data-af-form]')?.getAttribute('data-af-form') ?? 'none').catch(() => 'unknown'));
+        throw e;
+      });
     } catch (e) {
       // One field that will not take a value does not stop the rest. A mistake of
       // our own does, or every form is sent empty and nobody is told.
@@ -230,6 +254,7 @@ export async function fillForm(pw: PWPage, seed: string): Promise<void> {
   }
   // Still waiting with every field filled in, so it is waiting for a choice.
   if (await pw.locator('button:disabled:visible, input[type="submit"]:disabled:visible').count() > 0) await tickOne(pw);
+  return late;
 }
 
 export interface ConditionRun {
@@ -241,6 +266,21 @@ export interface ConditionRun {
   readonly enter?: (pw: PWPage) => Promise<void>;
   /** readText reads the failing page for leaked errors, when given. */
   readonly readText?: (pw: PWPage) => Promise<Reading>;
+}
+
+/** loaded looks again at a page that only says it is loading, or that has next to
+ *  nothing on it, until it shows something else or its time is over. On a slow
+ *  machine the message about a failure comes after the word Loading, and that word
+ *  was once taken for all the page had to say. A page on its way to another
+ *  address, such as the one to sign in, is empty for a moment in between. */
+export async function loaded(pw: PWPage, first: PageState, healthy: PageState, patienceMs = 9_000): Promise<PageState> {
+  let state = first;
+  for (const until = Date.now() + patienceMs; Date.now() < until && (state.busy || saysLoading(state.text) || /^(?:loading|fetching|searching)\b/im.test(state.text) || almostEmpty(state, healthy));) {
+    await pw.waitForTimeout(300); state = await readState(pw);
+  }
+  // What came may still be coming, one part after the other.
+  if (state !== first) { await settle(pw, 1_500); state = await readState(pw); }
+  return state;
 }
 
 /** runCondition reads one page healthy, then failing, then recovered. */
@@ -279,8 +319,8 @@ export async function runCondition(o: ConditionRun): Promise<Reading> {
     }
     if (hung) await p.pw.waitForTimeout(10_500);
     let after = await readState(p.pw);
-    // Only a page that still looks busy earns the longer wait.
-    if (!hung && (after.busy || saysLoading(after.text) || /^(?:loading|fetching|searching)\b/im.test(after.text))) { await p.pw.waitForTimeout(3_500); after = await readState(p.pw); }
+    // Only a page that still looks busy earns the longer wait, and ends it itself.
+    if (!hung) after = await loaded(p.pw, after, healthy.state);
     observations.push(...judgeUnderFailure(healthy.state, { before: healthy.state, after, failed: broke.calls, hung }, what));
     if (!hung) await leaks(p.pw);
     await broke.lift();
@@ -308,12 +348,12 @@ export async function runCondition(o: ConditionRun): Promise<Reading> {
       const before = await readState(p.pw);
       const broke = await fail(p, o.condition);
       p.watch.did(`pressing "${c.name}"`);
-      await (await find(p.pw, { name: c.name })).click({ timeout: 4_000, noWaitAfter: true });
+      await click(await find(p.pw, { name: c.name }), 4_000, { noWaitAfter: true });
       await p.pw.waitForTimeout(700);
       if (broke.calls.length === 0) { missing.push(`Pressing "${c.name}" on ${o.url} made no request to fail, so it was not judged while ${what}.`); return; }
       await p.pw.waitForTimeout(hung ? 11_300 : 800);
       let after = await readState(p.pw);
-      if (!hung && (after.busy || saysLoading(after.text))) { await p.pw.waitForTimeout(3_500); after = await readState(p.pw); }
+      if (!hung) after = await loaded(p.pw, after, before);
       observations.push(...judgeUnderFailure(before, { name: c.name, before, after, failed: broke.calls, hung }, what));
       if (!hung) await leaks(p.pw);
     } catch (err) {

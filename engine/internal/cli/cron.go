@@ -28,11 +28,12 @@ func newCronCommand(e *Env) *cobra.Command {
 		Short: "Call the routes your hosting platform runs on a schedule",
 		Long: strings.TrimSpace(`
 A scheduled route is a URL your hosting platform calls on a timer, such as the
-crons in vercel.json. Nothing calls them on a timer in an environment, so use
-these commands to call one yourself.
+crons in vercel.json. Nothing calls them on a timer in an app copy, so use these
+commands to call one yourself.
 
-The call carries the bearer header your platform would send. The secret in it
-is made for the environment. It is never your production secret.`),
+The call carries the bearer header your platform would send. The secret in it is
+made for the app copy. It is never your production secret.
+`),
 	}
 	cmd.AddCommand(newCronListCommand(e), newCronRunCommand(e))
 	return cmd
@@ -54,7 +55,7 @@ func newCronListCommand(e *Env) *cobra.Command {
 				return e.Out.JSON(CronListJSON{Crons: jobs})
 			}
 			if len(jobs) == 0 {
-				e.Out.Println("The manifest declares no scheduled routes.")
+				e.Out.Println("antifailure.yaml lists no scheduled routes.")
 				return nil
 			}
 			rows := make([][]string, 0, len(jobs))
@@ -130,7 +131,7 @@ prints the end of the response and exits 8.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to call (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to call (default: the current branch)")
 	cmd.Flags().IntVar(&expectStatus, "expect-status", 0, "Require this exact status. Without it, any 2xx passes")
 	cmd.Flags().DurationVar(&timeout, "timeout", 0,
 		"How long to wait for a response (default: the route's health_timeout, or 5 minutes)")

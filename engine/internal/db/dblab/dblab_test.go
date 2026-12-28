@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -573,5 +574,48 @@ func TestIsGoldenTellsAGoldenFromTheEnginesOwnSnapshot(t *testing.T) {
 			t.Errorf("a snapshot this provider did not write was reported as a golden, "+
 				"so a sweep would delete it: %q", notOurs)
 		}
+	}
+}
+
+// A retry after a refresh gets the clone that exists. It used to be reported as
+// a copy of the golden asked for now.
+func TestAnExistingCloneNamesItsOwnGolden(t *testing.T) {
+	first, second := goldenSnapshot("pool/x@1", "gv_first"), goldenSnapshot("pool/x@2", "gv_second")
+	for name, held := range map[string][]Snapshot{"gv_first": {second, first}, "pool/x@1": {second}} {
+		live := Clone{ID: PrefixEnv + "env-1", Snapshot: &Snapshot{ID: first.ID}, Status: Status{Code: StatusOK}}
+		rest := snapshotsHandler(held, []Clone{live})
+		p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/clone/") {
+				_ = json.NewEncoder(w).Encode(live)
+				return
+			}
+			rest.ServeHTTP(w, r)
+		}))
+		b, err := p.Branch(context.Background(), "gv_second", "env_1")
+		require.NoError(t, err)
+		require.Equal(t, name, b.From)
+	}
+}
+
+// The name made from the environment can be another checkout's clone.
+func TestDestroyDeletesOnlyTheCloneThatIsMeant(t *testing.T) {
+	for _, c := range []struct {
+		b    provider.Branch
+		want string
+	}{
+		{provider.Branch{EnvID: "env_1", ProviderRef: "meant"}, "/clone/meant"},
+		{provider.Branch{EnvID: "env_1"}, "/clone/" + PrefixEnv + "env_1"},
+	} {
+		var mu sync.Mutex
+		asked := map[string]bool{}
+		none := snapshotsHandler(nil, nil)
+		p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			asked[r.URL.Path] = true
+			mu.Unlock()
+			none.ServeHTTP(w, r)
+		}))
+		require.NoError(t, p.Destroy(context.Background(), c.b))
+		require.Equal(t, map[string]bool{c.want: true}, asked)
 	}
 }

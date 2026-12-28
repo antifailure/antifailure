@@ -883,7 +883,7 @@ func (p *Provider) Branch(ctx context.Context, version string, envID string) (pr
 		if !uncertainCreation(err) {
 			return provider.Branch{}, err
 		}
-		return provider.Branch{EnvID: envID, From: version, ProviderRef: name + "#" + tags[tagAttempt], CreatedAt: created}, err
+		return provider.Branch{EnvID: envID, From: version, ProviderRef: name + "#" + tags[tagAttempt], CreatedAt: created, New: true}, err
 	}
 	live, err := p.provision(ctx, name)
 	if err != nil {
@@ -892,13 +892,13 @@ func (p *Provider) Branch(ctx context.Context, version string, envID string) (pr
 		// find it. It is not removed here: a half provisioned branch is
 		// evidence while somebody is diagnosing why an instance would not come
 		// up.
-		return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created}, err
+		return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created, New: true}, err
 	}
 	if err := p.markPrepared(ctx, live); err != nil {
-		return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created}, err
+		return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created, New: true}, err
 	}
 	return provider.Branch{
-		EnvID: envID, From: version, ProviderRef: name, CreatedAt: created,
+		EnvID: envID, From: version, ProviderRef: name, CreatedAt: created, New: true,
 	}, nil
 }
 

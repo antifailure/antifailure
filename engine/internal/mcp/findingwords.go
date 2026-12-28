@@ -23,38 +23,47 @@ type ruleWords struct{ says, do string }
 const (
 	readChaos    = "Run 'af chaos' in a terminal to read the details."
 	readInsights = "Run 'af insights' in a terminal to read the details."
-	chaosHeld    = "The details are held back here, because they can quote the database, a container or " +
-		"antifailure.yaml. " + readChaos
-	insightsHeld = "The details are held back here, because they can quote the migration or the database, " +
-		"which is untrusted input. " + readInsights
-	unlistedRule = "This server has no words of its own for this rule."
+	chaosHeld    = "The details are left out here, because they can quote the database, a " +
+		"container or antifailure.yaml. " + readChaos
+	insightsHeld = "The details are left out here, because they can quote the migration or " +
+		"the database, and that text is not trusted. " + readInsights
+	unlistedRule = "This server has no description for this rule."
 )
 
 // chaosWords cover the rules that pgcrash and gate give for a fault.
 var chaosWords = map[string]ruleWords{
-	gate.RuleFaultRefused: {"A declared fault could not be injected, so recovery from it was not checked.",
-		"Correct the fault, or the environment it is aimed at. Its error field in the detail says more."},
-	gate.RuleFaultUnsafe: {"A declared fault was refused, because it would have reached outside this copy.",
-		"Change the fault so that its effect stays inside the environment, or remove it."},
-	gate.RuleFaultNotUndone: {"A fault was left in place, so everything after it ran in a broken environment.",
-		"Remove the environment with teardown_environment and start it again."},
-	pgcrash.RuleLostCommit: {"After a crash the database lost commits that it had confirmed.",
+	gate.RuleFaultRefused: {"A failure listed under chaos in antifailure.yaml could not be " +
+		"caused, so recovery from it was not checked.",
+		"Correct that entry under chaos, or the app copy it is aimed at. Its error field in " +
+			"the detail says more."},
+	gate.RuleFaultUnsafe: {"A failure listed under chaos in antifailure.yaml was refused, " +
+		"because it would have reached outside this app copy.",
+		"Change that entry so that its effect stays inside the app copy, or remove it."},
+	gate.RuleFaultNotUndone: {"A failure that was caused on purpose was not undone, so " +
+		"everything after it ran in a broken app copy.",
+		"Remove the app copy with teardown_environment and start it again."},
+	pgcrash.RuleLostCommit: {"After a crash the database lost saved changes (commits) that it " +
+		"had confirmed.",
 		"Check synchronous_commit and fsync on this database. With either off, a crash loses confirmed commits."},
 	pgcrash.RulePhantomCommit: {"After a crash the database held rows that this run never wrote.",
 		"Check that nothing else writes to the engine's schema. If nothing does, keep this database."},
 	pgcrash.RuleNoCrash: {"The database did not crash, so its recovery was not checked.",
-		"Aim the fault at the database's own container."},
-	pgcrash.RuleNoReplay: {"What the database replayed after the crash is not established, or it is wrong.",
-		"Read the database's log around the fault."},
-	pgcrash.RuleReplayShort: {"The replay ended before what a client had seen as saved, or where it ended is not known.",
-		"Keep log_checkpoints on. Read the database's log around the fault."},
+		"Aim the failure at the database's own container."},
+	pgcrash.RuleNoReplay: {"It is not known what the database restored from its own log after " +
+		"the crash, or what it restored is wrong.",
+		"Read the database's log around the time of the failure."},
+	pgcrash.RuleReplayShort: {"The database restored less than a client had seen as saved, or " +
+		"it is not known where it stopped.",
+		"Keep log_checkpoints on. Read the database's log around the time of the failure."},
 	pgcrash.RuleNotInProduction: {"The database did not come back to normal operation after the crash.",
 		"Read the database's log for how far the start came."},
 	pgcrash.RuleTimelineMoved: {"The database came back on a different timeline after the crash.",
-		"Look for a restore or a promotion in the run. A crash alone does not do this."},
+		"Look for a restore from a backup, or a standby that took over, in the run. A crash " +
+			"alone does not do this."},
 	pgcrash.RuleRelationDamaged: {"A table and its index disagree after the crash.",
 		"Keep this database. This is damage and not a setting."},
-	pgcrash.RuleChecksumsOff: {"Data checksums are off, so a page that the crash tore would not be noticed.",
+	pgcrash.RuleChecksumsOff: {"Data checksums are off, so a page that the crash left half " +
+		"written would not be noticed.",
 		"Turn data checksums on if that matters here."},
 	pgcrash.RuleAmcheckUnavailable: {"The tables and indexes could not be checked after the crash.",
 		"Install the amcheck extension in the database image."},
@@ -62,31 +71,43 @@ var chaosWords = map[string]ruleWords{
 		readChaos},
 	pgcrash.RuleControlUnreadable: {"The database's control file could not be read, so part of its recovery was not checked.",
 		"Check that pg_controldata is in the database image, and that the data directory is the right one."},
-	pgcrash.RuleInvariantBroken: {"A data rule held before the fault and does not hold after the recovery.",
-		"Keep this database. The invariants in the detail say which rule."},
-	pgcrash.RuleInvariantAlreadyViolated: {"A data rule was already broken before the fault, so the fault proves nothing about it.",
-		"Fix the data or the rule, then run the fault again."},
-	pgcrash.RuleInvariantUnevaluated: {"A data rule could not be asked, so nobody knows whether the fault broke it.",
+	pgcrash.RuleInvariantBroken: {"A data rule held before the failure and does not hold " +
+		"after the recovery.",
+		"Keep this database. Read invariants in the detail to see which rule."},
+	pgcrash.RuleInvariantAlreadyViolated: {"A data rule was already broken before the " +
+		"failure, so the failure proves nothing about it.",
+		"Fix the data or the rule, then run inject_declared_faults again."},
+	pgcrash.RuleInvariantUnevaluated: {"A data rule could not be checked, so nobody knows " +
+		"whether the failure broke it.",
 		"Run 'af invariants' in a terminal to read the database's message."},
 }
 
 // migrationWords cover the rules that a migration rehearsal gives. The rules of the
 // linter have a title of their own, so they need only a fix.
 var migrationWords = map[string]ruleWords{
-	gate.RuleMigrationFailed: {"The migrations did not apply to a copy with production's shape in it.",
-		"Fix the statement that failed. It would have failed in production too."},
+	gate.RuleRecordLoss:    {"The migration lost records or left a column with fewer filled values.", "Keep the original data until the replacement has been verified."},
+	gate.RuleRecordRemoval: {"The migration file says this is intended.", "Confirm the removal was intentional."},
+	gate.RuleMigrationFailed: {"The migrations failed on a test copy of the database.",
+		"Fix the statement that failed. It could fail the same way in production."},
+	gate.RuleMigrationNotChecked: {"Nobody could check the migrations, because one of their statements was not run.",
+		"Move the statement that Antifailure does not run out of the migrations, or have a person look at them."},
+	gate.RuleRecordNotChecked: {"Nobody could check whether the migrations lost records.",
+		"Run the check again. If it comes back, run 'af insights' in a terminal to see which tables and why."},
+	gate.RuleLockNotChecked: {"Nobody could check how long the migrations held their locks.",
+		"Run the check again. If it comes back, look for a migration that ends other database sessions."},
 	gate.RuleMigrationLock: {"A migration held a lock on a table for too long.",
 		"Split the statement, or take the lock in a transaction that does nothing else."},
 	gate.RuleMigrationRewrite: {"Postgres rewrote a table, which copies every row under a lock.",
 		"Do the change in steps that do not rewrite: add, backfill, then swap."},
 	gate.RuleMigrationLint: {"A migration does something that is risky on a large table.", readInsights},
-	gate.RulePlanRegression: {"The plan of a query got worse.",
+	gate.RulePlanRegression: {"Postgres now picks a slower way to run a query.",
 		"Check the index the planner stopped using, and the statistics on that table."},
-	gate.RuleQueryRegression: {"Queries are slower, or run more often, than in the saved baseline.",
-		"Compare with the baseline of the base branch."},
+	gate.RuleQueryRegression: {"Queries are slower, or run more often, than on the base branch.",
+		"Look for a loop that asks the database once for each row, and compare with the base branch."},
 	gate.RuleRollingBreak: {"The previous release stops working on the migrated database.",
-		"Split the change: add the new form first, move the code over, and remove the old form when no release uses it. " +
-			"detail.previous_release names the workflows and the schema changes."},
+		"Split the change: add the new form first, move the code over, and remove the old " +
+			"form when no release uses it. detail.previous_release names the tasks that " +
+			"broke and the schema changes."},
 	gate.RuleRollingUnverified: {"Nobody could check whether the previous release still works on the migrated database.",
 		"detail.previous_release.not_checked_because says what stopped the check. Fix that and run it again."},
 }
@@ -139,13 +160,32 @@ func asSentence(s string) string {
 // migrationTitles are the shapes of a title that says more than our own sentence: a
 // name that was checked as Where, one of Postgres's lock modes, and numbers.
 var migrationTitles = map[string]*regexp.Regexp{
-	gate.RuleMigrationLock: regexp.MustCompile(`^A migration held (?:ACCESS SHARE|ROW SHARE|ROW EXCLUSIVE|` +
+	gate.RuleMigrationLock: regexp.MustCompile(`^A migration held locks on ([A-Za-z0-9_.-]{1,63}) ` +
+		`for at least [0-9.ms]{2,12}, the strongest was (?:ACCESS SHARE|ROW SHARE|ROW EXCLUSIVE|` +
 		`SHARE UPDATE EXCLUSIVE|SHARE|SHARE ROW EXCLUSIVE|EXCLUSIVE|ACCESS EXCLUSIVE|` +
-		`(?:Access|Row|Share|Update|Exclusive)+Lock) on ([A-Za-z0-9_.$-]{1,63}) for (?:at least )?[0-9.ms]{2,12}\.$`),
+		`(?:Access|Row|Share|Update|Exclusive)+Lock)\.$`),
+	gate.RuleMigrationLock + waitTitle: regexp.MustCompile(`^Nobody can (?:read or change|change|change the same rows in) ` +
+		`([A-Za-z0-9_.-]{1,63}) for at least [0-9.ms]{2,12} while this change runs\.$`),
 	gate.RuleMigrationRewrite: regexp.MustCompile(`^Postgres rewrote [0-9]{1,6} tables?\.$`),
 	gate.RuleQueryRegression: regexp.MustCompile(`^Against the baseline, ` +
 		`(?:[0-9]{1,6} statements? (?:is slower|are slower|runs more often|run more often|is new|are new)(?:, |\.$)){1,3}$`),
 }
+
+// The gate uses the same rule for a skipped file and a refused statement.
+// Only the file has a location. Never repeat the location or detail as advice.
+func findingMigrationWords(f report.Finding) ruleWords {
+	if f.Rule == gate.RuleMigrationNotChecked && f.Where != "" {
+		if f.Detail == string(insights.AlreadyApplied) {
+			return ruleWords{"The database already recorded a migration that changed.", "Write a new migration instead of changing an old one."}
+		}
+		return ruleWords{"A migration file was not checked.", "Check the file with the migration tool for its database."}
+	}
+	words, _ := wordsForMigration(f.Rule)
+	return words
+}
+
+// waitTitle marks the second shape of the lock rule.
+const waitTitle = " wait"
 
 // migrationTitle is the finding's own title when it has the shape of its rule.
 func migrationTitle(f report.Finding, own string) string {
@@ -154,6 +194,9 @@ func migrationTitle(f report.Finding, own string) string {
 		return own
 	}
 	m := shape.FindStringSubmatch(f.Title)
+	if other := migrationTitles[f.Rule+waitTitle]; m == nil && other != nil {
+		m = other.FindStringSubmatch(f.Title)
+	}
 	if m == nil || len(m) > 1 && m[1] != f.Where {
 		return own
 	}
@@ -175,6 +218,16 @@ func rowsIn(detail string) string {
 	return " The branch holds about " + m[1] + " rows in this table."
 }
 
+var linePattern = regexp.MustCompile(`^([A-Za-z0-9_./-]{1,200}), line ([0-9]{1,6}): `)
+
+// lineIn repeats the file and the line that a wait came from, and never its statement.
+func lineIn(detail string) string {
+	if m := linePattern.FindStringSubmatch(detail); m != nil {
+		return " It comes from " + m[1] + ", line " + m[2] + "."
+	}
+	return ""
+}
+
 var ruleNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+){0,3}$`)
 
 // checkedRule repeats a rule that looks like one.
@@ -183,6 +236,13 @@ func checkedRule(rule string) string {
 		return rule
 	}
 	return "unknown_rule"
+}
+
+func faultDetail(f report.Finding, fallback string) string {
+	if f.Invariant != nil {
+		return f.Invariant.Summary(checkedName(f.Invariant.Name))
+	}
+	return fallback
 }
 
 // chaosFindings are the findings of a run of faults, in our own words.
@@ -196,7 +256,7 @@ func chaosFindings(in []report.Finding) []report.Finding {
 		where, _ := safeIdentifierList(f.Where)
 		out = append(out, report.Finding{
 			Rule: checkedRule(f.Rule), Level: f.Level, Count: f.Count,
-			Title: words.says, Detail: chaosHeld, Fix: words.do, Where: where,
+			Title: words.says, Detail: faultDetail(f, chaosHeld), Fix: words.do, Where: where,
 		})
 	}
 	return out
@@ -231,4 +291,11 @@ func amcheckSays(s string) string {
 		return s
 	}
 	return "not ok " + heldBack
+}
+
+// Both agent tools must use the same fixed descriptions for record checks.
+func init() {
+	for _, rule := range []string{gate.RuleRecordLoss, gate.RuleRecordRemoval} {
+		ruleTexts[rule] = ruleText(migrationWords[rule])
+	}
 }

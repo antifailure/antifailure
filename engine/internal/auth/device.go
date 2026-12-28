@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -255,7 +256,7 @@ func (c *Client) Whoami(ctx context.Context, token string) (Identity, error) {
 		return Identity{}, fmt.Errorf("%s answered %d", c.shown("/v1/whoami"), res.StatusCode)
 	}
 	var id Identity
-	if err := json.NewDecoder(res.Body).Decode(&id); err != nil {
+	if err := decodeAnswer(res.Body, &id, maxAnswer); err != nil {
 		return Identity{}, fmt.Errorf("read the answer from %s: %w", c.shown(""), err)
 	}
 	return id, nil
@@ -313,7 +314,7 @@ func (c *Client) post(ctx context.Context, path, bearer string, body any, out an
 			Error       string `json:"error"`
 			Description string `json:"error_description"`
 		}
-		_ = json.NewDecoder(res.Body).Decode(&payload)
+		_ = decodeAnswer(res.Body, &payload, maxAnswer)
 		if payload.Error != "" {
 			return &oauthError{Code: payload.Error, Description: payload.Description, Status: res.StatusCode}
 		}
@@ -322,7 +323,7 @@ func (c *Client) post(ctx context.Context, path, bearer string, body any, out an
 	if out == nil {
 		return nil
 	}
-	if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+	if err := decodeAnswer(res.Body, out, maxAnswer); err != nil {
 		return fmt.Errorf("read the answer from %s: %w", c.shown(path), err)
 	}
 	return nil
@@ -349,6 +350,36 @@ func transportCause(err error) error {
 	var quoted *url.Error
 	if errors.As(err, &quoted) {
 		return quoted.Err
+	}
+	return err
+}
+
+// maxAnswer bounds an answer that is decoded.
+//
+// Whatever answers at the address this client was given chooses how long its
+// answer is, and nothing bounded what was read of one: an answer that never
+// ended was held in memory, all of it, until the request timed out.
+//
+// The list of engine tokens is the one answer read without it, for the reason
+// ListEngineTokens gives. Every other answer is one record, or one per
+// provider: an identity, a login code, a token, a stored key, a budget. That
+// is a few kilobytes at most, and this is many times it and the same bound the
+// engine's own client puts on its answers.
+const maxAnswer = 8 << 20
+
+// decodeAnswer decodes one JSON answer, reading at most limit bytes of it.
+//
+// An answer the limit cuts off is reported as not ending within it, where the
+// decoder would say "unexpected EOF" and send a reader looking for a
+// connection that dropped. Any other failure is the decoder's own, even when
+// the whole allowance was read: an answer that fits and is the wrong shape is
+// the wrong shape.
+func decodeAnswer(body io.Reader, out any, limit int64) error {
+	bounded := &io.LimitedReader{R: body, N: limit}
+	err := json.NewDecoder(bounded).Decode(out)
+	if bounded.N <= 0 && errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("it does not end within the %d MiB an answer may be. "+
+			"Check that the control plane address is the right one", limit>>20)
 	}
 	return err
 }

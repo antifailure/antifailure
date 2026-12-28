@@ -31,8 +31,10 @@ package review
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
@@ -90,7 +92,7 @@ type Caps struct {
 	// MaxFileBytes bounds the full new file content shown as context for one
 	// changed file. A file whose head content exceeds it is not shown whole: its
 	// added lines are shown with a window of surrounding context instead, and a
-	// note records that the file was too large for full context. Zero disables
+	// note says so without holding the change back. Zero disables
 	// the per file bound, which sends every selected file whole.
 	MaxFileBytes int
 	// MaxContextBytes bounds the total rendered context across all reviewed
@@ -100,10 +102,23 @@ type Caps struct {
 	// the budget, because dropping the file a review is worth most on would be
 	// the worse failure. Zero disables the total bound.
 	MaxContextBytes int
+	// CleanName takes secrets out of the name of a file before a note says it. Each
+	// name goes through it alone. A pattern that runs over a whole line can begin in
+	// one name and end in another, and take away those between them. Nil leaves the
+	// names as they are.
+	CleanName func(string) string
 	// ContextWindow is how many unchanged lines are shown on each side of an
 	// added hunk in the per file fallback, when a file is too large to show
 	// whole. Zero leaves only the added lines with no surrounding context.
 	ContextWindow int
+}
+
+// name is what a note calls a file.
+func (c Caps) name(f change.File) string {
+	if c.CleanName == nil {
+		return f.Path
+	}
+	return c.CleanName(f.Path)
 }
 
 // DefaultCaps are generous enough that an ordinary change is reviewed whole and
@@ -129,6 +144,46 @@ type Result struct {
 	// answered with something that could not be read. They belong on the run as
 	// notes, never as findings, because they say nothing about the change.
 	Notes []string
+	// Answered is true only when the model was asked and its answer was read.
+	// It is the one fact that makes an empty Findings a clean bill. Without it,
+	// no findings means the model was never asked (nothing had added lines) or
+	// never usefully answered, and neither of those says the change is clean.
+	// It is false on the zero Result, so a caller that forgets to set it reports
+	// "not reviewed" and never a false pass.
+	Answered bool
+	// Incomplete is true when the model was asked and the review still did not
+	// finish: the call failed, or the answer was not JSON that could be read. A
+	// caller must report it as no verdict, never as an empty review.
+	Incomplete bool
+}
+
+// StatusError is a model call the provider answered with a non-2xx status.
+//
+// It is typed so a caller that must not render the provider's own text, which
+// is untrusted and may describe the host or the account, can still say which
+// status came back. Error keeps the full redacted wording for a log line or a
+// local report.
+type StatusError struct {
+	// Status is the HTTP status the provider answered.
+	Status int
+	msg    string
+}
+
+func (e *StatusError) Error() string { return e.msg }
+
+// FailureNote is the note a failed model call leaves wherever a review is
+// reported: a fixed sentence plus, when the provider answered at all, the HTTP
+// status. The provider's own words never go in it. They can quote the request,
+// and a note travels to places a log does not, a pull request comment or an
+// agent's tool result. A 401 is the key and a 429 or 529 is load, which is the
+// part a reader can act on.
+func FailureNote(err error) string {
+	const lead = "the code reviewer could not complete, so it reached no verdict: the model call failed"
+	var status *StatusError
+	if errors.As(err, &status) {
+		return fmt.Sprintf("%s with HTTP %d", lead, status.Status)
+	}
+	return lead
 }
 
 // The finding categories, which become the "review.<category>" rule namespace.
@@ -178,12 +233,12 @@ func Review(
 	}
 
 	system := systemPrompt
-	user, renderNotes, addedByFile := renderContext(ctx, reader, selected, caps)
+	user, renderNotes, around, addedByFile := renderContext(ctx, reader, selected, caps)
 	notes = append(notes, renderNotes...)
 
 	raw, err := client.Complete(ctx, system, user)
 	if err != nil {
-		return Result{Notes: notes}, err
+		return Result{Notes: notes, Incomplete: true}, err
 	}
 
 	entries, ok := parseEntries(raw)
@@ -194,11 +249,21 @@ func Review(
 		// costs a note and not a false clean pass.
 		notes = append(notes, "the code reviewer's model answered with something that was not the "+
 			"expected JSON, so no review finding was produced from it")
-		return Result{Notes: notes}, nil
+		return Result{Notes: notes, Incomplete: true}, nil
 	}
 
-	findings := mapEntries(entries, level, addedByFile)
-	return Result{Findings: findings, Notes: notes}, nil
+	// Only now, because until the model has answered nobody has read anything.
+	if len(around) > 0 {
+		notes = append(notes, fmt.Sprintf(
+			"read by the code review with the %d lines around each added line, because the file is large: %s",
+			caps.ContextWindow, change.Names(around)))
+	}
+
+	findings, dropped := mapEntries(entries, level, addedByFile)
+	if note := dropped.note(); note != "" {
+		notes = append(notes, note)
+	}
+	return Result{Findings: findings, Notes: notes, Answered: true}, nil
 }
 
 // boundDiff keeps only files that added lines, orders them by how much they
@@ -216,7 +281,12 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 	// Most-added first, and by path second so the order is deterministic when
 	// two files added the same number of lines. A deterministic order is what
 	// makes the whole reviewer testable and its output diffable run to run.
+	// The application's own code comes before source from a folder of tests or
+	// documents, or one large fixture would take its room.
 	sort.SliceStable(withAdds, func(i, j int) bool {
+		if withAdds[i].Aside != withAdds[j].Aside {
+			return withAdds[j].Aside
+		}
 		if len(withAdds[i].AddedLines) != len(withAdds[j].AddedLines) {
 			return len(withAdds[i].AddedLines) > len(withAdds[j].AddedLines)
 		}
@@ -225,14 +295,14 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 
 	var (
 		selected   []change.File
+		left       []change.File
 		lines      int
 		bytesTotal int
-		capped     bool
 	)
 	total := len(withAdds)
-	for _, f := range withAdds {
+	for i, f := range withAdds {
 		if caps.MaxFiles > 0 && len(selected) >= caps.MaxFiles {
-			capped = true
+			left = append(left, withAdds[i:]...)
 			break
 		}
 		// Take the file whole only if it fits both remaining budgets. A file
@@ -245,11 +315,11 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 			fileBytes += len(al.Text)
 		}
 		if caps.MaxLines > 0 && lines+len(f.AddedLines) > caps.MaxLines {
-			capped = true
+			left = append(left, f)
 			continue
 		}
 		if caps.MaxBytes > 0 && bytesTotal+fileBytes > caps.MaxBytes {
-			capped = true
+			left = append(left, f)
 			continue
 		}
 		selected = append(selected, f)
@@ -258,13 +328,29 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 	}
 
 	var notes []string
-	if capped && len(selected) < total {
-		notes = append(notes, fmt.Sprintf(
+	if len(left) > 0 {
+		notes = append(notes, leftOut(left, caps, fmt.Sprintf(
 			"the change was large, so the code reviewer read the %d highest-signal files of %d "+
-				"and did not review the rest; a finding's absence on an unreviewed file is not a clean bill",
-			len(selected), total))
+				"and did not review the rest; a finding's absence on an unreviewed file is not a clean bill. Not reviewed: ",
+			len(selected), total)))
 	}
 	return selected, notes
+}
+
+// leftOut says which files found no room. When all of them are source from a
+// folder of tests or documents, the application's own code was read, and a line
+// that names them is enough. Otherwise it is held, which keeps the change from
+// being ready.
+func leftOut(files []change.File, caps Caps, held string) string {
+	names, mayWait := make([]string, 0, len(files)), true
+	for _, f := range files {
+		names, mayWait = append(names, caps.name(f)), mayWait && f.MayWait
+	}
+	if !mayWait {
+		return held + change.Names(names)
+	}
+	return change.NamesNote(
+		"not read by the code review, because the change is large and source in a folder of tests or documents comes last", names)
 }
 
 // renderContext turns the selected files into the view the model reads: each
@@ -272,26 +358,27 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 // lines around them shown as context so a finding on an added line can be judged
 // against the whole file rather than the added line alone.
 //
-// It returns the rendered text, any notes the rendering produced (a file too
-// large for full context, a file whose context could not be read, a total budget
-// that cut the change short), and the set of added line numbers per rendered
-// file. That set is the drop rule's authority: only a finding on a line the
-// change added survives, so widening the model's view to the whole file can
-// never turn a pre existing bug into a reported one. A file that was not sent,
-// because the total budget was spent before it, is absent from the set, so a
-// finding the model somehow returns for it is dropped too.
+// It returns the rendered text, any notes the rendering produced (a file with an
+// added line that is not in the text, a file whose context could not be read, a
+// total budget that cut the change short), the files shown only around their
+// added lines, and the set of added line numbers per rendered file. That set is
+// the drop rule's authority: only a finding on a line the change added survives,
+// so widening the model's view to the whole file can never turn a pre existing
+// bug into a reported one. A file that was not sent, because the total budget
+// was spent before it, is absent from the set, so a finding the model somehow
+// returns for it is dropped too.
 func renderContext(
 	ctx context.Context, reader FileReader, files []change.File, caps Caps,
-) (string, []string, map[string]map[int]bool) {
+) (string, []string, []string, map[string]map[int]bool) {
 	var b strings.Builder
 	b.WriteString(contextLegend)
-	var notes []string
+	var notes, around []string
 	addedByFile := make(map[string]map[int]bool, len(files))
 	total := 0
 	sent := 0
 	for i, f := range files {
 		added := addedSet(f)
-		text, note := renderFile(ctx, reader, f, added, caps)
+		text, windowed, note := renderFile(ctx, reader, f, added, caps)
 
 		// The total context budget. The highest signal file is always sent, even
 		// alone over budget, so a review is never cut to nothing; each further
@@ -299,10 +386,10 @@ func renderContext(
 		// than dropped in silence.
 		if caps.MaxContextBytes > 0 && sent > 0 && total+len(text) > caps.MaxContextBytes {
 			remaining := len(files) - i
-			notes = append(notes, fmt.Sprintf(
+			notes = append(notes, leftOut(files[i:], caps, fmt.Sprintf(
 				"the change's context did not fit the reviewer's budget, so it reviewed the %d "+
 					"highest-signal files and did not send the remaining %d; a finding's absence on "+
-					"an unsent file is not a clean bill", sent, remaining))
+					"an unsent file is not a clean bill. Not sent: ", sent, remaining)))
 			break
 		}
 
@@ -313,9 +400,11 @@ func renderContext(
 		addedByFile[f.Path] = added
 		if note != "" {
 			notes = append(notes, note)
+		} else if windowed {
+			around = append(around, caps.name(f))
 		}
 	}
-	return b.String(), notes, addedByFile
+	return b.String(), notes, around, addedByFile
 }
 
 // contextLegend heads the model's input so it reads the markers the way the
@@ -323,25 +412,59 @@ func renderContext(
 // on: report only on the added lines.
 const contextLegend = "Each file below is shown with its line numbers. A line that begins with \"+ \" was ADDED by this change. A line that begins with two spaces is unchanged context, shown only so you can understand the added lines. Report defects ONLY on the added (\"+ \") lines; use the surrounding context to decide whether an added line is wrong.\n\n"
 
-// renderFile renders one file for the model and returns any note the rendering
-// produced. It shows the whole file when it fits the per file byte cap, falls
-// back to the added lines with a window of context when the file is too large,
-// and falls back again to the added lines alone when the file's content cannot
-// be read at all. Each fallback is noted so "reviewed with less context" is
-// never silent.
+// renderFile renders one file for the model. It shows the whole file when it fits
+// the per file byte cap, falls back to the added lines with a window of context
+// when the file is too large, which windowed reports, and falls back again to the
+// added lines alone when the file's content cannot be read at all. The note is
+// for a file of which the model does not get all that it should.
 func renderFile(
 	ctx context.Context, reader FileReader, f change.File, added map[int]bool, caps Caps,
-) (string, string) {
+) (text string, windowed bool, note string) {
 	content, ok, note := fetchContent(ctx, reader, f)
 	if !ok {
-		return renderAddedOnly(f), note
+		return renderAddedOnly(f), false, note
 	}
-	if caps.MaxFileBytes > 0 && len(content) > caps.MaxFileBytes {
-		return renderWindowed(f, content, added, caps.ContextWindow), fmt.Sprintf(
-			"%s was too large to show the reviewer in full, so its added lines were shown with %d "+
-				"lines of surrounding context on each side rather than the whole file", f.Path, caps.ContextWindow)
+	windowed = caps.MaxFileBytes > 0 && len(content) > caps.MaxFileBytes
+	if windowed {
+		text = renderWindowed(f, content, added, caps.ContextWindow)
+	} else {
+		text = renderWhole(f, content, added)
 	}
-	return renderWhole(f, content, added), ""
+	if !showsEveryAddedLine(text, f, len(splitLines(content)), caps.ContextWindow) {
+		note = fmt.Sprintf("the code reviewer was not shown every line that the change adds to %s, "+
+			"so a finding's absence there is not a clean bill", f.Path)
+	}
+	return text, windowed, note
+}
+
+// showsEveryAddedLine looks in the text itself, as the model gets it, for each
+// line that the change adds and for the window of lines around it. How the text
+// was made does not count, so whatever leaves a line out is noticed here.
+func showsEveryAddedLine(text string, f change.File, length, window int) bool {
+	if f.LinesTruncated {
+		return false
+	}
+	numbers, added := map[string]bool{}, map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if number, _, ok := strings.Cut(line, ": "); ok && len(number) > 2 {
+			numbers[number[2:]] = true
+		}
+		if strings.HasPrefix(line, "+ ") {
+			added[line] = true
+		}
+	}
+	for _, al := range f.AddedLines {
+		if !added[fmt.Sprintf("+ %d: %s", al.N, al.Text)] {
+			return false
+		}
+		for n := max(al.N-window, 1); n <= min(al.N+window, length); n++ {
+			if !numbers[strconv.Itoa(n)] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // fetchContent asks the reader for a file's head side content. A nil reader is
@@ -497,14 +620,16 @@ func splitLines(s string) []string {
 // widening the model's view can never widen what it may flag. An entry with no
 // line stays a file level finding, because it names no context line to have been
 // read off.
-func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string]map[int]bool) []report.Finding {
+func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string]map[int]bool) ([]report.Finding, droppedEntries) {
 	seen := map[string]bool{}
 	var out []report.Finding
+	var dropped droppedEntries
 	for _, e := range entries {
 		title := strings.TrimSpace(e.Title)
 		file := strings.TrimSpace(e.File)
 		if title == "" || file == "" {
 			// Nothing to point a reader at. Dropped, not guessed.
+			dropped.unplaced++
 			continue
 		}
 		added, sent := addedByFile[file]
@@ -512,6 +637,7 @@ func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string
 			// A file the reviewer did not send the model. A finding on it cannot
 			// be trusted, so it is dropped rather than reported on code the model
 			// was never shown.
+			dropped.unsent++
 			continue
 		}
 		line := int(e.Line)
@@ -519,6 +645,7 @@ func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string
 			// The finding sits on a context line the change did not add. Dropped:
 			// the reviewer reports only what the change introduced, and the extra
 			// context is there to judge the added lines, not to be flagged itself.
+			dropped.context++
 			continue
 		}
 		category := strings.ToLower(strings.TrimSpace(e.Category))
@@ -548,7 +675,42 @@ func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string
 			Where:  where,
 		})
 	}
-	return out
+	return out, dropped
+}
+
+// droppedEntries counts the entries the model returned that mapEntries did not
+// keep, by why.
+type droppedEntries struct {
+	unplaced, unsent, context int
+}
+
+// note says what was dropped, or nothing when nothing was. Without it a review
+// whose every entry was dropped read exactly like a model that found nothing,
+// and an entry dropped because the model named no file, or a file it was never
+// shown, is the model misbehaving rather than the change being clean. Only
+// counts go in it, never the dropped entries' words.
+func (d droppedEntries) note() string {
+	var parts []string
+	if d.unplaced > 0 {
+		parts = append(parts, plural(d.unplaced, "named no file or title"))
+	}
+	if d.unsent > 0 {
+		parts = append(parts, plural(d.unsent, "named a file it was not shown"))
+	}
+	if d.context > 0 {
+		parts = append(parts, plural(d.context, "sat on a line the change did not add"))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "the code reviewer's model returned findings that were left out: " + strings.Join(parts, "; ")
+}
+
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %s", n, what)
 }
 
 // clip bounds a string a model produced, so one verbose finding cannot fill the

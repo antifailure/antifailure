@@ -325,6 +325,27 @@ func TestEachBugHasARunOfItsOwn(t *testing.T) {
 	}
 }
 
+// The first real run said that a run was not finished and showed the masking of
+// the database. Why it stopped stood in the report and further down the log.
+func TestARunThatStoppedSaysWhy(t *testing.T) {
+	report := func(body string) func(string) {
+		return func(dir string) { put(t, filepath.Join(dir, "report.json"), body) }
+	}
+	v := one(t, caughtAll(), report(`{"Commit":"abc","Skipped":"the event could not be read"}`))
+	require.Equal(t, exitBroken, v.code)
+	require.Contains(t, v.markdown(), "```text\nthe event could not be read\n```")
+	v = one(t, caughtAll(), report(`{"Commit":"abc","Declared":1,"Stopped":"the image did not build"}`))
+	require.Equal(t, exitBroken, v.code)
+	require.Contains(t, v.markdown(), "```text\nthe image did not build\n```")
+
+	// With no reason in the report, the end of the log, also after a first table.
+	const table = "\n  Where the time went\n  golden/mask   9.9   1.4   39.3 (3 rows)\n  golden/verify 1.0   0.1    2.0\n"
+	dead := ran{exit: 3, noReport: true, log: "masked a table\n" + table + "\nAF-X the reason\n" + table}
+	v = one(t, dead, nil)
+	require.Contains(t, v.markdown(), "AF-X the reason\n```")
+	require.NotContains(t, v.markdown(), "golden/mask")
+}
+
 func TestTrimSwitchesOffWhatNoBugNeeds(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "antifailure.yaml")
 	put(t, path, "version: 1\nload:\n  enabled: true\n  scale: 1\nexplore:\n  enabled: true\nworkflows:\n  - name: other\n  - name: read-why-a-run-failed\n    expect: ['\"x\"']\n")

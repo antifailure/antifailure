@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/datastore"
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -59,12 +61,14 @@ var _ provider.Datastore = (*Provider)(nil)
 // So a branch costs time and disk in proportion to its golden, and the
 // capability says so.
 type Provider struct {
+	ownUsers bool
 	name     string
 	server   *server
 	db       *sql.DB
 	copyPool *sql.DB
 	clock    clock.Clock
 	progress func(string)
+	owner    *dockerutil.Owner
 
 	// catalogMu and catalogReady remember that the record of what this
 	// provider owns exists, so the statements that make it run once per
@@ -80,6 +84,10 @@ type Options struct {
 	// the branches, with no database. Required: this provider does not start a
 	// server, it uses one.
 	ServerURL secrets.Value
+	// OwnUsers gives each branch a user that sees that branch alone, and its
+	// address names that user. The admin of ServerURL has to be able to make
+	// users. Without it a branch's address is the admin's.
+	OwnUsers bool
 	// Name is what this store is called in the environment and in the
 	// fidelity report. Empty uses the engine name.
 	Name string
@@ -87,6 +95,9 @@ type Options struct {
 	Clock clock.Clock
 	// Progress receives a line per step, and may be nil.
 	Progress func(string)
+	// Owner is the checkout this works for. It is written on every branch, and a
+	// branch of another checkout is neither used nor dropped. Nil checks nothing.
+	Owner *dockerutil.Owner
 }
 
 // New returns a provider against one server.
@@ -124,8 +135,9 @@ func New(opts Options) (*Provider, error) {
 		return nil, err
 	}
 	return &Provider{
-		name: name, server: s, db: db, copyPool: copyPool,
-		clock: opts.Clock, progress: progress,
+		ownUsers: opts.OwnUsers,
+		name:     name, server: s, db: db, copyPool: copyPool,
+		clock: opts.Clock, progress: progress, owner: opts.Owner,
 	}, nil
 }
 
@@ -172,6 +184,9 @@ type meta struct {
 	// EnvID and From describe a branch.
 	EnvID string `json:"env_id,omitempty"`
 	From  string `json:"from,omitempty"`
+	// Labels hold the checkout that made a branch, as they do on a container. See
+	// dockerutil.LabelOwner.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // database is one database this provider owns.
@@ -257,9 +272,27 @@ func (p *Provider) createDatabase(ctx context.Context, name string, m meta) erro
 	if err != nil {
 		return fmt.Errorf("datastore.mysql: recording %s: %w", name, err)
 	}
-	if _, err := p.db.ExecContext(ctx,
+	return p.alone(ctx, name, func(conn *sql.Conn) error { return p.createOn(ctx, conn, name, m, string(body)) })
+}
+
+func (p *Provider) createOn(ctx context.Context, conn *sql.Conn, name string, m meta, body string) error {
+	switch there, err := databaseExists(ctx, conn, name); {
+	case err != nil:
+		return err
+	case there:
+		return fmt.Errorf("datastore.mysql: creating %s: it exists already", name)
+	}
+	if m.Kind == "branch" {
+		// An application can have dropped its own database. Its user must not be there
+		// while the tables are made and filled with the rights of the admin. This is
+		// after the question above, because until then the user can be another checkout's.
+		if err := p.dropUser(ctx, conn, name); err != nil {
+			return err
+		}
+	}
+	if _, err := conn.ExecContext(ctx,
 		"REPLACE INTO "+quoteIdent(catalogDatabase)+".`owned` (`name`, `meta`) VALUES (?, ?)",
-		name, string(body)); err != nil {
+		name, body); err != nil {
 		return fmt.Errorf("datastore.mysql: recording %s: %w", name, err)
 	}
 	create := "CREATE DATABASE " + quoteIdent(name)
@@ -269,8 +302,8 @@ func (p *Provider) createDatabase(ctx context.Context, name string, m meta) erro
 	if m.Collation != "" {
 		create += " COLLATE " + m.Collation
 	}
-	if _, err := p.db.ExecContext(ctx, create); err != nil {
-		_, _ = p.db.ExecContext(context.WithoutCancel(ctx),
+	if _, err := conn.ExecContext(ctx, create); err != nil {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx),
 			"DELETE FROM "+quoteIdent(catalogDatabase)+".`owned` WHERE `name` = ?", name)
 		return fmt.Errorf("datastore.mysql: creating %s: %w", name, err)
 	}
@@ -279,10 +312,14 @@ func (p *Provider) createDatabase(ctx context.Context, name string, m meta) erro
 
 // dropDatabase drops a database and then forgets it.
 func (p *Provider) dropDatabase(ctx context.Context, name string) error {
-	if _, err := p.db.ExecContext(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(name)); err != nil {
+	return p.alone(ctx, name, func(conn *sql.Conn) error { return dropOn(ctx, conn, name) })
+}
+
+func dropOn(ctx context.Context, conn *sql.Conn, name string) error {
+	if _, err := conn.ExecContext(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(name)); err != nil {
 		return fmt.Errorf("datastore.mysql: dropping %s: %w", name, err)
 	}
-	if _, err := p.db.ExecContext(ctx,
+	if _, err := conn.ExecContext(ctx,
 		"DELETE FROM "+quoteIdent(catalogDatabase)+".`owned` WHERE `name` = ?", name); err != nil {
 		return fmt.Errorf("datastore.mysql: forgetting %s: %w", name, err)
 	}
@@ -417,7 +454,7 @@ func (p *Provider) openSource(ctx context.Context, v secrets.Value) (*sourceConn
 		return nil, fmt.Errorf(
 			"datastore.mysql: the source address is not a mysql:// URL, so it cannot be read and " +
 				"the golden would hold nothing; a mariadb:// URL, a jdbc: URL or a driver DSN is " +
-				"not accepted. Write it as mysql://user:password@host:port/database")
+				"not accepted. Write it as mysql:// and then user:password@host:port/database")
 	}
 	s, err := parseURL(v)
 	if err != nil {
@@ -503,13 +540,13 @@ func (p *Provider) loadSource(ctx context.Context, src *sourceConn, candidate st
 			return skips, fmt.Errorf("datastore.mysql: creating %s in the golden candidate: %w",
 				t.name, err)
 		}
-		p.progress(fmt.Sprintf("copying %s (about %d rows) into the golden candidate", t.name, t.rows))
+		p.progress(fmt.Sprintf("copying %s (about %d rows) into the new database copy", t.name, t.rows))
 		if _, err := copyRows(ctx, tx, rows, t); err != nil {
 			return skips, err
 		}
 	}
 	for _, s := range skips {
-		p.progress(fmt.Sprintf("the golden does not hold %s: %s", s.Name, s.Reason))
+		p.progress(fmt.Sprintf("the database copy does not hold %s: %s", s.Name, s.Reason))
 	}
 	return skips, nil
 }
@@ -577,12 +614,154 @@ func (p *Provider) DestroyGolden(ctx context.Context, version string) error {
 	return p.dropDatabase(ctx, name)
 }
 
+// CheckBranch reports whether an environment has a branch here, and refuses one
+// that another checkout made.
+//
+// The name of a branch is made from the environment's, which two checkouts can
+// share. A branch without an owner was made by an older af and is refused too:
+// nobody can say whose rows it holds. A database of that name that this provider
+// has no record of counts as one without an owner.
+func (p *Provider) CheckBranch(ctx context.Context, envID string) (bool, error) {
+	return p.check(ctx, branchPrefix+shortHash(envID))
+}
+
+// refuse is the answer to who made a branch, from the record on it.
+func (p *Provider) refuse(ctx context.Context, name string, m meta) error {
+	if m.Kind != "branch" {
+		m.Labels = nil
+	}
+	return p.owner.Check(ctx, m.Labels, "the database "+name+" of the datastore "+p.name)
+}
+
+func (p *Provider) check(ctx context.Context, name string) (there bool, err error) {
+	if err := p.ensureCatalog(ctx); err != nil {
+		return false, err
+	}
+	if there, err = databaseExists(ctx, p.db, name); err != nil || !there {
+		return false, err
+	}
+	record, err := recordOf(ctx, p.db, name)
+	if err != nil {
+		return false, err
+	}
+	return true, p.refuse(ctx, name, decodeMeta(record))
+}
+
+// recordOf reads the record of one database, and "" when there is none.
+func recordOf(ctx context.Context, q querier, name string) (record string, err error) {
+	err = each(ctx, q, "SELECT `meta` FROM "+quoteIdent(catalogDatabase)+".`owned` WHERE `name` = ?",
+		[]any{name}, func(r *sql.Rows) error { return r.Scan(&record) })
+	if err != nil {
+		return "", fmt.Errorf("datastore.mysql: reading the record of %s: %w", name, err)
+	}
+	return record, nil
+}
+
+// decodeMeta reads a record. One that cannot be read names no owner.
+func decodeMeta(record string) meta {
+	var m meta
+	if json.Unmarshal([]byte(record), &m) != nil {
+		return meta{}
+	}
+	return m
+}
+
+// dropBranch drops a branch that is this checkout's to drop. The question and the
+// drop are one step for every other af, because both are under the lock.
+func (p *Provider) dropBranch(ctx context.Context, name string) error {
+	if err := p.ensureCatalog(ctx); err != nil {
+		return err
+	}
+	return p.alone(ctx, name, func(conn *sql.Conn) error {
+		there, err := databaseExists(ctx, conn, name)
+		if err != nil {
+			return err
+		}
+		record, err := recordOf(ctx, conn, name)
+		if err != nil {
+			return err
+		}
+		refusal := p.refuse(ctx, name, decodeMeta(record))
+		if !there && (record == "" || refusal != nil) {
+			return nil
+		}
+		// Without a database but with a record of this checkout, the application
+		// has dropped its own database. Its user and the record are still there.
+		if refusal != nil {
+			return refusal
+		}
+		// First, so that an interrupted run leaves the database, by which the
+		// next one finds the rest.
+		if err := p.dropUser(ctx, conn, name); err != nil {
+			return err
+		}
+		return dropOn(ctx, conn, name)
+	})
+}
+
+// dropMade drops a database that this provider made with the record m, and not
+// one that another checkout has made since. A record has the nanosecond in which
+// its database was made, so no two databases have the same one.
+func (p *Provider) dropMade(ctx context.Context, name string, m meta) error {
+	made, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return p.alone(ctx, name, func(conn *sql.Conn) error {
+		if now, err := recordOf(ctx, conn, name); err != nil || now != string(made) {
+			return err
+		}
+		return dropOn(ctx, conn, name)
+	})
+}
+
+func databaseExists(ctx context.Context, q querier, name string) (bool, error) {
+	there := false
+	err := each(ctx, q, "SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?",
+		[]any{name}, func(*sql.Rows) error {
+			there = true
+			return nil
+		})
+	if err != nil {
+		return false, fmt.Errorf("datastore.mysql: looking for %s: %w", name, err)
+	}
+	return there, nil
+}
+
+// alone runs fn while no other af creates or drops the same database.
+//
+// The record of a database is a row beside it. Two checkouts that made the same
+// database at once would each write the row, so the one that lost could leave its
+// name on the other's branch, or take the row away with its own failure.
+func (p *Provider) alone(ctx context.Context, name string, fn func(*sql.Conn) error) error {
+	conn, err := p.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("datastore.mysql: locking %s: %w", name, err)
+	}
+	defer func() { _ = conn.Close() }()
+	// Every user of the server can take any lock whose name it knows, and an
+	// application knows the name of its database. This name it cannot find out.
+	lock := datastore.UserPassword(p.server.password, "the lock of "+name)
+	var got sql.NullInt64
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 60)", lock).Scan(&got); err != nil {
+		return fmt.Errorf("datastore.mysql: locking %s: %w", name, err)
+	}
+	if got.Int64 != 1 {
+		return fmt.Errorf("datastore.mysql: another af has been changing %s for a minute; run the command again", name)
+	}
+	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), "DO RELEASE_LOCK(?)", lock) }()
+	return fn(conn)
+}
+
 // Branch creates this environment's copy of a golden: a new database, each
 // table created from the golden's own definition and filled from it by the
 // server.
 func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.Branch, error) {
 	if envID == "" {
 		return provider.Branch{}, fmt.Errorf("datastore.mysql: a branch needs an environment")
+	}
+	if _, err := p.CheckBranch(ctx, envID); err != nil {
+		return provider.Branch{}, err
 	}
 	list, err := p.ours(ctx)
 	if err != nil {
@@ -593,8 +772,18 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	for _, d := range list {
 		switch {
 		case d.name == name:
+			// The record in this listing is the one that counts. Another checkout can
+			// have made the branch since the check above.
+			if err := p.refuse(ctx, name, d.meta); err != nil {
+				return provider.Branch{}, err
+			}
 			// Idempotency first: a retry after a timeout finds the branch the
 			// first attempt made.
+			// Its user is made again as well, because that attempt can have
+			// ended before it.
+			if err := p.letIn(ctx, name, d.meta); err != nil {
+				return provider.Branch{}, err
+			}
 			return provider.Branch{
 				EnvID: envID, From: d.meta.From, ProviderRef: d.name, CreatedAt: d.meta.CreatedAt,
 			}, nil
@@ -612,21 +801,26 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	}
 
 	created := p.clock.Now().UTC()
-	if err := p.createDatabase(ctx, name, meta{
+	made := meta{
 		Kind: "branch", CreatedAt: created, EnvID: envID, From: version,
+		Labels: p.owner.Mark(map[string]string{}),
 		Tables: golden.meta.Tables, RulesHash: golden.meta.RulesHash, Source: golden.meta.Source,
 		Charset: golden.meta.Charset, Collation: golden.meta.Collation,
-	}); err != nil {
+	}
+	if err := p.createDatabase(ctx, name, made); err != nil {
 		return provider.Branch{}, err
 	}
 	if err := p.fillBranch(ctx, golden, name); err != nil {
 		// A half filled branch is removed rather than handed back. An
 		// environment holding four of five tables fails in a way that reads as
 		// an application bug.
-		_ = p.dropDatabase(context.WithoutCancel(ctx), name)
+		_ = p.dropMade(context.WithoutCancel(ctx), name, made)
 		return provider.Branch{}, err
 	}
-	return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created}, nil
+	if err := p.letIn(ctx, name, made); err != nil {
+		return provider.Branch{}, err
+	}
+	return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created, New: true}, nil
 }
 
 func (p *Provider) fillBranch(ctx context.Context, golden database, branch string) error {
@@ -681,7 +875,7 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 			return fmt.Errorf(
 				"datastore.mysql: %q is not a branch of this provider and will not be dropped", name)
 		}
-		if err := p.dropDatabase(ctx, name); err != nil {
+		if err := p.dropBranch(ctx, name); err != nil {
 			return err
 		}
 	}
@@ -694,7 +888,102 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch) (secrets.V
 	if err != nil {
 		return secrets.Value{}, err
 	}
-	return p.server.in(name).url(), nil
+	return p.asBranch(name).url(), nil
+}
+
+// asBranch is a branch as its own user reaches it. Whatever reads a branch goes
+// through this, because its tables are the application's to change.
+func (p *Provider) asBranch(name string) *server {
+	branch := p.server.in(name)
+	if p.ownUsers {
+		branch.user, branch.password = name, datastore.UserPassword(p.server.password, name)
+	}
+	return branch
+}
+
+// letIn makes the user of the branch that the record m is on.
+//
+// The record is read again under the lock. Since it was read, another checkout
+// can have made a branch of this name, and its user has the same name.
+func (p *Provider) letIn(ctx context.Context, name string, m meta) error {
+	return p.alone(ctx, name, func(conn *sql.Conn) error {
+		there, err := databaseExists(ctx, conn, name)
+		if err != nil {
+			return err
+		}
+		record, err := recordOf(ctx, conn, name)
+		if err != nil {
+			return err
+		}
+		now := decodeMeta(record)
+		if there {
+			if err := p.refuse(ctx, name, now); err != nil {
+				return err
+			}
+		}
+		if !there || !now.CreatedAt.Equal(m.CreatedAt) {
+			return fmt.Errorf("datastore.mysql: %s was removed or made again by another af in the meantime; run the command again", name)
+		}
+		return p.ensureUser(ctx, conn, name)
+	})
+}
+
+// ensureUser makes the user of a branch, which is called what its database is.
+// It can do everything in that database and nothing outside it.
+func (p *Provider) ensureUser(ctx context.Context, conn *sql.Conn, name string) error {
+	if !p.ownUsers {
+		return nil
+	}
+	user := quoteString(name) + "@'%'"
+	password := quoteString(datastore.UserPassword(p.server.password, name))
+	for _, stmt := range []string{
+		"CREATE USER IF NOT EXISTS " + user + " IDENTIFIED BY " + password,
+		"ALTER USER " + user + " IDENTIFIED BY " + password,
+		// An underscore in the database of a GRANT stands for any character, so
+		// without the backslash this would name other databases too.
+		"GRANT ALL PRIVILEGES ON " + strings.ReplaceAll(quoteIdent(name), "_", `\_`) + ".* TO " + user,
+	} {
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("datastore.mysql: making the user of %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (p *Provider) dropUser(ctx context.Context, conn *sql.Conn, name string) error {
+	if !p.ownUsers {
+		return nil
+	}
+	if _, err := conn.ExecContext(ctx, "DROP USER IF EXISTS "+quoteString(name)+"@'%'"); err != nil {
+		return fmt.Errorf("datastore.mysql: dropping the user of %s: %w", name, err)
+	}
+	// The server lets sessions that are open go on, with what they were allowed.
+	for end := time.Now().Add(10 * time.Second); ; {
+		var open []int64
+		err := each(ctx, conn, "SELECT ID FROM performance_schema.processlist WHERE USER = ?",
+			[]any{name}, func(r *sql.Rows) error {
+				var id int64
+				if err := r.Scan(&id); err != nil {
+					return err
+				}
+				open = append(open, id)
+				return nil
+			})
+		if err != nil {
+			return fmt.Errorf("datastore.mysql: listing the sessions of %s: %w", name, err)
+		}
+		if len(open) == 0 {
+			return nil
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("datastore.mysql: %d sessions of %s do not end", len(open), name)
+		}
+		for _, id := range open {
+			// One that ended by itself is an error here, and the next listing says so.
+			_, _ = conn.ExecContext(ctx, fmt.Sprintf("KILL %d", id))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func (p *Provider) branchName(ctx context.Context, b provider.Branch) (string, error) {
@@ -761,19 +1050,37 @@ func (p *Provider) Inventory(ctx context.Context) ([]provider.Resource, error) {
 func (p *Provider) contentsOf(ctx context.Context, name string) (tables int, rows int64, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	read, _, err := readCatalog(ctx, p.db, name)
+	db, err := p.asBranch(name).open(sessionPlain)
 	if err != nil {
 		return 0, 0, false
 	}
-	for _, t := range read {
+	defer func() { _ = db.Close() }()
+	read, _, err := readCatalog(ctx, db, name)
+	if err != nil {
+		return 0, 0, false
+	}
+	names := make([]string, len(read))
+	for i, t := range read {
+		names[i] = t.name
+	}
+	rows, err = p.countRows(ctx, name, names)
+	return len(read), rows, err == nil
+}
+
+func (p *Provider) countRows(ctx context.Context, branch string, tables []string) (rows int64, err error) {
+	db, err := p.asBranch(branch).open(sessionPlain)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = db.Close() }()
+	for _, t := range tables {
 		var n int64
-		q := fmt.Sprintf("SELECT COUNT(*) FROM %s.%s", quoteIdent(name), quoteIdent(t.name))
-		if err := p.db.QueryRowContext(ctx, q).Scan(&n); err != nil {
-			return 0, 0, false
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quoteIdent(t)).Scan(&n); err != nil {
+			return 0, err
 		}
 		rows += n
 	}
-	return len(read), rows, true
+	return rows, nil
 }
 
 // Health reports whether a branch answers. A branch that is gone is

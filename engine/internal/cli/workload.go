@@ -79,9 +79,17 @@ Reads a workload definition, runs it and writes a result document. The result
 includes the command to repeat the run yourself.
 
 A setting that kind of workload does not support is refused before anything is
-sent. For example, observed_load does not accept a concurrency.`),
+sent. For example, observed_load does not accept a concurrency.
+
+The run uses the environment of this branch when there is one, and leaves it up.
+When there is none, it starts one and removes it at the end.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Before anything is looked for, started or claimed. A fork that may not
+			// start an environment may not send its work to one that is up either.
+			if fork := forkGate(e); fork.Refused {
+				return refuseFork(fork)
+			}
 			plan, parseErr := workload.Parse(workload.Request{
 				RunID: runID, Kind: kind, Select: selection,
 				Duration: duration, Scale: scale, Seed: seed, Concurrency: concurrency,
@@ -110,7 +118,7 @@ sent. For example, observed_load does not accept a concurrency.`),
 			// hands back is the row everything after this reports against, and
 			// because a run claimed after the work has started is a run that
 			// spent the whole of that work looking abandoned.
-			reporter, reporterErr := newHostedReporter(e, hostedStateDir(root), o.EnvID())
+			reporter, reporterErr := newHostedReporter(e, hostedStateDir(root), o.EnvID(), runID, root)
 			if reporterErr != nil {
 				// Survived rather than fatal: the work is the thing and the
 				// reporting is a view of it. Named, because a control plane
@@ -146,9 +154,12 @@ sent. For example, observed_load does not accept a concurrency.`),
 				Root:           root,
 				ManifestDigest: manifestDigest(manifestPath),
 				Timeout:        timeout,
+				BringUp:        bringUpIfNone(e, o, plan.Kind == workload.SQLWorkload),
 				Teardown:       teardown,
 			})
+			clean := reasonCleaner(e)
 			if err != nil {
+				err = cleanError(err, clean)
 				// A run with no document to write still has to say what
 				// happened to it. Returning here without a word would leave
 				// the claimed run to abandon at its deadline, which says
@@ -157,6 +168,7 @@ sent. For example, observed_load does not accept a concurrency.`),
 				return err
 			}
 			noteHostedStop(res, reporter.StoppedBy())
+			cleanWorkloadResult(res, clean)
 
 			// The report goes out before the document is written and before the
 			// exit code is decided, so that a failure to write a file, or a
@@ -186,13 +198,13 @@ sent. For example, observed_load does not accept a concurrency.`),
 	cmd.Flags().StringVar(&runID, "run-id", "",
 		"Report to this hosted run. Without it, the next waiting run is used")
 	cmd.Flags().StringVar(&branch, "branch", "",
-		"Git branch whose environment to use (default: the current branch)")
+		"Git branch whose app copy to use (default: the current branch)")
 	cmd.Flags().StringVar(&result, "result", "",
 		"Also write the result to this file")
 	cmd.Flags().DurationVar(&timeout, "timeout", 0,
 		"Stop after this long and report a timeout")
 	cmd.Flags().BoolVar(&teardown, "teardown", false,
-		"Delete the environment at the end, whatever the result")
+		"Delete the app copy at the end, whatever the result")
 	return cmd
 }
 
@@ -276,7 +288,7 @@ func orDefaultDetail(res *workload.Result) string {
 	if strings.TrimSpace(res.Detail) != "" {
 		return res.Detail
 	}
-	return "the run's verdict is " + res.Verdict
+	return "the run's result is " + res.Verdict
 }
 
 func refusedKnobs(rs []workload.Refusal) string {
@@ -335,7 +347,7 @@ func renderWorkload(e *Env, res *workload.Result) {
 		e.Out.Printf("  refused as unsafe: %s\n", strings.Join(m.RefusedRoutes, ", "))
 	}
 	if res.Teardown != nil {
-		e.Out.Printf("  torn down: %d removed, %d pending\n",
+		e.Out.Printf("  cleaned up: %d removed, %d left\n",
 			res.Teardown.Removed, len(res.Teardown.Pending))
 	}
 
@@ -415,7 +427,7 @@ func newWorkloadTeardownCommand(e *Env) *cobra.Command {
 	var branch, result string
 	cmd := &cobra.Command{
 		Use:   "teardown",
-		Short: "Delete the environment and report what was removed",
+		Short: "Delete the app copy and report what was removed",
 		Long: strings.TrimSpace(`
 Does the same as 'af down' and writes the result in a form a program can read.
 It says how many things were removed and lists anything left, with the reason.
@@ -428,7 +440,9 @@ Exits 10 when something is left.`),
 			}
 			e.Out.Section("Removing the environment")
 			td, downErr := o.Down(cmd.Context())
+			downErr = cleanError(downErr, reasonCleaner(e))
 			ack := workload.TearDownResultOf(td, downErr)
+			cleanTeardown(ack, reasonCleaner(e))
 
 			if result != "" {
 				body, marshalErr := json.MarshalIndent(ack, "", "  ")
@@ -459,7 +473,7 @@ Exits 10 when something is left.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to delete (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to delete (default: the current branch)")
 	cmd.Flags().StringVar(&result, "result", "", "Also write the result to this file")
 	return cmd
 }
@@ -472,13 +486,15 @@ func newWorkloadPromoteCommand(e *Env) *cobra.Command {
 	var name, persona, seed, against string
 	cmd := &cobra.Command{
 		Use:   "promote [report.json]",
-		Short: "Turn an exploration into a workflow you can run again",
+		Short: "Turn an exploration into a task you can run again",
 		Long: strings.TrimSpace(`
-Reads a report from 'af explore -o json' and turns one exploration into a
-workflow. An exploration that did not reach its goal is refused.
+Reads a report from 'af explore -o json' and turns one exploration into a task
+(workflows in antifailure.yaml). An exploration that did not reach its goal is
+refused.
 
-The workflow checks for the goal and does not repeat the exact steps, so it can
-take a different path. The output lists what could not be carried over.`),
+The task checks for the goal and does not repeat the exact steps, so it can take a
+different path. The output lists what could not be carried over.
+`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			report, err := readExplorationReport(e, args)
@@ -506,11 +522,11 @@ take a different path. The output lists what could not be carried over.`),
 	cmd.Flags().StringVar(&name, "only", "",
 		"Which exploration to use, when the report has more than one")
 	cmd.Flags().StringVar(&persona, "persona", "",
-		"Test user the workflow runs as")
+		"Test user the task runs as")
 	cmd.Flags().StringVar(&seed, "seed", "",
 		"Seed for the command that repeats it (default: the exploration's own)")
 	cmd.Flags().StringVar(&against, "against", "",
-		"An earlier output of this command. Reports whether the path has changed since, and writes no new workflow")
+		"An earlier output of this command. Reports whether the path has changed since, and writes no new task")
 	return cmd
 }
 
@@ -601,7 +617,7 @@ func renderPromotion(e *Env, p *workload.Promotion) {
 	}
 	if len(p.Notes) > 0 {
 		e.Out.Println("")
-		e.Out.Println("What the exploration saw and the workflow will not:")
+		e.Out.Println("What the exploration saw and the task will not:")
 		for _, n := range p.Notes {
 			e.Out.Printf("  %s\n", e.Out.Wrap(n, 2))
 		}
@@ -623,9 +639,10 @@ func newWorkloadCompareCommand(e *Env) *cobra.Command {
 Reads two result files and shows what changed: the totals, each route, and each
 limit whose result changed.
 
-The two runs used different environments, so some differences may not come from
+The two runs used different app copies, so some differences may not come from
 your change. For a stricter comparison, use 'af oracle'. It runs both versions
-on the same data.`),
+on the same data.
+`),
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			baseline, err := readWorkloadResult(args[0])

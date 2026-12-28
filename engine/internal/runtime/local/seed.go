@@ -130,7 +130,7 @@ func (r *Runtime) seedCloudResources(
 			progress(line)
 		}
 	}
-	progress(fmt.Sprintf("%d of %d declared cloud resources are reproduced in the twin",
+	progress(fmt.Sprintf("%d of %d listed cloud resources are copied into the app copy",
 		reproduced, len(spec.CloudResources)))
 }
 
@@ -186,17 +186,15 @@ func (r *Runtime) seedTransport(
 	// A forwarder left by an interrupted run holds the name, and its published
 	// port is not one this process knows. Removed rather than reused.
 	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		if err := r.checkExisting(ctx, existing.Container); err != nil {
+			return nil, nil, err
+		}
 		if rmErr := dockerutil.RemoveContainer(ctx, r.cli, existing.Container.ID); rmErr != nil {
 			return nil, nil, rmErr
 		}
 	}
-	hostPort, err := r.ports.Free()
+	id, hostPort, err := r.startSeedForwarder(ctx, envID, nets, name)
 	if err != nil {
-		return nil, nil, err
-	}
-	id, err := r.createSeedForwarder(ctx, envID, nets, name, hostPort)
-	if err != nil {
-		r.ports.Release(hostPort)
 		return nil, nil, err
 	}
 	remove := func() {
@@ -308,6 +306,33 @@ func seedOnce(
 		return emulator.Response{Status: resp.StatusCode}, err
 	}
 	return emulator.Response{Status: resp.StatusCode, Body: string(body)}, nil
+}
+
+// startSeedForwarder starts the forwarder on a free port of this machine. A
+// port can be taken between the moment it is found free and the moment the
+// daemon binds it, so a lost one is tried again on another.
+func (r *Runtime) startSeedForwarder(
+	ctx context.Context, envID string, nets networks, name string,
+) (string, int, error) {
+	for attempt := 0; ; attempt++ {
+		hostPort, err := r.ports.Free()
+		if err != nil {
+			return "", 0, err
+		}
+		id, err := r.createSeedForwarder(ctx, envID, nets, name, hostPort)
+		if err == nil {
+			return id, hostPort, nil
+		}
+		if !dockerutil.IsPortTaken(err) {
+			r.ports.Release(hostPort)
+			return "", 0, err
+		}
+		// Not released: something else holds it, so it must not be handed out
+		// again.
+		if attempt >= dockerutil.PortRetries {
+			return "", 0, err
+		}
+	}
 }
 
 // createSeedForwarder publishes a relay into the environment's sidecar.

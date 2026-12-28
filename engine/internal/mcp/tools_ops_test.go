@@ -222,7 +222,7 @@ func TestCheckPrerequisites_ASkippedCheckIsNeverBlocking(t *testing.T) {
 	require.Equal(t, "CLI version", out.Machine.Blocked[0].Name)
 	require.Len(t, out.Machine.Checks, 3, "the skips are still reported, with their reasons")
 	require.Equal(t, "skip", out.Machine.Checks[1].Result)
-	require.Contains(t, out.Summary, "1 of which is in the way: CLI version")
+	require.Contains(t, out.Summary, "1 of them is in the way: CLI version")
 	require.NotContains(t, out.Summary, "Packet filtering")
 }
 
@@ -288,7 +288,7 @@ func TestCheckPrerequisites_PointsAtASupportBundleWithoutOfferingOne(t *testing.
 	out := mustInvoke(t, tool, `{"project_id":"test-project"}`).(prerequisitesResult)
 
 	require.Contains(t, out.Note, "af support bundle")
-	require.Contains(t, out.Note, "not offered as a tool")
+	require.Contains(t, out.Note, "There is no tool for it here")
 }
 
 // ---------------------------------------------------------------------------
@@ -382,7 +382,7 @@ func TestDescribeAccount_SaysWhenAProviderCanSpendNothingMore(t *testing.T) {
 
 	require.True(t, out.Providers.Budgets[0].Exhausted)
 	require.Contains(t, out.Summary, "spend nothing more")
-	require.Contains(t, out.Summary, "nothing on this server can raise one")
+	require.Contains(t, out.Summary, "Only a person can change a limit")
 }
 
 func TestDescribeAccount_ProvidersAreNotFetchedUnlessAsked(t *testing.T) {
@@ -481,7 +481,7 @@ func TestOpsToolsRequireTheProjectAssertion(t *testing.T) {
 		newDescribeAccountTool(p,
 			func(context.Context, bool) (Account, error) { return Account{}, nil }),
 	} {
-		require.Contains(t, tool.Input.Required, "project_id", "tool %s", tool.Name)
+		require.Contains(t, tool.Input.Properties, "project_id", "tool %s", tool.Name)
 
 		_, fault := invoke(t, tool, `{"project_id":"some-other-project"}`)
 		require.NotNil(t, fault, "tool %s answered a call naming another project", tool.Name)
@@ -568,5 +568,5 @@ func TestPublishedSchemas_RefuseUnknownMembers(t *testing.T) {
 	schema := list[0].(map[string]any)["inputSchema"].(map[string]any)
 
 	require.Equal(t, false, schema["additionalProperties"])
-	require.Contains(t, schema["required"], "project_id")
+	require.Contains(t, schema["properties"], "project_id")
 }

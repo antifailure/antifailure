@@ -3,9 +3,15 @@ package env
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/moby/moby/client"
+
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -61,7 +67,7 @@ func (o *Orchestrator) MarkNoCache() { o.noCache = true }
 
 // MarkFreshDatabase tells the orchestrator to always reset an existing database
 // branch rather than reusing it. Called by af ci, af test --ci, and af up --fresh.
-func (o *Orchestrator) MarkFreshDatabase() { o.opts.FreshDatabase = true }
+func (o *Orchestrator) MarkFreshDatabase() { o.opts.FreshDatabase, o.opts.goOn = true, &notNew{} }
 
 // RunChecks runs the manifest's checks, in declared order, and returns what each
 // reported.
@@ -71,9 +77,8 @@ func (o *Orchestrator) MarkFreshDatabase() { o.opts.FreshDatabase = true }
 // list that names only workflows runs no checks at all.
 //
 // Nothing here brings an environment up. A check that names a service runs in
-// that service's container when one is running, and a check that names none runs
-// on the host, so a project whose only checks are commands on the host never
-// touches Docker.
+// that service's container. A check with an image gets its own container.
+// A project with only host checks never touches Docker.
 func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Result, error) {
 	if _, err := os.Stat(o.opts.Root); err != nil {
 		return nil, fmt.Errorf("checks: the repository root cannot be read: %w", err)
@@ -159,9 +164,10 @@ func (o *Orchestrator) checkRunner() *check.Runner {
 		Clock:           o.opts.Clock,
 		Redact:          o.opts.Redactor.Blob,
 		Service:         serviceExecer{o: o},
+		Container:       &containedExecer{o: o},
 		Refused:         manifest.SecretEnvNames(o.opts.Manifest),
 		NoCache:         o.noCache,
-		InstallPackages: inCI(os.Getenv),
+		InstallPackages: InCI(os.Getenv),
 		ReadCache:       cacheReadsEnabled(os.Getenv),
 	}
 	if dir, repoID, key, err := check.CacheLocation(o.opts.Root); err == nil {
@@ -190,7 +196,7 @@ func cacheReadsEnabled(getenv func(string) string) bool {
 	case "1":
 		return true
 	}
-	if inCI(getenv) {
+	if InCI(getenv) {
 		return false
 	}
 	if getenv("GITHUB_BASE_REF") != "" {
@@ -203,9 +209,9 @@ func cacheReadsEnabled(getenv func(string) string) bool {
 	return true
 }
 
-// inCI reports whether any CI marker is set. CI=false and CI=0 are not markers,
+// InCI reports whether any CI marker is set. CI=false and CI=0 are not markers,
 // so a shell that exports them for its own reasons does not turn reads off.
-func inCI(getenv func(string) string) bool {
+func InCI(getenv func(string) string) bool {
 	for _, name := range ciMarkers {
 		v := getenv(name)
 		if v == "" {
@@ -241,9 +247,12 @@ func (s serviceExecer) Exec(
 	if err != nil {
 		return check.ExecResult{}, err
 	}
-	return check.ExecResult{
-		ExitCode: oc.ExitCode, Output: out.String(), ImageDigest: oc.ImageID, TimedOut: oc.TimedOut,
-	}, nil
+	return s.o.execResult(oc, out.String()), nil
+}
+
+// execResult is what a check in a container gave. It can read the copy of the data.
+func (o *Orchestrator) execResult(oc local.ExecOutcome, output string) check.ExecResult {
+	return check.ExecResult{ExitCode: oc.ExitCode, Output: o.shareLog(output), ImageDigest: oc.ImageID, TimedOut: oc.TimedOut}
 }
 
 // ImageDigest is the image the service's container was created from. The check
@@ -266,6 +275,22 @@ func (s serviceExecer) ImageDigest(ctx context.Context, service string) (string,
 func (s serviceExecer) container(
 	ctx context.Context, service string,
 ) (lr *local.Runtime, containerID string, done func(), err error) {
+	var expected *url.URL
+	if db := s.o.opts.Manifest.Database; db != nil && db.Provider == schema.DBPgURL {
+		p, e := s.o.newDatabaseProvider(ctx)
+		if e != nil {
+			return nil, "", nil, fmt.Errorf("cannot verify the pgurl login: %w", e)
+		}
+		defer func() { _ = p.Close() }()
+		conn, e := p.ConnString(ctx, provider.Branch{EnvID: s.o.envID}, provider.ConnDirect)
+		if e != nil {
+			return nil, "", nil, fmt.Errorf("cannot verify the pgurl login: %w", e)
+		}
+		expected, e = url.Parse(conn.ServiceDatabaseURL().Reveal())
+		if e != nil || expected.User == nil {
+			return nil, "", nil, fmt.Errorf("cannot verify the pgurl login")
+		}
+	}
 	rt, err := s.o.newRuntime(ctx)
 	if err != nil {
 		return nil, "", nil, err
@@ -293,7 +318,39 @@ func (s serviceExecer) container(
 		release()
 		return nil, "", nil, fmt.Errorf("service %q is not running in this environment", service)
 	}
+	if expected != nil && !matchesCopy(ctx, containerID, expected) {
+		release()
+		return nil, "", nil, fmt.Errorf("cannot verify the pgurl login in the running service. Run af down and af up")
+	}
 	return lr, containerID, release, nil
+}
+
+// The relay rewrites the host and port. The login and database must still
+// match, even for an older service that was already running.
+func matchesCopy(ctx context.Context, id string, expected *url.URL) bool {
+	cli, err := dockerutil.Client()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = cli.Close() }()
+	info, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil || info.Container.Config == nil {
+		return false
+	}
+	return sameCopyLogin(info.Container.Config.Env, expected)
+}
+func sameCopyLogin(vars []string, expected *url.URL) bool {
+	matched := false
+	for _, v := range vars {
+		if raw, ok := strings.CutPrefix(v, "DATABASE_URL="); ok {
+			u, err := url.Parse(raw)
+			if matched || err != nil || u.User == nil || u.User.String() != expected.User.String() || u.Path != expected.Path || u.RawQuery != expected.RawQuery || u.Scheme != expected.Scheme {
+				return false
+			}
+			matched = true
+		}
+	}
+	return matched
 }
 
 // runtimeKind names the runtime this environment runs on, the way newRuntime

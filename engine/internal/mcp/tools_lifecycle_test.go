@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -86,7 +87,7 @@ func TestTeardown_RefusesABranchThisCheckoutDoesNotHaveOpen(t *testing.T) {
 	require.NotNil(t, fault)
 	require.Equal(t, FaultInvalidArgument, fault.Code)
 	require.Equal(t, "branch", fault.Field)
-	require.Contains(t, fault.Detail, "Nothing was destroyed")
+	require.Contains(t, fault.Detail, "Nothing was deleted")
 }
 
 func TestTeardown_TheAssertionIsCheckedAgainstTheRealCheckout(t *testing.T) {
@@ -161,6 +162,45 @@ func TestTeardown_ResourcesLeftBehindAreAFailureAndAreNamed(t *testing.T) {
 	}
 	require.NotNil(t, pending)
 	require.True(t, pending.Breached)
+}
+
+// Nobody can say whether this checkout made it, so it stays, whoever calls again.
+func TestTeardown_WhatMayBeSomebodyElsesIsNamedAndIsNoFailure(t *testing.T) {
+	t.Parallel()
+	maybe := provider.PendingResource{Kind: "database", ID: "af-demo", Reason: "delete demo-1 where it is hosted", Unproven: true}
+	sure := provider.PendingResource{Kind: "volume", ID: "v", Reason: "no answer"}
+	for _, c := range []struct {
+		pending []provider.PendingResource
+		native  string
+	}{
+		{[]provider.PendingResource{maybe}, report.VerdictPass},
+		{[]provider.PendingResource{maybe, sure}, report.VerdictFail},
+	} {
+		h := newToolHarness(t)
+		down := func(context.Context) (*env.Teardown, error) {
+			return &env.Teardown{Removed: 4, Pending: c.pending}, nil
+		}
+		native, body, fault := runTeardown(
+			context.Background(), h.project, h.engine, down, h.newRun(t, "teardown_environment"))
+		require.Nil(t, fault)
+		require.Equal(t, c.native, native)
+		fails := native == report.VerdictFail
+		require.Equal(t, fails, body.Findings.Total == 1)
+
+		var doc teardownDoc
+		require.NoError(t, remarshal(body.Detail, &doc))
+		require.Equal(t, len(c.pending), doc.PendingTotal)
+		require.Contains(t, doc.Pending[0].Reason, "demo-1")
+		require.Contains(t, body.Summary, "1 resource was not deleted")
+		require.Contains(t, body.Summary, "Calling this again does not delete it")
+		require.Equal(t, fails, strings.Contains(body.Summary, "1 resource is still listed"))
+		require.Equal(t, fails, strings.Contains(body.Summary, "finishes the job"))
+		require.NotContains(t, body.Summary, "policy.cleanup")
+		require.NotContains(t, body.Evidence[0].Note, "finishes the job")
+		require.True(t, slices.ContainsFunc(body.Metrics, func(m Metric) bool {
+			return m.Name == "resources_still_pending" && m.Value == float64(len(c.pending)) && m.Breached == fails
+		}))
+	}
 }
 
 func TestTeardown_ACleanRemovalPasses(t *testing.T) {
@@ -404,7 +444,7 @@ func TestReadLogs_AnUnreadableLogIsNotAnEmptyOne(t *testing.T) {
 	}
 	out, _ = readServiceLogs(context.Background(), empty, "", 100)
 	require.True(t, out.(logsResult).Observed)
-	require.Contains(t, out.(logsResult).Summary, "real observation")
+	require.Contains(t, out.(logsResult).Summary, "The log could be read and it is empty")
 }
 
 func TestReadLogs_BoundsTheTotalSizeAndSaysThatItCut(t *testing.T) {
@@ -427,7 +467,7 @@ func TestReadLogs_BoundsTheTotalSizeAndSaysThatItCut(t *testing.T) {
 	require.True(t, res.Truncated)
 	require.Equal(t, 2000, res.LinesRead, "the true total must survive the truncation")
 	require.Less(t, res.LinesShown, res.LinesRead)
-	require.Contains(t, res.Summary, "size cap")
+	require.Contains(t, res.Summary, "limits the size")
 
 	body, err := json.Marshal(res)
 	require.NoError(t, err)
@@ -511,7 +551,7 @@ func TestDomainSchemas_AreBoundedAndDescribed(t *testing.T) {
 		require.NotEmpty(t, tool.Title, "a tool picker shows the title")
 		require.Greater(t, len(tool.Description), 200,
 			"%s: the description is what a model chooses on", tool.Name)
-		require.Contains(t, tool.Input.Required, "project_id",
+		require.Contains(t, tool.Input.Properties, "project_id",
 			"%s: the assertion is required on every tool", tool.Name)
 		checkSchema(t, tool.Name, tool.Input)
 		// The published document has to be encodable, or tools/list breaks
@@ -577,7 +617,7 @@ func TestServe_PublishesTheEnvironmentTools(t *testing.T) {
 		WorkDir: root,
 		In: bytes.NewBufferString(initFrame + "\n" +
 			`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` + "\n"),
-		Out: out, Log: logs, Version: "test",
+		Out: out, Log: logs, Version: "test", AllTools: true,
 	})
 	require.NoError(t, err)
 

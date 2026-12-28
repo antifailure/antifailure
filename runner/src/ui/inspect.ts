@@ -7,14 +7,16 @@
 // likely to matter and says what it did not get to.
 
 import { availableParallelism } from 'node:os';
-import { chromium, devices, type CDPSession, type Page as PWPage, type Route } from 'playwright';
+import { chromium, devices, type CDPSession, type Page as PWPage, type Request, type Route } from 'playwright';
 import { Session } from '../browser.ts';
 import { signIn, credentialsOf, type Persona } from '../login.ts';
+import { sameHouse } from '../house.ts';
+import { gateArgs, MEASURES, names, throughGate, watchRefusals } from '../gate.ts';
 import type { InboxSource } from '../inbox.ts';
 import type { Viewport } from '../explore.ts';
 import { reduceURL, hideCut, scrubReported } from '../observe.ts';
 import { runCondition } from './conditions.ts';
-import { goTo, mapFlows, template, type FlowMap, type FlowState } from './map.ts';
+import { arrive, mapFlows, template, type FlowMap, type FlowState } from './map.ts';
 import { population, describeUser, drawUser, type Crowd } from './population.ts';
 import { focusWalk, probe } from './probe.ts';
 import { stress } from './stress.ts';
@@ -25,10 +27,12 @@ import { habits } from './habits.ts';
 import { looks, preview } from './looks.ts';
 import { onPhones, use } from './use.ts';
 import { UI_KINDS, type Condition, type OpenOptions, type Reading, type UIFinding, type UIJobDoc, type UIObservation, type UIReport, type UserRate } from './types.ts';
+import { answerOf, begin } from './start.ts';
 import { changedStates, knownKey, takeWalks, type WalkReport } from './walks.ts';
 import { duringOutage, outageOver } from './outage.ts';
-import { Watch } from './watch.ts';
-import { answerWithin, limitCalls, PageSilent, silences } from './limit.ts';
+import { FILES, Kept, unpacked } from './kept.ts';
+import { heldBack, type Moves, Watch } from './watch.ts';
+import { answerWithin, limitCalls, NotOpened, openWindow, PageSilent, shut, silences, whileItLasts } from './limit.ts';
 
 export const VIEWPORTS: readonly Viewport[] = [
   { name: 'phone', width: 390, height: 844, mobile: true },
@@ -53,33 +57,57 @@ export interface UIJob {
   readonly browserArgs?: readonly string[];
   /** finishMs is FINISH, for a test that cannot wait that long. */
   readonly finishMs?: number;
+  /** leastWalksMs is the five minutes of walksFor, for the same reason. */
+  readonly leastWalksMs?: number;
 }
 
 export interface Found { readonly o: UIObservation; readonly viewport?: string; readonly condition?: Condition; readonly path: readonly string[]; readonly users?: UserRate; readonly devices?: string }
+
+/** checksAtOnce is how many checks run beside each other on a machine with so
+ *  many processors. Five on a machine with four reached 115 checks of a wide
+ *  application, ten reached 164 and sixteen 165, with the same findings. */
+export const checksAtOnce = (processors: number): number => Math.max(3, Math.min(30, Math.round(processors * 2.5)));
+
+/** checksEnd is when the last check of a page begins. */
+export const checksEnd = (now: number, end: number): number => end - Math.min((end - now) * 0.3, 90_000);
+
+/** checksCut is when a check that is still running is given up. The slowest take
+ *  about forty seconds. */
+export const checksCut = (stop: number, end: number): number => Math.max(stop + 15_000, Math.min(stop + 45_000, end - 15_000));
+
+/** walksFor is how long the longer walks may go on. There is always another one, so
+ *  without an end a fast machine takes as long as the slowest that the time was set for. */
+export const walksFor = (left: number, whole: number, least = 300_000): number => Math.max(0, Math.min(left, Math.max(least, whole / 3)));
 
 export async function inspectUI(job: UIJob): Promise<UIReport> {
   const began = Date.now();
   const { doc } = job;
   const end = began + (doc.maxMs ?? 600_000);
+  const lacking = new Map<string, Map<string, Lacked>>();
   const found: Found[] = []; const missing: string[] = []; const secrets: string[] = [];
   const conditions = doc.conditions ?? [...NETWORK, ...TEXT];
   const viewports = doc.viewports?.length ? doc.viewports : VIEWPORTS;
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
-  let tooFast = 0; let stillTooFast = 0;
+  let tooFast = 0; let stillTooFast = 0; const moves: Moves = { judged: new Set(), held: new Set() };
   let map: FlowMap = { states: [], transitions: [], flows: [], unreached: [], refused: [], missing: [] };
-  let walks: WalkReport | undefined; let crowd: Crowd | undefined; let signedInAs = ''; let blocked: string | undefined; let skipped: string | undefined;
+  // The pages every check of a page was finished on. What is not on one of them
+  // any more is gone. What is not on another page was not looked for.
+  let inspected: string[] = [];
+  let walks: WalkReport | undefined; let crowd: Crowd | undefined; let signedInAs = ''; let blocked: string | undefined; let skipped: string | undefined; let absent: number | undefined;
 
-  const keep = (r: Reading, more: Omit<Found, 'o'>): Found[] => { missing.push(...r.missing); return r.observations.map((o) => ({ o, ...more })); };
-  const add = (r: Reading, more: Omit<Found, 'o'>) => { found.push(...keep(r, more)); };
+  const keepAll = (r: Reading, more: Omit<Found, 'o'>): Found[] => { missing.push(...r.missing); return r.observations.map((o) => ({ o, ...more })); };
+  const add = (r: Reading, more: Omit<Found, 'o'>) => { found.push(...keepAll(r, more)); };
   // Most of a check is waiting for a page to settle, so more of them than there
   // are processors fit at once. The application is usually on the same machine.
-  const atOnce = Math.max(3, Math.min(10, Math.round(availableParallelism() * 1.25)));
+  const atOnce = checksAtOnce(availableParallelism());
   const fonts = fontEnv();
-  const browser = await chromium.launch({ headless: job.headless ?? true, ...(job.browserArgs ? { args: [...job.browserArgs] } : {}), ...(fonts ? { env: { ...process.env, ...fonts } as Record<string, string> } : {}) });
+  const browser = await chromium.launch({ headless: job.headless ?? true, args: [...gateArgs(), ...(job.browserArgs ?? [])], ...(fonts ? { env: { ...process.env, ...fonts } as Record<string, string> } : {}) });
   // What is still to be looked at, so that a run that is stopped can say so.
   const ahead = new Set(['the map of the application', 'the checks of each page', 'the crowd', 'the longer walks', 'what people see while the database is stopped', 'signing out']);
   /** silent are the pages that did not answer, wherever it happened. */
   const silent = silences();
+  /** unopened is every tab that was never opened, whoever asked for it. */
+  const unopened: string[] = [];
   const inspect = async (): Promise<void> => {
     let state: Awaited<ReturnType<Session['signedInState']>> | undefined;
     const persona = doc.persona ? job.personas.find((p) => p.name === doc.persona) : job.personas[0];
@@ -100,9 +128,18 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // somebody else: a payment page, a sign in, a partner. Nothing is ever sent
     // there. The person is seen to have left, onto an empty page.
     const ours = sameHouse(job.baseURL);
+    // What a page asks for by itself. A link that was followed is not a part of the
+    // page it was on.
+    const lacks = (host: string, r: Request) => {
+      try {
+        if (r.isNavigationRequest() && r.frame().parentFrame() === null) return;
+        const at = new URL(r.frame().page().url()).pathname;
+        lacking.set(at, (lacking.get(at) ?? new Map<string, Lacked>()).set(r.url(), { host, script: r.resourceType() === 'script' }));
+      } catch { /* The page closed in the meantime. */ }
+    };
     const elsewhere = (route: Route, onward: () => Promise<void>) => {
       const r = route.request();
-      if (r.isNavigationRequest() && r.frame().parentFrame() === null) return route.fulfill({ contentType: 'text/html', body: ELSEWHERE });
+      if (leadsAway(r)) return route.fulfill({ contentType: 'text/html', body: ELSEWHERE });
       return /^(?:GET|HEAD|OPTIONS)$/.test(r.method()) ? onward() : route.abort('blockedbyclient');
     };
     // The rule above is asked once for each request, and a redirect is not a new
@@ -113,10 +150,12 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // asked again after the wait the application names, so the page is judged
     // with the files it has for a person. A refusal that lasts is let through,
     // and the watch says what could not be judged.
+    const files = new Kept(); const sends = (r: Request) => !/^(?:GET|HEAD|OPTIONS)$/.test(r.method());
+    const early = (e: Paused) => e.responseStatusCode === 429 && e.request.method === 'GET' && ours(new URL(e.request.url));
     const slower = async (pw: PWPage, cdp: CDPSession, e: Paused) => {
       const { requestId } = e; const until = Date.now() + 25_000;
       let after = e.responseHeaders?.find((h) => h.name.toLowerCase() === 'retry-after')?.value;
-      if (e.responseStatusCode === 429 && e.request.method === 'GET' && ours(new URL(e.request.url))) {
+      if (early(e)) {
         tooFast++;
         for (let turn = 0; ; turn++) {
           const wait = Math.max(500, (Number(after) || 1) * 1_000) + 250 * turn;
@@ -127,8 +166,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
           if (!got) break;
           if (got.status() === 429) { after = got.headers()['retry-after']; continue; }
           // The body arrives here already unpacked, so what described it packed goes.
-          const responseHeaders = got.headersArray().filter((h) => !/^(?:content-encoding|content-length|transfer-encoding)$/i.test(h.name));
-          await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: got.status(), responseHeaders, body: (await got.body()).toString('base64') });
+          await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: got.status(), responseHeaders: unpacked(got.headersArray()), body: (await got.body()).toString('base64') });
           return;
         }
         stillTooFast++;
@@ -139,8 +177,11 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     const keepIn = (pw: PWPage): Promise<void> => { const had = kept.get(pw) ?? watchHops(pw); kept.set(pw, had); return had; };
     const watchHops = async (pw: PWPage) => {
       const cdp = await pw.context().newCDPSession(pw);
+      // Only when all of it has arrived. A file that was cut off begins like a whole one.
+      pw.on('requestfinished', (r) => { if (!ours(new URL(r.url()))) return; if (sends(r)) files.changed(); void files.take(r).catch(() => undefined); });
+      pw.on('request', (r) => { if (sends(r) && ours(new URL(r.url()))) files.changed(); });
       cdp.on('Fetch.requestPaused', (e) => {
-        if (e.responseStatusCode !== undefined || e.responseErrorReason !== undefined) { void slower(pw, cdp, e).catch(() => undefined); return; }
+        if (e.responseStatusCode !== undefined || e.responseErrorReason !== undefined) { const answer = () => slower(pw, cdp, e); void (early(e) ? heldBack(pw, answer) : answer()).catch(() => undefined); return; }
         const [requestId, method] = [e.requestId, e.request.method]; let u: URL | undefined; try { u = new URL(e.request.url); } catch { /* Not an address, so not a place. */ }
         const stranger = u !== undefined && !ours(u);
         const done = !stranger || (e.resourceType !== 'Document' && /^(?:GET|HEAD|OPTIONS)$/.test(method)) ? cdp.send('Fetch.continueRequest', { requestId })
@@ -151,27 +192,27 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       });
       await cdp.send('Fetch.enable', { patterns: [
         ...(['Document', 'XHR', 'Fetch', 'Ping', 'Other'] as const).map((resourceType) => ({ urlPattern: '*', resourceType })),
-        ...(['Document', 'Script', 'Stylesheet', 'XHR', 'Fetch'] as const).map((resourceType) => ({ urlPattern: '*', resourceType, requestStage: 'Response' as const })),
+        ...(['Document', 'XHR', 'Fetch', ...FILES] as const).map((resourceType) => ({ urlPattern: '*', resourceType, requestStage: 'Response' as const })),
       ] });
     };
-    const open = async (o: OpenOptions): Promise<Watched> => {
-      const context = await browser.newContext({
-        viewport: { width: o.viewport.width, height: o.viewport.height }, ignoreHTTPSErrors: true,
+    const open = (o: OpenOptions): Promise<Watched> => openWindow(
+      () => browser.newContext({
+        viewport: { width: o.viewport.width, height: o.viewport.height }, ignoreHTTPSErrors: true, ...throughGate(),
         // One of these answers and asks where nothing here can see it.
         serviceWorkers: 'block',
         ...(o.viewport.mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2, userAgent: devices['iPhone 13']!.userAgent } : {}),
         ...(o.colorScheme ? { colorScheme: o.colorScheme } : {}), ...(o.reducedMotion ? { reducedMotion: o.reducedMotion } : {}), ...(o.timezone ? { timezoneId: o.timezone } : {}),
         ...(state ? { storageState: state } : {}),
-      });
+      }), async (context, step) => {
       // The browser's own patience is half a minute for anything that is not
       // there, which is most of a budget spent on one missing field.
-      await context.route((u) => !ours(u), (route) => elsewhere(route, () => route.fallback()));
+      await step('getting a window ready', context.route((u) => !ours(u), whileItLasts((route) => elsewhere(route, () => route.fallback()))));
       // A window the page opens asks before anything can be attached to it. Its
       // first request is made here, and a hop that leads to somebody else is not
       // taken.
-      await context.route((u) => ours(u), async (route) => {
+      await step('getting a window ready', context.route((u) => ours(u), whileItLasts(async (route) => {
         const r = route.request();
-        if (!r.isNavigationRequest()) return route.fallback();
+        if (!r.isNavigationRequest()) return await files.give(route) ? undefined : route.fallback();
         try { r.frame(); return await route.fallback(); } catch { /* A window that is not there yet. */ }
         const answer = await route.fetch({ maxRedirects: 0 }).catch(() => undefined);
         if (!answer) return route.abort();
@@ -180,24 +221,32 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         const next = new URL(to, r.url());
         // Asked for afresh, which brings it through here again.
         return route.fulfill({ contentType: 'text/html', body: ours(next) ? `<!doctype html><script>location.replace(${JSON.stringify(next.href).replaceAll('<', '\\u003c')})</script>` : ELSEWHERE });
-      });
-      await context.routeWebSocket((u) => !ours(u), (ws) => ws.close());
+      })));
+      watchRefusals(context, lacks);
+      await step('getting a window ready', context.routeWebSocket((u) => !ours(u), (ws) => ws.close()));
       context.setDefaultTimeout(5_000); context.setDefaultNavigationTimeout(30_000);
       // A window the page opens by itself as well, or it is shut.
       context.on('page', (p) => { void keepIn(p).catch(() => p.close().catch(() => undefined)); });
-      const pw = await context.newPage(); limitCalls(pw, (url) => { silent.hear(template(url)); });
-      await keepIn(pw);
-      return { pw, watch: await Watch.attach(context, pw), close: () => context.close() };
-    };
+      const pw = await step('opening a tab', context.newPage()); limitCalls(pw, (url, back) => { silent.hear(template(url), back); });
+      await step('listening to a tab', keepIn(pw));
+      return { pw, watch: await step('listening to a tab', Watch.attach(context, pw, moves)), close: () => shut(context) };
+    }).catch((e: unknown) => { if (e instanceof NotOpened) unopened.push(e.message); throw e; });
     const laptop = () => open({ viewport: LAPTOP });
     const left = () => end - Date.now();
     const base = job.baseURL.replace(/\/+$/, '');
-    const starts = (doc.startPaths?.length ? doc.startPaths : ['/']).map((p) => `${base}/${p.replace(/^\/+/, '')}`);
+    const to = (p: string) => `${base}/${p.replace(/^\/+/, '')}`;
+    let starts: readonly string[] = (doc.startPaths?.length ? doc.startPaths : ['/']).map(to);
 
-    // An application that answers with data has no interface to inspect, and
-    // judging its JSON as a page would invent defects.
-    const type = await using(laptop(), async (p) => { await p.pw.goto(starts[0]!, { waitUntil: 'domcontentloaded', timeout: 30_000 }); return p.pw.evaluate(() => document.contentType); });
-    if (type !== 'text/html' && type !== 'application/xhtml+xml') { skipped = `${template(starts[0]!)} answers with ${type} rather than a page, so there is no interface to inspect.`; return; }
+    const first = await begin((url) => using(laptop(), (p) => answerOf(p, url)), starts, (doc.workflowStarts ?? []).map(to), doc.home === true || (doc.routes ?? []).includes('/'), (doc.routes ?? []).map(to));
+    for (const o of first.observations) found.push({ o, viewport: LAPTOP.name, path: [`Open ${template(o.url)}`] });
+    missing.push(...first.missing); absent = first.absent;
+    if (first.skipped !== undefined) { skipped = first.skipped; return; }
+    if (first.blocked !== undefined) throw new Error(first.blocked);
+    if (first.starts.length === 0) {
+      if (first.observations.length === 0) throw new Error('No page to begin at was found, and nothing says why.');
+      return;
+    }
+    starts = first.starts;
 
     map = await mapFlows({ open: laptop, starts, seed: doc.seed, ...(doc.routes ? { routes: doc.routes } : {}), maxMs: left() * 0.3, atOnce, heard: (r) => add(r, { viewport: LAPTOP.name, path: [] }) });
     missing.push(...map.missing); ahead.delete('the map of the application');
@@ -208,17 +257,21 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     const chosen = near.slice(0, cap);
     if (near.length > cap) missing.push(`${near.length - cap} of ${near.length} states were mapped and not inspected, because the limit is ${cap}: ${near.slice(cap, cap + 5).map((s) => s.place).join(', ')}.`);
     const steps = (s: FlowState) => [`Open ${template(s.start)}`, ...s.path.map((a) => `${a.kind === 'follow' ? 'Follow' : 'Press'} "${a.name}"${a.kind === 'submit_empty' ? ' with the form empty' : ''}`)];
-    const enter = (s: FlowState) => async (pw: Watched['pw']) => { if (!await goTo(pw, s, doc.seed)) throw new Error(`the way to ${s.place} did not lead there again`); };
+    const enter = (s: FlowState) => (pw: Watched['pw']) => arrive(pw, s, doc.seed);
     // What to do first when there is not time for everything: tier 0 is how a page
     // looks and works for most people, tier 1 what happens when things go wrong,
     // tier 2 the same again in another size or colour. The pages the change
-    // touches get all of it before the others get any.
+    // touches get all of it before the others get any, and get it to the end.
     interface Work { readonly name: string; readonly tier: 0 | 1 | 2; readonly near: boolean; readonly twice?: boolean; readonly run: () => Promise<Found[]> }
     const work: Work[] = [];
     const touched = new Set(changedStates(map, doc.changed ?? []).map((s) => s.id));
     const main = viewports.find((v) => !v.mobile) ?? viewports[0]!; const hand = viewports.find((v) => v.mobile);
+    const at = (s: FlowState) => reduceURL(s.url, secrets);
+    const unsure = new Set(near.slice(cap).map(at)); const pageOf = new Map<Work, string>();
     for (const s of chosen) {
-      const near = touched.has(s.id); const path = steps(s);
+      const near = touched.has(s.id); const path = steps(s); const from = work.length;
+      // A reading that says it missed something leaves its page unsure.
+      const keep = (r: Reading, more: Omit<Found, 'o'>): Found[] => { if (r.missing.length > 0 && !more.condition) unsure.add(at(s)); return keepAll(r, more); };
       for (const v of viewports) work.push({ name: `${s.place} on ${v.name}`, tier: v === main || v === hand ? 0 : 2, near, run: () => using(open({ viewport: v }), async (p) => {
         await enter(s)(p.pw);
         const more = { viewport: v.name, path };
@@ -242,34 +295,51 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       work.push({ name: `other ways of using ${s.place}`, tier: 1, near, twice: true, run: async () => keep(await habits({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, ...(hand ? { phone: hand } : {}) }), { viewport: LAPTOP.name, path }) });
       if (hand && s.path.every((a) => a.kind === 'follow')) work.push({ name: `${s.place} on a phone against a laptop`, tier: 0, near, twice: true, run: async () => keep(await onPhones({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, phone: hand }), { viewport: hand.name, path }) });
       work.push({ name: `every control on ${s.place}`, tier: 0, near, twice: true, run: async () => keep(await sweep({ open: laptop, url: s.url, seed: doc.seed, enter: enter(s) }), { path }) });
+      // The checks below press only some controls, so they never show one gone.
+      for (const w of work.slice(from)) pageOf.set(w, at(s));
       for (const c of NETWORK.filter((c) => conditions.includes(c))) work.push({ name: `${s.place} under ${c}`, tier: c === 'api_error' ? 0 : 1, near, twice: true, run: async () => keep(await runCondition({ open: laptop, url: s.url, condition: c, seed: doc.seed, ...(s.path.some((a) => a.kind !== 'follow') ? { enter: enter(s) } : {}), readText: (pw) => probe(pw, { touch: false }) }), { condition: c, path }) });
       for (const c of TEXT.filter((c) => conditions.includes(c))) work.push({ name: `${s.place} under ${c}`, tier: 2, near, run: () => using(open({ viewport: viewports[0]! }), async (p) => { await enter(s)(p.pw); return keep(await stress(p.pw, c), { viewport: viewports[0]!.name, condition: c, path }); }) });
     }
     work.sort((a, b) => Number(b.near) - Number(a.near) || a.tier - b.tier);
-    const late: string[] = []; const again: { w: Work; first: Found[] }[] = [];
-    // A fifth of the time is kept for the crowd and the walks, or a wide
-    // application would never have either.
-    const stop = Date.now() + left() * 0.7;
-    await inBatches(work, atOnce, async (w) => {
-      if (Date.now() > stop) { late.push(w.name); return; }
-      // One that could not be made at all is tried once more: a machine that is
-      // out of sockets for a moment has said nothing about the page.
-      const got = await within(stop + 15_000, w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); }))
-        .catch((e: unknown): Found[] => { missing.push(`Did not finish ${w.name}: ${why(e)}`); return []; });
-      if (w.twice && got.some((f) => f.o.severity === 'defect')) again.push({ w, first: got }); else found.push(...got);
-    });
+    const unfinished = (w: Work) => { const page = pageOf.get(w); if (page !== undefined) unsure.add(page); };
+    const late: string[] = [];
+    // Some of the time is kept for the crowd and the walks, or a wide application
+    // would never have either. They fill whatever they are given, and a check that is
+    // left out for them leaves its page without an answer, so it is never much.
+    const later = checksEnd(Date.now(), end);
+    const judge = async (some: readonly Work[], stop: number) => {
+      // One that began at the last moment is seen to its end, where there is time for it.
+      const cut = checksCut(stop, end);
+      const again: { w: Work; first: Found[] }[] = [];
+      await inBatches(some, atOnce, async (w) => {
+        if (Date.now() > stop) { late.push(w.name); unfinished(w); return; }
+        // One that could not be made at all is tried once more: a machine that is
+        // out of sockets for a moment has said nothing about the page.
+        const got = await within(cut, w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); }))
+          .catch((e: unknown): Found[] => { missing.push(`Did not finish ${w.name}: ${why(e)}`); unfinished(w); return []; });
+        if (w.twice && got.some((f) => f.o.severity === 'defect')) again.push({ w, first: got }); else found.push(...got);
+      });
+      // Whatever was judged by what did or did not happen in time is done once
+      // more in less company. A defect is there the second time. A slow moment on a
+      // busy machine is not, and it is named rather than reported.
+      await inBatches(again, 2, async ({ w, first }) => {
+        if (left() < 15_000) { found.push(...first.map((f) => (f.o.severity === 'defect' ? { ...f, o: { ...f.o, confidence: 'medium' as const } } : f))); return; }
+        const both = seenTwice(first, await within(Math.min(end - 5_000, Date.now() + 60_000), w.run()).catch(() => undefined));
+        found.push(...both.kept);
+        if (both.once.length > 0) unfinished(w);
+        missing.push(...both.once.map((f) => `${f.o.kind.replaceAll('_', ' ')} was seen once on ${template(f.o.url)}${f.o.control ? ` ("${f.o.control}")` : ''} and not when it was tried again, so it is not reported.`));
+      });
+    };
+    // Nothing of the others begins before the last check of these has ended, its
+    // second try with it. Half a minute is kept, so that the report is written, and
+    // less of a short time, or no check would ever begin in it.
+    await judge(work.filter((w) => w.near), end - Math.min(30_000, left() * 0.3));
+    await judge(work.filter((w) => !w.near), later);
+
     if (late.length > 0) missing.push(`The time ran out before ${late.length} of ${work.length} checks, starting with ${late[0]}. Raise the budget to run them.`);
-    // Whatever was judged by what did or did not happen in time is done once
-    // more in less company. A defect is there the second time. A slow moment on a
-    // busy machine is not, and it is named rather than reported.
-    await inBatches(again, 2, async ({ w, first }) => {
-      if (left() < 15_000) { found.push(...first.map((f) => (f.o.severity === 'defect' ? { ...f, o: { ...f.o, confidence: 'medium' as const } } : f))); return; }
-      const both = seenTwice(first, await within(Math.min(end - 5_000, Date.now() + 60_000), w.run()).catch(() => undefined));
-      found.push(...both.kept);
-      missing.push(...both.once.map((f) => `${f.o.kind.replaceAll('_', ' ')} was seen once on ${template(f.o.url)}${f.o.control ? ` ("${f.o.control}")` : ''} and not when it was tried again, so it is not reported.`));
-    });
 
     ahead.delete('the checks of each page');
+    inspected = [...new Set(chosen.map(at))].filter((page) => !unsure.has(page));
     const users = doc.users ?? 12;
     if (users > 0) {
       const from = [...new Set(chosen.filter((s) => s.path.every((a) => a.kind === 'follow')).slice(0, 6).map((s) => s.url))];
@@ -281,17 +351,21 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     walks = await takeWalks({ open: laptop, map, changed: doc.changed ?? [], seed: doc.seed, atOnce,
       // What only the crowd met is still to be explained: they had been elsewhere
       // first. A walk that meets it says what led there.
-      known: new Set(found.filter((f) => !f.users).map((f) => knownKey(f.o))), inspect: (pw) => probe(pw, { touch: false }), maxMs: Math.max(0, left()), ...(doc.maxWalks === undefined ? {} : { maxWalks: doc.maxWalks }) });
+      known: new Set(found.filter((f) => !f.users).map((f) => knownKey(f.o))), inspect: (pw) => probe(pw, { touch: false }), maxMs: walksFor(left(), end - began, job.leastWalksMs), ...(doc.maxWalks === undefined ? {} : { maxWalks: doc.maxWalks }) });
     missing.push(...walks.missing);
     for (const o of walks.observations) found.push({ o, viewport: LAPTOP.name, path: [String(o.measured['walk'])] });
     ahead.delete('the longer walks');
     // Last, because an application that does not survive it would fail every
     // check that came after for a reason that is not theirs.
-    if (doc.outage) { const seen = await duringOutage({ outage: outageOver(doc.outage), open: laptop, states: chosen, seed: doc.seed, readText: (pw) => probe(pw, { touch: false }) }); add(seen, { condition: 'database_down', path: [] }); blocked = seen.unjudged; }
+    files.dataEnds();
+    let noData = false;
+    if (doc.outage) { const seen = await duringOutage({ outage: outageOver(doc.outage), open: laptop, states: chosen, seed: doc.seed, readText: (pw) => probe(pw, { touch: false }) }); add(seen, { condition: 'database_down', path: [] }); blocked = seen.unjudged; noData = seen.stillGone !== undefined; }
     else missing.push('The real database was not stopped, because this runtime does not offer it. Requests were failed in the browser instead.');
     ahead.delete('what people see while the database is stopped');
     // The very last, because it ends the session.
-    for (const exit of [...new Map((map.exits ?? []).map((e) => [template(e.state.url), e])).values()].slice(0, 3)) add(await signOutHolds({ open: laptop, ...exit, seed: doc.seed }), { viewport: LAPTOP.name, path: steps(exit.state) });
+    const exits = [...new Map((map.exits ?? []).map((e) => [template(e.state.url), e])).values()].slice(0, 3);
+    if (noData && exits.length > 0) missing.push('Did not check signing out, because the database could not be started again.');
+    else for (const exit of exits) add(await signOutHolds({ open: laptop, ...exit, seed: doc.seed }), { viewport: LAPTOP.name, path: steps(exit.state) });
     ahead.delete('signing out');
   };
   // Enforced here and not in any page: whatever a page, a server or the browser
@@ -304,7 +378,13 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   // The engine reads what begins like this as unfinished, so a page nobody could
   // look at is not one that passed.
   for (const url of silent.named()) missing.push(`Did not finish ${url}: the page did not answer.`);
+  // Said here for all of them, because most of who asks for a tab carries on without it.
+  if (unopened.length > 0) missing.push(`Did not finish every check, because ${unopened[0]}${unopened.length === 1 ? '' : `, ${unopened.length} times`}.`);
+  const quiet = new Set(silent.named().map(template));
+  inspected = inspected.filter((page) => !quiet.has(template(page)));
 
+  const steady = new Set([...moves.judged].map(template)); const unsure = [...new Set([...moves.held].map(template))].filter((u) => !steady.has(u));
+  if (unsure.length > 0) missing.push(`How far ${unsure.length === 1 ? 'a page moves' : `${unsure.length} pages move`} while loading was not judged, because the application refused requests for coming too fast (HTTP 429) every time and their answers came later than a person would get them: ${unsure.join(', ')}.`);
   if (tooFast > 0) missing.push(`The application refused ${tooFast} ${tooFast === 1 ? 'request' : 'requests'} for coming too fast (HTTP 429). They were this inspection's, which is many people from one address, so each was asked again after a wait.${stillTooFast > 0 ? ` ${stillTooFast} ${stillTooFast === 1 ? 'was' : 'were'} refused to the end, and what the page does with ${stillTooFast === 1 ? 'it' : 'them'} was not judged.` : ''} A higher limit where changes are tested leaves more time for checks.`);
   return report();
 
@@ -313,7 +393,10 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const findings = merge(found).map((f): UIFinding => ({
     ...f, url: reduceURL(f.url, secrets), detail: say(f.detail), fix: say(f.fix),
     ...(f.control !== undefined ? { control: say(f.control) } : {}),
-    measured: Object.fromEntries(Object.entries(f.measured).map(([k, v]) => [k, typeof v === 'string' ? say(v) : v])),
+    measured: {
+      ...Object.fromEntries(Object.entries(f.measured).map(([k, v]) => [k, typeof v === 'string' ? say(v) : v])),
+      ...without(f, lacking),
+    },
     reproduction: f.reproduction.map(say),
   }));
   const defects = findings.filter((f) => f.severity === 'defect').length;
@@ -322,12 +405,35 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // A defect that was seen is still one when the run stopped later on.
     verdict: skipped ? 'skipped' : defects > 0 ? 'fail' : blocked ? 'blocked' : 'pass',
     detail: say(skipped ?? `${blocked ? `The inspection stopped: ${blocked} ` : ''}${defects} ${defects === 1 ? 'defect' : 'defects'} and ${findings.length - defects} smaller things in ${map.states.length} states, ${map.transitions.length} transitions and ${walks?.walks ?? 0} longer walks.`),
-    findings, pages: [...new Set(map.states.map((s) => s.place))].map(say), conditions, users: crowd?.users ?? 0,
+    findings, pages: [...new Set(map.states.map((s) => s.place))].map(say), inspected, conditions, users: crowd?.users ?? 0,
     map: { states: map.states.length, transitions: map.transitions.length, flows: map.flows.map((f) => say(f.name)), unreached: map.unreached, refused: map.refused.map(say) },
     walks: { taken: walks?.walks ?? 0, longest: walks?.longest ?? 0, unseen: walks?.unseen ?? 1, ended: walks?.ended ?? 'not started' },
-    missing: [...new Set(missing.map(say))], durationMs: Date.now() - began,
+    missing: [...new Set(missing.map(say))], ...(absent === undefined ? {} : { homeMissing: absent }), durationMs: Date.now() - began,
   };
   }
+}
+
+/** Lacked is one thing a page asked for and did not get. */
+export interface Lacked { readonly host: string; readonly script: boolean }
+
+/** without names the host a page was kept from, on a finding that may come from
+ *  nothing else: an error that names what its script provides, a picture it serves, or
+ *  a control without any code of its own on a page whose script never came. Every other
+ *  finding stands, whatever was refused. The engine knows the rules, and decides what
+ *  this means for it. */
+export function without(f: { readonly kind: string; readonly url: string; readonly detail: string; readonly measured: Readonly<Record<string, unknown>> }, lacking: ReadonlyMap<string, ReadonlyMap<string, Lacked>>): { without?: string } {
+  let at: string;
+  try { at = new URL(f.url).pathname; } catch { return {}; }
+  const from = f.measured['source'];
+  const hosts = [...lacking.get(at) ?? []].filter(([url, l]) => {
+    switch (f.kind) {
+      case 'broken_image': return typeof from === 'string' && from !== '' && url.startsWith(from);
+      case 'uncaught_error': return l.script && names(f.detail, url);
+      case 'dead_control': return l.script && f.measured['wired'] === 'no' && !MEASURES.test(l.host);
+      default: return false;
+    }
+  }).map(([, l]) => l.host);
+  return hosts.length > 0 ? { without: [...new Set(hosts)].sort().join(', ') } : {};
 }
 
 /** Paused is what is read of an answer the browser is holding. */
@@ -337,15 +443,14 @@ interface Paused {
   readonly request: { readonly url: string; readonly method: string; readonly headers: Readonly<Record<string, string>> };
 }
 
-const ELSEWHERE = '<!doctype html><title>Another site</title><p>This is somebody else, and was not opened.</p>';
-/** sameHouse is whether an address belongs to the application: its own host on
- *  any port, a name under that host, or this machine when that is where the
- *  application is. A neighbour under the same domain is not, because beside a
- *  preview the neighbour is usually production. */
-export function sameHouse(base: string): (u: URL) => boolean {
-  const own = new URL(base).hostname; const here = (h: string) => /^(?:localhost|127(?:\.\d+){3}|\[::1\])$/.test(h) || h.endsWith('.localhost');
-  return (u) => !/^(?:https?|wss?):$/.test(u.protocol) || u.hostname === own || u.hostname.endsWith(`.${own}`) || (here(own) && here(u.hostname));
+export { sameHouse };
+/** leadsAway is a request that opens a page, and not a frame in one. A window's first
+ *  request has no frame yet, and asking for it is an error that ended the inspection. */
+export function leadsAway(r: Request): boolean {
+  if (!r.isNavigationRequest()) return false;
+  try { return r.frame().parentFrame() === null; } catch { return true; }
 }
+const ELSEWHERE = '<!doctype html><title>Another site</title><p>This is somebody else, and was not opened.</p>';
 
 /** within gives a check until a moment and no longer. What it left open is closed
  *  with the browser. */
@@ -377,17 +482,20 @@ export function nearest(map: FlowMap, changed: readonly string[]): FlowState[] {
   return map.states.map((s, i) => ({ s, i, d: far.get(s.id) ?? Infinity })).sort((a, b) => (a.d === b.d ? a.i - b.i : a.d - b.d)).map((x) => x.s);
 }
 
+/** WHOLE_PAGE are the kinds that are about the page, whatever was pressed on it. */
+const WHOLE_PAGE: ReadonlySet<string> = new Set(['blank_page']);
 /** merge folds one problem seen many times into one finding. */
 export function merge(found: readonly Found[]): UIFinding[] {
   const by = new Map<string, Found[]>();
-  for (const f of found) { const k = [f.o.kind, template(f.o.url), f.o.control ?? '', f.condition ?? ''].join('|'); by.set(k, [...(by.get(k) ?? []), f]); }
+  for (const f of found) { const k = [f.o.kind, template(f.o.url), WHOLE_PAGE.has(f.o.kind) ? '' : f.o.control ?? '', f.condition ?? ''].join('|'); by.set(k, [...(by.get(k) ?? []), f]); }
   const kinds = Object.keys(UI_KINDS);
   return gather([...by.values()].map((all): UIFinding => {
     const worst = all.find((f) => f.o.severity === 'defect') ?? all[0]!;
     const told = all.find((f) => f.path.length > 0) ?? worst;
     const users = all.find((f) => f.users);
+    const others = WHOLE_PAGE.has(worst.o.kind) ? new Set(all.flatMap((f) => (f.o.control && f.o.control !== worst.o.control ? [f.o.control] : []))).size : 0;
     return {
-      ...worst.o, viewports: [...new Set(all.flatMap((f) => (f.viewport ? [f.viewport] : [])))],
+      ...worst.o, ...(others > 0 ? { detail: `${worst.o.detail} So ${others === 1 ? 'does one other control' : `do ${others} other controls`} there.` } : {}), viewports: [...new Set(all.flatMap((f) => (f.viewport ? [f.viewport] : [])))],
       ...(worst.condition ? { condition: worst.condition } : {}), ...(users?.users ? { users: users.users } : {}),
       measured: { ...all.find((f) => f.o.measured['walk'])?.o.measured, ...worst.o.measured, ...(users?.devices ? { devices: users.devices } : {}) }, reproduction: told.path,
     };

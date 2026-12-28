@@ -305,6 +305,10 @@ var (
 
 // Injector applies faults inside one environment.
 type Injector struct {
+	// Owner is the checkout the faults are for. A container of another checkout
+	// refuses the fault. Nil checks nothing.
+	Owner *dockerutil.Owner
+
 	cli   Docker
 	envID string
 }
@@ -349,6 +353,9 @@ func (i *Injector) Containers(ctx context.Context) ([]Container, error) {
 		// the predicate with a container the filter would never have returned.
 		if !dockerutil.IsOurs(c.Labels) || c.Labels[dockerutil.LabelEnv] != i.envID {
 			continue
+		}
+		if err := i.Owner.Check(ctx, c.Labels, "container "+dockerutil.FirstName(c.Names)); err != nil {
+			return nil, err
 		}
 		out = append(out, Container{
 			ID:      c.ID,

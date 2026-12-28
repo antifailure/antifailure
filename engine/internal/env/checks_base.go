@@ -3,22 +3,22 @@ package env
 import (
 	"context"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // baseNotFoundReason is what a pull request's checks that declare env are told
 // when the base branch is not in the checkout. Without the base there is no
 // manifest to compare the env names with, so those checks are not run on a guess.
-const baseNotFoundReason = "the base branch could not be found in this checkout, so the check env names could not be compared with the base manifest; fetch the base branch (for example fetch-depth: 0)"
+const baseNotFoundReason = "the base branch could not be found in this checkout, so the check env names could not be compared with the base branch's antifailure.yaml; fetch the base branch (for example fetch-depth: 0)"
 
 // baseUnreadableReason is the same refusal for a base manifest that does not
 // parse. It is a different failure, so it has its own words.
-const baseUnreadableReason = "the base manifest could not be read, so the check env names could not be compared with it; fix the base branch's antifailure.yaml first"
+const baseUnreadableReason = "the base branch's antifailure.yaml could not be read, so the check env names could not be compared with it; fix the base branch's antifailure.yaml first"
 
 // baseSecretNames returns the environment variable names the base branch's
 // manifest treats as secrets, and a reason when they cannot be established.
@@ -81,7 +81,7 @@ func (o *Orchestrator) baseSecretNames(ctx context.Context) ([]string, string) {
 // gitShowPrefix is the directory of the checkout root that dir sits in, with a
 // trailing slash, or empty at the root. git prints it for rev-parse.
 func gitShowPrefix(ctx context.Context, dir string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-prefix").Output()
+	out, err := projectgit.Output(ctx, dir, "rev-parse", "--show-prefix")
 	if err != nil {
 		return "", err
 	}
@@ -92,9 +92,12 @@ func gitShowPrefix(ctx context.Context, dir string) (string, error) {
 // prefix at ref. It lists the tree, not the blob, so a manifest whose contents
 // cannot be read is still seen as present. An error means git could not list
 // the directory, which the caller treats as a base it could not read.
+//
+// Without --full-tree git looks for the folder dir is in once more inside of
+// the directory it was given, and lists nothing.
 func manifestListedAtRef(ctx context.Context, dir, ref, prefix string) (bool, error) {
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "ls-tree", "--name-only",
-		ref+":"+strings.TrimSuffix(prefix, "/")).Output()
+	out, err := projectgit.Output(ctx, dir, "ls-tree", "--full-tree", "--name-only",
+		ref+":"+strings.TrimSuffix(prefix, "/"))
 	if err != nil {
 		return false, err
 	}

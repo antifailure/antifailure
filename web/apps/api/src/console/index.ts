@@ -227,7 +227,7 @@ export function mountConsole(app: Hono<ApiEnv>, options: ConsoleOptions): void {
       return c.json(
         {
           error:
-            'This control plane has no sealing secret, so a key cannot be stored. ' +
+            'This installation has no secret to encrypt keys with, so a key cannot be stored. ' +
             'Set AF_PROVIDER_KEY_SECRET.',
         },
         503,

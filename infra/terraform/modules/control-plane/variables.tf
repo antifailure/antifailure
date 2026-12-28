@@ -801,6 +801,19 @@ variable "operator_sets_plan" {
   description = "Allow billing.set on an installation that takes no payment. Refused together with any Stripe configuration."
 }
 
+# Empty asks for what fails from now on. Set it to 1 only after somebody has seen on
+# the health page how many older ones there are: it asks for all of those as well.
+variable "github_redeliver" {
+  type        = string
+  default     = ""
+  description = "Which failed webhook deliveries GitHub is asked to send again. Empty: those that failed since this version first ran. 1: also the backlog of up to three days. 0: none, they are only counted."
+
+  validation {
+    condition     = contains(["", "0", "1"], var.github_redeliver)
+    error_message = "github_redeliver must be empty, \"1\" or \"0\"."
+  }
+}
+
 variable "model_prices" {
   type        = string
   default     = ""

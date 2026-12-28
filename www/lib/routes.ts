@@ -47,7 +47,7 @@ export const ROUTES: readonly Route[] = [
     description:
       "Catch what breaks before your customers do. AI agents, your own tests, speed, data and security checks run on a private copy of your app for every code change.",
     summary:
-      "What Antifailure is, the four things a run produces, and the commands that produce them.",
+      "What Antifailure does, what it costs, and the command that installs it.",
     section: "root",
     indexable: true,
     priority: 1.0,
@@ -71,7 +71,7 @@ export const ROUTES: readonly Route[] = [
     path: "/solutions",
     title: pageTitle("Use cases"),
     description:
-      "How SaaS, fintech, marketplace and developer tool teams try every change on a copy of their app before customers see it.",
+      "How business software, payment, marketplace and developer tool teams try each change on a copy of their app before customers see it.",
     summary: "What Antifailure does for each kind of team.",
     section: "solutions",
     indexable: true,
@@ -80,7 +80,7 @@ export const ROUTES: readonly Route[] = [
   },
   {
     path: "/solutions/saas",
-    title: pageTitle("B2B SaaS"),
+    title: pageTitle("Business software"),
     description:
       "Try plan, seat and account changes on a copy of your app with real accounts and fake names, before a customer is locked out.",
     summary: "How a business software team changes its app without breaking an account.",
@@ -91,7 +91,7 @@ export const ROUTES: readonly Route[] = [
   },
   {
     path: "/solutions/fintech",
-    title: pageTitle("Fintech"),
+    title: pageTitle("Payments and finance"),
     description: "Test payment and billing changes on a closed-off copy of your app, with a stand-in for Stripe. No real money moves.",
     summary: "How payment and billing changes are tested without a real charge.",
     section: "solutions",
@@ -125,9 +125,9 @@ export const ROUTES: readonly Route[] = [
     path: "/changelog",
     title: pageTitle("Changelog"),
     description:
-      "Every change to the engine, the control plane and the site, written when it was made and dated by the commit that landed it.",
+      "Every change to Antifailure and to this website, with the newest first and the date it was made.",
     summary:
-      "What has changed and when, newest first, built from the repository's commits and the earlier changelog fragments.",
+      "What has changed and when, newest first.",
     section: "company",
     indexable: true,
     priority: 0.6,
@@ -139,7 +139,7 @@ export const ROUTES: readonly Route[] = [
     path: "/blog",
     title: pageTitle("Writing"),
     description:
-      "Notes on shipping schema changes without taking production down: what staging cannot measure, and what a test environment should do with an outbound call.",
+      "How to change an app without breaking it: what a small test database misses, and what a test should do when your app calls another company.",
     summary: "Index of the writing.",
     section: "writing",
     indexable: true,
@@ -210,7 +210,7 @@ export const ROUTES: readonly Route[] = [
     path: "/case-studies",
     title: pageTitle("Case studies"),
     description:
-      "How engineering teams use Antifailure on their own repositories, with the numbers they gave us and the problems they ran into.",
+      "How a customer uses Antifailure on its own code, with the numbers it gave us and the problems it ran into.",
     summary: "Customer case studies. Currently one: Agentrail.",
     section: "company",
     indexable: true,
@@ -221,7 +221,7 @@ export const ROUTES: readonly Route[] = [
     path: "/case-studies/agentrail",
     title: pageTitle("Agentrail case study"),
     description:
-      "Agentrail ran Antifailure across about 7,000 commits in four weeks and caught migration errors between its open source package and closed source product before they shipped.",
+      "Agentrail ran Antifailure across about 7,000 commits in four weeks and caught database mistakes between its open source and closed source versions before they shipped.",
     summary:
       "What Agentrail used Antifailure for, what it caught, the four problems found in rollout, and what Agentrail asked for next.",
     section: "company",
@@ -236,9 +236,9 @@ export const ROUTES: readonly Route[] = [
     path: "/about",
     title: pageTitle("About"),
     description:
-      "What Antifailure builds, how a run produces evidence, where the project stands, and the limits it states plainly.",
+      "What Antifailure does, who uses it, and how you can check it yourself.",
     summary:
-      "What Antifailure is, how it works, its public status record, and what it does not promise.",
+      "What Antifailure is, who uses it, and where to see what works today.",
     section: "company",
     indexable: true,
     priority: 0.7,
@@ -249,9 +249,9 @@ export const ROUTES: readonly Route[] = [
     path: "/contact",
     title: pageTitle("Contact"),
     description:
-      "Verified routes for private security reports, public product work, community discussion, documentation, and hosted-product interest.",
+      "Ask a question, report a bug or a security problem, or book a call with the person who builds Antifailure.",
     summary:
-      "Working routes for private security reports, product issues, questions, documentation, and hosted-product interest.",
+      "Where to ask a question, report a bug or a security problem, and book a call.",
     section: "company",
     indexable: true,
     priority: 0.6,
@@ -297,8 +297,8 @@ export const ROUTES: readonly Route[] = [
     path: "/request-demo",
     title: pageTitle("Book a demo"),
     description:
-      "Book thirty minutes with the person building Antifailure. Bring a deployment your team is nervous about and see what a disposable production twin catches before it ships. The engine is open source and runs on your own machine without an account at all.",
-    summary: "Book a demo of the hosted control plane with the person building it.",
+      "Book thirty minutes with the person who builds Antifailure. Bring a change your team is nervous about and see what a copy of your app catches before it ships. Antifailure is open source and runs on your own machine without an account.",
+    summary: "Book a demo with the person who builds Antifailure.",
     section: "utility",
     indexable: true,
     priority: 0.8,
@@ -308,8 +308,8 @@ export const ROUTES: readonly Route[] = [
     path: "/signin",
     title: pageTitle("Sign in"),
     description:
-      "Sign in to the hosted control plane with the GitHub account you signed up with.",
-    summary: "Sign in to the hosted control plane.",
+      "Sign in to Antifailure with the GitHub account you signed up with.",
+    summary: "Sign in to Antifailure.",
     section: "utility",
     indexable: false,
     priority: 0.1,

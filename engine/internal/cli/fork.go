@@ -1,15 +1,16 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/ghevent"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -114,7 +115,7 @@ func forkGate(e *Env) forkDecision {
 // commit GitHub started this run for, because anybody can push a merge of their
 // own whose second parent is that head.
 func checkedOut(e *Env, sha string) bool {
-	out, err := exec.Command("git", "-C", e.WorkDir, "rev-parse", "--verify", "HEAD^{commit}").Output()
+	out, err := projectgit.Output(context.Background(), e.WorkDir, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil || sha == "" {
 		return false
 	}
@@ -127,7 +128,7 @@ func checkedOut(e *Env, sha string) bool {
 	}
 	// The commit object, and not rev-list: a checkout one commit deep hides the
 	// parents from rev-list and still has them in the object.
-	body, err := exec.Command("git", "-C", e.WorkDir, "cat-file", "-p", "HEAD").Output()
+	body, err := projectgit.Output(context.Background(), e.WorkDir, "cat-file", "-p", "HEAD")
 	if err != nil {
 		return false
 	}
@@ -158,7 +159,7 @@ func baseForkPolicy(e *Env, base string) (schema.ForkPolicy, string, []string) {
 	path, err := manifest.Find(e.WorkDir)
 	if err != nil {
 		return schema.ForkLabel, "the safe default",
-			[]string{"there is no manifest here (" + err.Error() + "), so the fork policy is the default, `label`"}
+			[]string{"there is no antifailure.yaml here (" + err.Error() + "), so the fork policy is the default, `label`"}
 	}
 	root := repoRoot(path)
 	// The manifest's name relative to the directory git runs in, spelled the
@@ -182,12 +183,12 @@ func baseForkPolicy(e *Env, base string) (schema.ForkPolicy, string, []string) {
 		return unread("the event names no base commit")
 	}
 	name := "the base commit " + base[:12]
-	if exec.Command("git", "-C", root, "cat-file", "-e", base+"^{commit}").Run() != nil {
+	if _, err := projectgit.Output(context.Background(), root, "cat-file", "-e", base+"^{commit}"); err != nil {
 		// The usual cause is a shallow clone, which is why the workflow template
 		// sets fetch-depth: 0.
 		return unread(name + " is not in this checkout, which `fetch-depth: 0` brings in")
 	}
-	body, err := exec.Command("git", "-C", root, "show", base+":./"+rel).Output()
+	body, err := projectgit.Output(context.Background(), root, "show", base+":./"+rel)
 	if err != nil {
 		return unread("there is no " + rel + " in " + name)
 	}
@@ -195,7 +196,7 @@ func baseForkPolicy(e *Env, base string) (schema.ForkPolicy, string, []string) {
 	if err != nil {
 		// A base manifest this build cannot parse is not a licence to use the
 		// fork's.
-		return unread("the manifest in " + name + " could not be read (" + err.Error() + ")")
+		return unread("antifailure.yaml in " + name + " could not be read (" + err.Error() + ")")
 	}
 	if m.GitHub == nil {
 		return schema.ForkLabel, name, nil
@@ -353,7 +354,7 @@ func announceComment(e *Env) {
 	value := "true"
 	if !commentEnabled(e) {
 		value = "false"
-		e.Out.Printf("  no comment will be left, because the manifest sets github.comment: false\n")
+		e.Out.Printf("  no comment will be left, because antifailure.yaml sets github.comment: false\n")
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644) //nolint:gosec // the runner chose this path
 	if err != nil {

@@ -59,7 +59,7 @@ func TestInspectGoldens_AnotherProjectsVersionIsNotBranchable(t *testing.T) {
 	require.False(t, out.Versions[0].Mine)
 	require.Empty(t, out.Branchable,
 		"a version made for another project must never be offered as branchable")
-	require.Contains(t, out.Summary, "NONE of them can be branched")
+	require.Contains(t, out.Summary, "NONE of them can be used by this project")
 }
 
 func TestInspectGoldens_AnUnverifiedVersionIsNotBranchable(t *testing.T) {
@@ -147,7 +147,7 @@ func TestInspectGoldens_SaysNothingCanBeBroughtUpWhenThereAreNoGoldens(t *testin
 
 	out := mustInvoke(t, tool, `{"project_id":"test-project"}`).(goldensResult)
 
-	require.Contains(t, out.Summary, "no goldens at all")
+	require.Contains(t, out.Summary, "There is no database copy")
 	require.Empty(t, out.Branchable)
 }
 
@@ -236,7 +236,7 @@ func TestGoldenBody_TreatsAColumnNobodyCouldReadAsNotAPass(t *testing.T) {
 	})
 
 	require.Contains(t, body.Summary, "could not read")
-	require.Contains(t, body.Summary, "not branchable")
+	require.Contains(t, body.Summary, "did not pass, so no app copy can use this copy")
 
 	var skipped bool
 	for _, m := range body.Metrics {
@@ -255,8 +255,8 @@ func TestGoldenBody_SaysAVerifiedVersionIsBranchable(t *testing.T) {
 		Report: verify.Report{Tables: 12, Columns: 40, RowsSampled: 4000},
 	})
 
-	require.Contains(t, body.Summary, "verified")
-	require.Contains(t, body.Summary, "can branch environments from it")
+	require.Contains(t, body.Summary, "gv_20260830044013_74234e98 passed")
+	require.Contains(t, body.Summary, "app copies of this project can be made from it")
 }
 
 // ---------------------------------------------------------------------------
@@ -333,6 +333,22 @@ func TestRemoveOldGoldens_NeverConsidersAnotherProjectsVersions(t *testing.T) {
 	}
 }
 
+func TestRemoveOldGoldens_RemovesWhatAStoppedRunLeft(t *testing.T) {
+	t.Parallel()
+	const left, runs = "gv_20260701000000_ffffffff", "gv_20260702000000_ffffffff"
+	versions := append(manyOwnGoldens(1),
+		provider.GoldenVersion{ID: left, CreatedAt: time.Now().Add(-25 * time.Hour), Provenance: "old seed"},
+		provider.GoldenVersion{ID: runs, CreatedAt: time.Now(), Provenance: "old seed"})
+	policy := func() (env.GoldenPolicy, error) { return env.GoldenPolicy{Retain: 1, OldSeed: "old seed"}, nil }
+	tool := newRemoveOldGoldensTool(testProject(t), goldensFrom(versions...), policy, (&destroyRecorder{}).destroy)
+
+	out := mustInvoke(t, tool, `{"project_id":"test-project"}`).(goldenSweepResult)
+
+	require.Equal(t, []string{left}, out.ConfirmWith)
+	require.Zero(t, out.OtherProjects)
+	require.Len(t, out.Decisions, 3, "one that a run may still use is named and kept")
+}
+
 func TestRemoveOldGoldens_NeverProposesTheNewestVerifiedVersion(t *testing.T) {
 	t.Parallel()
 	// A project with nothing left to branch cannot bring an environment up at
@@ -347,6 +363,27 @@ func TestRemoveOldGoldens_NeverProposesTheNewestVerifiedVersion(t *testing.T) {
 
 	require.NotContains(t, out.ConfirmWith, "gv_20260901000000_aaaaaaaa",
 		"the newest verified version is never removed, whatever the count says")
+}
+
+// After the server's password changes, the copies cannot be verified until a
+// refresh makes a new one. They may be the last good ones.
+func TestRemoveOldGoldens_KeepsACopyItCannotVerifyUntilANewerOneIs(t *testing.T) {
+	t.Parallel()
+	for name, newer := range map[string]bool{"no newer verified copy": false, "a newer verified copy": true} {
+		copies := manyOwnGoldens(2)
+		copies[0].Verified = newer
+		copies[1].Verified, copies[1].SealUnknown = false, true
+		tool := newRemoveOldGoldensTool(testProject(t),
+			goldensFrom(copies...), policyOf(1, 0), (&destroyRecorder{}).destroy)
+
+		out := mustInvoke(t, tool, `{"project_id":"test-project"}`).(goldenSweepResult)
+
+		if newer {
+			require.Contains(t, out.ConfirmWith, copies[1].ID, name)
+		} else {
+			require.NotContains(t, out.ConfirmWith, copies[1].ID, name)
+		}
+	}
 }
 
 func TestRemoveOldGoldens_CarriesOutAMatchingConfirmation(t *testing.T) {
@@ -437,7 +474,7 @@ func TestEveryGoldenToolRequiresTheProjectAssertion(t *testing.T) {
 			`{"project_id":"some-other-project"}`},
 	}
 	for _, c := range cases {
-		require.Contains(t, c.tool.Input.Required, "project_id", "tool %s", c.tool.Name)
+		require.Contains(t, c.tool.Input.Properties, "project_id", "tool %s", c.tool.Name)
 
 		_, fault := invoke(t, c.tool, c.body)
 		require.NotNil(t, fault, "tool %s answered a call naming another project", c.tool.Name)

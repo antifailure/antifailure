@@ -22,7 +22,7 @@ words of your workflow. A model copes better with a task written as a sentence. 
 shows which one you have:
 
 ```
-ok    Model key    none set, so agents use the deterministic planner
+ok    Model key    none set, so agents use the built-in planner, with no model
 ```
 
 ## Add a key
@@ -184,8 +184,17 @@ The model gets the workflow, the steps so far, and what a screen reader would re
 - the names of its fields and buttons
 - the visible text
 
-It does not get HTML, cookies, local storage or request bodies. **Visible text is sent**, so it
+A desktop window can also supply text. Phone screens and terminal output stay local, even with a model key.
+
+It does not get screenshots, HTML, cookies, local storage or request bodies. **Visible text is sent**, so it
 includes any data the page shows.
+
+Passwords, codes, sign in links and session values of the run are taken out first, and so
+are the values in addresses and anything shaped like a known kind of key. The runner also
+hides typed text and each line of it, even when the screen wraps the words differently.
+Inputs shorter than four characters are hidden only as separate words. They can remain
+visible inside a longer word or number.
+An application can still display other private data, so use masked data and test accounts.
 
 Your key is sent only to the provider, or to the custom endpoint you set. It is not written to
 logs, events or support bundles, and is removed from any output that quotes it. No command

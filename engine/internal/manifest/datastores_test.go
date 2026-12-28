@@ -30,7 +30,7 @@ datastores:
 func TestParse_RefusesADatastoreWithNoStance(t *testing.T) {
 	t.Parallel()
 	msg := messages(problems(t, mustFail(t, withStore)))
-	require.Contains(t, msg, `The datastore "events" declares no stance.`)
+	require.Contains(t, msg, `The datastore "events" lists no stance.`)
 	require.Contains(t, msg, "There is no default")
 	require.Contains(t, msg, "blank ClickHouse")
 }

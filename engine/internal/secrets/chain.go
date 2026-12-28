@@ -51,7 +51,7 @@ func LocalChain(
 		// so for a name present in both the generated value answers first.
 		// WriteGenerated checks only this file for duplicates, so a caller
 		// must not generate a name that is already stored.
-		NewDotEnvSource(GeneratedEnvPath(root)),
+		newGeneratedEnvSource(GeneratedEnvPath(root)),
 		NewFileStore(
 			filepath.Join(root, ".antifailure", "secrets.enc"),
 			StorePassphrase(getenv),

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/modelcall"
 	"github.com/antifailure/antifailure/engine/internal/personality"
 	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
@@ -62,13 +64,20 @@ type TestOptions struct {
 	// that an invented response may have been caused by the load rather than by
 	// the workflow it falls in. The sidecar cannot tell the two apart.
 	LoadOverlap bool
+	// LoadRunning says whether load is being sent at this moment. The
+	// invariants are asked less often while it is, and a slow one least,
+	// because it would change what the load measures. Nil means no load.
+	LoadRunning func() bool
+	// Before is what AskBeforeWorkflows returned, for a caller that had to ask
+	// earlier than Test would. Nil means Test asks.
+	Before *InvariantsBefore
 }
 
 // loadOverlapNote is what the report says when load ran during the agents. The
 // attribution is by time window, so a decision inside a window may have been
 // made for a load request, and the note says the verdict errs toward unverified
 // for that reason.
-const loadOverlapNote = "load ran at the same time as the agents, so an invented response in a workflow's time window may have been caused by the load traffic; attribution is by time window only and errs toward unverified."
+const loadOverlapNote = "load ran at the same time as the agents, so an invented response in a task's time window may have been caused by the load traffic; attribution is by time window only and errs toward unverified."
 
 // TestReport is what a run produced.
 type TestReport struct {
@@ -81,6 +90,11 @@ type TestReport struct {
 	// Invariants is what the data said after the workflows ran. Filled by the
 	// engine rather than by the runner, which never sees the database.
 	Invariants []InvariantResult `json:"invariants,omitempty"`
+	// MustHappen is what the run was meant to do at least once.
+	MustHappen []MustHappenResult `json:"mustHappen,omitempty"`
+	// InvariantFindings is what those two found that is not a broken rule, with
+	// the level the manifest's policy gives each.
+	InvariantFindings []reportpkg.Finding `json:"-"`
 	// Checks are the plain commands the manifest declared, filled by the caller
 	// that ran them with RunChecks rather than by Test, which is also what lets a
 	// checks-only project skip Test entirely. See ChecksFailed.
@@ -190,13 +204,23 @@ type WorkflowResult struct {
 	} `json:"outcome"`
 	Steps    []string `json:"steps"`
 	Evidence struct {
-		Video      string   `json:"video"`
-		Trace      string   `json:"trace"`
-		Screenshot string   `json:"screenshot"`
-		Console    []string `json:"console"`
-		Failed     []string `json:"failed"`
+		Video      string `json:"video"`
+		Trace      string `json:"trace"`
+		Screenshot string `json:"screenshot"`
+		// StepsAt is the second of the video each step was noted at, and
+		// FailedAt the one to open it at when the workflow did not pass. Nil
+		// from an older runner, or when the video is not of these steps: there
+		// is no second then, and zero would be the start.
+		StepsAt  []float64 `json:"stepsAt,omitempty"`
+		FailedAt *float64  `json:"failedAt,omitempty"`
+		Console  []string  `json:"console"`
+		Failed   []string  `json:"failed"`
 	} `json:"evidence"`
-	DurationMs int64 `json:"durationMs"`
+	// Watch opens the stored video in the console, at the failing second when
+	// there is one. Set after an upload that was answered, never read from the
+	// runner's document.
+	Watch      string `json:"-"`
+	DurationMs int64  `json:"durationMs"`
 	// StartedAt and FinishedAt are when the runner ran this workflow, RFC 3339
 	// in UTC. They exist so an outbound request can be attributed to the
 	// workflow that caused it; see markSynthesized.
@@ -214,6 +238,8 @@ type WorkflowResult struct {
 	// by method and path, with every typed value removed. Absent when nothing
 	// was observed.
 	Requests []ObservedRequest `json:"requests,omitempty"`
+	// Refused is what the egress rules kept the page the workflow ended on from.
+	Refused []RefusedRequest `json:"refused,omitempty"`
 }
 
 // ObservedRequest is one request the application received while a workflow
@@ -234,7 +260,7 @@ type ObservedRequest struct {
 // on the screen; if that order now has no user, the run is a failure and the
 // screen was never going to say so.
 func (r TestReport) AnyFailed() bool {
-	return r.Failed > 0 || r.InvariantsViolated() > 0 || r.UIFailed() != nil
+	return r.Failed > 0 || r.InvariantsViolated() > 0 || r.InvariantsFailed() != nil || r.UIFailed() != nil
 }
 
 // UIFailed is the first finding about the interface that fails the run.
@@ -340,8 +366,14 @@ type jobDocument struct {
 	// inbox in the same way. See runnerDocument for where it is set.
 	Branch string `json:"branch,omitempty"`
 	// UI asks for an inspection of the interface. See inspectUI.
-	UI       *uiDoc `json:"ui,omitempty"`
-	Attempts int    `json:"attempts,omitempty"`
+	UI *uiDoc `json:"ui,omitempty"`
+	// Gate is the proxy the browser has to use. invokeRunner sets it, for every
+	// job there is.
+	Gate *gateDoc `json:"gate,omitempty"`
+	// envID is the environment whose sidecar decides for the browser, when that is
+	// not the orchestrator's own.
+	envID    string
+	Attempts int `json:"attempts,omitempty"`
 	// Concurrency is how many independent workflows the runner may run at once.
 	// Omitted when zero, so the runner's own default applies and the document
 	// reads as it did before this was a choice.
@@ -357,6 +389,9 @@ type jobDocument struct {
 	// runnerDocument, and only for a job whose pages a model may read. The
 	// document travels on standard input and is written nowhere.
 	Secrets []string `json:"secrets,omitempty"`
+	// ShortSecrets are the ones that are hidden only where they stand by
+	// themselves, because they are short enough to be a part of a word.
+	ShortSecrets []string `json:"short_secrets,omitempty"`
 }
 
 type workflowDoc struct {
@@ -487,9 +522,12 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// the environment, the runner or a browser: return before they are asked for.
 	inspect, _ := o.inspects(opts)
 	if len(o.workflowDocs(opts.Only))+len(o.terminalDocs(opts.Only)) == 0 && !inspect && o.declaresChecksOrInvariants() {
-		return &TestReport{Invariants: o.invariantResults(ctx)}, nil
+		report := &TestReport{}
+		o.askAfterWorkflows(ctx, report, nil)
+		return report, nil
 	}
 
+	defer o.Using("af test")()
 	// The phases start before the reporting session exists, so their events
 	// are held and delivered once it opens; see queuedEmitter.
 	held := &queuedEmitter{}
@@ -541,6 +579,8 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	if err != nil {
 		return nil, err
 	}
+	// Asked before the browser opens, because an install may end while it is open.
+	oldRunner := o.OldRunnerNote(opts.RunnerPath)
 	artifacts := filepath.Join(o.opts.Root, StateDir, "artifacts", o.envID)
 	if err := os.MkdirAll(artifacts, 0o755); err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFAGT001, "detail", err.Error())
@@ -578,11 +618,16 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	}
 
 	var report *TestReport
+	var watch *invariantWatch
 	err = rec.Run("agents", func() error {
 		if len(workflows)+len(terminals) == 0 {
 			report = &TestReport{}
 			return nil
 		}
+		// Around the workflows and nothing else, so that what is seen was done
+		// by them.
+		watch = o.watchInvariants(ctx, opts)
+		defer watch.stop()
 		r, err := o.driveRunner(ctx, runnerJob{
 			Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
 			Workflows: workflows, Personas: o.personaDocs(provisioned),
@@ -605,6 +650,11 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		return nil, err
 	}
 
+	// First, because a reader who sees only some of the notes has to see this one.
+	if oldRunner != "" {
+		report.Notes = append([]string{oldRunner}, report.Notes...)
+	}
+
 	// The diversity plan is reported as a note, so a reader learns how much
 	// behavioral spread the run actually achieved and the seed that replays
 	// it. A plan nobody is told about is a plan nobody can reproduce.
@@ -615,7 +665,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 			divPtr.Diagnostics.UniquenessScore, divPtr.Seed))
 	}
 
-	// Asked after the workflows, of the rows they left behind. This is the
+	// Asked again after the workflows, of the rows they left behind. This is the
 	// only part of a run that looks at the data rather than at the screen, and
 	// until it was here the manifest's invariants were parsed, validated,
 	// shown in `af explain` and never executed, so a green run said nothing
@@ -630,7 +680,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// check could not be made, and the error is not returned, for the reason
 	// above; the run carries on either way.
 	_ = rec.Run("invariants", func() error {
-		report.Invariants = o.invariantResults(ctx)
+		o.askAfterWorkflows(ctx, report, watch)
 
 		// Last, because it reads the log of what the workflows made the
 		// application do. See markSynthesized: this is the only place the fact
@@ -642,6 +692,14 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		return nil
 	})
 	o.markNotBuilt(report, status.Services)
+	// An application that stopped working may have been stopped by the masked
+	// copy and not by the change. Which columns nobody chose a replacement for is
+	// a fact this side has and the page does not show.
+	if report.Failed > 0 {
+		if note := o.MaskedByDefaultNote(ctx); note != "" {
+			report.Notes = append(report.Notes, note)
+		}
+	}
 	// After the invariants, because the inspection submits every form and fails
 	// requests on purpose, and what that leaves in the data is not what the
 	// workflows left. It cannot take their results with it: an inspection that
@@ -650,7 +708,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		_ = rec.Run("interface", func() error {
 			ui, findings, uErr := o.InspectInterface(ctx, opts)
 			if uErr != nil {
-				report.Notes = append(report.Notes, "the interface was not inspected: "+o.opts.Redactor.String(uErr.Error()))
+				report.Notes = append(report.Notes, uiinspect.NotInspected(ui)+o.hide(uErr.Error()))
 			}
 			report.UI, report.UIFindings = ui, findings
 			return uErr
@@ -669,6 +727,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		return nil
 	})
 	report.Phases = rec.Timings()
+	report.Notes = append(report.Notes, slices.Concat(o.BrowserNotes(), o.BrowserUnwatched())...)
 	return report, nil
 }
 
@@ -677,24 +736,6 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 // invariants, which Test asks of the data.
 func (o *Orchestrator) declaresChecksOrInvariants() bool {
 	return len(o.opts.Manifest.Checks) > 0 || len(o.opts.Manifest.Invariants) > 0
-}
-
-// invariantResults asks the manifest's invariants of the data. A failure to ask
-// does not fail the run: each invariant that could not be asked is reported as
-// blocked, because the workflows (or the checks) already produced their own
-// answer and throwing it away would be the more expensive mistake.
-func (o *Orchestrator) invariantResults(ctx context.Context) []InvariantResult {
-	invs, invErr := o.RunInvariants(ctx)
-	if invErr != nil {
-		for _, inv := range o.opts.Manifest.Invariants {
-			invs = append(invs, InvariantResult{
-				Name:        inv.Name,
-				Description: inv.Description,
-				Error:       o.opts.Redactor.String(invErr.Error()),
-			})
-		}
-	}
-	return invs
 }
 
 // markSynthesized downgrades a workflow that touched a response a model
@@ -765,9 +806,10 @@ func (o *Orchestrator) markSynthesized(ctx context.Context, report *TestReport, 
 	case err != nil:
 		o.markEvidenceUnchecked(report, err.Error())
 	case decisions == nil:
-		o.markEvidenceUnchecked(report, "the sidecar returned no decision log")
+		o.markEvidenceUnchecked(report, "the gateway returned no log of its decisions")
 	default:
 		attributeSynthesized(report, decisions)
+		o.noteSkippedNames(report, decisions)
 	}
 }
 
@@ -793,17 +835,17 @@ func (o *Orchestrator) markEvidenceUnchecked(report *TestReport, cause string) {
 		report.Unverified++
 		r.Outcome.Verdict = "unverified"
 		r.Outcome.Cause = "synthesized-response-unchecked"
-		r.Outcome.Detail = "This workflow passed, but the egress log could not be read, so whether " +
+		r.Outcome.Detail = "This task passed, but the log of outside calls could not be read, so whether " +
 			"it touched a response a model invented is unknown. Nothing it showed is evidence " +
 			"either way until the log can be read and the run is repeated."
 		r.Outcome.Reproduction = nil
 	}
-	note := fmt.Sprintf("the egress log could not be read (%s), so the run cannot tell whether a workflow "+
-		"touched a response a model invented. Every workflow that passed is reported as unverified. "+
+	note := fmt.Sprintf("the log of outside calls could not be read (%s), so the run cannot tell whether a task "+
+		"touched a response a model invented. Every task that passed is reported as unverified. "+
 		"If the log is too large to read (the limit is 64 MiB), repeat the run with a shorter load "+
-		"duration or fewer workflows; otherwise check that the egress sidecar is running with af doctor.", cause)
+		"duration or fewer tasks. Otherwise check that the gateway is running with af doctor.", cause)
 	if o.opts.Redactor != nil {
-		note = o.opts.Redactor.String(note)
+		note = o.hide(note)
 	}
 	report.Notes = append(report.Notes, note)
 }
@@ -814,7 +856,11 @@ func (o *Orchestrator) markEvidenceUnchecked(report *TestReport, cause string) {
 // workflow owns which invented response is arithmetic on timestamps.
 func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 	var synthesized []local.Decision
+	refused := 0
 	for _, d := range decisions {
+		if d.Synthesized && d.Reason == modelcall.LimitReached {
+			refused++
+		}
 		if d.Synthesized {
 			synthesized = append(synthesized, d)
 		}
@@ -823,6 +869,10 @@ func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 		return
 	}
 
+	if refused > 0 {
+		report.Notes = append(report.Notes, fmt.Sprintf(
+			"%s, so %d requests got an error from Antifailure in place of a made up answer.", modelcall.LimitReached, refused))
+	}
 	attributed := make([]bool, len(synthesized))
 	for i := range report.Results {
 		r := &report.Results[i]
@@ -867,7 +917,7 @@ func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 		r.Outcome.Verdict = "unverified"
 		r.Outcome.Cause = "synthesized-response"
 		r.Outcome.Detail = fmt.Sprintf(
-			"This workflow passed, and it touched a response a model invented rather than one "+
+			"This task passed, and it touched a response a model invented rather than one "+
 				"%s returned, so nothing it showed is evidence either way. Give %s a sandbox "+
 				"credential or a mock fixture and run it again.",
 			strings.Join(hosts, " and "), pick(len(hosts) == 1, "that host", "those hosts"))
@@ -891,8 +941,8 @@ func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 		}
 		sort.Strings(hosts)
 		report.Notes = append(report.Notes, fmt.Sprintf(
-			"a model invented %d responses outside any workflow's run, for %s. They belong to "+
-				"no verdict here; see 'af net log'.",
+			"a model invented %d responses outside any workflow's run, for %s. They count "+
+				"toward no result here. See 'af net log'.",
 			countOutside(synthesized, attributed), strings.Join(hosts, ", ")))
 	}
 }
@@ -937,7 +987,9 @@ func window(startedAt, finishedAt string) (time.Time, time.Time, bool) {
 // check drives a second environment running the PREVIOUS release, with that
 // release's own workflows and personas rather than this one's.
 type runnerJob struct {
-	Runner    string
+	Runner string
+	// EnvID is the environment being driven, when it is not the orchestrator's own.
+	EnvID     string
 	BaseURL   string
 	Artifacts string
 	WorkDir   string
@@ -970,6 +1022,7 @@ type runnerJob struct {
 // the runner as nothing, silently, which is the phone surface's defect again.
 func documentFor(job runnerJob, self string) jobDocument {
 	return jobDocument{
+		envID:   job.EnvID,
 		BaseURL: job.BaseURL, Artifacts: job.Artifacts,
 		Workflows: job.Workflows, Personas: job.Personas,
 		Terminal: job.Terminal, Surface: job.Surface,
@@ -1012,7 +1065,15 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 		return nil, err
 	}
 	report.Duration = o.opts.Clock.Since(started)
+	o.explainAndHide(ctx, job.EnvID, report)
 	return report, nil
+}
+
+// explainAndHide takes the secrets out last, because what was refused is named by its
+// address, and a secret can be in one.
+func (o *Orchestrator) explainAndHide(ctx context.Context, envID string, report *TestReport) {
+	o.explainRefusals(ctx, envID, report)
+	report.Results = withoutSecrets(o, report.Results)
 }
 
 // decodeTestReport reads the runner's result document. Every address the report
@@ -1029,6 +1090,7 @@ func decodeTestReport(stdout []byte) (*TestReport, error) {
 		r := &report.Results[i]
 		r.Visited = urlshape.ReduceAll(r.Visited)
 		r.Requests = reduceObservedRequests(r.Requests)
+		r.Refused = readRefused(r.Refused)
 		// The free text a runner wrote can hold an address a sign in left in a
 		// sentence: a step, the outcome's detail and reproduction, and a failed
 		// request. Each is scrubbed here, so one side of the boundary missing an
@@ -1133,6 +1195,15 @@ func (o *Orchestrator) findRunner(override string) (string, error) {
 	}
 	return "", aferrors.Coded(aferrors.AFAGT004,
 		"detail", "looked in "+strings.Join(candidates, ", "))
+}
+
+// OldRunnerNote is the note for a run that findRunner gives a copy of the runner that
+// is not the one that came with this af. A runner that was named is left alone.
+func (o *Orchestrator) OldRunnerNote(override string) string {
+	if override != "" {
+		return ""
+	}
+	return runnerpath.Choose(o.opts.Root).Runner.OldNote()
 }
 
 func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
@@ -1473,6 +1544,7 @@ func (o *Orchestrator) Load(ctx context.Context, opts LoadOptions) (*load.Result
 		return nil, nil, aferrors.Coded(aferrors.AFLOD010,
 			"detail", "nothing is running for this branch; bring it up with 'af up' first")
 	}
+	defer o.Using("af load")()
 
 	shape, err := o.trafficShape()
 	if err != nil {

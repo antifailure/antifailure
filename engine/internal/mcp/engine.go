@@ -120,7 +120,8 @@ func (e *Engine) Submit(
 		Existing: !created,
 	}
 	if created {
-		ack.Note = "Accepted. Poll get_rehearsal_run with this run_id for the verdict."
+		ack.Note = "Accepted. Call get_rehearsal_run with this run_id until the run has " +
+			"finished. It returns the verdict."
 		e.start(run.ID, tool, exp)
 	} else {
 		ack.Status, ack.Phase = run.Status, run.Phase
@@ -141,14 +142,14 @@ func (e *Engine) start(runID, tool string, exp Experiment) {
 		defer e.wg.Done()
 		defer func() {
 			if r := recover(); r != nil {
-				e.logf("the experiment for %s panicked: %v", runID, r)
+				e.logf("the run of %s panicked: %v", runID, r)
 				// A panicking experiment is settled as failed rather than
 				// left running forever. Its verdict is INCONCLUSIVE, which is
 				// the honest report: the experiment did not finish.
 				_ = e.store.Fail(e.base, runID, &Fault{
 					Code: FaultInternal,
-					Detail: "This experiment stopped on an internal defect and did not " +
-						"finish, so it says nothing about the change.",
+					Detail: "This run stopped on a defect in Antifailure and did not finish, " +
+						"so it says nothing about the change.",
 					Retryable: true,
 				})
 			}
@@ -157,7 +158,19 @@ func (e *Engine) start(runID, tool string, exp Experiment) {
 		if err := e.store.Start(e.base, runID, "starting"); err != nil {
 			e.logf("marking %s started: %v", runID, err)
 		}
-		native, body, fault := exp(e.base, runID)
+		ctx, use := withCopyUse(e.base)
+		native, body, fault := exp(ctx, runID)
+		var copied *copyDoc
+		if fault == nil && body != nil {
+			// Here and not in a tool, so that no tool can pass code that is not the
+			// code on disk.
+			var first string
+			native, copied, first = use.settle(e.base, native, e.project.settingsChanged)
+			body.Summary = first + body.Summary
+			if body.Security != nil && copied != nil && copied.Code != codeCurrent {
+				body.Security.Edited = true
+			}
+		}
 
 		switch {
 		case e.store.Cancelled(e.base, runID):
@@ -166,7 +179,7 @@ func (e *Engine) start(runID, tool string, exp Experiment) {
 			// experiment that completed on the line still keeps its real
 			// verdict rather than losing it to a late cancel.
 			if fault == nil && body != nil {
-				if err := e.store.Finish(e.base, runID, native, e.assemble(tool, body)); err == nil {
+				if err := e.store.Finish(e.base, runID, native, e.assemble(tool, body, copied)); err == nil {
 					return
 				}
 			}
@@ -174,7 +187,7 @@ func (e *Engine) start(runID, tool string, exp Experiment) {
 				e.logf("marking %s cancelled: %v", runID, err)
 			}
 		case fault != nil:
-			fault = refineLockFault(fault)
+			fault = refineBranchFault(refineForkFault(refineCopyFault(refineLockFault(fault))))
 			e.logf("%s failed: %s", runID, fault.Error())
 			if fault.wrapped != nil {
 				e.logf("%s cause: %v", runID, fault.wrapped)
@@ -183,7 +196,7 @@ func (e *Engine) start(runID, tool string, exp Experiment) {
 				e.logf("recording the failure of %s: %v", runID, err)
 			}
 		default:
-			if err := e.store.Finish(e.base, runID, native, e.assemble(tool, body)); err != nil {
+			if err := e.store.Finish(e.base, runID, native, e.assemble(tool, body, copied)); err != nil {
 				e.logf("recording the result of %s: %v", runID, err)
 			}
 		}
@@ -195,11 +208,11 @@ func (e *Engine) start(runID, tool string, exp Experiment) {
 // The full evidence list is stored rather than the first page, because paging
 // happens at read time against whatever cursor the caller presents. Storing
 // one page would make every later page unreachable.
-func (e *Engine) assemble(tool string, body *ResultBody) storedResult {
+func (e *Engine) assemble(tool string, body *ResultBody, copied *copyDoc) storedResult {
 	return storedResult{
 		Tool: tool, Summary: body.Summary, Findings: body.Findings,
 		Metrics: boundMetrics(body.Metrics), Evidence: body.Evidence,
-		Detail: encodeDetail(body.Detail), Security: body.Security,
+		Detail: encodeDetail(body.Detail), Security: body.Security, Copy: copied,
 	}
 }
 
@@ -231,6 +244,7 @@ type storedResult struct {
 	Evidence []Evidence      `json:"evidence"`
 	Detail   json.RawMessage `json:"detail,omitempty"`
 	Security *securityRecord `json:"security,omitempty"`
+	Copy     *copyDoc        `json:"copy,omitempty"`
 }
 
 // Phase records progress on a run, for a caller that is polling.
@@ -258,7 +272,7 @@ func (e *Engine) logf(format string, args ...any) {
 func view(run Run, cursor string) (*Result, *Fault) {
 	out := &Result{
 		Kind: "rehearsal_result", RunID: run.ID, Tool: run.Tool,
-		Status: run.Status, Phase: run.Phase,
+		Status: run.Status, Phase: run.Phase, CancelRequested: run.CancelRequested,
 		Verdict: run.Verdict, NativeVerdict: run.NativeVerdict,
 	}
 	if out.Verdict == "" {
@@ -271,6 +285,7 @@ func view(run Run, cursor string) (*Result, *Fault) {
 	if run.Status == StatusFailed && run.ErrorCode != "" {
 		out.Error = &faultDocument{
 			Kind: "error", Code: run.ErrorCode, Detail: run.ErrorDetail,
+			Retryable: run.ErrorRetryable,
 		}
 	}
 
@@ -289,6 +304,7 @@ func view(run Run, cursor string) (*Result, *Fault) {
 	out.Findings = stored.Findings
 	out.Metrics = stored.Metrics
 	out.Detail = stored.Detail
+	out.Copy = stored.Copy
 
 	page, fault := boundEvidence(run.ID, stored.Evidence, cursor)
 	if fault != nil {
@@ -300,22 +316,36 @@ func view(run Run, cursor string) (*Result, *Fault) {
 
 // summaryForIncomplete says in words what a run that produced no result is.
 func summaryForIncomplete(run Run) string {
+	if run.CancelRequested && !run.Status.terminal() {
+		// Cancelling is a request, and teardown can take minutes. Without
+		// this a run being stopped reads exactly like one that is not, and a
+		// caller either cancels again in a loop or concludes its cancel was
+		// lost.
+		last := "it has not reported a phase yet"
+		if run.Phase != "" {
+			last = "the last phase it reported was " + run.Phase
+		}
+		return fmt.Sprintf(
+			"A stop was requested. This run stops at the next safe point and removes the app "+
+				"copy it created, and %s. It ends as cancelled unless it finishes first, "+
+				"so keep calling get_rehearsal_run and do not cancel again. INCONCLUSIVE "+
+				"here means not yet known.", last)
+	}
 	switch run.Status {
 	case StatusQueued:
-		return "This rehearsal has been accepted and has not started yet. " +
-			"It has no verdict, and INCONCLUSIVE here means not yet known."
+		return "This run has been accepted and has not started yet. It has no verdict, and " +
+			"INCONCLUSIVE here means not yet known."
 	case StatusRunning:
 		return fmt.Sprintf(
-			"This rehearsal is running, currently %s. It has no verdict yet, "+
-				"and INCONCLUSIVE here means not yet known.", orUnknownPhase(run.Phase))
+			"This run is still going, currently %s. It has no verdict yet, and INCONCLUSIVE "+
+				"here means not yet known.", orUnknownPhase(run.Phase))
 	case StatusCancelled:
-		return "This rehearsal was cancelled before it finished, so it says " +
-			"nothing about the change."
+		return "This run was cancelled before it finished, so it says nothing about the change."
 	case StatusFailed:
-		return "This rehearsal could not be completed, so it says nothing about " +
-			"the change. The error field says why."
+		return "This run could not be completed, so it says nothing about the change. The " +
+			"error field says why."
 	default:
-		return "This rehearsal produced no result."
+		return "This run produced no result."
 	}
 }
 

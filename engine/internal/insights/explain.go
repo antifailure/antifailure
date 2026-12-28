@@ -3,6 +3,8 @@ package insights
 import (
 	"fmt"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 )
 
 // Explain renders every check for a person.
@@ -16,6 +18,14 @@ func (f Full) Explain() string {
 
 	if r := f.Rehearsal; r != nil {
 		b.WriteString(r.Explain())
+	}
+
+	if f.Rehearsal != nil {
+		b.WriteString(WaitsText(f.Rehearsal.Waits))
+	}
+
+	for _, gap := range f.Skipped {
+		fmt.Fprintln(&b, gap)
 	}
 
 	// Second, because a previous release that cannot talk to the new schema is
@@ -50,7 +60,7 @@ func (f Full) Explain() string {
 	b.WriteString(f.Stats.Explain())
 
 	for _, o := range f.Off {
-		fmt.Fprintf(&b, "Turned off in the manifest: %s\n", o)
+		fmt.Fprintf(&b, "Turned off in antifailure.yaml: %s\n", o)
 	}
 	for _, m := range f.Missing {
 		fmt.Fprintf(&b, "Not measured: %s\n", m)
@@ -63,24 +73,33 @@ func (f Full) Explain() string {
 func (r Rehearsal) Explain() string {
 	var sb strings.Builder
 	b := &sb
-	if r.Failed {
-		fmt.Fprintf(b, "The migrations did not apply:\n  %s\n\n", r.Error)
+	switch {
+	case r.Broke():
+		fmt.Fprintf(b, "The migrations did not apply:\n  %s\n\n", coverage.Flatten(r.Error))
+	case r.Failed:
+		fmt.Fprintf(b, "The migrations were not checked:\n  %s\n\n", coverage.Flatten(r.Error))
 	}
 
-	if len(r.Pending) == 0 && !r.Failed {
-		if r.Tool != "" {
+	if len(r.Pending) == 0 {
+		if r.External {
+			b.WriteString("The number of pending files was unknown.\n\n")
+		} else if !r.Failed && r.Tool != "" && len(r.Records) == 0 {
 			fmt.Fprintf(b, "Migrations: %s, nothing pending on this branch.\n\n", r.Tool)
 		}
 	} else {
-		fmt.Fprintf(b, "Migrations rehearsed: %d pending, %s in total.\n",
+		fmt.Fprintf(b, "Migrations tested: %d pending, %s in total.\n",
 			len(r.Pending), duration(r.TotalMS))
+	}
+	// After a failure the slow statements are shown even when nobody knows how
+	// many files there were.
+	if len(r.Pending) > 0 || r.Failed {
 		for _, s := range r.Slowest(5) {
 			if s.MS < 1 && len(s.Rewrote) == 0 {
 				continue
 			}
-			line := fmt.Sprintf("  %8s  %s", duration(s.MS), s.SQL)
+			line := fmt.Sprintf("  %8s  %s", duration(s.MS), coverage.Flatten(s.SQL))
 			if len(s.Rewrote) > 0 {
-				line += "\n            rewrote " + strings.Join(s.Rewrote, ", ") +
+				line += "\n            rewrote " + coverage.Flatten(strings.Join(s.Rewrote, ", ")) +
 					", which copies every row under a lock nothing can read through"
 			}
 			fmt.Fprintln(b, line)
@@ -88,18 +107,23 @@ func (r Rehearsal) Explain() string {
 		b.WriteString("\n")
 	}
 
-	if len(r.Lint) > 0 {
+	b.WriteString(r.RecordSummary())
+	if lint := r.LintLeft(); len(lint) > 0 {
 		b.WriteString("What these migrations do to a table this size:\n")
-		for _, l := range r.Lint {
+		for _, l := range lint {
 			// The identifier leads, because it is the thing that does not move
 			// and therefore the thing somebody writes down. A report that shows
 			// only the title makes a reader go and find the identifier
 			// elsewhere, which mostly means they match on the title instead.
 			fmt.Fprintf(b, "  %s  %s\n", l.ID, l.Rule.Title())
 			if l.Table != "" {
-				fmt.Fprintf(b, "    on %s, about %d rows\n", l.Table, l.Rows)
+				fmt.Fprintf(b, "    on %s, about %d rows\n", coverage.Flatten(l.Table), l.Rows)
 			}
-			fmt.Fprintf(b, "    %s\n    Instead: %s\n    %s\n", l.Detail, l.Fix, l.Statement)
+			fmt.Fprintf(b, "    %s\n", coverage.Flatten(l.Detail))
+			if l.Fix != "" {
+				fmt.Fprintf(b, "    Instead: %s\n", coverage.Flatten(l.Fix))
+			}
+			fmt.Fprintf(b, "    %s\n", coverage.Flatten(l.Statement))
 		}
 		b.WriteString("\n")
 	}
@@ -107,7 +131,10 @@ func (r Rehearsal) Explain() string {
 	if held := blockingLocks(r.Locks); len(held) > 0 {
 		b.WriteString("Locks held while the migrations ran:\n")
 		for _, l := range held {
-			line := fmt.Sprintf("  %-28s %s for at least %s", l.Table, l.Mode, duration(l.HeldMS))
+			line := fmt.Sprintf("  %-28s for at least %s, the strongest was %s", coverage.Flatten(l.Table), duration(l.HeldMS), l.Mode)
+			if l.HeldMS == 0 {
+				line = fmt.Sprintf("  %-28s not seen long enough to time, the strongest was %s", coverage.Flatten(l.Table), l.Mode)
+			}
 			if l.Blocking {
 				line += ", with another session waiting on it"
 			}
@@ -132,7 +159,7 @@ func (r Rehearsal) Explain() string {
 		}
 		b.WriteString(":\n")
 		for _, e := range r.Extrapolations {
-			fmt.Fprintf(b, "  %s\n", e.Sentence)
+			fmt.Fprintf(b, "  %s\n", coverage.Flatten(e.Sentence))
 		}
 		b.WriteString("\n")
 	}

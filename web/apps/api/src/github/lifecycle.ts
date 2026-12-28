@@ -35,8 +35,11 @@ import { explorationIncomplete } from './exploration.ts'
 import { sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
+import { claimsOf, type SignedWorkflow } from '../checkhistory.ts'
 import { suspensionReason } from '../ingest.ts'
-import { GitHubApiError, GitHubPermissionError, type RepositoryApi } from './api.ts'
+import {
+  GitHubApiError, GitHubPermissionError, type CommitRun, type RepositoryApi,
+} from './api.ts'
 import { countPolicyAndLoad } from './findings.ts'
 import { CONTROL_PLANE_VARIABLE, SETUP_DOCS_URL, WORKFLOW_NAME, WORKFLOW_PATH } from './setup.ts'
 import {
@@ -246,24 +249,34 @@ async function generationById(db: Db, id: string): Promise<GenerationRow | null>
  *
  * Returns `handled: false` for an event this does not act on, so the caller can
  * pass it to the installation handler instead. Nothing here throws for a
- * payload shaped in a way it did not expect: GitHub retries a 5xx, so answering
- * 500 to a delivery that will be refused identically forever is a retry storm
- * against an endpoint that cannot do anything with it.
+ * payload shaped in a way it did not expect: a 500 says that this control
+ * plane failed, and a delivery that is refused identically every time is not one
+ * worth sending again.
+ *
+ * `late` is when the event first reached for us, when this is not its first try.
+ * A late event is never believed about how things ARE: see bringUpToDate.
  */
 export async function handleLifecycleDelivery(
   deps: LifecycleDeps,
   login: string,
   event: string,
   payload: Record<string, unknown>,
+  late: Date | null = null,
 ): Promise<DeliveryResult> {
   switch (event) {
-    case 'pull_request':
-      return handlePullRequest(deps, login, payload)
+    case 'pull_request': {
+      const since = lateSince(late, payload, deps.clock.now())
+      // An approval lets a stranger's code run, so GitHub is asked for it every
+      // time and not only when the event is known to be late.
+      return since || approvesFork(payload)
+        ? bringUpToDate(deps, login, payload, since)
+        : handlePullRequest(deps, login, payload)
+    }
     case 'workflow_run':
-      return handleWorkflowRun(deps, login, payload)
+      return handleWorkflowRun(deps, login, payload, lateSince(late, payload, deps.clock.now()))
     case 'check_run':
     case 'check_suite':
-      return handleRerequest(deps, login, payload)
+      return handleRerequest(deps, login, payload, late)
     default:
       return {
         handled: false,
@@ -286,12 +299,106 @@ interface PullRequestPayload {
     draft?: boolean
     state?: string
     merged?: boolean
+    updated_at?: string
+    labels?: { name?: string }[]
     head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null }
     base?: { ref?: string; repo?: { full_name?: string } | null }
   }
-  repository?: { full_name?: string }
+  repository?: { id?: number; full_name?: string }
   label?: { name?: string }
   sender?: { login?: string }
+}
+
+interface PullRequestFacts {
+  number: number
+  title: string | null
+  headSha: string
+  headRef: string
+  baseRef: string
+  headRepository: string | null
+  /** The name GitHub gives the base repository in the same answer. Compared with
+   *  the head's, and not with the name stored here, which a rename leaves behind. */
+  baseRepository: string
+  draft: boolean
+  state: 'open' | 'closed' | 'merged'
+}
+
+/**
+ * Writes what is known about a pull request over what is stored.
+ *
+ * `onlyOver` is for an event that arrived late, and names the version of the row
+ * that was there when GitHub was asked how things are. A row somebody has written
+ * since is newer than that answer, so nothing is written and null comes back.
+ *
+ * `approval` is decided from that same answer, so it is written in the same
+ * statement. Written afterwards, a label taken off in between would be lost and
+ * the approval would outlive it.
+ */
+async function storePullRequest(
+  deps: LifecycleDeps,
+  db: Db,
+  repo: RepositoryRow,
+  pr: PullRequestFacts,
+  onlyOver?: { version: string | null },
+  /** 'keep' leaves an approval of this same commit as it is. */
+  approval: 'keep' | 'none' | { by: string | null } = 'keep',
+): Promise<string | null> {
+  const approved = typeof approval === 'object' ? pr.headSha : null
+  const by = typeof approval === 'object' ? approval.by : null
+  // The head repository is what says whether this is a fork. GitHub sends
+  // `head.repo: null` for a pull request whose fork has since been deleted,
+  // and that case is a fork rather than an unknown: treating a missing head
+  // repository as "same repository" would run a deleted fork's code with the
+  // base repository's trust.
+  const fromFork = pr.headRepository === null || pr.headRepository !== pr.baseRepository
+  const now = deps.clock.now().toISOString()
+
+  const rows = await db.execute<{ id: string }>(sql`
+    INSERT INTO pull_requests (
+      org_id, repository_id, number, title, head_sha, head_ref, base_ref,
+      head_repository, from_fork, draft, state, opened_at, closed_at, updated_at,
+      approved_sha, approved_by, approved_at)
+    VALUES (
+      ${repo.org_id}::uuid, ${repo.id}::uuid, ${pr.number}, ${pr.title},
+      ${pr.headSha}, ${pr.headRef}, ${pr.baseRef},
+      ${pr.headRepository ?? `${repo.full_name} (fork deleted)`}, ${fromFork},
+      ${pr.draft}, ${pr.state}, ${now}::timestamptz,
+      ${pr.state === 'open' ? null : now}::timestamptz, ${now}::timestamptz,
+      ${approved}, ${by}, ${approved ? now : null}::timestamptz)
+    ON CONFLICT (repository_id, number) DO UPDATE SET
+      title = EXCLUDED.title,
+      head_sha = EXCLUDED.head_sha,
+      head_ref = EXCLUDED.head_ref,
+      base_ref = EXCLUDED.base_ref,
+      head_repository = EXCLUDED.head_repository,
+      from_fork = EXCLUDED.from_fork,
+      draft = EXCLUDED.draft,
+      state = EXCLUDED.state,
+      -- Only ever set, never cleared: a reopened pull request keeps the
+      -- record of when it closed, and "closed_at in the past on an open pull
+      -- request" is answerable by reading state rather than by losing the
+      -- timestamp.
+      closed_at = CASE WHEN EXCLUDED.state = 'open' THEN pull_requests.closed_at
+                       ELSE coalesce(pull_requests.closed_at, EXCLUDED.closed_at) END,
+      -- THE FORK APPROVAL IS VOID THE MOMENT THE HEAD MOVES. A maintainer
+      -- approved one commit after reading it; the next push is code nobody
+      -- looked at, and carrying the approval forward would be the whole
+      -- attack this column exists to stop. Kept only while the head is
+      -- unchanged.
+      approved_sha = CASE WHEN ${approval !== 'keep'} THEN EXCLUDED.approved_sha
+                          WHEN pull_requests.approved_sha = EXCLUDED.head_sha
+                          THEN pull_requests.approved_sha ELSE NULL END,
+      approved_by = CASE WHEN ${approval !== 'keep'} THEN EXCLUDED.approved_by
+                          WHEN pull_requests.approved_sha = EXCLUDED.head_sha
+                         THEN pull_requests.approved_by ELSE NULL END,
+      approved_at = CASE WHEN ${approval !== 'keep'} THEN EXCLUDED.approved_at
+                          WHEN pull_requests.approved_sha = EXCLUDED.head_sha
+                         THEN pull_requests.approved_at ELSE NULL END,
+      updated_at = EXCLUDED.updated_at
+    WHERE ${onlyOver === undefined}::boolean
+       OR pull_requests.xmin::text = ${onlyOver?.version ?? null}::text
+    RETURNING id`)
+  return rows[0]?.id ?? null
 }
 
 async function handlePullRequest(
@@ -314,58 +421,28 @@ async function handlePullRequest(
     }
   }
 
+  // These two start work on a commit that may have been approved long ago. The
+  // label can have been taken off since in an event that never arrived, and the
+  // payload carries the labels of this moment.
+  const withdrawn =
+    (action === 'reopened' || action === 'ready_for_review') &&
+    Array.isArray(pr?.labels) && !pr.labels.some((l) => l?.name === FORK_APPROVAL_LABEL)
+
   const stored = await deps.pool.withGitHubAccount(login, async (db) => {
     const repo = await repositoryByName(db, repository)
     if (!repo) return null
-    // The head repository is what says whether this is a fork. GitHub sends
-    // `head.repo: null` for a pull request whose fork has since been deleted,
-    // and that case is a fork rather than an unknown: treating a missing head
-    // repository as "same repository" would run a deleted fork's code with the
-    // base repository's trust.
-    const headRepository = pr?.head?.repo?.full_name ?? null
-    const fromFork = headRepository === null || headRepository !== repository
-    const state = pr?.merged ? 'merged' : pr?.state === 'closed' ? 'closed' : 'open'
-    const now = deps.clock.now().toISOString()
-
-    const rows = await db.execute<{ id: string }>(sql`
-      INSERT INTO pull_requests (
-        org_id, repository_id, number, title, head_sha, head_ref, base_ref,
-        head_repository, from_fork, draft, state, opened_at, closed_at, updated_at)
-      VALUES (
-        ${repo.org_id}::uuid, ${repo.id}::uuid, ${number}, ${pr?.title ?? null},
-        ${headSha}, ${pr?.head?.ref ?? ''}, ${pr?.base?.ref ?? ''},
-        ${headRepository ?? `${repository} (fork deleted)`}, ${fromFork},
-        ${pr?.draft ?? false}, ${state}, ${now}::timestamptz,
-        ${state === 'open' ? null : now}::timestamptz, ${now}::timestamptz)
-      ON CONFLICT (repository_id, number) DO UPDATE SET
-        title = EXCLUDED.title,
-        head_sha = EXCLUDED.head_sha,
-        head_ref = EXCLUDED.head_ref,
-        base_ref = EXCLUDED.base_ref,
-        head_repository = EXCLUDED.head_repository,
-        from_fork = EXCLUDED.from_fork,
-        draft = EXCLUDED.draft,
-        state = EXCLUDED.state,
-        -- Only ever set, never cleared: a reopened pull request keeps the
-        -- record of when it closed, and "closed_at in the past on an open pull
-        -- request" is answerable by reading state rather than by losing the
-        -- timestamp.
-        closed_at = CASE WHEN EXCLUDED.state = 'open' THEN pull_requests.closed_at
-                         ELSE coalesce(pull_requests.closed_at, EXCLUDED.closed_at) END,
-        -- THE FORK APPROVAL IS VOID THE MOMENT THE HEAD MOVES. A maintainer
-        -- approved one commit after reading it; the next push is code nobody
-        -- looked at, and carrying the approval forward would be the whole
-        -- attack this column exists to stop. Kept only while the head is
-        -- unchanged.
-        approved_sha = CASE WHEN pull_requests.approved_sha = EXCLUDED.head_sha
-                            THEN pull_requests.approved_sha ELSE NULL END,
-        approved_by = CASE WHEN pull_requests.approved_sha = EXCLUDED.head_sha
-                           THEN pull_requests.approved_by ELSE NULL END,
-        approved_at = CASE WHEN pull_requests.approved_sha = EXCLUDED.head_sha
-                           THEN pull_requests.approved_at ELSE NULL END,
-        updated_at = EXCLUDED.updated_at
-      RETURNING id`)
-    return { id: rows[0]!.id, orgId: repo.org_id, repository, fromFork }
+    const row = await storePullRequest(deps, db, repo, {
+      number,
+      title: pr?.title ?? null,
+      headSha,
+      headRef: pr?.head?.ref ?? '',
+      baseRef: pr?.base?.ref ?? '',
+      headRepository: pr?.head?.repo?.full_name ?? null,
+      baseRepository: repository,
+      draft: pr?.draft ?? false,
+      state: pr?.merged ? 'merged' : pr?.state === 'closed' ? 'closed' : 'open',
+    }, undefined, withdrawn ? 'none' : 'keep')
+    return { id: row!, orgId: repo.org_id }
   })
 
   if (!stored) {
@@ -391,15 +468,6 @@ async function handlePullRequest(
         return {
           handled: true,
           detail: `${label || 'a label'} is not the approval label`,
-          orgId: stored.orgId,
-        }
-      }
-      if (action === 'labeled') {
-        await approveFork(deps, login, stored.id, headSha, payload.sender?.login ?? null)
-        const outcome = await startGeneration(deps, login, stored.id, headSha)
-        return {
-          handled: true,
-          detail: `${shortSha(headSha)} approved, ${outcome}`,
           orgId: stored.orgId,
         }
       }
@@ -443,23 +511,288 @@ async function handlePullRequest(
   }
 }
 
-async function approveFork(
+/** How old an event about a pull request or a run may be before GitHub is asked how things are now.
+ *  GitHub's own queue can hold one back for minutes, and nothing else tells. */
+const LATE_AFTER_MS = 60 * 1000
+
+/** Since when an event has been waiting to be handled, or null when it is fresh. */
+function lateSince(late: Date | null, raw: Record<string, unknown>, now: Date): Date | null {
+  const about = (raw.pull_request ?? raw.workflow_run) as { updated_at?: unknown } | undefined
+  const stamped = about?.updated_at
+  const at = typeof stamped === 'string' ? new Date(stamped) : null
+  const old = at && now.getTime() - at.getTime() > LATE_AFTER_MS ? at : null
+  if (late && old) return old < late ? old : late
+  return late ?? old
+}
+
+/** The one event that gives an approval. */
+function approvesFork(raw: Record<string, unknown>): boolean {
+  const label = (raw.label as { name?: unknown } | undefined)?.name
+  return raw.action === 'labeled' && label === FORK_APPROVAL_LABEL
+}
+
+/**
+ * A pull request event that arrived late, or that approves a fork.
+ *
+ * WHAT HAPPENED IS OLD, AND WHAT IS TRUE IS ASKED OF GITHUB. The payload of an
+ * "opened" that failed and came back an hour later says the pull request is open
+ * at its first commit. Written down as it stands, that reopens one that was
+ * merged since, or moves the check back to a commit nobody is looking at. So the
+ * event only says that something about this pull request was missed, and the
+ * pull request is brought to the state GitHub gives for it now.
+ *
+ * THE ANSWER CAN GO OLD TOO. A "closed" can be handled between the question and
+ * the write. The write therefore names the row it saw before asking, and when
+ * somebody has written since, the question is asked again.
+ *
+ * AN APPROVAL OF A FORK HOLDS ONLY WHILE THE LABEL IS THERE, FOR EXACTLY THE
+ * COMMIT IT WAS GIVEN FOR. That is checked on every late event and not only on
+ * the ones about the label, because the event that took it off may be one that
+ * never arrives. It is given on one of them alone, "labeled", late or not, for the
+ * commit in its payload: that is what the maintainer read, and the commit GitHub
+ * names now is one they may never have seen.
+ *
+ * NOBODY TO ASK IS A FAILURE. When GitHub does not answer this throws, the event
+ * stays unhandled, and the old text is not believed instead.
+ */
+async function bringUpToDate(
   deps: LifecycleDeps,
   login: string,
+  raw: Record<string, unknown>,
+  late: Date | null,
+): Promise<DeliveryResult> {
+  const payload = raw as unknown as PullRequestPayload
+  const action = typeof payload.action === 'string' ? payload.action : ''
+  const name = payload.repository?.full_name
+  const number = payload.pull_request?.number ?? payload.number
+  const eventSha = payload.pull_request?.head?.sha
+  const since = late ?? deps.clock.now()
+  if (!name || typeof number !== 'number' || !eventSha) {
+    return { handled: false, detail: 'no pull request in the payload', orgId: null }
+  }
+  const githubId = typeof payload.repository?.id === 'number' ? payload.repository.id : null
+
+  for (let tries = 0; tries < 3; tries += 1) {
+    const before = await deps.pool.withGitHubAccount(login, async (db) => {
+      // By id first, because the name in an old payload may be the old name.
+      const repos = await db.execute<RepositoryRow>(sql`
+        SELECT id, org_id, full_name FROM repositories
+        WHERE github_id = ${githubId} OR full_name = ${name}
+        ORDER BY (github_id = ${githubId}) DESC NULLS LAST, archived_at NULLS FIRST LIMIT 1`)
+      const repo = repos[0]
+      if (!repo) return null
+      const rows = await db.execute<{ version: string }>(sql`
+        SELECT xmin::text AS version FROM pull_requests
+        WHERE repository_id = ${repo.id}::uuid AND number = ${number}`)
+      return {
+        repo,
+        version: rows[0]?.version ?? null,
+        installationId: await installationFor(db, repo.full_name),
+      }
+    })
+    if (!before || before.installationId === null) {
+      const claimed = (raw.installation as { id?: unknown } | undefined)?.id
+      if (typeof claimed === 'number' && (await deps.api.installationNow(claimed)).state === 'live') {
+        // The event that would have told us about it is missing as well, and the
+        // two come back in any order. Failing keeps this one in the queue.
+        throw new Error(`${name} is covered by a live installation that is not recorded here yet`)
+      }
+      return {
+        handled: before !== null,
+        detail: before
+          ? `the App is no longer installed on ${name}, so nothing was started`
+          : `${name} is not a repository this control plane knows about`,
+        orgId: before?.repo.org_id ?? null,
+      }
+    }
+    const { repo, installationId } = before
+    const orgId = repo.org_id
+
+    let now = await deps.api.pullRequestNow(installationId, repo.full_name, number)
+    // The label was put on a moment ago and the answer can be a moment behind.
+    for (let waited = 1; !late && now && !now.labels.includes(FORK_APPROVAL_LABEL) && waited < 3; waited += 1) {
+      await deps.clock.sleep(1000 * waited)
+      now = await deps.api.pullRequestNow(installationId, repo.full_name, number)
+    }
+    if (!now) {
+      return { handled: true, detail: `GitHub no longer has pull request ${number}`, orgId }
+    }
+    const open = !now.merged && now.state === 'open'
+    const baseRepository = now.base.repository ?? repo.full_name
+    const fork = now.head.repository === null || now.head.repository !== baseRepository
+    const labelled = now.labels.includes(FORK_APPROVAL_LABEL)
+    const isApproval = approvesFork(raw)
+    const approves = isApproval && labelled && open && now.head.sha === eventSha
+    const stored = await deps.pool.withGitHubAccount(login, async (db) => {
+      const id = await storePullRequest(
+        deps, db, repo,
+        {
+          number,
+          title: now.title,
+          headSha: now.head.sha,
+          headRef: now.head.ref,
+          baseRef: now.base.ref,
+          headRepository: now.head.repository,
+          baseRepository,
+          draft: now.draft,
+          state: now.merged ? 'merged' : now.state,
+        },
+        { version: before.version },
+        approves ? { by: payload.sender?.login ?? null } : labelled ? 'keep' : 'none',
+      )
+      return id === null ? null : pullRequestById(db, id)
+    })
+    if (!stored) continue
+    const id = stored.id
+
+    const said = (detail: string): DeliveryResult => ({
+      handled: true,
+      detail: late ? `${action} arrived late: ${detail}` : detail,
+      orgId,
+    })
+    if (!open) {
+      const how = now.merged ? 'merged' : 'closed'
+      await stopWork(deps, login, id, `the pull request was ${how}`, since)
+      return said(`the pull request is ${how} now, so nothing was started`)
+    }
+    if (now.draft) {
+      await stopWork(deps, login, id, 'the pull request went back to draft', since)
+      return said('the pull request is a draft now, so nothing was started')
+    }
+
+    const waits = fork && stored.approved_sha !== now.head.sha
+    // Whatever is still going on this fork was approved once and is not now.
+    if (waits) await stopWork(deps, login, id, 'its newest commit is not approved', since)
+    const outcome = await startGeneration(deps, login, id, now.head.sha, since)
+    if (waits) {
+      // The label is a maintainer's, and nobody would send it again if this one
+      // were taken as done. Late, GitHub's answer is the end of it.
+      if (!late && isApproval && now.head.sha === eventSha) {
+        throw new Error(`GitHub does not show the approval label on pull request ${number} yet`)
+      }
+      return said(
+        isApproval && now.head.sha !== eventSha
+          ? `the approval was for ${shortSha(eventSha)}, which is no longer the head, so nothing was approved`
+          : `${shortSha(now.head.sha)} is not approved`,
+      )
+    }
+    // Only when an event was lost. The label starts a run of its own, and at this
+    // moment GitHub may still name only the earlier run, which was refused for want
+    // of the label. That run would be refused again, and end the check with it.
+    const again = late
+      ? await rerunWhatCameTooEarly(deps, login, installationId, repo.full_name, id, now.head.sha)
+      : null
+    return said([approves ? `${shortSha(eventSha)} approved` : '', outcome, again ?? ''].filter(Boolean).join(', '))
+  }
+  throw new Error(`pull request ${number} of ${name} kept changing while an event about it was being read`)
+}
+
+/**
+ * Runs the customer's workflow again when it finished before its check existed.
+ *
+ * The event that opens the check and the workflow start together. When the event
+ * was lost, the job asked for its credential, was told that no check is waiting,
+ * and ended without reporting. A check opened after that would wait for a report
+ * nobody is going to send. Only a first attempt, so it happens once.
+ */
+async function rerunWhatCameTooEarly(
+  deps: LifecycleDeps,
+  login: string,
+  installationId: number,
+  repository: string,
   pullRequestId: string,
   headSha: string,
-  by: string | null,
-): Promise<void> {
-  await deps.pool.withGitHubAccount(login, async (db) => {
-    // Fenced on the head. A label delivery that arrives after a push would
-    // otherwise approve a commit whose contents the labeller never saw, which
-    // is the ordering an attacker would arrange on purpose.
-    await db.execute(sql`
-      UPDATE pull_requests
-      SET approved_sha = ${headSha}, approved_by = ${by}, approved_at = ${deps.clock.now().toISOString()},
-          updated_at = ${deps.clock.now().toISOString()}
-      WHERE id = ${pullRequestId}::uuid AND head_sha = ${headSha}`)
+): Promise<string | null> {
+  const generationId = await deps.pool.withGitHubAccount(login, async (db) => {
+    const rows = await db.execute<{ id: string }>(sql`
+      SELECT id FROM pr_generations
+      WHERE pull_request_id = ${pullRequestId}::uuid AND head_sha = ${headSha}
+        AND state = 'queued' AND workflow_run_id IS NULL`)
+    return rows[0]?.id ?? null
   })
+  if (!generationId) return null
+  let run: CommitRun | undefined
+  try {
+    run = (await deps.api.workflowRunsFor(installationId, repository, headSha)).find(isTheAntifailureWorkflow)
+  } catch (err) {
+    // Nothing is lost by not knowing: the check waits, and its deadline ends it.
+    return describeApiFailure(err, 'look for the workflow run of this commit')
+  }
+  if (!run || run.status !== 'completed' || run.conclusion === 'skipped' || run.conclusion === 'cancelled') {
+    return null
+  }
+  const started = await runAgain(deps, login, installationId, repository, generationId, headSha, run)
+  if (started !== 'unwanted') {
+    return started === 'started'
+      ? `and run ${run.id}, which finished before the check existed, was started again`
+      : `and run ${run.id} is running again already`
+  }
+  const orgId = await deps.pool.withGitHubAccount(login, async (db) => (await generationById(db, generationId))?.org_id)
+  return (await concludeUnclaimed(deps, login, orgId!, generationId, headSha, run)).detail
+}
+
+/**
+ * Starts a finished workflow run again for a check that came too late for it.
+ *
+ * It spends the customer's minutes and runs the code of the commit, so it asks
+ * at the last moment whether anybody still wants the answer: the check is still
+ * waiting and nobody has claimed it, the pull request is open at this very
+ * commit, and a fork is approved for it. For a fork GitHub is asked whether the
+ * label is still on, because the event that took it off may never have arrived.
+ *
+ * 'running' is not 'unwanted'. Two late events can want this at once, GitHub
+ * refuses the second start, and ending the check then would take the credential
+ * from the attempt the first one started.
+ */
+async function runAgain(
+  deps: LifecycleDeps,
+  login: string,
+  installationId: number,
+  repository: string,
+  generationId: string,
+  headSha: string,
+  run: { id: number; runAttempt: number | null },
+): Promise<'started' | 'running' | 'unwanted'> {
+  const running = async (): Promise<boolean> => {
+    const now = await deps.api.workflowRun(installationId, repository, run.id)
+    return now !== null && now.status !== 'completed'
+  }
+  if (run.runAttempt !== 1) return (await running()) ? 'running' : 'unwanted'
+  const [wanted] = await deps.pool.withGitHubAccount(login, (db) =>
+    db.execute<{ number: number; from_fork: boolean }>(sql`
+      SELECT p.number, p.from_fork FROM pr_generations g JOIN pull_requests p ON p.id = g.pull_request_id
+      WHERE g.id = ${generationId}::uuid AND g.state = 'queued' AND g.workflow_run_id IS NULL
+        AND g.head_sha = ${headSha} AND p.head_sha = ${headSha}
+        AND p.state = 'open' AND NOT p.draft
+        AND (NOT p.from_fork OR p.approved_sha = ${headSha})`),
+  )
+  if (!wanted) return 'unwanted'
+  if (wanted.from_fork && !(await stillApproved(deps, installationId, repository, wanted.number, headSha))) {
+    return 'unwanted'
+  }
+  try {
+    await deps.api.rerunWorkflowRun(installationId, repository, run.id)
+    return 'started'
+  } catch (err) {
+    console.warn(`github: ${describeApiFailure(err, `start run ${run.id} again`)}`)
+    return (await running()) ? 'running' : 'unwanted'
+  }
+}
+
+/** Whether GitHub has the approval label on a pull request that is open at this
+ *  very commit, now. The commit it was given for is what is stored here. */
+async function stillApproved(
+  deps: LifecycleDeps,
+  installationId: number,
+  repository: string,
+  number: number,
+  headSha: string,
+): Promise<boolean> {
+  const now = await deps.api.pullRequestNow(installationId, repository, number)
+  return (
+    now !== null && now.state === 'open' && !now.merged && now.head.sha === headSha &&
+    now.labels.includes(FORK_APPROVAL_LABEL)
+  )
 }
 
 async function withdrawFork(
@@ -480,6 +813,47 @@ async function withdrawFork(
 // Starting and stopping work
 // ---------------------------------------------------------------------------
 
+/** What the check on a fork says until somebody has read the commit. */
+function howToApprove(headSha: string): string {
+  return (
+    `This pull request is from a fork, and ${shortSha(headSha)} has not been approved. ` +
+    `A maintainer who has read this exact commit adds the \`${FORK_APPROVAL_LABEL}\` label, ` +
+    `and the approval covers that commit alone: the next push withdraws it. ` +
+    `A fork's own job cannot report a result whatever is granted, because GitHub gives ` +
+    `it a read-only token and no workflow identity, so after approving, start a run from ` +
+    `the console or from the Actions tab.`
+  )
+}
+
+/** Whether the generation already there goes back to the queue. */
+function requeue(cancelledBefore: string | null) {
+  return sql`EXCLUDED.state = 'queued' AND (pr_generations.state = 'blocked'
+    OR (pr_generations.state = 'cancelled'
+        AND (${cancelledBefore}::timestamptz IS NULL
+             OR pr_generations.finished_at <= ${cancelledBefore}::timestamptz)))`
+}
+
+/**
+ * Generations that were stopped since an event first arrived.
+ *
+ * Stopping one is a write here and then two things outside it: asking for the
+ * teardown and publishing the check. An attempt that died between them has done
+ * the first and not the others, and the next attempt finds nothing left to stop.
+ * So a repeat finishes these too. Both halves are safe to do twice.
+ */
+async function cancelledSince(
+  db: Db,
+  pullRequestId: string,
+  since: Date,
+  exceptHead: string | null = null,
+): Promise<{ id: string; workflow_run_id: string | null }[]> {
+  return db.execute<{ id: string; workflow_run_id: string | null }>(sql`
+    SELECT id, workflow_run_id::text AS workflow_run_id FROM pr_generations
+    WHERE pull_request_id = ${pullRequestId}::uuid AND state = 'cancelled'
+      AND finished_at >= ${since.toISOString()}::timestamptz
+      AND (${exceptHead}::text IS NULL OR head_sha <> ${exceptHead})`)
+}
+
 /**
  * Makes sure there is exactly one generation for this head, and supersedes any
  * older one.
@@ -495,6 +869,7 @@ async function startGeneration(
   login: string,
   pullRequestId: string,
   headSha: string,
+  late: Date | null = null,
 ): Promise<string> {
   const deadlineMs = deps.deadlineMs ?? DEFAULT_DEADLINE_MS
   const now = deps.clock.now()
@@ -538,17 +913,19 @@ async function startGeneration(
         AND head_sha <> ${headSha}
         AND state IN ('queued', 'running')
       RETURNING id, workflow_run_id::text AS workflow_run_id`)
+      if (late) superseded.push(...(await cancelledSince(db, pullRequestId, late, headSha)))
+
+      // A late event may put a cancelled check back in the queue only if it was
+      // cancelled before the event happened, because then the event is what came
+      // after. Two minutes are allowed for the two to be recorded in the other
+      // order. Cancelled later than that, something newer decided it.
+      const mayRequeue = late ? new Date(late.getTime() + 2 * 60 * 1000).toISOString() : null
 
       // The fork gate. Blocked rather than refused, because refusing the delivery
       // would leave the pull request with no check at all and nothing saying why.
       const blocked =
         pr.from_fork && pr.approved_sha !== headSha
-          ? `This pull request is from a fork, and ${shortSha(headSha)} has not been approved. ` +
-            `A maintainer who has read this exact commit adds the \`${FORK_APPROVAL_LABEL}\` label, ` +
-            `and the approval covers that commit alone: the next push withdraws it. ` +
-            `A fork's own job cannot report a result whatever is granted, because GitHub gives ` +
-            `it a read-only token and no workflow identity, so after approving, start a run from ` +
-            `the console or from the Actions tab.`
+          ? howToApprove(headSha)
           : null
 
       const rows = await db.execute<{
@@ -580,17 +957,17 @@ async function startGeneration(
       -- lose an answer somebody may already have read.
       ON CONFLICT (pull_request_id, head_sha) DO UPDATE SET
         state = CASE
-          WHEN pr_generations.state IN ('blocked', 'cancelled') AND EXCLUDED.state = 'queued'
+          WHEN ${requeue(mayRequeue)}
           THEN 'queued'::pr_generation_state
           ELSE pr_generations.state END,
         detail = CASE
-          WHEN pr_generations.state IN ('blocked', 'cancelled') AND EXCLUDED.state = 'queued'
+          WHEN ${requeue(mayRequeue)}
           THEN NULL ELSE pr_generations.detail END,
         finished_at = CASE
-          WHEN pr_generations.state IN ('blocked', 'cancelled') AND EXCLUDED.state = 'queued'
+          WHEN ${requeue(mayRequeue)}
           THEN NULL ELSE pr_generations.finished_at END,
         deadline_at = CASE
-          WHEN pr_generations.state IN ('blocked', 'cancelled') AND EXCLUDED.state = 'queued'
+          WHEN ${requeue(mayRequeue)}
           THEN EXCLUDED.deadline_at ELSE pr_generations.deadline_at END,
         updated_at = ${now.toISOString()}
       RETURNING id, state::text AS state, attempt`)
@@ -608,8 +985,8 @@ async function startGeneration(
   if ('skip' in decision) return decision.skip
 
   // The stopping happens outside the transaction, because it reaches GitHub.
-  for (const old of decision.superseded) {
-    await requestTeardownFor(deps, login, old.id, 'superseded by a newer commit')
+  for (const old of unique(decision.superseded)) {
+    await requestTeardownFor(deps, login, old.id, 'superseded by a newer commit', late !== null)
     await publish(deps, login, old.id)
   }
 
@@ -629,10 +1006,11 @@ async function stopWork(
   login: string,
   pullRequestId: string,
   reason: string,
+  late: Date | null = null,
 ): Promise<void> {
   const now = deps.clock.now()
-  const stopped = await deps.pool.withGitHubAccount(login, async (db) =>
-    db.execute<{ id: string }>(sql`
+  const stopped = await deps.pool.withGitHubAccount(login, async (db) => {
+    const rows = await db.execute<{ id: string }>(sql`
       UPDATE pr_generations
       SET state = 'cancelled',
           detail = ${`Stopped because ${reason}.`},
@@ -649,11 +1027,12 @@ async function stopWork(
       -- stop.
       WHERE pull_request_id = ${pullRequestId}::uuid
         AND state IN ('queued', 'running')
-      RETURNING id`),
-  )
+      RETURNING id`)
+    return late ? [...rows, ...(await cancelledSince(db, pullRequestId, late))] : rows
+  })
 
-  for (const generation of stopped) {
-    await requestTeardownFor(deps, login, generation.id, reason)
+  for (const generation of unique(stopped)) {
+    await requestTeardownFor(deps, login, generation.id, reason, late !== null)
     await publish(deps, login, generation.id)
   }
 }
@@ -681,6 +1060,7 @@ interface WorkflowRunPayload {
      *  first", because acting on a guessed 1 would throw away the delivery of
      *  the attempt that is actually running. */
     run_attempt?: number
+    created_at?: string
   }
   repository?: { full_name?: string }
 }
@@ -702,10 +1082,15 @@ export function isTheAntifailureWorkflow(run: {
   return run.path === WORKFLOW_PATH || run.name === WORKFLOW_NAME
 }
 
+/** How long after its workflow run a check may be opened and still count as
+ *  opened with it. The two events leave GitHub within seconds of each other. */
+const CHECK_CAME_LATE_MS = 30 * 1000
+
 async function handleWorkflowRun(
   deps: LifecycleDeps,
   login: string,
   raw: Record<string, unknown>,
+  late: Date | null,
 ): Promise<DeliveryResult> {
   const payload = raw as unknown as WorkflowRunPayload
   const run = payload.workflow_run
@@ -727,15 +1112,16 @@ async function handleWorkflowRun(
       state: GenerationState
       workflow_run_id: string | null
       reported_by: string | null
+      queued_at: Date | string
     }>(sql`
       SELECT g.id, g.state::text AS state, g.workflow_run_id::text AS workflow_run_id,
-             g.reported_by
+             g.reported_by, g.queued_at
       FROM pr_generations g JOIN pull_requests p ON p.id = g.pull_request_id
       WHERE p.repository_id = ${repo.id}::uuid AND g.head_sha = ${headSha}
       ORDER BY g.queued_at DESC LIMIT 1`)
     const generation = rows[0]
-    if (!generation) return { orgId: repo.org_id, generation: null }
-    return { orgId: repo.org_id, generation }
+    if (!generation) return { orgId: repo.org_id, generation: null, installationId: null }
+    return { orgId: repo.org_id, generation, installationId: await installationFor(db, repository) }
   })
 
   if (!found) {
@@ -756,6 +1142,36 @@ async function handleWorkflowRun(
     }
   }
   const generationId = found.generation.id
+
+  // "Completed", heard late, may be about a run that has been started again since.
+  // Ending the check on it would withdraw the credential the new attempt is about
+  // to report with.
+  if (
+    late && payload.action === 'completed' && found.installationId !== null &&
+    (found.generation.state === 'queued' || found.generation.state === 'running')
+  ) {
+    let now: Awaited<ReturnType<RepositoryApi['workflowRun']>>
+    try {
+      now = await deps.api.workflowRun(found.installationId, repository, run.id)
+    } catch (err) {
+      if (!(err instanceof GitHubPermissionError)) throw err
+      // Asking again would be refused again. The deadline ends this check, and
+      // what it then says is true.
+      return { handled: true, detail: `whether run ${run.id} is over is unknown: ${err.message}`, orgId: found.orgId }
+    }
+    const attempt = typeof run.run_attempt === 'number' ? run.run_attempt : null
+    if (
+      now &&
+      (now.status !== 'completed' ||
+        (now.runAttempt !== null && attempt !== null && now.runAttempt > attempt))
+    ) {
+      return {
+        handled: true,
+        detail: `run ${run.id} was started again since, so its earlier end decides nothing`,
+        orgId: found.orgId,
+      }
+    }
+  }
 
   // A RUN THIS CONTROL PLANE WAS NEVER TOLD ABOUT HAS NO STANDING TO SAY
   // ANYTHING ABOUT THE COMMIT, AND THIS IS THE DEFECT THIS GUARD EXISTS FOR.
@@ -801,6 +1217,26 @@ async function handleWorkflowRun(
       run.conclusion !== 'skipped' &&
       run.conclusion !== 'cancelled'
     ) {
+      // Unless it could not have claimed anything, because the check was opened
+      // long after the run began. That is an event of ours that was lost and came
+      // back, and the run is started again instead of being blamed.
+      const began = new Date(run.created_at ?? NaN).getTime()
+      const opened = new Date(found.generation.queued_at).getTime()
+      if (opened - began > CHECK_CAME_LATE_MS && found.installationId !== null) {
+        const started = await runAgain(deps, login, found.installationId, repository, generationId, headSha, {
+          id: run.id, runAttempt: run.run_attempt ?? null,
+        })
+        if (started !== 'unwanted') {
+          return {
+            handled: true,
+            detail:
+              started === 'started'
+                ? `run ${run.id} began before the check on ${shortSha(headSha)} existed, so it was started again`
+                : `run ${run.id} is running again already`,
+            orgId: found.orgId,
+          }
+        }
+      }
       return concludeUnclaimed(deps, login, found.orgId, generationId, headSha, run)
     }
     return {
@@ -1053,6 +1489,132 @@ interface CheckRunPayload {
   repository?: { full_name?: string }
 }
 
+interface Rerequested extends Record<string, unknown> {
+  id: string
+  org_id: string
+  number: number
+  from_fork: boolean
+  approved_sha: string | null
+  state: GenerationState
+  workflow_run_id: string | null
+  finished_at: Date | string | null
+  pr_state: string
+  pr_head: string
+}
+
+/**
+ * The one check that Re-run was pressed on.
+ *
+ * TWO PULL REQUESTS CAN HAVE THE SAME COMMIT. Anybody can push ours to a fork and
+ * open one from there, and that must not decide about ours. So the check GitHub
+ * names is the one that counts. "Re-run all checks" names only the commit, and an
+ * earlier attempt's check is not kept here, and then it is one that may run before
+ * one that may not, an open one before a closed one, and ours before a fork's.
+ */
+async function rerequestedCheck(
+  deps: LifecycleDeps,
+  login: string,
+  repository: string,
+  headSha: string,
+  checkRunId: number | null,
+): Promise<{ row: Rerequested; installationId: number | null } | null> {
+  return deps.pool.withGitHubAccount(login, async (db) => {
+    const rows = await db.execute<Rerequested>(sql`
+      SELECT g.id, g.org_id, p.number, p.from_fork, p.approved_sha, g.state::text AS state,
+             g.workflow_run_id::text AS workflow_run_id, g.finished_at, p.state AS pr_state, p.head_sha AS pr_head
+      FROM pr_generations g
+      JOIN pull_requests p ON p.id = g.pull_request_id
+      JOIN repositories r ON r.id = p.repository_id
+      WHERE r.full_name = ${repository} AND g.head_sha = ${headSha}
+      -- A check id can be missing on either side, and then it says nothing. Left as
+      -- null it would sort behind the false of a fork that has one.
+      ORDER BY coalesce(g.check_run_id = ${checkRunId}::bigint, false) DESC,
+               (NOT p.from_fork OR p.approved_sha IS NOT DISTINCT FROM g.head_sha) DESC,
+               (p.state = 'open' AND p.head_sha = g.head_sha) DESC,
+               p.from_fork, g.queued_at DESC
+      LIMIT 1`)
+    return rows[0] ? { row: rows[0], installationId: await installationFor(db, repository) } : null
+  })
+}
+
+/**
+ * Whether Re-run was pressed on the commit of a fork that nobody has approved.
+ *
+ * Whoever presses it may push to the repository, and still does not mean "I have
+ * read this stranger's code". So a fork needs its approval here as it does on a
+ * push: for exactly this commit, while it is the head of an open pull request, and
+ * with the label on at GitHub now. Without it nothing is started, and the check
+ * says how to approve.
+ */
+async function rerequestNeedsApproval(
+  deps: LifecycleDeps,
+  login: string,
+  repository: string,
+  headSha: string,
+  { row: found, installationId }: { row: Rerequested; installationId: number | null },
+): Promise<DeliveryResult | null> {
+  if (!found.from_fork) return null
+  if (
+    found.approved_sha === headSha && installationId !== null &&
+    (await stillApproved(deps, installationId, repository, found.number, headSha))
+  ) {
+    return null
+  }
+  // A label cannot help there, and what its check says is how it ended.
+  if (found.pr_state !== 'open') {
+    return { handled: true, detail: `pull request ${found.number} is ${found.pr_state}, so nothing was run again`, orgId: found.org_id }
+  }
+  await deps.pool.withGitHubAccount(login, async (db) => {
+    const now = deps.clock.now().toISOString()
+    await db.execute(sql`
+      UPDATE pr_generations
+      SET state = 'blocked', detail = ${howToApprove(headSha)}, verdict = NULL,
+          finished_at = coalesce(finished_at, ${now}), updated_at = ${now},
+          callback_hash = NULL, callback_expires_at = NULL
+      WHERE id = ${found.id}::uuid`)
+  })
+  await requestTeardownFor(deps, login, found.id, 'its commit is not approved', true)
+  await publish(deps, login, found.id)
+  return {
+    handled: true,
+    detail: `${shortSha(headSha)} is from a fork and not approved, so nothing was run again`,
+    orgId: found.org_id,
+  }
+}
+
+/**
+ * Whether a late press of Re-run has nothing left to do.
+ *
+ * Taken twice it would count a second attempt and void the credential of the job
+ * the first one started, so that job's report would be refused. Taken after the
+ * check has run again, or after the pull request has moved on, it would spend a
+ * run on an answer nobody is waiting for.
+ */
+async function rerequestIsSettled(
+  deps: LifecycleDeps,
+  login: string,
+  repository: string,
+  headSha: string,
+  late: Date,
+  { row, installationId }: { row: Rerequested; installationId: number | null },
+): Promise<DeliveryResult | null> {
+  const settled = (detail: string): DeliveryResult => ({ handled: true, detail, orgId: row.org_id })
+  if (row.pr_state !== 'open' || row.pr_head !== headSha) {
+    return settled(`the pull request has moved on from ${shortSha(headSha)}, so nothing was run again`)
+  }
+  if (row.finished_at && new Date(row.finished_at) > late) {
+    return settled(`the check on ${shortSha(headSha)} has finished since, so nothing was run again`)
+  }
+  if ((row.state === 'queued' || row.state === 'running') && row.workflow_run_id && installationId !== null) {
+    const run = await deps.api.workflowRun(installationId, repository, Number(row.workflow_run_id))
+    if (run && run.status !== 'completed') {
+      await publish(deps, login, row.id)
+      return settled(`the check on ${shortSha(headSha)} is already running again`)
+    }
+  }
+  return null
+}
+
 /**
  * The Re-run button, in both of its shapes.
  *
@@ -1066,6 +1628,7 @@ async function handleRerequest(
   deps: LifecycleDeps,
   login: string,
   raw: Record<string, unknown>,
+  late: Date | null,
 ): Promise<DeliveryResult> {
   const payload = raw as unknown as CheckRunPayload
   if (payload.action !== 'rerequested') {
@@ -1086,6 +1649,15 @@ async function handleRerequest(
       orgId: null,
     }
   }
+
+  const pressed = await rerequestedCheck(deps, login, repository, headSha, payload.check_run?.id ?? null)
+  if (late && pressed) {
+    const settled = await rerequestIsSettled(deps, login, repository, headSha, late, pressed)
+    if (settled) return settled
+  }
+
+  const refused = pressed && (await rerequestNeedsApproval(deps, login, repository, headSha, pressed))
+  if (refused) return refused
 
   const reopened = await deps.pool.withGitHubAccount(login, async (db) => {
     const repo = await repositoryByName(db, repository)
@@ -1117,7 +1689,9 @@ async function handleRerequest(
       FROM pull_requests p
       WHERE p.id = g.pull_request_id
         AND p.repository_id = ${repo.id}::uuid
-        AND g.head_sha = ${headSha}
+        AND g.id = ${pressed?.row.id ?? null}::uuid
+        -- Again here, because the label can come off after the question above.
+        AND (NOT p.from_fork OR p.approved_sha = ${headSha})
       RETURNING g.id, g.workflow_run_id::text AS workflow_run_id, g.attempt`)
     return {
       orgId: repo.org_id,
@@ -1408,10 +1982,9 @@ interface PublishState {
  * the whole publish failing: `pull-requests: write` IS granted today and a
  * pull request with an explanation on it beats a pull request with silence.
  *
- * Nothing here throws. A publish that failed would fail the delivery, GitHub
- * would retry it, and the retry would be refused by the delivery ledger as a
- * replay, so a transient GitHub error would turn into a permanently
- * unpublished result.
+ * Nothing here throws. A publish that failed would fail the whole delivery
+ * after its work was already written, and the event would be handled a second
+ * time over a comment GitHub refused.
  */
 export async function publish(
   deps: LifecycleDeps,
@@ -1497,12 +2070,17 @@ async function loadPublishState(
 }
 
 /** What the title of the check needs from a stored result, beside its state. */
-export function titleFacts(counts: unknown): { accepted: boolean; comesAndGoes: number } {
+export function titleFacts(counts: unknown): {
+  accepted: boolean
+  comesAndGoes: number
+  somePassed: boolean
+} {
   const c = (counts ?? {}) as Partial<ReportCounts>
   return {
     accepted: Number(c.acceptedFailures ?? 0) > 0 || Number(c.unchecked ?? 0) > 0,
     // Only when that is the reason: anything unverified has the general title.
     comesAndGoes: Number(c.unverified ?? 0) > 0 ? 0 : Number(c.flaky ?? 0),
+    somePassed: Number(c.passed ?? 0) > 0 && !(Number(c.failed ?? 0) > 0),
   }
 }
 
@@ -1691,7 +2269,7 @@ export const WORKFLOW_ENGINE_TTL_MS = 6 * 60 * 60 * 1000
 export async function issueWorkflowEngineToken(
   deps: LifecycleDeps,
   login: string,
-  claim: { repository: string; workflowRunId: number | null },
+  claim: SignedWorkflow & { workflowRunId: number | null },
 ): Promise<{ token: string; expiresAt: Date } | { refused: string }> {
   const now = deps.clock.now()
   const expiresAt = new Date(now.getTime() + WORKFLOW_ENGINE_TTL_MS)
@@ -1721,9 +2299,9 @@ export async function issueWorkflowEngineToken(
 
   await deps.pool.withTenant({ orgId }, async (db) => {
     await db.execute(sql`
-      INSERT INTO engine_tokens (org_id, name, token_hash, prefix, kind, created_at, expires_at)
+      INSERT INTO engine_tokens (org_id, name, token_hash, prefix, kind, created_at, expires_at, workflow)
       VALUES (${orgId}::uuid, ${name.slice(0, 200)}, ${hash}, ${prefix}, 'engine',
-              ${now.toISOString()}, ${expiresAt.toISOString()})`)
+              ${now.toISOString()}, ${expiresAt.toISOString()}, ${claimsOf(claim)}::jsonb)`)
   })
 
   return { token, expiresAt }
@@ -2063,6 +2641,8 @@ async function requestTeardownFor(
   login: string,
   generationId: string,
   reason: string,
+  /** On a repeat, a request that was already carried out counts as made. */
+  repeat = false,
 ): Promise<void> {
   await deps.pool.withGitHubAccount(login, async (db) => {
     const rows = await db.execute<{
@@ -2093,7 +2673,8 @@ async function requestTeardownFor(
       -- four cancels and three confusing rows.
       WHERE NOT EXISTS (
         SELECT 1 FROM teardown_requests t
-        WHERE t.generation_id = ${generationId}::uuid AND t.state IN ('pending', 'leased'))`)
+        WHERE t.generation_id = ${generationId}::uuid
+          AND (${repeat}::boolean OR t.state IN ('pending', 'leased')))`)
   })
 }
 
@@ -2456,6 +3037,11 @@ export function waitingDetail(waitedMs: number): string {
 }
 
 // ---------------------------------------------------------------------------
+
+/** Each generation once, whichever of two questions found it. */
+function unique<T extends { id: string }>(rows: readonly T[]): T[] {
+  return [...new Map(rows.map((r) => [r.id, r])).values()]
+}
 
 /** One sentence about a GitHub failure, with no status code and no JSON body.
  *  Both of those reach a pull request comment, where they help nobody. */

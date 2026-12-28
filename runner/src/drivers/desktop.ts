@@ -37,8 +37,10 @@ import {
   type Action, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
 import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
-import { classify, type Attempt, type Cause } from '../verdict.ts';
-import { ModelPlanner } from '../model.ts';
+import { classify, failingAttempt, type Attempt, type Cause } from '../verdict.ts';
+import { forTask, ModelPlanner, guarded } from '../model.ts';
+import { ExpectationReader } from '../expect.ts';
+import { UsageMeter } from '../usage.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { childEnvironment } from './childenv.ts';
 import { NotImplementedError, type SurfaceDriver } from './driver.ts';
@@ -83,6 +85,8 @@ export interface DesktopJob {
   readonly planner?: Planner;
   readonly model?: import('../model.ts').ModelConfig;
   readonly complete?: import('../model.ts').Complete;
+  /** Hide secrets before taking an excerpt for the model or report. */
+  readonly hide?: (text: string) => string;
   /** learned is told the password an attempt makes up, as Job.learned is. */
   readonly learned?: (secrets: readonly string[]) => void;
   readonly live?: LiveSink;
@@ -183,7 +187,15 @@ async function runOneDesktop(
   const desc = { id: workflow.name, workflow: workflow.name, surface: 'desktop' as const };
   const attempts: Attempt[] = [];
   const steps: string[] = [];
+  // The steps of the attempt a flaky result reports, by the rule classify
+  // uses to pick its detail, so the two describe the same attempt.
+  let failingSteps: string[] | undefined;
   const tries = Math.max(1, job.attempts ?? 1);
+  const meter = new UsageMeter();
+  const deadline = workflow.maxMs === undefined ? undefined : started + workflow.maxMs;
+  const reader = job.model && !job.planner
+    ? new ExpectationReader({ ...forTask(job.model, workflow), deadline }, guarded(job.complete), meter, job.hide)
+    : undefined;
 
   for (let attempt = 1; attempt <= tries; attempt++) {
     const at = Date.now();
@@ -194,10 +206,11 @@ async function runOneDesktop(
       surface = await (job.open ?? openFor)(withEnvironmentAddress(job.app, job.baseURL));
       sink.agent(desc, 'live');
       const result = await attemptOnce(job, workflow, surface, attempt, taken, (text, url, action) =>
-        sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }));
+        sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter, reader);
       attempts.push({ cause: result.cause, detail: result.detail, durationMs: Date.now() - at });
       steps.length = 0;
       steps.push(...taken);
+      if (failingSteps === undefined && failingAttempt(attempts) === attempts.length - 1) failingSteps = [...taken];
       if (result.cause === 'succeeded') break;
     } catch (err) {
       // Everything that reaches here is the runner's own failure or the
@@ -214,14 +227,16 @@ async function runOneDesktop(
 
   const outcome = classify(attempts);
   sink.agent(desc, 'ended', outcome.verdict);
+  const usage = meter.snapshot();
   return {
     workflow: workflow.name,
     outcome,
-    steps,
+    steps: outcome.verdict === 'flaky' && failingSteps ? failingSteps : steps,
     evidence: { console: [], failed: [] },
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),
     finishedAt: new Date().toISOString(),
+    ...(usage ? { usage } : {}),
   };
 }
 
@@ -253,7 +268,7 @@ type EmitStep = (text: string, url?: string, action?: string) => void;
 
 async function attemptOnce(
   job: DesktopJob, workflow: Workflow, surface: AxSurface,
-  attempt: number, taken: string[], emit: EmitStep,
+  attempt: number, taken: string[], emit: EmitStep, meter: UsageMeter, reader: ExpectationReader | undefined,
 ): Promise<AttemptResult> {
   // The first read is watched until it stops moving, and every verdict that
   // is not a pass is preceded by watching for a change. Both draw on one
@@ -273,8 +288,10 @@ async function attemptOnce(
   const identity = freshIdentity(`${workflow.name}-${attempt}-${Date.now()}`);
   job.learned?.([identity.password]);
   const deterministic = new DeterministicPlanner(identity);
-  const planner = job.planner
-    ?? (job.model ? new ModelPlanner(job.model, job.complete, deterministic) : deterministic);
+  const planner: Planner = job.planner
+    ?? (job.model
+      ? new ModelPlanner(forTask(job.model, workflow), guarded(job.complete), deterministic, undefined, meter, reader)
+      : deterministic);
 
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
@@ -284,7 +301,8 @@ async function attemptOnce(
 
     switch (action.kind) {
       case 'done':
-        return { cause: 'succeeded', detail: action.why };
+        if (!planner.read) return { cause: 'succeeded', detail: action.why };
+        return finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide);
       case 'stuck': {
         // Not yet a verdict. A planner that finds nothing to press may be
         // looking at a screen that has not finished drawing, and that looks
@@ -296,9 +314,12 @@ async function attemptOnce(
           snapshot = settled.snapshot;
           continue;
         }
-        return withSettling(finalJudgement(workflow, settled.snapshot, action.why, taken), settled);
+        return withSettling(finalJudgement(
+          workflow, settled.snapshot, action.why, taken,
+          await planner.read?.(workflow, settled.snapshot), job.hide), settled);
       }
       case 'fill':
+        job.complete?.typed?.(action.value);
         await surface.fill(action.field, action.value);
         record(`Fill ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'fill');
         break;
@@ -329,5 +350,7 @@ async function attemptOnce(
   // The same patience before the budget's verdict: the last press is the one
   // whose effect has had the least time to draw.
   const settled = await patience.beforeVerdict(read, snapshot);
-  return withSettling(stepsExhausted(workflow, settled.snapshot, limit, taken), settled);
+  return withSettling(stepsExhausted(
+    workflow, settled.snapshot, limit, taken,
+    await planner.read?.(workflow, settled.snapshot), job.hide), settled);
 }

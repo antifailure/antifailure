@@ -121,7 +121,7 @@ func TestPlacement_IsRefusedWithoutTheLicenceAndSaysWhichFeature(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, aferrors.Coded(aferrors.AFEE011))
 	require.Contains(t, err.Error(), "multi_runtime")
-	require.Contains(t, err.Error(), "2 places to run environments")
+	require.Contains(t, err.Error(), "2 places to run app copies")
 }
 
 func TestPlacement_IsRefusedWhenTheLicenceCarriesEveryOtherFeature(t *testing.T) {

@@ -103,7 +103,7 @@ export default function ExitsPage() {
                       This organization is on the {exits.organization.plan} plan. This installation needs the {exits.hostedRequiredPlan} plan.
                     </p>
                     <p className="mt-1 max-w-[62ch] text-[12.5px] leading-6 text-muted">
-                      Environments, runs, masking, network rules and the audit log are closed
+                      App copies, runs, masking, network rules and the audit log are closed
                       until you subscribe. Everything on this page stays open.
                     </p>
                   </div>
@@ -118,7 +118,7 @@ export default function ExitsPage() {
                     </p>
                   </div>
                 )}
-                <dl className="grid grid-cols-1 gap-4 px-4 py-4 sm:grid-cols-2 lg:grid-cols-4">
+                <dl className="grid grid-cols-2 gap-4 px-4 py-4 lg:grid-cols-4">
                   <Fact label="Organization">{exits.organization.name}</Fact>
                   {/* Shown because it is the confirmation. `deletion.request`
                       refuses anything that is not this exact string, and the

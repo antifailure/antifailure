@@ -26,3 +26,24 @@ func TestImageSources_SetupNamesThemToo(t *testing.T) {
 	require.Contains(t, s.Assumed[1], "mail runs the published image acme/mail:1")
 	require.Contains(t, s.Assumed[2], "tool was left out")
 }
+
+func TestStartBuildEvidence(t *testing.T) {
+	res := &detect.Result{Draft: &schema.Manifest{Services: []schema.Service{{Name: "web", Port: 9000, Build: &schema.Build{Strategy: schema.BuildDockerfile, Dockerfile: "docker/Dockerfile", Target: "release"}}}}, Findings: []detect.Finding{{Kind: detect.KindPort, Evidence: "docker/Dockerfile", Value: "9000"}}}
+	lines := imageSources(res)
+	require.NotEmpty(t, lines)
+	require.Contains(t, lines[0].text, "docker/Dockerfile")
+	require.Contains(t, lines[0].text, "release")
+	require.Contains(t, lines[0].text, "9000")
+}
+
+func TestStartChoiceDropsOldArgs(t *testing.T) {
+	m := &schema.Manifest{Services: []schema.Service{{Name: "app", Args: []string{"serve"}}}}
+	require.True(t, applyAnswer(m, "service.app.command", "run"))
+	require.Empty(t, m.Services[0].Args)
+	require.Equal(t, "run", m.Services[0].Command)
+	m.Services[0].Args = []string{"serve"}
+	q := detect.Question{ID: "service.app.image", Image: "other/app:1"}
+	require.True(t, useImage(m, q, q.Image))
+	require.Empty(t, m.Services[0].Args)
+	require.Empty(t, m.Services[0].Command)
+}

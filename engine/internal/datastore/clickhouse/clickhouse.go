@@ -2,8 +2,11 @@ package clickhouse
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -11,6 +14,8 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/datastore"
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -41,6 +46,11 @@ const (
 	marker = "antifailure:1:"
 )
 
+// prefixOf says how the databases of each kind are called.
+var prefixOf = map[string]string{
+	"golden": goldenPrefix, "candidate": candidatePrefix, "branch": branchPrefix,
+}
+
 // Provider implements provider.Datastore, which is asserted here rather than
 // discovered at a call site: a method whose signature drifted from the
 // interface would otherwise be a provider nothing can be given.
@@ -58,11 +68,13 @@ var _ provider.Datastore = (*Provider)(nil)
 // would spend a minute of memory and startup on a store that answers in
 // milliseconds once it is up.
 type Provider struct {
-	name   string
-	server *client
-	clock  clock.Clock
+	ownUsers bool
+	name     string
+	server   *client
+	clock    clock.Clock
 	// progress receives a line per step of a refresh, and may be nil.
 	progress func(string)
+	owner    *dockerutil.Owner
 }
 
 // Options configure the provider.
@@ -71,6 +83,10 @@ type Options struct {
 	// goldens and the branches. Required: this provider does not start a
 	// server, it uses one.
 	ServerURL secrets.Value
+	// OwnUsers gives each branch a user that sees that branch alone, and its
+	// address names that user. The admin of ServerURL has to be able to make
+	// users. Without it a branch's address is the admin's.
+	OwnUsers bool
 	// Name is what this store is called in the environment and in the
 	// fidelity report, such as "events". Empty uses the engine name.
 	Name string
@@ -78,6 +94,9 @@ type Options struct {
 	Clock clock.Clock
 	// Progress receives a line per step, and may be nil.
 	Progress func(string)
+	// Owner is the checkout this works for. It is written on every branch, and a
+	// branch of another checkout is neither used nor dropped. Nil checks nothing.
+	Owner *dockerutil.Owner
 }
 
 // New returns a provider against one server.
@@ -97,7 +116,9 @@ func New(opts Options) (*Provider, error) {
 	if progress == nil {
 		progress = func(string) {}
 	}
-	return &Provider{name: name, server: c, clock: opts.Clock, progress: progress}, nil
+	return &Provider{
+		ownUsers: opts.OwnUsers, name: name, server: c, clock: opts.Clock, progress: progress, owner: opts.Owner,
+	}, nil
 }
 
 // Name identifies the datastore in output and in errors.
@@ -161,6 +182,9 @@ type meta struct {
 	// EnvID and From describe a branch.
 	EnvID string `json:"env_id,omitempty"`
 	From  string `json:"from,omitempty"`
+	// Labels hold the checkout that made a branch, as they do on a container. See
+	// dockerutil.LabelOwner.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 func (m meta) encode() string {
@@ -198,14 +222,15 @@ type database struct {
 
 // ours lists the databases this provider made, with their metadata.
 //
-// The marker in the comment decides, not the name. A developer's own database
-// called af_golden_things is not this provider's and is never in this list.
+// The marker in the comment and the name have to agree. A developer's own
+// database called af_golden_things has no marker, and a marker that says golden
+// on a branch is not one that this provider wrote.
 func (p *Provider) ours(ctx context.Context) ([]database, error) {
 	var out []database
 	err := p.server.rows(ctx,
 		"SELECT name, comment FROM system.databases ORDER BY name", nil, func(r [][]byte) error {
 			m, ok := decodeMeta(string(r[1]))
-			if !ok {
+			if !ok || !strings.HasPrefix(string(r[0]), prefixOf[m.Kind]) || prefixOf[m.Kind] == "" {
 				return nil
 			}
 			out = append(out, database{name: string(r[0]), meta: m})
@@ -323,13 +348,13 @@ func (p *Provider) loadSource(
 		return nil, err
 	}
 	for _, t := range tables {
-		p.progress(fmt.Sprintf("copying %s (%d rows) into the golden candidate", t.name, t.rows))
+		p.progress(fmt.Sprintf("copying %s (%d rows) into the new database copy", t.name, t.rows))
 		if err := copyTable(ctx, src, cand, t); err != nil {
 			return skips, err
 		}
 	}
 	for _, s := range skips {
-		p.progress(fmt.Sprintf("the golden does not hold %s: %s", s.Name, s.Reason))
+		p.progress(fmt.Sprintf("the database copy does not hold %s: %s", s.Name, s.Reason))
 	}
 	return skips, nil
 }
@@ -420,6 +445,101 @@ func (p *Provider) DestroyGolden(ctx context.Context, version string) error {
 	return p.dropDatabase(ctx, name)
 }
 
+// CheckBranch reports whether an environment has a branch here, and refuses one
+// that another checkout made.
+//
+// The name of a branch is made from the environment's, which two checkouts can
+// share. A branch without an owner was made by an older af and is refused too:
+// nobody can say whose rows it holds. A database of that name that this provider
+// has no record of counts as one without an owner.
+func (p *Provider) CheckBranch(ctx context.Context, envID string) (bool, error) {
+	return p.check(ctx, branchPrefix+shortHash(envID))
+}
+
+// refuse is the answer to who made a branch, from the record on it.
+func (p *Provider) refuse(ctx context.Context, name string, m meta) error {
+	if m.Kind != "branch" {
+		m.Labels = nil
+	}
+	return p.owner.Check(ctx, m.Labels, "the database "+name+" of the datastore "+p.name)
+}
+
+func (p *Provider) check(ctx context.Context, name string) (there bool, err error) {
+	record, there, err := p.record(ctx, name)
+	if err != nil || !there {
+		return false, err
+	}
+	m, _ := decodeMeta(record)
+	return true, p.refuse(ctx, name, m)
+}
+
+// record reads the comment of one database.
+func (p *Provider) record(ctx context.Context, name string) (comment string, there bool, err error) {
+	err = p.server.rows(ctx, "SELECT comment FROM system.databases WHERE name = {db:String}",
+		map[string]string{"db": name}, func(r [][]byte) error {
+			comment, there = string(r[0]), true
+			return nil
+		})
+	return comment, there, err
+}
+
+// dropBranch drops a branch that is this checkout's to drop.
+//
+// The server has no lock that two checkouts could share, and its DROP takes a
+// name and no condition. So the record is read again right before the drop. What
+// stays open is the time between those two statements: when, in that time, this
+// branch is removed by somebody else and another checkout makes one of the same
+// name, that new branch is dropped. Moving the database to a private name first
+// would close it, but would take a stranger's branch away to look at it.
+func (p *Provider) dropBranch(ctx context.Context, name string) error {
+	record, there, err := p.record(ctx, name)
+	if err != nil {
+		return err
+	}
+	if there {
+		m, _ := decodeMeta(record)
+		if err := p.refuse(ctx, name, m); err != nil {
+			return err
+		}
+	}
+	// First, so that an interrupted run leaves the database, by which the
+	// next one finds the rest. It goes without a database too: a user that an
+	// earlier run left opens nothing.
+	if err := p.dropUser(ctx, name); err != nil {
+		return err
+	}
+	if there {
+		err = p.dropSame(ctx, name, record)
+	} else if _, now, readErr := p.record(ctx, name); readErr != nil {
+		err = readErr
+	} else if now {
+		err = errMadeAgain
+	}
+	if errors.Is(err, errMadeAgain) {
+		// The user dropped above can be the new branch's. Its password follows from
+		// its name, so this makes the same user.
+		err = errors.Join(err, p.ensureUser(ctx, name))
+	}
+	return err
+}
+
+var errMadeAgain = errors.New("it was made again by another af in the meantime, so it was left alone")
+
+// dropSame drops a database while it still has the record that was read or
+// written before. A record has the nanosecond in which its database was made, so
+// no two databases have the same one.
+func (p *Provider) dropSame(ctx context.Context, name, record string) error {
+	switch now, there, err := p.record(ctx, name); {
+	case err != nil:
+		return err
+	case !there:
+		return nil
+	case now != record:
+		return fmt.Errorf("datastore.clickhouse: dropping %s: %w", name, errMadeAgain)
+	}
+	return p.dropDatabase(ctx, name)
+}
+
 // Branch creates this environment's copy of a golden.
 //
 // A fresh database with the golden's tables attached to it. ATTACH PARTITION
@@ -432,6 +552,9 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	if envID == "" {
 		return provider.Branch{}, fmt.Errorf("datastore.clickhouse: a branch needs an environment")
 	}
+	if _, err := p.CheckBranch(ctx, envID); err != nil {
+		return provider.Branch{}, err
+	}
 	list, err := p.ours(ctx)
 	if err != nil {
 		return provider.Branch{}, err
@@ -441,9 +564,19 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	for _, d := range list {
 		switch {
 		case d.name == name:
+			// The record in this listing is the one that counts. Another checkout can
+			// have made the branch since the check above.
+			if err := p.refuse(ctx, name, d.meta); err != nil {
+				return provider.Branch{}, err
+			}
 			// Idempotency first. A retry after a timeout must find the branch
 			// this call may already have created, or the first attempt's
 			// database becomes an orphan nobody has an identifier for.
+			// Its user is made again as well, because that attempt can have
+			// ended before it.
+			if err := p.letIn(ctx, name, d.meta); err != nil {
+				return provider.Branch{}, err
+			}
 			return provider.Branch{
 				EnvID: envID, From: d.meta.From, ProviderRef: d.name,
 				CreatedAt: d.meta.CreatedAt,
@@ -464,11 +597,44 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	}
 
 	created := p.clock.Now().UTC()
-	if err := p.createDatabase(ctx, name, meta{
+	made := meta{
 		Kind: "branch", CreatedAt: created, EnvID: envID, From: version,
+		Labels: p.owner.Mark(map[string]string{}),
 		Tables: golden.meta.Tables, RulesHash: golden.meta.RulesHash,
-	}); err != nil {
+	}
+	if err := p.createDatabase(ctx, name, made); err != nil {
 		return provider.Branch{}, err
+	}
+	if err := p.fillBranch(ctx, golden, name); err != nil {
+		// A half attached branch is removed rather than handed back. An environment
+		// holding four of a golden's five tables is one whose queries fail in a way
+		// that reads as an application bug. Only the database made above is removed,
+		// and not one that another checkout has made since.
+		_ = p.dropSame(context.WithoutCancel(ctx), name, made.encode())
+		return provider.Branch{}, err
+	}
+	if err := p.letIn(ctx, name, made); err != nil {
+		return provider.Branch{}, err
+	}
+	return provider.Branch{
+		EnvID: envID, From: version, ProviderRef: name, CreatedAt: created, New: true,
+	}, nil
+}
+
+// fillBranch attaches the golden's tables to a new and empty branch.
+func (p *Provider) fillBranch(ctx context.Context, golden database, name string) error {
+	// A user that an earlier branch of this name left. It goes after the database
+	// is made and not before, because until then the name can be another checkout's.
+	if err := p.dropUser(ctx, name); err != nil {
+		return err
+	}
+	tables, err := p.server.value(ctx, "SELECT toString(count()) FROM system.tables WHERE database = {db:String}",
+		map[string]string{"db": name})
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(tables) != "0" {
+		return fmt.Errorf("datastore.clickhouse: something made a table in %s before it was filled", name)
 	}
 	for _, t := range golden.meta.Tables {
 		create := fmt.Sprintf("CREATE TABLE %s.%s AS %s.%s",
@@ -477,18 +643,11 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 			quoteIdent(name), quoteIdent(t), quoteIdent(golden.name), quoteIdent(t))
 		for _, sql := range []string{create, attach} {
 			if err := p.server.exec(ctx, sql, nil); err != nil {
-				// A half attached branch is removed rather than handed back.
-				// An environment holding four of a golden's five tables is
-				// one whose queries fail in a way that reads as an
-				// application bug.
-				_ = p.dropDatabase(context.WithoutCancel(ctx), name)
-				return provider.Branch{}, err
+				return err
 			}
 		}
 	}
-	return provider.Branch{
-		EnvID: envID, From: version, ProviderRef: name, CreatedAt: created,
-	}, nil
+	return nil
 }
 
 // Destroy removes a branch. Removing one that is already gone succeeds.
@@ -519,7 +678,7 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 				"datastore.clickhouse: %q is not a branch of this provider and will not be "+
 					"dropped", name)
 		}
-		if err := p.dropDatabase(ctx, name); err != nil {
+		if err := p.dropBranch(ctx, name); err != nil {
 			return err
 		}
 	}
@@ -532,7 +691,95 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch) (secrets.V
 	if err != nil {
 		return secrets.Value{}, err
 	}
-	return p.server.urlFor(name), nil
+	return p.asBranch(name).url(), nil
+}
+
+// asBranch is a branch as its own user reaches it.
+func (p *Provider) asBranch(name string) *client {
+	branch := p.server.in(name)
+	if p.ownUsers {
+		branch.user, branch.password = name, datastore.UserPassword(p.server.password, name)
+	}
+	return branch
+}
+
+// branchRights are what the user of a branch may do in its database. Making,
+// dropping and altering the database itself are not among them, because af keeps
+// its own record on it.
+const branchRights = "SHOW, SELECT, INSERT, ALTER TABLE, ALTER VIEW, CREATE TABLE, CREATE VIEW, " +
+	"CREATE DICTIONARY, DROP TABLE, DROP VIEW, DROP DICTIONARY, TRUNCATE, OPTIMIZE, CHECK, " +
+	"SYSTEM MERGES, SYSTEM TTL MERGES, SYSTEM VIEWS, dictGet"
+
+// branchEngines are the kinds of table the user of a branch may make. Each keeps
+// its rows in its own database. The server refuses an engine that is not here.
+var branchEngines = []string{
+	"MergeTree", "ReplacingMergeTree", "SummingMergeTree", "AggregatingMergeTree",
+	"CollapsingMergeTree", "VersionedCollapsingMergeTree", "GraphiteMergeTree",
+	"Memory", "Log", "TinyLog", "StripeLog", "Null", "Set", "Join", "View", "MaterializedView",
+}
+
+// letIn makes the user of the branch that the record m is on, and then reads the
+// record again. The user of another checkout's branch is the same one, so making it
+// changes nothing there. When the branch is gone, the user stays without a database
+// until the next af down of this checkout or the next branch of this name removes it.
+// A branch that is replaced after the last read here is not noticed.
+func (p *Provider) letIn(ctx context.Context, name string, m meta) error {
+	if err := p.ensureUser(ctx, name); err != nil {
+		return err
+	}
+	record, there, err := p.record(ctx, name)
+	if err != nil {
+		return err
+	}
+	now, _ := decodeMeta(record)
+	if there {
+		if err := p.refuse(ctx, name, now); err != nil {
+			return err
+		}
+	}
+	if !there || !now.CreatedAt.Equal(m.CreatedAt) {
+		return fmt.Errorf("datastore.clickhouse: %s was removed or made again by another af in the meantime; run the command again", name)
+	}
+	return nil
+}
+
+// ensureUser makes the user of a branch, which is called what its database is.
+// The rights are one statement that replaces what the user had, so that it never
+// has more than these, not even for a moment.
+func (p *Provider) ensureUser(ctx context.Context, name string) error {
+	if !p.ownUsers {
+		return nil
+	}
+	// The hash and not the password, so that no log of the server has it.
+	hash := sha256.Sum256([]byte(datastore.UserPassword(p.server.password, name)))
+	how := " IDENTIFIED WITH sha256_hash BY " + quoteString(hex.EncodeToString(hash[:])) +
+		" DEFAULT DATABASE " + quoteIdent(name)
+	// Tools follow a change in system.parts and system.mutations. The server shows
+	// each user only the rows of what it may see, which it does not do in its logs.
+	rights := branchRights + " ON " + quoteIdent(name) + ".*, SELECT ON system.parts, SELECT ON system.mutations"
+	for _, engine := range branchEngines {
+		rights += ", TABLE ENGINE ON " + quoteIdent(engine)
+	}
+	for _, stmt := range []string{
+		"CREATE USER IF NOT EXISTS " + quoteIdent(name) + how,
+		"ALTER USER " + quoteIdent(name) + how,
+		"GRANT " + rights + " TO " + quoteIdent(name) + " WITH REPLACE OPTION",
+	} {
+		if err := p.server.exec(ctx, stmt, nil); err != nil {
+			return fmt.Errorf("datastore.clickhouse: making the user of %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (p *Provider) dropUser(ctx context.Context, name string) error {
+	if !p.ownUsers {
+		return nil
+	}
+	if err := p.server.exec(ctx, "DROP USER IF EXISTS "+quoteIdent(name), nil); err != nil {
+		return fmt.Errorf("datastore.clickhouse: dropping the user of %s: %w", name, err)
+	}
+	return nil
 }
 
 // branchName resolves a branch to the database that holds it.
@@ -637,7 +884,10 @@ func (p *Provider) createDatabase(ctx context.Context, name string, m meta) erro
 }
 
 func (p *Provider) dropDatabase(ctx context.Context, name string) error {
-	if err := p.server.exec(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(name), nil); err != nil {
+	// A dictionary of another environment can name a table of this one, and must not
+	// keep it from being removed.
+	if err := p.server.exec(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(name)+
+		" SETTINGS check_table_dependencies = 0", nil); err != nil {
 		return fmt.Errorf("datastore.clickhouse: dropping %s: %w", name, err)
 	}
 	return nil
@@ -661,12 +911,15 @@ func (p *Provider) dropDatabase(ctx context.Context, name string) error {
 // total_rows is what the server keeps for a MergeTree, exact from its parts,
 // so nothing here walks the rows. A table whose engine keeps none, a view or a
 // Dictionary, is not counted as a table either: a branch holds the golden's
-// MergeTree tables, and a view is a statement rather than data.
+// MergeTree tables, and a view is a statement rather than data. Only the kinds
+// that keep their rows are counted, because the rows of any other kind are not
+// this branch's own.
 func (p *Provider) contentsOf(ctx context.Context, name string) (tables int, rows int64, ok bool) {
 	var found bool
-	err := p.server.rows(ctx,
+	err := p.asBranch(name).rows(ctx,
 		"SELECT toString(count()), toString(ifNull(sum(total_rows), 0)) FROM system.tables "+
-			"WHERE database = {db:String} AND total_rows IS NOT NULL",
+			"WHERE database = {db:String} AND total_rows IS NOT NULL AND "+
+			"(engine LIKE '%MergeTree' OR engine IN ('Memory', 'Log', 'TinyLog', 'StripeLog', 'Set', 'Join'))",
 		map[string]string{"db": name}, func(r [][]byte) error {
 			if len(r) != 2 {
 				return nil

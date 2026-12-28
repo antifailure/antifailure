@@ -5,17 +5,20 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/env"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/model"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/review"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/state"
@@ -64,15 +67,103 @@ type Config struct {
 	// never as "already up to date". A build with no upgrade path did not find
 	// the installation current; it could not look.
 	Upgrade func(ctx context.Context, check bool) (UpgradeOutcome, error)
+	// CheckChange runs everything af test runs and returns its report. It is
+	// handed in for the same reason. It must write nothing to standard output,
+	// and it must stop when the context is cancelled.
+	//
+	// A nil value is reported as NOT AVAILABLE, and never as a pass.
+	CheckChange func(ctx context.Context, opts CheckOptions) (report.Run, error)
+	// JudgeLoad is what run_load_test's compare profile uses. Without it that
+	// profile refuses, and never passes.
+	JudgeLoad JudgeLoad
+	// SetUp writes the first antifailure.yaml. Nil is reported as NOT AVAILABLE.
+	SetUp func(ctx context.Context, answers map[string]string) (SetUpOutcome, error)
+	// RefuseFork is the gate of github.fork_policy. It returns why nothing may run
+	// for the pull request that this checkout is of, or nil. It is asked each time an
+	// orchestrator is built and each time a model key is looked up, before either.
+	// Without it every tool that needs one of them refuses, because nobody asked whose
+	// code this is.
+	RefuseFork func() error
+	// AllTools puts every tool in the first tools/list, for a client that does
+	// not read the list again.
+	AllTools bool
 }
 
-// Serve binds a project, restores its runs and serves until the input ends.
+// binder finds the project and opens its run store. It is used at startup, and
+// again on each call that needs a project until there is one.
+type binder struct {
+	cfg     Config
+	project *Project
+	store   *Store
+	db      *state.DB
+}
+
+// bind fills in the project and the store that the tools already hold.
 //
-// The order matters. The project is bound first, so that a checkout with no
-// manifest fails at startup rather than accepting calls it will refuse one by
-// one. Interrupted runs are settled next, before a single frame is read, so
-// that a caller polling a run from a previous process is told the truth on its
-// first request instead of after a timeout.
+// Nothing else reads either of them before bind succeeds: every tool that uses
+// one is refused until then, and no experiment can have started.
+func (b *binder) bind(ctx context.Context) (string, error) {
+	found, err := BindProject(b.cfg.WorkDir)
+	if err != nil {
+		return "", err
+	}
+	stateDir := filepath.Join(found.Root, state.DirName)
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		return "", fmt.Errorf("creating %s: %w", stateDir, err)
+	}
+	db, err := state.Open(ctx, stateDir)
+	if err != nil {
+		return "", err
+	}
+	b.db = db
+	*b.store = *NewStore(db, b.cfg.Clock)
+	*b.project = *found
+
+	settled, running, err := b.store.RecoverInterruptedReporting(ctx)
+	if err != nil {
+		// Not fatal. A store that could not be tidied still answers every
+		// question correctly except the status of runs a dead process left,
+		// and refusing to start would be a worse answer than that.
+		_, _ = fmt.Fprintf(b.cfg.Log, "af mcp: settling interrupted runs: %v\n", err)
+	}
+	if settled > 0 {
+		_, _ = fmt.Fprintf(b.cfg.Log,
+			"af mcp: settled %d run(s) left in flight by a process that has exited, "+
+				"each reported INCONCLUSIVE\n", settled)
+	}
+	if running > 0 {
+		// Left alone, and said so. Another af mcp process on this checkout is
+		// running them; this one answers get_rehearsal_run for them from the
+		// shared store and cancel_rehearsal_run reaches them the same way.
+		_, _ = fmt.Fprintf(b.cfg.Log,
+			"af mcp: %d run(s) are in flight in another af mcp process on this "+
+				"checkout and were left to it\n", running)
+	}
+	return b.project.ID, nil
+}
+
+func (b *binder) close() {
+	if b.db != nil {
+		_ = b.db.Close()
+	}
+}
+
+// manifestProblem reports an error that is about antifailure.yaml: there is
+// none, or it cannot be used. Anything else stops the server at startup.
+func manifestProblem(err error) bool {
+	var coded *aferrors.Error
+	return aferrors.As(err, &coded) && strings.HasPrefix(string(coded.Code()), "AF-MAN-")
+}
+
+// Serve finds the project, restores its runs and serves until the input ends.
+//
+// A checkout with no usable antifailure.yaml is served too. An agent can set it
+// up, search the documentation and explain an error, and every other tool says
+// what is missing.
+//
+// Interrupted runs are settled before a call can read one, so that a caller
+// polling a run from a previous process is told the truth on its first request
+// and does not wait for a timeout.
 func Serve(ctx context.Context, cfg Config) error {
 	if cfg.Clock == nil {
 		cfg.Clock = clock.New()
@@ -85,41 +176,16 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	SetBuildVersion(cfg.Version)
 
-	project, err := BindProject(cfg.WorkDir)
+	root, err := filepath.Abs(cfg.WorkDir)
 	if err != nil {
 		return err
 	}
-
-	stateDir := filepath.Join(project.Root, state.DirName)
-	if err := os.MkdirAll(stateDir, 0o755); err != nil {
-		return fmt.Errorf("creating %s: %w", stateDir, err)
-	}
-	db, err := state.Open(ctx, stateDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
-
-	store := NewStore(db, cfg.Clock)
-	settled, running, err := store.RecoverInterruptedReporting(ctx)
-	if err != nil {
-		// Not fatal. A store that could not be tidied still answers every
-		// question correctly except the status of runs a dead process left,
-		// and refusing to start would be a worse answer than that.
-		_, _ = fmt.Fprintf(cfg.Log, "af mcp: settling interrupted runs: %v\n", err)
-	}
-	if settled > 0 {
-		_, _ = fmt.Fprintf(cfg.Log,
-			"af mcp: settled %d run(s) left in flight by a process that has exited, "+
-				"each reported INCONCLUSIVE\n", settled)
-	}
-	if running > 0 {
-		// Left alone, and said so. Another af mcp process on this checkout is
-		// running them; this one answers get_rehearsal_run for them from the
-		// shared store and cancel_rehearsal_run reaches them the same way.
-		_, _ = fmt.Fprintf(cfg.Log,
-			"af mcp: %d run(s) are in flight in another af mcp process on this "+
-				"checkout and were left to it\n", running)
+	project, store := &Project{Root: root}, &Store{}
+	bound := &binder{cfg: cfg, project: project, store: store}
+	defer bound.close()
+	_, missing := bound.bind(ctx)
+	if missing != nil && !manifestProblem(missing) {
+		return missing
 	}
 
 	// The experiments run under a context that outlives any one call, so a
@@ -131,7 +197,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	orch := &orchestratorFactory{project: project, cfg: cfg}
 
 	server := NewServer(project.ID, store, cfg.Log)
-	server.Register(newGetRunTool(project, store))
+	server.Register(newGetRunTool(project, store, orch.lastCheck))
 	server.Register(newCancelRunTool(project, store))
 	server.Register(newReadSecurityFindingsTool(project, store))
 	server.Register(newInspectEgressTool(project, orch.observe))
@@ -171,16 +237,28 @@ func Serve(ctx context.Context, cfg Config) error {
 		project, orch.goldens, orch.publishedGoldens, orch.goldenPolicy))
 	server.Register(newPrepareGoldenTool(project, engine, orch.prepare))
 	server.Register(newRemoveOldGoldensTool(
-		project, orch.goldens, orch.goldenPolicy, orch.destroyGolden))
+		project, orch.goldensToSweep, orch.goldenPolicy, orch.destroyGolden))
 	server.Register(newDescribeModelKeyTool(project, orch.modelKey))
 	server.Register(newVerifyModelKeyTool(project, orch.probeModel))
 	server.Register(newReviewChangeTool(project, orch.reviewChange))
 	server.Register(newUpgradeTool(project, cfg.Upgrade))
-	server.Register(newInspectAgentIncidentTool(project))
-	server.Register(newReplayAgentIncidentTool(project, engine))
-	server.Register(newRecoverAgentReplayTool(project))
+	server.Register(newInspectAgentIncidentTool(project, orch.incident))
+	server.Register(newReplayAgentIncidentTool(project, engine, orch.replayAgent))
+	server.Register(newRecoverAgentReplayTool(project, orch.recoverReplay))
+	server.Register(newCheckChangeTool(project, engine, cfg.CheckChange))
+	server.Register(newSetUpTool(project, cfg.SetUp))
+	server.Register(newFindToolsTool(project, server))
 
-	_, _ = fmt.Fprintf(cfg.Log, "af mcp: serving project %q from %s\n", project.ID, project.Root)
+	server.bind, server.missing = bound.bind, missing
+	if !cfg.AllTools {
+		server.ShowOnly(defaultTools)
+	}
+
+	if missing != nil {
+		_, _ = fmt.Fprintf(cfg.Log, "af mcp: no project in %s: %v\n", project.Root, missing)
+	} else {
+		_, _ = fmt.Fprintf(cfg.Log, "af mcp: serving project %q from %s\n", project.ID, project.Root)
+	}
 
 	serveErr := server.Serve(ctx, cfg.In, cfg.Out)
 
@@ -212,6 +290,24 @@ type orchestratorFactory struct {
 	cfg     Config
 }
 
+// open is the only place in this package that makes an orchestrator, so no tool can
+// go around the fork gate. The gate comes first, because making one already reaches
+// for providers and for Docker.
+func (f *orchestratorFactory) open(opts env.Options) (*env.Orchestrator, error) {
+	if err := f.refused(); err != nil {
+		return nil, err
+	}
+	return env.New(opts)
+}
+
+// refused asks the fork gate. A server without one refuses.
+func (f *orchestratorFactory) refused() error {
+	if f.cfg.RefuseFork == nil {
+		return errNoForkGate
+	}
+	return f.cfg.RefuseFork()
+}
+
 // build constructs the orchestrator for the bound project.
 //
 // Every field here is decided by this server, not by a caller. There is no
@@ -219,11 +315,15 @@ type orchestratorFactory struct {
 // it impossible for a call to point an experiment at a different repository,
 // a different database or a weaker policy.
 func (f *orchestratorFactory) build() (*env.Orchestrator, error) {
+	branch, err := currentBranch(f.project.Root)
+	if err != nil {
+		return nil, err
+	}
 	r := redact.New()
-	return env.New(env.Options{
+	return f.open(env.Options{
 		Root:       f.project.Root,
 		Manifest:   f.project.Manifest,
-		Branch:     currentBranch(f.project.Root),
+		Branch:     branch,
 		Repository: strings.TrimSpace(f.cfg.Getenv("GITHUB_REPOSITORY")),
 		Clock:      f.cfg.Clock,
 		Getenv:     f.cfg.Getenv,
@@ -249,7 +349,11 @@ func (f *orchestratorFactory) build() (*env.Orchestrator, error) {
 func (f *orchestratorFactory) observe(
 	ctx context.Context, limit int,
 ) ([]local.Decision, bool, error) {
-	o, err := f.build()
+	get, use := f.current, copyUseOf(ctx)
+	if use.asIs {
+		get = func(context.Context, ...refusal) (*env.Orchestrator, error) { return f.build() }
+	}
+	o, err := get(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -267,7 +371,10 @@ func (f *orchestratorFactory) observe(
 		// an observation, so it is reported as unavailable with no error.
 		return nil, false, nil
 	}
-	return decisions, true, nil
+	if use.asIs {
+		f.compare(ctx, o)
+	}
+	return use.driven(decisions), true, nil
 }
 
 // rehearse runs the migration rehearsal through the orchestrator.
@@ -312,17 +419,26 @@ func (f *orchestratorFactory) reviewChange(
 	if err != nil {
 		return review.Result{}, reviewMeta{}, err
 	}
-	opts := env.ChangeOptions{Head: branch, Getenv: f.cfg.Getenv}
+	// One commit for every reading below.
+	head := o.CommitOf(ctx, branch)
+	opts := env.ChangeOptions{Head: head, Getenv: f.cfg.Getenv}
 
 	profile, err := o.Change(ctx, opts)
 	if err != nil {
 		return review.Result{}, reviewMeta{}, err
 	}
-	if !profileTouchesCode(profile) {
+	// What the report of af ci says was not read is said here too, whatever comes
+	// of the review.
+	meta := reviewMeta{TouchedCode: profileTouchesCode(profile)}
+	if meta.Unread, err = o.NotReadNotes(ctx, head); err != nil {
+		return review.Result{}, reviewMeta{}, err
+	}
+	meta.Held = slices.ContainsFunc(meta.Unread, report.HoldsBack)
+	if !meta.TouchedCode {
 		// A docs-only or configuration-only change routes no reviewer and pays
 		// nothing: no code files read, no model call. Reported as touched-no-code,
 		// not as a clean review.
-		return review.Result{}, reviewMeta{TouchedCode: false}, nil
+		return review.Result{}, meta, nil
 	}
 
 	// The model client, resolved through the one chain the CLI and af up use. A
@@ -330,13 +446,16 @@ func (f *orchestratorFactory) reviewChange(
 	// is the same: it cannot call a model, and it says so rather than pretending
 	// it ran.
 	var client review.Client
-	hadKey := false
-	if cfg, rerr := model.Resolve(ctx, f.modelChain()); rerr == nil && cfg != nil {
-		client = review.NewProviderClient(*cfg)
-		hadKey = true
+	chain, err := f.modelChain()
+	if err != nil {
+		return review.Result{}, reviewMeta{}, err
 	}
-	if !hadKey {
-		return review.Result{}, reviewMeta{TouchedCode: true, HadKey: false}, nil
+	if cfg, rerr := model.Resolve(ctx, chain); rerr == nil && cfg != nil {
+		client = review.NewProviderClient(*cfg)
+		meta.HadKey = true
+	}
+	if !meta.HadKey {
+		return review.Result{}, meta, nil
 	}
 
 	files, err := o.CodeFiles(ctx, opts)
@@ -344,18 +463,40 @@ func (f *orchestratorFactory) reviewChange(
 		return review.Result{}, reviewMeta{}, err
 	}
 
-	res, err := review.Review(ctx, client, mcpReviewReader{o: o, head: branch},
-		files, f.project.Gate.Review, review.DefaultCaps)
-	meta := reviewMeta{TouchedCode: true, HadKey: true, FilesReviewed: len(files)}
+	caps := review.DefaultCaps
+	caps.CleanName = resultRedactor.String
+	res, err := review.Review(ctx, client, mcpReviewReader{o: o, head: head},
+		files, f.project.Gate.Review, caps)
+	meta.FilesReviewed = len(files)
+	meta.Held = meta.Held || slices.ContainsFunc(res.Notes, report.HoldsBack)
 	if err != nil {
-		// The model call itself failed. A fact about the call, not a verdict about
-		// the change, so it is a note and no finding, the same as the cli collector.
-		res.Notes = append(res.Notes,
-			"the code reviewer could not complete, so it reached no verdict: "+err.Error())
-		return res, meta, nil
+		return foldReviewFailure(res, err, f.cfg.Log), meta, nil
 	}
 	return res, meta, nil
 }
+
+// foldReviewFailure turns a failed model call into a no-verdict result.
+//
+// The call failing is a fact about the call, not a verdict about the change, so
+// it is a note and no finding, the same as the cli collector. The error's own
+// text is built from the transport's and the provider's words, which are not
+// ours to render into a result, so it goes, redacted, to the log on standard
+// error and the note carries a fixed sentence instead.
+func foldReviewFailure(res review.Result, err error, log io.Writer) review.Result {
+	if log != nil {
+		_, _ = fmt.Fprintf(log, "af mcp: review_change: %s\n", redact.New().String(err.Error()))
+	}
+	res.Incomplete = true
+	res.Answered = false
+	res.Notes = append(res.Notes, reviewFailureNote(err))
+	return res
+}
+
+// reviewFailureNote is the note a failed model call leaves on the result. It is
+// a fixed sentence plus, when the provider answered at all, the HTTP status,
+// which is the one part of the failure a caller can act on without the
+// provider's own text: a 401 is the key, a 429 or 529 is load.
+func reviewFailureNote(err error) string { return review.FailureNote(err) }
 
 // profileTouchesCode reports whether the classified change touched a code,
 // authorization-code or schema surface, so the reviewer runs only when there is
@@ -366,6 +507,9 @@ func (f *orchestratorFactory) reviewChange(
 func profileTouchesCode(profile *change.Profile) bool {
 	if profile == nil {
 		return false
+	}
+	if profile.Reads(change.CodeReview) {
+		return true
 	}
 	for _, fact := range profile.Facts {
 		switch fact.Surface {
@@ -395,14 +539,6 @@ func (r mcpReviewReader) FullFile(ctx context.Context, path string) (string, boo
 // A fixed executable and an argument array, never a shell. The only variable
 // is the repository root, which this server was started against and which no
 // tool argument can influence, so there is nothing here a caller can steer.
-func currentBranch(root string) string {
-	out, err := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	if err != nil {
-		return "default"
-	}
-	branch := strings.TrimSpace(string(out))
-	if branch == "" || branch == "HEAD" {
-		return "default"
-	}
-	return branch
+func currentBranch(root string) (string, error) {
+	return projectgit.Branch(root)
 }

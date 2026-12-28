@@ -23,12 +23,12 @@ af change --diff pr.patch          against a diff you already have
 ```
 4 files changed, touching the schema, the api service and an outbound host. 5 checks will run, and 1 more is selected and not configured.
 
-  run   environment  api/billing.ts: the manifest declares the service api at the repository root, so every file in the repository is part of it (and 7 more)
+  run   environment  api/billing.ts: antifailure.yaml declares the service api at the repository root, so every file in the repository is part of it (and 7 more)
   run   migration    migrations/20260824_add_billing_status.sql: the path is inside a migrations directory
   run   invariants   migrations/20260824_add_billing_status.sql: the path is inside a migrations directory
-  run   workflows    api/billing.ts: the manifest declares the service api at the repository root, so every file in the repository is part of it (and 6 more)
-  gap   load         load is off in the manifest, so af ci runs it only when it is handed --load
-  run   egress       api/billing.ts: an added line names api.stripe.com, which the manifest routes to mode mock (and 1 more)
+  run   workflows    api/billing.ts: antifailure.yaml declares the service api at the repository root, so every file in the repository is part of it (and 6 more)
+  gap   load         load is off in antifailure.yaml, so af ci runs it only when it is handed --load
+  run   egress       api/billing.ts: an added line names api.stripe.com, which antifailure.yaml routes to mode mock (and 1 more)
   skip  masking      nothing this change touches is exercised by it
 ```
 
@@ -118,11 +118,11 @@ application inside it, and the added lines are read for what they actually say.
 4 files changed, touching infrastructure, the database's configuration, capacity and a network rule. 4 checks will run, and 1 more is selected and not configured.
 
   run   environment  infra/ecs.tf: an added line sets desired_count, which is how much of the application is there to serve traffic, and load is the check that puts production shaped traffic through it (and 9 more)
-  run   migration    infra/rds.tf: an added line sets a database engine version of 16 and the manifest declares 15, so the migration rehearsal applies this change's migrations to 15 and not to 16. Whether this is the database the manifest means is not visible from a diff (and 1 more)
+  run   migration    infra/rds.tf: an added line sets a database engine version of 16 and antifailure.yaml declares 15, so the migration test applies this change's migrations to 15 and not to 16. Whether this is the database antifailure.yaml means is not visible from a diff (and 1 more)
   skip  invariants   nothing this change touches is exercised by it
   run   workflows    infra/ecs.tf: it is infrastructure as code (and 3 more)
-  gap   load         load is off in the manifest, so af ci runs it only when it is handed --load
-  run   egress       infra/security.tf: an added line declares the network rule aws_security_group_rule, which decides what this application may reach and what may reach it, and the egress check is where an outbound request meets the policy and gets a decision (and 2 more)
+  gap   load         load is off in antifailure.yaml, so af ci runs it only when it is handed --load
+  run   egress       infra/security.tf: an added line declares the network rule aws_security_group_rule, which decides what this application may reach and what may reach it, and the check of outside calls is where an outbound request meets the policy and gets a decision (and 2 more)
   skip  masking      nothing this change touches is exercised by it
 ```
 
@@ -167,7 +167,7 @@ selected and unavailable, because it means something changed and nothing is
 going to look at it.
 
 ```
-gap   invariants   the manifest declares no invariants, so nothing is asked of the data after the workflows
+gap   invariants   antifailure.yaml lists no data rules, so nothing is asked of the data after the tasks
 ```
 
 A report that showed only "invariants: not run" would read the same whether the
@@ -180,8 +180,8 @@ policy, using the same code that decides real traffic in the sidecar. So a
 pull request that starts calling something new says so before the run:
 
 ```
-egress hooks.slack.com: an added line names hooks.slack.com, which no egress
-rule matches, so the default of block applies
+egress hooks.slack.com: an added line names hooks.slack.com, which no rule for
+outside calls matches, so the default of block applies
 ```
 
 Only added lines are read, and only in source, configuration and the manifest.
@@ -205,6 +205,64 @@ change:
 A single star does not cross a slash and a double star does. The longest
 matching pattern wins, so order does not decide and appending a rule cannot
 silently change what an existing one does.
+
+Rules are read from the commit your change is based on, so a new rule starts to
+count when it is merged. A change cannot use a rule of its own to keep a file
+from being checked. A rule adds to what the code review and the dependency check
+read, and never takes away from it: a file that the built in rules call source
+code is still reviewed when a rule calls it something else.
+
+The folder does not decide what the code review reads. Source code is read by its
+ending, or by a first line that starts with `#!`, also under `docs`, `test`,
+`fixtures` or `infra`. The exception is a name that says test by itself, such as
+`x_test.go`, `x.spec.ts` or `test_x.py`. Those files are not reviewed, and the
+report names them in one line.
+
+A `Dockerfile`, a `Makefile`, a workflow file and an executable text without that
+first line are not read by the code review.
+
+A list of packages, such as `package.json` or `requirements.txt`, is read by the
+dependency check in any folder, whatever a rule calls it.
+
+One line names up to 200 files. With more, it names 200 and the count of the
+rest, and the report says that it could not tell if the change is ready.
+
+A submodule that moves keeps a change from being ready, because its files are in
+another repository. To take one as it comes, name it by its exact path in the
+`antifailure.yaml` of your base branch:
+
+```yaml
+change:
+  rules:
+    - path: vendor/part
+      surface: dependency
+```
+
+It is then named in the report and holds nothing. This does not count for a
+change that also edits `.gitmodules`, which can send the submodule to another
+address.
+
+Some files cannot be read, and the report names them when a check should have
+read them. These are ordinary and hold nothing:
+
+- Text that Windows wrote in UTF-16, which is read like any other text.
+- A large file that no check reads, such as a table of figures.
+- A new link to a file in the repository, when each check that would read the
+  link reads that file as text. The report names the link and the file. A link
+  that takes the place of a file, or that led elsewhere before, is not ordinary.
+
+Of a link, a pointer of Git LFS, a file too large to read or one with bytes that are
+not text, only the name says what it is. When the name does not say it, such as
+`bin/tool` or `setup.bin`, the file can be a program, and it keeps the change from
+being ready. The name of a picture, a table or a document does say so. A link is let
+go when a check reads the file it leads to.
+
+The pieces of a video that end in `.ts` have the ending of source code, and their
+bytes cannot be read. They keep a change from being ready.
+
+When a change is larger than the code review can read, your application's own
+code comes first. If only source in a folder of tests or documents is left over,
+the report names those files and the change can still be ready, up to 200 files.
 
 Three things a rule cannot do. It cannot assign `service`, `manifest`,
 `masking`, `egress`, `auth`, `database_config`, `capacity` or `network_rule`.
@@ -236,6 +294,8 @@ Such a change still runs the full check when something may read it:
 - The pull request is not into the repository's default branch.
 - The repository holds a symbolic link, so a file can be read under another name.
 - There is no `antifailure.yaml`, and `af ci` could not work one out.
+- The code review or the dependency check reads a file of it: one that begins
+  with `#!`, or one that a rule of your base branch calls code.
 - A [check](/docs/guides/cli-or-library) in your manifest has no `inputs`, or has
   `inputs` that match one of the files.
 - The file is in a folder that is a service's `path` or build `context`, because
@@ -278,19 +338,35 @@ coverage it does not have is worse than no report:
 - A binary file has no added lines to read.
 - Nothing in a run applies your infrastructure as code. The environment stands
   in for the runtime a Terraform change describes, so the checks it selects
-  exercise the application in that stand in and not the change itself.
+  exercise the application in that stand in and not the change itself. The files
+  are read and compared instead: see [Cloud setup changes](/docs/concepts/cloud-setup).
 - The workflow agents drive a browser, so a change to a `worker` or a `cron`
   service is exercised only where the application's own interface reaches it,
   and a diff cannot say whether it does.
+
+- Some files cannot be read from a diff: one that adds more than 16 MB, one whose
+  bytes are not text, a link to another file, a pointer to a file that Git LFS
+  stores, and a submodule. `af ci` names each of them with the reason when it is
+  source code, a migration or a package list, or when it is too large or a
+  submodule, and then does not report the change as ready to merge. Whether a
+  file is text is decided from its bytes, never from the `.gitattributes` that
+  the change can bring.
 
 A check that is not selected was not run. That is a statement about what was
 exercised, not a finding that the untouched parts are correct.
 
 ## Errors
 
-`AF-DET-010` is the common one, and it is almost always a shallow checkout: a
-job cloned one commit deep shares no history with its base branch, so there is
-no merge base to diff against. `fetch-depth: 0` fixes it.
+`AF-DET-010` is the common one. In CI it is almost always a shallow checkout:
+a job cloned one commit deep shares no history with its base branch, so there
+is no merge base to diff against. `fetch-depth: 0` fixes it. On your own
+machine it usually means the trunk is not called `main` or `master`. The error
+lists the branches the checkout has, and `af change --base develop` measures
+against the one you name.
+
+`AF-DET-012` means the command ran in a directory that is not inside a Git
+repository. Run it from the checkout, or pass a diff you already have with
+`--diff`.
 
 `AF-DET-011` means the file passed to `--diff` is not git's unified format.
 Produce it with `git diff --unified=0 base...head`.

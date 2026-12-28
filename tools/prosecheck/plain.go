@@ -69,7 +69,7 @@ var plainWords = []struct {
 	instead string
 }{
 	{regexp.MustCompile(`(?i)\brather\s+than\b`), `"rather than"`, "what happens, and leave the other half out"},
-	{regexp.MustCompile(`(?i)\b(?:a|the|masked|verified|unverified|each|every|one)\s+goldens?\b`), `"golden"`, `"masked copy"`},
+	{regexp.MustCompile(`(?i)\b(?:a|the|masked|verified|unverified|each|every|one)\s+goldens?\b`), `"golden"`, `"safe database copy"`},
 	{regexp.MustCompile(`(?i)\battest(?:ation|ations|ed)\b`), `"attestation"`, `"scan report"`},
 	{regexp.MustCompile(`(?i)\bsidecars?\b`), `"sidecar"`, `"gateway"`},
 	{regexp.MustCompile(`(?i)\bjournal(?:ed|s)\b`), `"journaled"`, `"logged"`},

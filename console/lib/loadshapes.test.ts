@@ -35,6 +35,7 @@ import {
   KINDS,
   KNOBS,
   STATE_FACTS,
+  endingBeside,
   VERDICT_FACTS,
   bodyToInput,
   duration,
@@ -241,7 +242,7 @@ describe('the console knows exactly the values the database can send', () => {
     // found something, blocked is we did not look. Colour cannot carry that,
     // so the sentence has to, and these two must not be interchangeable.
     assert.match(VERDICT_FACTS.warn.meaning, /found/)
-    assert.match(VERDICT_FACTS.blocked.meaning, /never reached/)
+    assert.match(VERDICT_FACTS.blocked.meaning, /could not finish this test, so it says nothing about your change/)
     assert.notEqual(VERDICT_FACTS.warn.meaning, VERDICT_FACTS.blocked.meaning)
   })
 
@@ -270,6 +271,26 @@ describe('the console knows exactly the values the database can send', () => {
     // what is broken is the plumbing.
     assert.match(STATE_FACTS.abandoned.meaning, /not a failure/)
     assert.match(STATE_FACTS.abandoned.meaning, /report/)
+  })
+
+  test('a result is said once, and an ending that limits it is never dropped', () => {
+    const verdicts = [...Object.keys(VERDICT_FACTS), null] as (keyof typeof VERDICT_FACTS | null)[]
+    const states = Object.keys(STATE_FACTS) as (keyof typeof STATE_FACTS)[]
+    // The whole table. The silent pairs are listed, so a pair that starts to
+    // hide how a run ended fails here, whatever its words are.
+    const silent = verdicts.flatMap((v) =>
+      states.filter((s) => endingBeside(v, s) === null).map((s) => `${v} ${s}`),
+    )
+    assert.deepEqual(silent.sort(), [
+      'blocked succeeded', 'fail failed', 'fail succeeded', 'flaky succeeded',
+      'pass succeeded', 'unverified succeeded', 'warn succeeded',
+    ])
+    assert.equal(endingBeside('pass', 'failed'), 'the run itself failed')
+    assert.equal(endingBeside('pass', 'timed_out'), 'ran out of time')
+    assert.equal(endingBeside('pass', 'cancelled'), 'cancelled before it finished')
+    assert.equal(endingBeside(null, 'abandoned'), 'never reported back')
+    assert.equal(endingBeside(null, 'succeeded'), 'finished without a result')
+    assert.equal(endingBeside(null, 'requested'), 'waiting to start')
   })
 
   test('an old state name is not quietly accepted', () => {
@@ -884,7 +905,7 @@ describe('reading a pasted exploration document', () => {
     assert.equal(read.explorations.length, 0)
     assert.ok(read.refusal)
     assert.match(read.refusal, /3 of its goals were blocked/)
-    assert.match(read.refusal, /The runner or the environment failed to start/)
+    assert.match(read.refusal, /The runner or the app copy failed to start/)
   })
 
   test('an empty list with nothing blocked says something different', () => {

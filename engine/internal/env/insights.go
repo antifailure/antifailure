@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"time"
@@ -97,8 +98,101 @@ func (o *Orchestrator) RunInsights(
 	if err != nil {
 		return full, err
 	}
+	if full.Rehearsal != nil {
+		files, why := o.changedFiles(ctx)
+		if why != "" {
+			files = nil
+		}
+		insights.Place(os.DirFS(o.opts.Root), full.Rehearsal.Waits, files)
+	}
 	full.Rolling, full.Off = o.rolling(ctx, s, runOpts.Config, full, opts)
+	if !opts.SkipRehearsal && runOpts.Config.Enabled && runOpts.Config.MigrationRehearsal {
+		o.noteMissed(ctx, &full, runOpts.Rehearsal)
+	}
 	return full, nil
+}
+
+// idleWindow is how long nobody uses the application, to see what it asks by itself. A
+// timer that is slower than this is not seen.
+const idleWindow = 10 * time.Second
+
+// CountQueries runs drive once, whatever happens, and says what the application
+// asked its database while it ran. af ci puts both copies through it, so the two
+// counts are of the same part of the run.
+func (o *Orchestrator) CountQueries(ctx context.Context, drive func()) (insights.Work, error) {
+	cfg := insights.Configure(o.opts.Manifest.Insights)
+	if o.opts.Manifest.Database == nil || !cfg.Enabled || !cfg.QueryRegression {
+		drive()
+		return insights.Work{}, errors.New("this project does not compare queries")
+	}
+	return countQueries(func() (insights.Counts, error) { return o.queryCounts(ctx) }, drive)
+}
+
+// IdleQueries is what the application asks its database while nobody uses it.
+func (o *Orchestrator) IdleQueries(ctx context.Context) (insights.Work, error) {
+	return countQueries(func() (insights.Counts, error) { return o.queryCounts(ctx) }, func() {
+		select {
+		case <-ctx.Done():
+		case <-o.opts.Clock.After(idleWindow):
+		}
+	})
+}
+
+func countQueries(read func() (insights.Counts, error), drive func()) (insights.Work, error) {
+	before, err := read()
+	drive()
+	if err != nil {
+		return insights.Work{}, err
+	}
+	after, err := read()
+	if err != nil {
+		return insights.Work{}, err
+	}
+	return after.Since(before)
+}
+
+func (o *Orchestrator) queryCounts(ctx context.Context) (insights.Counts, error) {
+	s, err := o.openReading(ctx)
+	if err != nil {
+		return insights.Counts{}, err
+	}
+	defer s.close()
+	conn, err := connectSession(ctx, o, s)
+	if err != nil {
+		return insights.Counts{}, err
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	return insights.ReadCounts(ctx, conn, o.opts.Clock.Now())
+}
+
+// noteMissed does not select a different tool or change what runs.
+func (o *Orchestrator) noteMissed(ctx context.Context, full *insights.Full, target *insights.Target) {
+	files, why := o.changedFiles(ctx)
+	if why != "" {
+		full.Missing = append(full.Missing, why)
+		return
+	}
+	var set insights.MigrationSet
+	if target != nil {
+		set = target.Set
+	} else {
+		set = insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest)
+	}
+	full.Skipped = set.Missed(files, full.Rehearsal)
+}
+
+// changedFiles are the files of this change, or why nobody can list them.
+func (o *Orchestrator) changedFiles(ctx context.Context) (files []string, why string) {
+	ref := o.previousRef(insights.DefaultRollingAgainst)
+	if ref == "" {
+		return nil, "No base branch was found, so the list of changed migrations was not checked."
+	}
+	diff, err := o.askGit(ctx, "diff", "--relative", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", ref, "--", ".")
+	extra, otherErr := o.askGit(ctx, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+	if err != nil || otherErr != nil {
+		return nil, "Git could not list changed migrations, so their coverage was not checked."
+	}
+	return strings.Split(diff+extra, "\x00"), ""
 }
 
 // rollingDecision is what the check settles before it spends anything.
@@ -156,7 +250,9 @@ func decideRolling(rc insights.RollingConfig, r *insights.Rehearsal) rollingDeci
 
 	stmts := rollingStatements(r)
 	if len(stmts) == 0 && r.Unseen {
-		return blocked(insights.GapUnseen, unseenReason(r.Tool))
+		// The tool applied something and this database would not show what, so
+		// nobody can say that it only adds things. The previous release can.
+		return rollingDecision{run: true}
 	}
 	if len(stmts) == 0 {
 		return off("this branch has no migration pending against the golden the environment " +
@@ -172,6 +268,13 @@ func decideRolling(rc insights.RollingConfig, r *insights.Rehearsal) rollingDeci
 			"Set insights.rolling_compatibility.when to always to run it regardless")
 	}
 	return rollingDecision{run: true, statements: stmts}
+}
+
+// asksOnlyAboutNew reports that the previous release may already have every change
+// that removes something, which newStatements then settles. A tool whose changes
+// nobody could see gives no statements, and an empty list settles nothing.
+func (d rollingDecision) asksOnlyAboutNew(rc insights.RollingConfig) bool {
+	return rc.When != insights.RollingAlways && len(d.statements) > 0
 }
 
 // rolling decides whether the rolling deploy check runs, and runs it.
@@ -202,7 +305,7 @@ func (o *Orchestrator) rolling(
 		return &insights.Rolling{Verdict: d.verdict, Gap: d.gap, Reason: d.reason}, off
 	}
 
-	if rc.When != insights.RollingAlways && !insights.Narrowing(o.newStatements(rc.Against, full.Rehearsal)) {
+	if d.asksOnlyAboutNew(rc) && !insights.Narrowing(o.newStatements(rc.Against, full.Rehearsal)) {
 		return &insights.Rolling{Verdict: insights.RollingOff, Reason: "the previous release " +
 			"already has every migration here that removes or narrows something"}, full.Off
 	}
@@ -220,7 +323,8 @@ func (o *Orchestrator) rolling(
 	}
 	return scrubRolling(o.rollingCheck(ctx, s, rollingInputs{
 		Config: rc, Golden: golden, Statements: d.statements,
-		Set: insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest), RunnerPath: opts.RunnerPath,
+		Rehearsal: full.Rehearsal,
+		Set:       insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest), RunnerPath: opts.RunnerPath,
 	}), o.opts.Redactor), full.Off
 }
 
@@ -310,9 +414,9 @@ func (o *Orchestrator) rehearsalBranch(
 			"that were never the same", nil
 	}
 
-	o.progress("branching " + version + " to rehearse the migrations against")
+	o.progress("branching " + version + " to test the migrations against")
 	rehearsalEnv := o.envID + "-rehearsal"
-	branch, _, err := o.guardedBranch(ctx, s, version, rehearsalEnv, false, nil)
+	branch, err := o.scratchBranch(ctx, s, version, rehearsalEnv, nil)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -322,7 +426,7 @@ func (o *Orchestrator) rehearsalBranch(
 		// is a copy of the data nobody is watching.
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
-		_ = o.guardedDestroy(c, s, rehearsalEnv, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) })
+		_ = o.dropCopy(c, s, branch)
 	}
 
 	// The rehearsal runs the migrations against this branch, so its mail
@@ -433,10 +537,10 @@ func (o *Orchestrator) applierFor(
 			"this repository. A project that applies its own directory of SQL files can " +
 			"name it under database.migrations.dir in antifailure.yaml", nil
 	}
-	if set.Tool == insights.ToolSQLDir && set.Reason != "" {
-		// A declared directory that is empty or absent. Nothing to replay,
-		// and the reason names the manifest key that points at the wrong
-		// place, which is the fix.
+	if (set.Tool == insights.ToolSQLDir || set.Tool == insights.ToolDrizzle) && set.Reason != "" {
+		// A declared directory that is empty or absent, or a Drizzle journal
+		// that does not fit its files. Nothing to replay, and the reason names
+		// what to fix.
 		return nil, "the migrations were not rehearsed: " + set.Reason, nil
 	}
 
@@ -501,7 +605,9 @@ func (o *Orchestrator) applierFor(
 		URLVar:   databaseURLVar(o.opts.Manifest),
 		Env:      env,
 		EnvID:    o.envID,
+		Owner:    o.Owner(),
 		Progress: o.progress,
+		Share:    o.shareLog,
 	}
 	// A provider whose branches are local containers has to put this one on a
 	// network with the migration, because its connection string points at the

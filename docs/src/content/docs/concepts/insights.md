@@ -15,17 +15,23 @@ while you deploy.
 af insights
 ```
 
-These checks also run in `af ci`, so the results reach your pull request. All of
-them are on by default.
+These checks also run in `af ci`, so the results reach your pull request.
+`af test` runs them when your change has a migration. All of them are on by
+default.
 
-To compare queries with your base branch, save a report there first:
+`af ci` also compares how often each query runs with your base branch. You do not have to
+save anything for that. See [Slower queries](#slower-queries).
+
+To compare the time and the plans of your queries as well, save a report on your base
+branch first:
 
 ```
 af insights --save baseline.json      # on main
 af insights --baseline baseline.json  # on your branch
 ```
 
-In `af ci` the same flags are `--save-baseline` and `--baseline`.
+In `af ci` the same flags are `--save-baseline` and `--baseline`. When you pass a file,
+`af ci` uses that file and nothing else.
 
 ## Settings
 
@@ -66,13 +72,106 @@ It also reports each table that Postgres rewrote, which copies every row while
 nothing can read the table. This needs a superuser. Many hosted databases do not
 allow that, and the report then says so.
 
-Locks are sampled every 250 milliseconds, so each time can be off by about that much,
-and a short lock can be missed:
+Antifailure looks at the locks every 50 milliseconds and counts the time between two looks
+that saw the same transaction hold the table. The time covers every lock on the table
+together. The report names the strongest one, and that one may have been held for less.
+
+The time can be short, by about 50 milliseconds plus the time one look takes for each
+transaction. So sixty transactions of 45 milliseconds each can add up to 0. If there was no
+look for more than 250 milliseconds, the report says for how long. If that is also as long as
+your `fail_ms`, or if the connection that looks was lost, the locks count as not checked. The
+report then does not say ready to merge, and `policy.unevaluated` decides whether the check
+fails. With `unevaluated: ignore` the report only keeps the note. A lock shorter than 250
+milliseconds can go unseen without a word, so do not rely on a lower `fail_ms`.
+
+When the rehearsal applies the SQL files itself, it reads the locks once more before each
+`COMMIT`, and the wait for that is not counted. A table that no two looks saw the same
+transaction hold is listed as "not seen long enough to time":
 
 ```
 Locks held while the migrations ran:
-  orders   AccessExclusiveLock for at least 1.2s, with another session waiting on it
+  orders   for at least 1.2s, the strongest was AccessExclusiveLock, with another session waiting on it
 ```
+
+A migrate command of your own commits when it wants, so a lock it holds only briefly can be
+missed. When no sample saw a lock, the report says the locks were not observed. That does
+not mean that none was taken.
+
+### Who has to wait
+
+The report says what nobody could do with a table, and for how long:
+
+```
+Who has to wait while the database changes:
+  Nobody can change orders for at least 4.2s while this change runs.
+    migrations/0007_index.sql, line 3: CREATE INDEX orders_note ON orders (note).
+    Instead: Use CREATE INDEX CONCURRENTLY, outside a transaction.
+```
+
+There are three cases. A table that nobody can read or change is the worst. A table that
+nobody can change can still be read. An `UPDATE` only stops people who want to change the
+same rows, so it never fails the check.
+
+When a wait was measured, the [lint rule](#the-lint-rules) for the same statement is part of it, so
+one statement is one finding. If your policy makes that rule fail, the wait fails too.
+
+Your limit is for the time in which the migration held the lock. Sometimes a migration has to
+wait for a long query first, and everybody who comes later stands behind the migration. The
+report says so and names the query. That part only warns, because your change is not what is slow.
+
+The file and the line are found by the text of the SQL. Rails, Django, Knex and Alembic
+write the SQL themselves. There the line is the call with the same table and names. When two
+places fit equally well, the report names none of them.
+
+The time is measured on the safe database copy. If your real table is bigger, it takes longer there.
+
+### Records before and after the migration
+
+The rehearsal counts every row in each ordinary table. If the row count stays
+the same, it also counts filled values in columns that still exist. Fewer rows
+or fewer filled values fail the default `migration_failed` policy. Removing a
+table that held rows counts as a loss when the rehearsal finishes. The report
+names tables it could not check, including partitions and tables that took
+too long to count. A value is filled unless it is SQL null, so empty text
+counts as filled. The comparison skips generated columns.
+A table that is rebuilt, or swapped for another one with the same name, does not
+count as a loss when it has as many rows as before.
+
+If records should have been counted and were not, the report has the finding
+`migration_record_not_checked`, and `policy.unevaluated` decides whether the check
+fails. This happens when another session still had an open transaction, when the
+migration hid a table from the login that counts, and when it removed a table that
+nobody had counted.
+
+For an intentional cleanup, put `-- antifailure: removes records from archive.orders because the retention period ended` on its own line in a pending SQL migration.
+The named table gets a warning instead of a failure, and you can omit the schema only if exactly one table has that name.
+
+### Records of an app that migrates when it starts
+
+Some apps run their own migrations when they start, and some seed commands run them. The rehearsal
+cannot see those records go. So `af ci` does what a deploy does. It starts the version before your
+change on a database of its own. Then it starts your change on that same database, and compares the
+records before and after.
+
+`af ci` does this when your change touches a migration or a schema file, or when the database
+of your change is not the same as the one of the version before it. The records are counted before any
+workflow runs. Records that the old version also loses, each time it starts, do not count as a loss.
+
+A table with fewer records is a loss. So is a column with fewer filled values, and a filled column
+that is gone. When a table is still changing at the end of the count, a loss there is a warning,
+because the app may clean it up by itself. A value that changed or got shorter is not found.
+
+A service without a port does not say when it is ready. With one of those, `af ci` counts for at least
+20 seconds after each start when your change touches the database schema, and for 5 seconds otherwise.
+It does not see a migration that begins later.
+
+For an intentional cleanup, add the same line in your change. In a code file, put it behind the
+comment sign, such as `# -- antifailure: removes records from orders because the retention period ended`.
+
+The report says "not compared", with the reason, when the version before your change ran with other
+settings or did not start. It says so too when your seed command uses a file that is not in git, other
+than installed packages, because the old version has no such file. The database holds masked data, so a migration that picks records by a
+masked text can find none of them there.
 
 ### Exit codes
 
@@ -80,6 +179,7 @@ Locks held while the migrations ran:
 | --- | --- | --- |
 | The migrations ran | none | `0` |
 | A migration failed | `AF-DB-030` | `5` |
+| A record loss failed the project policy | `AF-DB-031` | `8` |
 | The previous release broke on the new schema | `AF-DB-032` | `8` |
 | The migrations could not be run, or no migration tool was found | `AF-DB-033` | `7` |
 
@@ -119,8 +219,15 @@ Each finding shows the table's row count. It also has a fixed identifier such as
 | **Table dropped** | The rows are gone, and instances of the old release may still read the table. | Deploy code that stops reading it. Then rename the table, and drop it a release later. |
 | **Table truncated** | Removes every row at once under an `ACCESS EXCLUSIVE` lock. | Check that you want this in production. To reload a table, truncate and load in one transaction. |
 
-**The check runs each file in a transaction**, so a migration that uses `CONCURRENTLY`
-fails here today. Use `--no-rehearsal` for that change. A rule fires on a table of any
+**The check runs each file in a transaction.** A statement that Postgres refuses there, such
+as `CREATE INDEX CONCURRENTLY`, runs on its own. It still fails inside a `BEGIN` of your own
+file, and in a Drizzle migration, because Drizzle runs everything in one transaction. Two
+cases pass here and can fail in your deploy: Prisma before 7.4, and Flyway without `mixed`.
+Both need such a statement to be alone in its file.
+
+The check refuses statements that can change more of the server than this copy, and says so:
+`ALTER SYSTEM`, creating or dropping a database, and `ALTER DATABASE` for anything other than
+a setting on the database it runs in. A rule fires on a table of any
 size. Safe changes, such as `varchar` to `text`, are not reported.
 
 The `lock_timeout` rule fires once per migration run. A timeout set on the role or
@@ -131,16 +238,19 @@ taken. `ALTER ROLE` and `ALTER DATABASE` do not cover the migration that runs th
 
 During a deploy, your previous release runs against the new schema for a while. If it
 still reads a column you dropped, those requests fail. Antifailure builds the previous
-release, runs it on the migrated branch, and runs its workflows. This works for SQL
-migrations. For Rails, Django, Alembic and Knex the new migrations are not applied yet. The
-result is then `blocked`, and the report lists it as something nobody could check. It does
-not say ready to merge. A failure looks like this:
+release and starts it on a copy of the database, with the schema it was deployed on. It opens
+the first page of each workflow, applies your new migrations while the release runs, and then
+runs its workflows. For Rails, Django, Alembic and Knex, the service's `migrate` command
+applies them.
+
+If the new migrations could not be applied, the result is `blocked`. The report then lists it
+as something nobody could check, and does not say ready to merge. A failure looks like this:
 
 ```
 Rolling deploy compatibility:
   the previous release is ac5f6d8912ab, the merge base with origin/main
   FAIL        browse-customers
-              It passes against a branch of the same golden carrying
+              It passes against a branch of the same database copy carrying
               the schema that release was deployed against, so this
               branch's migrations are the difference.
               ac5f6d8912ab still reads customers.email, which this migration
@@ -197,7 +307,52 @@ time of a run.
 ## Slower queries
 
 Antifailure reads the queries your app ran from `pg_stat_statements`, so you do not
-list them. Compared with the saved report, it names:
+list them.
+
+### Without a saved report
+
+When your change touches the app, `af ci` also starts the version before your change. Both
+versions get the same data and run the same workflows. `af ci` counts the queries of both
+while the workflows run. It names:
+
+- a query that runs `regression_factor` times more often, and at least 10 times more
+- a new query that runs 10 times or more
+- a query that reads at least 10 times as much of the database each time, and at least 100
+  blocks more. This often means that it no longer uses an index
+
+When `af ci` finds such a query, it watches for 10 seconds in which nobody uses the app. A
+query that also runs then belongs to a worker or a timer. It is named only when it runs more than
+twice as often, because a timer can go off once more in one of the versions.
+
+It names 20 queries at most. It does not compare how long a query takes, because the two
+versions share one computer.
+
+The three clearest ones are at the top of the report, as a question to you. These are
+queries that read much more, and queries that run at least 100 times more. The others are
+in the folded part. How much a query reads is not compared when a table has another size in
+one of the versions, or when Postgres cleaned or measured it in only one of them.
+
+Sometimes the two counts cannot be compared fairly. The report then says "query counts are
+not compared" and gives the reason. This happens when:
+
+- the version before your change did not start, or is the same commit
+- a workflow failed, needed a second try or took other steps in one of the versions
+- the workflows ran beside a load test
+- your project uses exploration, because it takes a different way each time
+- an access check did not run on your change
+- Postgres could not give the counts
+- every service runs a published image, because then both versions run the same code
+- less time was left than your version took
+
+Both versions run with the settings of your change. When you edit `antifailure.yaml` or
+`.env`, the report says that it cannot show the queries a new setting adds.
+
+A change that touches only text, tests or styles does not start a second version, so
+nothing is compared.
+
+### With a saved report
+
+Compared with the saved report, Antifailure names:
 
 - a query that runs `regression_factor` times more often
 - a query whose average time grew by that factor, and by at least `regression_min_ms`
@@ -231,7 +386,7 @@ A full read of a table smaller than `large_table_rows` is not reported.
 | --- | --- | --- |
 | Prisma | `prisma/migrations/<name>/migration.sql` | `_prisma_migrations.migration_name` |
 | Supabase CLI | `supabase/migrations/*.sql` | `supabase_migrations.schema_migrations.version` |
-| Drizzle | the directory beside `meta/_journal.json` | not matched yet, so every migration is treated as new |
+| Drizzle | the directory beside `meta/_journal.json` | the newest `created_at` in `drizzle.__drizzle_migrations`, or the table `drizzle.config` names |
 | Flyway | `db/migration`, `sql`, or `src/main/resources/db/migration` | `flyway_schema_history.version` |
 | A plain SQL directory | `migrations`, `db/migrations`, `sql/migrations`, or any directory of numbered files such as `0042_add_index.sql` | `schema_migrations` or `migrations` |
 | A directory you set | `database.migrations.dir` | `database.migrations.table`, or the same two tables |

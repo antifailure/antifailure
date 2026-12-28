@@ -149,3 +149,33 @@ func TestWrap_SingleLineIsUnaffected(t *testing.T) {
 	require.Equal(t, textwrap.Wrap(in, 4, 60), textwrap.Wrap(strings.TrimSpace(in), 4, 60))
 	require.NotContains(t, textwrap.Wrap("short enough", 0, 60), "\n")
 }
+
+// Lines wraps to the width it is given with no floor under it, which is what a
+// table cell needs: its column, not the terminal, is the measure.
+func TestLines_WrapsToANarrowWidthWithoutAFloor(t *testing.T) {
+	t.Parallel()
+	got := textwrap.Lines("environment calls to it are blocked, so the application gets no key", 24)
+	require.Equal(t, []string{
+		"environment calls to it",
+		"are blocked, so the",
+		"application gets no key",
+	}, got)
+}
+
+// Lines keeps Wrap's rules: a quoted command is one unit, and a word wider
+// than the width overhangs on a line of its own rather than being cut.
+func TestLines_KeepsQuotedCommandsAndLongWordsWhole(t *testing.T) {
+	t.Parallel()
+	got := textwrap.Lines("run 'af mask init' then read https://antifailure.dev/docs/reference/errors", 12)
+	require.Contains(t, got, "'af mask init'")
+	require.Contains(t, got, "https://antifailure.dev/docs/reference/errors")
+	require.Empty(t, textwrap.Lines("   ", 12))
+}
+
+// Longest is the narrowest width Lines can wrap to with nothing overhanging.
+func TestLongest_IsTheWidestUnbreakableUnit(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, 14, textwrap.Longest("run 'af mask init' now"))
+	require.Equal(t, 11, textwrap.Longest("environment calls"))
+	require.Zero(t, textwrap.Longest(""))
+}

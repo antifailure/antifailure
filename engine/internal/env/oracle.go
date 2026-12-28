@@ -7,14 +7,15 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/change"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/oracle"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -114,6 +115,7 @@ func (o *Orchestrator) Oracle(ctx context.Context, opts OracleOptions) (*OracleR
 	if err != nil {
 		return nil, err
 	}
+	defer o.Using("af oracle")()
 	if candidate.URL == "" {
 		return nil, aferrors.Coded(aferrors.AFORC006, "side", "candidate")
 	}
@@ -338,8 +340,9 @@ func resolveBaseline(root string, source schema.BaselineSource, ref string) (rev
 		// two names almost everybody uses, remote before local because a local
 		// main can be behind.
 		for _, candidate := range []string{"origin/HEAD", "origin/main", "origin/master", "main", "master"} {
-			if gitOutput(root, "rev-parse", "--verify", "--quiet", candidate+"^{commit}") != "" {
-				ref = candidate
+			// By the full name, or a pushed tag called origin/main is the base.
+			if full := change.FullBranch(candidate); gitOutput(root, "rev-parse", "--verify", "--quiet", full+"^{commit}") != "" {
+				ref = full
 				break
 			}
 		}
@@ -354,18 +357,18 @@ func resolveBaseline(root string, source schema.BaselineSource, ref string) (rev
 		rev = gitOutput(root, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 		if rev == "" {
 			return "", "", aferrors.Coded(aferrors.AFORC003, "detail",
-				ref+" is not a revision this checkout can resolve")
+				change.ShortBranch(ref)+" is not a revision this checkout can resolve")
 		}
-		return rev, "the ref " + ref, nil
+		return rev, "the ref " + change.ShortBranch(ref), nil
 	}
 
 	rev = gitOutput(root, "merge-base", "HEAD", ref)
 	if rev == "" {
 		return "", "", aferrors.Coded(aferrors.AFORC003, "detail",
-			"HEAD and "+ref+" have no merge base in this checkout, which usually "+
+			"HEAD and "+change.ShortBranch(ref)+" have no merge base in this checkout, which usually "+
 				"means the clone is shallow")
 	}
-	return rev, "the merge base with " + ref, nil
+	return rev, "the merge base with " + change.ShortBranch(ref), nil
 }
 
 // repoLayout reports the repository's top level and where the manifest's
@@ -385,7 +388,7 @@ func repoLayout(root string) (top, prefix string) {
 // asking "does this resolve" and an exit status is the answer. The one caller
 // that needs a reason builds it from what it asked for.
 func gitOutput(root string, args ...string) string {
-	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
+	out, err := projectgit.Output(context.Background(), root, args...)
 	if err != nil {
 		return ""
 	}
@@ -436,7 +439,11 @@ func (o *Orchestrator) baselineTree(ctx context.Context, rev string) (string, fu
 	if top, prefix := repoLayout(o.opts.Root); prefix != "" {
 		from, spec = top, rev+":"+prefix
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", from, "archive", "--format=tar", spec)
+	cmd, err := projectgit.Command(ctx, from, "archive", "--format=tar", spec)
+	if err != nil {
+		clean()
+		return "", nil, aferrors.Coded(aferrors.AFORC005, "commit", short(rev), "detail", err.Error())
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

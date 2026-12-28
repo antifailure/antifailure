@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/detect"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -21,7 +22,7 @@ func useImage(m *schema.Manifest, q detect.Question, answer string) bool {
 			// The command, the directory and the migration describe this
 			// repository's build, and the image brings its own.
 			s.Build = &schema.Build{Strategy: schema.BuildImage, Image: answer, External: true}
-			s.Command, s.Path, s.Migrate = "", "", ""
+			s.Command, s.Args, s.Path, s.Migrate = "", nil, "", ""
 			return true
 		}
 	}
@@ -48,12 +49,33 @@ func withheldServices(findings []detect.Finding) []InitWithheld {
 // both print it, and it is data on detect.Result for anything else.
 func imageSources(res *detect.Result) []initExtra {
 	var out []initExtra
+	for _, f := range res.Findings {
+		if f.Kind == detect.KindNote && strings.HasSuffix(f.Subject, ".withheld") {
+			out = append(out, initExtra{StyleWarn, f.Detail})
+		}
+	}
 	for _, p := range res.Published {
 		out = append(out, initExtra{StyleDim, fmt.Sprintf(
 			"%s is built from this repository. The compose file runs %s, which is your last release and "+
 				"does not contain your change. %s", p.Service, p.Image, p.Why)})
 	}
 	for _, s := range res.Draft.Services {
+		if b := s.Build; b != nil && b.Strategy == schema.BuildDockerfile && b.Dockerfile != "" {
+			line := fmt.Sprintf("%s builds from %s", s.Name, b.Dockerfile)
+			if b.Target != "" {
+				line += ", stage " + b.Target
+			}
+			for _, f := range res.Findings {
+				if f.Kind == detect.KindPort && f.Evidence == b.Dockerfile && f.Value == fmt.Sprint(s.Port) {
+					line += ", which exposes port " + f.Value
+					break
+				}
+			}
+			if b.Args["GO_VERSION"] != "" {
+				line += ". Makefile supplies the Go version from GO_VERSION"
+			}
+			out = append(out, initExtra{StyleDim, line + "."})
+		}
 		if s.Build != nil && s.Build.Strategy == schema.BuildImage {
 			out = append(out, initExtra{StyleWarn, fmt.Sprintf(
 				"%s runs the published image %s. A change in this repository does not reach it.",

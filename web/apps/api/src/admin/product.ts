@@ -404,7 +404,7 @@ const twinsRouter = router({
         if (!env) {
           throw new TRPCError({
             code: 'NOT_FOUND',
-            message: 'No twin with that id. It may have been removed with its organization.',
+            message: 'No app copy with that id. It may have been removed with its organization.',
           })
         }
 

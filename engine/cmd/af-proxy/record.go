@@ -37,6 +37,10 @@ const recordBodyLimit = 256 << 10
 // the log.
 const recordsPerHost = 200
 
+// recordWaitingLimit bounds the memory of the copies that wait to be cleaned, for
+// an application that gets many large answers at once.
+const recordWaitingLimit = 32 << 20
+
 // recording is the event line for one kept response. The keys are the contract
 // the host side reads, and ParseRecordings in the runtime decodes them.
 type recording struct {
@@ -50,6 +54,16 @@ type recording struct {
 	Body        string `json:"body"`
 	Truncated   bool   `json:"truncated"`
 	BodyOmitted bool   `json:"body_omitted,omitempty"`
+	// Number is the one its recordingStarted line carried.
+	Number uint64 `json:"number"`
+}
+
+// recordingStarted is written before the application has the end of its answer,
+// and the recording follows once the copy is cleaned. A reader that finds the
+// first without the second knows that a recording is still on its way.
+type recordingStarted struct {
+	Event  string `json:"event"`
+	Number uint64 `json:"number"`
 }
 
 // recordKey is what makes two responses the same recording. The query string
@@ -66,6 +80,59 @@ type recordState struct {
 	mu      sync.Mutex
 	seen    map[recordKey]bool
 	perHost map[string]int
+	// started counts the recordings, under the lock of the log. waiting holds the copies that are not
+	// cleaned yet, in the order their answers ended. One worker takes them, so a
+	// burst of answers cannot take the whole processor from the traffic.
+	started uint64
+	waiting []func()
+	working bool
+	// held is how many bytes of copies wait or are being cleaned.
+	held int
+}
+
+// hold takes room for a copy of size bytes, or says that there is none.
+func (s *recordState) hold(size int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held+size > recordWaitingLimit {
+		return false
+	}
+	s.held += size
+	return true
+}
+
+// release gives the room of a copy back.
+func (s *recordState) release(size int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held -= size
+}
+
+// later runs work after everything that was handed over before it, and returns
+// at once.
+func (s *recordState) later(work func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waiting = append(s.waiting, work)
+	if s.working {
+		return
+	}
+	s.working = true
+	go func() {
+		for {
+			s.mu.Lock()
+			if len(s.waiting) == 0 {
+				s.working = false
+				s.mu.Unlock()
+				return
+			}
+			next := s.waiting[0]
+			s.waiting[0] = nil
+			s.waiting = s.waiting[1:]
+			s.mu.Unlock()
+			next()
+		}
+	}()
 }
 
 // claim reports whether a response of this shape should be recorded, and
@@ -94,7 +161,8 @@ func (s *recordState) claim(k recordKey) bool {
 // call. The manifest refuses record on any other mode, and this check holds the
 // same line for a decision that somehow carries it anyway.
 func (p *proxy) recordResponse(d policy.Decision, host, method, path string, resp *http.Response) {
-	if !d.Record || (d.Mode != schema.ModeAllow && d.Mode != schema.ModeSandbox) {
+	// A pack is made of what the application asks, so what a page asks is left out.
+	if p.parent != nil || !d.Record || (d.Mode != schema.ModeAllow && d.Mode != schema.ModeSandbox) {
 		return
 	}
 	key := recordKey{host: strings.ToLower(host), method: method, path: path, status: resp.StatusCode}
@@ -173,8 +241,9 @@ func (b *recordingBody) observe(chunk []byte) {
 	}
 }
 
-// finish builds the event from what was kept, sanitizes the body, and writes
-// the line. It runs once.
+// finish says that a recording has started and leaves the rest to the worker. It
+// runs once. The application is reading this body, and cleaning a large copy can
+// take seconds, so none of that happens here.
 func (b *recordingBody) finish(truncated bool) {
 	if b.done {
 		return
@@ -185,17 +254,33 @@ func (b *recordingBody) finish(truncated bool) {
 	ev.Truncated = truncated
 	ev.BodyOmitted = !b.keep && b.count > 0
 
-	if b.keep {
-		body, ok, cut := decodedCopy(b.raw.Bytes(), b.gzipped)
-		ev.Truncated = ev.Truncated || cut
-		if !ok {
-			ev.BodyOmitted = b.count > 0
-		} else {
-			clean, _ := mockpack.Sanitize(ev.ContentType, body)
-			ev.Body = string(clean)
-		}
+	// Nothing writes to the copy once done is set, so the worker has it alone.
+	raw, keep, gzipped, some := b.raw.Bytes(), b.keep, b.gzipped, b.count > 0
+	size := len(raw)
+	if keep && !b.p.records.hold(size) {
+		// Left out, and the recording says so.
+		raw, keep, ev.BodyOmitted = nil, false, true
 	}
-	b.p.emitRecording(ev)
+	// The buffer goes with the work, not with a body the application may keep open.
+	b.raw = bytes.Buffer{}
+	ev.Number = b.p.startRecording()
+	b.p.records.later(func() {
+		if keep {
+			defer b.p.records.release(size)
+			body, ok, cut := decodedCopy(raw, gzipped)
+			ev.Truncated = ev.Truncated || cut
+			if !ok {
+				ev.BodyOmitted = some
+			} else {
+				clean, _ := mockpack.Sanitize(ev.ContentType, body)
+				ev.Body = string(clean)
+				// A copy that could not be cleaned is dropped whole. Said here, or it
+				// would read as a service that answered with nothing.
+				ev.BodyOmitted = len(clean) == 0 && len(body) > 0 && !ev.Truncated
+			}
+		}
+		b.p.emitRecording(ev)
+	})
 }
 
 // decodedCopy returns the body a recording keeps. A gzip body is decoded, and the
@@ -241,6 +326,17 @@ func keptMediaType(mediaType string) bool {
 		return true
 	}
 	return false
+}
+
+// startRecording writes the line that announces a recording and returns its number.
+func (p *proxy) startRecording() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.records.started++
+	if err := p.out.Encode(recordingStarted{Event: "recording_started", Number: p.records.started}); err != nil {
+		p.logFailed = true
+	}
+	return p.records.started
 }
 
 // emitRecording writes a recording line to the decision log's stream, under the

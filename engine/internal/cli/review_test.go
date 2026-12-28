@@ -1,11 +1,18 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -13,7 +20,9 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/review"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -62,13 +71,15 @@ func (f *fakeReviewReader) FileContent(_ context.Context, head, path string) (st
 
 // fakeReviewClient is a model the collector can drive without a network.
 type fakeReviewClient struct {
-	reply  string
-	err    error
-	called bool
+	reply   string
+	err     error
+	called  bool
+	gotUser string
 }
 
-func (c *fakeReviewClient) Complete(context.Context, string, string) (string, error) {
+func (c *fakeReviewClient) Complete(_ context.Context, _, user string) (string, error) {
 	c.called = true
+	c.gotUser = user
 	return c.reply, c.err
 }
 
@@ -89,10 +100,10 @@ func reviewCodeFiles() []change.File {
 }
 
 // reviewContent is the head side content the fake reader hands back for the code
-// file reviewCodeFiles names, so the collector's whole file context path runs
+// file reviewCodeFiles names, with the added line where it says, so the collector's whole file context path runs
 // the way git show would feed it, without a fallback note for a missing file.
 func reviewContent() map[string]string {
-	return map[string]string{"app/pay.go": "package app\n\nfunc pay(items []int) {\n\tfor i < len(items)\n}\n"}
+	return map[string]string{"app/pay.go": "package app\n\nfunc pay(items []int) {" + strings.Repeat("\n", 39) + "for i < len(items)\n}\n"}
 }
 
 const oneReviewFinding = `[{"category":"correctness","file":"app/pay.go","line":42,` +
@@ -199,6 +210,34 @@ func TestReviewFindings_AModelErrorIsANoteNotAFinding(t *testing.T) {
 	require.Contains(t, run.Notes[0], "could not complete")
 }
 
+// The note is posted to the pull request, so the provider's own words never go
+// in it: only a fixed sentence and the HTTP status. The whole error, with any
+// key in it redacted, goes to stderr for the job's log.
+func TestReviewFindings_AModelErrorKeepsTheProvidersWordsOutOfTheReport(t *testing.T) {
+	reader := &fakeReviewReader{profile: codeProfile(), codeFiles: reviewCodeFiles(), content: reviewContent()}
+	// Put together at run time, because the credential scan reads this file
+	// too and cannot tell a made-up key from a live one.
+	key := "sk-" + "ant-" + "api03-" + strings.Repeat("Q", 40)
+	client := &fakeReviewClient{err: fmt.Errorf("provider said: overloaded, retry with %s: %w",
+		key, &review.StatusError{Status: 529})}
+	run := report.Run{}
+	var stderr bytes.Buffer
+	e := testEnv()
+	e.Out = NewOutput(io.Discard, &stderr)
+
+	got := reviewFindings(context.Background(), e, reader, client, report.Configure(nil), &run, "")
+
+	require.Empty(t, got)
+	require.Equal(t, []string{review.FailureNote(&review.StatusError{Status: 529})}, run.Notes)
+	require.Contains(t, run.Notes[0], "with HTTP 529")
+	for _, n := range run.Notes {
+		require.NotContains(t, n, "overloaded", "the provider's words reached the report")
+		require.NotContains(t, n, key)
+	}
+	require.Contains(t, stderr.String(), "overloaded", "the log lost the detail")
+	require.NotContains(t, stderr.String(), key, "the log carried the key unredacted")
+}
+
 func TestProfileTouchesCode(t *testing.T) {
 	t.Parallel()
 	surfaces := []struct {
@@ -246,7 +285,7 @@ func TestReviewFindings_FiresEndToEndThroughTheRealClient(t *testing.T) {
 				"ANTHROPIC_BASE_URL": srv.URL,
 			}[k]
 		},
-		WorkDir: t.TempDir(), Ring: noRing{}, Clock: clock.New(),
+		WorkDir: t.TempDir(), Ring: noRing{}, Clock: clock.New(), Redactor: redact.New(),
 	}
 	client := reviewClient(context.Background(), e)
 	require.NotNil(t, client, "a key in the environment resolves into a real client")
@@ -278,15 +317,98 @@ func TestReviewClient_ResolvesAKeyIntoAClientAndIsNilWithout(t *testing.T) {
 	// none, it returns nil, which is the collector's skip signal.
 	withKey := &Env{
 		Getenv:  func(k string) string { return map[string]string{"ANTHROPIC_API_KEY": "sk-ant-test"}[k] },
-		WorkDir: t.TempDir(), Ring: noRing{}, Clock: clock.New(),
+		WorkDir: t.TempDir(), Ring: noRing{}, Clock: clock.New(), Redactor: redact.New(),
 	}
 	require.NotNil(t, reviewClient(context.Background(), withKey),
 		"a resolvable key produces a client the collector can call")
 
 	noKey := &Env{
 		Getenv:  func(string) string { return "" },
-		WorkDir: t.TempDir(), Ring: noRing{}, Clock: clock.New(),
+		WorkDir: t.TempDir(), Ring: noRing{}, Clock: clock.New(), Redactor: redact.New(),
 	}
 	require.Nil(t, reviewClient(context.Background(), noKey),
 		"no key resolves to a nil client, which the collector turns into an honest skip note")
+}
+
+// The reviewer's notes hold names of files, and a name can hold a secret.
+func TestReviewFindings_ANoteDoesNotShowASecretInAName(t *testing.T) {
+	r := redact.New()
+	r.Register("hunter2-hunter2")
+	files := reviewCodeFiles()
+	files[0].Path = "app/hunter2-hunter2.go"
+	run := report.Run{}
+	reviewFindings(context.Background(), &Env{Redactor: r, Getenv: func(string) string { return "" }}, &fakeReviewReader{profile: codeProfile(), codeFiles: files},
+		&fakeReviewClient{reply: "[]"}, report.Configure(nil), &run, "")
+	require.Len(t, run.Notes, 1)
+	require.Contains(t, run.Notes[0], "could not read the full contents of app/")
+	require.NotContains(t, run.Notes[0], "hunter2")
+}
+
+// A secret that begins in one name and ends in another would take the names
+// between them out of the line.
+func TestReviewFindings_ANameCannotTakeAnotherOutOfTheLine(t *testing.T) {
+	var files []change.File
+	for i := range review.DefaultCaps.MaxFiles {
+		files = append(files, change.File{Path: fmt.Sprintf("app/%03d.go", i), AddedLines: []change.AddedLine{{N: 1, Text: "x"}}})
+	}
+	for _, name := range []string{"-----BEGIN PRIVATE KEY-----.go", "-----BZbetween.go", "-----END PRIVATE KEY-----.go"} {
+		files = append(files, change.File{Path: "test/" + name, AddedLines: []change.AddedLine{{N: 1, Text: "x"}}, Aside: true, MayWait: true})
+	}
+	run := report.Run{}
+	reviewFindings(context.Background(), testEnv(), &fakeReviewReader{profile: codeProfile(), codeFiles: files},
+		&fakeReviewClient{reply: "[]"}, report.Configure(nil), &run, "")
+	said := strings.Join(run.Notes, " ")
+	require.Contains(t, said, "comes last: test/")
+	require.Contains(t, said, "test/-----BZbetween.go")
+	require.NotContains(t, said, "BEGIN PRIVATE")
+}
+
+// The checks are started by the same list that they are given. A source file can
+// come behind more files than are classified, and a list of packages too.
+func TestReviewFindings_TheModelIsAskedAboutEverythingTheReviewIsGiven(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(write func(name, text string))
+		want   string
+	}{
+		"behind many other files": {func(write func(name, text string)) {
+			for i := range change.MaxFiles {
+				write(fmt.Sprintf("a/%04d.md", i), "1\n")
+			}
+			write("server/pay.js", "pay()\n")
+			write("package.json", "{}\n")
+		}, "+ 1: pay()"},
+		"nothing for the review": {func(write func(name, text string)) { write("a/1.md", "1\n") }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			git := func(args ...string) {
+				out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+				require.NoError(t, err, string(out))
+			}
+			write := func(name, text string) {
+				require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o750))
+				require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0o600))
+			}
+			git("init", "-q", "-b", "change")
+			write("tools/deploy", "#!/bin/sh\ncheck\n")
+			git("add", "-A")
+			git("commit", "-qm", "base")
+			git("update-ref", "refs/remotes/origin/main", "HEAD")
+			tc.change(write)
+			git("add", "-A")
+			git("commit", "-qm", "change")
+			e := testEnv()
+			e.Getenv = func(k string) string { return map[string]string{"GITHUB_BASE_REF": "main"}[k] }
+			o, err := env.New(env.Options{Root: root, Branch: "change", Clock: clock.New(), Redactor: e.Redactor, Getenv: e.Getenv, Manifest: &schema.Manifest{Name: "app"}})
+			require.NoError(t, err)
+			client, run := &fakeReviewClient{reply: "[]"}, report.Run{}
+			reviewFindings(context.Background(), e, o, client, report.Configure(nil), &run, "")
+			require.Equal(t, tc.want != "", client.called, "%v", run.Notes)
+			require.Contains(t, client.gotUser, tc.want)
+			profile, err := o.Change(context.Background(), env.ChangeOptions{Getenv: e.Getenv})
+			require.NoError(t, err)
+			require.Equal(t, tc.want != "", profileTouchesDependency(profile))
+			require.Equal(t, tc.want != "", profile.Everything, "a list that was cut narrows nothing")
+		})
+	}
 }

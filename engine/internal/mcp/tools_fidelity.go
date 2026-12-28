@@ -33,18 +33,17 @@ const maxComponentsPerDimension = 40
 func newFidelityTool(p *Project, observe observeFidelity) *Tool {
 	return &Tool{
 		Name:     "assess_environment_fidelity",
-		Title:    "See how closely the environment matches production",
+		Title:    "See how closely the copy matches production",
 		ReadOnly: true,
-		Description: "Report how much of this environment is the real thing and how much is a " +
-			"stand-in, part by part. Call it before you trust any other result from " +
-			"this environment. It covers six areas: services, database, third_party, " +
-			"auth, runtime and traffic. Read the area your change depends on, because " +
-			"the overall score hides it. For a migration that is database. Anything " +
-			"that could not be measured is listed and left out of the score. The " +
-			"result comes from fidelity.require in antifailure.yaml. A project that " +
-			"requires nothing cannot FAIL here, so its PASS proves little, and the " +
-			"summary says so. This measures the environment and not your change. It " +
-			"changes nothing.",
+		Description: "Report how much of this app copy is the real thing and how much is a " +
+			"stand-in, part by part. Call it before you trust any other result from this " +
+			"app copy. It covers six areas: services, database, third_party, auth, " +
+			"runtime and traffic. Read the area your change depends on, because the " +
+			"overall score hides it. For a migration that is database. Anything that " +
+			"could not be measured is listed and left out of the score. The result comes " +
+			"from fidelity.require in antifailure.yaml. A project that requires nothing " +
+			"cannot FAIL here, so its PASS proves little, and the summary says so. This " +
+			"measures the app copy and not your change. It changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -53,12 +52,13 @@ func newFidelityTool(p *Project, observe observeFidelity) *Tool {
 				"dimension": {
 					Type: "string", MaxLength: 32,
 					Enum: dimensionNames(),
-					Description: "Optional. Return one area only. services: your services against the " +
-						"running containers. database: which golden the data came from, and " +
-						"whether its scan report is still valid. third_party: what answers for " +
-						"each outside host. auth: whether each test user exists. runtime: where " +
-						"the environment runs. traffic: where the mix of requests came from. The " +
-						"score always covers all six.",
+					Description: "Optional. Return one area only. services: your services " +
+						"against the running containers. database: which database copy " +
+						"(golden) the data came from, and whether its scan report is " +
+						"still valid. third_party: what answers for each outside host. " +
+						"auth: whether each test user exists. runtime: where the app copy " +
+						"runs. traffic: where the mix of requests came from. The score " +
+						"always covers all six.",
 				},
 			},
 		},
@@ -102,6 +102,8 @@ type fidelityResult struct {
 	Excluded     []exclusionDoc    `json:"not_measured,omitempty"`
 	Metrics      []Metric          `json:"metrics,omitempty"`
 	EvidenceNote string            `json:"evidence_note,omitempty"`
+	// Copy says if the running copy has the code on disk. Absent when none is up.
+	Copy *copyDoc `json:"copy,omitempty"`
 }
 
 // fidelityScoreDoc carries the definition with the number, every time.
@@ -165,12 +167,12 @@ func assessFidelity(
 	// one thing this result must never render as a score.
 	if f := p.Manifest.Fidelity; f != nil && f.Enabled != nil && !*f.Enabled {
 		out.Verdict = VerdictInconclusive
-		out.Summary = "The inventory is turned off by fidelity.enabled in this project's " +
-			"manifest, so nothing was measured. That is not the same as everything " +
-			"having been reproduced."
+		out.Summary = "fidelity.enabled in antifailure.yaml turns this check off, so nothing " +
+			"was measured. That does not mean that the app copy matches production."
 		return out, nil
 	}
 
+	ctx, use := withCopyUse(ctx)
 	inv, available, obsErr := observe(ctx)
 	out.Measured = available
 	if !available {
@@ -179,8 +181,8 @@ func assessFidelity(
 		// it right now.
 		out.Verdict = VerdictInconclusive
 		out.Unavailable = fidelityUnavailable(obsErr)
-		out.Summary = "The inventory could not be taken, so this says nothing about what " +
-			"the environment reproduces. " + out.Unavailable
+		out.Summary = "The app copy could not be measured, so this says nothing about how " +
+			"closely it matches production. " + out.Unavailable
 		return out, nil
 	}
 
@@ -189,11 +191,10 @@ func assessFidelity(
 	doc := fidelityScoreDoc{
 		Reproduced: score.Reproduced, Counted: score.Counted,
 		ExcludedFrom: len(score.Excluded),
-		Definition: "Reproduced over counted, where counted is every component whose state " +
-			"could be read and reproduced is the subset that is production's own thing. " +
-			"A substitution, a refusal and an absence are all in the denominator and none " +
-			"is in the numerator. Nothing unmeasured is in either, and every exclusion is " +
-			"listed under not_measured.",
+		Definition: "The score is the number of parts that match production, divided by the " +
+			"number of parts that could be measured. A stand-in, a blocked part and a " +
+			"missing part count as measured and not as a match. A part that could not be " +
+			"measured is left out of both numbers and listed under not_measured.",
 	}
 	if pct, ok := score.Percent(); ok {
 		doc.Percent = &pct
@@ -228,9 +229,9 @@ func assessFidelity(
 
 	out.Verdict = fidelityVerdict(require)
 	out.Metrics = fidelityMetrics(score, require)
-	out.Summary = fidelitySummary(inv, score, require, out.Verdict, only)
-	out.EvidenceNote = "Run af fidelity for the same inventory as a table, and af fidelity " +
-		"-o json for every component without the bounds this result applies."
+	out.Summary, out.Copy = fidelitySummary(inv, score, require, out.Verdict, only)+use.said(), use.answer()
+	out.EvidenceNote = "Run af fidelity to see the same list as a table, or af fidelity -o " +
+		"json for every part. This result can leave some out."
 	return out, nil
 }
 
@@ -293,8 +294,8 @@ func describeDimension(d fidelity.Dimension) dimensionDoc {
 		shown = shown[:maxComponentsPerDimension]
 		doc.Truncated = true
 		doc.Note = fmt.Sprintf(
-			"This dimension has %d components and the first %d are shown. The verdict "+
-				"above and the score cover all %d; run af fidelity for the rest.",
+			"This area has %d parts and the first %d are shown. The verdict above and the "+
+				"score cover all %d. Run af fidelity for the rest.",
 			len(d.Components), maxComponentsPerDimension, len(d.Components))
 	}
 	for _, c := range shown {
@@ -323,10 +324,10 @@ func describeDimension(d fidelity.Dimension) dimensionDoc {
 // without letting an engine error string reach the caller.
 func fidelityUnavailable(err error) string {
 	if err == nil {
-		return "No environment is running for this branch, so there is nothing to take an " +
-			"inventory of. Bring one up with af up."
+		return "No app copy is running for this branch, so there is nothing to measure. Start " +
+			"one with af up."
 	}
-	return withCause("The environment could not be asked what it reproduces.", err)
+	return withCause("The app copy could not be measured.", err)
 }
 
 func fidelitySummary(
@@ -336,14 +337,14 @@ func fidelitySummary(
 	var b strings.Builder
 
 	if pct, ok := score.Percent(); ok {
-		fmt.Fprintf(&b, "%d of %d measured components are production's own, which is %d percent. ",
+		fmt.Fprintf(&b, "%d of %d measured parts match production, which is %d percent. ",
 			score.Reproduced, score.Counted, pct)
 	} else {
-		b.WriteString("Nothing in this environment could be measured, so there is no score. ")
+		b.WriteString("Nothing in this app copy could be measured, so there is no score. ")
 	}
 	if n := len(score.Excluded); n > 0 {
-		fmt.Fprintf(&b, "%d %s excluded from that number and named under not_measured. ",
-			n, plural(n, "component or dimension is", "components and dimensions are"))
+		fmt.Fprintf(&b, "%d %s left out of that number and listed under not_measured. ",
+			n, plural(n, "part or area is", "parts and areas are"))
 	}
 
 	// The weakest dimension, named. Somebody who reads one sentence should
@@ -359,33 +360,35 @@ func fidelitySummary(
 		}
 	}
 	if weakestName != "" {
-		fmt.Fprintf(&b, "The weakest dimension is %s, which is %s. ", weakestName, weakest)
+		fmt.Fprintf(&b, "The weakest area is %s, which is %s. ", aName(weakestName), aName(weakest))
 	}
 	if only != "" {
-		fmt.Fprintf(&b, "Only the %s dimension is listed, at your request; the score and "+
-			"the requirements still cover all of them. ", only)
+		fmt.Fprintf(&b, "Only the area %s is listed, as you asked. The score and the "+
+			"requirements still cover all areas. ", only)
 	}
 
 	switch {
 	case len(require) == 0:
-		b.WriteString("This project's manifest requires no dimension to be fully " +
-			"reproduced, so nothing here could have failed. The verdict is PASS because " +
-			"there was no requirement to break, not because the copy is complete.")
+		b.WriteString("fidelity.require in antifailure.yaml lists no area that must match " +
+			"production, so nothing here could fail. The verdict is PASS because there " +
+			"was no requirement to break. It does NOT mean that the app copy matches " +
+			"production.")
 	case verdict == VerdictInconclusive:
-		b.WriteString("A required dimension could not be measured, so the requirement is " +
-			"neither met nor broken and this is INCONCLUSIVE rather than a failure.")
+		b.WriteString("An area that has to match production could not be measured, so nobody " +
+			"knows if it does. This is INCONCLUSIVE and not a failure.")
 	case verdict == VerdictFail:
 		var broken []string
 		for _, r := range require {
 			if !r.Met {
-				broken = append(broken, string(r.Dimension))
+				broken = append(broken, aName(string(r.Dimension)))
 			}
 		}
-		fmt.Fprintf(&b, "The manifest requires %s to be fully reproduced and %s not.",
-			joinNames(requiredNames(require)), joinNames(broken))
+		fmt.Fprintf(&b, "antifailure.yaml says that these areas must match production: %s. "+
+			"These do not: %s.",
+			joinNames(checkedNames(requiredNames(require))), joinNames(broken))
 	default:
-		fmt.Fprintf(&b, "Every dimension the manifest requires is fully reproduced: %s.",
-			joinNames(requiredNames(require)))
+		fmt.Fprintf(&b, "Every area that antifailure.yaml says must match production does: %s.",
+			joinNames(checkedNames(requiredNames(require))))
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -441,5 +444,6 @@ func (f *orchestratorFactory) fidelity(ctx context.Context) (fidelity.Inventory,
 	if err != nil {
 		return fidelity.Inventory{}, false, err
 	}
+	f.compare(ctx, o)
 	return inv, true, nil
 }

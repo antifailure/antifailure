@@ -485,12 +485,12 @@ test('runDesktop fails when the screen does not show what the workflow expected'
   // instrument can say no.
   assert.equal(results[0]!.outcome.verdict, 'fail');
   assert.equal(results[0]!.outcome.cause, 'expectation-not-met');
-  // And it says what was missing and what was there, without claiming an
+  // It names the missing expectation without claiming an
   // error nothing on this screen showed.
   const detail = results[0]!.outcome.detail;
   assert.ok(detail.startsWith('"Your order has shipped." was not found.'), detail);
   assert.ok(!/shows an error|showed a failure/i.test(detail), `an error was invented: ${detail}`);
-  assert.ok(detail.includes('No error was showing. Instead it showed: "Sign in to Ledger"'), detail);
+  assert.doesNotMatch(detail, /Sign in to Ledger/);
 });
 
 test('runDesktop still says error when the screen genuinely shows one', async () => {
@@ -511,7 +511,7 @@ test('runDesktop still says error when the screen genuinely shows one', async ()
   });
   assert.equal(results[0]!.outcome.cause, 'expectation-not-met');
   assert.ok(results[0]!.outcome.detail.includes(
-    'The page shows an error rather than what was expected. It says: "Could not connect to the ledger service."'),
+    'The page shows an error rather than what was expected.'),
   results[0]!.outcome.detail);
 });
 
@@ -607,7 +607,7 @@ test('a screen that loads into something to press is driven, not judged', async 
 test('a screen that finishes loading without the expectation still fails, on the loaded screen', async () => {
   // The arm that proves waiting cannot manufacture a pass. The journal loads
   // and holds nothing but reversals, and the verdict is about THAT screen:
-  // quoted, and not the loading screen before it.
+  // the screen contents stay private.
   const surface = loadingThen(6, LOADING, journal('transfer.reversed'));
   const results = await runDesktop({
     app: { kind: 'electron', executablePath: 'unused' },
@@ -619,41 +619,39 @@ test('a screen that finishes loading without the expectation still fails, on the
   assert.equal(verdict, 'fail', detail);
   assert.equal(cause, 'expectation-not-met');
   assert.ok(detail.startsWith('"transfer.posted" was not found.'), detail);
-  assert.ok(detail.includes('transfer.reversed'), `the loaded screen is not the one judged: ${detail}`);
+  assert.doesNotMatch(detail, /transfer.reversed/);
   assert.ok(!detail.includes('Reading the ledger'), `the loading screen was judged: ${detail}`);
   assert.match(detail, /had stopped changing, so it was judged finished\.$/);
 });
 
-test('a screen that never stops changing is judged on its last read, and the verdict says so', async () => {
-  // A clock, a counter, a feed: something that never holds still. It must not
-  // hold a run forever, and a verdict on it must not pretend it was finished.
-  // Still for its first two reads, so the first look settles on the loading
-  // screen, and then moving forever: the verdict has to be about the last
-  // read the watch took and not about the screen the planner gave up on.
+for (const last of ['transfer.posted', 'pending']) test(`a screen that never stops changing is judged on its last read, which shows ${last}`, async (t) => {
+  // The fourth read uses up the budget. It alone can satisfy the expectation.
   let n = 0;
+  t.mock.method(Date, 'now', () => n < 4 ? 0 : 400);
   const surface: AxSurface = {
     async snapshot() {
       n++;
-      return screen({ title: 'Ledger', text: n <= 2 ? 'Journal\nReading the ledger' : `Journal\nReading the ledger\nTick ${n}` });
+      return screen({ title: 'Ledger', text: n <= 2 ? 'Journal\nReading the ledger' : `Journal\nReading the ledger\nTick ${n}\n${n === 4 ? last : 'pending'}` });
     },
     async fill() { /* never reached */ },
     async check() { /* never reached */ },
     async click() { /* never reached */ },
     async close() { /* nothing to release */ },
   };
-  const started = Date.now();
+  const started = performance.now();
   const results = await runDesktop({
     app: { kind: 'electron', executablePath: 'unused' },
     open: async () => surface,
     settle: { budgetMs: 400, quietMs: 10 },
     workflows: [READ_THE_JOURNAL],
   });
-  const elapsed = Date.now() - started;
+  const elapsed = performance.now() - started;
   const { verdict, detail } = results[0]!.outcome;
-  assert.equal(verdict, 'fail', detail);
-  assert.match(detail, /The screen was still changing when it was judged/);
-  // The LAST read is the one judged, not the first and not a stale one.
-  assert.ok(detail.includes(`Tick ${n}"`), `judged a read other than the last (${n}): ${detail}`);
+  assert.equal(verdict, last === 'pending' ? 'fail' : 'pass', detail);
+  if (last === 'pending') assert.match(detail, /The screen was still changing when it was judged/);
+  assert.equal(n, 4);
+  // The watch read beyond the loading state without printing a screen value.
+  assert.doesNotMatch(detail, /Tick|pending/);
   // And bounded: one budget for the attempt, not one per question.
   assert.ok(elapsed < 400 * 1.75, `an attempt spent ${elapsed} ms against a 400 ms budget`);
 });
@@ -937,7 +935,7 @@ test('the Electron surface judges a real client once its journal has loaded, and
       const results = await runDesktop({ app, baseURL: reversed.url, workflows: [workflow] });
       const { verdict, detail } = results[0]!.outcome;
       assert.equal(verdict, 'fail', detail);
-      assert.ok(detail.includes('transfer.reversed'), `the loaded journal is not what was judged: ${detail}`);
+      assert.doesNotMatch(detail, /transfer.reversed/);
       assert.ok(!detail.includes('Reading the ledger'), `the loading screen was judged: ${detail}`);
     } finally {
       reversed.close();
@@ -1021,3 +1019,29 @@ test('the native surface drives a real macOS application through AXUIElement',
     assert.equal(failed[0]!.outcome.verdict, 'fail', failed[0]!.outcome.detail);
     assert.equal(failed[0]!.outcome.cause, 'expectation-not-met');
   });
+
+test('a flaky desktop workflow reports the steps of the attempt that failed', async () => {
+  let opened = 0;
+  const results = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' },
+    attempts: 2,
+    settle: FAST,
+    open: async () => {
+      opened += 1;
+      // The first attempt presses Sign in and never sees what it expected.
+      // The retry finds it on the first screen and takes no step at all.
+      return opened === 1
+        ? scripted([
+          screen({ controls: ['Sign in'], submits: ['Sign in'], text: 'Sign in to Ledger' }),
+          screen({ text: 'Sign in to Ledger' }),
+        ])
+        : scripted([screen({ text: 'Your order has shipped.' })]);
+    },
+    workflows: [{ name: 'retried', description: 'Sign in.', expect: ['"Your order has shipped."'], maxSteps: 4 }],
+  });
+  const r = results[0]!;
+  assert.equal(r.outcome.verdict, 'flaky', r.outcome.detail);
+  assert.match(r.outcome.detail, /Attempt 1 failed: "Your order has shipped." was not found/);
+  assert.ok(r.steps.some((s) => /Sign in/.test(s)),
+    `the steps are not the failing attempt's: ${JSON.stringify(r.steps)}`);
+});

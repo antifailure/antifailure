@@ -64,11 +64,15 @@ type Options struct {
 	// because "it did not finish in time" is a finding and losing it would be
 	// the same silence the hosted teardown used to produce.
 	Timeout time.Duration
+	// BringUp makes sure there is an environment before the work, when it is set.
+	// mine says that this run made it, also when it failed half way, and then it is
+	// removed when the work ends. left names a part that was there before and stays.
+	BringUp func(context.Context) (mine bool, left string, err error)
+	left    string
 	// Teardown removes the environment when the work ends, however it ends.
 	//
 	// Off by default. A hosted run against a long lived environment must not
-	// take it down, and a run that brought one up for itself must. The caller
-	// knows which it is and this package does not.
+	// take it down. A run that brought one up for itself does, see BringUp.
 	Teardown bool
 	// TeardownGrace bounds the teardown. It runs on a context detached from
 	// the caller's, so a cancelled run still cleans up, and this is what stops
@@ -103,7 +107,7 @@ func Execute(ctx context.Context, opts Options) (*Result, error) {
 			Argv:           p.Argv(),
 			Command:        p.Command(),
 			ManifestDigest: opts.ManifestDigest,
-			Note: "run this from the repository root, against an environment that is " +
+			Note: "run this from the repository root, against an app copy that is " +
 				"already up for the same branch",
 		},
 		Refusals:   p.Refusals,
@@ -138,6 +142,19 @@ func Execute(ctx context.Context, opts Options) (*Result, error) {
 		finish(res, opts, stateFor(err), VerdictBlocked, "", stopped(err))
 		tearDown(ctx, opts, res)
 		return res, nil
+	}
+
+	if opts.BringUp != nil {
+		mine, left, err := opts.BringUp(work)
+		opts.Teardown, opts.left = opts.Teardown || mine, left
+		if err != nil {
+			settle(res, opts, err, "", "")
+			if res.State == StateFailed {
+				res.Detail = "the run could not get an environment: " + res.Detail
+			}
+			tearDown(ctx, opts, res)
+			return res, nil
+		}
 	}
 
 	status, err := opts.Runner.Status(work)
@@ -209,6 +226,10 @@ func finish(res *Result, opts Options, state State, verdict, code, detail string
 // that marks a row and never reaches the runtime.
 func tearDown(ctx context.Context, opts Options, res *Result) {
 	if !opts.Teardown {
+		if opts.left != "" {
+			res.Detail = appendDetail(res.Detail, opts.left+
+				" was there before this run, so the run removed nothing")
+		}
 		return
 	}
 	grace := opts.TeardownGrace
@@ -222,10 +243,10 @@ func tearDown(ctx context.Context, opts Options, res *Result) {
 	res.Teardown = TearDownResultOf(td, err)
 	switch {
 	case err != nil:
-		res.Detail = appendDetail(res.Detail, "the environment could not be torn down: "+err.Error())
+		res.Detail = appendDetail(res.Detail, "the app copy could not be removed: "+err.Error())
 	case len(res.Teardown.Pending) > 0:
 		res.Detail = appendDetail(res.Detail,
-			"the environment was torn down with resources still pending; run 'af down' to finish it")
+			"the app copy was removed, but some resources are still left. Run 'af down' to finish it")
 	}
 }
 

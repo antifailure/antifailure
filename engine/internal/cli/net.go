@@ -125,11 +125,12 @@ func loadPolicy(env *Env) (*schema.Manifest, *policy.Engine, error) {
 func newNetCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "net",
-		Short: "See which outside hosts the environment can reach, and why",
+		Short: "See which outside hosts the app copy can reach, and why",
 		Long: strings.TrimSpace(`
-Outside calls are blocked by default. The egress block in antifailure.yaml
-chooses what happens to each host. 'af net policy' and 'af net explain' show
-those rules, and work without a running environment.`),
+Outside calls are blocked by default. The egress block in antifailure.yaml chooses
+what happens to each host. 'af net policy' and 'af net explain' show those rules,
+and work without a running app copy.
+`),
 	}
 	cmd.AddCommand(newNetPolicyCommand(env))
 	cmd.AddCommand(newNetExplainCommand(env))
@@ -141,11 +142,12 @@ those rules, and work without a running environment.`),
 func newNetPolicyCommand(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "policy",
-		Short: "Show the network rules, in the order they apply",
+		Short: "Show the outside call rules, in the order they apply",
 		Long: strings.TrimSpace(`
-Prints the most specific rule first. An exact host beats a wildcard, a longer
-path beats a shorter one, and a named method beats any method. The order in
-antifailure.yaml does not matter.`),
+Prints the most specific rule first. An exact host beats a wildcard, a longer path
+beats a shorter one, and a named method beats any method. The order in
+antifailure.yaml does not matter.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, eng, err := loadPolicy(env)
@@ -180,12 +182,12 @@ antifailure.yaml does not matter.`),
 
 			env.Out.Section("Network policy")
 			env.Out.Println(env.Out.Wrap(fmt.Sprintf(
-				"Everything the environment sends goes through the proxy. Anything not listed below is %s.",
+				"Everything the app copy sends goes through the gateway. Anything not listed below is %s.",
 				modeVerb(eng.Default())), 0))
 			if !eng.AllowsIPv6() {
 				env.Out.Println(env.Out.Wrap(
 					"IPv6 is off, so a host that resolves only to an IPv6 address is refused rather than "+
-						"connected to directly, which is the usual way an egress control is defeated.", 0))
+						"connected to directly, which is the usual way a block on outside calls is got around.", 0))
 			}
 			// Before the rules and before the empty case, because it holds
 			// with no rule at all and outranks every rule there is.
@@ -204,7 +206,7 @@ antifailure.yaml does not matter.`),
 			env.Out.Println(env.Out.Wrap(
 				"Rules are listed in the order that decides. An exact host beats a wildcard and a "+
 					"longer path beats a shorter one, so this is the order they are evaluated in, "+
-					"whatever order the manifest lists them.", 0))
+					"whatever order antifailure.yaml lists them.", 0))
 			env.Out.Println("")
 
 			// A block per rule rather than a table. The note is the whole
@@ -311,7 +313,7 @@ func modeVerb(m schema.Mode) string {
 	case schema.ModeMock:
 		return "answered from a mock"
 	case schema.ModeEmulate:
-		return "answered by an emulator inside the environment"
+		return "answered by a local stand-in inside the app copy"
 	case schema.ModeSandbox:
 		return "sent to the provider's sandbox"
 	case schema.ModeSynth:
@@ -396,7 +398,7 @@ It does not send the request.`),
 			var detail [][2]string
 			if d.Credential != "" {
 				detail = append(detail, [2]string{"Credential",
-					d.Credential + " is substituted before the request leaves the environment."})
+					d.Credential + " is swapped in before the request leaves the app copy."})
 			}
 			if d.RateLimit != "" {
 				detail = append(detail, [2]string{"Rate limit", d.RateLimit})
@@ -406,8 +408,8 @@ It does not send the request.`),
 			}
 			if d.Emulator != "" {
 				detail = append(detail, [2]string{"Emulator",
-					d.Emulator + " answers inside the environment, at the provider's own hostname, " +
-						"so the application reaches it with no endpoint override."})
+					d.Emulator + " answers inside the app copy, at the provider's own hostname, " +
+						"so your app reaches it without changing any address."})
 			}
 			if d.Record {
 				detail = append(detail, [2]string{"Recording",
@@ -582,6 +584,11 @@ type DecisionJSON struct {
 	// reader comparing a rule to a decision needs to know the rule could only
 	// half apply.
 	HostOnly bool `json:"host_only,omitempty"`
+	// Browser says the test browser asked, and not a service.
+	Browser bool `json:"browser,omitempty"`
+	// Credential says whether a page carried a credential of its own under a sandbox
+	// rule: yes, no or unknown.
+	Credential string `json:"credential,omitempty"`
 	// Stream marks a connection that was not HTTP, decided on the name in its
 	// handshake with nothing inside it read.
 	Stream bool `json:"stream,omitempty"`
@@ -596,7 +603,7 @@ func newNetLogCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "log",
-		Short: "Show every outside call the environment tried to make",
+		Short: "Show every outside call the app copy tried to make",
 		Long: strings.TrimSpace(`
 Lists each outgoing request, allowed or blocked, with the rule that decided it.
 Use it to check whether anything reached a service such as Stripe.`),
@@ -630,8 +637,8 @@ Use it to check whether anything reached a service such as Stripe.`),
 
 			if len(decisions) == 0 {
 				env.Out.Empty("Nothing has been decided yet. The log records every request the "+
-					"environment tried to make and what the policy did with it.",
-					"Bring the environment up with", "af up")
+					"app copy tried to make and what happened to it.",
+					"Start the app copy with", "af up")
 				return nil
 			}
 			rows := make([][]string, 0, len(decisions))
@@ -658,7 +665,7 @@ Use it to check whether anything reached a service such as Stripe.`),
 	}
 	cmd.Flags().IntVar(&limit, "limit", 200, "How many requests to show, most recent last")
 	cmd.Flags().BoolVar(&blockedOnly, "blocked", false, "Show only blocked requests")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	return cmd
 }
 
@@ -680,6 +687,7 @@ func decisionDoc(d local.Decision) DecisionJSON {
 		Emulator: d.Emulator, KeyID: d.KeyID,
 		Duration: d.Duration, WaitedMs: d.WaitedMs, Limit: d.Limit,
 		Via: d.Via, HostOnly: d.HostOnly, Stream: d.Stream, Seq: d.Seq,
+		Browser: d.Browser, Credential: d.Credential,
 	}
 }
 
@@ -750,6 +758,15 @@ func outcomeOf(d local.Decision) string {
 			received += " " + d.RequestType
 		}
 		out = join(out, received+", discarded")
+	}
+	if d.Browser {
+		out = join(out, "asked by the test browser")
+		switch d.Credential {
+		case "yes":
+			out += " with a credential of the page's own"
+		case "unknown":
+			out += ", and whether it carried a credential could not be seen"
+		}
 	}
 	if d.WaitedMs > 0 {
 		held := fmt.Sprintf("held %dms", d.WaitedMs)

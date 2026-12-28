@@ -400,7 +400,7 @@ type Attestation struct {
 // AttestationReport is what the scan found.
 //
 // Every field the engine's verify.Report signs, in the engine's order, with
-// the engine's tags. Engine, Unread and Unruled were added to the engine after
+// the engine's tags. Engine, Unread, Unruled, Definitions and NotLooked were added to the engine after
 // this mirror was written and were missing here, so each real attestation that
 // carried one re-encoded without it and failed its signature.
 type AttestationReport struct {
@@ -416,6 +416,34 @@ type AttestationReport struct {
 	Skipped     []string             `json:"skipped,omitempty"`
 	Unread      []AttestationUnread  `json:"unread,omitempty"`
 	Unruled     []string             `json:"unruled,omitempty"`
+	Definitions []string             `json:"definitions,omitempty"`
+	NotLooked   []string             `json:"not_looked_at,omitempty"`
+
+	ReplacedKeys []AttestationReplacedKeys `json:"replaced_keys,omitempty"`
+	Kept         []AttestationKept         `json:"kept,omitempty"`
+}
+
+// AttestationReplacedKeys is one column with JSON in which keys were replaced. It mirrors
+// the engine's verify.ReplacedKeys.
+type AttestationReplacedKeys struct {
+	Column string `json:"column"`
+	Keys   int    `json:"keys"`
+	More   bool   `json:"more,omitempty"`
+	Keep   string `json:"keep"`
+}
+
+// AttestationKept is one column that holds real values, mirroring verify.KeptColumn.
+type AttestationKept struct {
+	Schema  string         `json:"schema"`
+	Table   string         `json:"table"`
+	Column  string         `json:"column"`
+	Looks   string         `json:"looks"`
+	Rows    int            `json:"rows"`
+	Read    int            `json:"read"`
+	All     bool           `json:"all"`
+	Cut     bool           `json:"cut,omitempty"`
+	Later   map[string]int `json:"later,omitempty"`
+	Decided bool           `json:"decided"`
 }
 
 // AttestationUnread is one column the scan could not read as text, mirroring
@@ -437,6 +465,8 @@ type AttestationFinding struct {
 	Detector string `json:"detector"`
 	Example  string `json:"example"`
 	Rows     int    `json:"rows"`
+	Read     int    `json:"read,omitempty"`
+	Keep     string `json:"keep,omitempty"`
 }
 
 // ParseAttestation decodes and verifies one attestation.

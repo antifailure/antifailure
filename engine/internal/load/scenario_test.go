@@ -486,15 +486,17 @@ scenario: background
 ramp_ms: 0
 steps:
   - request: GET /background
-    think_ms: 20
+    think_ms: 200
 `)
 	burst := mustParse(t, "scenario: burst\nramp_ms: 0\nsteps:\n  - request: GET /burst\n")
 
+	// Half a second is enough for a first request on a machine that is busy, and the
+	// background goes on for more than twice as long.
 	results, err := load.RunScenarios(context.Background(), load.ScenarioOptions{
 		BaseURL: server.URL,
 		Runs: []load.ScenarioRun{
 			{Scenario: background, Sessions: 2, Iterations: 6},
-			{Scenario: burst, Sessions: 3, Iterations: 1, StartAfter: 40 * time.Millisecond},
+			{Scenario: burst, Sessions: 3, Iterations: 1, StartAfter: 500 * time.Millisecond},
 		},
 		SafeRoutes: []string{"GET /**"}, Seed: 3, Clock: clock.New(),
 	})

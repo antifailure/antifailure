@@ -35,7 +35,7 @@ func TestWebhookDelivery_SaysWhichProvidersAreOffBeforeAnythingIsSent(t *testing
 	require.Equal(t, CheckPass, r.Status, "off is a state, not a problem")
 	require.Contains(t, r.Detail, "github")
 	require.Contains(t, r.Detail, "stripe")
-	require.Contains(t, r.Detail, "off: no webhook_path in the manifest")
+	require.Contains(t, r.Detail, "off: no webhook_path in antifailure.yaml")
 	require.Contains(t, r.Detail, "AF-NET-012", "the refusal is named before it is met")
 	require.Contains(t, r.Detail, "resend (called, never calling back)",
 		"an outbound capture is not an inbound configuration")
@@ -75,7 +75,7 @@ func TestWebhookDelivery_WithoutAManifestIsASkipAndNotAVerdict(t *testing.T) {
 	r := checkWebhookDelivery(context.Background(), &Env{WorkDir: t.TempDir()}, nil)
 
 	require.Equal(t, CheckSkip, r.Status)
-	require.Contains(t, r.Detail, "no manifest")
+	require.Contains(t, r.Detail, "no antifailure.yaml")
 }
 
 func TestWebhookDelivery_ReadsTheManifestOnDisk(t *testing.T) {
@@ -151,8 +151,8 @@ func TestWebhookRouteState_ASignedPathIsCheckedAgainstTheCode(t *testing.T) {
 			webhookPath: "/api/webhooks/stripe",
 			wantState:   routeMissing,
 			wantStatus:  CheckWarn,
-			wantDetail: "stripe at /api/webhooks/stripe, but no route at that path was found " +
-				"in the code, so a delivery would get a 404",
+			wantDetail: "stripe at /api/webhooks/stripe, but the code has no route at that path, " +
+				"so a delivery would get a 404",
 		},
 		{
 			name: "a query string on the path does not stop the route being found",
@@ -184,7 +184,7 @@ func TestWebhookRouteState_ASignedPathIsCheckedAgainstTheCode(t *testing.T) {
 			cronPath:    "/api/webhooks/stripe",
 			wantState:   routeMissing,
 			wantStatus:  CheckWarn,
-			wantDetail:  "but no route at that path was found in the code",
+			wantDetail:  "but the code has no route at that path",
 		},
 		{
 			name: "a catch-all route serves the path even when a cron also names it",
@@ -227,7 +227,7 @@ func TestWebhookRouteState_OnlyAskedWhenAProviderHasAPath(t *testing.T) {
 	}
 	r := describeWebhookDelivery(routing)
 	require.Equal(t, CheckPass, r.Status)
-	require.Contains(t, r.Detail, "off: no webhook_path in the manifest")
+	require.Contains(t, r.Detail, "off: no webhook_path in antifailure.yaml")
 }
 
 func TestWebhookDelivery_ChecksTheRouteOfTheManifestOnDisk(t *testing.T) {

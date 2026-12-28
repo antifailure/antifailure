@@ -126,7 +126,7 @@ describe('the fleet and the firewall', { concurrency: 1 }, async () => {
     const found = ledger.find((l) => l.id === row!.id)
     assert.ok(found)
     assert.equal(found.standing, 'nothing-to-reach')
-    assert.match(found.route, /no cancel was ever sent/)
+    assert.match(found.route, /no stop request was ever sent/)
 
     await h.admin`DELETE FROM teardown_requests WHERE id = ${row!.id}`
   })

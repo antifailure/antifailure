@@ -3,7 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +22,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/security"
+	"github.com/antifailure/antifailure/engine/internal/security/injection"
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
 	"github.com/antifailure/antifailure/engine/internal/supply"
@@ -110,7 +115,7 @@ func (f *spyFamily) Probe(_ context.Context, in security.Input) ([]report.Findin
 }
 
 func testEnv() *Env {
-	return &Env{Clock: clock.New(), Getenv: func(string) string { return "" }, Redactor: redact.New()}
+	return &Env{Out: NewOutput(io.Discard, io.Discard), Clock: clock.New(), Getenv: func(string) string { return "" }, Redactor: redact.New()}
 }
 
 // codeProfile touched one code endpoint, which routes the code families.
@@ -362,7 +367,7 @@ func TestSecurityFindings_ABlockedProbeIsANoteNotAFinding(t *testing.T) {
 
 	require.Empty(t, got, "a probe that could not complete reaches no verdict")
 	require.Len(t, run.Notes, 1)
-	require.Contains(t, run.Notes[0], "could not complete")
+	require.Contains(t, run.Notes[0], "could not finish")
 }
 
 func TestSecurityFindings_AFindingProvenBeforeTheProbeStoppedIsKept(t *testing.T) {
@@ -378,7 +383,7 @@ func TestSecurityFindings_AFindingProvenBeforeTheProbeStoppedIsKept(t *testing.T
 
 	require.Len(t, got, 1, "a hole the family exercised is not unproven by what it missed afterwards")
 	require.Len(t, run.Notes, 1, "and what it missed is said")
-	require.Contains(t, run.Notes[0], "unjudged rather than clean")
+	require.Contains(t, run.Notes[0], "not checked")
 }
 
 func TestResolveSecurityPolicy_FamilyDefaultAppliesAndManifestOverrideWins(t *testing.T) {
@@ -503,7 +508,7 @@ func TestSecurityFindings_SameCommitBaselineIsANoteNotAComparison(t *testing.T) 
 	// Keyed on text unique to the same-commit branch, not on "same commit" alone:
 	// the sentinel's own message carries "same commit" too, so matching that would
 	// pass whether or not the collector told the two cases apart.
-	require.Contains(t, run.Notes[0], "nothing to compare")
+	require.Contains(t, run.Notes[0], "no difference")
 	require.NotContains(t, run.Notes[0], "could not be measured",
 		"a same-commit base is a legitimate state, not the tooling-failure note")
 }
@@ -531,7 +536,7 @@ func TestSecurityFindings_UnmeasurableBaselineFailsClosedToAGap(t *testing.T) {
 	require.Equal(t, report.LevelWarn, got[0].Level)
 	require.True(t, got[0].FromPage, "it quotes an error, which is written as text")
 	require.Contains(t, got[0].Detail, "the base could not be measured")
-	require.Contains(t, got[0].Detail, "the daemon refused", "it carries the underlying reason")
+	require.NotContains(t, got[0].Detail, "the daemon refused", "an error can quote a value of the data")
 }
 
 // A base env that came up and was not torn down is the leak this product exists
@@ -655,18 +660,18 @@ func TestSecurityFindings_StepsThatRanOnOneSideOnly(t *testing.T) {
 		"change missed, the same":   {explored: ok, change: once, base: onceBase, sent: same, want: "the access check did not run on this change: it returned nothing"},
 		"change probe blocked":      {explored: ok, probed: blocked, change: once, base: onceBase, sent: same, want: "the access check did not run on this change: the pass was blocked"},
 		"change goal blocked":       {explored: blocked, probed: ok, change: once, base: onceBase, sent: same, want: "the exploration did not run on this change: the pass was blocked"},
-		"change workflow missing":   {explored: ok, probed: ok, base: onceBase, sent: same, want: "workflow sign-in did not finish on this change"},
+		"change workflow missing":   {explored: ok, probed: ok, base: onceBase, sent: same, want: "task sign-in did not finish on this change"},
 		"change workflow failed":    {explored: ok, probed: ok, change: workflow("fail", trace("1")), base: onceBase, sent: more, want: "both"},
-		"it failed twice":           {explored: ok, probed: ok, change: workflow("fail", trace("2")), base: onceBase, sent: more, want: "workflow sign-in was tried again on this change"},
+		"it failed twice":           {explored: ok, probed: ok, change: workflow("fail", trace("2")), base: onceBase, sent: more, want: "task sign-in was tried again on this change"},
 		"change mail unread":        {explored: ok, probed: ok, change: once, base: onceBase, readErr: errors.New("no sidecar"), want: "what the change sent could not be read"},
-		"base missed, one more":     {explored: ok, probed: ok, change: once, baseErr: errors.New("the access probe: it returned nothing"), sent: more, want: "the access probe: it returned nothing"},
-		"both missed, one more":     {explored: ok, change: once, baseErr: errors.New("the access probe: runner exited 1"), sent: more, want: "runner exited 1; the access check did not run on this change"},
-		"base workflow missing":     {explored: ok, probed: ok, change: once, sent: more, want: "workflow sign-in did not finish on the base"},
-		"base workflow blocked":     {explored: ok, probed: ok, change: once, base: result("blocked", trace("1")), sent: more, want: "workflow sign-in did not finish on the base"},
-		"change retried, one more":  {explored: ok, probed: ok, change: workflow("flaky", trace("2")), base: onceBase, sent: more, want: "workflow sign-in was tried again on this change"},
-		"change passed on a retry":  {explored: ok, probed: ok, change: workflow("pass", trace("2")), base: onceBase, sent: more, want: "workflow sign-in was tried again on this change"},
+		"base missed, one more":     {explored: ok, probed: ok, change: once, baseErr: errors.New("the access probe: it returned nothing"), sent: more, want: "the base could not be measured (run af ci on your own computer to see why)"},
+		"both missed, one more":     {explored: ok, change: once, baseErr: errors.New("the access probe: runner exited 1"), sent: more, want: "to see why); the access check did not run on this change"},
+		"base workflow missing":     {explored: ok, probed: ok, change: once, sent: more, want: "task sign-in did not finish on the base"},
+		"base workflow blocked":     {explored: ok, probed: ok, change: once, base: result("blocked", trace("1")), sent: more, want: "task sign-in did not finish on the base"},
+		"change retried, one more":  {explored: ok, probed: ok, change: workflow("flaky", trace("2")), base: onceBase, sent: more, want: "task sign-in was tried again on this change"},
+		"change passed on a retry":  {explored: ok, probed: ok, change: workflow("pass", trace("2")), base: onceBase, sent: more, want: "task sign-in was tried again on this change"},
 		"base retried, one more":    {explored: ok, probed: ok, change: once, base: result("flaky", trace("2")), sent: more, want: "both"},
-		"base retried, the same":    {explored: ok, probed: ok, change: once, base: result("flaky", trace("2")), sent: same, want: "workflow sign-in was tried again on the base branch"},
+		"base retried, the same":    {explored: ok, probed: ok, change: once, base: result("flaky", trace("2")), sent: same, want: "task sign-in was tried again on the base branch"},
 		"attempt cannot be read":    {explored: ok, probed: ok, change: workflow("pass", "/art/other.zip"), base: result("pass", "/art/other.zip"), sent: more, want: "was tried again on this change"},
 		"the project turned it off": {explored: ok, change: once, base: onceBase, sent: same, ignored: true},
 	} {
@@ -747,12 +752,90 @@ func TestSecurityFindings_AGapHasTheLevelOfTheComparison(t *testing.T) {
 		run := report.Run{URL: "http://twin.local", Golden: "g"}
 		policy := report.Configure(nil)
 		policy.Security = map[report.PolicyKey]report.Level{sideeffect.RuleExternalCall: level}
-		got := securityFindings(context.Background(), e, &fakeReader{profile: codeProfile(), baselineErr: errors.New("refused hunter2-hunter2")},
+		onlyBefore := env.WorkflowResult{Workflow: "pay hunter2-hunter2"}
+		onlyBefore.Outcome.Verdict = "pass"
+		got := securityFindings(context.Background(), e, &fakeReader{profile: codeProfile(),
+			baselineTwin: &env.BaselineTwin{Workflows: []env.WorkflowResult{onlyBefore}, TornDown: true}},
 			reg, policy, &run, nil, []local.Decision{}, "", "runner.js", time.Hour)
 		require.Len(t, got, 1)
 		require.Equal(t, level, got[0].Level)
+		require.Contains(t, got[0].Detail, "task pay ")
 		require.NotContains(t, got[0].Detail, "hunter2")
 		run.Findings = got
 		require.Equal(t, level == report.LevelFail, run.Verdict() == report.VerdictFail)
 	}
+}
+
+// The real prober's note, in the report a person reads. A page that it could not
+// judge must never stand under "Ready to merge", and a page that it could judge
+// must, or the test proves nothing about the note.
+func TestSecurityFindings_AnUnjudgedPageIsNeverReadyToMerge(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		page   func(asked int32)
+		judged bool
+	}{
+		// The first proof waits three seconds, and gives up after five answers.
+		"too slow": {page: func(asked int32) {
+			if asked <= 5 {
+				time.Sleep(3100 * time.Millisecond)
+			}
+		}},
+		"no answer": {page: func(int32) { panic(http.ErrAbortHandler) }},
+		"quick":     {page: func(int32) {}, judged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var sleeps atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Query().Get("q"), "pg_sleep") {
+					tc.page(sleeps.Add(1))
+				}
+			}))
+			defer srv.Close()
+			reg := security.NewRegistry()
+			reg.Register(injection.New())
+			reached := explore.Exploration{Name: "the search page"}
+			reached.Outcome.Verdict, reached.Evidence.Trace = "pass", "/art/search.trace.zip"
+			reached.Visited = []string{srv.URL + "/search?q=chair"}
+			run := report.Run{
+				URL: srv.URL, NothingToCheck: "no workflow covers this change",
+				Exploration: &report.Exploration{Declared: []string{reached.Name}, Results: []explore.Exploration{reached}},
+			}
+
+			got := securityFindings(context.Background(), testEnv(),
+				&fakeReader{profile: codeProfile()}, reg, report.Configure(nil), &run, nil, nil, "", "", 0)
+
+			require.Empty(t, got)
+			text := run.Markdown()
+			if tc.judged {
+				require.Empty(t, run.Notes)
+				require.Contains(t, text, "Ready to merge")
+				return
+			}
+			require.Len(t, run.Notes, 1)
+			require.Contains(t, run.Notes[0], `could not test GET /search parameter "q"`)
+			require.Contains(t, text, "Could not tell if this is ready to merge")
+			require.NotContains(t, text, "Ready to merge")
+		})
+	}
+}
+
+// Whoever can read the project reads the report of a CI run.
+func TestSecurityFindings_AValueInWhyAStepDidNotRunStaysOut(t *testing.T) {
+	x := explore.Exploration{Name: "Key (email)=(ann@shop.corp)"}
+	x.Outcome.Verdict = "blocked"
+	pass := &report.Exploration{Declared: []string{"g"}, Results: []explore.Exploration{x}}
+	m := &schema.Manifest{Security: &schema.Security{Access: &schema.SecurityAccess{Objects: []schema.AccessObject{{ID: "1"}}}}}
+	reg := security.NewRegistry()
+	reg.Register(sideeffect.New())
+	run := report.Run{URL: "http://twin.local", Golden: "g", Exploration: pass, AccessProbe: pass}
+	e := testEnv()
+	e.Getenv = func(k string) string { return map[string]string{"CI": "true"}[k] }
+	got := securityFindings(context.Background(), e, &fakeReader{profile: codeProfile(), baselineTwin: &env.BaselineTwin{TornDown: true}},
+		reg, report.Configure(nil), &run, m, []local.Decision{}, "", "runner.js", time.Hour)
+	require.Len(t, got, 1)
+	require.Contains(t, got[0].Detail, "the exploration did not run on this change")
+	require.Contains(t, got[0].Detail, "the access check did not run on this change")
+	require.NotContains(t, got[0].Detail, "ann@")
 }

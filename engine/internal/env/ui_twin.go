@@ -51,21 +51,28 @@ type InterfaceTwin struct {
 	DecisionsErr error
 	// Leftover is what teardown did not remove, one line each and empty when
 	// everything went. Finish is the command that removes it.
-	Leftover []string
+	Leftover []Leftover
 	Finish   string
+}
+
+// Leftover is one thing that a teardown did not remove, as a line of a report. Unproven
+// is as in provider.PendingResource.
+type Leftover struct {
+	Line     string
+	Unproven bool
 }
 
 // leftBehind is what a teardown did not remove. A teardown can return no error
 // and still hold resources whose provider did not answer, and reading only the
 // error called those gone.
-func leftBehind(td *Teardown, err error) []string {
-	var left []string
+func leftBehind(td *Teardown, err error) []Leftover {
+	var left []Leftover
 	if err != nil {
-		left = append(left, err.Error())
+		left = append(left, Leftover{Line: err.Error()})
 	}
 	if td != nil {
 		for _, p := range td.Pending {
-			left = append(left, fmt.Sprintf("%s %s: %s", p.Kind, p.ID, p.Reason))
+			left = append(left, Leftover{Line: fmt.Sprintf("%s %s: %s", p.Kind, p.ID, p.Reason), Unproven: p.Unproven})
 		}
 	}
 	return left
@@ -147,5 +154,7 @@ func (o *Orchestrator) InterfaceTwin(ctx context.Context, opts InterfaceTwinOpti
 	}
 	twin.Report, twin.Findings, twin.Err = side.InspectInterface(ctx, TestOptions{RunnerPath: opts.RunnerPath})
 	twin.Decisions, twin.DecisionsErr = side.Decisions(ctx, -1)
+	// The report is the candidate's, and this browser was driven for it.
+	o.browser.adopt(&side.browser)
 	return twin, nil
 }

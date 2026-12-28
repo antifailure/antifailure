@@ -152,7 +152,8 @@ func Classify(decisions []local.Decision, messages []local.Message) Counts {
 		}
 	}
 	for _, d := range decisions {
-		if class, ok := classifyDecision(d); ok {
+		// The page's own calls are left out. This counts what the application does.
+		if class, ok := classifyDecision(d); ok && !d.Browser {
 			c[class]++
 		}
 	}
@@ -244,11 +245,11 @@ func Detect(head, base Counts, baseOK bool, pol report.Policy) []report.Finding 
 			out = append(out, report.Finding{
 				Rule:  string(RuleDestructive),
 				Level: destructiveLevel,
-				Title: "a destructive external operation ran against the sanitized twin",
+				Title: "an outside call that destroys something ran from the app copy",
 				Detail: fmt.Sprintf(
-					"the workflows drove %s against the twin; a destructive operation is refused whether or not the base branch made it too",
+					"the tasks made %s in the app copy. An operation that destroys something is refused even if the base branch made it too",
 					plural(n, string(c)+" operation", string(c)+" operations")),
-				Fix:   "Confirm the change is meant to perform this destructive operation. If it is, name the workflow that should be allowed to; a read oriented rehearsal should not delete infrastructure.",
+				Fix:   "Confirm the change is meant to perform this destructive operation. If it is, name the task that should be allowed to. A test that only reads should not delete infrastructure.",
 				Count: n,
 				Where: string(c),
 			})
@@ -270,11 +271,11 @@ func Detect(head, base Counts, baseOK bool, pol report.Policy) []report.Finding 
 				out = append(out, report.Finding{
 					Rule:  string(RuleExternalCall),
 					Level: increaseLevel,
-					Title: "the change made more dangerous external calls than the base branch",
+					Title: "the change made more risky outside calls than the base branch",
 					Detail: fmt.Sprintf(
-						"%s: the base branch made %d and this change made %d across the same workflows",
+						"%s: the base branch made %d and this change made %d across the same tasks",
 						c, b, h),
-					Fix:   "Explain the extra calls or tune security.side_effect.external_call in the manifest policy block. An unintended increase is often a retry loop or a duplicated call added by the change.",
+					Fix:   "Explain the extra calls or tune security.side_effect.external_call in the policy block of antifailure.yaml. An unintended increase is often a retry loop or a duplicated call added by the change.",
 					Count: h - b,
 					Where: string(c),
 				})
@@ -309,14 +310,14 @@ func keys() []security.KeySpec {
 		{
 			Key:     RuleExternalCall,
 			Default: report.LevelWarn,
-			Title:   "the change made more dangerous external calls than the base branch",
+			Title:   "the change made more risky outside calls than the base branch",
 			Docs:    "concepts/security",
 			Exit:    report.ExitPolicyDenial,
 		},
 		{
 			Key:     RuleDestructive,
 			Default: report.LevelFail,
-			Title:   "a destructive external operation ran against the sanitized twin",
+			Title:   "an outside call that destroys something ran from the app copy",
 			Docs:    "concepts/security",
 			Exit:    report.ExitVerification,
 		},

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import Link from "next/link";
+import { Shot } from "@/components/home/stack/Shot";
 import { Container } from "@/components/layout/Container";
 import { pageTitle } from "@/lib/site";
 
@@ -54,10 +55,10 @@ export const metadata: Metadata = {
 // short: a 404 that lists thirty links is a sitemap, and a sitemap is not what
 // a person who is already lost is looking for.
 const ROUTES = [
-  { href: "/docs", label: "Documentation", note: "Every concept, guide and reference." },
-  { href: "/docs/getting-started/quickstart", label: "Quickstart", note: "An empty machine to a working environment." },
-  { href: "/docs/reference/errors", label: "Error reference", note: "Every code the engine returns, and what to do." },
-  { href: "/product", label: "Product", note: "What it builds for a pull request." },
+  { href: "/docs", label: "Documentation", note: "How everything works, step by step." },
+  { href: "/docs/getting-started/quickstart", label: "Quickstart", note: "Install it and run a first test." },
+  { href: "/docs/reference/errors", label: "Error reference", note: "What each error means, and what to do." },
+  { href: "/product", label: "Product", note: "What Antifailure does with your change." },
   { href: "/request-demo", label: "Book a demo", note: "See it on a change from your team." },
 ];
 
@@ -82,11 +83,11 @@ const inlineLink =
 export default function NotFound() {
   return (
     <SiteLayout overlay={false}>
-      {/* The redesign's static page: one narrow column, the title in the
-          display face, then the way out. */}
-      <section className="flex flex-1 flex-col justify-center bg-white py-40 safe-paddings text-[#0c0d0d] 2xl:py-36 xl:py-28 lg:py-20 md:py-12">
-        <Container size="860">
-          <h1 className="font-title text-6xl leading-[0.95] font-medium tracking-extra-tight text-balance xl:text-[56px] lg:text-5xl md:text-4xl">
+      {/* The title and the way out on one side, a maze on the other. */}
+      <section className="flex flex-1 flex-col justify-center bg-white py-20 safe-paddings text-[#0c0d0d] md:py-10">
+        <Container size="1920" className="grid w-full grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-center gap-x-16 lg:grid-cols-1">
+          <div>
+          <h1 className="font-title text-[72px] leading-[0.98] font-normal tracking-[-0.055em] text-balance xl:text-[56px] md:text-[42px]">
             That page is not here.
           </h1>
           <p className="mt-6 max-w-[52ch] text-xl leading-snug tracking-extra-tight text-gray-new-30 md:mt-4 md:text-lg">
@@ -126,6 +127,8 @@ export default function NotFound() {
             </a>
             . It is optional; one report per task, without credentials or private conversations.
           </p>
+          </div>
+          <Shot name="maze" className="w-full max-w-[600px] justify-self-center lg:order-first lg:mb-8 lg:max-w-[260px] lg:justify-self-start" first />
         </Container>
       </section>
     </SiteLayout>

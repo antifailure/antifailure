@@ -296,7 +296,7 @@ func toInt64Field(t *testing.T, v any) int64 {
 //
 // An orchestrator with no manifest is the shape verification runs in when it
 // reads a database somebody else masked. It used to be a nil dereference the
-// moment unruledColumns asked for the rules.
+// moment planOf asked for the rules.
 func TestRules_WithNoManifestAnswersWithTheBuiltInSet(t *testing.T) {
 	o := &Orchestrator{opts: Options{Root: t.TempDir(), Clock: clock.New(), Redactor: redact.New()}}
 	rules, hash, err := o.rules()
