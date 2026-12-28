@@ -241,7 +241,7 @@ const hold = (pw: PWPage, act: (route: Route) => Promise<void>) => ofTheBrowser(
 async function works(pw: PWPage): Promise<boolean> { const s = await readState(pw); return s.busy || saysLoading(s.text); }
 const NOT_COME = `what a press sends did not come within ${LATE / 1_000} seconds`;
 /** listed names them, the first twenty of very many. */
-const listed = (names: readonly string[]) => { const some = names.slice(0, 20).map((n) => `"${n}"`); const last = names.length > 20 ? `${names.length - 20} more` : some.pop()!; return some.length > 0 ? `${some.join(', ')} and ${last}` : last; };
+export const listed = (names: readonly string[]) => { const some = names.slice(0, 20).map((n) => `"${n}"`); const last = names.length > 20 ? `${names.length - 20} more` : some.pop()!; return some.length > 0 ? `${some.join(', ')} and ${last}` : last; };
 /** Unkept is a control that is named with the others of its kind, in one line. */
 class Unkept extends Error {}
 /** cameBy waits for what a press sends. Most presses send nothing, so it is over soon,
