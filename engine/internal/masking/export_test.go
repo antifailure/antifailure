@@ -11,3 +11,8 @@ func EnumeratedColumn(def string) (string, bool) {
 func CheckMentionsNull(def string) bool {
 	return checkMentionsNull(def)
 }
+
+// RawShapeForTest exposes the permutation before the privacy guard.
+func RawShapeForTest(k *Key, c Column, v string) (string, bool) {
+	return remapShape(k.Sub(c), v), unsafeShape(v)
+}

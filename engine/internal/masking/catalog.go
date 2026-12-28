@@ -67,7 +67,7 @@ type Table struct {
 	// order by.
 	PrimaryKey []string
 	// Rows is the planner's estimate, used to size chunks and to report
-	// progress. It is an estimate and is treated as one.
+	// progress. Postgres reports -1 when it has no estimate.
 	Rows int64
 	// AccessMethod is the table access method the engine stores this table
 	// with, as pg_am names it. Empty for a store that has no such concept and
@@ -323,7 +323,7 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 			// read from Postgres says so and the compatibility case in
 			// DialectFor covers only values nothing read from a database.
 			byTable[key] = &Table{
-				Engine: enginePostgres, Schema: schema, Name: table,
+				Engine: enginePostgres, Schema: schema, Name: table, Rows: -1,
 				AccessMethod: accessMethod,
 			}
 			order = append(order, key)
@@ -567,20 +567,16 @@ ORDER BY ns.nspname, cl.relname, con.conname`
 // to decide how to chunk them would read the whole database before masking any
 // of it, and the number is only used to size the work.
 func readEstimates(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
-	// A partitioned parent carries no rows of its own, so its own reltuples is
-	// zero however much data it holds. Left that way the planner sizes the
-	// largest table in the database as empty, masks it in one unchunked
-	// statement, and holds a lock on every partition for the length of it.
-	// The estimate has to be the sum over the partitions, which is where the
-	// rows actually are.
+	// Count only leaves. One unknown leaf makes the whole estimate unknown.
 	const query = `
 SELECT ns.nspname, cl.relname,
-       GREATEST(cl.reltuples, 0)::bigint + COALESCE((
-         SELECT sum(GREATEST(part.reltuples, 0))::bigint
-         FROM pg_inherits inh
-         JOIN pg_class part ON part.oid = inh.inhrelid
-         WHERE inh.inhparent = cl.oid AND cl.relkind = 'p'
-       ), 0) AS estimate,
+       CASE WHEN cl.relkind = 'p' THEN (
+         SELECT CASE WHEN bool_or(part.reltuples < 0) THEN -1
+                     ELSE coalesce(sum(part.reltuples::bigint), 0) END
+         FROM pg_partition_tree(cl.oid) tree
+         JOIN pg_class part ON part.oid = tree.relid
+         WHERE tree.isleaf
+       ) ELSE cl.reltuples END::bigint AS estimate,
        cl.relkind = 'r' AND EXISTS (SELECT 1 FROM pg_inherits inh WHERE inh.inhparent = cl.oid) AS inherited
 FROM pg_class cl
 JOIN pg_namespace ns ON ns.oid = cl.relnamespace

@@ -741,7 +741,7 @@ Shows how personal data is masked, without changing any data. Choose with
 
 | `question` | What it answers |
 | --- | --- |
-| `plan` | What masking would do to each column, and which columns no rule covers. Those columns would be copied unmasked. |
+| `plan` | What masking would do to each column. It lists columns without a rule and counts how many would be copied unchanged. |
 | `sample` | Whether the rules change a few real rows. It fails when a sampled column kept its value. |
 | `verify` | Whether anything in the data still looks real. A column it could not read makes the result `INCONCLUSIVE`. |
 | `cross_store` | Whether one person gets the same fake identity in every database you declare. |

@@ -3,7 +3,9 @@ package masking
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // A column no rule names is replaced, whatever text it holds and whether or not
@@ -21,12 +23,16 @@ import (
 // 1 left text no rule names as it was where the column could not be NULL. 2 left names
 // standing in a phone column, and names in other letters than a to z in a column
 // masked by string_fpe or postcode.
-const DefaultsVersion = 3
+// 3 emptied nullable text and changed the shape of other text without a rule.
+// 4 could expose short lists of answers and produce real-looking values.
+const DefaultsVersion = 5
+
+const chunkedWhy = "The indexed table is too large for a whole table swap or has no row estimate. With string_remap the length can change and digits can become letters."
 
 // replaceUnknown gives a column nothing recognised the replacement its type
 // takes. It returns false for a type that holds no text, which is left to the
 // caller to report.
-func replaceUnknown(a *Assignment, c, cc ColumnInfo) bool {
+func replaceUnknown(a *Assignment, c, cc ColumnInfo, prober CheckProber, keepChunks bool) bool {
 	const because = "No rule names this column, so "
 	set := func(transform, why string) bool {
 		a.Transform, a.Link, a.Suggest = transform, "", ""
@@ -39,7 +45,22 @@ func replaceUnknown(a *Assignment, c, cc ColumnInfo) bool {
 	switch strings.ToLower(cc.Type) {
 	case "json", "jsonb":
 		return set("empty_json", "it is emptied: free-form JSON holds whatever the code that wrote it decided to include.")
-	case "text", "character varying", "character", "xml":
+	case "text", "character varying", "character", "varchar", "char", "bpchar", "citext", "xml":
+		reason := ""
+		if plainText(a.Table, c, cc) {
+			if keepChunks {
+				reason = " " + chunkedWhy
+			} else {
+				reason = hideShape(a.Table, c, prober)
+			}
+			if reason == "" {
+				why := "it is masked. " + shapeWhy
+				if !c.Nullable {
+					why += " The column cannot hold null."
+				}
+				return set(shapeRemap, why)
+			}
+		}
 		switch {
 		case inUnique(c) || c.ForeignKey != "":
 			// The same transform on a key and on the column that references it
@@ -50,13 +71,14 @@ func replaceUnknown(a *Assignment, c, cc ColumnInfo) bool {
 				a.Problem = fmt.Sprintf("no rule names this column, a unique index covers it, and %s has no room for a replacement that is sure to be unique, "+
 					"so it is refused and not copied. If it holds codes and nothing about a person, as a table of countries does, keep it with "+
 					"'af mask decide %s.%s preserve --why \"...\"'", typeName(c), a.Table, c.Name)
+				a.Problem += reason
 				return true
 			}
-			return set("string_remap", "it is replaced by other letters and digits. It is unique or refers to another table, and no two values get the same replacement.")
+			return set("string_remap", "it uses string_remap for a unique index or a foreign key."+reason)
 		case c.Nullable:
-			return set("nullify", "it is emptied: a column nobody has classified is not one anybody has confirmed is safe.")
+			return set("nullify", "it is emptied: a column nobody has classified is not one anybody has confirmed is safe."+reason)
 		default:
-			return set("free_text", "it is replaced by made up text of the same length. It cannot hold null.")
+			return set("free_text", "it is replaced by made up text of the same length. It cannot hold null."+reason)
 		}
 	case "inet", "cidr":
 		if inUnique(c) {
@@ -83,6 +105,73 @@ func replaceUnknown(a *Assignment, c, cc ColumnInfo) bool {
 	}
 	return false
 }
+
+func plainText(t Table, c, cc ColumnInfo) bool {
+	if t.Engine != "" && t.Engine != enginePostgres {
+		return false
+	}
+	switch strings.ToLower(cc.Type) {
+	case "text", "character varying", "character", "varchar", "char", "bpchar", "citext":
+		return !strings.EqualFold(c.Type, "name")
+	}
+	return false
+}
+
+type shapeSampler interface {
+	sampleShape(context.Context, Table, ColumnInfo) ([]*string, error)
+}
+
+// Keep the old treatment for prose and shapes that can still look like
+// personal data after masking. No sample leaves the planner.
+func hideShape(t Table, c ColumnInfo, p CheckProber) string {
+	const prose = " This column looks like prose."
+	const private = " Keeping the format could make the replacement look like personal data."
+	if privateTextName(c.Name) {
+		return " The column name suggests sensitive personal information."
+	}
+	name := strings.ToLower(c.Name)
+	proseName := strings.HasSuffix(name, "_notes") || name == "logs" || name == "blurb"
+	const tooSmall = " Too few rows contain text to check the format."
+	if proseName {
+		return prose
+	}
+	if p == nil {
+		return " No sample was available to check the format."
+	}
+	var values []*string
+	var err error
+	if spread, ok := p.(shapeSampler); ok {
+		values, err = spread.sampleShape(context.Background(), t, c)
+	} else {
+		values, err = p.Sample(context.Background(), t, c, 32)
+	}
+	if err != nil {
+		return " The column could not be sampled, so its format is hidden."
+	}
+
+	for _, v := range values {
+		if v == nil {
+			continue
+		}
+		if n := utf8.RuneCountInString(*v); n >= 512 || n >= 160 && len(strings.Fields(*v)) >= 12 {
+			return prose
+		}
+		// Even a reserved address would look real after changing its domain.
+		if cardShape.MatchString(*v) || unsafeShape(*v) {
+			return private
+		}
+	}
+	rows, distinct := shapeCounts(values)
+	if rows < shapeSampleMinimum {
+		return tooSmall
+	}
+	if fewValues(rows, distinct) {
+		return " Length or frequency could reveal an answer from a short list."
+	}
+	return ""
+}
+
+var cardShape = regexp.MustCompile(`[0-9]{4}[ -][0-9]{4}[ -][0-9]{4}[ -][0-9]`)
 
 // charLimit is the most characters a column can hold, when its type says so.
 func charLimit(c ColumnInfo) (int, bool) {
@@ -114,7 +203,7 @@ func holdsText(t Table, c, cc ColumnInfo) bool {
 		return true
 	}
 	switch strings.ToLower(cc.Type) {
-	case "text", "character varying", "character", "json", "jsonb", "xml", "bytea", "inet", "cidr":
+	case "text", "character varying", "character", "varchar", "char", "bpchar", "citext", "json", "jsonb", "xml", "bytea", "inet", "cidr":
 		return true
 	case "array":
 		elem, _ := arrayElementType(c)
@@ -213,6 +302,7 @@ func proveDomain(a Assignment, cc ColumnInfo, prober CheckProber, probeKey *Key)
 	}
 	if prober == nil && a.Column.Nullable {
 		a.Transform, a.Link = "nullify", ""
+		a.Why = "The domain could not be tested, so the column is emptied."
 		return a
 	}
 	if prober == nil {
@@ -225,7 +315,11 @@ func proveDomain(a Assignment, cc ColumnInfo, prober CheckProber, probeKey *Key)
 	if err != nil || winner == "" {
 		return refuse("no replacement passed. Tried: " + strings.Join(tried, ", "))
 	}
+	changed := winner != a.Transform
 	a.Transform, a.Link = winner, ""
+	if changed {
+		a.Why = "The domain required a different replacement. It uses " + winner + "." + a.shapeLoss()
+	}
 	return a
 }
 
@@ -300,12 +394,18 @@ func settleTextKey(out []Assignment, at map[string]map[string]int, follows map[i
 			}
 			if proven {
 				keepKey(c, fmt.Sprintf("It references %s, and the database writes the replaced value here itself (ON UPDATE CASCADE).", parent))
+				c.cascaded = p.Transform
+				if p.cascaded != "" {
+					c.cascaded = p.cascaded
+				}
 				follows[i] = true
 				return true
 			}
 			refused = parent
 		case !p.Column.Generated && (p.Transform == PreserveTransform || (p.Transform == "" && p.Problem == "")):
-			if proven {
+			// An incomplete catalog used to empty a nullable child. Do not
+			// start copying its text without a column reference.
+			if proven && (c.Column.ForeignKey != "" || !c.Column.Nullable || inUnique(c.Column)) {
 				keepKey(c, fmt.Sprintf("It references %s, which is kept, so it holds the same value and is kept with it.", parent))
 				return true
 			}

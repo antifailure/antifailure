@@ -10,20 +10,8 @@ import (
 // decided about a schema, so that the decision is in a file somebody can read
 // and edit rather than in this package's source.
 //
-// Two kinds of column get a rule. A column a default rule matched gets the
-// same transform, restated with the default's own reason, so `af mask plan`
-// on the result shows it as a rule somebody wrote rather than one they were
-// handed. A column no rule matched gets a rule that empties it where that is
-// possible, with a reason saying it was unrecognised and is emptied until
-// somebody says otherwise. The result is a plan with nothing left to ask:
-// zero unclassified columns and zero problems.
-//
-// Where emptying is not possible the rule says what happened instead of
-// pretending. A column that cannot hold null and holds free text is emptied
-// through free_text, which writes a sentence in place of the one that was
-// there; one under a unique constraint is hashed, because two emptied rows
-// would collide; a type this package cannot transform is preserved, and the
-// reason names it as the one thing on the list a person still has to decide.
+// The draft repeats each replacement and its reason. Plain text keeps
+// its shape unless the plan needs a safer replacement.
 //
 // A generated column gets a preserve rule because the database computes it
 // from other columns, so it cannot be written to; it follows the columns it
@@ -177,6 +165,7 @@ func unmatchedRule(a Assignment) Rule {
 			Table:           a.Table.String(),
 			Column:          a.Column.Name,
 			Transform:       a.Transform,
+			Link:            linkFor(a),
 			SatisfiesChecks: true,
 			Why:             a.Why,
 		}
@@ -202,6 +191,10 @@ func unmatchedRule(a Assignment) Rule {
 		return r
 	}
 	const because = "Nothing recognised this column, so it is emptied until somebody says otherwise."
+	if a.Transform == "nullify" && plainText(a.Table, c, cc) {
+		r.Transform, r.Why = "nullify", because+" "+a.Why
+		return r
+	}
 	// Match Assign's adaptToShape logic for unmatched columns.
 	// Priority: JSON -> uniqueness (for sensitive) -> NOT NULL sensitive -> nullable non-unique -> non-sensitive.
 	switch {

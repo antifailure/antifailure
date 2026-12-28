@@ -1,0 +1,310 @@
+package masking_test
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/masking"
+)
+
+func TestPlainTextMigrationParity(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+ CREATE EXTENSION IF NOT EXISTS citext;
+ CREATE DOMAIN ticket AS varchar(4) CHECK (char_length(VALUE) <= 4);
+ CREATE DOMAIN label AS citext;
+ CREATE SCHEMA original;
+ CREATE SCHEMA masked;`)
+	defer done()
+	// Row 3 breaks just the migration under test. Vary the other values
+	// enough to avoid the privacy fallback for a short list of choices.
+	cases := []struct{ name, typ, rows, change, state string }{
+		{"required", "text", "(1,''),(2,'A'),(3,NULL),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v SET NOT NULL", "23502"},
+		{"convert", "varchar(12)", "(1,'+0012'),(2,'-2147483648'),(3,'12a'),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v TYPE integer USING v::integer", "22P02"},
+		{"decimals", "text", "(1,'-0012.40'),(2,'+.9'),(3,'1Q2'),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v TYPE numeric USING v::numeric", "22P02"},
+		{"overflowing", "text", "(1,'2147483647'),(2,'-2147483648'),(3,'2147483648'),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v TYPE integer USING v::integer", "22003"},
+		{"shorten", "text NOT NULL", "(1,'世界'),(2,'a'),(3,'世界中'),(4,'b'),(5,'c'),(6,'d')", "ALTER COLUMN v TYPE varchar(2)", "22001"},
+		{"distinct_codes", "ticket", "(1,'AB'),(2,'AC'),(3,'AB')", "ADD UNIQUE (v)", "23505"},
+		{"case_fold", "label", "(1,'Aa'),(2,'Bb'),(3,'aA')", "ADD UNIQUE (v)", "23505"},
+		{"pattern", "char(5)", "(1,'AB-12'),(2,'XY-00'),(3,'Aa-44')", `ADD CHECK (v ~ '^[A-Z]{2}-[0-9]{2}$')`, "23514"},
+		{"joined", "varchar(1)", "(1,'1'),(2,'7'),(3,'X')", "ADD FOREIGN KEY (v) REFERENCES %s.parent (v)", "23503"},
+	}
+	for _, schema := range []string{"original", "masked"} {
+		// The entire digit domain is occupied, so some rows must move twice.
+		_, err := conn.Exec(ctx, fmt.Sprintf(`CREATE TABLE %s.parent (v varchar(1) PRIMARY KEY);
+    INSERT INTO %s.parent SELECT i::text FROM generate_series(0,9) i;
+    CREATE TABLE %s.check_now (id integer PRIMARY KEY, v text CHECK (v ~ '^[A-Z][0-9]$'));
+    INSERT INTO %s.check_now VALUES (1,'A7'),(2,NULL),(3,'B1'),(4,'C2'),(5,'D3'),(6,'E4'),(7,'F5'),(8,'G6'),(9,'H7');`, schema, schema, schema, schema))
+		require.NoError(t, err)
+		for _, tc := range cases {
+			table := schema + "." + tc.name
+			// Keep row 3 as the single counterexample. Supply enough real
+			// rows to exercise the shape decision as well as the migration.
+			extra := "(8,'8'),(9,'9'),(10,'10'),(11,'11')"
+			switch tc.name {
+			case "pattern":
+				extra = "(8,'BC-01'),(9,'CD-02'),(10,'DE-03'),(11,'EF-04'),(12,'FG-05')"
+			case "joined":
+				extra = "(8,'2'),(9,'3'),(10,'4'),(11,'5'),(12,'6')"
+			case "distinct_codes", "case_fold":
+				extra = "(8,'CD'),(9,'DE'),(10,'EF'),(11,'FG'),(12,'GH'),(13,'HI')"
+			}
+			_, err = conn.Exec(ctx, "CREATE TABLE "+table+" (id integer PRIMARY KEY, v "+tc.typ+"); INSERT INTO "+table+" VALUES "+tc.rows+","+extra)
+			require.NoError(t, err)
+		}
+	}
+	_, err := conn.Exec(ctx, "ANALYZE masked.parent")
+	require.NoError(t, err)
+	all, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	var tables []masking.Table
+	for _, tb := range all {
+		if tb.Schema == "masked" {
+			tables = append(tables, tb)
+		}
+	}
+	require.Len(t, tables, len(cases)+2)
+	rs, err := masking.NewRuleSet(nil)
+	require.NoError(t, err)
+	first := rs.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables)
+	for _, a := range first {
+		if a.Column.Name == "v" {
+			require.Equal(t, shapeMode, a.Transform, a.Table.String())
+		}
+	}
+	plan := masking.BuildPlan(tables, first, "test")
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New(), AllowDeferredKeys: true})
+	require.NoError(t, err)
+	result, err := exec.Apply(ctx, conn, plan)
+	require.NoError(t, err)
+	require.False(t, result.Refused)
+	require.Equal(t, int64(1), queryOne(t, conn, "SELECT count(*) FROM masked.check_now WHERE id=1 AND v IS NOT NULL AND v <> 'A7'"))
+	require.Equal(t, int64(8), queryOne(t, conn, "SELECT count(*) FROM masked.check_now m JOIN original.check_now o USING (id) WHERE m.v <> o.v"))
+	require.Equal(t, int64(10), queryOne(t, conn, "SELECT count(*) FROM masked.parent WHERE v ~ '^[0-9]$'"))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Prove the twin was rewritten, including the one bad row.
+			require.Zero(t, queryOne(t, conn, "SELECT count(*) FROM masked."+tc.name+" m JOIN original."+tc.name+" o USING(id) WHERE (m.v IS NULL) <> (o.v IS NULL) OR (o.v::text <> '' AND m.v::text = o.v::text)"))
+			for _, broken := range []bool{false, true} {
+				for _, schema := range []string{"original", "masked"} {
+					tx, err := conn.Begin(ctx)
+					require.NoError(t, err)
+					t.Cleanup(func() { _ = tx.Rollback(ctx) })
+					table := schema + "." + tc.name
+					if !broken {
+						tag, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE id=3")
+						require.NoError(t, err)
+						require.Equal(t, int64(1), tag.RowsAffected())
+					}
+					change := tc.change
+					if tc.name == "joined" {
+						change = fmt.Sprintf(change, schema)
+					}
+					_, err = tx.Exec(ctx, "ALTER TABLE "+table+" "+change)
+					require.NoError(t, tx.Rollback(ctx))
+					if !broken {
+						require.NoError(t, err, table)
+						continue
+					}
+					var failure *pgconn.PgError
+					require.True(t, errors.As(err, &failure), table)
+					require.Equal(t, tc.state, failure.Code, table)
+				}
+			}
+		})
+	}
+}
+
+func TestPlainTextUniqueSwaps(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+ CREATE TABLE keyed (id integer PRIMARY KEY, v char(1) UNIQUE);
+ CREATE TABLE keyless (n integer NOT NULL, v varchar(1) UNIQUE);
+ CREATE TABLE guarded (id integer PRIMARY KEY, v varchar(1) UNIQUE CHECK (v ~ '^[a-z]$'));
+ INSERT INTO keyed SELECT i,chr(96+i) FROM generate_series(1,26) i;
+ INSERT INTO keyless SELECT * FROM keyed;
+ INSERT INTO guarded SELECT * FROM keyed;
+ ANALYZE keyed; ANALYZE keyless; ANALYZE guarded;`)
+	defer done()
+	catalog, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	rs, err := masking.NewRuleSet(nil)
+	require.NoError(t, err)
+	rs = rs.Probing(masking.NewPostgresProber(conn))
+	for _, name := range []string{"keyed", "keyless", "guarded"} {
+		tables := []masking.Table{findTable(catalog, name)}
+		plan := masking.BuildPlan(tables, rs.Assign(tables), "test")
+		require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+		require.Len(t, plan.Tables, 1)
+		if name == "keyed" {
+			plan.Tables[0].ChunkSize = 2
+		}
+		exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+		require.NoError(t, err)
+		_, err = exec.Apply(ctx, conn, plan)
+		if name == "guarded" {
+			// All permitted values are occupied. No intermediate value is legal.
+			require.ErrorContains(t, err, "public.guarded.v")
+			require.NotContains(t, err.Error(), "violates check constraint")
+			require.Equal(t, int64(26), queryOne(t, conn, "SELECT count(*) FROM guarded WHERE v=chr(96+id)"))
+			continue
+		}
+		require.NoError(t, err)
+		id := "id"
+		if name == "keyless" {
+			id = "n"
+		}
+		require.Equal(t, int64(26), queryOne(t, conn, "SELECT count(DISTINCT v) FROM "+name+" WHERE v ~ '^[a-z]$' AND v<>chr(96+"+id+")"))
+	}
+}
+
+func TestPlainTextSamplesBeyondTheFirstPage(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+ CREATE TABLE choices (id integer PRIMARY KEY, answer text, material text, code text);
+ INSERT INTO choices SELECT i, CASE WHEN i>9990 THEN 'no' ELSE 'yes' END,
+    CASE WHEN i BETWEEN 4000 AND 6000 THEN repeat('private sentence ',14) ELSE 'short' END,
+    'Code-'||i FROM generate_series(1,10000) i;
+ CREATE TABLE heap_choices AS TABLE choices;`)
+	defer done()
+	tables, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	prober := masking.NewPostgresProber(conn)
+	choices := findTable(tables, "choices")
+	head, err := prober.Sample(ctx, choices, choices.Columns[1], 32)
+	require.NoError(t, err)
+	require.Len(t, head, 1, "the check sample sees only the first answer")
+	for _, name := range []string{"choices", "heap_choices"} {
+		a := assignIn(t, nil, prober, tables, "public", name, "material")
+		require.Equal(t, "nullify", a.Transform)
+		require.Contains(t, a.Why, "prose")
+		require.NotContains(t, a.Why, "private sentence")
+		require.Equal(t, shapeMode, assignIn(t, nil, prober, tables, "public", name, "code").Transform)
+	}
+	a := assignIn(t, nil, prober, tables, "public", "choices", "answer")
+	require.Equal(t, "nullify", a.Transform)
+	require.Contains(t, a.Why, "short list")
+	require.NotContains(t, a.Why, "yes")
+}
+
+func TestPlainTextUnknownEstimateKeepsCheckpoints(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+ CREATE TABLE items (id int PRIMARY KEY, sku text UNIQUE) WITH (autovacuum_enabled=false);
+ INSERT INTO items SELECT i, i::text FROM generate_series(1,9) i;
+ CREATE TABLE parts (id int, sku text, UNIQUE(id,sku)) PARTITION BY RANGE(id);
+ CREATE TABLE known_part PARTITION OF parts FOR VALUES FROM (0) TO (10);
+ CREATE TABLE unknown_part PARTITION OF parts FOR VALUES FROM (10) TO (20);
+ INSERT INTO parts SELECT i,i::text FROM generate_series(1,19) i;
+ ANALYZE known_part;`)
+	defer done()
+	catalog, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	require.Equal(t, int64(-1), findTable(catalog, "parts").Rows)
+	items := findTable(catalog, "items")
+	require.Equal(t, int64(-1), items.Rows)
+	tables := []masking.Table{items}
+	rs, err := masking.NewRuleSet(nil)
+	require.NoError(t, err)
+	plan := masking.BuildPlan(tables, rs.Assign(tables), "test")
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	require.Equal(t, "string_remap", plan.Tables[0].Columns[0].Transform)
+	plan.Tables[0].ChunkSize = 2
+	cp := &memoryCheckpoints{saved: map[string]string{}}
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New(), Checkpoints: cp})
+	require.NoError(t, err)
+	_, err = exec.Apply(ctx, conn, plan)
+	require.NoError(t, err)
+	require.NotEmpty(t, cp.saved["public.items"])
+	require.Equal(t, int64(9), queryOne(t, conn, "SELECT count(DISTINCT sku) FROM items WHERE sku ~ '^[a-z]{16}$'"))
+	_, err = conn.Exec(ctx, "ANALYZE items; ANALYZE unknown_part")
+	require.NoError(t, err)
+	catalog, err = masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	require.Equal(t, int64(19), findTable(catalog, "parts").Rows)
+	require.Equal(t, int64(9), findTable(catalog, "items").Rows)
+	require.Equal(t, shapeMode, assignIn(t, nil, masking.NewPostgresProber(conn), catalog, "public", "items", "sku").Transform)
+}
+
+// The estimate was small at planning time. No swap may start after
+// the table grows past the limit.
+func TestPlainTextStaleEstimateStopsBeforeWriting(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+ CREATE TABLE expanding (id int PRIMARY KEY, sku text UNIQUE) WITH (autovacuum_enabled=false);
+ INSERT INTO expanding SELECT i,i::text FROM generate_series(1,8) i;
+ ANALYZE expanding;`)
+	defer done()
+	catalog, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	tables := []masking.Table{findTable(catalog, "expanding")}
+	rs, err := masking.NewRuleSet(nil)
+	require.NoError(t, err)
+	plan := masking.BuildPlan(tables, rs.Probing(masking.NewPostgresProber(conn)).Assign(tables), "test")
+	require.True(t, plan.Runnable())
+	require.Equal(t, shapeMode, plan.Tables[0].Columns[0].Transform)
+	_, err = conn.Exec(ctx, "INSERT INTO expanding SELECT n, n::text FROM generate_series(9,200001) n")
+	require.NoError(t, err)
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	_, err = exec.Apply(ctx, conn, plan)
+	require.ErrorContains(t, err, "ANALYZE")
+	require.Zero(t, queryOne(t, conn, "SELECT count(*) FROM expanding WHERE sku IS DISTINCT FROM id::text"))
+}
+
+func TestShapeSamplingPartitionsAndSparseEnds(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+ CREATE TABLE samples (id int PRIMARY KEY, head text, tail text, many text, sparse text)
+ PARTITION BY RANGE (id);
+ CREATE TABLE samples_a PARTITION OF samples FOR VALUES FROM (1) TO (5001);
+ CREATE TABLE samples_b PARTITION OF samples FOR VALUES FROM (5001) TO (10001);
+ INSERT INTO samples SELECT i,
+   CASE WHEN i BETWEEN 100 AND 110 THEN 'head-'||i END,
+   CASE WHEN i BETWEEN 9900 AND 9910 THEN 'tail-'||i END,
+   CASE WHEN i BETWEEN 6800 AND 8200 THEN repeat('private words ',20) ELSE 'code-'||i END,
+   CASE WHEN i BETWEEN 100 AND 106 THEN 'short-'||i END
+ FROM generate_series(1,10000) i;
+ CREATE TABLE empty_sample(v text);
+ CREATE TABLE blanks(v text);
+ INSERT INTO blanks SELECT CASE WHEN i%2=0 THEN '' END FROM generate_series(1,100) i;
+ CREATE TABLE codes (status text CHECK (status IN ('open','closed')), country_code text, currency text);
+ INSERT INTO codes VALUES ('open','GB','GBP'),('closed','US','USD');`)
+	defer done()
+	catalog, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	p := masking.NewPostgresProber(conn)
+	for _, name := range []string{"head", "tail"} {
+		require.Equal(t, shapeMode, assignIn(t, nil, p, catalog, "public", "samples", name).Transform)
+	}
+	a := assignIn(t, nil, p, catalog, "public", "samples", "many")
+	require.Equal(t, "nullify", a.Transform)
+	require.Contains(t, a.Why, "prose")
+	require.Equal(t, "nullify", assignIn(t, nil, p, catalog, "public", "samples", "sparse").Transform)
+	for _, name := range []string{"empty_sample", "blanks"} {
+		require.Equal(t, "nullify", assignIn(t, nil, p, catalog, "public", name, "v").Transform)
+	}
+	for _, name := range []string{"status", "currency", "country_code"} {
+		require.Equal(t, "preserve", assignIn(t, nil, p, catalog, "public", "codes", name).Transform)
+	}
+	rs, err := masking.NewRuleSet(nil)
+	require.NoError(t, err)
+	plan := masking.BuildPlan(catalog, rs.Probing(p).Assign(catalog), "test")
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	_, err = exec.Apply(ctx, conn, plan)
+	require.NoError(t, err)
+	require.Equal(t, int64(11), queryOne(t, conn, "SELECT count(head) FROM samples WHERE many IS NULL AND sparse IS NULL"))
+	require.Equal(t, int64(11), queryOne(t, conn, "SELECT count(tail) FROM samples WHERE many IS NULL AND sparse IS NULL"))
+	_, err = conn.Exec(ctx, `CREATE TYPE ticket_state AS ENUM ('open','closed');
+ ALTER TABLE codes ADD CHECK (country_code IN ('US','GB') AND currency IN ('USD','GBP'));
+ SELECT status::ticket_state FROM codes;`)
+	require.NoError(t, err)
+}

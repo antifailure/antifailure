@@ -309,6 +309,11 @@ func adoptParentTransforms(out []Assignment) []Assignment {
 			if !candidate(p) || p.Transform == "" || p.Transform == c.Transform {
 				continue
 			}
+			// A generic text key cannot overrule a more private decision
+			// on the child. Leave the mismatch for the plan to refuse.
+			if p.Transform == shapeRemap {
+				continue
+			}
 			adopt(c, p)
 			break
 		}

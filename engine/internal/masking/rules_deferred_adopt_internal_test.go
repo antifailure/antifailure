@@ -20,7 +20,7 @@ func TestDefaultChildAdoptsTheParentsTransformOnlyWithTheOption(t *testing.T) {
 
 	off := dpAssign(t, tables, rules, false)
 	child := dpFind(t, off, "public.kids.parent_ref")
-	require.Equal(t, "nullify", child.Transform, "option off: the child keeps its default")
+	require.Equal(t, shapeRemap, child.Transform, "option off: the child keeps its default")
 	require.Equal(t, []string{"public.parents.ref"}, dpRefused(off), "option off: refused")
 
 	on := dpAssign(t, tables, rules, true)
@@ -45,16 +45,23 @@ func TestUserRuleChildIsNotChanged(t *testing.T) {
 	require.Equal(t, []string{"public.parents.ref"}, dpRefused(on))
 }
 
-// A parent that is preserved, or not rewritten at all, changes nothing about its
-// child: the child keeps its default and nothing is refused.
+// A kept parent and an incomplete catalog cannot prove the child safe.
+// With no rule both sides use the same keyed replacement.
 func TestPreservedOrUnrewrittenParentChangesNothing(t *testing.T) {
 	tables := dpKeyTablesOf("text", "a", []string{"ref"}, []string{"parent_ref"})
 	for name, rules := range map[string][]Rule{
-		"preserved parent":                       {dpRule("parents", "ref", "preserve", "")},
-		"parent with no rule and a default kept": {},
+		"preserved parent":    {dpRule("parents", "ref", "preserve", "")},
+		"parent with no rule": {},
 	} {
 		on := dpAssign(t, tables, rules, true)
 		child := dpFind(t, on, "public.kids.parent_ref")
+		if len(rules) == 0 {
+			require.Equal(t, shapeRemap, child.Transform, name)
+			require.Equal(t, shapeRemap, child.Link, name)
+			require.True(t, child.Rewrites())
+			require.Empty(t, dpRefused(on), name)
+			continue
+		}
 		require.Equal(t, "nullify", child.Transform, name)
 		require.Equal(t, "nullify", child.Link, name, "its own default link")
 		require.Empty(t, dpRefused(on), name)
@@ -74,7 +81,7 @@ func TestChildReferencedByAnotherKeyKeepsItsDefault(t *testing.T) {
 	rules := []Rule{dpRule("parents", "ref", "hash_hex", "customer"), dpRule("grandkids", "kid_ref", "preserve", "")}
 	on := dpAssign(t, tables, rules, true)
 	child := dpFind(t, on, "public.kids.parent_ref")
-	require.Equal(t, "nullify", child.Transform, "referenced by another key: keeps its default")
+	require.Equal(t, shapeRemap, child.Transform, "referenced by another key: keeps its default")
 	require.Contains(t, dpRefused(on), "public.parents.ref")
 }
 

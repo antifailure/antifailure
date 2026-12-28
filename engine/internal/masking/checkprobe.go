@@ -479,7 +479,21 @@ func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo
 	}
 
 	for _, candidate := range candidates {
-		res, err := evaluateTransform(ctx, p, a, a.Table, a.Column, checks, candidate, inputs, probeKey, false)
+		trial := inputs
+		if candidate == shapeRemap && len(realInputs) > 0 {
+			// Keep every real row. Synthetic addresses and cards cannot be
+			// inputs to this permutation, even when the column accepts them.
+			trial = append([]*string(nil), realInputs...)
+			for _, v := range inputs[len(realInputs):] {
+				if v == nil {
+					continue
+				}
+				if _, err := safeShape(probeKey.Sub(Column{Link: candidate}), *v); err == nil {
+					trial = append(trial, v)
+				}
+			}
+		}
+		res, err := evaluateTransform(ctx, p, a, a.Table, a.Column, checks, candidate, trial, probeKey, false)
 		if err != nil {
 			var evalReason string
 			if IsApplyError(err) {

@@ -12,8 +12,16 @@ import (
 
 func planOne(t *testing.T, rules []masking.Rule, tables ...masking.Table) (map[string]masking.Assignment, masking.Plan) {
 	t.Helper()
+	return planWithSample(t, nil, rules, tables...)
+}
+
+func planWithSample(t *testing.T, sample masking.CheckProber, rules []masking.Rule, tables ...masking.Table) (map[string]masking.Assignment, masking.Plan) {
+	t.Helper()
 	rs, err := masking.NewRuleSet(rules)
 	require.NoError(t, err)
+	if sample != nil {
+		rs = rs.Probing(sample)
+	}
 	assignments := rs.WithDeferredKeys().Assign(tables)
 	out := map[string]masking.Assignment{}
 	for _, a := range assignments {
@@ -29,11 +37,11 @@ func TestUnknownText_IsReplacedWhateverItsType(t *testing.T) {
 		col  masking.ColumnInfo
 		want string
 	}{
-		{masking.ColumnInfo{Type: "text"}, "free_text"},
-		{masking.ColumnInfo{Type: "character varying", SQLType: "character varying(20)"}, "free_text"},
-		{masking.ColumnInfo{Type: "character", SQLType: "character(3)"}, "free_text"},
-		{masking.ColumnInfo{Type: "USER-DEFINED", SQLType: "public.citext"}, "free_text"},
-		{masking.ColumnInfo{Type: "USER-DEFINED", SQLType: "handle", Category: "S"}, "free_text"},
+		{masking.ColumnInfo{Type: "text"}, "string_remap:shape"},
+		{masking.ColumnInfo{Type: "character varying", SQLType: "character varying(20)"}, "string_remap:shape"},
+		{masking.ColumnInfo{Type: "character", SQLType: "character(3)"}, "string_remap:shape"},
+		{masking.ColumnInfo{Type: "USER-DEFINED", SQLType: "public.citext"}, "string_remap:shape"},
+		{masking.ColumnInfo{Type: "USER-DEFINED", SQLType: "handle", Category: "S"}, "string_remap:shape"},
 		{masking.ColumnInfo{Type: "xml"}, "free_text"},
 		{masking.ColumnInfo{Type: "jsonb"}, "empty_json"},
 		{masking.ColumnInfo{Type: "bytea"}, "hash_hex"},
@@ -45,12 +53,12 @@ func TestUnknownText_IsReplacedWhateverItsType(t *testing.T) {
 		{masking.ColumnInfo{Type: "ARRAY", SQLType: "public.citext[]"}, "each:free_text"},
 		{masking.ColumnInfo{Type: "ARRAY", SQLType: "jsonb[]"}, "empty_list"},
 		{masking.ColumnInfo{Type: "ARRAY", SQLType: "bytea[]"}, "empty_list"},
-		{masking.ColumnInfo{Type: "text", Unique: true, InUnique: true}, "string_remap"},
-		{masking.ColumnInfo{Type: "text", InUnique: true}, "string_remap"},
+		{masking.ColumnInfo{Type: "text", Unique: true, InUnique: true}, "string_remap:shape"},
+		{masking.ColumnInfo{Type: "text", InUnique: true}, "string_remap:shape"},
 	} {
 		c := tc.col
 		c.Name = "thing"
-		got, plan := planOne(t, nil, tableOf("public", "t", c))
+		got, plan := planWithSample(t, variedSample(), nil, tableOf("public", "t", c))
 		a := got["t.thing"]
 		require.Equal(t, tc.want, a.Transform, "%s %s", c.Type, c.SQLType)
 		require.Empty(t, a.Problem, "%s %s", c.Type, c.SQLType)
@@ -122,22 +130,22 @@ func TestMigrationLedger_IsKeptAndNothingElseUnderThatName(t *testing.T) {
 	col := func(n, typ string) masking.ColumnInfo { return masking.ColumnInfo{Name: n, Type: typ} }
 	prisma := tableOf("public", "_prisma_migrations", col("id", "character varying"), col("checksum", "character varying"),
 		col("migration_name", "character varying"), col("logs", "text"), col("started_at", "timestamp with time zone"))
-	got, _ := planOne(t, nil, prisma)
+	got, _ := planWithSample(t, variedSample(), nil, prisma)
 	require.Equal(t, "preserve", got["_prisma_migrations.migration_name"].Transform)
 	require.Equal(t, "free_text", got["_prisma_migrations.logs"].Transform, "the log of a failed migration can hold a row")
 
 	prisma.Columns = append(prisma.Columns, col("requested_by", "text"))
-	got, _ = planOne(t, nil, prisma)
-	require.Equal(t, "free_text", got["_prisma_migrations.migration_name"].Transform, "a customer's own table that only has the name")
+	got, _ = planWithSample(t, variedSample(), nil, prisma)
+	require.Equal(t, "string_remap:shape", got["_prisma_migrations.migration_name"].Transform, "a customer's own table that only has the name")
 
 	ledger := tableOf("public", "migrations", col("id", "integer"), col("name", "text"))
 	got, _ = planOne(t, nil, ledger)
 	require.Equal(t, "preserve", got["migrations.name"].Transform)
 
 	other := tableOf("public", "migrations", col("id", "integer"), col("name", "text"), col("destination", "text"))
-	got, _ = planOne(t, nil, other)
+	got, _ = planWithSample(t, variedSample(), nil, other)
 	require.Equal(t, "name", got["migrations.name"].Transform, "a table about birds is not a migration tool's")
-	require.Equal(t, "free_text", got["migrations.destination"].Transform)
+	require.Equal(t, "string_remap:shape", got["migrations.destination"].Transform)
 
 	got, _ = planOne(t, []masking.Rule{{Table: "migrations", Column: "name", Transform: "hash_hex", Why: "mine"}}, ledger)
 	require.Equal(t, "hash_hex", got["migrations.name"].Transform, "a written rule still wins")
@@ -154,13 +162,13 @@ func textKeyTables(onUpdate string) []masking.Table {
 }
 
 func TestTextKeys_StayJoined(t *testing.T) {
-	got, plan := planOne(t, nil, textKeyTables("a")...)
+	got, plan := planWithSample(t, variedSample(), nil, textKeyTables("a")...)
 	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
-	require.Equal(t, "string_remap", got["users.id"].Transform)
+	require.Equal(t, "string_remap:shape", got["users.id"].Transform)
 	require.Equal(t, got["users.id"].Transform, got["posts.user_id"].Transform)
 	require.Equal(t, got["users.id"].Link, got["posts.user_id"].Link)
 
-	got, plan = planOne(t, nil, textKeyTables("c")...)
+	got, plan = planWithSample(t, variedSample(), nil, textKeyTables("c")...)
 	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
 	require.True(t, got["users.id"].Rewrites())
 	require.False(t, got["posts.user_id"].Rewrites(), "the database cascades the new value, and a second write would break the key")

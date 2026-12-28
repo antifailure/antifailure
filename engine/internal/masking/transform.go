@@ -69,6 +69,9 @@ func Names() []string {
 // element transform and an arrayTransform wrapping it is returned. The
 // inner transform must exist and must not itself be an each: transform.
 func Lookup(name string) (Transform, bool) {
+	if name == shapeRemap {
+		return stringRemapTransform{shape: true}, true
+	}
 	if strings.HasPrefix(name, "each:") {
 		innerName := strings.TrimPrefix(name, "each:")
 		if innerName == "" || strings.HasPrefix(innerName, "each:") {
@@ -1125,7 +1128,7 @@ type nullifyTransform struct{}
 func (nullifyTransform) Name() string { return "nullify" }
 
 func (nullifyTransform) Describe() string {
-	return "Sets the column to null. This is the default for unclassified free text, because a column nobody has confirmed is safe is not safe."
+	return "Sets every row to NULL. Use this to empty a column that allows NULL."
 }
 
 func (nullifyTransform) PreservesUniqueness() bool { return false }

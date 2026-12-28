@@ -22,11 +22,19 @@ func init() {
 // row by row, so a rule that is one to one on paper stops the run partway when
 // it writes "de" over "us" before "de" was rewritten. Both go away when there is
 // enough choice. A value too short to have it becomes a longer one.
-type stringRemapTransform struct{}
+type stringRemapTransform struct{ shape bool }
 
-func (stringRemapTransform) Name() string { return "string_remap" }
+func (t stringRemapTransform) Name() string {
+	if t.shape {
+		return shapeRemap
+	}
+	return "string_remap"
+}
 
-func (stringRemapTransform) Describe() string {
+func (t stringRemapTransform) Describe() string {
+	if t.shape {
+		return shapeWhy
+	}
 	return "Replaces every letter and digit of a string with another of the same kind, so a unique column stays unique. A string of up to about 12 characters becomes 16 letters, because a short one could meet a value that is already there. So does one whose punctuation makes it read as an email address or a card number."
 }
 
@@ -73,9 +81,12 @@ func blockOf(r rune) (runeBlock, bool) {
 	return runeBlock{}, false
 }
 
-func (stringRemapTransform) Apply(k *Key, c Column, in *string) (*string, error) {
+func (t stringRemapTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if nullOK(in) || *in == "" {
 		return in, nil
+	}
+	if t.shape {
+		return safeShape(k.Sub(c), *in)
 	}
 	runes := []rune(*in)
 	choice := 0.0

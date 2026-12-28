@@ -250,6 +250,8 @@ func (o *Orchestrator) provenanceOf() (provenance, error) {
 var leftByDefaults = map[int]string{
 	1: "copied text as it was where no rule named the column and it could not be empty",
 	2: "could leave a name as it was in a column of phone numbers or codes",
+	3: "could empty or change the shape of text without a rule and give the wrong migration result",
+	4: "could reveal sensitive answers through their length or frequency",
 }
 
 // goldenFromOldDefaults says that a golden here was made for this project by a

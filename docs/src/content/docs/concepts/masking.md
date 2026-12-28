@@ -5,9 +5,8 @@ sidebar:
   order: 2
 ---
 
-Masking replaces the values that identify a person with made up ones. It keeps
-what your app depends on: formats, lengths, joins and unique values. Your tests
-then run on realistic data that belongs to nobody.
+Masking replaces personal data in a copy of your database. The rule for each
+column decides which facts your tests can still check.
 
 Masking only changes the copy. Antifailure copies your production database once
 with `pg_dump` and never writes to it. After masking,
@@ -153,9 +152,9 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 | Column | What happens |
 | --- | --- |
-| Text that can be null, `citext` included | Emptied with `nullify`. |
-| Text that cannot be null | Replaced with made up text of the same length. |
-| Text in a unique index, or that refers to another table | Replaced with `string_remap`, so values stay unique and joins work. |
+| Plain Postgres text, including `varchar`, `char`, `citext` and domains over them | Usually scrambled with `string_remap:shape`. |
+| Long prose, sensitive column names, or too few distinct answers | Usually set to NULL where allowed. Otherwise replaced with made up text of the same length. |
+| Text in a unique index | Scrambled in place only when Postgres estimates at most 200,000 rows. With a larger or unknown estimate, `string_remap` can change the length and turn digits into letters. |
 | JSON | Replaced with empty JSON. |
 | A list of text | Each element is replaced with generated text. |
 | A list of JSON, `bytea` or another type that can hold text | Emptied. |
@@ -167,8 +166,39 @@ This is what happens to a column that neither you nor a built in rule covers:
 | A migration tool's own table, such as `_prisma_migrations` | The migration names are kept. Your app needs them to start. |
 | Anything else, such as a list of numbers or a point on a map | Copied unchanged, and counted. |
 
-Text is never copied without a rule. If no safe replacement exists, the plan names
-the column and refuses to run.
+A scrambled value still shows its length, spaces and punctuation. You can tell
+which rows held equal values. Letters keep their case and digits stay digits.
+Signs and leading zeros stay. NULL stays NULL and an empty string stays empty.
+Some values, such as punctuation alone, have no other possible spelling.
+
+The plan needs at least eight rows with text and six different answers.
+At least half the answers must be distinct. The comparison ignores case
+and spaces at either end. Even when every answer has the same length,
+how often it occurs can give it away. A sensitive name such as
+`blood_type` also rules out scrambling.
+
+The plan checks saved `string_remap:shape` rules again each time. If it
+cannot get a sample, it uses the more cautious replacement. Run
+`af mask plan` to see why. A short list of status codes can stay when a
+`CHECK` limits the column to those codes. A name alone cannot prove that.
+
+A sample can miss a value. The copy also checks each scrambled result for
+signs of personal data. If the value has no safe replacement, masking stops.
+Give that column a rule that hides the format.
+
+To hide even the length and repeats, empty a column that allows NULL. Add a
+rule like this to `masking.yaml` and run `af golden refresh`.
+
+```yaml
+rules:
+  - table: public.orders
+    column: delivery_hint
+    transform: nullify
+    why: "The copy does not need delivery instructions."
+```
+
+Existing rules still apply. An old `nullify` rule keeps emptying the column
+until you change it.
 
 ### If your app stops working on the masked copy
 
@@ -184,18 +214,17 @@ Keep a column only when it holds nothing about a person.
 
 ### Copies made by an earlier version
 
-Before this, text that cannot be null was copied unchanged. `af` does not use a copy
-made that way, and says so. Make a new one, then delete the old one, because it still
-holds that text:
+Older versions could leave personal text in the copy or empty a column
+that a migration needs to check. `af` refuses to branch those copies.
+Make a new copy before deleting the old one.
 
 ```sh
 af golden refresh
 af golden gc --yes
 ```
 
-An environment that is already running keeps its database, with the old text in it.
-Replace it with `af down`, then `af up`. A copy that you published to a store before
-this still holds the text too: publish a new one and delete the old one from the store.
+A running environment keeps its database. Replace it with `af down`, then
+`af up`. If you use a store, publish a new copy and delete the old one there too.
 
 A text column named `timezone`, `time_zone`, `tz`, `locale`, `currency`,
 `currency_code` or `country_code` is kept only if every sampled value is a real
@@ -335,7 +364,7 @@ without spaces, also in the same text.
   like that, it reaches nobody. But an Egyptian mobile number that has a `+` and lacks
   its country code can look the same, such as `+1000123456` for `010 0012 3456`.
 
-**A copy that an older version made is still used.** A made up number in it can be
+**A running environment keeps its older copy.** A made up number in it can be
 somebody's real number, and the scan does not see it when it has spaces or no `+`.
 Run `af golden refresh` once after the update. Every phone number in the copy then
 changes one time. When a project has more than one database, refresh all of them, so

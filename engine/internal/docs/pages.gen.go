@@ -3461,9 +3461,8 @@ sidebar:
   order: 2
 ---
 
-Masking replaces the values that identify a person with made up ones. It keeps
-what your app depends on: formats, lengths, joins and unique values. Your tests
-then run on realistic data that belongs to nobody.
+Masking replaces personal data in a copy of your database. The rule for each
+column decides which facts your tests can still check.
 
 Masking only changes the copy. Antifailure copies your production database once
 with ` + "`" + `pg_dump` + "`" + ` and never writes to it. After masking,
@@ -3609,9 +3608,9 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 | Column | What happens |
 | --- | --- |
-| Text that can be null, ` + "`" + `citext` + "`" + ` included | Emptied with ` + "`" + `nullify` + "`" + `. |
-| Text that cannot be null | Replaced with made up text of the same length. |
-| Text in a unique index, or that refers to another table | Replaced with ` + "`" + `string_remap` + "`" + `, so values stay unique and joins work. |
+| Plain Postgres text, including ` + "`" + `varchar` + "`" + `, ` + "`" + `char` + "`" + `, ` + "`" + `citext` + "`" + ` and domains over them | Usually scrambled with ` + "`" + `string_remap:shape` + "`" + `. |
+| Long prose, sensitive column names, or too few distinct answers | Usually set to NULL where allowed. Otherwise replaced with made up text of the same length. |
+| Text in a unique index | Scrambled in place only when Postgres estimates at most 200,000 rows. With a larger or unknown estimate, ` + "`" + `string_remap` + "`" + ` can change the length and turn digits into letters. |
 | JSON | Replaced with empty JSON. |
 | A list of text | Each element is replaced with generated text. |
 | A list of JSON, ` + "`" + `bytea` + "`" + ` or another type that can hold text | Emptied. |
@@ -3623,8 +3622,39 @@ This is what happens to a column that neither you nor a built in rule covers:
 | A migration tool's own table, such as ` + "`" + `_prisma_migrations` + "`" + ` | The migration names are kept. Your app needs them to start. |
 | Anything else, such as a list of numbers or a point on a map | Copied unchanged, and counted. |
 
-Text is never copied without a rule. If no safe replacement exists, the plan names
-the column and refuses to run.
+A scrambled value still shows its length, spaces and punctuation. You can tell
+which rows held equal values. Letters keep their case and digits stay digits.
+Signs and leading zeros stay. NULL stays NULL and an empty string stays empty.
+Some values, such as punctuation alone, have no other possible spelling.
+
+The plan needs at least eight rows with text and six different answers.
+At least half the answers must be distinct. The comparison ignores case
+and spaces at either end. Even when every answer has the same length,
+how often it occurs can give it away. A sensitive name such as
+` + "`" + `blood_type` + "`" + ` also rules out scrambling.
+
+The plan checks saved ` + "`" + `string_remap:shape` + "`" + ` rules again each time. If it
+cannot get a sample, it uses the more cautious replacement. Run
+` + "`" + `af mask plan` + "`" + ` to see why. A short list of status codes can stay when a
+` + "`" + `CHECK` + "`" + ` limits the column to those codes. A name alone cannot prove that.
+
+A sample can miss a value. The copy also checks each scrambled result for
+signs of personal data. If the value has no safe replacement, masking stops.
+Give that column a rule that hides the format.
+
+To hide even the length and repeats, empty a column that allows NULL. Add a
+rule like this to ` + "`" + `masking.yaml` + "`" + ` and run ` + "`" + `af golden refresh` + "`" + `.
+
+` + "`" + "`" + "`" + `yaml
+rules:
+  - table: public.orders
+    column: delivery_hint
+    transform: nullify
+    why: "The copy does not need delivery instructions."
+` + "`" + "`" + "`" + `
+
+Existing rules still apply. An old ` + "`" + `nullify` + "`" + ` rule keeps emptying the column
+until you change it.
 
 ### If your app stops working on the masked copy
 
@@ -3640,18 +3670,17 @@ Keep a column only when it holds nothing about a person.
 
 ### Copies made by an earlier version
 
-Before this, text that cannot be null was copied unchanged. ` + "`" + `af` + "`" + ` does not use a copy
-made that way, and says so. Make a new one, then delete the old one, because it still
-holds that text:
+Older versions could leave personal text in the copy or empty a column
+that a migration needs to check. ` + "`" + `af` + "`" + ` refuses to branch those copies.
+Make a new copy before deleting the old one.
 
 ` + "`" + "`" + "`" + `sh
 af golden refresh
 af golden gc --yes
 ` + "`" + "`" + "`" + `
 
-An environment that is already running keeps its database, with the old text in it.
-Replace it with ` + "`" + `af down` + "`" + `, then ` + "`" + `af up` + "`" + `. A copy that you published to a store before
-this still holds the text too: publish a new one and delete the old one from the store.
+A running environment keeps its database. Replace it with ` + "`" + `af down` + "`" + `, then
+` + "`" + `af up` + "`" + `. If you use a store, publish a new copy and delete the old one there too.
 
 A text column named ` + "`" + `timezone` + "`" + `, ` + "`" + `time_zone` + "`" + `, ` + "`" + `tz` + "`" + `, ` + "`" + `locale` + "`" + `, ` + "`" + `currency` + "`" + `,
 ` + "`" + `currency_code` + "`" + ` or ` + "`" + `country_code` + "`" + ` is kept only if every sampled value is a real
@@ -3791,7 +3820,7 @@ without spaces, also in the same text.
   like that, it reaches nobody. But an Egyptian mobile number that has a ` + "`" + `+` + "`" + ` and lacks
   its country code can look the same, such as ` + "`" + `+1000123456` + "`" + ` for ` + "`" + `010 0012 3456` + "`" + `.
 
-**A copy that an older version made is still used.** A made up number in it can be
+**A running environment keeps its older copy.** A made up number in it can be
 somebody's real number, and the scan does not see it when it has spaces or no ` + "`" + `+` + "`" + `.
 Run ` + "`" + `af golden refresh` + "`" + ` once after the update. Every phone number in the copy then
 changes one time. When a project has more than one database, refresh all of them, so
@@ -22950,9 +22979,10 @@ Reads your database schema and writes masking.yaml, with one rule per column. It
 uses this app copy's database when one is running, and your source database
 otherwise.
 
-A column it recognizes, such as an email address, gets a matching rule. A column
-it does not recognize gets a rule that empties it, until you choose something
-else. Numbers, times and identifiers get no rule and are copied unchanged.
+A column it recognizes, such as an email address, gets a matching rule.
+For other Postgres text it usually scrambles the value. Its length, punctuation
+and which rows are equal stay visible. Use nullify to empty a nullable column.
+Numbers, times and UUIDs usually keep their values.
 
 It does not replace an existing masking.yaml unless you add --force.
 
@@ -29760,7 +29790,7 @@ Shows how personal data is masked, without changing any data. Choose with
 
 | ` + "`" + `question` + "`" + ` | What it answers |
 | --- | --- |
-| ` + "`" + `plan` + "`" + ` | What masking would do to each column, and which columns no rule covers. Those columns would be copied unmasked. |
+| ` + "`" + `plan` + "`" + ` | What masking would do to each column. It lists columns without a rule and counts how many would be copied unchanged. |
 | ` + "`" + `sample` + "`" + ` | Whether the rules change a few real rows. It fails when a sampled column kept its value. |
 | ` + "`" + `verify` + "`" + ` | Whether anything in the data still looks real. A column it could not read makes the result ` + "`" + `INCONCLUSIVE` + "`" + `. |
 | ` + "`" + `cross_store` + "`" + ` | Whether one person gets the same fake identity in every database you declare. |
@@ -31213,7 +31243,7 @@ before anything runs.
 | ` + "`" + `ip` + "`" + ` | no | Replaces an IP address with one from a documentation range reserved by RFC 5737, which can never route anywhere. |
 | ` + "`" + `last_name` + "`" + ` | no | Replaces a family name with a synthetic one. |
 | ` + "`" + `name` + "`" + ` | no | Replaces a person's name with a synthetic one of a similar shape, keeping the number of parts. |
-| ` + "`" + `nullify` + "`" + ` | no | Sets the column to null. This is the default for unclassified free text, because a column nobody has confirmed is safe is not safe. |
+| ` + "`" + `nullify` + "`" + ` | no | Sets every row to NULL. Use this to empty a column that allows NULL. |
 | ` + "`" + `numeric_noise` + "`" + ` | no | Moves a number by up to ten percent, keeping its sign, scale, and decimal places, so totals stay the right order of magnitude. |
 | ` + "`" + `phone` + "`" + ` | no | Replaces the digits of each phone number in the value, keeping the length and the punctuation. A number with a country code becomes one that starts with 1000, any other one starts with 000, and nobody can have either. Fewer than five digits only become other digits. Words beside the number are replaced too, except the ones that say what it is: ext, extn, extension, x, tel, sms, whatsapp, fax, mobile, sip, rcs, client, messenger, unknown and anonymous. |
 | ` + "`" + `postcode` + "`" + ` | no | Rewrites a postal code in place, keeping letters as letters and digits as digits so the country's format still validates. |
@@ -31273,15 +31303,18 @@ produces three paragraphs. A report that sums a column needs ` + "`" + `numeric_
 which keeps totals the right order of magnitude, rather than ` + "`" + `int_fpe` + "`" + `, which
 does not.
 
-A column that nothing reads can have ` + "`" + `nullify` + "`" + `, and that is the default for
-unclassified free text on purpose: it makes the absence visible.
+For plain Postgres text without a rule, the usual default is
+` + "`" + `string_remap:shape` + "`" + `. It scrambles letters and digits. You can still see the
+length, the punctuation and which rows are equal. NULL and empty strings
+stay as they are. The [masking plan](/docs/concepts/masking#columns-with-no-rule)
+explains when a different replacement applies. A saved rule for this
+transform still needs a fresh sample. A column with only a few different
+values can reveal the answers through their frequency.
 
-` + "`" + `nullify` + "`" + ` cannot empty a column that is ` + "`" + `NOT NULL` + "`" + `, and the commonest shape of
-free-form column in any schema is ` + "`" + `jsonb NOT NULL DEFAULT '{}'` + "`" + `. That is what
-` + "`" + `empty_json` + "`" + ` is for: it writes an empty object or an empty array rather than
-removing the value, so the constraint still holds and a reader that indexes
-into an array still finds one. It is the default for an unclassified JSON
-column for the same reason ` + "`" + `nullify` + "`" + ` is the default for unclassified text.
+To empty a nullable column, set ` + "`" + `transform: nullify` + "`" + ` in its rule. For a
+` + "`" + `NOT NULL` + "`" + ` text column, ` + "`" + `empty_string` + "`" + ` writes an empty string if the constraints
+allow it. For JSON without a rule, ` + "`" + `empty_json` + "`" + ` writes an empty object or
+array. A JSON null stays null.
 
 ## Uniqueness
 
@@ -31337,10 +31370,9 @@ that happened and says how many keys it was. If they are names of fields, add
 ` + "`" + `keep_keys: true` + "`" + ` to the rule of that column. If it has no rule yet, the message holds one:
 add it as the first rule in your masking rules. The values are still masked.
 
-` + "`" + `string_remap` + "`" + ` keeps a longer value's punctuation, spaces, length, capitals and
-script. A very typical name or address can then be recognized by its shape, so use
-` + "`" + `hash_hex` + "`" + ` or a rule of its own for a column where that matters. Without the
-project's masking key nobody can turn a replacement back into the value.
+` + "`" + `string_remap` + "`" + ` can turn short values into 16 letters. It can also change
+the format of a value that looks like an address or card number. Use
+` + "`" + `af mask plan` + "`" + ` to see which replacement the copy will use.
 
 ## Array transforms
 
@@ -31855,20 +31887,23 @@ that the boundary moved.
 
 ### Masking and its check are not equals
 
-The masking default is fail closed: text in a column no rule names is replaced
-or emptied and never copied, because a column nobody has classified is not one
-anybody has confirmed is safe. ` + "`" + `replaceUnknown` + "`" + ` in
-` + "`" + `engine/internal/masking/unknowntext.go` + "`" + ` decides the replacement, and
-` + "`" + `refuseCopies` + "`" + ` beside it refuses the plan by name when there is none. That covers
-` + "`" + `text` + "`" + `, ` + "`" + `varchar` + "`" + `, ` + "`" + `char` + "`" + `, ` + "`" + `citext` + "`" + `, ` + "`" + `json` + "`" + `, ` + "`" + `jsonb` + "`" + `, ` + "`" + `xml` + "`" + `, ` + "`" + `hstore` + "`" + `, ` + "`" + `tsvector` + "`" + `,
-` + "`" + `ltree` + "`" + `, ` + "`" + `bytea` + "`" + `, ` + "`" + `inet` + "`" + `, ` + "`" + `cidr` + "`" + `, composite types, lists of these, and domains over
-them.
+When no rule names a plain Postgres text column, Antifailure usually
+scrambles its letters and digits. A reader can still see the length,
+punctuation and which rows are equal. Signs and leading zeros stay visible.
+Punctuation alone can stay unchanged.
 
-It was not always so. A text column that cannot hold null used to be copied
-unchanged, with one line about it in the plan. A golden made then has another
-recipe, so it is refused and not branched. The
-[masking page](/docs/concepts/masking) says how to make a new one and delete the
-old one.
+A reader who knows the possible answers can sometimes guess the original.
+For example, yes is longer than no. Even answers of equal length can be
+recognizable by how often they occur. The planner checks for short lists,
+long prose and sensitive names. A missing or small sample rules out
+scrambling. The check also applies to saved rules for this transform.
+Even made up prose keeps the length. To empty a nullable column, set
+` + "`" + `transform: nullify` + "`" + ` in its rule and refresh the copy.
+
+The [masking page](/docs/concepts/masking#columns-with-no-rule) lists the
+defaults for other types. If a text column has no safe replacement, the
+plan names it and stops. A running environment keeps its old database
+until you replace it.
 
 Five things still leave production as they are:
 

@@ -376,6 +376,8 @@ type Assignment struct {
 	// unknown says that no rule named the column and the default for its type
 	// decided it. It stays set whatever a later step makes of the decision.
 	unknown bool
+	// cascaded records the replacement Postgres writes through a parent key.
+	cascaded string
 	// tight says that Problem is only that the type has no room for a unique
 	// replacement, which stops mattering when the column follows a kept key.
 	tight bool
@@ -501,6 +503,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 
 	numUser := len(rs.rules) - numDefaults
 	supabase := detectSupabase(tables)
+	chunked := chunkedTextKeys(tables)
 
 	var out []Assignment
 	for _, t := range tables {
@@ -520,6 +523,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 
 		for _, c := range t.Columns {
 			a := Assignment{Table: t, Column: c}
+			keepChunks := inUnique(c) && !canStageShape(t) || chunked[c.ForeignKey]
 			if dialectErr != nil {
 				a.Problem = dialectErr.Error()
 				out = append(out, a)
@@ -543,7 +547,16 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			leaveAlone := supabase && rs.leavesAlone(t)
 
 			best := -1
+			var savedShape bool
+			var savedLink string
+
 			for i, r := range rs.rules {
+				// A saved shape request must go through current defaults and probes.
+				if i == numUser && a.Transform == shapeRemap {
+					savedShape, savedLink = true, a.Link
+					a = Assignment{Table: t, Column: c}
+					best = -1
+				}
 				if leaveAlone && i >= numUser {
 					continue
 				}
@@ -600,21 +613,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				a.FromDefault, a.Matched = true, true
 			}
 
-			// Nothing matched. A column nobody has classified is not a column
-			// anybody has confirmed is safe, so free text and JSON are emptied
-			// rather than copied.
-			//
-			// This is the documented behaviour and it was not the implemented
-			// one. `Assign` used to leave an unmatched column with no transform,
-			// `BuildPlan` skips a column with no transform, and the result was
-			// that a `notes` column nobody had written a rule for was copied
-			// verbatim into every preview environment. The plan did report it,
-			// which is why this was survivable, and reporting is not the same
-			// as refusing: a report is read once and a default runs every time.
-			//
-			// Only the types that can hold a sentence. A bigint called quantity
-			// needs no rule and emptying it would break every environment for
-			// nothing, which is how a fail-closed default gets turned off.
+			// Only evidence that the values form a vocabulary can keep them.
 			if a.Transform == "" && !a.Matched && rs.prober != nil {
 				if kind := vocabularyKind(c.Name); kind != "" && looksSensitive(cc) && !isJSON(cc) {
 					if why, ok := vocabularyEvidence(rs.prober, t, c, kind); ok {
@@ -641,7 +640,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 					// are, and a bytea is emptied or hashed.
 					a.Unmatched = false
 					a.FromDefault, a.Matched = true, true
-				case replaceUnknown(&a, c, cc):
+				case replaceUnknown(&a, c, cc, rs.prober, keepChunks):
 					// Everything that holds text is replaced, NULL or not. It
 					// stays listed as a question, because nobody answered it.
 				default:
@@ -655,6 +654,18 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				}
 			}
 
+			if savedShape && !a.Matched {
+				if !plainText(t, c, cc) || c.Generated {
+					a.Problem = "This saved text rule no longer fits the column. Choose a new masking rule."
+				} else if a.Transform == shapeRemap {
+					a.Link = savedLink
+					a.Unmatched = false
+					a.Matched, a.FromDefault = true, true
+					a.Why = "The saved rule passed the current sample check. " + shapeWhy
+				} else {
+					a.Why = "The saved shape rule no longer fits, so " + strings.TrimPrefix(a.Why, "No rule names this column, so ")
+				}
+			}
 			// fromBuiltin is true when a built in rule or the preset matched.
 			// A user rule has FromDefault false. This flag controls whether the
 			// adaptation functions refuse the column (set Problem) instead of
@@ -860,17 +871,8 @@ func violatedCheck(a Assignment) *Check {
 // present on the column. It only runs for decisions that came from a default
 // rule (FromDefault or Unmatched).
 //
-// fromBuiltin is true when a built in rule or the preset matched the column.
-// When true: an enumerating check must NOT turn the column into preserve (it
-// may only turn an otherwise unmatched column into a kept category). If the
-// transform is nullify and no check mentions NULL, keep nullify. Otherwise,
-// if the column is nullable and no check mentions NULL, the transform becomes
-// nullify. Otherwise, if a prober is available, try to prove the checks with
-// generated values. If no prober or none pass, set Problem and leave Transform
-// empty with Unmatched false. When fromBuiltin is false (nothing matched),
-// keep today's behavior exactly, but also try the prober if available.
-// probeKey is the random key for this probing run; passed explicitly to avoid
-// any global or fixed key.
+// A fixed vocabulary can keep an unmatched column. It cannot override
+// a rule for personal data. Probe plain text before falling back to NULL.
 func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc ColumnInfo, probeKey *Key) Assignment {
 	// (a) A refusal from adaptToShape must not be overwritten.
 	if a.Problem != "" {
@@ -900,7 +902,7 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 	// But if a prober is available, try to prove the checks first.
 	if a.Transform == "" {
 		for _, c := range checks {
-			if c.Enumerates(a.Column.Name) {
+			if c.Enumerates(a.Column.Name) && !privateTextName(a.Column.Name) {
 				if fromBuiltin {
 					// Matched column with empty transform: return unchanged.
 					return a
@@ -930,7 +932,7 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 
 	// Check for enumerated constraints first (for non-empty transform).
 	for _, c := range checks {
-		if c.Enumerates(a.Column.Name) {
+		if c.Enumerates(a.Column.Name) && !privateTextName(a.Column.Name) {
 			if fromBuiltin {
 				// A matched column must NOT be turned into preserve.
 				// Fall through to the fromBuiltin handling below.
@@ -960,8 +962,8 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 	// For a nullable column with a non-enumerated check that does not mention
 	// NULL, the safe default is to nullify rather than risk violating the
 	// check with a built-in transform like free_text.
-	// This applies for both fromBuiltin true and false.
-	if a.Column.Nullable && !checkMentionsNullAny(checks) {
+	// Try the shape of unrecognised text first when the database can check it.
+	if a.Column.Nullable && !checkMentionsNullAny(checks) && (a.Transform != shapeRemap || prober == nil) {
 		a.Transform = "nullify"
 		a.Link = ""
 		a.Unmatched = false
@@ -978,7 +980,14 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 		ctx := context.Background()
 		winner, tried, err := proveChecks(ctx, prober, a, cc, checks, probeKey)
 		if err != nil {
-			// An unexpected error from proveChecks (should not happen).
+			if a.unknown && plainText(a.Table, a.Column, cc) {
+				if a.Column.Nullable && !checkMentionsNullAny(checks) {
+					a.Transform, a.Link, a.Why = "nullify", "", "The check could not be tested, so the column is emptied."
+					a.ChecksSatisfied = true
+					return a
+				}
+				return unmatchedProblem(a, checks[0], tried, "the check could not be tested. Tried "+strings.Join(tried, ", "))
+			}
 			c := checks[0]
 			a.Transform = ""
 			a.Link = ""
@@ -987,7 +996,11 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 			return a
 		}
 		if winner != "" {
+			changed := a.Transform == shapeRemap && winner != shapeRemap
 			a.Transform = winner
+			if changed {
+				a.Why = "This column uses " + winner + " to satisfy a check." + a.shapeLoss()
+			}
 			a.Link = ""
 			a.ChecksProven = true
 			a.Automatic = true
