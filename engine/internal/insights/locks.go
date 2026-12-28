@@ -108,6 +108,12 @@ type sampler struct {
 	// waits looks at the same moments for who has to wait.
 	waits *waitLog
 
+	// file is when the newest migration file began, with waited as it was then, and
+	// longest how long one file ran without its waits.
+	file       time.Time
+	waitedThen time.Duration
+	longest    time.Duration
+
 	// ask is how an applier has the sampler look before a COMMIT.
 	ask  chan chan struct{}
 	stop chan struct{}
@@ -205,6 +211,28 @@ func (s *sampler) beforeCommit(ctx context.Context) {
 	case <-s.done:
 	case <-ctx.Done():
 	}
+}
+
+// nextFile is called when a migration file begins, and when the last one is over.
+//
+// Every transaction of a file ends with the file, so none of its locks was held for
+// longer than it ran. A time without a look can be longer: a look that waits for a busy
+// server comes back after the end, and a migration waits for the one before its COMMIT.
+func (s *sampler) nextFile() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if !s.file.IsZero() {
+		s.longest = max(s.longest, now.Sub(s.file)-(s.waited-s.waitedThen))
+	}
+	s.file, s.waitedThen = now, s.waited
+}
+
+// longestFile is how long the longest migration file ran.
+func (s *sampler) longestFile() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.longest
 }
 
 // waitedMS is the time that is the sampler's and not the migrations'.

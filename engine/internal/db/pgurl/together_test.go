@@ -233,12 +233,25 @@ func TestALoginIsChangedByTwoRunsAtOnce(t *testing.T) {
 
 			done := make(chan error, 1)
 			go func() { done <- c.do(t.Context(), name) }()
-			require.Eventually(t, func() bool {
+			for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 				var n int
 				queryAdmin(t, m.admin, `SELECT count(*) FROM pg_stat_activity
 					WHERE wait_event_type = 'Lock' AND query LIKE $1`, c.waiting+" "+quoteIdent(name)+"%", &n)
-				return n == 1
-			}, 20*time.Second, 20*time.Millisecond, "this run never waited for the other one")
+				if n == 1 {
+					break
+				}
+				select {
+				case err := <-done:
+					require.FailNow(t, "this run ended without waiting for the other one", "it returned: %v", err)
+				default:
+				}
+				if time.Now().After(end) {
+					var seen string
+					queryAdmin(t, m.admin, `SELECT coalesce(string_agg(concat_ws(' ', state, wait_event_type, wait_event, left(query, 90)), '; '), 'nothing')
+						FROM pg_stat_activity WHERE query LIKE $1`, "%"+name+"%", &seen)
+					require.FailNow(t, "this run never waited for the other one", "Postgres shows: %s", seen)
+				}
+			}
 			require.NoError(t, tx.Commit(t.Context()))
 			require.NoError(t, <-done)
 			var mayOpen int

@@ -507,8 +507,8 @@ func TestLive_InvariantPrivacy(t *testing.T) {
 		require.NotEmpty(t, result["skipped"])
 	})
 	s.write("antifailure.yaml", strings.NewReplacer("SELECT id FROM orders WHERE total_cents IS NULL", "SELECT 'privatecell' AS privatecolumn", "An order without a total was never paid for.", "privatedescription").Replace(string(src)))
-	code, _, _ := s.af(t.Context(), "up")
-	require.Zero(t, code)
+	code, out, errs := s.af(t.Context(), "up")
+	require.Zero(t, code, out+errs)
 	for _, v := range []string{"1", "build", "false", "0", ""} {
 		t.Run(v, func(t *testing.T) {
 			t.Setenv("CI", v)

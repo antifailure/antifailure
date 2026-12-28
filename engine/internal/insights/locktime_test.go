@@ -492,3 +492,68 @@ func TestLockTime_AHolderThatWaitsForMoreStillHolds(t *testing.T) {
 
 	require.GreaterOrEqual(t, holdOn(t, looks.Held(), "orders").HeldMS, inMS(between)-clocks)
 }
+
+// The time without a look can include time in which no migration ran: the wait before a
+// COMMIT, and a look that comes back after the end. No lock was held that long.
+func TestLockTime_AShortMigrationHasNoLongTimeWithoutALook(t *testing.T) {
+	remove := map[string]string{"001_delete.sql": "DELETE FROM orders WHERE id=1;"}
+	for name, c := range map[string]struct {
+		files map[string]string
+		// command makes it a project's own command, which can end the watching session.
+		command, ends bool
+	}{
+		"a file":                        {files: remove},
+		"a command":                     {files: remove, command: true},
+		"a command that ends the looks": {files: remove, command: true, ends: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, done := requireDatabase(t, "locktimeshort")
+			defer done()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			watch, late := watchLate(t, ctx, db)
+			defer func() { _ = watch.Close(context.Background()) }()
+			late.by.Store(int64(3 * between))
+			applier := insights.Applier(&insights.SQLApplier{})
+			if c.command {
+				applier = &opaqueApplier{url: db.url, sql: []string{"DELETE FROM orders WHERE id=1"}}
+			}
+			if c.ends {
+				applier = &endsSessions{watcher: watch.PgConn().PID()}
+			}
+
+			from := time.Now()
+			r, err := insights.Rehearse(ctx, db.conn, watch, db.url,
+				insights.Discover(migrationsFS(c.files)), applier, insights.LargeTableRows)
+			require.NoError(t, err)
+			require.False(t, r.Failed, r.Error)
+			require.GreaterOrEqual(t, time.Since(from), 3*between, "no look was late, so this shows nothing")
+			t.Logf("ran for %.0fms, not read for %.0fms", r.TotalMS, r.LocksUnreadMS)
+			// Both are rounded, to a microsecond or finer.
+			require.LessOrEqual(t, r.LocksUnreadMS, r.TotalMS+0.001)
+			require.False(t, r.LocksCutOff && r.LocksUnreadMS <= inMS(insights.WideGap),
+				"cut off for %.0fms, which is a normal time without a look", r.LocksUnreadMS)
+		})
+	}
+}
+
+// A file gives its locks back when it ends, so nobody can have missed one that was held
+// for two files.
+func TestLockTime_NoLockIsMissedForLongerThanItsFileRan(t *testing.T) {
+	db, done := requireDatabase(t, "locktimefiles")
+	defer done()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	watch, late := watchLate(t, ctx, db)
+	defer func() { _ = watch.Close(context.Background()) }()
+	late.refused = time.Now().Add(time.Hour)
+
+	r, err := insights.Rehearse(ctx, db.conn, watch, db.url, insights.Discover(migrationsFS(map[string]string{
+		"001_one.sql": "SELECT pg_sleep(0.5);", "002_two.sql": "SELECT pg_sleep(0.5);"})),
+		&insights.SQLApplier{}, insights.LargeTableRows)
+	require.NoError(t, err)
+	require.False(t, r.Failed, r.Error)
+	t.Logf("ran for %.0fms, not read for %.0fms", r.TotalMS, r.LocksUnreadMS)
+	require.GreaterOrEqual(t, r.LocksUnreadMS, 500.0, "nobody looked, and each file ran that long")
+	require.LessOrEqual(t, r.LocksUnreadMS, r.TotalMS-499, "the other file ran for the rest of the time")
+}
