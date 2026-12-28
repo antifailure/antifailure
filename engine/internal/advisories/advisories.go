@@ -257,7 +257,11 @@ func (f family) Probe(ctx context.Context, in security.Input) ([]report.Finding,
 		emit(KeyBrought, broughtFinding(group))
 	}
 	if len(newly) > 0 {
-		emit(KeyAccepted, acceptedFinding(newly, used))
+		finding := acceptedFinding(newly, used)
+		if compared.err != nil {
+			finding.Title = "Known vulnerabilities are accepted here, and it is not known since when."
+		}
+		emit(KeyAccepted, finding)
 	}
 	if len(before) > 0 {
 		emit(KeyBefore, listed(before, ""))
