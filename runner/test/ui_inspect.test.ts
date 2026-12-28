@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { checksAtOnce, gather, hideCut, inspectUI, merge, sameHouse, seenTwice, type Found } from '../src/ui/inspect.ts';
+import { againFor, checksAtOnce, gather, hideCut, inspectUI, inTwoRounds, merge, onceMore, oneOfEach, sameHouse, seenTwice, sooner, type Found } from '../src/ui/inspect.ts';
 import type { UIKind } from '../src/ui/types.ts';
 
 const found = (kind: UIKind, severity: 'defect' | 'advice', control: string, more: Partial<Found> = {}, measured: Found['o']['measured'] = {}): Found =>
@@ -9,6 +9,26 @@ const found = (kind: UIKind, severity: 'defect' | 'advice', control: string, mor
 
 test('a machine with more processors looks at more at once', () => {
   assert.deepEqual([1, 2, 4, 8, 16, 24, 64].map(checksAtOnce), [3, 5, 10, 20, 30, 30, 30]);
+});
+
+test('a changed page has all its checks first, and every other page a short look before one has more', () => {
+  const w = (name: string, tier: number, near: boolean, more: { kind?: boolean; long?: boolean; look?: 1 | 2 } = {}) => ({ name, tier, near, kind: true, ...more });
+  const all = [w('long', 0, false, { long: true }), w('text', 2, false), w('second page, phone', 0, false, { kind: false }), w('phone', 0, false), w('second page, says', 0, false, { kind: false, look: 2 }), w('says', 0, false, { look: 2 }),
+    w('second page, look', 0, false, { kind: false, look: 1 }), w('look', 0, false, { look: 1 }), w('changed, text', 2, true), w('changed, look', 0, true, { look: 1 }), w('changed, says', 0, true, { look: 2 }), w('changed, long', 0, true, { long: true })];
+  assert.deepEqual(all.sort(sooner).map((x) => x.name), ['changed, long', 'changed, look', 'changed, says', 'changed, text', 'look', 'second page, look', 'says', 'second page, says', 'phone', 'text', 'second page, phone', 'long']);
+});
+
+test('a second try that did not end blames nothing on the application, and says why', async () => {
+  const [dead, faint] = [found('dead_control', 'defect', 'Save'), found('enter_does_nothing', 'advice', 'Go')]; const soon = () => Date.now() + 60_000;
+  assert.deepEqual(await onceMore([dead, faint], async () => [dead], soon(), false), { kept: [dead, faint], once: [] }, 'the control: it ended and saw the same');
+  assert.deepEqual(await onceMore([dead, faint], async () => { throw new Error('it broke\nhere'); }, soon(), false), { kept: [faint], once: [dead], stopped: 'it broke' });
+  assert.deepEqual(await onceMore([dead, faint], () => new Promise(() => undefined), Date.now() + 300, false), { kept: [faint], once: [dead], stopped: 'the time for it ran out' });
+  const unsure = { ...dead, o: { ...dead.o, confidence: 'medium' } };
+  assert.deepEqual(await onceMore([dead, faint], async () => { throw new Error('it broke'); }, soon(), true), { kept: [unsure, faint], once: [dead], stopped: 'it broke' }, 'on a page of the change it is still reported');
+  assert.deepEqual(await onceMore([dead, faint], async () => [], soon(), true), { kept: [faint], once: [dead] }, 'the control: a second try that ended without it takes it away there too');
+  assert.deepEqual([againFor(3_000), againFor(100_000)], [60_000, 200_000], 'a check that is slow here is slow the second time');
+  let began = false; const none = await onceMore([dead, faint], async () => { began = true; return [dead]; }, Date.now() - 1, false);
+  assert.deepEqual([none, began], [{ kept: [faint], once: [dead], stopped: 'there was no time left for it' }, false]);
 });
 
 test('a defect has to happen twice, and a second try that failed takes nothing away', () => {
@@ -50,6 +70,37 @@ test('what every page shares is said once, and what each page has is not', () =>
   assert.deepEqual(gather(on('new_tab_ignored', 'a', 'b', 'c')).map((f) => [f.url, f.detail]), [['http://x/a', 'It does. 2 other pages have the same.']]);
   assert.equal(gather(on('new_tab_ignored', 'a', 'b')).length, 2);
   assert.equal(gather(on('dead_control', 'a', 'b', 'c')).length, 3);
+});
+
+test('second tries begin while the last first ones still go, a few in all, the longest first', async () => {
+  const log: string[] = []; let going = 0; let most = 0;
+  const act = async (name: string, ms: number) => { log.push(name); going++; if (name.startsWith('again')) most = Math.max(most, going); await new Promise((r) => setTimeout(r, ms)); going--; log.push(`${name} over`); };
+  const items = [['long', 1_000], ['a', 100], ['b', 160], ['c', 220], ['d', 280], ['e', 20], ['f', 20]] as const;
+  await inTwoRounds(items, 5, 2, async ([n, ms]) => { await act(n, ms); return /[abcd]/.test(n) ? n : undefined; }, (n, took) => { assert.ok(took >= 95, `the first of ${n} took ${took} ms`); return act(`again ${n}`, 100); });
+  assert.deepEqual(log.filter((l) => /^again \w$/.test(l)), ['again d', 'again c', 'again b', 'again a']);
+  assert.equal(most, 2, 'with the long one there is room for one beside it');
+  assert.ok(log.indexOf('again a over') < log.indexOf('long over'), 'the long one held nobody up');
+  await assert.rejects(inTwoRounds([1], 1, 1, async () => { throw new Error('ours'); }, async () => undefined), /ours/);
+  await inTwoRounds([], 3, 1, async () => undefined, async () => undefined);
+});
+
+test('while short second tries wait heavy ones have half of the places, and then all of them', async () => {
+  const names = ['A', 'B', 'C', 'D', 'E', 'F', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z']; const big = (n: string) => n < 'a';
+  const log: string[] = []; let heavies = 0; let beside = 0; let most = 0;
+  await inTwoRounds(names, 14, 4, async (n) => { await new Promise((r) => setTimeout(r, big(n) ? 200 : 50)); return n; }, async (n) => {
+    log.push(n); if (big(n)) heavies++; most = Math.max(most, heavies); if (names.some((x) => !big(x) && !log.includes(x))) beside = Math.max(beside, heavies);
+    await new Promise((r) => setTimeout(r, big(n) ? 300 : 100)); if (big(n)) heavies--;
+  }, big);
+  assert.deepEqual([...log].sort(), names); assert.deepEqual([beside, most], [2, 4], log.join());
+  const last = Math.max(...names.filter((n) => !big(n)).map((n) => log.indexOf(n))); assert.ok(log.indexOf(log.filter(big)[2]!) < last, `a third goes when one has ended: ${log.join()}`);
+});
+
+// The limit is twenty places, and seven of them were one page with another menu open.
+test('one page of every kind is looked at before a second of any', () => {
+  const at = (...urls: string[]) => urls.map((url, i) => ({ id: String(i), place: url, url: `http://x${url}`, title: '', path: [], start: '' }));
+  const order = (first: number, ...urls: string[]) => oneOfEach(at(...urls), first).map((s) => `${s.id} ${s.url.slice(8)}`);
+  assert.deepEqual(order(2, '/orders', '/orders', '/orders', '/order/17', '/order/18', '/team'), ['0 /orders', '1 /orders', '3 /order/17', '5 /team', '2 /orders', '4 /order/18']);
+  assert.deepEqual(order(0, '/a', '/a', '/b'), ['0 /a', '2 /b', '1 /a']);
 });
 
 test('a crash the change causes on another page is laid at the change', { timeout: 120_000 }, async () => {

@@ -11,6 +11,11 @@ import { checksCut, checksEnd, inspectUI, walksFor } from '../src/ui/inspect.ts'
 
 const PROFILE = '<h1>Home</h1><p><button id="e" onclick="document.getElementById(\'d\').hidden=false">Edit profile</button></p><div id="d" hidden><h2>Your profile</h2><p><label>Name <input name="n"></label></p><p><button onclick="document.getElementById(\'d\').hidden=true">Close profile</button></p></div>'
 
+const shell = (body: string) => `<!doctype html><html lang="en"><head><title>Shop</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"></head><body style="font:16px sans-serif">${body}</body></html>`
+/** Two pages, each made before anybody asks. Nothing of what is asked for is in an answer. */
+const TWO = new Map(['/a', '/b'].map((p) => [p, shell(PROFILE.replace('Home', `Page ${p}`))]))
+const NONE = shell('<h1>Page not found</h1>')
+
 /** Inspects one page. `home` is told how often the page was asked for. */
 async function inspect(home: (load: number) => string, maxMs: number, more: { leastWalksMs?: number; maxWalks?: number } = {}) {
   let loads = 0
@@ -22,7 +27,7 @@ async function inspect(home: (load: number) => string, maxMs: number, more: { le
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
   try {
     const report = await inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, artifacts: '/tmp', personas: [], ...(more.leastWalksMs === undefined ? {} : { leastWalksMs: more.leastWalksMs }), doc: { seed: 's', users: 0, maxWalks: more.maxWalks ?? 1, maxMs } })
-    return { inspected: [...report.inspected], missing: report.missing.join('\n'), loads, walks: report.walks, took: report.durationMs }
+    return { inspected: [...report.inspected], missing: report.missing.join('\n'), defects: report.findings.filter((f) => f.severity === 'defect').map((f) => f.kind as string), loads, walks: report.walks, took: report.durationMs }
   } finally { server.closeAllConnections(); server.close() }
 }
 
@@ -55,6 +60,60 @@ test('a page with a defect that was seen once is not inspected', { timeout: 300_
   assert.fail('no run saw the button do nothing the first time and work the second')
 })
 
+// A machine that is slow had no time for the second try, and a dead button of the change was not reported.
+test('a defect on a changed page whose second try had no time is reported, and the page is not inspected', { timeout: 600_000 }, async () => {
+  const dead = '<h1>Home</h1><p><button>Save</button></p>'
+  const long = await inspect(() => dead, 90_000)
+  assert.ok(long.defects.includes('dead_control'), `the control: with time for both it is a defect: ${long.missing}`)
+  assert.doesNotMatch(long.missing, /second try/)
+  // How much time is enough for the first try and not for the second depends on the machine.
+  for (const maxMs of [12_500, 15_000, 18_000, 22_000, 27_000, 33_000, 40_000, 10_000, 8_000]) {
+    const short = await inspect(() => dead, maxMs)
+    if (!/^Did not finish the second try of .*dead control was seen once/m.test(short.missing)) continue
+    assert.match(short.missing, /^Did not finish the second try of .*: (?:there was no time left for it|the time for it ran out)\. Reported all the same, because the page is one of this change: .*dead control was seen once on \/ \("Save"\)/m)
+    assert.deepEqual([short.defects.includes('dead_control'), short.inspected], [true, []])
+    return
+  }
+  assert.fail('no run had time for the first try and not for the second')
+})
+
+// History called an old error repaired when its button had only not been pressed.
+test('a page with buttons the map had no time for is not inspected, and only the changed ones are unfinished', { timeout: 300_000 }, async () => {
+  const run = async (hold: number, changed: string[]) => {
+    let loads = 0
+    const server = createServer((q, r) => {
+      const wait = q.url === '/a' && ++loads === 2 ? hold : 0 // the first is the look at the start, the second is the map
+      const page = TWO.get(q.url ?? ''); setTimeout(() => { r.writeHead(page ? 200 : 404, { 'content-type': 'text/html' }); r.end(page ?? NONE) }, wait)
+    })
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
+    try {
+      const got = await inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, conditions: [], startPaths: ['/a', '/b'], changed, maxMs: 80_000 } })
+      return { inspected: [...got.inspected].sort(), missing: got.missing.join('\n') }
+    } finally { server.closeAllConnections(); server.close() }
+  }
+  assert.deepEqual((await run(0, ['/b'])).inspected, ['/a', '/b'], 'the control: with time for the map both are')
+  const got = await run(26_000, ['/b'])
+  assert.deepEqual(got.inspected, [], got.missing)
+  assert.match(got.missing, /The time ran out with 2 known actions never taken/)
+  assert.match(got.missing, /^The time ran out before the map had taken 1 known action on the changed pages, starting with \/b/m)
+})
+
+test('the first check left for another page is its short look, and it is said', { timeout: 200_000 }, async () => {
+  // One check of the changed page gets no answer, twice for half a minute. All the others of
+  // that page have begun by then, and the time for other pages is over when it gives up.
+  let held = 0
+  const server = createServer((q, r) => {
+    const page = TWO.get(q.url ?? '')
+    if (q.url === '/a' && /iPhone/.test(q.headers['user-agent'] ?? '') && (held === 0 || Date.now() - held > 29_000)) { held ||= Date.now(); return }
+    r.writeHead(page ? 200 : 404, { 'content-type': 'text/html' }); r.end(page ?? NONE)
+  })
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
+  try {
+    const got = await inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, conditions: [], startPaths: ['/a', '/b'], changed: ['/a'], maxMs: 80_000 } })
+    assert.match(got.missing.join('\n'), /The time ran out before \d+ of \d+ checks, starting with \/b on laptop\./)
+  } finally { server.closeAllConnections(); server.close() }
+})
+
 // Of sixteen minutes, a third was kept for the crowd and the walks, which fill whatever
 // they get, while 70 of 261 checks of a real application were never begun.
 test('the crowd and the walks get their time, and never much of it from the checks', () => {
@@ -84,5 +143,5 @@ test('an inspection whose walks were ended is finished, and early', { timeout: 2
   assert.ok(got.walks.taken > 0)
   assert.ok(got.took < 105_000, `it took ${got.took} ms of 120000`)
   assert.doesNotMatch(got.missing, /Did not finish|The time ran out before/)
-  assert.deepEqual(got.inspected, ['/'])
+  assert.deepEqual(got.inspected, ['/'], got.missing)
 })

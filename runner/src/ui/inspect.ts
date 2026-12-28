@@ -16,11 +16,11 @@ import type { InboxSource } from '../inbox.ts';
 import type { Viewport } from '../explore.ts';
 import { reduceURL, hideCut, scrubReported } from '../observe.ts';
 import { runCondition } from './conditions.ts';
-import { arrive, mapFlows, template, type FlowMap, type FlowState } from './map.ts';
+import { arrive, fewer, mapFlows, template, type FlowMap, type FlowState } from './map.ts';
 import { population, describeUser, drawUser, type Crowd } from './population.ts';
 import { focusWalk, probe } from './probe.ts';
 import { stress } from './stress.ts';
-import { inBatches, sweep, type Watched } from './sweep.ts';
+import { sweep, type Watched } from './sweep.ts';
 import { fontEnv } from './fonts.ts';
 import { sense, signOutHolds } from './sense.ts';
 import { habits } from './habits.ts';
@@ -87,7 +87,6 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const found: Found[] = []; const missing: string[] = []; const secrets: string[] = [];
   const conditions = doc.conditions ?? [...NETWORK, ...TEXT];
   const viewports = doc.viewports?.length ? doc.viewports : VIEWPORTS;
-  const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
   let tooFast = 0; let stillTooFast = 0; const moves: Moves = { judged: new Set(), held: new Set() };
   let map: FlowMap = { states: [], transitions: [], flows: [], unreached: [], refused: [], missing: [] };
   // The pages every check of a page was finished on. What is not on one of them
@@ -248,32 +247,39 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     }
     starts = first.starts;
 
-    map = await mapFlows({ open: laptop, starts, seed: doc.seed, ...(doc.routes ? { routes: doc.routes } : {}), maxMs: left() * 0.3, atOnce, heard: (r) => add(r, { viewport: LAPTOP.name, path: [] }) });
-    missing.push(...map.missing); ahead.delete('the map of the application');
+    const mapEnd = Date.now() + left() * 0.3;
+    map = await mapFlows({ open: laptop, starts, seed: doc.seed, ...(doc.routes ? { routes: doc.routes } : {}), maxMs: mapEnd - Date.now(), atOnce, wanted: (states) => changedStates({ states }, doc.changed ?? []), heard: (r) => add(r, { viewport: LAPTOP.name, path: [] }) });
+    const spare = mapEnd - Date.now();
+    if (!map.more) ahead.delete('the map of the application');
     if (map.states.length === 0) throw new Error(map.missing[0] ?? 'No page could be read.');
 
-    const near = nearest(map, doc.changed ?? []);
+    const near = oneOfEach(nearest(map, doc.changed ?? []), changedStates(map, doc.changed ?? []).length);
     const cap = doc.maxPages ?? 20;
     const chosen = near.slice(0, cap);
     if (near.length > cap) missing.push(`${near.length - cap} of ${near.length} states were mapped and not inspected, because the limit is ${cap}: ${near.slice(cap, cap + 5).map((s) => s.place).join(', ')}.`);
     const steps = (s: FlowState) => [`Open ${template(s.start)}`, ...s.path.map((a) => `${a.kind === 'follow' ? 'Follow' : 'Press'} "${a.name}"${a.kind === 'submit_empty' ? ' with the form empty' : ''}`)];
-    const enter = (s: FlowState) => (pw: Watched['pw']) => arrive(pw, s, doc.seed);
+    const enter = (s: FlowState, onFoot = false) => (pw: Watched['pw']) => arrive(pw, s, doc.seed, undefined, onFoot);
     // What to do first when there is not time for everything: tier 0 is how a page
     // looks and works for most people, tier 1 what happens when things go wrong,
     // tier 2 the same again in another size or colour. The pages the change
-    // touches get all of it before the others get any, and get it to the end.
-    interface Work { readonly name: string; readonly tier: 0 | 1 | 2; readonly near: boolean; readonly twice?: boolean; readonly run: () => Promise<Found[]> }
+    // touches get all of it before the others get any, and get it to the end. How the
+    // others are ordered is told at sooner.
+    interface Work extends Order { readonly name: string; readonly twice?: boolean; readonly run: () => Promise<Found[]> }
     const work: Work[] = [];
     const touched = new Set(changedStates(map, doc.changed ?? []).map((s) => s.id));
     const main = viewports.find((v) => !v.mobile) ?? viewports[0]!; const hand = viewports.find((v) => v.mobile);
     const at = (s: FlowState) => reduceURL(s.url, secrets);
+    const kinds = new Set<string>();
     const unsure = new Set(near.slice(cap).map(at)); const pageOf = new Map<Work, string>();
     for (const s of chosen) {
       const near = touched.has(s.id); const path = steps(s); const from = work.length;
+      const kind = !kinds.has(template(s.url)); kinds.add(template(s.url));
       // A reading that says it missed something leaves its page unsure.
       const keep = (r: Reading, more: Omit<Found, 'o'>): Found[] => { if (r.missing.length > 0 && !more.condition) unsure.add(at(s)); return keepAll(r, more); };
-      for (const v of viewports) work.push({ name: `${s.place} on ${v.name}`, tier: v === main || v === hand ? 0 : 2, near, run: () => using(open({ viewport: v }), async (p) => {
-        await enter(s)(p.pw);
+      for (const v of viewports) work.push({ name: `${s.place} on ${v.name}`, tier: v === main || v === hand ? 0 : 2, near, kind, ...(v === main ? { look: 1 as const } : {}), run: () => using(open({ viewport: v }), async (p) => {
+        // The other checks on a phone may open the address. This one goes the way a
+        // person goes, so that each page has been reached by it once.
+        await enter(s, v === hand)(p.pw);
         const more = { viewport: v.name, path };
         const out = [...keep(await p.watch.take(), more), ...keep(await probe(p.pw, { touch: v.mobile }), more), ...keep(await looks(p.pw, { touch: v.mobile }), more)];
         if (v === main && !state && s.path.length === 0) out.push(...keep(await preview(p.pw), more));
@@ -282,7 +288,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         return [...out, ...keep(await p.watch.take(), more)];
       }) });
       // In the other colours, when the page has them.
-      work.push({ name: `${s.place} in the dark`, tier: 0, near, run: () => using(open({ viewport: LAPTOP, colorScheme: 'dark' }), async (p) => {
+      work.push({ name: `${s.place} in the dark`, tier: 0, near, kind, run: () => using(open({ viewport: LAPTOP, colorScheme: 'dark' }), async (p) => {
         await enter(s)(p.pw);
         const bg = () => p.pw.evaluate(() => [document.documentElement, document.body].map((e) => { const c = getComputedStyle(e); return c.backgroundColor + c.color; }).join());
         const dark = await bg(); await p.pw.emulateMedia({ colorScheme: 'light' }); const same = await bg() === dark; await p.pw.emulateMedia({ colorScheme: 'dark' });
@@ -290,17 +296,17 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         const r = await probe(p.pw, { touch: false });
         return keep({ missing: r.missing, observations: r.observations.filter((x) => x.kind === 'low_contrast') }, { viewport: 'laptop in dark mode', path });
       }) });
-      work.push({ name: `using ${s.place}`, tier: 0, near, twice: true, run: async () => keep(await use({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed }), { viewport: LAPTOP.name, path }) });
-      work.push({ name: `what ${s.place} says`, tier: 0, near, twice: true, run: async () => keep(await sense({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, ...(hand ? { phone: hand } : {}) }), { viewport: LAPTOP.name, path }) });
-      work.push({ name: `other ways of using ${s.place}`, tier: 1, near, twice: true, run: async () => keep(await habits({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, ...(hand ? { phone: hand } : {}) }), { viewport: LAPTOP.name, path }) });
-      if (hand && s.path.every((a) => a.kind === 'follow')) work.push({ name: `${s.place} on a phone against a laptop`, tier: 0, near, twice: true, run: async () => keep(await onPhones({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, phone: hand }), { viewport: hand.name, path }) });
-      work.push({ name: `every control on ${s.place}`, tier: 0, near, twice: true, run: async () => keep(await sweep({ open: laptop, url: s.url, seed: doc.seed, enter: enter(s) }), { path }) });
+      work.push({ name: `using ${s.place}`, tier: 0, near, kind, long: true, twice: true, run: async () => keep(await use({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed }), { viewport: LAPTOP.name, path }) });
+      work.push({ name: `what ${s.place} says`, tier: 0, near, kind, look: 2, twice: true, run: async () => keep(await sense({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, ...(hand ? { phone: hand } : {}) }), { viewport: LAPTOP.name, path }) });
+      work.push({ name: `other ways of using ${s.place}`, tier: 1, near, kind, twice: true, run: async () => keep(await habits({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, ...(hand ? { phone: hand } : {}) }), { viewport: LAPTOP.name, path }) });
+      if (hand && s.path.every((a) => a.kind === 'follow')) work.push({ name: `${s.place} on a phone against a laptop`, tier: 0, near, kind, twice: true, run: async () => keep(await onPhones({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, phone: hand }), { viewport: hand.name, path }) });
+      work.push({ name: `every control on ${s.place}`, tier: 0, near, kind, long: true, twice: true, run: async () => keep(await sweep({ open: laptop, url: s.url, seed: doc.seed, enter: enter(s) }), { path }) });
       // The checks below press only some controls, so they never show one gone.
       for (const w of work.slice(from)) pageOf.set(w, at(s));
-      for (const c of NETWORK.filter((c) => conditions.includes(c))) work.push({ name: `${s.place} under ${c}`, tier: c === 'api_error' ? 0 : 1, near, twice: true, run: async () => keep(await runCondition({ open: laptop, url: s.url, condition: c, seed: doc.seed, ...(s.path.some((a) => a.kind !== 'follow') ? { enter: enter(s) } : {}), readText: (pw) => probe(pw, { touch: false }) }), { condition: c, path }) });
-      for (const c of TEXT.filter((c) => conditions.includes(c))) work.push({ name: `${s.place} under ${c}`, tier: 2, near, run: () => using(open({ viewport: viewports[0]! }), async (p) => { await enter(s)(p.pw); return keep(await stress(p.pw, c), { viewport: viewports[0]!.name, condition: c, path }); }) });
+      for (const c of NETWORK.filter((c) => conditions.includes(c))) work.push({ name: `${s.place} under ${c}`, tier: c === 'api_error' ? 0 : 1, near, kind, twice: true, run: async () => keep(await runCondition({ open: laptop, url: s.url, condition: c, seed: doc.seed, ...(s.path.some((a) => a.kind !== 'follow') ? { enter: enter(s) } : {}), readText: (pw) => probe(pw, { touch: false }) }), { condition: c, path }) });
+      for (const c of TEXT.filter((c) => conditions.includes(c))) work.push({ name: `${s.place} under ${c}`, tier: 2, near, kind, run: () => using(open({ viewport: viewports[0]! }), async (p) => { await enter(s)(p.pw); return keep(await stress(p.pw, c), { viewport: viewports[0]!.name, condition: c, path }); }) });
     }
-    work.sort((a, b) => Number(b.near) - Number(a.near) || a.tier - b.tier);
+    work.sort(sooner);
     const unfinished = (w: Work) => { const page = pageOf.get(w); if (page !== undefined) unsure.add(page); };
     const late: string[] = [];
     // Some of the time is kept for the crowd and the walks, or a wide application
@@ -310,25 +316,25 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     const judge = async (some: readonly Work[], stop: number) => {
       // One that began at the last moment is seen to its end, where there is time for it.
       const cut = checksCut(stop, end);
-      const again: { w: Work; first: Found[] }[] = [];
-      await inBatches(some, atOnce, async (w) => {
-        if (Date.now() > stop) { late.push(w.name); unfinished(w); return; }
+      await inTwoRounds(some, atOnce, fewer(atOnce), async (w) => {
+        if (Date.now() > stop) { late.push(w.name); unfinished(w); return undefined; }
         // One that could not be made at all is tried once more: a machine that is
         // out of sockets for a moment has said nothing about the page.
         const got = await within(cut, w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); }))
           .catch((e: unknown): Found[] => { missing.push(`Did not finish ${w.name}: ${why(e)}`); unfinished(w); return []; });
-        if (w.twice && got.some((f) => f.o.severity === 'defect')) again.push({ w, first: got }); else found.push(...got);
-      });
+        if (w.twice && got.some((f) => f.o.severity === 'defect')) return { w, first: got };
+        found.push(...got); return undefined;
       // Whatever was judged by what did or did not happen in time is done once
       // more in less company. A defect is there the second time. A slow moment on a
       // busy machine is not, and it is named rather than reported.
-      await inBatches(again, 2, async ({ w, first }) => {
-        if (left() < 15_000) { found.push(...first.map((f) => (f.o.severity === 'defect' ? { ...f, o: { ...f.o, confidence: 'medium' as const } } : f))); return; }
-        const both = seenTwice(first, await within(Math.min(end - 5_000, Date.now() + 60_000), w.run()).catch(() => undefined));
+      }, async ({ w, first }, took) => {
+        const both = await onceMore(first, () => w.run(), Math.min(end - 5_000, Date.now() + againFor(took)), w.near);
         found.push(...both.kept);
         if (both.once.length > 0) unfinished(w);
-        missing.push(...both.once.map((f) => `${f.o.kind.replaceAll('_', ' ')} was seen once on ${template(f.o.url)}${f.o.control ? ` ("${f.o.control}")` : ''} and not when it was tried again, so it is not reported.`));
-      });
+        const what = (f: Found) => `${f.o.kind.replaceAll('_', ' ')} was seen once on ${template(f.o.url)}${f.o.control ? ` ("${f.o.control}")` : ''}`;
+        if (both.stopped !== undefined) missing.push(`Did not finish the second try of ${w.name}: ${both.stopped}. ${w.near ? 'Reported all the same, because the page is one of this change' : 'Not reported for that'}: ${[...new Set(both.once.map(what))].join(', ')}.`);
+        else missing.push(...both.once.map((f) => `${what(f)} and not when it was tried again, so it is not reported.`));
+      }, ({ w }) => w.long === true);
     };
     // Nothing of the others begins before the last check of these has ended, its
     // second try with it. Half a minute is kept, so that the report is written, and
@@ -336,6 +342,13 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     await judge(work.filter((w) => w.near), end - Math.min(30_000, left() * 0.3));
     await judge(work.filter((w) => !w.near), later);
 
+    // The rest of the map, in what the checks have left and never more than it would
+    // have had at first, or a fast machine takes as long as a slow one.
+    if (map.more) { map = await map.more(Math.max(0, Math.min(spare, later - Date.now()))); ahead.delete('the map of the application'); }
+    // What nobody pressed may be where an old error is, so its page is not read to the end.
+    const untaken = map.untaken ?? []; for (const { state } of untaken) unsure.add(at(state));
+    const mine = untaken.filter(({ state }) => touched.has(state.id)); const many = mine.reduce((n, u) => n + u.actions, 0);
+    if (many > 0) missing.push(`The time ran out before the map had taken ${many} known ${many === 1 ? 'action' : 'actions'} on the changed pages, starting with ${mine[0]!.state.place}. Raise the budget to take them.`);
     if (late.length > 0) missing.push(`The time ran out before ${late.length} of ${work.length} checks, starting with ${late[0]}. Raise the budget to run them.`);
 
     ahead.delete('the checks of each page');
@@ -408,7 +421,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     findings, pages: [...new Set(map.states.map((s) => s.place))].map(say), inspected, conditions, users: crowd?.users ?? 0,
     map: { states: map.states.length, transitions: map.transitions.length, flows: map.flows.map((f) => say(f.name)), unreached: map.unreached, refused: map.refused.map(say) },
     walks: { taken: walks?.walks ?? 0, longest: walks?.longest ?? 0, unseen: walks?.unseen ?? 1, ended: walks?.ended ?? 'not started' },
-    missing: [...new Set(missing.map(say))], ...(absent === undefined ? {} : { homeMissing: absent }), durationMs: Date.now() - began,
+    missing: [...new Set([...map.missing, ...missing].map(say))], ...(absent === undefined ? {} : { homeMissing: absent }), durationMs: Date.now() - began,
   };
   }
 }
@@ -465,6 +478,59 @@ async function using<T>(opening: Promise<Watched>, act: (p: Watched) => Promise<
   try { return await act(p); } finally { await p.close(); }
 }
 
+/** sooner is which of two checks begins first. A changed page has all of its checks before
+ *  any other page has one, the long ones first. Every other page is looked at once and
+ *  read before one of them has more, and the long checks come last: on a small machine a
+ *  short look at each finds more than a long one at a few. */
+export function sooner(a: Order, b: Order): number {
+  const turn = (x: Order) => (x.near ? 0 : x.look ?? (x.long ? 4 : 3));
+  return Number(b.near) - Number(a.near) || turn(a) - turn(b) || Number(b.kind) - Number(a.kind) || a.tier - b.tier || Number(b.long ?? false) - Number(a.long ?? false);
+}
+interface Order { readonly tier: number; readonly near: boolean; readonly kind: boolean; readonly long?: boolean; /** look is 1 for the first look at a page and 2 for what it says. */ readonly look?: 1 | 2 }
+
+/** inTwoRounds does everything once, many at a time. What the first round hands on is
+ *  done again with only a few at a time, the longest first. That begins as soon as
+ *  nothing is left to begin and only so few are still going, because one long check
+ *  used to hold up all the second tries. While shorter ones wait, heavy ones
+ *  have half of the places, or five of them take the last minute from twelve others. */
+export async function inTwoRounds<T, A>(items: readonly T[], many: number, few: number, first: (t: T) => Promise<A | undefined>, second: (a: A, took: number) => Promise<void>, heavy: (a: A) => boolean = () => false): Promise<void> {
+  const again: { a: A; took: number }[] = []; let next = 0; let going = 0; let heavies = 0;
+  await new Promise<void>((over, broke) => {
+    const start = (act: () => Promise<void>) => { going++; void act().then(() => { going--; pump(); }, broke); };
+    const pump = () => {
+      while (next < items.length && going < many) { const t = items[next++]!; const from = Date.now(); start(async () => { const a = await first(t); if (a !== undefined) again.push({ a, took: Date.now() - from }); }); }
+      while (next >= items.length && going < few && again.length > 0) {
+        again.sort((x, y) => y.took - x.took);
+        const { a, took } = again.splice(heavies < Math.max(1, Math.floor(few / 2)) ? 0 : Math.max(0, again.findIndex((x) => !heavy(x.a))), 1)[0]!; const one = heavy(a) ? 1 : 0;
+        heavies += one; start(async () => { await second(a, took); heavies -= one; });
+      }
+      if (going === 0) over();
+    };
+    pump();
+  });
+}
+
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
+
+/** againFor is how long a second try may take: a minute, or twice what the first took.
+ *  With two processors a long check takes 100 seconds, the second time as well. */
+export const againFor = (took: number): number => Math.max(60_000, 2 * took);
+
+/** onceMore does a check again and says what held. A second try that did not come to
+ *  its end has shown nothing, and a defect seen once on a busy machine is not blamed on
+ *  the application. So it is not kept, and why there was no answer is told. On a page of
+ *  the change it is kept with less confidence: a small machine often has no time for a
+ *  second try, and the fault may be what the change did. */
+export async function onceMore(first: readonly Found[], run: () => Promise<readonly Found[]>, until: number, near: boolean): Promise<ReturnType<typeof seenTwice> & { readonly stopped?: string }> {
+  try {
+    if (until <= Date.now()) throw new Error('there was no time left for it');
+    return seenTwice(first, await within(until, run()));
+  } catch (e) {
+    const { kept, once } = seenTwice(first, []);
+    return { kept: near ? seenTwice(first, undefined).kept.map((f) => (once.includes(f) ? { ...f, o: { ...f.o, confidence: 'medium' as const } } : f)) : kept, once, stopped: why(e) };
+  }
+}
+
 /** seenTwice parts what happened both times from what happened once. A second try
  *  that could not be made has shown nothing, so it takes nothing away. */
 export function seenTwice(first: readonly Found[], second: readonly Found[] | undefined): { readonly kept: Found[]; readonly once: Found[] } {
@@ -480,6 +546,15 @@ export function nearest(map: FlowMap, changed: readonly string[]): FlowState[] {
   const far = new Map(changedStates(map, changed).map((s) => [s.id, 0]));
   for (const [id, d] of far) for (const t of map.transitions) if (t.from === id && t.to && !far.has(t.to)) far.set(t.to, d + 1);
   return map.states.map((s, i) => ({ s, i, d: far.get(s.id) ?? Infinity })).sort((a, b) => (a.d === b.d ? a.i - b.i : a.d - b.d)).map((x) => x.s);
+}
+
+/** oneOfEach leaves the first so many states where they are, and puts one of every
+ *  other kind of page before a second of any. An order with its menu open is the same
+ *  kind as an order, and there may not be a place or the time for both. */
+export function oneOfEach(all: readonly FlowState[], first: number): FlowState[] {
+  const seen = new Set(all.slice(0, first).map((s) => template(s.url))); const more: FlowState[] = [];
+  const one = all.slice(first).filter((s) => { const k = template(s.url); if (!seen.has(k)) { seen.add(k); return true; } more.push(s); return false; });
+  return [...all.slice(0, first), ...one, ...more];
 }
 
 /** WHOLE_PAGE are the kinds that are about the page, whatever was pressed on it. */

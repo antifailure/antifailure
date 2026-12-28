@@ -29,7 +29,7 @@ const keyOf = (w: Walk) => JSON.stringify([w.from.id, ...w.steps.map((t) => [t.f
 
 /** changedStates are where the walks begin: every state on a route the change
  *  touches, or the start when nothing says what changed. */
-export function changedStates(map: FlowMap, changed: readonly string[]): FlowState[] {
+export function changedStates(map: Pick<FlowMap, 'states'>, changed: readonly string[]): FlowState[] {
   const like = changed.map((r) => new RegExp(`^${r.replace(/[.*+?^${}()|\\]/g, '\\$&').replace(/\[[^\]]+\]|:[A-Za-z_]\w*/g, '[^/]+')}/?$`));
   const hit = map.states.filter((s) => like.some((l) => l.test(template(s.url))));
   return hit.length > 0 ? hit : map.states.slice(0, 1);

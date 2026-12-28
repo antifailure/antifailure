@@ -129,6 +129,9 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         if (r.secret && r.got !== undefined && r.got.length < r.phrase.length && r.limit > 0 && !r.told) { add('typed_is_changed', r.name, `A password longer than ${r.limit} characters is cut short in "${r.name}" with nothing said. The person believes in a password that was never set.`, 'Take the length limit off, or say it and refuse a longer one.', { limit: r.limit }); return; }
         if (r.secret || r.limit > 0 && r.got === r.phrase.slice(0, r.limit).trim()) continue;
         const letters = (t: string) => t.toLowerCase().replace(/[^a-z]/g, '');
+        // A field for a code writes what is typed in its own way and keeps the beginning. A
+        // shortcut that takes the focus leaves the beginning as it was typed.
+        if (!r.moved && r.got !== undefined && letters(r.phrase).startsWith(letters(r.got)) && !r.phrase.startsWith(r.got)) continue;
         if (r.moved || (r.got !== undefined && letters(r.got) !== letters(r.phrase) && letters(r.got).length > 2)) { add('typing_swallowed', r.name, `"${r.phrase}" typed in "${r.name}" ${r.moved ? 'took the person to another place in the middle of it' : `came out as "${(r.got ?? '').slice(0, 60)}"`}. A shortcut is listening while somebody writes.`, 'Leave single letter shortcuts alone whenever a field or an editable box has the focus.'); return; }
       }
     });
@@ -145,10 +148,12 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
             e.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' })); e.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: '\u306b\u307b' }));
             e.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true, data: '\u306b\u307b', inputType: 'insertCompositionText' }));
           });
-          await pw.waitForTimeout(250); const mid = await text(pw); const asked = sent; const by = pw.url();
+          const empty = () => f.evaluate((e) => ((e as HTMLInputElement).value ?? (e as HTMLElement).innerText) === '', undefined, { timeout: 1_000 }).catch(() => true);
+          // A field that takes no such letters is empty before the Enter.
+          await pw.waitForTimeout(250); const mid = await text(pw); const asked = sent; const by = pw.url(); const refused = await empty();
           await f.evaluate((e) => { e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true })); });
           await pw.waitForTimeout(400); const after = await text(pw);
-          const emptied = await f.evaluate((e) => ((e as HTMLInputElement).value ?? (e as HTMLElement).innerText) === '', undefined, { timeout: 1_000 }).catch(() => true);
+          const emptied = !refused && await empty();
           return before !== '' && by === was && (pw.url() !== by || emptied || (after !== mid && sent > asked)) ? await f.evaluate(nameOf, undefined, { timeout: 1_000 }).catch(() => 'a field') : undefined;
         });
         if (acted) { add('enter_while_composing', acted, `In "${acted}", the Enter that accepts a word in Japanese, Chinese or Korean is taken as the end of the entry, so half written text is sent.`, 'Do nothing on Enter while event.isComposing is true.'); return; }
