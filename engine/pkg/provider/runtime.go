@@ -617,8 +617,11 @@ type ServiceWatcher interface {
 	// and answers where to go on from, also beside an error. ended reads the run
 	// that in.Ended describes, also when the service has been started again since,
 	// and ErrRunGone says that its log is no longer there. Otherwise the run that
-	// is going is read, and a line it has not finished writing is left for the
-	// next read. An error from line ends the read and is returned.
+	// was going when in was listed is read, and a line it has not finished writing
+	// is left for the next read. An error from line ends the read and is returned.
+	//
+	// The lines are those of that run and not of the one after it. A runtime that
+	// finds them gone gives an error and no line.
 	//
 	// THE TEXT IS NOT REDACTED. A private key is many lines and a read can begin
 	// in the middle of one, so the reader that follows the log from look to look
@@ -633,7 +636,12 @@ var ErrRunGone = errors.New("the log of that run is gone, because the service ha
 // LogPosition is how far a service's log has been read: the time of the last
 // line of each stream. They are apart because a line of one can be unfinished
 // while the other goes on. A runtime that keeps one log uses Out.
-type LogPosition struct{ Out, Err time.Time }
+type LogPosition struct {
+	Out, Err time.Time
+	// Run is the run that wrote the last line, where a service is started again in
+	// place. It lets the next read prove whose log it was given.
+	Run string
+}
 
 // ServiceInstance is one copy of a service, as the runtime sees it now.
 type ServiceInstance struct {
@@ -645,6 +653,9 @@ type ServiceInstance struct {
 	Name string
 	// Running is false for a copy that ended and was not started again.
 	Running bool
+	// RunID names the run that is going, where a runtime starts a service again in
+	// place. The service can have been started again by the time its log is read.
+	RunID string
 	// StartedAt is when the current run began, or the last one if it ended.
 	StartedAt time.Time
 	// Restarts is how often the runtime has started it again.

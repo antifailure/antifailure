@@ -189,6 +189,10 @@ func New(opts Options) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The client's own limit is 5 requests a second, and every request over it waits.
+	// One look at the logs of ten services needs 30, so it took 4 seconds, in which
+	// a service can end and be started again. The server has a limit of its own.
+	cfg.QPS, cfg.Burst = 50, 100
 	cli, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", cfg.Host)

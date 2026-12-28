@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
 func TestInstanceOf(t *testing.T) {
@@ -48,16 +50,25 @@ func TestInstanceOf(t *testing.T) {
 	// The run that ended is the current one until the pod is started again, and
 	// the previous one after that, whatever it was when it was listed.
 	end.ContainerID = "first"
-	now := pod("s", corev1.ContainerStatus{State: corev1.ContainerState{Terminated: end}})
-	previous, err := isPrevious(now, "first")
-	require.NoError(t, err)
-	require.False(t, previous)
-	now = pod("s", corev1.ContainerStatus{State: run, LastTerminationState: corev1.ContainerState{Terminated: end}})
-	previous, err = isPrevious(now, "first")
-	require.NoError(t, err)
-	require.True(t, previous)
-	_, err = isPrevious(now, "one before that")
-	require.Error(t, err)
+	inPlace := func(p corev1.Pod, want place) {
+		t.Helper()
+		got, err := placeIn(p, "first")
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	ended := pod("s", corev1.ContainerStatus{State: corev1.ContainerState{Terminated: end}})
+	inPlace(ended, leaving)
+	ended.Status.Phase = corev1.PodFailed
+	inPlace(ended, resting)
+	ended.Status.Phase = corev1.PodSucceeded
+	inPlace(ended, resting)
+	now := pod("s", corev1.ContainerStatus{ContainerID: "second", State: run, LastTerminationState: corev1.ContainerState{Terminated: end}})
+	inPlace(now, previous)
+	in, _ = instanceOf(now)
+	require.Equal(t, "second", in.RunID)
+	require.Equal(t, "first", in.Ended.RunID)
+	_, err := placeIn(now, "one before that")
+	require.ErrorIs(t, err, provider.ErrRunGone)
 
 	for name, p := range map[string]corev1.Pod{
 		"a migration":     pod("s-migrate", corev1.ContainerStatus{State: run}),

@@ -516,6 +516,8 @@ func TestAnEndWithoutItsLogIsComparedByWhatIsKnown(t *testing.T) {
 			found, _ := Findings(c.change, &c.base, gate(report.LevelFail))
 			require.Len(t, found, 1)
 			require.Equal(t, c.level, found[0].Level)
+			require.Equal(t, c.change.Events[0].Unexplained, strings.Contains(found[0].Detail,
+				"The last lines of its log could not be read, so the reason can be missing here."))
 		})
 	}
 }
