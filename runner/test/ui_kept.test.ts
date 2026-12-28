@@ -241,7 +241,7 @@ test('an application that needs five seconds for a file gets them from the secon
 test('a file is named when it was fetched again after a try that failed, and not once it is kept', { timeout: 60_000 }, async () => {
   let own: 'refused' | 'answered' | 'held' = 'refused'; let held = () => {}; const asks = new Promise<void>((ok) => { held = ok; });
   const app = createServer((q, r) => {
-    if (!q.url!.endsWith('.js')) { r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>x</title><script src="${q.url}.js"></script>`); return; }
+    if (!q.url!.endsWith('.js')) { r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>x</title><script src="${q.url === '/b' ? '/b.js' : '/a.js'}"></script>`); return; }
     if (q.headers['sec-fetch-dest'] === undefined && own === 'held') { held(); return; }
     r.writeHead(q.headers['sec-fetch-dest'] === undefined && own === 'refused' ? 503 : 200, { 'content-type': 'text/javascript', 'cache-control': FOREVER }); r.end('1');
   });
