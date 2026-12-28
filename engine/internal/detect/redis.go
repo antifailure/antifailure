@@ -10,7 +10,7 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
-var redisImage = regexp.MustCompile(`^(?:docker.io/(?:library/)?)?redis(?::[a-zA-Z0-9_.-]+)?$`)
+var redisImage = regexp.MustCompile(`^(?:docker\.io/(?:library/)?)?redis(?::[a-zA-Z0-9_.-]+)?$`)
 var redisKey = regexp.MustCompile(`^(?:[A-Z][A-Z0-9_]*_)?REDIS_URL$`)
 var redisEndpoint = regexp.MustCompile(`^redis://([a-z][a-z0-9-]*)(?::6379)?(?:/(0|[1-9]|1[0-5])?)?$`)
 
