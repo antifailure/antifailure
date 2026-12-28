@@ -53,3 +53,44 @@ func TestInitImageEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestInitCannotLeaveOnlyTheHelper(t *testing.T) {
+	for _, tc := range []struct{ source, recipe string }{
+		{"api = FastAPI()", ""},
+		{"", "FROM python:3.12\nCOPY . .\nCMD [\"uvicorn\",\"pkg.server:app\",\"--port\",\"8123\"]\n"},
+		{"", ""},
+	} {
+		files := map[string]string{
+			".github/workflows/release.yml": "jobs:\n  publish:\n    steps:\n      - run: docker build -t team/shop .\n",
+			"requirements.txt":              "fastapi\nuvicorn\n",
+			"compose.yaml":                  "services:\n  tools: {image: org/dashboard, ports: [9000]}\n  shop: {image: team/shop}\n",
+		}
+		if tc.source != "" {
+			files["main.py"] = tc.source
+		}
+		if tc.recipe != "" {
+			files["Dockerfile"] = tc.recipe
+		}
+		dir := repoWith(t, files)
+		got := runCLI(t, dir, nil, "init")
+		file := filepath.Join(dir, manifest.FileName)
+		if tc.source == "" && tc.recipe == "" {
+			require.NotZero(t, got.code, got.stdout)
+			require.Contains(t, got.stderr, "service.shop.command")
+			require.NoFileExists(t, file)
+			continue
+		}
+		require.Zero(t, got.code, got.stderr)
+		m, err := manifest.Load(file)
+		require.NoError(t, err)
+		require.Equal(t, "shop", m.OpenedService())
+		require.Equal(t, "shop", m.Name)
+		require.False(t, m.Services[0].Optional)
+		if tc.recipe == "" {
+			require.Contains(t, m.Services[0].Command, "main:api")
+		} else {
+			require.Empty(t, m.Services[0].Command)
+			require.Equal(t, 8123, m.Services[0].Port)
+		}
+	}
+}

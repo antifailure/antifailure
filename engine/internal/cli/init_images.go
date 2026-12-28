@@ -67,7 +67,11 @@ func imageSources(res *detect.Result) []initExtra {
 			}
 			for _, f := range res.Findings {
 				if f.Kind == detect.KindPort && f.Evidence == b.Dockerfile && f.Value == fmt.Sprint(s.Port) && f.Extra["healthcheck"] == "" {
-					line += ", which exposes port " + f.Value
+					if f.Extra["command_port"] != "" {
+						line += ". Its start command uses port " + f.Value
+					} else {
+						line += ", which exposes port " + f.Value
+					}
 					break
 				}
 			}

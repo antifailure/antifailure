@@ -118,6 +118,13 @@ func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 
 func (df dockerfileInfo) portFindings(name, file string) []Finding {
 	var out []Finding
+	if len(df.ports) == 0 {
+		if port := portFromCommand(df.entry + " " + df.cmd); port != 0 {
+			return []Finding{{Kind: KindPort, Subject: name, Value: strconv.Itoa(port), Confidence: High,
+				Evidence: file, Extra: map[string]string{"dockerfile": file, "target": df.finalStage, "command_port": "yes"},
+				Detail: fmt.Sprintf("The start command in %s uses port %d.", file, port)}}
+		}
+	}
 	if len(df.ports) == 0 && df.healthPort != 0 {
 		return []Finding{{
 			Kind: KindPort, Subject: name, Value: strconv.Itoa(df.healthPort),
@@ -495,6 +502,7 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 		caches := map[string]string{}
 		for _, svc := range services {
 			if !active[svc.name] {
+				provided[svc.name] = true
 				continue
 			}
 			declared[svc.name] = true
@@ -509,7 +517,11 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 		for _, svc := range services {
 			name := sanitizeServiceName(svc.name)
 			if !active[svc.name] {
-				out = append(out, Finding{Kind: KindNote, Subject: name + ".inactive", Evidence: p,
+				var extra map[string]string
+				if svc.hasBuild {
+					extra = map[string]string{"dir": normalizeDir(path.Join(dirOf(p), svc.buildContext))}
+				}
+				out = append(out, Finding{Kind: KindNote, Subject: name + ".inactive", Evidence: p, Extra: extra,
 					Detail: "only enabled by a Compose profile"})
 				continue
 			}
@@ -684,11 +696,27 @@ func activeServices(services []composeService) map[string]bool {
 			continue
 		}
 		active[name] = true
-		todo = append(todo, s.dependsOn...)
-		for _, key := range s.envNames {
-			if host := s.host(key); host != "" {
-				todo = append(todo, host)
+		// One explicit helper can be required even though it has a
+		// profile. Several alternatives do not identify a default.
+		var helper string
+		ambiguous := false
+		consider := func(name string) {
+			if dep := byName[name]; dep == nil || !dep.profiled || infraKind(dep.image) != "" {
+				return
 			}
+			if helper != "" && helper != name {
+				ambiguous = true
+			}
+			helper = name
+		}
+		for _, dep := range s.dependsOn {
+			consider(dep)
+		}
+		for _, key := range s.envNames {
+			consider(s.host(key))
+		}
+		if helper != "" && !ambiguous {
+			todo = append(todo, helper)
 		}
 	}
 	return active
@@ -766,11 +794,15 @@ func (svc *composeService) details(name, p string, declared, provided map[string
 		case !svc.hasBuild && !svc.ownImage && svc.image != "":
 			extra = map[string]string{"compose_image": "external"}
 		}
+		detail := fmt.Sprintf("%s publishes container port %d.", p, svc.port)
+		if !svc.published {
+			detail = fmt.Sprintf("The start command in %s uses port %d.", p, svc.port)
+		}
 		out = append(out, Finding{
 			Kind: KindPort, Subject: name, Value: strconv.Itoa(svc.port),
 			Extra:      extra,
 			Confidence: High, Evidence: p,
-			Detail: fmt.Sprintf("%s publishes container port %d.", p, svc.port),
+			Detail: detail,
 		})
 	}
 	// The image names its own start again here. It may have no shell to run it in.
@@ -950,6 +982,12 @@ func readCompose(body, file string) ([]composeService, []string) {
 		}
 		svc.port = publishedPort(spec.Ports)
 		svc.published = svc.port != 0
+		if !svc.published && svc.omitted == "" {
+			words := append(slices.Clone(svc.entrypoint), svc.command...)
+			if cmd := strings.Join(words, " "); commandLogin(cmd) == "" {
+				svc.port = portFromCommand(cmd)
+			}
+		}
 		for j, dep := range spec.DependsOn.Content {
 			if spec.DependsOn.Kind == yaml.SequenceNode || j%2 == 0 {
 				if spec.DependsOn.Kind == yaml.MappingNode {
@@ -1181,10 +1219,10 @@ func (a *ProcfileAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error
 				command = "apache2-foreground"
 			}
 			name := sanitizeServiceName(procName)
-			// Heroku's convention: the process named web receives traffic and
-			// everything else does not.
+			// An explicit listener is stronger than a process name.
+			port := portFromCommand(command)
 			kind := "worker"
-			if procName == "web" {
+			if procName == "web" || port != 0 {
 				kind = "web"
 			}
 			if procName == "release" {
@@ -1203,7 +1241,7 @@ func (a *ProcfileAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error
 				Finding{Kind: KindCommand, Subject: name, Value: command,
 					Confidence: High, Evidence: p},
 			)
-			if port := portFromCommand(command); port != 0 {
+			if port != 0 {
 				out = append(out, Finding{
 					Kind: KindPort, Subject: name, Value: strconv.Itoa(port),
 					Confidence: High, Evidence: p,
@@ -1215,6 +1253,14 @@ func (a *ProcfileAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error
 }
 
 func portFromCommand(cmd string) int {
+	// A client names the port it connects to. A worker can also use
+	// the short flag for its pool. Neither declares a listener.
+	if words := strings.Fields(cmd); len(words) > 0 {
+		switch path.Base(words[0]) {
+		case "echo", "printf", "curl", "wget", "psql", "pg_isready", "mysql", "redis-cli", "ssh", "scp", "celery":
+			return 0
+		}
+	}
 	if m := portFlagRe.FindStringSubmatch(cmd); m != nil {
 		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n < 65536 {
 			return n
@@ -1222,9 +1268,6 @@ func portFromCommand(cmd string) int {
 	}
 	return 0
 }
-
-// unusedPathHelper keeps the path import honest if the analyzer set changes.
-var _ = path.Base
 
 func readyPHP(r *Repo) bool {
 	if !r.Exists("index.php") || !r.Exists("composer.json") || r.Exists("package.json") || r.Exists("Dockerfile") {

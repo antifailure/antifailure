@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/detect"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -237,4 +238,33 @@ func reachesTheChange(services []schema.Service, images map[string]string, opene
 		return false
 	}
 	return visit(opened)
+}
+
+// An older draft can mark the checkout optional and open a registry
+// image. A running helper alone cannot make that start a success.
+func (o *Orchestrator) missingCheckout(running []provider.RunningService) error {
+	if o.opts.Manifest == nil {
+		return nil
+	}
+	ready := map[string]bool{}
+	for _, s := range running {
+		ready[s.Name] = s.Ready && s.State != provider.NotStarted
+	}
+	var missing []string
+	for _, s := range StartedServices(o.opts.Manifest) {
+		if s.Kind == schema.ServiceCron {
+			continue
+		}
+		if _, published := o.publishedImage(s); published {
+			continue
+		}
+		if ready[s.Name] {
+			return nil
+		}
+		missing = append(missing, s.Name)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return aferrors.Coded(aferrors.AFRUN040, "detail", "No service built from this repository started. Check "+strings.Join(missing, ", ")+".")
 }

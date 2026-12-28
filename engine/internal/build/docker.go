@@ -436,6 +436,11 @@ func buildFailure(err error, req Request, duration string, log ...string) error 
 			break
 		}
 	}
+	if exit127.MatchString(err.Error()) || exit127.MatchString(reason) {
+		if program := dockerutil.MissingProgram(strings.Join(log, "\n")); program != "" {
+			reason = "The shell could not find " + program + ". It exited with code 127."
+		}
+	}
 	if reason != "" {
 		failure.Entry.Message = "The build for {service} failed after {duration}. {reason}"
 		failure.Fields["reason"] = reason
@@ -460,6 +465,7 @@ func buildFailure(err error, req Request, duration string, log ...string) error 
 	return failure
 }
 
+var exit127 = regexp.MustCompile(`(?i)\b(?:exit(?: code| status)?|code):? 127\b`)
 var missingCopy = regexp.MustCompile(`can't copy ['"]([\w.-]+)['"]: doesn't exist`)
 var missingOutput = regexp.MustCompile(`["']/(build|dist)/?["']: not found`)
 var missingEmbed = regexp.MustCompile(`([\w.-]+)/[\w.-]+\.go:\d+:\d+: pattern (build|dist)/\*: no matching files found`)

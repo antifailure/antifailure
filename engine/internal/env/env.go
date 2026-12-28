@@ -39,6 +39,7 @@ import (
 	pgurldb "github.com/antifailure/antifailure/engine/internal/db/pgurl"
 	supabasedb "github.com/antifailure/antifailure/engine/internal/db/supabase"
 	xatadb "github.com/antifailure/antifailure/engine/internal/db/xata"
+	"github.com/antifailure/antifailure/engine/internal/detect"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
@@ -3864,7 +3865,8 @@ func (o *Orchestrator) buildOneFrom(
 	// leaves out. The same three questions the switch below asks of the
 	// context, asked of the disk with the same ignore file, so the two cannot
 	// disagree about a Dockerfile the ignore file excludes.
-	if generatesDockerfile(contextRoot, svc, dir, ig, inContext) {
+	program := detect.GoProgramDockerfile(contextRoot, svc, ig)
+	if program != "" || generatesDockerfile(contextRoot, svc, dir, ig, inContext) {
 		withDefaults, igErr := ig.With(build.GeneratedBuildExcludes...)
 		if igErr != nil {
 			return "", false, igErr
@@ -3930,6 +3932,10 @@ func (o *Orchestrator) buildOneFrom(
 	}
 
 	switch {
+	case program != "":
+		req.Dockerfile, req.DockerfilePath = program, "Dockerfile"
+		o.say(svc.Name + ": building the Go program the Dockerfile copies")
+		explained = true
 	case svc.Build != nil && svc.Build.Dockerfile != "":
 		named := strings.TrimPrefix(filepath.ToSlash(svc.Build.Dockerfile), "./")
 		translated, inside := inContext(named)

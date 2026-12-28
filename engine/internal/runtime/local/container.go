@@ -21,6 +21,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/proxyimage"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
@@ -928,9 +929,16 @@ func startupDiagnostic(err error, detail string) error {
 	if !aferrors.As(err, &e) {
 		return err
 	}
-	if e.Code() == aferrors.AFRUN005 && strings.Contains(detail, ": make: not found") {
-		e.Entry.NextStep = "Supply a Dockerfile with make installed or set a server command that runs without it."
-		return err
+	if code, _, _ := strings.Cut(e.Fields["code"], "\n"); e.Code() == aferrors.AFRUN005 && code == "127" {
+		if program := dockerutil.MissingProgram(detail); program != "" {
+			e.Fields["program"] = program
+			e.Entry.Message = "Service {service} could not find {program}. It exited with code {code}."
+			e.Entry.NextStep = "Install the missing program in the image or change the start command."
+			if program == "make" {
+				e.Entry.NextStep = "Install make in the image or change the start command."
+			}
+			return err
+		}
 	}
 	if !strings.Contains(detail, "exec format error") {
 		return err
@@ -1199,11 +1207,8 @@ func (r *Runtime) confirmStillRunning(ctx context.Context, s provider.ServiceSpe
 		"service", s.Name, "code", strconv.Itoa(insp.Container.State.ExitCode))
 }
 
-// maxLogLines is what is kept from a failed service.
-//
-// The tail, because a stack trace ends with the line that matters and a
-// framework's startup banner does not.
-const maxLogLines = 40
+// Read past the frames. The orchestrator shortens the log after redaction.
+const maxLogLines = 256
 
 // lastLogLines reads the end of a container's output, redacted.
 func (r *Runtime) lastLogLines(ctx context.Context, id string) string {
@@ -1223,7 +1228,7 @@ func (r *Runtime) lastLogLines(ctx context.Context, id string) string {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return ""
 	}
-	return r.redactor.String(stripDockerLogFraming(string(body)))
+	return r.redactor.Blob(redact.PlainText(stripDockerLogFraming(string(body))))
 }
 
 // stripDockerLogFraming removes the eight byte header Docker prefixes each log

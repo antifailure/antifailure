@@ -688,7 +688,11 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 					res.Unapplied = append(res.Unapplied, "Add "+detect.ShortCommand(q.Migration)+" to migrate on the service that runs it in antifailure.yaml.")
 					continue
 				}
-				if name, ok := strings.CutSuffix(strings.TrimPrefix(q.ID, "service."), ".command"); ok && slices.ContainsFunc(res.Draft.Services, func(s schema.Service) bool { return s.Kind == schema.ServiceWeb && s.Name != name }) {
+				// An unanswered command can leave out a side process. A
+				// registry image alone cannot take the checkout's place.
+				if name, ok := strings.CutSuffix(strings.TrimPrefix(q.ID, "service."), ".command"); ok && slices.ContainsFunc(res.Draft.Services, func(s schema.Service) bool {
+					return s.Kind == schema.ServiceWeb && s.Name != name && (s.Build == nil || s.Build.Strategy != schema.BuildImage)
+				}) {
 					res.Draft.Services = slices.DeleteFunc(res.Draft.Services, func(s schema.Service) bool { return s.Name == name })
 					res.Unapplied = append(res.Unapplied, "Add "+name+" with its start command to antifailure.yaml to include it.")
 					continue
