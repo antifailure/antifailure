@@ -1978,6 +1978,10 @@ func AllPolicyLevels() []PolicyLevel {
 // one level, so that the answer to "why did this fail" is always a key in this
 // block rather than a rule somebody has to read Go to find.
 type Policy struct {
+	// Normalization fills omitted levels with warn. Only an omitted level
+	// lets the gate treat a measured short lock as advice.
+	DefaultMigrationLint    bool `json:"-" yaml:"-"`
+	DefaultMigrationRewrite bool `json:"-" yaml:"-"`
 	// MigrationLock is how long a migration may hold a lock on a table.
 	MigrationLock *LockPolicy `json:"migration_lock,omitempty" yaml:"migration_lock,omitempty"`
 	// MigrationFailed is a migration that did not apply to a branch with
@@ -2075,6 +2079,18 @@ type Policy struct {
 	// engine knows and this file does not, so a manifest may set a key ahead of
 	// the family that reads it.
 	Security map[string]PolicyLevel `json:"security,omitempty" yaml:"security,omitempty"`
+}
+
+// MarshalYAML keeps an omitted policy omitted when af writes the manifest back.
+func (p Policy) MarshalYAML() (any, error) {
+	type plain Policy
+	if p.DefaultMigrationLint && p.MigrationLint == PolicyWarn {
+		p.MigrationLint = ""
+	}
+	if p.DefaultMigrationRewrite && p.MigrationRewrite == PolicyWarn {
+		p.MigrationRewrite = ""
+	}
+	return plain(p), nil
 }
 
 // LockPolicy is the two thresholds on how long a migration held a lock.

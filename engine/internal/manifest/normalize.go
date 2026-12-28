@@ -830,6 +830,12 @@ func normalizePolicy(m *schema.Manifest) {
 			*v = def
 		}
 	}
+	if p.MigrationLint == "" {
+		p.DefaultMigrationLint = true
+	}
+	if p.MigrationRewrite == "" {
+		p.DefaultMigrationRewrite = true
+	}
 	level(&p.MigrationFailed, schema.PolicyFail)
 	level(&p.MigrationRewrite, schema.PolicyWarn)
 	level(&p.RollingCompatibility, schema.PolicyFail)

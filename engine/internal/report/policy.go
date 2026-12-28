@@ -63,10 +63,12 @@ type PolicyKey string
 // added here without a reader is a key that does nothing, which is the shape
 // this repository keeps shipping by accident.
 type Policy struct {
-	LockWarnMS       float64
-	LockFailMS       float64
-	MigrationFailed  Level
-	MigrationRewrite Level
+	ExplicitMigrationLint    bool
+	ExplicitMigrationRewrite bool
+	LockWarnMS               float64
+	LockFailMS               float64
+	MigrationFailed          Level
+	MigrationRewrite         Level
 	// RollingCompatibility is the previous release breaking on the migrated
 	// database.
 	RollingCompatibility Level
@@ -231,6 +233,8 @@ func Configure(in *schema.Policy) Policy {
 			*dst = l
 		}
 	}
+	p.ExplicitMigrationLint = in.MigrationLint != "" && !in.DefaultMigrationLint
+	p.ExplicitMigrationRewrite = in.MigrationRewrite != "" && !in.DefaultMigrationRewrite
 	set(&p.MigrationFailed, in.MigrationFailed)
 	set(&p.MigrationRewrite, in.MigrationRewrite)
 	set(&p.RollingCompatibility, in.RollingCompatibility)

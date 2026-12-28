@@ -87,6 +87,10 @@ func (o *Orchestrator) RunInsights(
 		if release != nil {
 			defer release()
 		}
+		if _, configured := o.VolumeProfilePath(); configured && profile == nil && target != nil {
+			// A missing or stale file could have contradicted the copy.
+			target.FullSource = false
+		}
 		runOpts.Rehearsal = target
 		runOpts.NoRehearsalReason = why
 	} else if opts.SkipRehearsal {
@@ -398,7 +402,8 @@ func (o *Orchestrator) rehearsalBranch(
 ) (*insights.Target, func(), string, error) {
 	set := insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest)
 
-	version, why, err := o.environmentGolden(ctx, s)
+	golden, why, err := o.verifiedGolden(ctx, s)
+	version := golden.ID
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -474,8 +479,10 @@ func (o *Orchestrator) rehearsalBranch(
 		_ = conn.Close(context.WithoutCancel(ctx))
 		destroy()
 	}
+	prov, provErr := o.provenanceOf()
 	return &insights.Target{
-		Conn: conn, Watch: watch, URL: url, Set: set, Applier: applier,
+		FullSource: provErr == nil && prov.fullSource(golden),
+		Conn:       conn, Watch: watch, URL: url, Set: set, Applier: applier,
 		Base: o.baseMigrations(ctx, set), Files: os.DirFS(o.opts.Root),
 	}, release, "", nil
 }
@@ -664,21 +671,32 @@ func databaseURLVar(m *schema.Manifest) string {
 func (o *Orchestrator) environmentGolden(
 	ctx context.Context, s *session,
 ) (version, why string, err error) {
-	version, why, err = o.branchGolden(ctx, s)
+	g, why, err := o.verifiedGolden(ctx, s)
+	return g.ID, why, err
+}
+
+// A verified seed can be branched too. Only matching provenance identifies a
+// copy of the entire source, including on a runner without the source login.
+func (p provenance) fullSource(g provider.GoldenVersion) bool {
+	return g.Verified && p.Source != "" && p.Seed == "" && p.Subset == "" && g.Provenance == p.digest()
+}
+
+func (o *Orchestrator) verifiedGolden(ctx context.Context, s *session) (provider.GoldenVersion, string, error) {
+	version, why, err := o.branchGolden(ctx, s)
 	if err != nil || version == "" {
-		return "", why, err
+		return provider.GoldenVersion{}, why, err
 	}
 
 	goldens, err := s.dbProv.ListGoldens(ctx)
 	if err != nil {
-		return "", "", err
+		return provider.GoldenVersion{}, "", err
 	}
 	for _, g := range goldens {
 		if g.ID == version && g.Verified {
-			return version, "", nil
+			return g, "", nil
 		}
 	}
-	return "", "the golden this environment came from, " + version +
+	return provider.GoldenVersion{}, "the golden this environment came from, " + version +
 		", is no longer present or no longer verified", nil
 }
 

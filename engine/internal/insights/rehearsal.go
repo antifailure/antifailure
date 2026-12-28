@@ -35,7 +35,11 @@ type Applier interface {
 
 // StatementTiming is one statement and what it cost.
 type StatementTiming struct {
-	removals []removal
+	// FileMS bounds the hold through commit, even if the sampler saw a lock
+	// just once. FileTables includes other tables the transaction locked.
+	FileMS     float64  `json:"-"`
+	FileTables []string `json:"-"`
+	removals   []removal
 	// raw is SQL as it was sent.
 	raw string
 	// Migration and Index locate the statement in the repository.
@@ -45,11 +49,21 @@ type StatementTiming struct {
 	SQL string `json:"sql"`
 	// MS is how long it took.
 	MS float64 `json:"ms"`
+	// RewriteUncertain means a fallback attributed a rewrite to this line.
+	RewriteUncertain bool `json:"-"`
 	// Rewrote names the tables Postgres rewrote while running it, reported by
 	// the database rather than inferred from the statement. A rewrite is the
 	// difference between a migration that returns instantly and one that
 	// holds an ACCESS EXCLUSIVE lock for the length of a full table copy.
 	Rewrote []string `json:"rewrote,omitempty"`
+}
+
+// AdviceSQL hides values on lines that a short lock adds to the report.
+func (s StatementTiming) AdviceSQL() string {
+	if s.raw != "" {
+		return shown(s.raw)
+	}
+	return shown(s.SQL)
 }
 
 // Rehearsal is what happened when the migrations ran against the branch.
@@ -100,6 +114,9 @@ type Rehearsal struct {
 	LocksUnreadWhy string `json:"locks_unread_why,omitempty"`
 	// Lint is what the statements would do to a table this size.
 	Lint []LintFinding `json:"lint,omitempty"`
+	// SourceRows contains only exact counts from a verified full source copy.
+	SourceRows map[string]int64 `json:"-"`
+	LargeRows  int              `json:"-"`
 	// BranchRows is what the branch held in each table before the migrations
 	// ran, keyed the way the lock sampler names a relation. It is the
 	// denominator every timing above was measured over, and it is recorded
@@ -165,7 +182,7 @@ func Rehearse(
 	if largeRows <= 0 {
 		largeRows = LargeTableRows
 	}
-	r := Rehearsal{Tool: set.Tool, Applier: applier.Name()}
+	r := Rehearsal{Tool: set.Tool, Applier: applier.Name(), LargeRows: largeRows}
 	if set.Reason != "" {
 		r.Missing = append(r.Missing, set.Reason)
 	}
@@ -277,10 +294,6 @@ func Rehearse(
 	r.TotalMS = max(0, clock.elapsedMS()-locks.waitedMS())
 
 	r.Locks = locks.finish()
-	// The lint said which lock this migration would ask for. The sampler now
-	// says how long it actually held it against production's row counts, and
-	// that number is the length of the queue the missing lock_timeout would
-	// have let build up.
 	annotateLockTimeout(r.Lint, r.Locks)
 	r.Statements = timings
 	if watcher != nil {
@@ -408,20 +421,8 @@ func notObserved(totalMS float64, looks int, err error) string {
 		looks, reads, duration(totalMS), LockSampleInterval, notNone)
 }
 
-// annotateLockTimeout folds what the sampler saw into the lock_timeout
-// finding.
-//
-// The rule fires from the SQL, because it has to fire before the migrations
-// run and on a migration that turns out to be quick. What the rehearsal adds
-// is the measurement: how long that lock was really held on a table with
-// production's row counts, which is how long every query arriving behind it
-// would have waited in production. A claim about queueing is an argument; a
-// second and a half of ACCESS EXCLUSIVE on a table holding forty million rows
-// is the thing that makes somebody add the line.
-//
-// It mutates in place because LintFinding is carried by value in a slice the
-// caller already owns, and a copy returned here would be a second list nothing
-// reads.
+// annotateLockTimeout adds the observed hold. It cannot predict the wait
+// for another session to release its lock in production.
 func annotateLockTimeout(findings []LintFinding, locks []LockHold) {
 	for i := range findings {
 		if findings[i].Rule != RuleNoLockTimeout || findings[i].Table == "" {
@@ -462,30 +463,34 @@ func attachRewrites(r *Rehearsal, rewrites []recordedRewrite) {
 		return
 	}
 	for _, rw := range rewrites {
-		matched := false
-		for i := range r.Statements {
-			if strings.EqualFold(
-				strings.Join(strings.Fields(r.Statements[i].SQL), " "),
-				normalise(rw.Statement)) {
-				r.Statements[i].Rewrote = append(r.Statements[i].Rewrote, rw.Table)
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			for i := range r.Statements {
-				if strings.Contains(fold(r.Statements[i].SQL), strings.ToUpper(rw.Table)) &&
-					strings.HasPrefix(fold(r.Statements[i].SQL), "ALTER TABLE") {
-					r.Statements[i].Rewrote = append(r.Statements[i].Rewrote, rw.Table)
-					matched = true
-					break
+		// Keep the old display fallback. Only a unique match against the
+		// original SQL is strong enough to change a warning.
+		index, matches := -1, 0
+		for i, st := range r.Statements {
+			if st.raw != "" && st.raw == rw.Statement {
+				if index < 0 {
+					index = i
 				}
+				matches++
 			}
 		}
-		if !matched && len(r.Statements) > 0 {
-			last := len(r.Statements) - 1
-			r.Statements[last].Rewrote = append(r.Statements[last].Rewrote, rw.Table)
+		if index < 0 {
+			index = slices.IndexFunc(r.Statements, func(st StatementTiming) bool {
+				return strings.EqualFold(normalise(st.SQL), normalise(rw.Statement))
+			})
 		}
+		if index < 0 {
+			index = slices.IndexFunc(r.Statements, func(st StatementTiming) bool {
+				return strings.Contains(fold(st.SQL), strings.ToUpper(rw.Table)) &&
+					strings.HasPrefix(fold(st.SQL), "ALTER TABLE")
+			})
+		}
+		if index < 0 {
+			index = len(r.Statements) - 1
+		}
+		st := &r.Statements[index]
+		st.Rewrote = append(st.Rewrote, rw.Table)
+		st.RewriteUncertain = st.RewriteUncertain || matches != 1
 	}
 }
 
@@ -583,6 +588,7 @@ func (a *SQLApplier) applyWatched(
 		// statement in a transaction.
 		tx := &fileTx{conn: conn, whole: m.When > 0}
 		start := len(out)
+		file := startStopwatch()
 		var notes []removal
 		if locks != nil {
 			tx.beforeCommit = locks.beforeCommit
@@ -615,6 +621,12 @@ func (a *SQLApplier) applyWatched(
 		}
 		if len(out) > start {
 			out[start].removals = notes
+			if locks != nil {
+				ms, tables := file.elapsedMS(), locks.tablesInFile()
+				for j := start; j < len(out); j++ {
+					out[j].FileMS, out[j].FileTables = ms, tables
+				}
+			}
 		}
 	}
 	return out, len(pending), nil

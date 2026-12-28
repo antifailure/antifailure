@@ -83,10 +83,9 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 		} else if r.Failed {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationFailed, Level: p.MigrationFailed,
-				Title:  "The migrations failed on a test copy that is shaped like production.",
+				Title:  "The migrations failed on the test copy.",
 				Detail: r.Error,
-				Fix: "A migration that fails on a database made from the database copy would have " +
-					"failed in production too. The migration test names the statement.",
+				Fix:    "Check the failing statement and try the migration again.",
 			})
 		}
 
@@ -170,23 +169,14 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			})
 		}
 
-		for _, st := range r.Slowest(5) {
-			if st.MS < 1 && len(st.Rewrote) == 0 {
-				continue
-			}
-			m.Slowest = append(m.Slowest, report.Statement{
-				SQL: st.SQL, MS: st.MS, Rewrote: st.Rewrote,
-			})
-		}
-		if rewrote := r.Rewrote(); len(rewrote) > 0 {
+		lint, rewrote := measured(r, lint, p, m)
+		if len(rewrote) > 0 {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationRewrite, Level: p.MigrationRewrite,
-				Where: strings.Join(rewrote, ", "),
-				Title: fmt.Sprintf("Postgres rewrote %s.", plural(len(rewrote), "table", "tables")),
-				Detail: "A rewrite copies every row under a lock nothing can read through, " +
-					"reported by the database rather than guessed from the statement.",
-				Fix: "On a table this size, do the change in steps that do not rewrite: add, " +
-					"backfill, then swap.",
+				Where:  strings.Join(rewrote, ", "),
+				Title:  fmt.Sprintf("Postgres rewrote %s.", plural(len(rewrote), "table", "tables")),
+				Detail: "Postgres copied every row while holding a lock that blocks reads and writes.",
+				Fix:    "For a type change, add a new column. Fill it in batches, then switch columns.",
 			})
 		}
 

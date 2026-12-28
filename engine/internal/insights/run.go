@@ -201,6 +201,8 @@ func (b Baseline) Whole() Report {
 // most are not, so rehearsing against a branch something has already migrated
 // either fails on the first statement or measures a no-op.
 type Target struct {
+	// FullSource requires verified provenance for an unsampled source copy.
+	FullSource bool
 	// Conn runs the schema capture and the plan captures.
 	Conn *pgx.Conn
 	// Watch is a second connection to the same database, for the lock
@@ -406,6 +408,7 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 			if err != nil {
 				return f, err
 			}
+			r.SourceRows = t.sourceRows(&r, opts.Volume)
 			Extrapolate(&r, opts.Volume, opts.VolumeReason)
 			f.Rehearsal = &r
 			if r.Declined {
