@@ -40,6 +40,7 @@ import { suspensionReason } from '../ingest.ts'
 import {
   GitHubApiError, GitHubPermissionError, type CommitRun, type RepositoryApi,
 } from './api.ts'
+import { factsOf } from './facts.ts'
 import { countPolicyAndLoad } from './findings.ts'
 import { CONTROL_PLANE_VARIABLE, SETUP_DOCS_URL, WORKFLOW_NAME, WORKFLOW_PATH } from './setup.ts'
 import {
@@ -298,6 +299,7 @@ interface PullRequestPayload {
     title?: string
     draft?: boolean
     state?: string
+    user?: { login?: unknown } | null; merged_at?: unknown; merged_by?: { login?: unknown } | null
     merged?: boolean
     updated_at?: string
     labels?: { name?: string }[]
@@ -310,6 +312,9 @@ interface PullRequestPayload {
 }
 
 interface PullRequestFacts {
+  authorLogin: string | null
+  mergedAt: string | null
+  mergedBy: string | null
   number: number
   title: string | null
   headSha: string
@@ -343,6 +348,8 @@ async function storePullRequest(
   /** 'keep' leaves an approval of this same commit as it is. */
   approval: 'keep' | 'none' | { by: string | null } = 'keep',
 ): Promise<string | null> {
+  const mergedAt = pr.mergedAt && Number.isFinite(Date.parse(pr.mergedAt))
+    ? new Date(pr.mergedAt).toISOString() : null
   const approved = typeof approval === 'object' ? pr.headSha : null
   const by = typeof approval === 'object' ? approval.by : null
   // The head repository is what says whether this is a fork. GitHub sends
@@ -357,15 +364,19 @@ async function storePullRequest(
     INSERT INTO pull_requests (
       org_id, repository_id, number, title, head_sha, head_ref, base_ref,
       head_repository, from_fork, draft, state, opened_at, closed_at, updated_at,
-      approved_sha, approved_by, approved_at)
+      author_login, merged_at, merged_by, approved_sha, approved_by, approved_at)
     VALUES (
       ${repo.org_id}::uuid, ${repo.id}::uuid, ${pr.number}, ${pr.title},
       ${pr.headSha}, ${pr.headRef}, ${pr.baseRef},
       ${pr.headRepository ?? `${repo.full_name} (fork deleted)`}, ${fromFork},
       ${pr.draft}, ${pr.state}, ${now}::timestamptz,
       ${pr.state === 'open' ? null : now}::timestamptz, ${now}::timestamptz,
+      ${pr.authorLogin}, ${mergedAt}::timestamptz, ${pr.mergedBy},
       ${approved}, ${by}, ${approved ? now : null}::timestamptz)
     ON CONFLICT (repository_id, number) DO UPDATE SET
+      author_login = coalesce(EXCLUDED.author_login, pull_requests.author_login),
+      merged_at = coalesce(EXCLUDED.merged_at, pull_requests.merged_at),
+      merged_by = coalesce(EXCLUDED.merged_by, pull_requests.merged_by),
       title = EXCLUDED.title,
       head_sha = EXCLUDED.head_sha,
       head_ref = EXCLUDED.head_ref,
@@ -433,6 +444,9 @@ async function handlePullRequest(
     if (!repo) return null
     const row = await storePullRequest(deps, db, repo, {
       number,
+      authorLogin: text(pr?.user?.login),
+      mergedAt: text(pr?.merged_at),
+      mergedBy: text(pr?.merged_by?.login),
       title: pr?.title ?? null,
       headSha,
       headRef: pr?.head?.ref ?? '',
@@ -628,6 +642,9 @@ async function bringUpToDate(
         deps, db, repo,
         {
           number,
+          authorLogin: text(now.authorLogin),
+          mergedAt: text(now.mergedAt),
+          mergedBy: text(now.mergedBy),
           title: now.title,
           headSha: now.head.sha,
           headRef: now.head.ref,
@@ -1834,6 +1851,7 @@ export async function recordReport(
           env_id = ${storable(decoded.environment)},
           verdict = ${JSON.stringify(storable({
             counts: decoded.counts,
+            facts: factsOf(incoming.report),
             environment: decoded.environment,
             url: decoded.url,
             duration: decoded.duration,
@@ -2116,7 +2134,7 @@ async function publishCheck(
       ? {
           detailsUrl: `${trimTrailingSlashes(deps.consoleBase)}/runs?pr=${state.pullRequest.number}&commit=${encodeURIComponent(
             state.generation.head_sha,
-          )}`,
+          )}&repository=${encodeURIComponent(state.repository)}`,
         }
       : {}),
     ...(shape.status === 'completed' ? { completedAt: deps.clock.now().toISOString() } : {}),

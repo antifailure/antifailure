@@ -50,6 +50,7 @@ import { FEATURES, declared, sites, type Feature } from '../src/index.ts'
 import '@antifailure-ee/sso'
 import '@antifailure-ee/scim'
 import '@antifailure-ee/rbac'
+import '@antifailure-ee/record'
 // The audit stream's site is declared by the enterprise entry point rather than
 // by ee/web/audit, because forwarding is not a route and the licence question
 // is asked where the forwarder is built, not where the bytes are sent.
@@ -122,6 +123,11 @@ function backticked(section: string): string[] {
 }
 
 describe('the feature catalogue is one answer in four places', () => {
+  it('change records are a plan entitlement included with every licence', () => {
+    assert.match(entitlementsTs, /^  change_record: \{/m)
+    assert.ok(!FEATURES.some((name: string) => name === 'change_record'))
+  })
+
   it('this package and the Go licence name exactly the same features', () => {
     const go = goFeatures(licenseGo)
     assert.ok(

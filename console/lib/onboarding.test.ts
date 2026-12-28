@@ -118,7 +118,7 @@ test("every tier's longest run is the control plane's own, from PLAN_COST_CAPS i
   }
 });
 
-test("every tier's seats and retention are the control plane's own, from ENTITLEMENTS in entitlements.ts", () => {
+test("every tier's seats and change records are the control plane's own, from ENTITLEMENTS in entitlements.ts", () => {
   const source = repo("web/apps/api/src/entitlements.ts");
   const byPlan = (key: string) => {
     const block = source.slice(source.indexOf(`  ${key}: {`));
@@ -127,15 +127,15 @@ test("every tier's seats and retention are the control plane's own, from ENTITLE
     return Object.fromEntries(
       match[1]!.split(",").map((pair) => {
         const [k, v] = pair.split(":").map((s) => s.trim());
-        return [k, Number(v)];
+        return [k, v === "true" ? 1 : Number(v === "false" ? 0 : v)];
       }),
     ) as Record<string, number>;
   };
   const seats = byPlan("seats");
-  const retention = byPlan("retentionDays");
+  const records = byPlan("change_record");
   for (const tier of TIERS) {
     assert.equal(tier.limits.seats, seats[tier.name], `${tier.name} seats`);
-    assert.equal(tier.limits.retentionDays, retention[tier.name], `${tier.name} retention`);
+    assert.equal(tier.limits.changeRecords, records[tier.name] ? "All" : "Newest", `${tier.name} change records`);
   }
 });
 
@@ -143,7 +143,7 @@ test("a limit is written with its unit, and a bare count without one", () => {
   assert.equal(formatLimit(tierFor("team"), "artifactGigabytes"), "50 GB");
   assert.equal(formatLimit(tierFor("enterprise"), "environments"), "500");
   assert.equal(formatLimit(tierFor("enterprise"), "seats"), "1,000");
-  assert.equal(formatLimit(tierFor("free"), "retentionDays"), "30 days");
+  assert.equal(formatLimit(tierFor("free"), "changeRecords"), "Newest");
   assert.equal(formatLimit(tierFor("team"), "perRunHours"), "168 hours");
   // Six limits and no price, because the pricing page marks its bands
   // illustrative and Stripe holds the real one.

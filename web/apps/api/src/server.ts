@@ -202,6 +202,7 @@ import { trimTrailingSlashes } from './trailingslash.ts'
 import {
   HOSTED_ACCESS_MESSAGE,
   hasHostedAccess,
+  refusedFor,
   type HostedRequiredPlan,
 } from './hosted.ts'
 
@@ -1129,10 +1130,12 @@ export function createServer(options: ServerOptions) {
   // Routes another edition registered
   //
   // Mounted here, after the rate limiter and the headers and before anything
-  // that authenticates, because an extension route is by definition one that
-  // has its own idea of who the caller is: a single sign-on assertion arrives
-  // with no cookie, and a provisioning request arrives with a bearer token this
-  // server knows nothing about.
+  // that authenticates, because some of them have their own idea of who the
+  // caller is: a single sign-on assertion arrives with no cookie, and a
+  // provisioning request arrives with a bearer token this server knows nothing
+  // about. Those name no permission. A route that names one is for somebody
+  // signed in, and the session, the permission and the hosted plan are checked
+  // here, so a page added later cannot forget one of them.
   //
   // What they do NOT get is a way around the two middlewares above. The limiter
   // has already run and found their declared limit through limitFor, and the
@@ -1140,7 +1143,28 @@ export function createServer(options: ServerOptions) {
   // these. An extension that wanted to serve HTML would find the content
   // security policy in its way, which is correct: nothing here renders.
   for (const route of extensionRoutes()) {
-    app.on(route.method, route.path, (c) => route.handler(c))
+    if (route.permission === null) {
+      app.on(route.method, route.path, (c) => route.handler(c))
+      continue
+    }
+    const { permission, handler } = route
+    app.on(route.method, route.path, async (c) => {
+      c.header('Cache-Control', 'private, no-store')
+      const refuse = (status: 401 | 402 | 403, error: string) => c.json({ error, detail: error }, status)
+      const cookie = c.req.header('cookie')
+      const session = await sessionFrom(cookie)
+      if (!session) return refuse(401, 'Sign in first.')
+      const { sessionId, userId, label, orgId, role, plan } = session
+      if (!orgId || !role) return refuse(403, 'Choose an organization first.')
+      if (c.req.method !== 'GET' &&
+          !csrfMatches(readCookie(cookie, SESSION_COOKIE) ?? '', c.req.header(CSRF_HEADER))) {
+        return refuse(403, `This request needs the ${CSRF_HEADER} header from GET /auth/session.`)
+      }
+      const refused = await refusedFor({ orgId, userId, role, permission }, plan, hostedRequiredPlan)
+      if (refused === 'plan') return refuse(402, HOSTED_ACCESS_MESSAGE)
+      if (refused) return refuse(403, `This needs the ${permission} permission, which your role does not have.`)
+      return handler(c, { sessionId, userId, label, orgId, role, plan })
+    })
   }
 
   // -------------------------------------------------------------------------
@@ -4020,6 +4044,7 @@ export {
   type SignInPolicy,
   type Extension,
   type ExtensionRoute,
+  type RouteCaller,
   type ExtensionMethod,
 } from './extensions.ts'
 

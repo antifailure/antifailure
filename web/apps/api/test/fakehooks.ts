@@ -42,6 +42,9 @@ export interface FakePull {
   number: number
   title: string
   state: 'open' | 'closed'
+  user?: { login: string }
+  merged_by?: { login: string }
+  merged_at?: string
   merged: boolean
   draft: boolean
   sha: string
@@ -399,6 +402,7 @@ export class FakeHooks {
       number: pr.number,
       title: pr.title,
       state: pr.state,
+      user: pr.user, merged_by: pr.merged_by, merged_at: pr.merged_at,
       merged: pr.merged,
       draft: pr.draft,
       updated_at: this.now().toISOString(),

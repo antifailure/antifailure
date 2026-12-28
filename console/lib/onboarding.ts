@@ -58,7 +58,7 @@ export function isTier(value: unknown): value is TierName {
  * The limits a plan enforces, as the control plane enforces them.
  *
  * A COPY of PLAN_QUOTAS in web/apps/api/src/limits.ts, PLAN_COST_CAPS in
- * costs.ts and the seats and retentionDays entries of ENTITLEMENTS in
+ * costs.ts and the seats and change_record entries of ENTITLEMENTS in
  * entitlements.ts, for the same reason roles.ts copies ROLE_PERMISSIONS: the
  * console is a separate build with its own lockfile. The test beside this file
  * reads those three sources and fails when any number here drifts, so the tier
@@ -78,7 +78,8 @@ export interface Tier {
     goldens: number;
     artifactGigabytes: number;
     seats: number;
-    retentionDays: number;
+    /** Every plan records each change. This is which of them a person can open. */
+    changeRecords: "Newest" | "All";
     perRunHours: number;
   };
 }
@@ -91,14 +92,14 @@ export const TIERS: readonly Tier[] = [
     label: "Free",
     tag: "No card",
     detail: "Every organization starts here. No card, and the limits apply from the first app copy.",
-    limits: { environments: 3, goldens: 2, artifactGigabytes: 1, seats: 5, retentionDays: 30, perRunHours: 24 },
+    limits: { environments: 3, goldens: 2, artifactGigabytes: 1, seats: 5, changeRecords: "Newest", perRunHours: 24 },
   },
   {
     name: "team",
     label: "Team",
     tag: CHECKOUT_TAG,
     detail: "One price for the whole organization, up to 50 members.",
-    limits: { environments: 25, goldens: 10, artifactGigabytes: 50, seats: 50, retentionDays: 90, perRunHours: 168 },
+    limits: { environments: 25, goldens: 10, artifactGigabytes: 50, seats: 50, changeRecords: "All", perRunHours: 168 },
   },
   {
     name: "enterprise",
@@ -110,7 +111,7 @@ export const TIERS: readonly Tier[] = [
       goldens: 100,
       artifactGigabytes: 1000,
       seats: 1000,
-      retentionDays: 365,
+      changeRecords: "All",
       perRunHours: 720,
     },
   },
@@ -127,7 +128,7 @@ export const LIMIT_LABELS: readonly { key: keyof Tier["limits"]; label: string; 
   { key: "goldens", label: "Database copies", unit: "" },
   { key: "artifactGigabytes", label: "Space for recordings", unit: "GB" },
   { key: "seats", label: "Seats", unit: "" },
-  { key: "retentionDays", label: "History kept", unit: "days" },
+  { key: "changeRecords", label: "Change records", unit: "" },
   { key: "perRunHours", label: "Longest single run", unit: "hours" },
 ];
 

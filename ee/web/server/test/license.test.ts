@@ -293,7 +293,7 @@ describe('registering the enterprise edition', () => {
     // AF_PROVIDER_KEY_SECRET a save answers 503 naming the variable, because a
     // 404 would be indistinguishable from a build that never had it.
     assert.deepEqual(
-      registeredExtensions().map((e) => e.name).sort(), ['audit-stream', 'rbac', 'scim', 'sso'])
+      registeredExtensions().map((e) => e.name).sort(), ['audit-stream', 'rbac', 'record', 'scim', 'sso'])
     assert.equal(
       hasSignInPolicy(),
       true,

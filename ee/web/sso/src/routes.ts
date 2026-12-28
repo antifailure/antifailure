@@ -188,41 +188,47 @@ function describe(err: unknown): string {
 export function ssoExtension(input: SsoOptions): Extension {
   const options: SsoOptions = { ...input, log: input.log ?? ((line) => console.error(line)) }
   const routes: ExtensionRoute[] = [
-    { method: 'GET', path: '/sso/start', limit: LOGIN_LIMIT, handler: reported(options, 'start', (c) => start(c, options)) },
+    { method: 'GET', path: '/sso/start', limit: LOGIN_LIMIT, permission: null, handler: reported(options, 'start', (c) => start(c, options)) },
     {
       method: 'GET',
       path: '/sso/saml/:handle/metadata',
       limit: METADATA_LIMIT,
+      permission: null,
       handler: reported(options, 'metadata', (c) => metadata(c, options)),
     },
     {
       method: 'GET',
       path: '/sso/saml/:handle/login',
       limit: LOGIN_LIMIT,
+      permission: null,
       handler: reported(options, 'samlLogin', (c) => samlLogin(c, options)),
     },
     {
       method: 'POST',
       path: '/sso/saml/:handle/acs',
       limit: CALLBACK_LIMIT,
+      permission: null,
       handler: reported(options, 'samlAcs', (c) => samlAcs(c, options)),
     },
     {
       method: 'GET',
       path: '/sso/oidc/:handle/login',
       limit: LOGIN_LIMIT,
+      permission: null,
       handler: reported(options, 'oidcLogin', (c) => oidcLogin(c, options)),
     },
     {
       method: 'GET',
       path: '/sso/oidc/:handle/callback',
       limit: CALLBACK_LIMIT,
+      permission: null,
       handler: reported(options, 'oidcCallback', (c) => oidcCallback(c, options)),
     },
     {
       method: 'POST',
       path: '/sso/break-glass',
       limit: BREAK_GLASS_LIMIT,
+      permission: null,
       handler: reported(options, 'breakGlass', (c) => breakGlass(c, options)),
     },
   ]
