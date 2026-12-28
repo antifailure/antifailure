@@ -706,7 +706,7 @@ var knownKeys = []string{
 	"ttl", "max_ttl", "idle_sleep", "domain", "namespace_prefix", "kubeconfig_context",
 	"requires", "targets",
 	"comment", "fork_policy", "teardown_on",
-	"adapter", "token_env", "url", "connection", "table", "sessions", "password",
+	"adapter", "token_env", "url", "connection", "table", "sessions", "keep_sessions", "password",
 	"schema", "id", "json", "timestamps", "min_length", "symbols", "forbid",
 	// These four were declared in schemas/manifest.v1.json and missing here,
 	// so a typo of any of them got no suggestion. Found by the drift test,

@@ -404,8 +404,9 @@ func (v *Values) quiet(at recordPlace, kind func(valueChange) int64) (most int64
 }
 
 // report says what happened to the filled values of c, which is d now. counted is that
-// the missing values were reported already.
-func (v *Values) report(b *recordTable, c, d *recordColumn, counted bool, loss func(kind string, drifts bool, detail string)) {
+// the missing values were reported already. own is that Antifailure
+// removed so many itself.
+func (v *Values) report(b *recordTable, c, d *recordColumn, counted bool, own func(n int64) bool, loss func(kind string, drifts bool, detail string)) {
 	if v == nil {
 		return
 	}
@@ -422,6 +423,7 @@ func (v *Values) report(b *recordTable, c, d *recordColumn, counted bool, loss f
 			return
 		}
 		switch {
+		case own(n):
 		case v.untried[b.label]:
 			v.gaps[b.label] = "its triggers could not be tried"
 		case v.wrote[at]:

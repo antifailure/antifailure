@@ -98,6 +98,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -111,6 +112,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver
 
 	"github.com/antifailure/antifailure/ee/engine/cloudauth"
+	"github.com/antifailure/antifailure/ee/engine/db/managed/tagged"
 	"github.com/antifailure/antifailure/ee/engine/db/managed/tagvalue"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
@@ -638,7 +640,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
 		defer cancel()
-		if candidateOurs {
+		if candidateOurs && !errors.Is(retErr, provider.ErrKeepDatabase) {
 			if err := p.destroyInstance(cleanup, candidate); err != nil && retErr != nil {
 				result = provider.GoldenVersion{ID: version, ProviderRef: candidate}
 				retErr = fmt.Errorf("%w; the candidate %s could not be removed: %v", retErr, candidate, err)
@@ -666,6 +668,18 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	}
 	live, err := p.waitInstance(ctx, candidate)
 	if err != nil {
+		return provider.GoldenVersion{}, err
+	}
+	// Asked before the password is set and waited for: a server that is not the
+	// candidate refuses it, and the wait would end without the question. Logins by
+	// IAM are turned off with the password, so they are no reason to have no address yet.
+	restored := live
+	restored.IAMEnabled = false
+	address, err := p.connString(restored)
+	if err != nil {
+		return provider.GoldenVersion{}, err
+	}
+	if err := spec.AskToWrite(ctx, address); err != nil {
 		return provider.GoldenVersion{}, err
 	}
 	live, err = p.rotate(ctx, live)
@@ -1382,6 +1396,14 @@ func (p *Provider) passwordFor(instance string) string {
 	mac := hmac.New(sha256.New, []byte(p.branchKey.Reveal()))
 	mac.Write([]byte(instance))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// BranchByRef implements provider.BranchFinder.
+func (p *Provider) BranchByRef(ctx context.Context, b provider.Branch, _ string) (provider.BranchState, error) {
+	return tagged.BranchByRef(ctx, b, "the region "+p.api.region, func(ctx context.Context, name string) (bool, error) {
+		_, there, err := p.api.describeInstance(ctx, name)
+		return there, err
+	}, p.Inventory)
 }
 
 // Inventory lists everything this provider currently holds.

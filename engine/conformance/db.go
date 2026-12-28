@@ -970,6 +970,7 @@ func (h *harness) destroyRemovesTheBranch(ctx context.Context) {
 	if err != nil {
 		h.t.Fatalf("Branch: %v", err)
 	}
+	h.findsByReference(ctx, b)
 	if err := h.p.Destroy(ctx, b); err != nil {
 		h.t.Fatalf("Destroy: %v", err)
 	}
@@ -982,6 +983,26 @@ func (h *harness) destroyRemovesTheBranch(ctx context.Context) {
 			h.t.Fatalf("the destroyed branch %s still appears in the inventory, "+
 				"so the leak detector would report it forever", r.ID)
 		}
+	}
+}
+
+// findsByReference holds a provider that can look for one database to what every removal
+// relies on: it knows the one it just made, and does not know one that it never made.
+func (h *harness) findsByReference(ctx context.Context, b provider.Branch) {
+	finder, ok := h.p.(provider.BranchFinder)
+	if !ok {
+		return
+	}
+	got, err := finder.BranchByRef(ctx, b, "")
+	if errors.Is(err, provider.ErrUnsupported) {
+		return
+	}
+	if err != nil || !got.There || got.Renamed || got.Main {
+		h.t.Fatalf("BranchByRef(%s) = %+v, %v for the branch that was just made, so nothing could remove it", b.ProviderRef, got, err)
+	}
+	none := provider.Branch{EnvID: b.EnvID + "none", ProviderRef: "none" + b.ProviderRef}
+	if got, err = finder.BranchByRef(ctx, none, ""); err != nil || got.There {
+		h.t.Fatalf("BranchByRef(%s) = %+v, %v for a branch that nobody made, so what is gone would count as there", none.ProviderRef, got, err)
 	}
 }
 

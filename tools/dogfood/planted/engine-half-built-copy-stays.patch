@@ -1,39 +1,15 @@
 When the database image lacks an extension the project needs, the half built copy keeps running after the refusal and holds memory and a port.
 
 diff --git a/engine/internal/db/docker/docker.go b/engine/internal/db/docker/docker.go
-index e412bf5a1..d3b2fccf3 100644
+index 586731905..529dfe02a 100644
 --- a/engine/internal/db/docker/docker.go
 +++ b/engine/internal/db/docker/docker.go
-@@ -309,16 +309,6 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec)
- 	if err != nil {
- 		return provider.GoldenVersion{}, err
- 	}
--	// The candidate is removed whatever happens. A failed refresh that leaves
--	// a running Postgres behind is exactly the kind of leak the journal exists
--	// to catch, and not creating it is better than catching it. The wait is
--	// bounded so that a dead daemon does not make an interrupt wait forever.
--	defer func() {
--		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
--		defer cancel()
--		_ = p.remove(cleanupCtx, c.id)
--	}()
--
- 	conn := p.connString(c.port, c.password)
- 	if err := p.openWithOwnPassword(ctx, conn, c.id, c.password); err != nil {
- 		return provider.GoldenVersion{}, err
-@@ -334,6 +324,15 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec)
- 	if err := p.createExtensions(ctx, conn, img); err != nil {
- 		return provider.GoldenVersion{}, err
- 	}
-+	// The candidate is removed whatever happens. A failed refresh that leaves
-+	// a running Postgres behind is exactly the kind of leak the journal exists
-+	// to catch, and not creating it is better than catching it. The wait is
-+	// bounded so that a dead daemon does not make an interrupt wait forever.
-+	defer func() {
-+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
-+		defer cancel()
-+		_ = p.remove(cleanupCtx, c.id)
-+	}()
- 	if err := p.loadSource(ctx, conn, spec); err != nil {
- 		return provider.GoldenVersion{}, err
- 	}
+@@ -315,7 +315,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec)
+ 	// to catch, and not creating it is better than catching it. The wait is
+ 	// bounded so that a dead daemon does not make an interrupt wait forever.
+ 	defer func() {
+-		if errors.Is(failed, provider.ErrKeepDatabase) {
++		if errors.Is(failed, provider.ErrKeepDatabase) || errors.Is(failed, aferrors.Coded(aferrors.AFDB040)) {
+ 			return
+ 		}
+ 		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)

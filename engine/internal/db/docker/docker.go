@@ -16,6 +16,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -277,7 +278,7 @@ func (p *Provider) Close() error {
 // provider that commits before verifying has published an unverified copy, and
 // a provider that verifies before masking has attested to the unmasked data,
 // which is worse than not verifying at all.
-func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (provider.GoldenVersion, error) {
+func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (_ provider.GoldenVersion, failed error) {
 	if !p.Capabilities().Supports(spec.Version) {
 		return provider.GoldenVersion{}, aferrors.Coded(aferrors.AFDB003,
 			"found", strconv.Itoa(spec.Version),
@@ -314,12 +315,18 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	// to catch, and not creating it is better than catching it. The wait is
 	// bounded so that a dead daemon does not make an interrupt wait forever.
 	defer func() {
+		if errors.Is(failed, provider.ErrKeepDatabase) {
+			return
+		}
 		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
 		defer cancel()
 		_ = p.remove(cleanupCtx, c.id)
 	}()
 
 	conn := p.connString(c.port, c.password)
+	if err := spec.AskToWrite(ctx, conn); err != nil {
+		return provider.GoldenVersion{}, err
+	}
 	if err := p.openWithOwnPassword(ctx, conn, c.id, c.password); err != nil {
 		return provider.GoldenVersion{}, err
 	}
@@ -1062,6 +1069,21 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provi
 		lastErr = fmt.Errorf("the branch has no identifier")
 	}
 	return secrets.Value{}, fmt.Errorf("db.docker: resolve the branch connection: %w", lastErr)
+}
+
+// BranchByRef implements provider.BranchFinder. Docker takes a name as well as an id, and a
+// container that only has the name is another one.
+func (p *Provider) BranchByRef(ctx context.Context, b provider.Branch, _ string) (provider.BranchState, error) {
+	state := provider.BranchState{Account: "Docker at " + p.cli.DaemonHost()}
+	info, err := p.cli.ContainerInspect(ctx, b.ProviderRef, client.ContainerInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return state, nil
+	}
+	if err != nil {
+		return state, fmt.Errorf("db.docker: look for the container %s: %w", b.ProviderRef, err)
+	}
+	state.There = strings.HasPrefix(info.Container.ID, b.ProviderRef)
+	return state, nil
 }
 
 // Inventory lists what this provider currently holds.

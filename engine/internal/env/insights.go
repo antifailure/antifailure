@@ -467,7 +467,7 @@ func (o *Orchestrator) rehearsalBranch(
 		// is a copy of the data nobody is watching.
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
-		_ = o.dropCopy(c, s, branch)
+		o.dropAndSay(c, s, branch)
 	}
 
 	// The rehearsal runs the migrations against this branch, so its mail
@@ -476,6 +476,11 @@ func (o *Orchestrator) rehearsalBranch(
 	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
 		destroy()
 		return nil, nil, "", merr
+	}
+	// The migrations run the change's own code on this branch.
+	if _, serr := o.emptySessions(ctx, s, branch, nil); serr != nil {
+		destroy()
+		return nil, nil, "", serr
 	}
 
 	url, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)

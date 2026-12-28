@@ -225,6 +225,17 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"access between users was not tested without setup: No", "../cli/ciothers.go", "access between users was not tested without setup: "},
 		{"2 kinds of address were opened as another user and as nobody, on both versions.", "../cli/ciothers.go", "%s opened as another user%s and as nobody, on both versions."},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
+		{"emptied: public.sessions, 3 rows, so nobody", "../env/sessions.go", "emptied: %s, %d rows, so nobody real is signed in to the copy"},
+		{"removed with those sessions: public.carts, 2 rows", "../env/sessions.go", "removed with those sessions: %s, %d rows"},
+		{"kept without the reference to a session: public.carts", "../env/sessions.go", "kept without the reference to a session: "},
+		{"tokens cleared: public.accounts, 2 rows. The rows", "../env/sessions.go", "tokens cleared: %s, %d rows"},
+		{"emptied only after your services had started: public.logins, 1 rows", "../env/sessions.go", "emptied only after your services had started: "},
+		{"not emptied: public.visits, because auth.keep_sessions keeps it", "../env/sessions.go", ", because auth.keep_sessions keeps it"},
+		{"not emptied: public.my_tokens. It may hold real people's sessions, and Antifailure", "../env/sessions.go", "not emptied: %s. It may hold real people's sessions"},
+		{"not recorded: what was emptied when the masked copy was made. Its", "../env/sessions.go", "not recorded: what was emptied when the masked copy was made. "},
+		{"not cleared: public.users.otp may let somebody sign in", "../env/sessions.go", "not cleared: %s may let somebody sign in"},
+		{"no such table in this copy: logins, named in auth.sessions, so nothing", "../env/sessions.go", "no such table in this copy: %s, named in auth.sessions"},
+		{"a migration renamed or removed logins, which auth.sessions names. If", "../env/sessions.go", "a migration renamed or removed %s, which auth.sessions names."},
 	}
 	used := map[int]bool{}
 	for _, s := range samples {
@@ -265,6 +276,9 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		"the database checks did not run: connection refused",
 		"the baseline at x could not be read, so queries and plans are not compared",
 		"the scan could not read 3 columns: a, b, c",
+		"not cleaned: public.totals. It calls a function of your app or can store statistics of the database, so it may hold real people's sessions",
+		"not read: public.app_tokens. It may hold real people's sessions, and nothing in it was touched",
+		"not read: the tables of the MySQL datastore shop, which may hold real people's sessions",
 		"load.thresholds sets p95_increase, but no route had a baseline to compare with",
 		"The change could not be read, so every key marked as made up for a test has to be looked at: x",
 		"the search for leaked keys did not finish: context canceled",

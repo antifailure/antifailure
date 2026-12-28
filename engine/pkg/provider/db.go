@@ -11,6 +11,7 @@ package provider
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -255,6 +256,12 @@ type GoldenSpec struct {
 	// tables never calls it, and a caller that never receives one exempts no
 	// table.
 	Baseline func(fingerprints map[string]string)
+	// MayWrite, when set, says whether the database at this address may be
+	// written to at all. The answer is no when it may be production itself, and
+	// then the error holds ErrKeepDatabase. A provider asks through AskToWrite
+	// as soon as it knows the address of a candidate, before anything connects
+	// to it to change it.
+	MayWrite func(ctx context.Context, candidateURL secret.Value) error
 	// Mask applies the masking rules to a candidate, and is called by the
 	// provider once the candidate holds data.
 	//
@@ -267,6 +274,20 @@ type GoldenSpec struct {
 	// must call it and must not publish a version if it returns an error.
 	Verify func(ctx context.Context, candidateURL secret.Value) (string, error)
 }
+
+// AskToWrite asks MayWrite, and a spec without one has no objection.
+func (s GoldenSpec) AskToWrite(ctx context.Context, candidateURL secret.Value) error {
+	if s.MayWrite == nil {
+		return nil
+	}
+	return s.MayWrite(ctx, candidateURL)
+}
+
+// ErrKeepDatabase is in the error of MayWrite, Load, Mask or Verify when the
+// database that the provider made for a refresh may be production itself. A
+// provider removes what a failed refresh leaves behind, and it must not remove
+// this one.
+var ErrKeepDatabase = errors.New("provider: this database may be production itself, so it must not be removed")
 
 // Resource is one thing a provider created, as the leak detector sees it.
 type Resource struct {
@@ -308,6 +329,10 @@ type Database interface {
 	Capabilities() Caps
 
 	// RefreshGolden builds a new masked, verified golden version.
+	//
+	// It must ask spec.AskToWrite before it changes anything through the address
+	// of the new database, and it must not remove a database whose refresh ended
+	// with ErrKeepDatabase.
 	//
 	// It must call spec.Mask and then spec.Verify, and must not return a
 	// version whose Verified field is false. A provider that publishes an
@@ -483,6 +508,32 @@ type BranchInspector interface {
 	// Existing returns the branch for envID, its parsed owner, and whether an
 	// owner was present. It returns (zero, false, nil) when no branch exists.
 	Existing(ctx context.Context, envID string) (ExistingBranch, bool, error)
+}
+
+// BranchFinder is what a provider offers that can look for one database by its reference
+// alone. A listing goes by names, and a database that somebody renamed is still there.
+type BranchFinder interface {
+	// BranchByRef looks for the database that has b.ProviderRef. id is the ID of an earlier
+	// answer about it, or empty. There is false only when the account answered and has no
+	// such database. Whatever cannot be told is an error, and ErrUnsupported says that this
+	// provider has no way to look.
+	BranchByRef(ctx context.Context, b Branch, id string) (BranchState, error)
+}
+
+// BranchState is one database as its provider has it now.
+type BranchState struct {
+	There bool
+	// Name is what it is called now, where its databases have names of their own.
+	Name string
+	// Renamed says that this is not the name that Branch gave it for b.EnvID.
+	Renamed bool
+	// Main says that it is the main database of its project.
+	Main bool
+	// ID tells it from another one that gets the same reference later. It is empty for a
+	// provider that never uses a reference twice, or cannot tell.
+	ID string
+	// Account says in a few words where the provider looked, without a password.
+	Account string
 }
 
 // expectedOwnerKey is the unexported context key for the expected owner hash.

@@ -113,12 +113,57 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 		}
 		loss := func(drifts bool, detail string) { report(RecordLoss, drifts, detail) }
 		usual := func(column int16, lost int64) bool { return lost <= r.usual[recordPlace{b.label, column}] }
+		// own is that Antifailure itself removed so many, and says so once. What it removed
+		// from a column excuses nothing in another one, and nothing twice.
+		spent, told := map[string]int64{}, map[string]bool{}
+		own := func(was, is string, n int64) bool {
+			t := r.emptied.taken(b, a, was, is)
+			if n <= 0 || spent[was]+n > t.Count {
+				return false
+			}
+			spent[was] += n
+			whole, excused = false, true
+			part := "column " + was + " of "
+			if was == "" {
+				part = "lost records in "
+			}
+			if !told[was] && (!told[""] || t.Why != r.emptied.taken(b, a, "", "").Why) {
+				skipPart(part, t.Why)
+			}
+			told[was] = true
+			return true
+		}
 		// filled is that the filled values were counted, and not only the records.
 		filled, rebuilt := false, a != nil && a.oid != b.oid
 		const everyStart = "the version before this change loses as many there by itself"
 		// A limit of the project has the same answer on every run. A table that can only be
 		// counted before or after does not.
 		always := b.always || b.slow && (a == nil || a.slow)
+		columns := func() {
+			for _, c := range b.columns {
+				d := a.column(c, rebuilt)
+				part := "column " + c.name + " of "
+				switch {
+				case c.filled == 0 || d == nil && !r.started:
+				case d == nil && rebuilt:
+					skipPart(part, "the table was built again and has no column of that name")
+				case d == nil:
+					loss(false, fmt.Sprintf("%s%s is gone, and it had %s.", part, b.label, count(int(c.filled), "filled value")))
+				case d.filled < c.filled && usual(c.number, c.filled-d.filled):
+					excused = true
+					skip(everyStart)
+				case d.filled < c.filled && own(c.name, d.name, c.filled-d.filled):
+				case d.filled < c.filled:
+					// A migration can build the new name out of a row, so only
+					// the old one is printed.
+					name := "column " + c.name
+					if d.name != c.name {
+						name += " (now renamed)"
+					}
+					loss(r.usual[recordPlace{b.label, c.number}] > 0, fmt.Sprintf("%s of %s has %s.", name, b.label, count(int(c.filled-d.filled), "fewer filled value")))
+				}
+			}
+		}
 		switch {
 		case a == nil && !partial && (b.partition || b.gap != "") && !intended:
 			missed("the migration removed it and nobody knows what it held")
@@ -144,6 +189,10 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 		case a.count < b.count && usual(0, b.count-a.count):
 			excused = true
 			skip(everyStart)
+		case a.count < b.count && own("", "", b.count-a.count):
+			// The records that are left still have to hold what they held.
+			filled = true
+			columns()
 		case a.count < b.count:
 			loss(r.usual[recordPlace{b.label, 0}] > 0, fmt.Sprintf("%s lost %s (%d before, %d after).", b.label, count(int(b.count-a.count), "record"), b.count, a.count))
 		case !r.started && (a.oid != b.oid || a.count != b.count):
@@ -153,28 +202,7 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 			if a.count > b.count && !r.values.complete(b) {
 				whole, grown = false, append(grown, b.label)
 			}
-			for _, c := range b.columns {
-				d := a.column(c, rebuilt)
-				part := "column " + c.name + " of "
-				switch {
-				case c.filled == 0 || d == nil && !r.started:
-				case d == nil && rebuilt:
-					skipPart(part, "the table was built again and has no column of that name")
-				case d == nil:
-					loss(false, fmt.Sprintf("%s%s is gone, and it had %s.", part, b.label, count(int(c.filled), "filled value")))
-				case d.filled < c.filled && usual(c.number, c.filled-d.filled):
-					excused = true
-					skip(everyStart)
-				case d.filled < c.filled:
-					// A migration can build the new name out of a row, so only
-					// the old one is printed.
-					name := "column " + c.name
-					if d.name != c.name {
-						name += " (now renamed)"
-					}
-					loss(r.usual[recordPlace{b.label, c.number}] > 0, fmt.Sprintf("%s of %s has %s.", name, b.label, count(int(c.filled-d.filled), "fewer filled value")))
-				}
-			}
+			columns()
 		}
 		if a != nil && !a.partition && !b.partition && a.gap == "" && b.gap == "" && !old.busy && !now.busy {
 			if a.label != b.label && slices.ContainsFunc(now.tables, func(t *recordTable) bool { return t.label == b.label }) {
@@ -182,7 +210,7 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 			}
 			for _, c := range b.columns {
 				if d := a.column(c, rebuilt); d != nil {
-					r.values.report(b, c, d, filled && d.filled < c.filled, report)
+					r.values.report(b, c, d, filled && d.filled < c.filled, func(n int64) bool { return own(c.name, d.name, n) }, report)
 				}
 			}
 		}

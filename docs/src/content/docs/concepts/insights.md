@@ -188,6 +188,7 @@ records before and after.
 `af ci` does this when your change touches a migration or a schema file, or when the database
 of your change is not the same as the one of the version before it. The records are counted before any
 workflow runs. Records that the old version also loses, each time it starts, do not count as a loss.
+What Antifailure removes itself, such as real sessions and the references to them, does not count either. Other values in the same table still do.
 
 A table with fewer records is a loss. So is a column with fewer filled values, and a filled column
 that is gone. When a table is still changing at the end of the count, a loss there is a warning,

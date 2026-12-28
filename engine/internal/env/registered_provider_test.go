@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +44,8 @@ import (
 // and a test that needed one would prove nothing more about the socket than
 // this does while skipping on every machine without a server.
 type fakeDB struct {
+	// mu is for a test in which two runs ask at once.
+	mu       sync.Mutex
 	name     string
 	opened   int
 	goldens  []provider.GoldenVersion
@@ -81,6 +84,8 @@ func (f *fakeDB) ListGoldens(context.Context) ([]provider.GoldenVersion, error) 
 func (f *fakeDB) DestroyGolden(context.Context, string) error { return nil }
 
 func (f *fakeDB) Branch(_ context.Context, version, envID string) (provider.Branch, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if b, ok := f.branches[envID]; ok {
 		return b, nil
 	}
@@ -92,6 +97,8 @@ func (f *fakeDB) Branch(_ context.Context, version, envID string) (provider.Bran
 func (f *fakeDB) Reset(context.Context, provider.Branch) error { return provider.ErrUnsupported }
 
 func (f *fakeDB) Destroy(_ context.Context, b provider.Branch) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	delete(f.branches, b.EnvID)
 	return nil
 }
@@ -100,6 +107,17 @@ func (f *fakeDB) ConnString(
 	_ context.Context, b provider.Branch, _ provider.ConnMode,
 ) (secret.Value, error) {
 	return secret.New("postgres://fake/" + b.ProviderRef), nil
+}
+
+func (f *fakeDB) BranchByRef(_ context.Context, b provider.Branch, _ string) (provider.BranchState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, held := range f.branches {
+		if held.ProviderRef == b.ProviderRef {
+			return provider.BranchState{There: true, Name: held.ProviderRef}, nil
+		}
+	}
+	return provider.BranchState{}, nil
 }
 
 func (f *fakeDB) Inventory(context.Context) ([]provider.Resource, error) { return nil, nil }
@@ -132,6 +150,7 @@ func (p *fakeDBProvider) Open(
 
 // fakeRT is a runtime that records what it was asked to do.
 type fakeRT struct {
+	mu   sync.Mutex
 	name string
 	ups  []provider.EnvSpec
 	down []string
@@ -144,7 +163,9 @@ func (f *fakeRT) Capabilities() provider.RuntimeCaps {
 }
 
 func (f *fakeRT) Up(_ context.Context, spec provider.EnvSpec) (provider.Env, error) {
+	f.mu.Lock()
 	f.ups = append(f.ups, spec)
+	f.mu.Unlock()
 	// Journalled before it is created, the same order a real runtime uses, so
 	// that an interrupt leaves something Down can remove.
 	for _, svc := range spec.Services {
@@ -165,6 +186,8 @@ func (f *fakeRT) Up(_ context.Context, spec provider.EnvSpec) (provider.Env, err
 }
 
 func (f *fakeRT) Down(_ context.Context, envID string) (provider.Teardown, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.down = append(f.down, envID)
 	return provider.Teardown{Removed: 1}, nil
 }

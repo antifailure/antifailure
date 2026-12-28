@@ -51,7 +51,7 @@ var foreignFields = map[string]answerFields{
 	},
 	"compare_with_previous_release": {
 		names: fields("detail.baseline_ref detail.candidate_ref"),
-		prose: fields("detail.baseline_how detail.not_compared[] detail.notes[]"),
+		prose: fields("detail.baseline_how detail.baseline_environment_left[] detail.not_compared[] detail.notes[]"),
 	},
 	"describe_control_plane_account": {
 		names: fields("control_plane expires_at login model_providers.budgets[].period " +
@@ -141,7 +141,7 @@ var foreignFields = map[string]answerFields{
 	},
 	"prepare_golden": {
 		names: fields("detail.action"),
-		prose: fields("detail.published_to"),
+		prose: fields("detail.published_to detail.publish_error"),
 	},
 	"read_captured_messages": {
 		prose: fields("messages[].subject messages[].body"),
@@ -186,7 +186,7 @@ var foreignFields = map[string]answerFields{
 			"detail.scenarios[].assertions[].scope detail.scenarios[].refused_as_unsafe[] " +
 			"detail.source detail.limits[].limit"),
 		prose: fields("detail.errors_by_reason{} detail.scenarios[].scenario detail.scenarios[].description detail.scenarios[].detail " +
-			"detail.scenarios[].assertions[].name detail.scenarios[].assertions[].detail"),
+			"detail.scenarios[].assertions[].name detail.scenarios[].assertions[].detail detail.base_environment_left[]"),
 	},
 	"run_sql_workload": {
 		names: fields("detail.lock_contention.blocking_pairs[].lock_type " +

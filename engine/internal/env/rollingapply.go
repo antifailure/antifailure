@@ -90,11 +90,34 @@ func (o *Orchestrator) migrateUnder(
 		up.cold = "the previous release was not in use when the new migrations ran, because none of its " +
 			"start pages opened. A break that only a running copy shows would be missed"
 	}
+	// The personas are signed in by now, and their sessions have to stay. So a table that
+	// was emptied before keeps its rows, and what the migrations bring to light is emptied.
+	// A row that they add to such a table can be anybody's.
+	rules := up.rules
+	rules.Ours = up.emptied.Names()
+	before, err := o.emptySessionsBy(ctx, s, up.branch, rules, true)
+	if err != nil {
+		return blocked(err.Error())
+	}
 	c, cancel := context.WithTimeout(ctx, migrateLimit)
 	defer cancel()
 	applied, err := o.applyPending(c, s, in.Set, up.branch, up.direct, up.applied)
 	if err != nil {
 		return blocked("while the previous release was running, " + err.Error())
+	}
+	rules.Before = before.Ours
+	after, err := o.emptySessionsBy(ctx, s, up.branch, rules, true)
+	if err != nil {
+		return blocked(err.Error())
+	}
+	if views := append(before.Views, after.Views...); len(views) > 0 {
+		return blocked("while the previous release was running, a stored view was " + viewsNotCleaned(views))
+	}
+	for _, t := range after.Ours {
+		if t.Added > 0 {
+			return blocked(fmt.Sprintf("while the migrations ran, %d rows in %s were added or changed. They can be real people's sessions, "+
+				"so the previous release was not used any further", t.Added, t.Table))
+		}
 	}
 	if in.Set.SQLAvailable() {
 		if len(applied) == 0 {

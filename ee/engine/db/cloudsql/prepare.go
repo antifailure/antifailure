@@ -79,17 +79,17 @@ func selectAdministrator(configured string, users []user) (string, error) {
 // Google documents both user types and the IAM flag's effect:
 // https://docs.cloud.google.com/sql/docs/postgres/admin-api/rest/v1beta4/users
 // https://docs.cloud.google.com/sql/docs/postgres/iam-authentication
-func (p *Provider) prepareCredentials(ctx context.Context, name string) (secret.Value, error) {
-	return p.prepareCredentialPolicy(ctx, name, false)
+func (p *Provider) prepareCredentials(ctx context.Context, name string, mayWrite func(context.Context, secret.Value) error) (secret.Value, error) {
+	return p.prepareCredentialPolicy(ctx, name, false, mayWrite)
 }
 
 // Post-hook checks must not reset an unchanged password: inherited reuse and
 // minimum-change-interval policies can legitimately reject that second write.
 func (p *Provider) reassertCredentials(ctx context.Context, name string) (secret.Value, error) {
-	return p.prepareCredentialPolicy(ctx, name, true)
+	return p.prepareCredentialPolicy(ctx, name, true, nil)
 }
 
-func (p *Provider) prepareCredentialPolicy(ctx context.Context, name string, reuse bool) (secret.Value, error) {
+func (p *Provider) prepareCredentialPolicy(ctx context.Context, name string, reuse bool, mayWrite func(context.Context, secret.Value) error) (secret.Value, error) {
 	in, err := p.api.getInstance(ctx, name)
 	if err != nil {
 		return secret.Value{}, err
@@ -132,6 +132,11 @@ func (p *Provider) prepareCredentialPolicy(ctx context.Context, name string, reu
 	connection, err := p.secureConnString(ctx, in, admin, p.branchPassword(name), pickDatabase(p.opts.Database, found))
 	if err != nil {
 		return secret.Value{}, err
+	}
+	if mayWrite != nil {
+		if err := mayWrite(ctx, connection); err != nil {
+			return secret.Value{}, err
+		}
 	}
 	rotate := true
 	if reuse {

@@ -261,6 +261,9 @@ const (
 	AFDB051 Code = "AF-DB-051"
 	// Antifailure could not reach {target} ({detail}).
 	AFDB052 Code = "AF-DB-052"
+	// The sessions of real people could not be removed from the copy of
+	// the database, so the copy is not used: {reason}
+	AFDB053 Code = "AF-DB-053"
 
 	// Detection
 	// No application could be found in {path}.
@@ -1514,6 +1517,15 @@ var catalog = map[Code]Entry{
 		Docs:      "providers/databases",
 		Retryable: false,
 		ExitCode:  ExitProvider,
+	},
+	AFDB053: {
+		Code:      AFDB053,
+		Area:      "DB",
+		Message:   "The sessions of real people could not be removed from the copy of the database, so the copy is not used: {reason}",
+		NextStep:  "Fix the cause and run again. If a table refers to a session table, add it to auth.sessions in antifailure.yaml to empty it as well. If a permission is missing, let the database user truncate the table.",
+		Docs:      "guides/personas",
+		Retryable: false,
+		ExitCode:  ExitFailure,
 	},
 	AFDET001: {
 		Code:      AFDET001,

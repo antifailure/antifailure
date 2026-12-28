@@ -707,6 +707,7 @@ const defaultTuning = `{
         "oracle.ignore.fields[]": "$.field",
         "oracle.probes[].method": "POST",
         "personas[].email": "person@example.com",
+        "auth.keep_sessions": ["kept_table"],
         "diversity.personalities[].id": "skeptic",
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
@@ -794,6 +795,7 @@ const defaultTuning = `{
         "oracle.ignore.fields[]": "$.field",
         "oracle.probes[].method": "POST",
         "personas[].email": "person@example.com",
+        "auth.keep_sessions": ["kept_table"],
         "diversity.personalities[].id": "skeptic",
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
@@ -873,6 +875,7 @@ const defaultTuning = `{
         "oracle.ignore.fields[]": "$.field",
         "oracle.probes[].method": "POST",
         "personas[].email": "person@example.com",
+        "auth.keep_sessions": ["kept_table"],
         "diversity.personalities[].id": "skeptic",
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
@@ -959,6 +962,7 @@ const defaultTuning = `{
         "oracle.ignore.fields[]": "$.field",
         "oracle.probes[].method": "POST",
         "personas[].email": "person@example.com",
+        "auth.keep_sessions": ["kept_table"],
         "diversity.personalities[].id": "skeptic",
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
@@ -1738,7 +1742,10 @@ func TestSchemaConstraintReport(t *testing.T) {
 // each. always is pinned to false in every base, because the timeout pinned
 // beside it contradicts it and the validator refuses the pair.
 // The public URL flag adds a type. The create command adds a type and a length limit.
-const wantConstraints = 1021
+//
+// 1025 is that plus auth.keep_sessions: an array, its length, and its strings with
+// theirs. All four come back ENFORCED.
+const wantConstraints = 1025
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

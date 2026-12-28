@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/antifailure/antifailure/ee/engine/db/managed/tagged"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
@@ -256,7 +257,7 @@ func (p *Provider) finishBranch(ctx context.Context, srv *server) error {
 	if srv.Tags[preparedTagKey] == p.preparationReceipt(srv) {
 		return nil
 	}
-	if _, err := p.prepare(ctx, srv.Name); err != nil {
+	if _, err := p.prepare(ctx, srv.Name, nil); err != nil {
 		return err
 	}
 	tags := make(map[string]string, len(srv.Tags)+1)
@@ -349,6 +350,17 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provi
 	}
 	return p.connString(host, p.port(), adminLoginOf(s, p.opts.AdminUser),
 		p.branchPassword(name), database), nil
+}
+
+// BranchByRef implements provider.BranchFinder.
+func (p *Provider) BranchByRef(ctx context.Context, b provider.Branch, _ string) (provider.BranchState, error) {
+	return tagged.BranchByRef(ctx, b, "the resource group "+p.opts.ResourceGroup, func(ctx context.Context, name string) (bool, error) {
+		_, err := p.api.getServer(ctx, name)
+		if notFound(err) {
+			return false, nil
+		}
+		return err == nil, err
+	}, p.Inventory)
 }
 
 // Inventory lists everything this provider currently holds.

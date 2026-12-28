@@ -207,6 +207,17 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^Git LFS pointers read: \d+\. `), "the files they stand for are not in git"},
 	{regexp.MustCompile(`^the (database|MySQL server|ClickHouse server) \S+ was started by an older af, (with a password that is public|without a limit on the kinds of table)\. `), "every check ran, and this says how to close the database"},
 	{regexp.MustCompile(`^the side-effect base environment is still up`), "the comparison ran, and something was left behind"},
+	{regexp.MustCompile(`^emptied: `), "the sessions are gone, and this is how many there were"},
+	{regexp.MustCompile(`^removed with those sessions: `), "the project's own foreign key says so"},
+	{regexp.MustCompile(`^kept without the reference to a session: `), "the rows are there, and the sessions are gone"},
+	{regexp.MustCompile(`^tokens cleared: `), "the tokens are gone, and this is how many there were"},
+	{regexp.MustCompile(`^emptied only after your services had started: `), "the sessions are gone, and this says when"},
+	{regexp.MustCompile(`^not emptied: .*, because auth\.keep_sessions keeps it$`), "the project keeps the table"},
+	{regexp.MustCompile(`^not emptied: .* may hold real people's sessions`), "the tables were read, and only the project knows what is in these"},
+	{regexp.MustCompile(`^not recorded: what was emptied when the masked copy was made`), "the database of the app copy was emptied all the same"},
+	{regexp.MustCompile(`^not cleared: `), "the columns were read, and only the project knows what is in these"},
+	{regexp.MustCompile(`^no such table in this copy: .*, named in auth\.sessions`), "the database was asked, and only the project knows what the name was for"},
+	{regexp.MustCompile(`^a migration renamed or removed .*, which auth\.sessions names`), "the table was emptied before the migration ran"},
 }
 
 // namesFiles opens the lines that name files no check has read. They are printed

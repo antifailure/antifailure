@@ -43,6 +43,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -269,7 +270,7 @@ func (p *Provider) Close() error { return nil }
 // which a half built golden is visible as one, and a failure at any earlier
 // step deletes the candidate rather than leaving a branchable copy of unmasked
 // production behind.
-func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (provider.GoldenVersion, error) {
+func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (_ provider.GoldenVersion, failed error) {
 	if !p.Capabilities().Supports(spec.Version) {
 		return provider.GoldenVersion{}, aferrors.Coded(aferrors.AFDB003,
 			"found", strconv.Itoa(spec.Version),
@@ -300,7 +301,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	// would be the worst possible outcome this function has.
 	published := false
 	defer func() {
-		if !published {
+		if !published && !errors.Is(failed, provider.ErrKeepDatabase) {
 			p.discard(context.WithoutCancel(ctx), candidate.ID, candidateName, parent.ID)
 		}
 	}()
@@ -313,6 +314,9 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	}
 	conn, err := p.checkedURI(ctx, candidate.ID, candidateName, "")
 	if err != nil {
+		return provider.GoldenVersion{}, err
+	}
+	if err := spec.AskToWrite(ctx, conn); err != nil {
 		return provider.GoldenVersion{}, err
 	}
 	if err := p.waitReady(ctx, conn); err != nil {
@@ -605,6 +609,37 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 		return &provider.LeftAloneError{Names: left}
 	}
 	return nil
+}
+
+// BranchByRef implements provider.BranchFinder.
+func (p *Provider) BranchByRef(ctx context.Context, b provider.Branch, _ string) (provider.BranchState, error) {
+	state := provider.BranchState{Account: "the project " + p.client.OrgID + "/" + p.client.ProjectID}
+	found, err := p.client.GetBranch(ctx, b.ProviderRef)
+	if NotFound(err) {
+		// A project that this key does not reach gives the same answer. Every project that it
+		// does reach has a branch.
+		all, err := p.client.ListBranches(ctx)
+		if err != nil {
+			return state, err
+		}
+		if len(all) == 0 {
+			return state, errors.New("db.xata: the project lists no branch at all")
+		}
+		i := slices.IndexFunc(all, func(x Branch) bool { return x.ID == b.ProviderRef })
+		if i < 0 {
+			return state, nil
+		}
+		found = all[i]
+	} else if err != nil {
+		return state, err
+	}
+	if found.ID != b.ProviderRef || found.Name == "" {
+		return state, errors.New("db.xata: the answer about the branch " + b.ProviderRef + " cannot be read")
+	}
+	state.There, state.Name = true, found.Name
+	state.Renamed = found.Name != PrefixEnv+branchSafe(b.EnvID)
+	state.Main = found.Parent() == ""
+	return state, nil
 }
 
 // DestroySearchesAccount says that Destroy without a Xata branch id deletes
