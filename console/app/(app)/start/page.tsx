@@ -11,6 +11,7 @@ import { OPTIONS, guideFor, type Guide, type Path } from "@/lib/start";
 import { describeSetup, type RepositorySetup } from "@/lib/setup";
 import {
   BENEFITS,
+  CHECKOUT_TAG,
   CONTACT,
   COVER,
   LIMIT_LABELS,
@@ -335,12 +336,14 @@ function TierStep({
                         {tier.label}
                       </span>
                       <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-dim">
-                        {current ? "Current plan" : tier.tag}
+                        {current ? "Current plan" : availability.ends === "checkout" ? CHECKOUT_TAG : tier.tag}
                       </span>
                     </span>
-                    <span className="mt-2.5 block max-w-[62ch] text-[13px] leading-5 text-muted">
-                      {tier.detail}
-                    </span>
+                    {availability.ends !== "checkout" ? (
+                      <span className="mt-2.5 block max-w-[62ch] text-[13px] leading-5 text-muted">
+                        {tier.detail}
+                      </span>
+                    ) : null}
                     {/* The six limits as a figure grid: the number first and
                         large, the label under it, tabular so the columns
                         line up across the three cards. Two rows of three
@@ -707,12 +710,11 @@ export default function StartPage() {
   // told the plan is an owner's to do rather than shown a refusal.
   const billing = useApi<BillingFacts | null>(async () => {
     if (!mayBill) return null;
-    const current = await query<{ configured: boolean; plans: string[]; arrangedPlans?: string[] }>(
-      "subscriptions.current",
-    );
+    const current = await query<BillingFacts>("subscriptions.current");
     return {
       configured: current.configured,
       plans: current.plans ?? [],
+      prices: current.prices,
       arrangedPlans: current.arrangedPlans ?? [],
     };
   }, [mayBill]);

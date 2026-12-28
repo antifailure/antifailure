@@ -23,6 +23,8 @@
 
 import { PATHS, isPath, type Choice, type Path } from "./start.ts";
 import type { RepositorySetup } from "./setup.ts";
+import { planPriceNote } from "./subscription.ts";
+import type { PlanPrices } from "./subscription.ts";
 
 /* -------------------------------------------------------------------------
  * Step one: where
@@ -62,8 +64,7 @@ export function isTier(value: unknown): value is TierName {
  * reads those three sources and fails when any number here drifts, so the tier
  * step cannot quietly show a limit the control plane no longer applies.
  *
- * No price. The pricing page's bands are marked illustrative and Stripe holds
- * the real one, so the number a person sees is the one on the checkout page.
+ * Prices come from Stripe when the owner opens this step.
  */
 export interface Tier {
   name: TierName;
@@ -82,6 +83,8 @@ export interface Tier {
   };
 }
 
+export const CHECKOUT_TAG = "Bought after setup";
+
 export const TIERS: readonly Tier[] = [
   {
     name: "free",
@@ -93,8 +96,8 @@ export const TIERS: readonly Tier[] = [
   {
     name: "team",
     label: "Team",
-    tag: "Bought after setup",
-    detail: "A flat fee per organization, not per person. Bought here through Stripe, after setup.",
+    tag: CHECKOUT_TAG,
+    detail: "One price for the whole organization, up to 50 members.",
     limits: { environments: 25, goldens: 10, artifactGigabytes: 50, seats: 50, retentionDays: 90, perRunHours: 168 },
   },
   {
@@ -135,14 +138,13 @@ export function formatLimit(tier: Tier, key: keyof Tier["limits"]): string {
 }
 
 /**
- * What subscriptions.current says about this control plane, reduced to the
- * three facts the tier step needs. `plans` are the paid plans it can sell,
- * meaning a Stripe price exists; `arrangedPlans` are the paid plans it knows
- * and does not sell, which is Enterprise on the hosted plane.
+ * What subscriptions.current says about this control plane.
+ * Only entries in `plans` can open checkout. A quote may be missing for any of them.
  */
 export interface BillingFacts {
   configured: boolean;
   plans: readonly string[];
+  prices?: PlanPrices;
   arrangedPlans: readonly string[];
 }
 
@@ -236,7 +238,7 @@ export function tierAvailability(
       if (facts.plans.includes(tier)) {
         return {
           selectable: true,
-          note: "The price and the card are on Stripe's checkout page, which opens after setup. Nothing is charged before then.",
+          note: `${planPriceNote(facts.prices?.[tier])} Nothing is charged until you finish checkout after setup.`,
           ends: "checkout",
         };
       }

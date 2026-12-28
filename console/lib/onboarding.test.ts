@@ -152,9 +152,7 @@ test("a limit is written with its unit, and a bare count without one", () => {
 });
 
 test("each tier carries a short tag saying how it is come by, and the tag is never a price", () => {
-  // The site says what paying starts at and that the rest depends on the customer,
-  // and subscriptions.current exposes no amount, so the metadata beside the
-  // name says how the plan arrives and never what it costs.
+  // Only the checkout note can quote a live price.
   assert.deepEqual(
     TIERS.map((tier) => tier.tag),
     ["No card", "Bought after setup", "Arranged with a person"],
@@ -223,10 +221,26 @@ test("a plan with a price ends at checkout, a plan without one ends at the conta
   const team = tierAvailability("team", { ...owner, billing: hosted });
   assert.deepEqual([team.selectable, team.ends], [true, "checkout"]);
   assert.ok(team.note.includes("Nothing is charged"));
+  assert.ok(team.note.startsWith("Stripe shows the price before you pay."));
   const enterprise = tierAvailability("enterprise", { ...owner, billing: hosted });
   assert.deepEqual([enterprise.selectable, enterprise.ends], [true, "contact"]);
   const unknown = tierAvailability("enterprise", { ...owner, billing: ready({ configured: true, plans: ["team"] }) });
   assert.deepEqual([unknown.selectable, unknown.ends], [false, "environments"]);
+});
+
+test("a checkout note quotes the selected plan even when another plan has no price", () => {
+  const billing: BillingRead = {
+    status: "ready",
+    facts: {
+      configured: true,
+      plans: ["team", "enterprise"],
+      arrangedPlans: [],
+      prices: { enterprise: { amount: 4200, currency: "usd", interval: "year", intervalCount: 1 } },
+    },
+  };
+  const context = { ...owner, billing };
+  assert.ok(tierAvailability("enterprise", context).note.startsWith("$42 a year for the whole organization."));
+  assert.ok(tierAvailability("team", context).note.startsWith("Stripe shows the price before you pay."));
 });
 
 test("an organization already on a paid plan keeps it, and every other tier is a Plan page matter", () => {
