@@ -1138,10 +1138,17 @@ func TestLockContentionInsideTheRunIsSeenAndBothStatementsAreNamed(t *testing.T)
 			continue
 		}
 		require.Equal(t, "bump the counter", w.BlockedTransaction)
-		require.True(t, w.BlockingInRun,
-			"the holder was one of this run's own clients and was reported as a stranger")
 		require.Positive(t, w.Waits)
 		require.Positive(t, w.WaitedMS)
+		// The lock can be let go between the two reads of one sample. The server then
+		// names nobody, and the report says so. That is no stranger, and it is not what
+		// this test asks for either: found below still needs a holder with a name.
+		if !w.BlockingNamed {
+			require.Falsef(t, w.BlockingInRun, "nobody was named, and yet it was one of ours: %+v", w)
+			continue
+		}
+		require.Truef(t, w.BlockingInRun,
+			"the holder was one of this run's own clients and was reported as a stranger: %+v", w)
 		// A row conflict queues on the holder's transaction id, and a second
 		// waiter queues behind the first on a tuple lock. Either is the truth
 		// about this mix and neither is a relation lock, which is the whole
