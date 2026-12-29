@@ -356,15 +356,17 @@ export async function find(pw: PWPage, want: { readonly name: string; readonly r
  *
  *  The way to a page is learned on a laptop, where the links stand beside the
  *  page. On a phone they are behind a button, and every page after the first was
- *  reported as one that could not be reached. */
+ *  reported as one that could not be reached. When a page was too slow to open its menu,
+ *  nobody knows what is in it, and that is the error, which ranOut knows. */
 export async function reach(pw: PWPage, want: { readonly name: string; readonly role?: Control['role']; readonly nth?: number }): Promise<Locator> {
   const missing = await find(pw, want).then((found) => ({ found }), (error: unknown) => ({ error }));
   if ('found' in missing) return missing.found;
+  let slow: unknown;
   for (const menu of await menus(pw)) {
     // Opening one menu can take the button of the next one away.
     const button = await find(pw, menu).catch(() => undefined);
     if (!button) continue;
-    await button.click({ timeout: 2_000 }).catch(() => undefined);
+    await click(button, 2_000).catch((e: unknown) => { if (ranOut(e)) slow ??= e; });
     for (let look = 0; look < 6; look++) {
       const found = await find(pw, want).catch(() => undefined);
       if (found) return found;
@@ -372,7 +374,7 @@ export async function reach(pw: PWPage, want: { readonly name: string; readonly 
     }
     await pw.keyboard.press('Escape');
   }
-  throw missing.error;
+  throw slow ?? missing.error;
 }
 
 /** What a button that opens a menu is called, and nothing else a menu can have
