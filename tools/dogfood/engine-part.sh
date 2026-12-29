@@ -8,6 +8,7 @@ set -euo pipefail
 name="${1:?the planted bug}" parts="${2:?how many parts}"
 cd "$(dirname "$0")/../.."
 test="$(awk -v n="$name" '$1 == n { print $2 }' tools/dogfood/planted/reasons.txt)"
+test="${test%%/*}" # a part of a test runs where the test does
 [[ "$test" == Test* ]] || { echo "planted/reasons.txt names no Go test for $name" >&2; exit 1; }
 file="$(grep -rl --include='*_test.go' "^func $test(" engine || true)"
 [ -n "$file" ] && [ "$(wc -l <<< "$file")" -eq 1 ] || { echo "$test is not in exactly one file: ${file:-none}" >&2; exit 1; }

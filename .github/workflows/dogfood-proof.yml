@@ -62,7 +62,6 @@ jobs:
         plant:
           - runner-flaky-is-a-pass
           - runner-crash-hides-a-failure
-          - engine-golden-is-cut-short
           - engine-audit-reaches-no-sink
           - enterprise-one-masked-column-is-enough
           - enterprise-old-approval-still-counts
@@ -85,6 +84,7 @@ jobs:
         plant:
           - engine-shared-host-is-reached
           - engine-dead-run-passes
+          - engine-golden-is-cut-short
     uses: ./.github/workflows/dogfood-engine.yml
     with:
       plant: ${{ matrix.plant }}
