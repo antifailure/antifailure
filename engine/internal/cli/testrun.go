@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -258,6 +259,7 @@ type testDocument struct {
 type findingJSON struct {
 	Rule   string `json:"rule"`
 	Level  string `json:"level"`
+	Older  bool   `json:"older,omitempty"`
 	Title  string `json:"title"`
 	Where  string `json:"where,omitempty"`
 	Detail string `json:"detail,omitempty"`
@@ -272,7 +274,8 @@ func ownFindings(run report.Run) []report.Finding {
 		case f.Level == report.LevelIgnore,
 			f.Rule == ruleWorkflowsUnverified, f.Rule == ruleCheckFailed, f.Rule == ruleUnevaluated,
 			f.Rule == env.RuleMustHappen, f.Rule == env.RuleInvariantHealed,
-			strings.HasPrefix(f.Rule, "ui."):
+			// The raw inspection has no answer from the target branch.
+			strings.HasPrefix(f.Rule, "ui.") && !f.Older:
 			continue
 		}
 		out = append(out, f)
@@ -339,12 +342,12 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 		if stopped != nil {
 			exit := fileExit(out.files)
 			if exit == nil {
-				if len(out.files) == 0 {
+				if len(out.files) == 0 && !slices.ContainsFunc(out.Run.Findings, func(f report.Finding) bool { return f.Older }) {
 					return stopped
 				}
 				exit = silent(stopped)
 			}
-			// One document with the file findings and what stopped the run.
+			// Keep the findings even when the tasks stopped before the inspection did.
 			doc := documentOf(rep, out, out.clean)
 			doc.NotChecked = append(doc.NotChecked, stopped.Error())
 			if err := e.Out.JSON(doc); err != nil {
@@ -430,7 +433,7 @@ func documentOf(rep *env.TestReport, out *checked, clean func(string) string) te
 	}
 	for _, f := range ownFindings(out.Run) {
 		doc.Findings = append(doc.Findings, findingJSON{
-			Rule: f.Rule, Level: string(f.Level), Title: f.Title, Where: f.Where, Detail: f.Says(), Fix: f.Fix,
+			Rule: f.Rule, Level: string(f.Level), Older: f.Older, Title: f.Title, Where: f.Where, Detail: f.Says(), Fix: f.Fix,
 		})
 	}
 	if answered(out) {
@@ -531,17 +534,26 @@ func printFindings(e *Env, findings []report.Finding) {
 	if len(findings) == 0 {
 		return
 	}
-	e.Out.Section("Problems")
-	for _, level := range []report.Level{report.LevelFail, report.LevelWarn} {
+	section := ""
+	for _, group := range []struct {
+		level   report.Level
+		older   bool
+		section string
+		symbol  string
+	}{
+		{report.LevelFail, false, "Problems", e.Out.S(StyleBad, SymbolFail)},
+		{report.LevelWarn, false, "Problems", e.Out.S(StyleWarn, SymbolWarn)},
+		{report.LevelWarn, true, "Older problems", e.Out.S(StyleDim, "older")},
+	} {
 		for _, f := range findings {
-			if f.Level != level {
+			if f.Level != group.level || f.Older != group.older {
 				continue
 			}
-			symbol := e.Out.S(StyleBad, SymbolFail)
-			if level == report.LevelWarn {
-				symbol = e.Out.S(StyleWarn, SymbolWarn)
+			if section != group.section {
+				section = group.section
+				e.Out.Section(section)
 			}
-			e.Out.Printf("  %s %s\n", symbol, e.Out.Wrap(f.Title, 4))
+			e.Out.Printf("  %s %s\n", group.symbol, e.Out.Wrap(f.Title, 4))
 			if f.Where != "" {
 				e.Out.Printf("      %s\n", e.Out.S(StyleDim, f.Where))
 			}

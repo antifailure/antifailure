@@ -376,7 +376,7 @@ func safeWorkflowFindings(in []report.Finding) FindingPage {
 	out := make([]report.Finding, 0, len(in))
 	for _, f := range in {
 		out = append(out, report.Finding{
-			Rule: f.Rule, Level: f.Level, Count: f.Count,
+			Rule: f.Rule, Level: f.Level, Count: f.Count, Older: f.Older,
 			Title: safeProse(f.Title, 300), Detail: safeProse(f.Detail, maxDetailBytes),
 			Fix: safeProse(f.Fix, 400), Where: safeProse(f.Where, 200),
 		})

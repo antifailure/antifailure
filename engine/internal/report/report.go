@@ -822,6 +822,8 @@ func (r Run) passHeadline() string {
 			// Every check failed and the policy ignores the rule, so the verdict is
 			// a pass and the headline must not claim the checks passed.
 			lead = fmt.Sprintf("%s failed, and policy.check_failed does not count them", plural(failed, "check", "checks"))
+		case passed == 0 && r.InterfaceInspected:
+			lead = "The interface was checked"
 		case passed == 1:
 			lead = "The check passed"
 		default:

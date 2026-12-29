@@ -41,6 +41,13 @@ func TestOnlyWhatTheTargetBranchShowsTooIsLetOff(t *testing.T) {
 		require.Len(t, got, 1)
 		require.Equal(t, tc.level, got[0].Level, "%s %s", tc.kind, tc.before)
 		require.Contains(t, got[0].Detail, tc.says)
+		older := tc.before == uiinspect.BeforeSeen
+		require.Equal(t, older, got[0].Older, "%s %s", tc.kind, tc.before)
+		require.True(t, got[0].FromPage)
+		data, err := json.Marshal(got[0])
+		require.NoError(t, err)
+		require.Equal(t, older, strings.Contains(string(data), `"older":true`))
+		require.NotContains(t, string(data), `"older":false`)
 		// What does not work, and may be older, has no answer. It is never a pass.
 		require.Equal(t, tc.before == uiinspect.BeforeUnknown && tc.kind != "low_contrast" && tc.kind != "page_overflow", got[0].NotChecked, "%s %s", tc.kind, tc.before)
 	}
@@ -75,6 +82,7 @@ func TestWhatLooksWrongAndWasNotComparedIsOpenForTwoReasons(t *testing.T) {
 		{"something else", uiinspect.BeforeNotSeen, false},
 	} {
 		got := first(tc.aside, tc.other)
+		require.False(t, got.Older, "%s %s", tc.aside, tc.other)
 		require.Equal(t, tc.open, got.NotChecked, "%s %s", tc.aside, tc.other)
 		require.Equal(t, report.LevelWarn, got.Level, "%s %s", tc.aside, tc.other)
 	}
@@ -97,7 +105,57 @@ func TestWithoutAComparisonEverythingBlocksAndTheReasonIsSaid(t *testing.T) {
 	r := &uiinspect.Report{Verdict: "fail", NotCompared: "the change touches the manifest", Findings: []uiinspect.Finding{finding("low_contrast", "defect", "/a")}}
 	got := uiinspect.Findings(r, nil, report.Configure(nil))
 	require.Equal(t, report.LevelFail, got[0].Level)
+	require.False(t, got[0].Older)
 	require.Contains(t, got[0].Detail, "The target branch was not asked, because the change touches the manifest.")
+}
+
+func TestAnUncheckedProblemIsNeverOlder(t *testing.T) {
+	r := answered("uncaught_error", uiinspect.BeforeSeen)
+	r.Unruled = []string{"script.example.test"}
+	r.Findings[0].Measured = map[string]any{"without": r.Unruled[0]}
+	got := uiinspect.Findings(r, nil, report.Configure(nil))
+	require.Len(t, got, 1)
+	require.True(t, got[0].NotChecked)
+	require.False(t, got[0].Older)
+	run := report.Run{InterfaceInspected: true, Findings: got}
+	require.Equal(t, report.MayMergeUnknown, run.Answer().MayMerge)
+	require.NotContains(t, run.Markdown(), "Older problems")
+}
+
+func TestAWarningAloneDoesNotProveTheProblemIsOlder(t *testing.T) {
+	r := answered("low_contrast", uiinspect.BeforeSeen)
+	r.Findings = append(r.Findings, finding("page_overflow", "defect", "/b"))
+	policy := report.Configure(&schema.Policy{UI: schema.PolicyWarn})
+	got := uiinspect.Findings(r, nil, policy)
+	require.Len(t, got, 2)
+	require.True(t, got[0].Older)
+	require.False(t, got[1].Older)
+	run := report.Run{InterfaceInspected: true, Findings: got}
+	require.Equal(t, report.VerdictWarn, run.Verdict())
+	require.Contains(t, run.Comment(), "1 warning, 1 older problem")
+}
+
+func TestOnlyTheNewProblemStopsTheMerge(t *testing.T) {
+	r := answered("low_contrast", uiinspect.BeforeSeen)
+	r.Findings = append(r.Findings, answered("dead_control", uiinspect.BeforeNotSeen).Findings[0])
+	policy := report.Configure(nil)
+	run := report.Run{InterfaceInspected: true, Findings: uiinspect.Findings(r, nil, policy)}
+	require.Len(t, run.Findings, 2)
+	fail, warn := run.Counts()
+	require.Equal(t, 1, fail)
+	require.Zero(t, warn)
+	require.Equal(t, report.VerdictFail, run.Verdict())
+	require.Equal(t, report.MayMergeNo, run.Answer().MayMerge)
+	require.Equal(t, "Dead control on /a", run.Headline())
+	above, below, ok := strings.Cut(run.Comment(), "<details>")
+	require.True(t, ok)
+	require.Contains(t, above, "Not ready to merge")
+	require.Contains(t, above, "1 problem to fix.")
+	require.Contains(t, above, "ui.dead_control")
+	require.NotContains(t, above, "ui.low_contrast")
+	require.Contains(t, below, "ui.low_contrast")
+	require.NotContains(t, below, "ui.dead_control")
+	require.NotContains(t, below, "**Warnings**")
 }
 
 func TestTheReasonIsCleanedLikeEveryOtherText(t *testing.T) {

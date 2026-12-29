@@ -2463,7 +2463,7 @@ than before, or a mistake in how something looks.
 ## What fails the check
 
 A defect the change can reach fails it. A defect on a page the change does not
-reach was there before, so it is a warning, and so is anything smaller than a
+reach is a warning, and so is anything smaller than a
 defect. When files changed and none can be tied to a page, or the change could not
 be read, every page counts as reached.
 
@@ -2474,7 +2474,7 @@ check, and it is removed afterwards.
 
 | The target branch | The check |
 | --- | --- |
-| Shows the same defect, on the same page and screen, in the same situation | A warning that says it was there before |
+| Shows the same defect, on the same page and screen, in the same situation | Listed under [Older problems](/docs/concepts/verdicts#warn-is-a-real-finding) |
 | Has no such page or control | Fails, and says that it is new |
 | Does not show it in two looks, and your change shows it in two more | Fails, and says that it is new |
 | Does not show it, and your change shows it in one of two more looks | Two more looks at the target branch decide |
@@ -2492,8 +2492,8 @@ The first defect that is certain to be new ends the questions, because it fails 
 by itself. Whatever was not compared by then is listed under "Could not be checked" with
 that reason. It is compared in the next run, once the new one is gone or ignored.
 
-A host that no egress rule names is treated the same way: one the target branch asked for
-as well is a warning. When nothing differs from the target branch, every such host is one.
+A host that no egress rule names still gives a warning if the target branch asked for it
+too. When nothing differs from the target branch, every such host gives a warning.
 
 Nothing is let off when both sides would run what the change did, because then the target
 branch cannot say what it was like before. That is so when the change touches
@@ -4986,6 +4986,10 @@ somebody can see it, rather than being a silence nobody chose.
 ` + "`" + `warn` + "`" + ` is the middle level: something true about this change that is not worth
 blocking a merge over. A migration that rewrites a table of four hundred rows
 is worth a line in the comment and is not worth stopping a release for.
+
+The report lists a page problem under **Older problems** when the same check
+finds it on that page on the target branch too. It does not count as a warning
+or affect the verdict.
 
 Which findings warn and which fail is yours to set. Nothing about the split is
 hardcoded.

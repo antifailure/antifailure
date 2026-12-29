@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -308,7 +309,9 @@ func nextAfterCheck(a changeAnswer, findings FindingPage) []string {
 	switch a.MayMerge {
 	case report.MayMergeYes:
 		next = append(next, "Nothing here stops the merge.")
-		if findings.Total > 0 {
+		if len(findings.more) > 0 || slices.ContainsFunc(findings.Items, func(f Finding) bool { return f.Older }) {
+			next = append(next, "Read the findings. Those marked older were also on the target branch.")
+		} else if findings.Total > 0 {
 			next = append(next, "Read the warnings in findings.")
 		}
 	case report.MayMergeNo:
@@ -366,7 +369,7 @@ func changeFindings(run report.Run) FindingPage {
 	for _, f := range run.Findings {
 		text := checkFindingText(f)
 		in = append(in, report.Finding{
-			Rule: checkedRule(f.Rule), Level: checkedLevel(f.Level), Count: f.Count, NotChecked: f.NotChecked,
+			Rule: checkedRule(f.Rule), Level: checkedLevel(f.Level), Count: f.Count, NotChecked: f.NotChecked, Older: f.Older,
 			Title: text.says, Fix: text.do, Where: placeOf(f.Rule, f.Where), Detail: faultDetail(f, exitOf(f, run.Checks)),
 		})
 	}

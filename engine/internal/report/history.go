@@ -493,7 +493,8 @@ func (c *Comparison) sentences(checks []HistoryCheck) string {
 	places := map[string][]string{}
 	for _, check := range checks {
 		said := c.sentence(check.Key)
-		if check.Of.NewHere {
+		// A past run may have missed a problem both copies showed today.
+		if check.Of.NewHere || check.Of.Older && c.Relations[check.Key] != "known" {
 			said = ""
 		} else if check.Of.Uncompared && c.Relations[check.Key] == "known" {
 			did := " This service already crashed "

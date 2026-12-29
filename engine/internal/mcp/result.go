@@ -92,6 +92,7 @@ type Result struct {
 // Finding is one thing the run noticed.
 type Finding struct {
 	NotChecked bool `json:"not_checked,omitempty"`
+	Older      bool `json:"older,omitempty"`
 	// Rule is the manifest key that decides what this finding does, which is
 	// also what somebody greps for six months later.
 	Rule string `json:"rule"`
@@ -116,6 +117,8 @@ type Finding struct {
 // was not shown, and a field that appears only on truncation is a field a
 // caller forgets to check.
 type FindingPage struct {
+	// Older problems beyond the limit travel with the paged evidence.
+	more  []Evidence
 	Items []Finding `json:"items"`
 	Total int       `json:"total"`
 	Shown int       `json:"shown"`
@@ -148,9 +151,10 @@ type Metric struct {
 // derived from an untrusted repository, and are mostly not wanted. A caller
 // that needs one fetches it deliberately.
 type Evidence struct {
-	URI  string `json:"uri"`
-	Kind string `json:"kind"`
-	Note string `json:"note,omitempty"`
+	URI     string   `json:"uri"`
+	Kind    string   `json:"kind"`
+	Note    string   `json:"note,omitempty"`
+	Finding *Finding `json:"finding,omitempty"`
 }
 
 // EvidencePage is one page of evidence references.
@@ -170,8 +174,8 @@ var migrationFile = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,200}$`)
 
 // boundFindings ranks, truncates and reports.
 //
-// Within a level, keep proven failures ahead of gaps. Otherwise retain
-// the order the check produced.
+// Within a level, keep proven failures ahead of gaps. Older problems
+// come last so they cannot push a warning off the page.
 func boundFindings(in []report.Finding) FindingPage {
 	items := make([]Finding, 0, len(in))
 	var missed Finding
@@ -198,7 +202,7 @@ func boundFindings(in []report.Finding) FindingPage {
 		items = append(items, Finding{
 			Rule: f.Rule, Level: string(f.Level), Title: clip(f.Title, 200),
 			Detail: clip(f.Detail, maxDetailBytes), Fix: clip(f.Fix, 300),
-			Where: clip(f.Where, 200), Count: f.Count, NotChecked: f.NotChecked,
+			Where: clip(f.Where, 200), Count: f.Count, NotChecked: f.NotChecked, Older: f.Older,
 		})
 	}
 	if missed.Count > 0 {
@@ -209,6 +213,9 @@ func boundFindings(in []report.Finding) FindingPage {
 		items = append(items, missed)
 	}
 	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Level == items[j].Level && items[i].Older != items[j].Older {
+			return !items[i].Older
+		}
 		if items[i].Level == items[j].Level && items[i].NotChecked != items[j].NotChecked {
 			return !items[i].NotChecked
 		}
@@ -221,6 +228,14 @@ func boundFindings(in []report.Finding) FindingPage {
 		page.Note = fmt.Sprintf(
 			"%d findings were produced and the %d most serious are shown. They are ordered "+
 				"worst first, so the ones left out are not worse than the last one here.", len(items), maxFindings)
+		for i := maxFindings; i < len(items); i++ {
+			if items[i].Older {
+				page.more = append(page.more, Evidence{URI: "af://test", Kind: "older_problem", Finding: &items[i]})
+			}
+		}
+		if len(page.more) > 0 {
+			page.Note += " The remaining older problems are in the evidence pages."
+		}
 		items = items[:maxFindings]
 	}
 	page.Items, page.Shown = items, len(items)

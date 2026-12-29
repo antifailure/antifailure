@@ -202,6 +202,13 @@ func (r Run) restSection(docs string) string {
 	b.WriteString(r.moreQuestions())
 	b.WriteString(r.comparedSection())
 	b.WriteString(r.warningSection(docs))
+	older := r.olderProblems()
+	if len(older) > 0 {
+		b.WriteString("**Older problems**\n\nThe target branch shows these problems too, so they were there before this change and do not count against it.\n\n")
+		for _, f := range older {
+			b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+		}
+	}
 	b.WriteString(r.workflowSection())
 	b.WriteString(r.checksSection())
 	b.WriteString(r.invariantSection())
@@ -232,8 +239,15 @@ func (r Run) restSection(docs string) string {
 		return ""
 	}
 	summary := "Everything else this run recorded"
+	var counts []string
 	if n := len(r.warnings()); n > 0 {
-		summary = plural(n, "warning", "warnings") + ", and everything else this run recorded"
+		counts = append(counts, plural(n, "warning", "warnings"))
+	}
+	if n := len(older); n > 0 {
+		counts = append(counts, plural(n, "older problem", "older problems"))
+	}
+	if len(counts) > 0 {
+		summary = strings.Join(counts, ", ") + ", and everything else this run recorded"
 	}
 	return "<details><summary>" + summary + "</summary>\n\n" + b.String() + "</details>\n\n"
 }
@@ -268,10 +282,13 @@ func (r Run) warningSection(docs string) string {
 	return "**Warnings**\n\n" + b.String()
 }
 
-// warnings is every finding at warn that is not already above the fold: the ones
-// that found something, and the ones that could not look and are expected.
+func (r Run) olderProblems() []Finding {
+	return slices.DeleteFunc(r.findingsAt(LevelWarn, false), func(f Finding) bool { return !f.Older })
+}
+
+// Warnings leave out questions above the fold and problems the target branch showed too.
 func (r Run) warnings() []Finding {
-	out := slices.DeleteFunc(r.findingsAt(LevelWarn, false), func(f Finding) bool { return f.Ask })
+	out := slices.DeleteFunc(r.findingsAt(LevelWarn, false), func(f Finding) bool { return f.Ask || f.Older })
 	for _, g := range r.openGaps() {
 		if g.expected() && g.finding != nil && g.finding.Level == LevelWarn {
 			out = append(out, *g.finding)

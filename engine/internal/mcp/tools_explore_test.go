@@ -559,17 +559,17 @@ func TestRunWorkflows_ADefectInTheInterfaceIsNotAPass(t *testing.T) {
 	t.Parallel()
 	h := newToolHarness(t)
 	h.project.Manifest = &schema.Manifest{Workflows: []schema.Workflow{{Name: "checkout"}}}
-	run := func(level report.Level) (string, *ResultBody) {
+	run := func(level report.Level, older bool) (string, *ResultBody) {
 		rep := &env.TestReport{
 			Results: []env.WorkflowResult{workflowResult("checkout", report.VerdictPass, "")}, Passed: 1,
 			UI:         &uiinspect.Report{Verdict: "fail", Missing: []string{"The time ran out before 3 checks."}},
-			UIFindings: []report.Finding{{Rule: "ui", Level: level, Count: 1, Title: "Dead control on /cart", Detail: "Nothing happens.", Fix: "Wire it up."}},
+			UIFindings: []report.Finding{{Rule: "ui.dead_control", Level: level, Older: older, Count: 1, Title: "Dead control on /cart", Detail: "Nothing happens.", Fix: "Wire it up."}},
 		}
 		native, body, fault := runWorkflows(context.Background(), h.project, h.engine, fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 		require.Nil(t, fault)
 		return native, body
 	}
-	native, body := run(report.LevelFail)
+	native, body := run(report.LevelFail, false)
 	require.Equal(t, report.VerdictFail, native)
 	require.Contains(t, body.Summary, "Dead control on /cart")
 	require.Len(t, body.Findings.Items, 1)
@@ -578,9 +578,16 @@ func TestRunWorkflows_ADefectInTheInterfaceIsNotAPass(t *testing.T) {
 	require.NotEmpty(t, doc.Interface)
 	require.Equal(t, []string{"The time ran out before 3 checks."}, doc.NotInspected)
 
-	native, body = run(report.LevelWarn)
+	native, body = run(report.LevelWarn, false)
 	require.Equal(t, report.VerdictWarn, native, "a page the change cannot reach is a warning")
 	require.Len(t, body.Findings.Items, 1, "and it is still said")
+	require.False(t, body.Findings.Items[0].Older)
+
+	native, body = run(report.LevelWarn, true)
+	require.Equal(t, report.VerdictPass, native)
+	require.Len(t, body.Findings.Items, 1)
+	require.True(t, body.Findings.Items[0].Older)
+	require.Equal(t, "Wire it up.", body.Findings.Items[0].Fix)
 }
 
 // A model gets the rule's name, our own words and a count, and nothing that was
