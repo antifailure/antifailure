@@ -103,7 +103,7 @@ func explainErrorCode(env *Env, arg string) error {
 		NextStep:  nextStepText(entry.NextStep),
 		Retryable: entry.Retryable,
 		ExitCode:  int(entry.ExitCode),
-		Docs:      (&aferrors.Error{Entry: entry}).DocsURL(),
+		Docs:      entry.DocsURL(),
 	}
 	if env.Out.Format == FormatJSON {
 		return env.Out.JSON(doc)

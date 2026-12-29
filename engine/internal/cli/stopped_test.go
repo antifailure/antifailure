@@ -8,10 +8,29 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
+
+func TestAfCI_AnUnreachableDatabaseLeavesTheChangeUnverified(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.upErr = pgcopy.Unreachable("the app copy's database",
+		aferrors.New("dial postgres://test:test-password@db.invalid/app: connection refused"))
+	out, err := afCI(t, t.Context(), f)
+	require.Error(t, err)
+	for _, text := range []string{out.Run.Comment(), out.Run.Markdown()} {
+		require.Contains(t, text, "Could not tell if this is ready to merge")
+		require.NotContains(t, text, "Not ready to merge")
+		require.NotContains(t, text, "test-password")
+	}
+	require.Contains(t, out.Run.Stopped, "AF-DB-052")
+	require.Contains(t, out.Run.Stopped, "connection refused")
+	doc := ErrorDocument(f.upErr)
+	require.NotContains(t, doc.Message, "test-password")
+	require.NotContains(t, doc.Cause, "test-password")
+}
 
 // Some errors hold a database's own words without a log around them.
 func TestAfCI_AnErrorDoesNotQuoteARow(t *testing.T) {

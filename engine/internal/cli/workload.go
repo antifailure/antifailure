@@ -299,6 +299,25 @@ func refusedKnobs(rs []workload.Refusal) string {
 	return strings.Join(names, ", ")
 }
 
+func writeWorkloadFile(path string, result any) error {
+	if path == "" {
+		return nil
+	}
+	body, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, append(body, '\n'), 0o644); err != nil {
+		detail := err.Error()
+		var failure *os.PathError
+		if aferrors.As(err, &failure) {
+			detail = failure.Err.Error()
+		}
+		return aferrors.Wrap(aferrors.ReportedCause(err, detail), aferrors.AFWLD015, "path", path, "detail", detail)
+	}
+	return nil
+}
+
 // writeWorkloadResult prints the result and writes it where a workflow can
 // upload it.
 //
@@ -307,15 +326,8 @@ func refusedKnobs(rs []workload.Refusal) string {
 // something to store, and asking somebody to remember two flags to get both is
 // how one of them is forgotten.
 func writeWorkloadResult(e *Env, res *workload.Result, path string) error {
-	if path != "" {
-		body, err := json.MarshalIndent(res, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(path, append(body, '\n'), 0o644); err != nil {
-			return aferrors.Wrap(err, aferrors.AFRUN001,
-				"detail", "the result document could not be written to "+path)
-		}
+	if err := writeWorkloadFile(path, res); err != nil {
+		return err
 	}
 	if e.Out.Format == FormatJSON {
 		return e.Out.JSON(res)
@@ -444,15 +456,8 @@ Exits 10 when something is left.`),
 			ack := workload.TearDownResultOf(td, downErr)
 			cleanTeardown(ack, reasonCleaner(e))
 
-			if result != "" {
-				body, marshalErr := json.MarshalIndent(ack, "", "  ")
-				if marshalErr != nil {
-					return marshalErr
-				}
-				if writeErr := os.WriteFile(result, append(body, '\n'), 0o644); writeErr != nil {
-					return aferrors.Wrap(writeErr, aferrors.AFRUN001,
-						"detail", "the acknowledgement could not be written to "+result)
-				}
+			if err := writeWorkloadFile(result, ack); err != nil {
+				return err
 			}
 			if e.Out.Format == FormatJSON {
 				if jsonErr := e.Out.JSON(ack); jsonErr != nil {

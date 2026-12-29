@@ -26568,6 +26568,18 @@ This app copy's database is in use by another checkout ({checkout}). Its lease e
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [providers/supabase](/docs/providers/supabase) |
 
+### AF-DB-052
+
+Antifailure could not reach {target} ({detail}).
+
+**What to do.** Run the command again. If it fails again, check that the database is running and that this machine can reach it.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `5` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [providers/databases](/docs/providers/databases) |
+
 ## Detection
 
 ### AF-DET-001
@@ -28004,6 +28016,18 @@ The workload did not finish: {detail}
 | --- | --- |
 | Exit code | ` + "`" + `9` + "`" + ` |
 | Retryable | Yes. The engine retries automatically where it can. |
+| More | [concepts/workloads](/docs/concepts/workloads) |
+
+### AF-WLD-015
+
+Antifailure could not write the result file at {path} ({detail}).
+
+**What to do.** Choose an existing folder where you can create files.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `1` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [concepts/workloads](/docs/concepts/workloads) |
 
 `,

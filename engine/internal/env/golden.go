@@ -835,9 +835,9 @@ func (o *Orchestrator) maskDatabase(
 	}
 
 	rules = platformRulesAfterCopy(ctx, url, rules, baseline)
-	conn, err := pgx.Connect(ctx, url.Reveal())
+	conn, err := connectCopy(ctx, url.Reveal(), "the database copy being masked")
 	if err != nil {
-		return 0, 0, aferrors.Wrap(err, aferrors.AFDB004, "env", "the golden candidate")
+		return 0, 0, err
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
 
@@ -933,7 +933,7 @@ func (o *Orchestrator) maskDatabase(
 		// the refresh asks for this: MaskApply writes a branch and stays serial.
 		Parallel: 4,
 		Connect: func(ctx context.Context) (*pgx.Conn, error) {
-			return pgx.Connect(ctx, url.Reveal())
+			return connectCopy(ctx, url.Reveal(), "the database copy being masked")
 		},
 		Progress: func(p masking.Progress) {
 			if !p.Finished {
@@ -997,9 +997,9 @@ func (o *Orchestrator) tellReplacedKeys(replaced []verify.ReplacedKeys) {
 func (o *Orchestrator) verifyDatabase(
 	ctx context.Context, s *session, url secrets.Value, hash, prov string,
 ) (verify.Report, string, error) {
-	conn, err := pgx.Connect(ctx, url.Reveal())
+	conn, err := connectCopy(ctx, url.Reveal(), "the masked database copy")
 	if err != nil {
-		return verify.Report{}, "", aferrors.Wrap(err, aferrors.AFDB004, "env", "the golden candidate")
+		return verify.Report{}, "", err
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
 
@@ -1497,6 +1497,14 @@ func (o *Orchestrator) connectBranch(ctx context.Context) (*pgx.Conn, func(), er
 	}, nil
 }
 
+func connectCopy(ctx context.Context, address, target string) (*pgx.Conn, error) {
+	conn, err := pgx.Connect(ctx, address)
+	if err != nil {
+		return nil, pgcopy.Unreachable(target, err)
+	}
+	return conn, nil
+}
+
 // connectSession connects using a session that is already open.
 func connectSession(ctx context.Context, o *Orchestrator, s *session) (*pgx.Conn, error) {
 	url, err := s.dbProv.ConnString(ctx, o.environmentBranch(ctx, s), provider.ConnDirect)
@@ -1505,9 +1513,9 @@ func connectSession(ctx context.Context, o *Orchestrator, s *session) (*pgx.Conn
 	}
 	o.opts.Redactor.Register(url.Reveal())
 
-	conn, err := pgx.Connect(ctx, url.Reveal())
+	conn, err := connectCopy(ctx, url.Reveal(), "the app copy's database")
 	if err != nil {
-		return nil, aferrors.Wrap(err, aferrors.AFDB004, "env", o.envID)
+		return nil, err
 	}
 	// A diagnostic read must fail if it would silently see only some rows.
 	// This setting does not bypass a policy or change the service login.
@@ -1842,9 +1850,9 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 	}
 	o.opts.Redactor.Register(url.Reveal())
 
-	conn, err := pgx.Connect(ctx, url.Reveal())
+	conn, err := connectCopy(ctx, url.Reveal(), "the masked database copy")
 	if err != nil {
-		return verify.Report{}, aferrors.Wrap(err, aferrors.AFDB004, "env", version)
+		return verify.Report{}, err
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
 

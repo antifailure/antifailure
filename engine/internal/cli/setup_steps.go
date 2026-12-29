@@ -579,7 +579,8 @@ func (r *setupRun) values(ctx context.Context) (setupOutcome, error) {
 			notes = append(notes, m.Name+" made for you")
 			made++
 		case kindDatabase:
-			need, err := r.askHidden(m.Name, "the database provider's API key", providerKeyDocs(m.Name), "")
+			docs := aferrors.Lookup(aferrors.AFSEC001).DocsURL()
+			need, err := r.askHidden(m.Name, "the database provider's API key", docs, "")
 			if err != nil {
 				return setupOutcome{}, err
 			}
@@ -665,12 +666,6 @@ func sandboxProblem(name, value string) string {
 		return "a Stripe key for sandbox use must be a test key, starting sk_test_ or rk_test_"
 	}
 	return ""
-}
-
-// providerKeyDocs is where a provider's key is made, from the catalog entry the
-// AF-SEC-001 error carries.
-func providerKeyDocs(name string) string {
-	return aferrors.Coded(aferrors.AFSEC001, "names", name).DocsURL()
 }
 
 // masking writes masking.yaml when it is not there, then answers every column

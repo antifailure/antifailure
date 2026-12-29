@@ -34,6 +34,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
@@ -144,6 +145,30 @@ func connectError(err error, what string) error {
 	}
 
 	return aferrors.Wrap(err, aferrors.AFDB002, "host", what)
+}
+
+// Unreachable keeps a failed connection distinct from a missing copy.
+func Unreachable(target string, err error) error {
+	detail := connectionDetail(err)
+	return aferrors.Wrap(aferrors.ReportedCause(err, detail), aferrors.AFDB052, "target", target, "detail", detail)
+}
+
+// A driver may quote a full address or a short password that ordinary log rules leave alone.
+var connectionSecret = regexp.MustCompile(`(?i)postgres(?:ql)?://\S+|\bpassword\s*=\s*(?:'(?:\\.|[^'\\])*'|\S+)`)
+
+func connectionDetail(err error) string {
+	// A parse error can quote just part of a password.
+	var invalid *pgconn.ParseConfigError
+	if errors.As(err, &invalid) {
+		return "invalid connection string"
+	}
+	text := err.Error()
+	var dial *pgconn.ConnectError
+	if errors.As(err, &dial) && dial.Config != nil && dial.Config.Password != "" {
+		text = strings.ReplaceAll(text, dial.Config.Password, redact.Marker)
+	}
+	text = connectionSecret.ReplaceAllString(text, redact.Marker)
+	return lastMeaningfulLine(redact.New().Blob(text))
 }
 
 func firstLine(s string) string {

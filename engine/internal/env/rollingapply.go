@@ -10,9 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
-	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
@@ -136,9 +133,9 @@ func (o *Orchestrator) applyPending(
 		return nil, nil
 	}
 
-	conn, err := pgx.Connect(ctx, url.Reveal())
+	conn, err := connectCopy(ctx, url.Reveal(), "the database copy used to test the previous release")
 	if err != nil {
-		return nil, aferrors.Wrap(err, aferrors.AFDB004, "env", branch.EnvID)
+		return nil, err
 	}
 	applied, aerr := set.Applied(ctx, conn)
 	_ = conn.Close(context.WithoutCancel(ctx))
@@ -172,9 +169,9 @@ func notAppliedHere(err error, shared bool) error {
 
 // recorded is what the project's tool says is on the previous release's branch.
 func recorded(ctx context.Context, up *stagedRelease, tool insights.Tool) (map[string]bool, error) {
-	conn, err := pgx.Connect(ctx, up.direct.Reveal())
+	conn, err := connectCopy(ctx, up.direct.Reveal(), "the database copy used to test the previous release")
 	if err != nil {
-		return nil, aferrors.Wrap(err, aferrors.AFDB004, "env", up.envID)
+		return nil, err
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	return insights.Recorded(ctx, conn, tool), nil

@@ -7,9 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
-	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -459,19 +456,19 @@ func (o *Orchestrator) rehearsalBranch(
 		return nil, nil, why, nil
 	}
 
-	conn, err := pgx.Connect(ctx, url.Reveal())
+	conn, err := connectCopy(ctx, url.Reveal(), "the database copy used to test migrations")
 	if err != nil {
 		destroy()
-		return nil, nil, "", aferrors.Wrap(err, aferrors.AFDB004, "env", o.envID+"-rehearsal")
+		return nil, nil, "", err
 	}
 	// A second connection, because the lock sampler has to ask what is locked
 	// while a statement is still running, and the session running it cannot
 	// answer until it finishes.
-	watch, err := pgx.Connect(ctx, url.Reveal())
+	watch, err := connectCopy(ctx, url.Reveal(), "the database copy used to test migrations")
 	if err != nil {
 		_ = conn.Close(context.WithoutCancel(ctx))
 		destroy()
-		return nil, nil, "", aferrors.Wrap(err, aferrors.AFDB004, "env", o.envID+"-rehearsal")
+		return nil, nil, "", err
 	}
 
 	release := func() {

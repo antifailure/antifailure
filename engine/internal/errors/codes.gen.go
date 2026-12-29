@@ -259,6 +259,8 @@ const (
 	// This app copy's database is in use by another checkout ({checkout}).
 	// Its lease expires at {expiry}.
 	AFDB051 Code = "AF-DB-051"
+	// Antifailure could not reach {target} ({detail}).
+	AFDB052 Code = "AF-DB-052"
 
 	// Detection
 	// No application could be found in {path}.
@@ -634,6 +636,8 @@ const (
 	AFWLD013 Code = "AF-WLD-013"
 	// The workload did not finish: {detail}
 	AFWLD014 Code = "AF-WLD-014"
+	// Antifailure could not write the result file at {path} ({detail}).
+	AFWLD015 Code = "AF-WLD-015"
 )
 
 // catalog is the generated lookup table.
@@ -1501,6 +1505,15 @@ var catalog = map[Code]Entry{
 		Docs:      "providers/supabase",
 		Retryable: false,
 		ExitCode:  ExitFailure,
+	},
+	AFDB052: {
+		Code:      AFDB052,
+		Area:      "DB",
+		Message:   "Antifailure could not reach {target} ({detail}).",
+		NextStep:  "Run the command again. If it fails again, check that the database is running and that this machine can reach it.",
+		Docs:      "providers/databases",
+		Retryable: false,
+		ExitCode:  ExitProvider,
 	},
 	AFDET001: {
 		Code:      AFDET001,
@@ -2743,5 +2756,14 @@ var catalog = map[Code]Entry{
 		Docs:      "concepts/workloads",
 		Retryable: true,
 		ExitCode:  ExitInterruptedClean,
+	},
+	AFWLD015: {
+		Code:      AFWLD015,
+		Area:      "WLD",
+		Message:   "Antifailure could not write the result file at {path} ({detail}).",
+		NextStep:  "Choose an existing folder where you can create files.",
+		Docs:      "concepts/workloads",
+		Retryable: false,
+		ExitCode:  ExitFailure,
 	},
 }

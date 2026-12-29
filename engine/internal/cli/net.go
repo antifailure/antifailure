@@ -117,7 +117,7 @@ func loadPolicy(env *Env) (*schema.Manifest, *policy.Engine, error) {
 		// A manifest that validates but will not compile is a bug in the
 		// validator, not in the user's file, so it is reported as one rather
 		// than as a configuration error they are supposed to fix.
-		return nil, nil, aferrors.Wrap(err, aferrors.AFMAN002, "detail", err.Error())
+		return nil, nil, aferrors.Wrap(err, aferrors.AFMAN002, "path", path, "detail", err.Error())
 	}
 	return m, eng, nil
 }

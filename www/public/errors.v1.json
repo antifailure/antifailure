@@ -1004,6 +1004,17 @@
       "planned": false
     },
     {
+      "code": "AF-DB-052",
+      "area": "DB",
+      "areaName": "Database",
+      "message": "Antifailure could not reach {target} ({detail}).",
+      "resolution": "Run the command again. If it fails again, check that the database is running and that this machine can reach it.",
+      "docs": "https://antifailure.dev/docs/providers/databases",
+      "retryable": false,
+      "exitCode": 5,
+      "planned": false
+    },
+    {
       "code": "AF-DET-001",
       "area": "DET",
       "areaName": "Detection",
@@ -2288,6 +2299,17 @@
       "docs": "https://antifailure.dev/docs/concepts/workloads",
       "retryable": true,
       "exitCode": 9,
+      "planned": false
+    },
+    {
+      "code": "AF-WLD-015",
+      "area": "WLD",
+      "areaName": "Workloads",
+      "message": "Antifailure could not write the result file at {path} ({detail}).",
+      "resolution": "Choose an existing folder where you can create files.",
+      "docs": "https://antifailure.dev/docs/concepts/workloads",
+      "retryable": false,
+      "exitCode": 1,
       "planned": false
     }
   ]
