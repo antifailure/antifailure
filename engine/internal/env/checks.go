@@ -94,7 +94,7 @@ func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Re
 	var base map[string]string
 	var baseReason string
 	if specsDeclareEnv(specs) {
-		base, baseReason = o.baseSecretNames(ctx)
+		base, baseReason = o.baseSecretNames(ctx, specs)
 	}
 	baseNames := slices.Sorted(maps.Keys(base))
 	o.registerCheckSecrets(specs, baseNames)

@@ -2,8 +2,10 @@ package env
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
@@ -34,7 +36,12 @@ const baseUnreadableReason = "the base branch's antifailure.yaml could not be re
 // pull request to defend against, and the current manifest and the credential
 // rules still apply. Inside one, a base that cannot be found or read gives a
 // reason, which blocks every check that declares env.
-func (o *Orchestrator) baseSecretNames(ctx context.Context) (map[string]string, string) {
+//
+// A name that another project of the base uses as a secret is refused too, because
+// all checks of a job share one environment. The exception is a name that a check of
+// this manifest already lists at the base: that was looked at when it was merged, and
+// a pull request has to be able to go on running what runs today.
+func (o *Orchestrator) baseSecretNames(ctx context.Context, specs []check.Spec) (map[string]string, string) {
 	getenv := o.opts.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
@@ -79,7 +86,7 @@ func (o *Orchestrator) baseSecretNames(ctx context.Context) (map[string]string, 
 		// it moved one, and the two look the same.
 		names, err := everySecretAtRef(ctx, o.opts.Root, ref)
 		if err != nil {
-			return unresolved(baseUnreadableReason)
+			return unresolved(unreadableReason(err))
 		}
 		return names, ""
 	}
@@ -87,24 +94,71 @@ func (o *Orchestrator) baseSecretNames(ctx context.Context) (map[string]string, 
 	if err != nil {
 		return unresolved(baseUnreadableReason)
 	}
+	listed, err := manifest.ReadCheckEnvNames([]byte(text), rel)
+	if err != nil {
+		return unresolved(baseUnreadableReason)
+	}
 	names := map[string]string{}
+	if asksForMore(specs, listed) {
+		others, err := everySecretAtRef(ctx, o.opts.Root, ref)
+		if err != nil && inPullRequest {
+			return nil, unreadableReason(err)
+		}
+		// Outside a pull request the others may stay unknown. This project's own
+		// secrets are known, and they are refused below either way.
+		if err == nil {
+			names = others
+		}
+		for _, name := range listed {
+			delete(names, name)
+		}
+	}
 	for _, name := range secrets {
 		names[name] = rel
 	}
 	return names, ""
 }
 
+// unreadableManifest is a manifest of the base that cannot say what it uses as a
+// secret. Its text is what the blocked checks are told.
+type unreadableManifest struct{ file, why, cure string }
+
+func (u unreadableManifest) Error() string {
+	return fmt.Sprintf("%s on the base branch %s, so the check env names could not be compared with it; %s", u.file, u.why, u.cure)
+}
+
+// unreadableReason names the file when one file is the cause.
+func unreadableReason(err error) string {
+	var u unreadableManifest
+	if errors.As(err, &u) {
+		return u.Error()
+	}
+	return baseUnreadableReason
+}
+
+// asksForMore reports whether a check lists a name in env that is not in listed.
+func asksForMore(specs []check.Spec, listed []string) bool {
+	for _, s := range specs {
+		for _, name := range s.Env {
+			if !slices.Contains(listed, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // everySecretAtRef returns the names that any manifest in the tree of ref treats
 // as secrets, each with the first file that says so. An error means git could not
 // list the tree or show a manifest in it.
 //
-// It is for a manifest that ref does not have. Every check of a job gets its values
-// from the one environment that af runs in, so a name that is a secret for one
-// project is that same secret for a project beside it.
+// Every check of a job gets its values from the one environment that af runs in, so a
+// name that is a secret for one project is that same secret for a project beside it.
 //
 // A manifest that cannot be decoded is left out, because one broken example would
 // block every new project. Only the bytes at ref decide that, and not the files of
-// the change, so the change cannot break one to hide a name. One that is a link is an error: its text is the name of another file.
+// the change, so the change cannot break one to hide a name. One that is a link is an
+// error: its text is the name of another file.
 //
 // The files of a submodule are in another repository and are not looked at. To refuse
 // every new project beside a submodule would stop many that have nothing to hide.
@@ -120,8 +174,11 @@ func everySecretAtRef(ctx context.Context, dir, ref string) (map[string]string, 
 			continue
 		}
 		text, ok, _ := change.FileAtRef(ctx, dir, ref, file)
-		if !ok || strings.HasPrefix(about, "120000 ") {
-			return nil, fmt.Errorf("git could not show %s at %s", file, ref)
+		if strings.HasPrefix(about, "120000 ") {
+			return nil, unreadableManifest{file, "is a link", "put the file itself there on the base branch first"}
+		}
+		if !ok {
+			return nil, unreadableManifest{file, "could not be read", "fetch the base branch again (for example fetch-depth: 0)"}
 		}
 		secrets, err := manifest.ReadSecretEnvNames([]byte(text), file)
 		if err != nil {

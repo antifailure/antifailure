@@ -37,7 +37,7 @@ func TestOrchestrator_APlantedRepositoryNeitherRunsNorAnswers(t *testing.T) {
 	rev, _, err := resolveBaseline(r.App, schema.BaselineMergeBase, "")
 	require.NoError(t, err)
 	require.Equal(t, r.Commit, rev)
-	_, why := o.baseSecretNames(context.Background())
+	_, why := o.baseSecretNames(context.Background(), nil)
 	require.Empty(t, why)
 
 	reader, err := o.RepoReader(context.Background(), ChangeOptions{Base: "HEAD^", WorkingTree: true})
@@ -83,7 +83,7 @@ func TestOrchestrator_AFolderTypedInAnotherCaseIsTheSameProject(t *testing.T) {
 	plantedrepo.Git(t, top, "commit", "-qm", "first")
 	names := func(root string) map[string]string {
 		c := checkout{t: t, root: root, env: map[string]string{"GITHUB_BASE_REF": "main"}}
-		names, why := c.orchestrator().baseSecretNames(context.Background())
+		names, why := c.orchestrator().baseSecretNames(context.Background(), nil)
 		require.Empty(t, why)
 		return names
 	}
