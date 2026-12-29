@@ -1,0 +1,123 @@
+name: Dogfood suites
+
+# Our own test suites, run by Antifailure as checks.
+#
+# ONE JOB, IN A FILE OF ITS OWN, AND NOTHING HERE IS SKIPPED. GitHub counts a skipped
+# check as passed. When these suites and the check against the control plane were one
+# file that a pull request called twice, each call skipped the job of the other one
+# under its full name, and one of the two names is required for a merge.
+# tools/prmerge/workflows_test.go holds that a required name has one source.
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+  # ci.yml calls this for every pull request and for every push to main. dogfood-proof.yml
+  # calls it with a planted bug, to prove that it still goes red.
+  workflow_call:
+    inputs:
+      runs-on:
+        description: The runner label ci.yml picked for this run.
+        type: string
+        default: ubuntu-latest
+      plant:
+        description: The name of a bug in tools/dogfood/planted to put in first.
+        type: string
+        default: ''
+
+# As in dogfood.yml, which says why.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'branch' }}-suites${{ inputs.plant }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  # Git gives up on a crawling download and checkout tries again. The reason and
+  # the numbers are at the top of ci.yml.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
+
+jobs:
+  suites:
+    # Our own test suites, run by Antifailure as checks. The manifest is
+    # tools/dogfood/suites/antifailure.yaml. It has a machine of its own because the
+    # suites take about as long as the check against the control plane, and one machine
+    # had not finished both in 40 minutes.
+    name: dogfood, our own test suites
+    runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
+    # Above the 70 minutes `af ci` is given, so that it can still write its report.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The gates' tests and the website read the history.
+          fetch-depth: 0
+
+      - name: Plant the bug
+        if: inputs.plant != ''
+        env:
+          PLANT: ${{ inputs.plant }}
+        run: tools/dogfood/plant.sh "$PLANT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          cache-dependency-path: |
+            web/package-lock.json
+            runner/package-lock.json
+            www/package-lock.json
+            console/package-lock.json
+
+      - name: The shell the installer tests drive
+        timeout-minutes: 10
+        run: tools/ci/apt-network.sh && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq zsh
+
+      - name: Install the packages and the browser
+        timeout-minutes: 15
+        run: |
+          npm --prefix web ci --no-audit --no-fund
+          npm --prefix console ci --no-audit --no-fund
+          npm --prefix runner ci --no-audit --no-fund
+          cd runner && ../tools/ci/install-browser.sh
+
+      - name: Build the binary under test
+        run: go build -o bin/af ./engine/cmd/af
+
+      - name: Our own test suites
+        id: check
+        continue-on-error: ${{ inputs.plant != '' }}
+        # A pull request that changes only prose runs them too, because a check that
+        # names no inputs is taken to read everything. The website has tests of prose.
+        run: |
+          bin/af -C tools/dogfood/suites ci --timeout 70m \
+            --report "$GITHUB_WORKSPACE/dogfood-report.md" \
+            --report-json "$GITHUB_WORKSPACE/dogfood-report.json"
+
+      - name: Every suite did run
+        # A run that skipped them is green too.
+        if: always() && steps.check.outcome == 'success'
+        run: tools/dogfood/suites-ran.sh dogfood-report.json
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: suites-report${{ inputs.plant && format('-{0}', inputs.plant) }}
+          path: |
+            dogfood-report.md
+            dogfood-report.json
+          retention-days: 30
+
+      - name: The planted bug was caught, and for the right reason
+        if: inputs.plant != ''
+        env:
+          PLANT: ${{ inputs.plant }}
+          OUTCOME: ${{ steps.check.outcome }}
+        run: tools/dogfood/caught.sh "$PLANT" "$OUTCOME"
