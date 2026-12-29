@@ -25,6 +25,12 @@ test('a page that was never sized for phones is not new because one sentence cha
   const said = await between(...words, ['not_sized_for_phones'], 90_000, false, false);
   assert.deepEqual(only(said), { 'not_sized_for_phones body': 'seen' });
 });
+test('a page that scrolled sideways is not new because the rows of its wide table changed places', { timeout: 300_000 }, async () => {
+  const table = (names: readonly string[], width = 1900) => `<table style="width:${width}px">${names.map((n) => `<tr><td>${n}</td><td>open</td></tr>`).join('')}</table>`;
+  const asked = async (now: string) => Object.values(only(await between(table(['Northwind order', 'Acme order', 'Globex order']), now, ['page_overflow'])));
+  assert.deepEqual(await asked(table(['Globex order', 'Northwind order', 'Acme order'])), ['seen']);
+  assert.deepEqual(await asked(table(['Globex order', 'Northwind order', 'Acme order'], 3600)), ['not seen'], 'much wider than before is worse');
+});
 test('a button on the way that the target branch does not have is an answer, and a server that is down is none', { timeout: 120_000 }, async () => {
   const browser = await chromium.launch(); let body = ''; let status = 200;
   const server = createServer((_, r) => { r.writeHead(status, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>Board</title><link rel="icon" href="data:,"><h1>Board</h1><button>Help</button>${body}`); });
