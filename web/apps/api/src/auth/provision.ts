@@ -233,10 +233,10 @@ export const MOVES_WITH_IT = [
  *  the schema, so a new table has to be put in one of them. */
 export const STAYS_WHERE_IT_IS = [
   'alert_channels', 'alert_messages', 'alert_states', 'artifact_chunks', 'artifacts',
-  'audit_stream_destinations', 'audit_stream_positions', 'check_results', 'check_runs',
+  'audit_stream_destinations', 'audit_stream_positions', 'change_approvals', 'check_results', 'check_runs',
   'check_schedules', 'custom_role_grants', 'custom_role_permissions', 'custom_roles',
   'engine_tokens', 'environment_usage', 'environment_usage_daily', 'environments', 'events',
-  'github_deliveries', 'github_installations', 'golden_versions', 'masking_rules',
+  'github_deliveries', 'github_installations', 'golden_versions', 'masking_rules', 'merge_rules',
   'network_rules', 'oidc_repository_bindings', 'organization_deletion_exports',
   'organization_deletions', 'pr_generations', 'provider_budgets', 'provider_keys',
   'pull_requests', 'repositories', 'repository_group_members', 'repository_groups',

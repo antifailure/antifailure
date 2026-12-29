@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerLine, countWord, earlierFailures, filtersOf, pageOf, recordOf } from "./changeshapes.ts";
+import { answerLine, holdLine, ruleOf, countWord, earlierFailures, filtersOf, pageOf, recordOf } from "./changeshapes.ts";
 
-const pr = { id: "test", repository: "test/app", number: "12", headSha: "new", broke: "2", notChecked: "3" };
+const pr = { id: "test", repository: "test/app", number: "12", baseRef: "main", headSha: "new", broke: "2", notChecked: "3" };
 const old = { headSha: "old", state: "passed", facts: null, markdown: "Old report" };
 
 test("a new head never inherits a previous pass", () => {
@@ -76,4 +76,50 @@ test("a count that is missing says whether it is still to come", () => {
   assert.equal(countWord(null, "running"), "Not yet");
   assert.equal(countWord(null, "passed"), "Unknown");
   assert.deepEqual([0, 1, 2].map(earlierFailures), ["", "1 earlier commit failed its checks", "2 earlier commits failed their checks"]);
+});
+
+test("an approval says whether it was for this version, an earlier run or an earlier commit", () => {
+  const approvals = [["new", 2], ["new", 1], ["old", 2]].map(([headSha, attempt]) => ({ headSha, attempt, baseRef: "main", label: "test-reviewer" }));
+  const record = recordOf({ pullRequest: { ...pr, attempt: 2, approvals }, commits: [] });
+  assert.deepEqual(record?.pr.approvals.map((a) => a.scope), ["current", "attempt", "commit"]);
+});
+
+test("approval history skips damaged entries and confirmation needs the exact attempt", () => {
+  const current = { headSha: "new", attempt: "2", state: "passed" };
+  const data = {
+    pullRequest: { ...pr, attempt: 2, approvals: [
+      null, {}, { headSha: "new", attempt: 2, label: "missing target" },
+      { headSha: "old", baseRef: "main", attempt: "1", label: "test-reviewer" }, { attempt: "bad" },
+    ] },
+    commits: [current], review: { headSha: "new", baseRef: "main", attempt: 2 },
+  };
+  const record = recordOf(data);
+  assert.equal(record?.pr.approvals.length, 1);
+  assert.equal(record?.pr.approvals[0].attempt, 1);
+  assert.equal(record?.canApprove, true);
+  for (const review of [null, { reason: "Author unknown" }, { ...data.review, headSha: "old" },
+    { ...data.review, attempt: 1 }, { ...data.review, baseRef: "next" }, { headSha: "new", attempt: 2 }]) {
+    assert.equal(recordOf({ ...data, review })?.canApprove, false);
+  }
+  assert.equal(holdLine("admin")?.word, "Waiting for approval");
+  assert.equal(holdLine("error")?.tone, "warn");
+  assert.equal(ruleOf({ entitled: false, enabled: true, requiredRole: "admin" })?.entitled, false);
+  assert.equal(ruleOf({ entitled: true, enabled: true, requiredRole: "viewer" }), null);
+});
+
+test("only approval for this target can be pending and a sibling hold still names the other request", () => {
+  const approval = { headSha: "new", attempt: 2, label: "reviewer", baseRef: "release" };
+  const read = (approvalHold: string, baseRef: string) => recordOf({
+    pullRequest: { ...pr, attempt: 2, approvalHold, baseRef, approvals: [null, approval] },
+  })!.pr;
+  const other = read("admin", "main");
+  assert.equal(other.approvals[0].scope, "target");
+  assert.equal(other.approvals[0].baseRef, "release");
+  assert.equal(other.approvalHold, "admin");
+  assert.equal(read("admin", "release").approvalHold, "pending");
+  const ended = recordOf({ pullRequest: { ...pr, attempt: 2, approvalHold: "admin", baseRef: "release",
+    approvals: [{ ...approval, counts: false }] } })!.pr;
+  assert.equal(ended.approvalHold, "admin");
+  assert.equal(ended.approvals[0].counts, false);
+  assert.equal(holdLine(read("admin:14", "release").approvalHold)?.word, "Waiting for approval on #14");
 });

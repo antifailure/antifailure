@@ -186,6 +186,7 @@ describe('the home page', () => {
     const enterprise = plans[2]![2]!
     assert.match(team, /We host the dashboard/)
     assert.match(team, /Up to 50 members/)
+    assert.match(team, /Choose who must approve a change before it merges/)
     assert.doesNotMatch(team, /recordings/)
     assert.doesNotMatch(team, /Proof for your auditors/)
     assert.match(enterprise, /Proof for your auditors/)

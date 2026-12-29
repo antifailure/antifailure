@@ -141,6 +141,7 @@ import {
   type LifecycleDeps,
 } from './github/lifecycle.ts'
 import type { RepositoryApi } from './github/api.ts'
+export type { Pushers } from './github/api.ts'
 import {
   ActionsKeys,
   CALLBACK_AUDIENCE,
@@ -1164,7 +1165,7 @@ export function createServer(options: ServerOptions) {
       const refused = await refusedFor({ orgId, userId, role, permission }, plan, hostedRequiredPlan)
       if (refused === 'plan') return refuse(402, HOSTED_ACCESS_MESSAGE)
       if (refused) return refuse(403, `This needs the ${permission} permission, which your role does not have.`)
-      return handler(c, { sessionId, userId, label, orgId, role, plan })
+      return handler(c, { sessionId, userId, label, orgId, role, plan, impersonating: !!session.impersonation }, lifecycleDeps())
     })
   }
 
@@ -4073,6 +4074,8 @@ export {
   registeredExtensions,
   extensionRoutes,
   clearExtensions,
+  setMergeRule,
+  type MergeRule,
   setSignInPolicy,
   hasSignInPolicy,
   decideSignIn,
@@ -4085,6 +4088,8 @@ export {
   type RouteCaller,
   type ExtensionMethod,
 } from './extensions.ts'
+
+export { recheckCommit, republishCurrent, type LifecycleDeps } from './github/lifecycle.ts'
 
 export { type EndpointLimit, type LimitKey } from './limits.ts'
 

@@ -14,7 +14,7 @@ function Record({ id }: { id: string }) {
     if (!record) throw new ApiError("The record is incomplete.", 502, "INVALID_RECORD");
     return record;
   }, [id]);
-  if (state.data) return <RecordView change={state.data} />;
+  if (state.data) return <RecordView change={state.data} reload={state.reload} />;
   return (
     <Page title="Change record">
       {state.error ? <ErrorState error={state.error} retry={state.reload} /> : <CardSkeleton />}

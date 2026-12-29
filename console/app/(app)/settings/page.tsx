@@ -1,5 +1,6 @@
 "use client";
 
+import { MergeRuleCard } from "./merge-rule";
 import { useState } from "react";
 import { mutate, query, useApi } from "@/lib/api";
 import { bytes } from "@/lib/format";
@@ -462,6 +463,7 @@ export default function SettingsPage() {
               onSaved={state.reload}
             />
             {session.data?.orgId ? <StartCard orgId={session.data.orgId} /> : null}
+            {session.data?.orgId && <MergeRuleCard key={session.data.orgId} csrf={csrf} />}
             <ArtifactStorageCard csrf={csrf} mayEdit={mayEditSettings} />
             {mayBill ? <BillingContactCard csrf={csrf} /> : null}
             {maySessions ? <Sessions csrf={csrf} /> : null}

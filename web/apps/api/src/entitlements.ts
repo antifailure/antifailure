@@ -215,6 +215,15 @@ export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
   // of which the overrides table already carries. That is the shape of the
   // sales exception this file was written for, and it is also the shape of a
   // customer withdrawing consent, which is what support_access below is.
+  merge_rule: {
+    kind: 'boolean',
+    description: 'Require approval before the Antifailure check passes on GitHub.',
+    byPlan: { free: false, team: true, enterprise: true },
+    enforcedAt: null,
+    enforcedInTheEditionThatHasIt: true,
+    notEnforcedBecause:
+      'The enterprise edition checks this when publishing a pass and recording an approval.',
+  },
   change_record: {
     kind: 'boolean',
     description: 'Keep, search and export the checks on every pull request.',

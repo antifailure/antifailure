@@ -1332,6 +1332,9 @@ export const pullRequests = pgTable('pull_requests', {
   title: text('title'),
   headSha: text('head_sha').notNull(),
   authorLogin: text('author_login'),
+  authorGithubId: bigint('author_github_id', { mode: 'number' }),
+  headPusherGithubId: bigint('head_pusher_github_id', { mode: 'number' }),
+  pusherGithubIds: bigint('pusher_github_ids', { mode: 'number' }).array(),
   mergedAt: timestamp('merged_at', { withTimezone: true }),
   mergedBy: text('merged_by'),
   headRef: text('head_ref').notNull(),
@@ -1355,12 +1358,39 @@ export const pullRequests = pgTable('pull_requests', {
   index('pull_requests_org_idx').on(t.orgId, t.updatedAt),
 ])
 
+export const mergeRules = pgTable('merge_rules', {
+  orgId: uuid('org_id').primaryKey().references(() => organizations.id, { onDelete: 'cascade' }),
+  repository: text('repository'),
+  requiredRole: text('required_role').notNull(),
+  enabled: boolean('enabled').notNull().default(false),
+  updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const changeApprovals = pgTable('change_approvals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  pullRequestId: uuid('pull_request_id').notNull().references(() => pullRequests.id, { onDelete: 'cascade' }),
+  headSha: text('head_sha').notNull(),
+  baseRef: text('base_ref').notNull(),
+  attempt: integer('attempt').notNull(),
+  approvedBy: uuid('approved_by').references(() => users.id, { onDelete: 'set null' }),
+  label: text('label').notNull(),
+  approvedAt: timestamp('approved_at', { withTimezone: true }).notNull().defaultNow(),
+  note: text('note'),
+}, (t) => [
+  uniqueIndex('change_approvals_org_id_pull_request_id_head_sha_attempt_ba_key')
+    .on(t.orgId, t.pullRequestId, t.headSha, t.attempt, t.baseRef, t.approvedBy),
+])
+
 export const prGenerations = pgTable('pr_generations', {
   id: uuid('id').primaryKey().defaultRandom(),
   orgId: uuid('org_id').notNull(),
   pullRequestId: uuid('pull_request_id').notNull(),
   headSha: text('head_sha').notNull(),
   attempt: integer('attempt').notNull().default(1),
+  approvalHold: text('approval_hold'),
+  approvalReviewAt: timestamp('approval_review_at', { withTimezone: true }),
   state: prGenerationState('state').notNull().default('queued'),
   detail: text('detail'),
   checkRunId: bigint('check_run_id', { mode: 'number' }),
@@ -1935,7 +1965,7 @@ export const tenantScopedTables = [
   workloadRouteMetrics, workloadThresholdVerdicts, workloadEvidence,
   runtimeCommands,
 
-  githubDeliveries, pullRequests, prGenerations, teardownRequests, repositorySetups,
+  githubDeliveries, pullRequests, prGenerations, mergeRules, changeApprovals, teardownRequests, repositorySetups,
   oidcRepositoryBindings,
   entitlementOverrides, featureFlagTargets, adminOperations,
 

@@ -31,6 +31,7 @@
 // credential and no address, by design.
 
 import { randomBytes, createHash } from 'node:crypto'
+import { mergeRule } from '../extensions.ts'
 import { explorationIncomplete } from './exploration.ts'
 import { sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
@@ -299,7 +300,7 @@ interface PullRequestPayload {
     title?: string
     draft?: boolean
     state?: string
-    user?: { login?: unknown } | null; merged_at?: unknown; merged_by?: { login?: unknown } | null
+    user?: { id?: unknown; login?: unknown } | null; merged_at?: unknown; merged_by?: { login?: unknown } | null
     merged?: boolean
     updated_at?: string
     labels?: { name?: string }[]
@@ -308,10 +309,19 @@ interface PullRequestPayload {
   }
   repository?: { id?: number; full_name?: string }
   label?: { name?: string }
-  sender?: { login?: string }
+  sender?: { id?: unknown; login?: string }
+  before?: unknown
+}
+
+function githubIdOf(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null
 }
 
 interface PullRequestFacts {
+  authorId: number | null
+  pusherId: number | null
+  /** Who sent this push, also when a newer one has replaced its commit. */
+  pushedBy: number | null
   authorLogin: string | null
   mergedAt: string | null
   mergedBy: string | null
@@ -347,7 +357,9 @@ async function storePullRequest(
   onlyOver?: { version: string | null },
   /** 'keep' leaves an approval of this same commit as it is. */
   approval: 'keep' | 'none' | { by: string | null } = 'keep',
-): Promise<string | null> {
+) {
+  const [old] = mergeRule ? await db.execute<{ head_sha: string }>(sql`
+    SELECT head_sha FROM pull_requests WHERE repository_id = ${repo.id} AND number = ${pr.number} FOR UPDATE`) : []
   const mergedAt = pr.mergedAt && Number.isFinite(Date.parse(pr.mergedAt))
     ? new Date(pr.mergedAt).toISOString() : null
   const approved = typeof approval === 'object' ? pr.headSha : null
@@ -364,17 +376,26 @@ async function storePullRequest(
     INSERT INTO pull_requests (
       org_id, repository_id, number, title, head_sha, head_ref, base_ref,
       head_repository, from_fork, draft, state, opened_at, closed_at, updated_at,
-      author_login, merged_at, merged_by, approved_sha, approved_by, approved_at)
+      author_login, author_github_id, head_pusher_github_id, pusher_github_ids, merged_at, merged_by, approved_sha, approved_by, approved_at)
     VALUES (
       ${repo.org_id}::uuid, ${repo.id}::uuid, ${pr.number}, ${pr.title},
       ${pr.headSha}, ${pr.headRef}, ${pr.baseRef},
       ${pr.headRepository ?? `${repo.full_name} (fork deleted)`}, ${fromFork},
       ${pr.draft}, ${pr.state}, ${now}::timestamptz,
       ${pr.state === 'open' ? null : now}::timestamptz, ${now}::timestamptz,
-      ${pr.authorLogin}, ${mergedAt}::timestamptz, ${pr.mergedBy},
+      ${pr.authorLogin}, ${pr.authorId}, ${pr.pusherId},
+      CASE WHEN ${pr.pushedBy}::bigint IS NOT NULL THEN ARRAY[${pr.pushedBy}::bigint] END, ${mergedAt}::timestamptz, ${pr.mergedBy},
       ${approved}, ${by}, ${approved ? now : null}::timestamptz)
     ON CONFLICT (repository_id, number) DO UPDATE SET
       author_login = coalesce(EXCLUDED.author_login, pull_requests.author_login),
+      author_github_id = coalesce(EXCLUDED.author_github_id, pull_requests.author_github_id),
+      head_pusher_github_id = CASE WHEN EXCLUDED.head_sha = pull_requests.head_sha
+        THEN coalesce(EXCLUDED.head_pusher_github_id, pull_requests.head_pusher_github_id)
+        ELSE EXCLUDED.head_pusher_github_id END,
+      pusher_github_ids = CASE WHEN pull_requests.pusher_github_ids @> EXCLUDED.pusher_github_ids
+        THEN pull_requests.pusher_github_ids
+        ELSE coalesce(pull_requests.pusher_github_ids || EXCLUDED.pusher_github_ids,
+          EXCLUDED.pusher_github_ids, pull_requests.pusher_github_ids) END,
       merged_at = coalesce(EXCLUDED.merged_at, pull_requests.merged_at),
       merged_by = coalesce(EXCLUDED.merged_by, pull_requests.merged_by),
       title = EXCLUDED.title,
@@ -409,7 +430,22 @@ async function storePullRequest(
     WHERE ${onlyOver === undefined}::boolean
        OR pull_requests.xmin::text = ${onlyOver?.version ?? null}::text
     RETURNING id`)
-  return rows[0]?.id ?? null
+  return rows[0] ? { id: rows[0].id, oldHead: old?.head_sha } : null
+}
+
+async function recheckDelivery(
+  deps: LifecycleDeps, login: string, repositoryId: string, head: string, oldHead: string | undefined,
+  payload: PullRequestPayload,
+) {
+  if (!mergeRule) return
+  const heads = new Set([head, oldHead])
+  // A retry sees the new head already stored.
+  if (payload.action === 'synchronize' && typeof payload.before === 'string') heads.add(payload.before)
+  let failures = 0
+  for (const sha of heads) {
+    if (sha) failures += await recheckCommit(deps, login, repositoryId, sha)
+  }
+  if (failures) throw new Error(`GitHub did not accept ${failures} approval check updates.`)
 }
 
 async function handlePullRequest(
@@ -444,6 +480,9 @@ async function handlePullRequest(
     if (!repo) return null
     const row = await storePullRequest(deps, db, repo, {
       number,
+      authorId: githubIdOf(pr?.user?.id),
+      pusherId: action === 'synchronize' ? githubIdOf(payload.sender?.id) : null,
+      pushedBy: action === 'synchronize' ? githubIdOf(payload.sender?.id) : null,
       authorLogin: text(pr?.user?.login),
       mergedAt: text(pr?.merged_at),
       mergedBy: text(pr?.merged_by?.login),
@@ -456,7 +495,7 @@ async function handlePullRequest(
       draft: pr?.draft ?? false,
       state: pr?.merged ? 'merged' : pr?.state === 'closed' ? 'closed' : 'open',
     }, undefined, withdrawn ? 'none' : 'keep')
-    return { id: row!, orgId: repo.org_id }
+    return { ...row!, orgId: repo.org_id, repositoryId: repo.id }
   })
 
   if (!stored) {
@@ -467,6 +506,15 @@ async function handlePullRequest(
     }
   }
 
+  const result = await actOnPullRequest(deps, login, stored, payload, action, headSha)
+  await recheckDelivery(deps, login, stored.repositoryId, headSha, stored.oldHead, payload)
+  return result
+}
+
+async function actOnPullRequest(
+  deps: LifecycleDeps, login: string, stored: { id: string; orgId: string },
+  payload: PullRequestPayload, action: string, headSha: string,
+): Promise<DeliveryResult> {
   switch (action) {
     case 'opened':
     case 'reopened':
@@ -638,10 +686,13 @@ async function bringUpToDate(
     const isApproval = approvesFork(raw)
     const approves = isApproval && labelled && open && now.head.sha === eventSha
     const stored = await deps.pool.withGitHubAccount(login, async (db) => {
-      const id = await storePullRequest(
+      const saved = await storePullRequest(
         deps, db, repo,
         {
           number,
+          authorId: githubIdOf(now.authorId),
+          pusherId: action === 'synchronize' && eventSha === now.head.sha ? githubIdOf(payload.sender?.id) : null,
+          pushedBy: action === 'synchronize' ? githubIdOf(payload.sender?.id) : null,
           authorLogin: text(now.authorLogin),
           mergedAt: text(now.mergedAt),
           mergedBy: text(now.mergedBy),
@@ -657,16 +708,17 @@ async function bringUpToDate(
         { version: before.version },
         approves ? { by: payload.sender?.login ?? null } : labelled ? 'keep' : 'none',
       )
-      return id === null ? null : pullRequestById(db, id)
+      if (!saved) return null
+      const pr = await pullRequestById(db, saved.id)
+      return pr && { ...pr, oldHead: saved.oldHead }
     })
     if (!stored) continue
     const id = stored.id
 
-    const said = (detail: string): DeliveryResult => ({
-      handled: true,
-      detail: late ? `${action} arrived late: ${detail}` : detail,
-      orgId,
-    })
+    const said = async (detail: string): Promise<DeliveryResult> => {
+      await recheckDelivery(deps, login, repo.id, stored.head_sha, stored.oldHead, payload)
+      return { handled: true, detail: late ? `${action} arrived late: ${detail}` : detail, orgId }
+    }
     if (!open) {
       const how = now.merged ? 'merged' : 'closed'
       await stopWork(deps, login, id, `the pull request was ${how}`, since)
@@ -1988,6 +2040,75 @@ interface PublishState {
   repository: string
   installationId: number | null
   teardown: TeardownState
+  /** A held check on a commit that another pull request has as well. */
+  releaseWithNewRun?: boolean
+}
+
+type PublishTarget = 'held' | 'recheck' | { headSha: string; attempt: number; baseRef: string }
+
+export async function recheckCommit(
+  deps: LifecycleDeps, login: string, repositoryId: string, headSha: string, except?: string,
+): Promise<number> {
+  if (!mergeRule) return 0
+  const rows = await deps.pool.withGitHubAccount(login, db => db.execute<{ id: string }>(sql`
+    SELECT g.id FROM pull_requests p JOIN pr_generations g
+      ON g.pull_request_id = p.id AND g.head_sha = p.head_sha AND g.org_id = p.org_id
+    WHERE p.repository_id = ${repositoryId} AND p.head_sha = ${headSha}
+      AND p.state = 'open' AND NOT p.draft AND g.state = 'passed'
+      ${except ? sql`AND p.id <> ${except}` : sql``}
+    ORDER BY p.number`))
+  let failures = 0
+  for (const row of rows) {
+    try {
+      if ((await publish(deps, login, row.id, 'recheck')).checkPublished === false) failures++
+    } catch {
+      failures++
+    }
+  }
+  return failures
+}
+
+export async function republishCurrent(
+  deps: LifecycleDeps, orgId: string, pullRequestId: string,
+  target?: PublishTarget,
+): Promise<boolean> {
+  const [row] = await deps.pool.withTenant({ orgId }, (db) => db.execute<{ id: string; login: string }>(sql`
+    SELECT g.id, split_part(r.full_name, '/', 1) AS login
+    FROM pull_requests p JOIN repositories r ON r.id = p.repository_id AND r.org_id = p.org_id
+    JOIN pr_generations g ON g.pull_request_id = p.id AND g.org_id = p.org_id AND g.head_sha = p.head_sha
+    WHERE p.id = ${pullRequestId} AND p.state = 'open'
+      ${target === 'held' ? sql`AND g.approval_hold IS NOT NULL AND g.state = 'passed'`
+        : target === 'recheck' ? sql`AND NOT p.draft AND g.state = 'passed'`
+        : target ? sql`AND g.head_sha = ${target.headSha} AND g.attempt = ${target.attempt}
+            AND p.base_ref = ${target.baseRef} AND g.state = 'passed'` : sql``}`))
+  if (!row?.login) return false
+  const result = await publish(deps, row.login, row.id, target)
+  return result.checkPublished === true
+}
+
+// Plan changes and licence expiry can happen without another GitHub delivery. So
+// can the end of an approval, when the person leaves or gets a lower role.
+export async function sweepHeldChecks(deps: LifecycleDeps): Promise<void> {
+  if (!mergeRule) return
+  const now = deps.clock.now().toISOString()
+  let cursor = '00000000-0000-0000-0000-000000000000'
+  for (;;) {
+    const rows = await deps.pool.withSweeper((db) => db.execute<{ id: string; org_id: string; held: boolean }>(sql`
+      SELECT p.id, p.org_id, g.approval_hold IS NOT NULL AS held FROM pr_generations g JOIN pull_requests p
+        ON p.id = g.pull_request_id AND p.head_sha = g.head_sha AND p.org_id = g.org_id
+      WHERE p.state = 'open' AND g.state = 'passed' AND (g.approval_hold IS NOT NULL OR NOT p.draft)
+        AND g.approval_review_at <= ${now} AND p.id > ${cursor}
+      ORDER BY p.id LIMIT 50`))
+    for (const row of rows) {
+      cursor = row.id
+      try {
+        await republishCurrent(deps, row.org_id, row.id, row.held ? 'held' : 'recheck')
+      } catch (error) {
+        console.error('Could not refresh a held check', row.id, error)
+      }
+    }
+    if (rows.length < 50) return
+  }
 }
 
 /**
@@ -2008,7 +2129,8 @@ export async function publish(
   deps: LifecycleDeps,
   login: string,
   generationId: string,
-): Promise<{ published: boolean; detail: string }> {
+  target?: PublishTarget,
+): Promise<{ published: boolean; detail: string; checkPublished?: boolean }> {
   const state = await loadPublishState(deps, login, generationId)
   if (!state) return { published: false, detail: 'no such generation' }
   if (state.installationId === null) {
@@ -2018,9 +2140,72 @@ export async function publish(
     }
   }
 
+  // The locks below stay open while GitHub answers, so a pass in an
+  // organization without the rule never takes them.
+  const applies = state.generation.state === 'passed' && await ruleApplies(deps, login, state)
+  if (state.generation.state !== 'passed' || (!target && !applies)) {
+    if (target) return { published: false, detail: 'the attempt changed' }
+    return sendResult(deps, login, state, null, undefined)
+  }
+
+  // Even an approved pass can acquire a hold while GitHub is answering.
+  const result = await deps.pool.withGitHubAccount(login, async (db) => {
+    const [pr] = await db.execute(sql`SELECT head_sha, base_ref, state, draft FROM pull_requests
+      WHERE id = ${state.pullRequest.id} FOR UPDATE`)
+    const [current] = await db.execute(sql`SELECT check_run_id::text, approval_hold FROM pr_generations
+      WHERE id = ${generationId} AND attempt = ${state.generation.attempt} AND state = 'passed' FOR UPDATE`)
+    if (!pr || !current || (target && (pr.state !== 'open' || pr.head_sha !== state.generation.head_sha))
+      || (target === 'held' && !current.approval_hold) || (target === 'recheck' && pr.draft)
+      || (typeof target === 'object' && (target.headSha !== pr.head_sha || target.baseRef !== pr.base_ref
+        || target.attempt !== state.generation.attempt))) {
+      return { published: false, detail: 'the attempt changed' }
+    }
+    if (typeof pr.head_sha === 'string') state.pullRequest.head_sha = pr.head_sha
+    state.generation.check_run_id = typeof current.check_run_id === 'string' ? current.check_run_id : null
+    const previous = typeof current.approval_hold === 'string' ? current.approval_hold : null
+    if (previous && await sharesCommit(db, state)) state.releaseWithNewRun = true
+    return sendResult(deps, login, state, db, typeof target === 'string' ? previous : undefined)
+  })
+  if (!target) {
+    const pr = state.pullRequest
+    try {
+      const failures = await recheckCommit(deps, login, pr.repository_id, state.generation.head_sha, pr.id)
+      if (failures) console.error('Could not refresh sibling checks', generationId, failures)
+    } catch (error) {
+      console.error('Could not list sibling checks', generationId, error)
+    }
+  }
+  return result
+}
+
+async function ruleApplies(deps: LifecycleDeps, login: string, state: PublishState): Promise<boolean> {
+  const rule = mergeRule
+  if (!rule) return false
+  try {
+    return await deps.pool.withGitHubAccount(login, (db) => rule(db, {
+      orgId: state.generation.org_id, pullRequestId: state.pullRequest.id,
+      headSha: state.generation.head_sha, attempt: state.generation.attempt,
+    })) !== null
+  } catch {
+    return true
+  }
+}
+
+/** Whether another pull request of the repository ever had this commit at its head. */
+async function sharesCommit(db: Db, state: PublishState): Promise<boolean> {
+  const rows = await db.execute(sql`
+    SELECT 1 FROM pr_generations g JOIN pull_requests p ON p.id = g.pull_request_id AND p.org_id = g.org_id
+    WHERE p.repository_id = ${state.pullRequest.repository_id} AND g.head_sha = ${state.generation.head_sha}
+      AND p.id <> ${state.pullRequest.id} LIMIT 1`)
+  return rows.length > 0
+}
+
+async function sendResult(
+  deps: LifecycleDeps, login: string, state: PublishState, db: Db | null, previous: string | null | undefined,
+) {
   const timedOut = timedOutFor(state.generation)
   const verdict = (state.generation.verdict ?? {}) as Record<string, unknown>
-  const input = {
+  const input: Parameters<typeof checkOutputFor>[0] = {
     state: state.generation.state,
     timedOut,
     headSha: state.generation.head_sha,
@@ -2037,7 +2222,9 @@ export async function publish(
 
   let checksUnavailable: string | null = null
   try {
-    await publishCheck(deps, login, state, input)
+    if (!await publishCheck(deps, login, state, input, db, previous)) {
+      return { published: false, detail: 'approval hold unchanged' }
+    }
   } catch (err) {
     if (err instanceof GitHubPermissionError) {
       checksUnavailable = err.remedy
@@ -2049,9 +2236,10 @@ export async function publish(
   const comment = await publishComment(deps, login, state, {
     ...input,
     checksUnavailable,
-  })
+  }, db)
   return {
     published: true,
+    checkPublished: !checksUnavailable,
     detail: checksUnavailable ? `comment only (${comment})` : `check and comment (${comment})`,
   }
 }
@@ -2111,9 +2299,53 @@ async function publishCheck(
   login: string,
   state: PublishState,
   input: Parameters<typeof checkOutputFor>[0],
-): Promise<void> {
+  db: Db | null,
+  previous: string | null | undefined,
+): Promise<boolean> {
   const installationId = state.installationId!
   const shape = checkShapeFor(state.generation.state, input.timedOut)
+  let hold: string | null = null
+  let approved = false
+  const nextReview = new Date(deps.clock.now().getTime() + 5 * 60_000).toISOString()
+  const rule = mergeRule
+  if (state.generation.state === 'passed' && db && rule) {
+    try {
+      // A failed query must leave the transaction able to save the held check.
+      const waiting = await db.transaction((tx) => rule(tx as unknown as Db, {
+        orgId: state.generation.org_id, pullRequestId: state.pullRequest.id,
+        headSha: state.generation.head_sha, attempt: state.generation.attempt,
+      }))
+      approved = waiting === 'approved'
+      if (waiting !== null && waiting !== 'approved') {
+        const { role, pullRequest } = waiting
+        if (!['owner', 'admin', 'member'].includes(role)
+          || (pullRequest !== null && (!Number.isSafeInteger(pullRequest) || pullRequest < 1))) {
+          throw new Error('Invalid approval rule')
+        }
+        hold = pullRequest === null ? role : `${role}:${pullRequest}`
+      }
+    } catch {
+      hold = 'error'
+    }
+    if (previous === hold) {
+      await db.execute(sql`UPDATE pr_generations SET approval_review_at =
+        ${hold || approved ? nextReview : null} WHERE id = ${state.generation.id}`)
+      return false
+    }
+    if (hold) {
+      const link = deps.consoleBase
+        ? `[Open the change record](${trimTrailingSlashes(deps.consoleBase)}/changes/record?id=${state.pullRequest.id}).`
+        : 'Open the change record in the console.'
+      const [role, sibling] = hold.split(':')
+      const who = role === 'owner' ? 'An owner' : role === 'admin' ? 'An admin or owner' : 'A member, admin or owner'
+      input.approvalHold = hold === 'error' ? 'The approval rule could not be read' : 'Waiting for approval'
+      input.detail = hold === 'error' ? `The approval rule could not be read. ${link}`
+        : sibling ? `Pull request #${sibling} has the same commit and waits for approval. ` +
+          `A check belongs to a commit, so both wait until #${sibling} is approved or closed. ${link}`
+        : `${who} other than the author must approve this attempt. ${link}`
+      shape.conclusion = 'action_required'
+    }
+  }
   // ONE CHECK RUN PER ATTEMPT, named so that GitHub can be asked which one is
   // this attempt's. A check run that has concluded cannot be moved back out of
   // completed, so a re-run's check cannot be the run whose tick is already on
@@ -2155,17 +2387,23 @@ async function publishCheck(
     )
   }
 
-  if (checkRunId === null) {
+  // GitHub counts the newest run of a name on a commit. That one can belong to
+  // another pull request, closed since and still waiting, so an update of an
+  // older run would leave the commit blocked for good.
+  if (checkRunId === null || (hold === null && state.releaseWithNewRun)) {
     checkRunId = await deps.api.createCheckRun(installationId, state.repository, payload)
   } else {
     await deps.api.updateCheckRun(installationId, state.repository, checkRunId, payload)
   }
 
-  await deps.pool.withGitHubAccount(login, async (db) => {
-    await db.execute(sql`
-      UPDATE pr_generations SET check_run_id = ${checkRunId}, updated_at = ${deps.clock.now().toISOString()}
-      WHERE id = ${state.generation.id}::uuid`)
-  })
+  const save = (connection: Db) => connection.execute(sql`
+    UPDATE pr_generations SET check_run_id = ${checkRunId}, updated_at = ${deps.clock.now().toISOString()},
+      approval_hold = ${hold}, approval_review_at = ${hold ? deps.clock.now().toISOString() : approved ? nextReview : null}
+    WHERE id = ${state.generation.id}::uuid AND attempt = ${state.generation.attempt}
+      AND state = ${state.generation.state}`)
+  if (db) await save(db)
+  else await deps.pool.withGitHubAccount(login, save)
+  return true
 }
 
 /**
@@ -2180,6 +2418,7 @@ async function publishComment(
   login: string,
   state: PublishState,
   input: Parameters<typeof commentBody>[0],
+  locked: Db | null,
 ): Promise<string> {
   if (state.generation.head_sha !== state.pullRequest.head_sha) {
     return `not written: ${shortSha(state.generation.head_sha)} is no longer the head`
@@ -2202,17 +2441,18 @@ async function publishComment(
       // atomic, and between them somebody can push.
       const published = shaOfComment(existing.body)
       if (published && published !== state.generation.head_sha) {
-        const fresher = await deps.pool.withGitHubAccount(login, async (db) => {
+        const readHead = async (db: Db) => {
           const rows = await db.execute<{ head_sha: string }>(sql`
             SELECT head_sha FROM pull_requests WHERE id = ${state.pullRequest.id}::uuid`)
           return rows[0]?.head_sha ?? null
-        })
+        }
+        const fresher = locked ? await readHead(locked) : await deps.pool.withGitHubAccount(login, readHead)
         if (fresher && fresher !== state.generation.head_sha) {
           return `not written: the head moved to ${shortSha(fresher)} while this was being written`
         }
       }
       await deps.api.updateComment(installationId, state.repository, existing.id, body)
-      await rememberComment(deps, login, state, existing.id)
+      await rememberComment(deps, login, state, locked, existing.id)
       return 'updated'
     }
 
@@ -2222,7 +2462,7 @@ async function publishComment(
       state.pullRequest.number,
       body,
     )
-    await rememberComment(deps, login, state, id)
+    await rememberComment(deps, login, state, locked, id)
     return 'created'
   } catch (err) {
     return `not written: ${describeApiFailure(err, 'write the comment')}`
@@ -2233,9 +2473,10 @@ async function rememberComment(
   deps: LifecycleDeps,
   login: string,
   state: PublishState,
+  locked: Db | null,
   commentId: number,
 ): Promise<void> {
-  await deps.pool.withGitHubAccount(login, async (db) => {
+  const save = async (db: Db) => {
     // Fenced in the statement, so two writers racing cannot leave the row
     // claiming an older head than the comment actually reports.
     await db.execute(sql`
@@ -2244,7 +2485,9 @@ async function rememberComment(
           comment_updated_at = ${deps.clock.now().toISOString()},
           updated_at = ${deps.clock.now().toISOString()}
       WHERE id = ${state.pullRequest.id}::uuid AND head_sha = ${state.generation.head_sha}`)
-  })
+  }
+  if (locked) await save(locked)
+  else await deps.pool.withGitHubAccount(login, save)
 }
 
 // ---------------------------------------------------------------------------

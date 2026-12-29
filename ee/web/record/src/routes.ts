@@ -5,7 +5,10 @@ import {
   type Clock, type Context, type Extension, type ExtensionRoute, type RouteCaller,
 } from '@antifailure/api'
 import { appendAudit, type Pool } from '@antifailure/db'
+import { decision, mergeRoutes } from './merge.ts'
 import { csv, filters, page, preview, record, uuid } from './changes.ts'
+
+export { mergeRuleFor } from './merge.ts'
 
 interface Options {
   pool: Pool
@@ -35,6 +38,7 @@ export function recordExtension(options: Options): Extension {
     }
   }
   return { name: 'record', routes: [
+    ...mergeRoutes(options),
     route('', 'list'), route('/export.csv', 'csv'), route('/:id/export', 'json'), route('/:id', 'record'),
   ] }
 }
@@ -86,7 +90,16 @@ async function handle(c: Context, { pool, clock }: Options, view: View, caller: 
     if (!id || !uuid.test(id)) return refused(c, 400, 'Use the change ID from the list.')
     const change = await record(db, id)
     if (!change) return refused(c, 404, 'This change could not be found.')
-    if (view === 'record') return c.json({ ...change, canExport })
+    if (view === 'record') {
+      if (caller.impersonating) {
+        return c.json({ ...change, canExport, review: { reason: 'Sign in with your own account to approve.' } })
+      }
+      const answer = access.boolean('merge_rule')
+        ? await decision(db, orgId, userId, id)
+        : { reason: '', quiet: true }
+      return c.json({ ...change, canExport, review: 'reason' in answer
+        ? { reason: answer.quiet ? '' : answer.reason } : answer })
+    }
 
     await audit(id, 1, false)
     c.header('Content-Disposition', `attachment; filename="change-${id}.json"`)

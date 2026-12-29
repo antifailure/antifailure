@@ -441,6 +441,7 @@ export function Cost() {
               <li>We host the dashboard</li>
               <li>For each change, see what ran, which data it used, what broke and what was not checked</li>
               <li>Search and export change records</li>
+              <li>Choose who must approve a change before it merges</li>
               <li>Up to 50 members</li>
             </ul>
             <Go to={LINKS.requestDemo}>Book a demo</Go>

@@ -57,10 +57,28 @@ const tables = sql`
   FROM pull_requests p JOIN repositories r ON r.id = p.repository_id AND r.org_id = p.org_id
   LEFT JOIN pr_generations g ON g.pull_request_id = p.id AND g.head_sha = p.head_sha AND g.org_id = p.org_id`
 
+/**
+ * Whether approval `a` counts for a rule that asks for this role: the person is
+ * still a member, is not suspended, and has the role now.
+ */
+export const countsFor = (role: ReturnType<typeof sql>) => sql`EXISTS (
+  SELECT 1 FROM members m JOIN users u ON u.id = m.user_id
+  WHERE m.org_id = a.org_id AND m.user_id = a.approved_by AND u.suspended_at IS NULL
+    AND array_position(ARRAY['member','admin','owner'], m.role::text)
+      >= array_position(ARRAY['member','admin','owner'], ${role}::text))`
+
 // Keep PostgreSQL's microseconds until the next page. A JS Date would skip close neighbours.
 const summary = sql`
   p.id, r.full_name AS repository, p.number, p.title, p.author_login AS author, p.state,
-  p.head_ref AS branch, p.head_sha AS "headSha", g.state::text AS result,
+  g.attempt, CASE WHEN g.state = 'passed' THEN g.approval_hold END AS "approvalHold",
+  coalesce((SELECT jsonb_agg(jsonb_build_object(
+    'headSha', a.head_sha, 'baseRef', a.base_ref, 'attempt', a.attempt, 'approvedBy', a.approved_by,
+    'counts', p.state <> 'open' OR ${countsFor(sql`coalesce(
+      (SELECT required_role FROM merge_rules WHERE org_id = p.org_id AND enabled), 'member')`)},
+    'label', a.label, 'approvedAt', a.approved_at, 'note', a.note)
+    ORDER BY a.approved_at DESC, a.head_sha, a.attempt DESC, a.base_ref)
+    FROM change_approvals a WHERE a.pull_request_id = p.id AND a.org_id = p.org_id), '[]'::jsonb) AS approvals,
+  p.head_ref AS branch, p.base_ref AS "baseRef", p.head_sha AS "headSha", g.state::text AS result,
   g.verdict #>> '{facts,answer}' AS answer,
   CASE WHEN jsonb_typeof(g.verdict #> '{facts,broke}') = 'array'
     THEN jsonb_array_length(g.verdict #> '{facts,broke}') END AS broke,
@@ -144,8 +162,8 @@ export async function preview(db: Db) {
 }
 
 const columns = [
-  'id', 'repository', 'number', 'title', 'author', 'branch', 'state', 'headSha', 'result',
-  'answer', 'broke', 'notChecked', 'cut', 'failedEarlier', 'openedAt', 'closedAt', 'mergedAt', 'mergedBy', 'updatedAt',
+  'id', 'repository', 'number', 'title', 'author', 'branch', 'baseRef', 'state', 'headSha', 'result',
+  'answer', 'broke', 'notChecked', 'cut', 'failedEarlier', 'openedAt', 'closedAt', 'mergedAt', 'mergedBy', 'updatedAt', 'approvedBy', 'approvedAt', 'waitingForApproval',
 ]
 
 function cell(value: unknown) {
@@ -154,6 +172,13 @@ function cell(value: unknown) {
   return '"' + safe.replaceAll('"', '""') + '"'
 }
 
+/** The approval of the commit on the row. The JSON export has every one. */
+function withApproval(row: Summary): Record<string, unknown> {
+  const approvals = Array.isArray(row.approvals) ? row.approvals as Record<string, unknown>[] : []
+  const now = approvals.find((a) => a.headSha === row.headSha && a.attempt === row.attempt && a.baseRef === row.baseRef)
+  return { ...row, approvedBy: now?.label, approvedAt: now?.approvedAt, waitingForApproval: row.approvalHold != null }
+}
+
 export function csv(rows: Summary[]) {
-  return [columns.join(','), ...rows.map((row) => columns.map((key) => cell(row[key])).join(','))].join('\r\n') + '\r\n'
+  return [columns.join(','), ...rows.map((row) => columns.map((key) => cell(withApproval(row)[key])).join(','))].join('\r\n') + '\r\n'
 }

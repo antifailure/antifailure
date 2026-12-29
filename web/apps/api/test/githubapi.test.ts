@@ -88,6 +88,39 @@ describe('the GitHub repository client', () => {
     answers.set(route, { status, body })
   }
 
+  it('reads the newest matching push on the encoded branch and never borrows an older actor', async () => {
+    answers.clear()
+    const route = 'GET /repos/acme/app/activity?ref=refs%2Fheads%2Ffix%2Fa%26b&per_page=100'
+    const read = async () => (await client().pushers(7, 'acme/app', 'fix/a&b', 'abc', null)).head
+    const older = { after: 'abc', actor: { id: 41 } }
+    answer(route, 200, [null, {}, { after: 'def' }, { after: 'abc', actor: { id: 42 } }, older])
+    assert.equal(await read(), 42)
+    for (const entries of [[], [{ after: 'abc', actor: null }, older], [{ after: 'abc', actor: { id: '42' } }]]) {
+      answer(route, 200, entries)
+      assert.equal(await read(), null)
+    }
+    const at = (id: number, timestamp?: string) => ({ after: 'def', actor: { id }, timestamp })
+    answer(route, 200, [at(5, '2026-01-03T00:00:00Z'), at(4), at(5, '2026-01-02T00:00:00Z'), at(3, '2026-01-01T00:00:00Z'), null])
+    const all = async (since: string | null) => (await client().pushers(7, 'acme/app', 'fix/a&b', 'abc', since)).all
+    assert.deepEqual(await all('2026-01-02T00:00:00Z'), [5, 4])
+    assert.deepEqual(await all(null), [5, 4, 3])
+    answer(route, 404, {})
+    assert.equal(await read(), null)
+    assert.deepEqual(await all(null), [])
+    answer(route, 403, { message: 'Resource not accessible by integration' })
+    await assert.rejects(read(), (error: unknown) =>
+      error instanceof GitHubPermissionError && error.permission === 'contents: read')
+  })
+
+  it('reads who opened a pull request, and never guesses at a damaged answer', async () => {
+    answers.clear()
+    const head = { sha: 'abc', ref: 'fix', repo: null }
+    for (const [user, id] of [[{ id: 42, login: 'test' }, 42], [{ id: '42' }, null], [{ id: 0 }, null], [null, null]] as const) {
+      answer('GET /repos/acme/app/pulls/5', 200, { state: 'open', head, user })
+      assert.equal((await client().pullRequestNow(7, 'acme/app', 5))!.authorId, id)
+    }
+  })
+
   const checkInput = {
     name: 'Antifailure',
     headSha: 'a'.repeat(40),

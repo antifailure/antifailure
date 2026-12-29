@@ -71,13 +71,35 @@ export function answerLine(answer: string, result: string, gaps = 0): { word: st
   return { word: result ? "Could not tell" : "No check reported", tone: "warn" };
 }
 
+export function ruleOf(value: unknown) {
+  const row = object(value);
+  if (!row || typeof row.entitled !== "boolean" || typeof row.enabled !== "boolean") return null;
+  const role = text(row.requiredRole);
+  if (!["member", "admin", "owner"].includes(role)) return null;
+  return { entitled: row.entitled, selection: row.enabled ? role : "off", pending: count(row.pending) ?? 0 };
+}
+
 function change(row: ObjectRow) {
   const id = text(row.id);
   const repository = text(row.repository);
   const number = count(row.number);
   const headSha = text(row.headSha);
   if (!id || !repository || !number || !headSha) return null;
+  const baseRef = text(row.baseRef);
+  const attempt = count(row.attempt);
+  const approvals = list(row.approvals, (item) => {
+    const sha = text(item.headSha);
+    const label = text(item.label);
+    const run = count(item.attempt);
+    const target = text(item.baseRef);
+    if (!sha || !label || !run || !target) return null;
+    const scope = sha !== headSha ? "commit" : run !== attempt ? "attempt" : target !== baseRef ? "target" : "current";
+    return { headSha: sha, baseRef: target, label, attempt: run, scope, counts: item.counts !== false, approvedAt: date(item.approvedAt), note: text(item.note) };
+  });
+  const hold = text(row.approvalHold);
+  const pending = ["member", "admin", "owner"].includes(hold) && approvals.some((a) => a.scope === "current" && a.counts);
   return {
+    approvals, attempt, baseRef, approvalHold: pending ? "pending" : hold,
     id, repository, number, headSha, title: text(row.title) || "Untitled change",
     branch: text(row.branch), author: text(row.author), state: text(row.state),
     answer: text(row.answer), result: text(row.result), updatedAt: date(row.updatedAt),
@@ -85,6 +107,14 @@ function change(row: ObjectRow) {
     broke: count(row.broke), notChecked: count(row.notChecked), cut: row.cut === true,
     failedEarlier: count(row.failedEarlier) ?? 0,
   };
+}
+
+export function holdLine(hold: string) {
+  if (!hold) return null;
+  const sibling = /^(?:member|admin|owner):([1-9]\d*)$/.exec(hold);
+  if (sibling) return { word: `Waiting for approval on #${sibling[1]}`, tone: "warn" as const };
+  if (hold === "pending") return { word: "Approved, waiting for GitHub", tone: "warn" as const };
+  return { word: hold === "error" ? "The approval rule could not be read" : "Waiting for approval", tone: "warn" as const };
 }
 
 export type Change = NonNullable<ReturnType<typeof change>>;
@@ -154,9 +184,14 @@ export function recordOf(value: unknown) {
   if (!pr || !body) return null;
   const commits = list(body.commits, commit);
   const approval = object(body.approval);
+  const review = object(body.review);
+  const current = commits.find((c) => c.headSha === pr.headSha);
+  const canApprove = !!current?.attempt && current.state === "passed" && review?.headSha === pr.headSha
+    && !!pr.baseRef && review.baseRef === pr.baseRef && count(review.attempt) === current.attempt
+    && current.attempt === pr.attempt && !review.reason;
   return {
     pr, canExport: body.canExport === true,
-    current: commits.find((c) => c.headSha === pr.headSha),
+    current, canApprove, reason: review ? text(review.reason) : "Refresh to check who can approve.",
     earlier: commits.filter((c) => c.headSha !== pr.headSha),
     approvedBy: text(approval?.approved_by), approvedAt: date(approval?.approved_at),
     approvedSha: text(approval?.approved_sha),

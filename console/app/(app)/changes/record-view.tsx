@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { Badge, Button, Page } from "@/components/ui";
-import { ApiError, apiHref } from "@/lib/api";
+import { Badge, Button, Confirm, Field, Page, inputClass } from "@/components/ui";
+import { useSessionContext } from "@/components/session";
+import { ApiError, apiHref, rest } from "@/lib/api";
 import { readError } from "@/lib/wire";
-import { answerLine, earlierFailures, type ChangeRecord, type Commit } from "@/lib/changeshapes";
+import { answerLine, holdLine, earlierFailures, type ChangeRecord, type Commit } from "@/lib/changeshapes";
 import { markTone, markWord } from "@/lib/checkshapes";
 import { when } from "@/lib/format";
 import { ReportMarkdown } from "@/lib/reportmarkdown";
@@ -112,9 +113,55 @@ function Run({ run, earlier = false }: { run: Commit; earlier?: boolean }) {
   );
 }
 
-export function RecordView({ change, preview }: { change: ChangeRecord; preview?: string }) {
+function Approve({ change, reload }: { change: ChangeRecord; reload: () => void }) {
+  const csrf = useSessionContext().data?.csrfToken;
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const { id, headSha, baseRef, attempt } = change.pr;
+  if (!change.canApprove) {
+    if (change.reason) return <p>{change.reason}</p>;
+    return change.pr.approvals.length ? null : <p>No approval was recorded.</p>;
+  }
+
+  async function approve() {
+    if (!csrf || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await rest(`/enterprise/changes/${encodeURIComponent(id)}/approve`, {
+        method: "POST", csrf, body: { headSha, baseRef, attempt, note: note.trim() || null },
+      });
+      setOpen(false);
+      reload();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not save approval. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="print:hidden">
+      <Button variant="primary" disabled={!csrf} onClick={() => setOpen(true)}>Approve</Button>
+      <Confirm open={open} title="Approve this commit?" confirmLabel="Approve" cancelLabel="Cancel"
+        tone="primary" busy={busy} error={error} onConfirm={approve} onCancel={() => setOpen(false)}>
+        <p>Approve attempt {attempt} of <code className="break-all">{headSha}</code> for merge
+          into <code className="break-all">{baseRef}</code>?</p>
+        <Field label="Note (optional)">
+          <textarea className={inputClass} rows={3} maxLength={500} value={note}
+            onChange={(event) => setNote(event.target.value)} />
+        </Field>
+      </Confirm>
+    </div>
+  );
+}
+
+export function RecordView({ change, preview, reload }: {
+  change: ChangeRecord; preview?: string; reload?: () => void;
+}) {
   const { pr, current, earlier, approvedBy, approvedAt, approvedSha } = change;
-  const answer = answerLine(
+  const answer = holdLine(pr.approvalHold) ?? answerLine(
     current?.facts?.answer || pr.answer, current?.state || pr.result,
     current?.facts?.notChecked.length ?? pr.notChecked ?? 0,
   );
@@ -134,10 +181,29 @@ export function RecordView({ change, preview }: { change: ChangeRecord; preview?
           {pr.failedEarlier > 0 && <p className="mb-4">{earlierFailures(pr.failedEarlier)}. See Earlier commits below.</p>}
           {current ? <Run run={current} /> : <p className="mb-5">No run recorded for <code>{pr.headSha}</code>.</p>}
           <Section title="Approved by">
+            {pr.state === "merged" && pr.approvals.length > 0 && !pr.approvals.some((a) => a.scope === "current") && (
+              <p className="font-medium text-warn">Nobody approved the version that was merged.</p>
+            )}
+            {pr.approvals.map((a) => (
+              <div key={`${a.headSha}:${a.attempt}:${a.baseRef}:${a.label}:${a.approvedAt}`}>
+                <p><strong>{a.label}</strong> approved{" "}
+                  {a.scope === "current" ? "this version" : a.scope === "target" ? "this run"
+                    : a.scope === "attempt" ? "an earlier run of this commit"
+                    : <>an earlier commit, <code>{a.headSha.slice(0, 12)}</code></>}
+                  {a.baseRef !== pr.baseRef && <> for merge into <code>{a.baseRef}</code></>}
+                  {a.approvedAt && ` · ${when(a.approvedAt)}`}</p>
+                {a.scope === "current" && !a.counts && (
+                  <p className="text-warn">This approval no longer counts. The rule now asks for a higher role, or this person cannot approve any more.</p>
+                )}
+                {a.note && <p className="whitespace-pre-wrap text-muted">{a.note}</p>}
+              </div>
+            ))}
+            {reload && <Approve change={change} reload={reload} />}
+            {preview && !pr.approvals.length && <p>No approval was recorded.</p>}
             {approvedSha ? (
               <p>{approvedBy || "Unknown reviewer"} approved running commit <code>{approvedSha}</code>
                 {approvedAt && ` on ${when(approvedAt)}`}.</p>
-            ) : <p>{pr.fromFork ? "No current approval to run this fork." : "Nobody had to approve this change."}</p>}
+            ) : pr.fromFork && <p>No current approval to run this fork.</p>}
             {(pr.state === "merged" || pr.mergedAt || pr.mergedBy) && (
               <p>Merged {pr.mergedBy ? `by ${pr.mergedBy}` : "by an unknown user"}{pr.mergedAt && ` on ${when(pr.mergedAt)}`}.</p>
             )}

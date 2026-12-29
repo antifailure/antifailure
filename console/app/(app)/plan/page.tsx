@@ -774,6 +774,7 @@ function label(key: string): string {
     perDayHours: "App copy time per day",
     seats: "Seats",
     apiRateMultiplier: "API rate",
+    merge_rule: "Approval before merge",
     change_record: "Change records",
     // The capabilities, which are entitlements the same way a limit is and
     // read as raw keys without these. A table of named limits with "sso" in

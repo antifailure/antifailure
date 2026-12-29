@@ -53,7 +53,7 @@ import { keyringFrom } from './providers/seal.ts'
 import { findConsoleBuild } from './console/static.ts'
 import { appConfigFrom, InstallationTokens } from './github/app.ts'
 import { RealRepositoryApi } from './github/api.ts'
-import { sweepGenerations, sweepTeardowns, type LifecycleDeps } from './github/lifecycle.ts'
+import { sweepHeldChecks, sweepGenerations, sweepTeardowns, type LifecycleDeps } from './github/lifecycle.ts'
 import { sweepSetups } from './github/setup.ts'
 import { RealAppHooks, redeliverFrom, sweepFailedDeliveries } from './github/redeliver.ts'
 import { pricesFrom } from './providers/pricing.ts'
@@ -857,8 +857,15 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
     // A minute. The teardown lease is a minute, so a slower interval would mean
     // a request whose holder died waits for the sweep rather than for the lease,
     // and the lease would be decorative.
+    let reviewingApprovals = false
     const lifecycleSweep = setInterval(
       () => {
+        if (!reviewingApprovals) {
+          reviewingApprovals = true
+          void sweepHeldChecks(lifecycle)
+            .catch((err) => console.error('approval sweep', err))
+            .finally(() => { reviewingApprovals = false })
+        }
         void sweepGenerations(lifecycle).catch((err) => console.error('generation sweep', err))
         void sweepTeardowns(lifecycle).catch((err) => console.error('teardown sweep', err))
         // The pull request that adds the workflow file to a newly installed
