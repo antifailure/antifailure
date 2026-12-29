@@ -12,7 +12,7 @@ import {
   baseFor, comparisonOf, describeRun, findCheckRun, historyOf, isBad, leftOutRuns, recentCheckRuns,
 } from '../checkhistory.ts'
 import { PolicyEngine, type Egress, type EgressRule, type Mode } from '@antifailure/policy'
-import { router, publicProcedure, orgProcedure, audit, registerRouter, type OrgContext, adopted } from '../trpc.ts'
+import { router, publicProcedure, orgProcedure, audit, withinOwnRole, registerRouter, type OrgContext, adopted } from '../trpc.ts'
 import {
   accountRouter,
   deletionRouter,
@@ -1363,6 +1363,8 @@ const membersRouter = router({
     .mutation(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
+        await withinOwnRole(db, c, { githubLogin: input.githubLogin, gives: input.role })
+
         // Refused before the write rather than repaired after it. An
         // organization with no owner cannot grant anyone the permission to
         // become one, so it is unrecoverable without a database console.
@@ -1420,6 +1422,7 @@ const membersRouter = router({
     .mutation(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
+        await withinOwnRole(db, c, { githubLogin: input.githubLogin })
         const found = await db.execute<{ user_id: string; role: string }>(sql`
           SELECT m.user_id, m.role::text AS role FROM members m JOIN users u ON u.id = m.user_id
           WHERE u.github_login = ${input.githubLogin}`)

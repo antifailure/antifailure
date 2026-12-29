@@ -11,11 +11,12 @@
 // in two places is a rule that survives one of them being refactored away.
 
 import { initTRPC, TRPCError } from '@trpc/server'
+import { sql } from 'drizzle-orm'
 import type { Db, Pool, Tenant, AdminPool } from '@antifailure/db'
 import type { AdminActor } from './admin/trpc.ts'
 import { appendAudit, type AuditInput } from '@antifailure/db'
 import type { Permission, Role } from './permissions.ts'
-import { hasPermissionResolver } from './permissions.ts'
+import { hasPermissionResolver, roleHas, ROLE_PERMISSIONS } from './permissions.ts'
 import { providerCodeOf } from './failures.ts'
 import type { Clock } from './clock.ts'
 import type { GitHubClient } from './auth/github.ts'
@@ -444,6 +445,40 @@ export async function audit(
     origin: ctx.origin,
     occurredAt: entry.occurredAt ?? ctx.clock.now(),
   })
+}
+
+/**
+ * Refuses a change of members that reaches above the caller's own role: giving a
+ * role that can do more than theirs, or changing or removing somebody who has one.
+ * Without it, managing members would quietly be every permission there is.
+ *
+ * `githubLogin` is the member about to change. Both rows are locked in one order
+ * and before anything is decided, so two people changing each other at the same
+ * moment are decided one after the other.
+ */
+export async function withinOwnRole(
+  db: Db,
+  ctx: OrgContext,
+  change: { githubLogin?: string; gives?: Role },
+): Promise<void> {
+  const login = change.githubLogin ?? null
+  const rows = await db.execute<{ role: Role; self: boolean; target: boolean }>(sql`
+    SELECT m.role::text AS role, m.user_id = ${ctx.actor.userId}::uuid AS self,
+           coalesce(u.github_login = ${login}::text, false) AS target
+    FROM members m JOIN users u ON u.id = m.user_id
+    WHERE m.org_id = ${ctx.actor.orgId}::uuid
+      AND (m.user_id = ${ctx.actor.userId}::uuid OR u.github_login = ${login}::text)
+    ORDER BY m.user_id FOR UPDATE OF m`)
+  const own = rows.find((row) => row.self)?.role
+  const reached = rows.filter((row) => row.target).map((row) => row.role)
+  if (change.gives) reached.push(change.gives)
+  const above = reached.find((role) => !own || !ROLE_PERMISSIONS[role].every((one) => roleHas(own, one)))
+  if (above) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: `The role ${above} can do more than yours. Ask somebody who has it to do this.`,
+    })
+  }
 }
 
 

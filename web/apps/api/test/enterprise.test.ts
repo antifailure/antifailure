@@ -591,6 +591,75 @@ describe(
         )
       })
 
+      it('nobody reaches a role above their own, by any of the four ways', async () => {
+        const admin = await signInAs(h, org, 'admin', 'climber')
+        const second = await signInAs(h, org, 'owner', 'secondowner')
+        const plain = await signInAs(h, org, 'member', 'plain')
+        const login = async (who: { userId: string }) => (await h.admin<{ github_login: string }[]>`
+          SELECT github_login FROM users WHERE id = ${who.userId}`)[0]!.github_login
+        const roles = async () => (await h.admin<{ role: string }[]>`
+          SELECT role::text AS role FROM members WHERE org_id = ${org.orgId}
+            AND user_id IN ${h.admin([admin.userId, second.userId, plain.userId])} ORDER BY role::text`).map((r) => r.role)
+        const refused = async (route: string, input: Record<string, unknown>, as = admin) => {
+          const { body } = await callProcedure(h, as, route, 'mutation', input)
+          assert.equal(errorCode(body), 'FORBIDDEN', route)
+          assert.match(message(body), /The role owner can do more than yours/)
+          assert.deepEqual(await roles(), ['admin', 'member', 'owner'])
+        }
+        await refused('members.setRole', { githubLogin: await login(admin), role: 'owner' })
+        await refused('members.setRole', { githubLogin: await login(plain), role: 'owner' })
+        await refused('members.setRole', { githubLogin: await login(second), role: 'viewer' })
+        await refused('members.remove', { githubLogin: await login(second) })
+        await refused('invitations.create', { email: 'climber@example.test', role: 'owner' })
+        const created = await callProcedure(h, owner, 'invitations.create', 'mutation', {
+          email: 'nextowner@example.test', role: 'owner',
+        })
+        const { id } = data<{ id: string }>(created.body)
+        const [before] = await h.admin`SELECT token_hash FROM invitations WHERE id = ${id}`
+        await refused('invitations.resend', { id })
+        assert.deepEqual((await h.admin`SELECT token_hash FROM invitations WHERE id = ${id}`)[0], before)
+
+        // What is not above their own still works, and so does everything for an owner.
+        const ok = async (as: typeof admin, route: string, input: Record<string, unknown>) => {
+          const { body } = await callProcedure(h, as, route, 'mutation', input)
+          assert.equal(errorCode(body), null, message(body))
+        }
+        await ok(admin, 'members.setRole', { githubLogin: await login(plain), role: 'admin' })
+        await ok(owner, 'invitations.resend', { id })
+        await ok(owner, 'members.setRole', { githubLogin: await login(admin), role: 'owner' })
+        await ok(admin, 'members.remove', { githubLogin: await login(second) })
+      })
+
+      it('two owners who demote each other at once leave one owner', async () => {
+        const second = await signInAs(h, org, 'owner', 'rival')
+        const logins = await h.admin<{ id: string; github_login: string }[]>`
+          SELECT id, github_login FROM users WHERE id IN ${h.admin([owner.userId, second.userId])}`
+        const login = (id: string) => logins.find((u) => u.id === id)!.github_login
+        // Both rows are held until both requests wait for one, so neither can finish first.
+        let both!: Promise<{ body: unknown }[]>
+        await h.admin.begin(async (tx) => {
+          await tx`SELECT 1 FROM members WHERE org_id = ${org.orgId} FOR UPDATE`
+          both = Promise.all([
+            callProcedure(h, owner, 'members.setRole', 'mutation', { githubLogin: login(second.userId), role: 'member' }),
+            callProcedure(h, second, 'members.setRole', 'mutation', { githubLogin: login(owner.userId), role: 'member' }),
+          ])
+          const [self] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`
+          for (let i = 0; ; i++) {
+            const [row] = await h.admin<{ n: number }[]>`
+              SELECT count(*)::int AS n FROM pg_stat_activity
+              WHERE datname = current_database() AND pid <> ${self!.pid} AND wait_event_type = 'Lock'`
+            if (row!.n >= 2) break
+            assert.ok(i < 200, 'both requests should wait for a membership')
+            await new Promise((r) => setTimeout(r, 25))
+          }
+        })
+        const answers = await both
+        assert.deepEqual(answers.map((one) => errorCode(one.body)).sort(), ['FORBIDDEN', null].sort())
+        const [left] = await h.admin<{ n: string }[]>`
+          SELECT count(*) AS n FROM members WHERE org_id = ${org.orgId} AND role = 'owner'`
+        assert.equal(Number(left!.n), 1)
+      })
+
       it('the last owner cannot be removed or demoted', async () => {
         const [row] = await h.admin<{ github_login: string }[]>`
           SELECT github_login FROM users WHERE id = ${owner.userId}`

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ROLE_PERMISSIONS, may, mayReadAnalytics } from "./roles.ts";
+import { ROLE_PERMISSIONS, may, mayReadAnalytics, rolesToGive } from "./roles.ts";
 
 /*
  * The invariants the lapsed-exits screen is built on.
@@ -42,6 +42,13 @@ test("the four exits are held by the roles the screen renders them for", () => {
   assert.equal(may("member", "data.export"), false);
   assert.equal(may("member", "sessions.manage"), false);
   assert.equal(may("viewer", "sessions.manage"), false);
+});
+
+test("nobody can give a role that can do more than their own", () => {
+  assert.deepEqual(rolesToGive("owner"), ["owner", "admin", "member", "viewer"]);
+  assert.deepEqual(rolesToGive("admin"), ["admin", "member", "viewer"]);
+  assert.deepEqual(rolesToGive("member"), ["member", "viewer"]);
+  assert.deepEqual(rolesToGive(null), []);
 });
 
 test("an unknown or absent role is refused rather than defaulted", () => {
