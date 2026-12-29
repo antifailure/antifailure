@@ -105,12 +105,11 @@ func (s *SeedAdapter) Provision(
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 
-	cmd, err := hostshell.Command(ctx, s.command)
+	vars := append(append([]string{}, s.environ...), s.environment(p, want)...)
+	cmd, err := hostshell.CommandIn(ctx, s.command, s.dir, vars)
 	if err != nil {
 		return nil, fmt.Errorf("the seed command for persona %q cannot run: %w", p.Name, err)
 	}
-	cmd.Dir = s.dir
-	cmd.Env = append(append([]string{}, s.environ...), s.environment(p, want)...)
 
 	// The timeout has to bound the whole tree the command starts, not just
 	// the shell. See seed_unix.go: killing the shell alone leaves a forked

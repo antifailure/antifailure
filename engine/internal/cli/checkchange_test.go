@@ -176,6 +176,7 @@ type fakeCopy struct {
 	pagesErr       error
 	commit         string
 	pagesAfter     string
+	ui             *uiinspect.Report
 	inspected      []report.Finding
 	// others and baseOthers are what one user could open of another's.
 	others, baseOthers *env.OthersReport
@@ -388,6 +389,8 @@ func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestRep
 			rep.Failed++
 		case report.VerdictBlocked:
 			rep.Blocked++
+		case report.VerdictUnverified:
+			rep.Unverified++
 		}
 	}
 	return rep, nil
@@ -526,7 +529,7 @@ func (f *fakeCopy) InspectInterface(context.Context, env.TestOptions) (*uiinspec
 	if f.last != nil {
 		f.last()
 	}
-	return nil, f.inspected, nil
+	return f.ui, f.inspected, nil
 }
 
 func (f *fakeCopy) Explore(context.Context, env.ExploreOptions) (*explore.Report, error) {

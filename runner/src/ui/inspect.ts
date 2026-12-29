@@ -112,7 +112,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   let map: FlowMap = { states: [], transitions: [], flows: [], unreached: [], refused: [], missing: [] };
   // The pages every check of a page was finished on. What is not on one of them
   // any more is gone. What is not on another page was not looked for.
-  let inspected: string[] = [];
+  let inspected: string[] = []; let looked: string[] = [];
   let walks: WalkReport | undefined; let crowd: Crowd | undefined; let signedInAs = ''; let blocked: string | undefined; let skipped: string | undefined; let absent: number | undefined; let answers: Answer[] | undefined; let twice: Twice[] | undefined;
 
   const into = (gaps: string[]): Keep => (r, more) => { gaps.push(...r.missing); return r.observations.map((o) => ({ o, ...more })); };
@@ -438,6 +438,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
 
     ahead.delete('the checks of each page');
     inspected = [...new Set(chosen.map(at))].filter((page) => !unsure.has(page));
+    looked = [...new Set(chosen.map(at))];
     const stop = times.afterChecks(Date.now());
     const left = () => stop - Date.now();
     const users = doc.users ?? 12;
@@ -485,6 +486,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   if (unopened.length > 0) missing.push(`Did not finish every check, because ${unopened[0]}${unopened.length === 1 ? '' : `, ${unopened.length} times`}.`);
   const quiet = new Set(silent.named().map(template));
   inspected = inspected.filter((page) => !quiet.has(template(page)));
+  looked = looked.filter((page) => !quiet.has(template(page)));
 
   const steady = new Set([...moves.judged].map(template)); const unsure = [...new Set([...moves.held].map(template))].filter((u) => !steady.has(u));
   if (unsure.length > 0) missing.push(`How far ${unsure.length === 1 ? 'a page moves' : `${unsure.length} pages move`} while loading was not judged, because the application refused requests for coming too fast (HTTP 429) every time and their answers came later than a person would get them: ${unsure.join(', ')}.`);
@@ -511,7 +513,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // A defect that was seen is still one when the run stopped later on.
     verdict: skipped ? 'skipped' : defects > 0 ? 'fail' : blocked ? 'blocked' : 'pass',
     detail: say(skipped ?? `${blocked ? `The inspection stopped: ${blocked} ` : ''}${defects} ${defects === 1 ? 'defect' : 'defects'} and ${findings.length - defects} smaller things in ${map.states.length} states, ${map.transitions.length} transitions and ${walks?.walks ?? 0} longer walks.`),
-    findings, pages: [...new Set(map.states.map((s) => s.place))].map(say), inspected, conditions, users: crowd?.users ?? 0,
+    findings, pages: [...new Set(map.states.map((s) => s.place))].map(say), inspected, looked, conditions, users: crowd?.users ?? 0,
     map: { states: map.states.length, transitions: map.transitions.length, flows: map.flows.map((f) => say(f.name)), unreached: map.unreached, refused: map.refused.map(say) },
     walks: { taken: walks?.walks ?? 0, longest: walks?.longest ?? 0, unseen: walks?.unseen ?? 1, ended: walks?.ended ?? 'not started' },
     missing: [...new Set([...map.missing, ...missing].map(say))], ...(absent === undefined ? {} : { homeMissing: absent }), ...(answers ? { answers: answers.map((a) => ({ ...a, why: say(a.why) })) } : {}), ...(twice ? { looks: twice.map((t) => ({ ...t, names: Object.fromEntries(Object.entries(t.names).map(([k, v]) => [k, say(v)])) })) } : {}), ...(blocked ? { stopped: say(blocked) } : {}), durationMs: Date.now() - began,

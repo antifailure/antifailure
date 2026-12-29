@@ -873,6 +873,9 @@ func runPhases(
 	// Before anything writes, while both copies still hold the same data.
 	if pages.both != nil {
 		_ = rec.Run("pages", func() error { pages.read(ctx, o, opts.runner); return pages.both.Err })
+		if pages.both.Change != nil && pages.both.Change.VisitorOnly {
+			run.VisitorsOnly()
+		}
 	}
 
 	// Exploration can submit forms. Run it before Test so the final invariants
@@ -881,6 +884,9 @@ func runPhases(
 		_ = rec.Run("explore", func() error {
 			e.Out.Section("Exploring your goals")
 			exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: opts.runner}, run.Exploration)
+			if run.Exploration.VisitorOnly {
+				run.VisitorsOnly()
+			}
 			return nil
 		})
 	}
@@ -903,7 +909,8 @@ func runPhases(
 		services.Look(ctx, servicehealth.Repeated)
 	}
 
-	if plan.App {
+	driveTasks := plan.App && (!opts.throwaway || run.Declared > 0 || len(m.Invariants) > 0)
+	if driveTasks {
 		e.Out.Section("Running tasks")
 	}
 	// The concurrent load starts before the agents and is joined after them. Its
@@ -925,7 +932,7 @@ func runPhases(
 			return out
 		})
 	}
-	if plan.App {
+	if driveTasks {
 		_ = rec.Run("agents", func() error {
 			offset := rec.Elapsed()
 			queries.count(ctx, o, func() {
@@ -940,6 +947,8 @@ func runPhases(
 			}
 			return out.TestErr
 		})
+	} else if plan.App {
+		out.Test = &env.TestReport{}
 	}
 	if plan.App && out.Test == nil {
 		// Test gives the note with its results. Without them an exploration and the
@@ -967,7 +976,13 @@ func runPhases(
 		// response nobody's window claimed is the case this exists for, and dropping
 		// it here would put the run back where it started: the fact reaching the
 		// engine and stopping there.
-		run.Notes = append(run.Notes, out.Test.Notes...)
+		for _, note := range out.Test.Notes {
+			if note == report.VisitorLimit {
+				run.VisitorsOnly()
+			} else {
+				run.Notes = append(run.Notes, note)
+			}
+		}
 		run.Invariants = append(run.Invariants, reportInvariants(out.Test.Invariants)...)
 		run.Findings = append(run.Findings, out.Test.InvariantFindings...)
 		if !opts.quietRows {
@@ -1096,6 +1111,10 @@ func runPhases(
 			return inspected.err
 		})
 		uiResults = append(uiResults, pages.findings(ctx, e, run, m, gate, uiResults)...)
+		if out.Test != nil && held.twin != nil && pages.got != nil && inspected.err == nil {
+			out.Test.CountOpenings(m, pages.got, held.twin.Workflows)
+			run.Workflows = reportWorkflows(out.Test.Results)
+		}
 	}
 
 	// Run faults only after the checks that need an undisturbed copy.

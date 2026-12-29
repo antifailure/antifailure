@@ -255,7 +255,7 @@ func insightsSummary(full insights.Full) (string, error) {
 		return "", aferrors.Coded(aferrors.AFDB033, "detail",
 			strings.Join(full.Blocked, "; "))
 	}
-	if full.Clean() {
+	if full.Clean() && (full.Rehearsal == nil || full.Rehearsal.Tool != insights.ToolCommand) {
 		return "nothing to report", nil
 	}
 	return "", nil

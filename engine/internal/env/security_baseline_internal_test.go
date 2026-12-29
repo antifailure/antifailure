@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/samepage"
@@ -24,6 +25,7 @@ type fakeDriver struct {
 	fail    string
 	blocked string
 	empty   string
+	noUsers bool
 }
 
 func (f *fakeDriver) pass(name string) (*explore.Report, error) {
@@ -50,6 +52,9 @@ func (f *fakeDriver) Explore(context.Context, ExploreOptions) (*explore.Report, 
 }
 
 func (f *fakeDriver) AccessProbe(context.Context, AccessProbeOptions) (*explore.Report, error) {
+	if f.noUsers {
+		return nil, personas.ErrNoUsersTable
+	}
 	return f.pass("access")
 }
 
@@ -74,8 +79,9 @@ func drove(ctx context.Context, d baselineDriver, m *schema.Manifest, runner str
 
 func driven() *schema.Manifest {
 	return &schema.Manifest{
-		Explore:  &schema.Explore{Enabled: true, Goals: []schema.Goal{{Name: "g"}}},
-		Security: &schema.Security{Access: &schema.SecurityAccess{Objects: []schema.AccessObject{{ID: "1"}}}},
+		Workflows: []schema.Workflow{{Name: "sign-in"}},
+		Explore:   &schema.Explore{Enabled: true, Goals: []schema.Goal{{Name: "g"}}},
+		Security:  &schema.Security{Access: &schema.SecurityAccess{Objects: []schema.AccessObject{{ID: "1"}}}},
 	}
 }
 
@@ -87,9 +93,21 @@ func TestDriveBaseline_DoesWhatTheChangeWasPutThrough(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, results, 1, "the results of the workflows are handed on")
 
-	bare := &fakeDriver{}
-	require.NoError(t, drove(context.Background(), bare, &schema.Manifest{}, ""))
-	require.Equal(t, []string{"test"}, bare.ran, "nothing is run that the manifest does not declare")
+	d = &fakeDriver{noUsers: true}
+	require.NoError(t, drove(t.Context(), d, driven(), ""))
+	require.Equal(t, []string{"explore", "test"}, d.ran)
+}
+
+func TestDriveBaselineWithoutTasks(t *testing.T) {
+	m := driven()
+	m.Workflows = nil
+	d := &fakeDriver{fail: "test", mail: map[string]int{"access": 1}}
+	require.NoError(t, drove(t.Context(), d, m, ""))
+	require.Equal(t, []string{"explore", "access"}, d.ran)
+	require.Len(t, d.sent, 1)
+
+	m.TerminalWorkflows = []schema.TerminalWorkflow{{Name: "help"}}
+	require.ErrorContains(t, drove(t.Context(), d, m, ""), "runner exited")
 }
 
 func TestDriveBaseline_APassThatDidNotRunIsNotAMeasurement(t *testing.T) {

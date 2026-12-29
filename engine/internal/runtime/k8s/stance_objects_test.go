@@ -74,7 +74,7 @@ func TestAStanceJobRunsTheCommandAndNotTheStore(t *testing.T) {
 	// inherited the service command would start a second broker and never
 	// finish.
 	require.Equal(t, "confluentinc/cp-kafka:7.6.0", c.Image)
-	require.Equal(t, []string{"/bin/sh", "-c", "kafka-topics --create"}, c.Command)
+	require.Equal(t, []string{"kafka-topics", "--create"}, c.Command)
 }
 
 func TestAStanceJobDeclaresNoPortAndIsNeverProbed(t *testing.T) {
@@ -123,7 +123,7 @@ func TestTheMigrationJobStillGetsTheDirectConnection(t *testing.T) {
 	spec.Services[0].Migrate = "migrate"
 	c := job(t, r.migrationJob(spec, spec.Services[0], "af-env-e1", "10.43.0.9"))
 	require.Equal(t, "postgres://direct/db", envValue(t, c.Env, "DATABASE_URL"))
-	require.Equal(t, []string{"/bin/sh", "-c", "migrate"}, c.Command)
+	require.Equal(t, []string{"migrate"}, c.Command)
 }
 
 // job returns the one container a one shot Job runs, and fails rather than

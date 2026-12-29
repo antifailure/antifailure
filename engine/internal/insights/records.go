@@ -51,6 +51,9 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 		return
 	}
 	if len(old.tables) == 0 {
+		if r.Tool == ToolCommand {
+			r.RecordNotes = append(r.RecordNotes, "There were no tables on the copy before the migration, so we could not check for lost records.")
+		}
 		return
 	}
 	partial := r.Failed && r.CommittedFiles == 0

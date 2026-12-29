@@ -30,8 +30,12 @@ const (
 	ToolDjango   Tool = "django"
 	ToolAlembic  Tool = "alembic"
 	ToolKnex     Tool = "knex"
+	ToolCommand  Tool = "command"
 	ToolNone     Tool = ""
 )
+
+// NoMigrationFiles names the checks that cannot read a program's SQL in advance.
+const NoMigrationFiles = "Without SQL migration files, we could not count pending files, check for edits to applied files or check the SQL before it ran."
 
 // Migration is one migration as it exists in the repository.
 type Migration struct {
@@ -127,7 +131,15 @@ func Locate(fsys fs.FS, m *schema.Manifest) MigrationSet {
 			}
 		}
 	}
-	return discover(fsys, hints)
+	set := discover(fsys, hints)
+	if set.Tool == ToolNone && m != nil {
+		for _, svc := range m.Services {
+			if strings.TrimSpace(svc.Migrate) != "" {
+				return MigrationSet{Tool: ToolCommand, Reason: NoMigrationFiles}
+			}
+		}
+	}
+	return set
 }
 
 // Declared reads the directory the manifest names.

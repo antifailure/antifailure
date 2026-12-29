@@ -19,6 +19,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/redact"
@@ -364,6 +365,7 @@ func exploreConfigured(
 	}
 	if observed != nil {
 		into.Results = observed.Explorations
+		into.VisitorOnly = slices.Contains(observed.Notes, report.VisitorLimit)
 	}
 }
 
@@ -400,6 +402,13 @@ func accessProbeConfigured(
 		})
 	}
 	observed, err := x.AccessProbe(ctx, opts)
+	if aferrors.Is(err, personas.ErrNoUsersTable) {
+		// Somebody wrote this check, so it is not a normal limit.
+		run.AccessProbe = &report.Exploration{Unavailable: report.NoUsersTable}
+		run.VisitorsOnly()
+		unfinished(report.NoUsersTable)
+		return
+	}
 	if err != nil {
 		unfinished(err.Error())
 		return

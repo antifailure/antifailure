@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -191,7 +192,7 @@ func TestCreateThenMigrateAtPublicAddress(t *testing.T) {
 		job := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
 		c := job.Spec.Template.Spec.Containers[0]
 		require.Equal(t, "http://"+r.hostFor(spec.EnvID, s.Name), envValue(t, c.Env, "ROOT_URL"))
-		commands = append(commands, append(c.Command, c.Args...)[2])
+		commands = append(commands, strings.Join(append(c.Command, c.Args...), " "))
 	}
 	require.Equal(t, []string{"setup", "upgrade"}, commands)
 }

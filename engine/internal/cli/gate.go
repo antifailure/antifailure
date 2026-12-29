@@ -143,7 +143,7 @@ func workflowsUnverifiedFinding(run report.Run, p report.Policy) *report.Finding
 				Fix:    "Read the check rows to see what stopped each one. It is usually a program that is not installed on the machine running the check. If the project should not have checks yet, set policy.workflows_unverified to warn so that choice is written down.",
 			}
 		}
-		title = "No tasks ran, so nothing about your app was checked."
+		title = "No tasks ran."
 		switch {
 		case run.Declared > 0:
 			detail = fmt.Sprintf(
@@ -155,7 +155,7 @@ func workflowsUnverifiedFinding(run report.Run, p report.Policy) *report.Finding
 				"tasks. An app copy that did not start and a runner that " +
 				"could not be found both end up here."
 		default:
-			detail = "antifailure.yaml lists no tasks, so there was nothing to run."
+			detail = "antifailure.yaml lists no tasks."
 			fix = "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, " +
 				"set policy.workflows_unverified to warn so that choice is written down."
 		}

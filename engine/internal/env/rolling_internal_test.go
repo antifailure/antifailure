@@ -34,7 +34,7 @@ func decide(t *testing.T, when string, r *insights.Rehearsal) rollingDecision {
 	cfg := insights.Configure(&schema.Insights{
 		RollingCompatibility: &schema.RollingCompatibility{When: when},
 	})
-	return decideRolling(cfg.Rolling, r)
+	return decideRolling(cfg.Rolling, r, rollingStatements(r))
 }
 
 func TestDecideRolling_AdditiveMigrationsDoNotPayForTheCheck(t *testing.T) {

@@ -65,8 +65,9 @@ type Slowed struct {
 
 // Side is what one copy said.
 type Side struct {
-	Visits []Visit
-	Absent map[string]string
+	VisitorOnly bool `json:"visitor_only,omitempty"`
+	Visits      []Visit
+	Absent      map[string]string
 	// TooFast are the people with whom the application asked for fewer requests.
 	TooFast map[string]Slowed `json:"too_fast"`
 	// Left are the kinds of page that were known and never opened. Alike are pages of a
@@ -104,8 +105,13 @@ type Problem struct {
 
 // Result is what the comparison came to.
 type Result struct {
-	Problems  []Problem
-	Questions []report.PageChange
+	// Opened maps a visitor's start address to the page seen in all four readings.
+	Opened map[string]string `json:"-"`
+	// OtherLines is how many lines of such a page say something else. The words stay out,
+	// because the report can go to a pull request.
+	OtherLines map[string]int `json:"-"`
+	Problems   []Problem
+	Questions  []report.PageChange
 	// Pages were compared.
 	Pages int
 	// Skipped names the pages of each reason.
@@ -574,6 +580,62 @@ func (r *Result) page(v, b Visit, moving map[spot]bool) {
 		return
 	}
 	r.say(v, b, moving)
+	if v.Person == "" && sameOpening(c0, c1, b.Reads[0], b.Reads[1]) {
+		if r.Opened == nil {
+			r.Opened = make(map[string]string)
+		}
+		r.Opened[v.Address] = c0.Landed
+		if n, _, _ := otherLines(c0.Text, b.Reads[0].Text); n > 0 {
+			if r.OtherLines == nil {
+				r.OtherLines = make(map[string]int)
+			}
+			r.OtherLines[v.Address] = n
+		}
+	}
+}
+
+// sameOpening reports that a page opens as it did. A few of its words may differ, because
+// words are not judged here. Its parts, the number of its lines and what it says went wrong
+// may not, or an error page could take its place.
+func sameOpening(c0, c1, b0, b1 Read) bool {
+	for _, r := range []Read{c0, c1, b0, b1} {
+		if !well(r) || len(r.Failure) > 0 || r.Status != b0.Status || r.Landed != b0.Landed ||
+			!strings.HasPrefix(r.Landed, "/") || strings.TrimSpace(r.Text) == "" {
+			return false
+		}
+	}
+	if c0.Text != c1.Text || b0.Text != b1.Text || !slices.Equal(c0.Facts, c1.Facts) || !slices.Equal(b0.Facts, b1.Facts) {
+		return false
+	}
+	return slices.Equal(c0.Empty, b0.Empty) && fewOther(c0.Text, b0.Text) &&
+		slices.EqualFunc(c0.Facts, b0.Facts, func(a, b Fact) bool { return a.Kind == b.Kind && a.Place == b.Place })
+}
+
+// mostOther is how many lines of a page may say something else.
+const mostOther = 3
+
+// otherLines counts the lines that differ, and those that say anything. It is false when a
+// line is new or gone.
+func otherLines(now, before string) (other, lines int, ok bool) {
+	a, b := strings.Split(now, "\n"), strings.Split(before, "\n")
+	if len(a) != len(b) {
+		return 0, 0, false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			other++
+		}
+		if strings.TrimSpace(a[i]) != "" {
+			lines++
+		}
+	}
+	return other, lines, true
+}
+
+// fewOther reports that less than half of the lines say something else.
+func fewOther(now, before string) bool {
+	other, lines, ok := otherLines(now, before)
+	return ok && other <= mostOther && (other == 0 || other*2 < lines)
 }
 
 type spot struct{ route, kind, place, label string }

@@ -20,6 +20,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/internal/proxyimage"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
@@ -350,17 +351,16 @@ func (r *Runtime) create(
 		Labels: labels,
 		Env:    r.envList(spec, s),
 	}
-	switch {
-	case overrideCmd != "":
-		cfg.Cmd = []string{"/bin/sh", "-c", overrideCmd}
-		// A migration must not inherit an entrypoint that starts the server,
-		// or it runs the application instead of the migration and reports
-		// success when it is killed.
-		cfg.Entrypoint = []string{}
-	case s.Command != "":
-		cfg.Cmd = []string{"/bin/sh", "-c", s.Command}
-		cfg.Entrypoint = []string{}
-	default:
+	command := overrideCmd
+	if command == "" {
+		command = s.Command
+	}
+	if command != "" {
+		cfg.Cmd = hostshell.ImageCommand(command)
+		// An empty list inherits the image entrypoint. A single empty
+		// string clears it so a migration cannot start the server.
+		cfg.Entrypoint = []string{""}
+	} else {
 		cfg.Cmd = s.Args
 	}
 
@@ -948,6 +948,11 @@ func startupDiagnostic(err error, detail string) error {
 				e.Entry.NextStep = "Install make in the image or change the start command."
 			}
 			return err
+		}
+	}
+	if e.Code() == aferrors.AFRUN040 {
+		if missing := hostshell.ShellError(detail); missing != nil {
+			return missing
 		}
 	}
 	if !strings.Contains(detail, "exec format error") {

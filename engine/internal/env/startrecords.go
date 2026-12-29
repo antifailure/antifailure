@@ -12,6 +12,7 @@ import (
 	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -107,6 +108,9 @@ func ShortCause(err error) string {
 	var coded *aferrors.Error
 	if !errors.As(err, &coded) {
 		return rest
+	}
+	if coded.Code() == aferrors.AFRUN040 && coded.Fields["detail"] == hostshell.MissingShell {
+		return strings.TrimSuffix(hostshell.MissingShell, ".")
 	}
 	out := string(coded.Code())
 	if name := coded.Fields["service"]; name != "" {

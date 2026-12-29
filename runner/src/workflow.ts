@@ -30,6 +30,7 @@ export interface Workflow {
   readonly personas?: readonly string[];
   /** expect are the sentences that have to be true at the end. */
   readonly expect: readonly string[];
+  readonly openOnly?: boolean;
   /** startPath is where to begin. Empty starts at the root. */
   readonly startPath?: string;
   /** maxSteps is the most actions one attempt may take. Absent means the

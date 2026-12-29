@@ -60,7 +60,7 @@ func TestPersonasSignInByEmailedCodeWhenThatIsTheOnlyWayIn(t *testing.T) {
 			t.Parallel()
 			res := run(t, "repo", withFiles(next, tc.extra))
 			require.NotEmpty(t, res.Draft.Personas)
-			for _, p := range res.Draft.Personas {
+			for _, p := range ownerAndMember(t, res.Draft) {
 				require.Equal(t, tc.want, p.Login, "persona %q", p.Name)
 			}
 			if tc.want == schema.LoginEmailCode {

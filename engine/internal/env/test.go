@@ -191,7 +191,9 @@ func countCheckVerdict(checks []CheckResult, verdict string) int {
 
 // WorkflowResult is one workflow's outcome.
 type WorkflowResult struct {
-	Workflow string `json:"workflow"`
+	// A later comparison cannot clear a doubt about the build or outside calls.
+	cannotCompare bool
+	Workflow      string `json:"workflow"`
 	// Personality is the id of the personality that drove this run, empty for
 	// a neutral run. Present so the report can show which behavioral lens
 	// produced a verdict when several agents drive one workflow.
@@ -399,6 +401,7 @@ type jobDocument struct {
 }
 
 type workflowDoc struct {
+	defaultPersona bool
 	// surface is unexported and never marshalled. The runner dispatches ONE
 	// driver per run from the job document's own `surface`, so a per workflow
 	// copy on the wire would be a second answer to a question already
@@ -414,6 +417,7 @@ type workflowDoc struct {
 	// workflow, which keeps using Persona.
 	Personas  []string `json:"personas,omitempty"`
 	Expect    []string `json:"expect"`
+	OpenOnly  bool     `json:"openOnly,omitempty"`
 	StartPath string   `json:"startPath,omitempty"`
 	// MaxSteps and MaxMs are the workflow's declared budget. Both were
 	// normalised and validated and then sent nowhere, so every workflow ran to
@@ -579,9 +583,14 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		return nil, err
 	}
 
-	runner, err := o.findRunner(opts.RunnerPath)
-	if err != nil {
-		return nil, err
+	workflows, blocked := availableWorkflows(workflows, provisioned)
+	var runner string
+	var err error
+	if len(workflows)+len(terminals) > 0 || inspect && !opts.InterfaceLater {
+		runner, err = o.findRunner(opts.RunnerPath)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// Asked before the browser opens, because an install may end while it is open.
 	oldRunner := o.OldRunnerNote(opts.RunnerPath)
@@ -607,7 +616,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	held.setTarget(o.phaseEmitter(rs, "af test"))
 	runStartedAt := o.opts.Clock.Now()
 	id := runID(runStartedAt, o.envID)
-	o.reportRunStarted(rs, id, "workflows", runStartedAt, len(workflows)+len(terminals))
+	o.reportRunStarted(rs, id, "workflows", runStartedAt, len(workflows)+len(terminals)+len(blocked))
 
 	// The personality plan is resolved here, in the process that owns the run
 	// identity and the seed, so the runner consumes a fixed assignment rather
@@ -615,7 +624,13 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// which the runner reads as one neutral agent per workflow. The run id is
 	// the default seed, so a run with no explicit seed still replays within
 	// itself and records the seed it used.
-	div := personality.Resolve(o.opts.Manifest.Diversity, o.diversityRefs(opts.Only), id)
+	refs := o.diversityRefs(opts.Only)
+	if len(blocked) > 0 {
+		refs = slices.DeleteFunc(refs, func(ref personality.WorkflowRef) bool {
+			return slices.ContainsFunc(blocked, func(r WorkflowResult) bool { return r.Workflow == ref.Name })
+		})
+	}
+	div := personality.Resolve(o.opts.Manifest.Diversity, refs, id)
 	var divPtr *personality.Resolved
 	if len(div.Assignments) > 0 {
 		divPtr = &div
@@ -652,6 +667,11 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		// verdicts under it says the opposite.
 		o.reportRunFinished(rs, id, runStartedAt, nil, "failed")
 		return nil, err
+	}
+
+	report.addBlocked(blocked)
+	if provisioned.VisitorOnly() {
+		report.Notes = append(report.Notes, reportpkg.VisitorLimit)
 	}
 
 	// First, because a reader who sees only some of the notes has to see this one.
@@ -832,6 +852,7 @@ func egressUndeclaredAndAbsent(m *schema.Manifest, err error) bool {
 func (o *Orchestrator) markEvidenceUnchecked(report *TestReport, cause string) {
 	for i := range report.Results {
 		r := &report.Results[i]
+		r.cannotCompare = true
 		if r.Outcome.Verdict != "pass" {
 			continue
 		}
@@ -882,6 +903,7 @@ func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 		r := &report.Results[i]
 		from, to, ok := window(r.StartedAt, r.FinishedAt)
 		if !ok {
+			r.cannotCompare = true
 			continue
 		}
 		var hosts []string
@@ -907,6 +929,7 @@ func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 		if len(hosts) == 0 {
 			continue
 		}
+		r.cannotCompare = true
 		sort.Strings(hosts)
 		// Only a pass is downgraded. A failure is a real finding about the
 		// application and stays one: the application did the wrong thing with
@@ -1222,7 +1245,9 @@ func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
 		}
 		doc := workflowDoc{
 			Name: w.Name, Description: w.Description, Persona: w.Persona,
-			Personas: w.Personas, Expect: w.Expect, StartPath: w.StartPath,
+			defaultPersona: w.Persona != "" && !o.opts.Manifest.AskedForPersona(w),
+			OpenOnly:       w.OpensStartPage(),
+			Personas:       w.Personas, Expect: w.Expect, StartPath: w.StartPath,
 			Independent: w.Independent,
 			surface:     string(w.Surface),
 		}
@@ -1418,9 +1443,39 @@ func (o *Orchestrator) diversityRefs(only []string) []personality.WorkflowRef {
 	return out
 }
 
+// A task that names several users needs every one of them.
+func availableWorkflows(all []workflowDoc, people *personas.Result) (run []workflowDoc, blocked []WorkflowResult) {
+	if !people.VisitorOnly() {
+		return all, nil
+	}
+	for _, w := range all {
+		if w.defaultPersona {
+			w.Persona = ""
+		}
+		if people.Missing[w.Persona] || slices.ContainsFunc(w.Personas, func(name string) bool { return people.Missing[name] }) {
+			r := WorkflowResult{Workflow: w.Name}
+			r.Outcome.Verdict = "blocked"
+			r.Outcome.Cause = "environment-incomplete"
+			r.Outcome.Detail = reportpkg.NoUsersTable
+			blocked = append(blocked, r)
+			continue
+		}
+		run = append(run, w)
+	}
+	return run, blocked
+}
+
+func (r *TestReport) addBlocked(blocked []WorkflowResult) {
+	r.Results = append(r.Results, blocked...)
+	r.Blocked += len(blocked)
+}
+
 func (o *Orchestrator) personaDocs(provisioned *personas.Result) []personaDoc {
 	var out []personaDoc
 	for _, p := range o.opts.Manifest.Personas {
+		if provisioned != nil && provisioned.Missing[p.Name] {
+			continue
+		}
 		login := string(p.Login)
 		if login == "" {
 			login = string(schema.LoginPassword)

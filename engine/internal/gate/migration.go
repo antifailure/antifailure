@@ -65,6 +65,15 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 		m.Notes = append(m.Notes, "turned off in the manifest: "+off)
 	}
 
+	blocked := slices.DeleteFunc(slices.Clone(full.Blocked), func(why string) bool { return why == insights.NoMigrations })
+	if full.Rehearsal == nil && len(blocked) > 0 && p.Unevaluated != report.LevelIgnore {
+		m.Notes = slices.DeleteFunc(m.Notes, func(note string) bool { return slices.Contains(blocked, note) })
+		out = append(out, report.Finding{
+			Rule: RuleMigrationNotChecked, Level: p.Unevaluated, NotChecked: true,
+			Title: strings.Join(blocked, " "),
+		})
+	}
+
 	if r := full.Rehearsal; r != nil {
 		m.Tool = string(r.Tool)
 		m.RecordNotes, m.RecordsCompared = r.RecordNotes, r.RecordsCompared > 0
@@ -96,7 +105,11 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			}
 		}
 
-		if r.External {
+		if r.Tool == insights.ToolCommand {
+			if !slices.Contains(m.Notes, insights.NoMigrationFiles) {
+				m.Notes = append(m.Notes, insights.NoMigrationFiles)
+			}
+		} else if r.External {
 			m.Notes = append(m.Notes, "The number of pending files was unknown.")
 		}
 		for _, c := range r.Records {
@@ -312,6 +325,9 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 		return nil, nil
 	}
 	gap := func(why string) []report.Finding {
+		if r.Trigger != "" {
+			why = "The rehearsal recorded " + r.Trigger + ". " + sentence(strings.TrimSuffix(why, "."))
+		}
 		return []report.Finding{{
 			Rule: RuleRollingUnverified, Level: report.LevelWarn, NotChecked: true, FromPage: true,
 			Title:  "Nobody could check whether the previous release still works on the migrated database.",
@@ -341,6 +357,9 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 				detail = append(detail, sentence(c.Breaks()))
 			}
 		}
+		if r.Trigger != "" {
+			detail = append(detail, "The command ran "+r.Trigger+".")
+		}
 		return []report.Finding{{
 			Rule: RuleRollingBreak, Level: p.RollingCompatibility, Count: len(broken), FromPage: true,
 			Title:  "The previous release stops working on the migrated database.",
@@ -358,7 +377,10 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 		return gap(r.Reason), nil
 
 	case insights.RollingOff:
-		if full.Rehearsal == nil || len(full.Rehearsal.Pending) == 0 || rollingTurnedOff(full) {
+		if full.Rehearsal == nil || rollingTurnedOff(full) {
+			return nil, nil
+		}
+		if full.Rehearsal.Tool != insights.ToolCommand && len(full.Rehearsal.Pending) == 0 {
 			return nil, nil
 		}
 		return nil, []string{RollingNotNeeded + r.Reason}
@@ -373,6 +395,18 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 		case r.Verdict == insights.RollingUnverified:
 			return gap("no task says anything about the migrations, because the previous " +
 				"release does not pass these without them either: " + strings.Join(both, ", ")), nil
+		case r.VisitorOnly || r.Trigger != "":
+			note := RollingChecked
+			if r.VisitorOnly {
+				note = insights.RollingVisitors
+			}
+			if r.Trigger != "" {
+				note += " The command ran " + r.Trigger + "."
+			}
+			if len(both)+len(rest) > 0 {
+				note += " These tasks gave no answer: " + strings.Join(append(both, rest...), ", ")
+			}
+			return nil, []string{note}
 		case len(both)+len(rest) > 0:
 			return nil, []string{RollingPartly + strings.Join(append(both, rest...), ", ")}
 		}
@@ -384,9 +418,10 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 // rollingShown is how many workflows and schema changes the finding names.
 const rollingShown = 3
 
-// How the two notes about a normal limit open. report.expectedNotes knows them,
+// How the notes about a normal limit open. report.expectedNotes knows them,
 // and the MCP server keeps this part and holds back the rest.
 const (
+	RollingChecked   = "The previous release passed the rolling deploy check."
 	RollingNotNeeded = "the previous release was not run on the migrated database: "
 	RollingPartly    = "the previous release works on the migrated database, and these workflows gave no answer there: "
 )

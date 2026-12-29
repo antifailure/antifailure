@@ -58,7 +58,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/gate` turns what a rehearsal observed into findings ranked by the project's own policy.
 - `engine/internal/ghevent` reads the pull request GitHub Actions is running us for.
 - `engine/internal/golden` decides when a masked copy is refreshed and which old ones may be removed.
-- `engine/internal/hostshell` runs a command a manifest wrote, on the machine af runs on.
+- `engine/internal/hostshell` reads commands from the manifest for the host and the image.
 - `engine/internal/hud` holds the terminal dashboard's state.
 - `engine/internal/iac` reads a description of production out of infrastructure as code, by parsing it and by nothing else.
 - `engine/internal/insights` answers the questions a branch can answer without running the application at all.

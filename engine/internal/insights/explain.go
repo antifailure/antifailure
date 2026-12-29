@@ -64,6 +64,10 @@ func (f Full) Explain() string {
 		fmt.Fprintf(&b, "Turned off in antifailure.yaml: %s\n", o)
 	}
 	for _, m := range f.Missing {
+		if m == NoMigrationFiles {
+			fmt.Fprintln(&b, "Normal limit.", m)
+			continue
+		}
 		fmt.Fprintf(&b, "Not measured: %s\n", m)
 	}
 	return b.String()
@@ -85,7 +89,11 @@ func (r Rehearsal) Explain() string {
 	}
 
 	if len(r.Pending) == 0 {
-		if r.External {
+		if r.Tool == ToolCommand {
+			if !r.Failed {
+				fmt.Fprintf(b, "The migration command ran on the copy in %s.\n\n", duration(r.TotalMS))
+			}
+		} else if r.External {
 			b.WriteString("The number of pending files was unknown.\n\n")
 		} else if !r.Failed && r.Tool != "" && len(r.Records) == 0 {
 			fmt.Fprintf(b, "Migrations: %s, nothing pending on this branch.\n\n", r.Tool)
@@ -96,7 +104,7 @@ func (r Rehearsal) Explain() string {
 	}
 	// After a failure the slow statements are shown even when nobody knows how
 	// many files there were.
-	if len(r.Pending) > 0 || r.Failed {
+	if len(r.Pending) > 0 || r.Failed || r.Tool == ToolCommand {
 		for _, s := range r.Slowest(5) {
 			if s.MS < 1 && len(s.Rewrote) == 0 {
 				continue

@@ -235,10 +235,13 @@ test('a page counts as inspected only when nothing on it was left out', { timeou
     const all = await inspect({ maxMs: 240_000 });
     assert.deepEqual([...all.pages].sort(), ['/', '/cover', '/plain']);
     assert.deepEqual([...all.inspected].sort(), ['/', '/plain'], all.missing.join('\n'));
+    assert.deepEqual([...all.looked].sort(), ['/', '/cover', '/plain']);
     // Three pages are mapped and one is inspected.
     const one = await inspect({ maxMs: 150_000, maxPages: 1 });
     assert.equal(one.pages.length, 3);
     assert.equal(one.inspected.length, 1);
+    // The two past the limit were never opened for a check.
+    assert.deepEqual([...one.looked], [...one.inspected]);
     // A page with something behind a button that was left out is not finished.
     body['/'] = '<h1>Home</h1><p><button onclick="document.getElementById(\'d\').hidden=false">Edit profile</button></p><div id="d" hidden><h2>Your profile</h2><p><label>Name <input name="n"></label></p><p><button onclick="document.getElementById(\'d\').hidden=true">Close profile</button></p></div>';
     const behind = await inspect({ maxMs: 150_000, maxPages: 1 });

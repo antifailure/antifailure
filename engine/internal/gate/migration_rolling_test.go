@@ -1,6 +1,7 @@
 package gate_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -184,6 +185,24 @@ func TestRolling_APassSaysNothing(t *testing.T) {
 		[]insights.RunnerOutcome{workflow("old", "fail")}))
 	require.Len(t, notes, 1)
 	require.Contains(t, notes[0], ": old, pay")
+}
+
+func TestCommandWithoutSQLFilesIsANormalLimit(t *testing.T) {
+	full := insights.Full{
+		Rehearsal: &insights.Rehearsal{Tool: insights.ToolCommand, External: true, TotalMS: 150},
+		Missing:   []string{insights.NoMigrationFiles},
+		Rolling:   &insights.Rolling{Verdict: insights.RollingOff, Reason: "this change adds nothing that could break the previous release"},
+	}
+	notes := requireReady(t, full)
+	require.Equal(t, []string{insights.NoMigrationFiles, gate.RollingNotNeeded + full.Rolling.Reason}, notes)
+	_, migration := gate.MigrationFindings(full, report.Configure(nil))
+	body := report.Run{Migration: migration}.Markdown()
+	require.Contains(t, body, "No tasks ran.")
+	require.NotContains(t, body, "**Checked:** nothing.")
+	_, limits, _ := strings.Cut(body, "**Normal limits of this run**")
+	require.Contains(t, limits, insights.NoMigrationFiles)
+	full.Rolling = &insights.Rolling{Verdict: insights.RollingBlocked, Reason: "DROP TABLE feeds"}
+	requireGap(t, full, "DROP TABLE feeds")
 }
 
 func TestRolling_ACheckThatIsOffIsANormalLimit(t *testing.T) {

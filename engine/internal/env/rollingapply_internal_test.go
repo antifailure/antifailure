@@ -28,9 +28,11 @@ func TestRollingWiring_TheNewMigrationsRunBetweenTheStartAndTheWorkflows(t *test
 		require.Len(t, calls, 1, "%s calls %s", in, name)
 		return calls[0].Pos()
 	}
-	up, migrate, drive := one("rollingCheck", "bringUpPreviousRelease"), one("rollingCheck", "migrateUnder"), one("rollingCheck", "driveRunner")
+	up, migrate, drive := one("rollingCheck", "bringUpPreviousRelease"), one("rollingCheck", "migrateUnder"), one("rollingCheck", "driveRelease")
 	require.Less(t, up, migrate)
 	require.Less(t, migrate, drive)
+	one("rollingControl", "driveRelease")
+	one("driveRelease", "driveRunner")
 	require.Empty(t, callsIn(files, "rollingControl", "migrateUnder", ""))
 }
 

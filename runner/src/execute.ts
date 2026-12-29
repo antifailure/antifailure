@@ -572,6 +572,10 @@ async function attemptOnce(
   await page.goto(join(job.baseURL, workflow.startPath ?? '/'));
   observed.visit(page.url());
   record(`Open ${join(job.baseURL, workflow.startPath ?? '/')}`, 'goto');
+  // Opening the start page does not ask us to submit a form on it.
+  if (workflow.openOnly && workflow.expect.length === 0) {
+    return finalJudgement(workflow, await session.snapshot(), '', taken);
+  }
 
   const deterministic = new DeterministicPlanner(identity);
   // A model reads the page when a key is available, and the deterministic
@@ -792,7 +796,11 @@ export function finalJudgement(
       if (workflow.expect.length === 0) {
         return {
           cause: 'page-unreadable',
-          detail: 'This workflow does not say what must be true at the end, so it can neither pass nor fail. Write that under expect.',
+          detail: workflow.openOnly && failureSentence(snapshot.text) !== undefined
+            ? 'The page opened and shows an error.'
+            : workflow.openOnly
+            ? 'The page opened. It still needs an inspection and a comparison with the version before this change.'
+            : 'This workflow does not say what must be true at the end, so it can neither pass nor fail. Write that under expect.',
           taken,
         };
       }

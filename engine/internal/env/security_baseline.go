@@ -10,6 +10,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/egress"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -83,7 +84,8 @@ type BaselineTwin struct {
 	RefusedBefore []string
 	// Workflows are the results of the workflows, so that a retry on one side
 	// only is seen before the two are compared.
-	Workflows []WorkflowResult
+	Workflows   []WorkflowResult
+	VisitorOnly bool
 	// Services is what became of the base's own services under the same drive,
 	// so a crash that was there before is not blamed on the change.
 	Services servicehealth.Reading
@@ -248,6 +250,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 		return result, measureErr
 	}
 	result.Decisions, result.Messages, result.Workflows = decisions, messages, workflows
+	result.VisitorOnly = baseline.people.VisitorOnly()
 	result.Services = services.Reading()
 	result.Queries, result.QueriesErr = queries, queriesErr
 	// It ran with this change's manifest and data. Where the change touches those,
@@ -311,9 +314,13 @@ func driveBaseline(
 		if err == nil {
 			err = PassRan(explorationsOf(got))
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, personas.ErrNoUsersTable) {
 			return nil, fmt.Errorf("the access probe: %w", err)
 		}
+	}
+	// The pages and probes above can still have made calls.
+	if len(m.Workflows)+len(m.TerminalWorkflows)+len(m.Invariants) == 0 {
+		return nil, nil
 	}
 	var rep *TestReport
 	var err error

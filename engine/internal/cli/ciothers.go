@@ -53,6 +53,10 @@ func betweenUsers(
 	}
 	base := held.twin.Others
 	now := o.OpenAsOthers(ctx, runner, ran, base)
+	if now.Missing == report.NoUsersTable {
+		run.VisitorsOnly()
+		return nil
+	}
 	shared := cmp.Or(held.twin.Settings, held.twin.SameCode)
 	who := func(p schema.Persona) string { return p.Name + withRole(p) }
 	differ := ""

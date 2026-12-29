@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
@@ -93,6 +94,8 @@ func TestCopyDependencies(t *testing.T) {
 }
 
 func TestShortCause(t *testing.T) {
+	missing := hostshell.ShellError("exec: /bin/sh: stat /bin/sh: no such file or directory")
+	require.Contains(t, ShortCause(fmt.Errorf("the base twin did not come up: %w", missing)), "plain words")
 	failed := aferrors.Coded(aferrors.AFRUN005, "service", "web migration", "code", "1\nzed is taken")
 	require.Equal(t, "AF-RUN-005 in web migration, the log of this run has the details", ShortCause(fmt.Errorf("up: %w", failed)))
 	require.Equal(t, "the log of this run has the details", ShortCause(errors.New("zed is taken")))

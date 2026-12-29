@@ -49,7 +49,7 @@ func TestInit_AJSONAPIGetsPersonasThatDoNotSignIn(t *testing.T) {
 	// And said in the file too, which is what a reader who never ran the
 	// command has. Including what the drafted workflow cannot do here.
 	require.Contains(t, string(body), "nothing here renders a page")
-	require.Contains(t, string(body), "no form to fill")
+	require.Contains(t, string(body), "open-the-start-page")
 
 	// And the draft is still one af up would accept.
 	explained := runCLI(t, dir, nil, "explain")
@@ -73,6 +73,6 @@ func TestInit_ARepositoryWithPagesKeepsPasswordPersonas(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join(dir, "antifailure.yaml"))
 	require.NoError(t, err)
 	require.Regexp(t, `(?m)^\s+login: password$`, string(body))
-	require.NotRegexp(t, `(?m)^\s+login: none$`, string(body))
+	require.Regexp(t, `(?m)^\s+login: none$`, string(body))
 	require.Contains(t, prose(got.stdout), "they sign in with a password")
 }

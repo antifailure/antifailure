@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/samepage"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -75,6 +77,72 @@ func TestAfCI_ThePagesOfTheSameAppSayNothing(t *testing.T) {
 		require.Empty(t, pageFindings(out.Run))
 		compared, _ := pageNotes(out.Run)
 		require.Len(t, compared, 1)
+	})
+}
+
+func TestStartPageOpensAsBefore(t *testing.T) {
+	eachMachine(t, func(t *testing.T, beside bool) {
+		for _, change := range []string{"same", "another word", "weak contrast",
+			"no base", "other page", "changed", "new line", "too many words", "says it is empty", "another part", "not inspected", "cut short", "blocked", "has expect"} {
+			f := newFakeCopy("Dockerfile")
+			f.m.Personas = []schema.Persona{{Name: "owner"}, {Name: "visitor", Login: schema.LoginNone}}
+			f.m.Workflows = []schema.Workflow{{Name: "home", Description: "Open the start page.", StartPath: "/orders", Persona: "visitor"}}
+			f.results = []env.WorkflowResult{{Workflow: "home", Visited: []string{"/orders"}}}
+			f.results[0].Outcome.Verdict, f.results[0].Outcome.Cause = "unverified", "page-unreadable"
+			f.pages, f.basePages = pageOf(200, "75.00", 3), pageOf(200, "75.00", 3)
+			f.pages.VisitorOnly, f.basePages.VisitorOnly = true, true
+			f.ui = &uiinspect.Report{Verdict: "pass", Pages: []string{"/orders"}, Looked: []string{"/orders"}, VisitorOnly: true}
+			switch change {
+			case "no base":
+				f.baseErr = env.ErrBaselineSameCommit
+			case "other page":
+				f.basePages.Visits[0].Address = "/elsewhere"
+			case "another word", "too many words", "new line", "says it is empty", "another part", "changed":
+				for i := range f.pages.Visits[0].Reads {
+					now, before := &f.pages.Visits[0].Reads[i], &f.basePages.Visits[0].Reads[i]
+					before.Text, now.Text = "Shop\nOrders\nLogin", "Shop\nOrders\nSign in"
+					now.Facts = slices.Clone(now.Facts)
+					switch change {
+					case "new line":
+						now.Text += "\nNot now"
+					case "says it is empty":
+						now.Empty = []string{"Sign in"}
+					case "another part":
+						now.Facts[0].Place = "elsewhere"
+					case "too many words":
+						before.Text, now.Text = strings.Repeat("Shop\n", 20)+"a\nb\nc\nd", strings.Repeat("Shop\n", 20)+"e\nf\ng\nh"
+					case "changed":
+						now.Text = "Oops\nNot now\nLogin"
+					}
+				}
+			case "weak contrast":
+				f.ui.Verdict = "fail"
+			case "cut short":
+				f.ui.Missing = []string{"The time ran out before 3 of 9 checks, starting with /orders."}
+			case "blocked":
+				f.ui.Verdict = "blocked"
+			case "not inspected":
+				f.ui.Looked = nil
+			case "has expect":
+				f.m.Workflows[0].Expect = []string{"Orders"}
+			}
+			out := onMachine(t, f, beside, nil)
+			if change != "same" && change != "another word" && change != "weak contrast" {
+				require.Equal(t, 1, out.Test.Unverified, change)
+				require.NotEqual(t, report.MayMergeYes, out.Run.Answer().MayMerge, change)
+				continue
+			}
+			require.Equal(t, 1, out.Test.Passed)
+			require.Zero(t, out.Test.Unverified)
+			require.Equal(t, report.MayMergeYes, out.Run.Answer().MayMerge, out.Run.Markdown())
+			require.Equal(t, 1, strings.Count(out.Run.Markdown(), "AF-DB-022"))
+			if change == "another word" {
+				require.Contains(t, out.Run.Markdown(), "1 of its lines changed, and nobody judged the new words")
+				require.NotContains(t, out.Run.Markdown(), "Sign in")
+				continue
+			}
+			require.Contains(t, out.Run.Markdown(), "opens as before")
+		}
 	})
 }
 

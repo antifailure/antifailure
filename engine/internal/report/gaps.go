@@ -6,8 +6,20 @@ import (
 	"slices"
 	"strings"
 
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 )
+
+var NoUsersTable = aferrors.Coded(aferrors.AFDB022).Error()
+
+var VisitorLimit = NoUsersTable + " Nothing behind sign-in was checked. " +
+	"Set auth.table to your users table or use 'login: none' for visitors."
+
+func (r *Run) VisitorsOnly() {
+	if !slices.Contains(r.Notes, VisitorLimit) {
+		r.Notes = append(r.Notes, VisitorLimit)
+	}
+}
 
 // Unfinished is one check that was meant to run and has no answer, from any part
 // of the run that has no field of its own for that. Every entry keeps the report
@@ -98,7 +110,7 @@ var gapRules = map[gapKind]gapRule{
 	gapExpectedChecks: {expected: true, why: "a setting of the project's own database, the same on every run: " +
 		"the recovery was checked, and a torn page is the one thing it could not have shown"},
 	gapRoutes: {expected: true, why: "no run opens every route, and policy.coverage is where a project sets the share it wants"},
-	gapAccess: {expected: true, why: "the check needs an object only the project can name, so a project that has not named one is not at fault"},
+	gapAccess: {expected: true, why: "a visitor run can finish without accounts or a private record to try"},
 }
 
 func (g gap) expected() bool { return gapRules[g.kind].expected }
@@ -128,12 +140,17 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^no lock was seen in \d+ reads? of pg_locks while `), "the migrations were rehearsed with the project's own command, and a short lock in it cannot be seen"},
 	{regexp.MustCompile(`^no ledger table was found on the branch under `), "every migration was rehearsed, including the ones already applied"},
 	{regexp.MustCompile(`^The number of pending files was unknown\.$`), "the project's migration command does not give a file count"},
+	{regexp.MustCompile(`^Without SQL migration files, we could not count pending files, check for edits to applied files or check the SQL before it ran\.$`), "the command ran, but there were no files to read first"},
 	{regexp.MustCompile(`^(Rails migrations are Ruby|Django migrations are Python|Alembic revisions are Python|Knex migrations are JavaScript)`), "the migrations were rehearsed with the project's own command"},
 	{regexp.MustCompile(`^the previous release was not run on the migrated database: (these migrations only add|the previous release already has) `), "nothing in the change can break it"},
+	{regexp.MustCompile(`^the previous release was not run on the migrated database: this change adds nothing that could break the previous release$`), "the command made no new narrowing change"},
 	{regexp.MustCompile(`^the previous release works on the migrated database, and these workflows gave no answer there: `), "at least one workflow proved it, and this names the others"},
+	{regexp.MustCompile(`^The previous release passed the rolling deploy check\.`), "the note names the statement that led to the check"},
+	{regexp.MustCompile(`^Only pages without sign-in were checked on the previous release\.`), "the note says which pages were checked"},
 	{regexp.MustCompile(`^turned off in the manifest: `), "the project turned the check off"},
 	{regexp.MustCompile(`^the database checks did not run, because insights\.enabled is false`), "the project turned the checks off"},
 	{regexp.MustCompile(`^the plan diff had nothing to compare: migration rehearsal is off`), "the project turned the rehearsal off"},
+	{regexp.MustCompile(`^No migrations were found and this change touches none, `), "there is no migration to test, and a changed one is a finding of its own"},
 	{regexp.MustCompile(`^the migrations were not rehearsed, because --no-rehearsal was given`), "the person who started the run turned it off"},
 	{regexp.MustCompile(`^read by the code review with the \d+ lines around each added line, because the file is large: `), "the model was shown every added line, and the line names the file"},
 	{regexp.MustCompile(`^not read by the code review, because the name says test: `), "a test is not what a customer runs, and the line names it"},
@@ -188,6 +205,9 @@ func HoldsBack(note string) bool { return !gapRules[noteKind(note)].expected }
 
 func noteKind(note string) gapKind {
 	note = plainNote(note)
+	if note == VisitorLimit {
+		return gapAccess
+	}
 	if strings.HasPrefix(note, runnerpath.OldNote) {
 		return gapOldRunner
 	}
@@ -398,7 +418,10 @@ func (r Run) gaps() []gap {
 	if c := r.Coverage; c != nil && c.Total > c.Exercised {
 		out = append(out, gap{kind: gapRoutes, one: fmt.Sprintf("%d of %d routes were not opened", c.Total-c.Exercised, c.Total)})
 	}
-	if a := r.AccessNotTested; a != nil && r.Stopped == "" && r.Skipped == "" {
+	blockedUser := slices.ContainsFunc(r.Workflows, func(w Workflow) bool {
+		return w.Verdict == VerdictBlocked && w.Detail == NoUsersTable
+	})
+	if a := r.AccessNotTested; a != nil && r.Stopped == "" && r.Skipped == "" && !blockedUser && !slices.Contains(r.Notes, VisitorLimit) {
 		out = append(out, gap{kind: gapAccess, one: "access between users was not tested", line: a.line(r.Drafted)})
 	}
 	for _, note := range r.allNotes() {
@@ -407,6 +430,10 @@ func (r Run) gaps() []gap {
 			line = AsText(plainNote(note))
 		}
 		switch kind {
+		case gapAccess:
+			if !blockedUser {
+				out = append(out, gap{kind: gapAccess, one: "access between users was not tested", line: line})
+			}
 		case gapNote:
 			add(kind, 1, "other check that did not run", "other checks that did not run", line, subject{reason: note})
 		case gapOldRunner:
@@ -455,7 +482,11 @@ func (r Run) unfinishedWorkflows() []gap {
 		default:
 			continue
 		}
-		k := reason{said, w.Detail}
+		detail := w.Detail
+		if detail == NoUsersTable && w.Verdict == VerdictBlocked {
+			detail = VisitorLimit
+		}
+		k := reason{said, detail}
 		if _, seen := names[k]; !seen {
 			order = append(order, k)
 		}

@@ -167,6 +167,8 @@ export interface UIReport {
   /** The pages whose own checks all finished with nothing left out. A finding
    *  that is not on one of them any more is gone. */
   readonly inspected: readonly string[];
+  /** looked are the pages that were checked, also where a small limit left a gap. */
+  readonly looked: readonly string[];
   readonly conditions: readonly Condition[];
   readonly users: number;
   readonly map: { readonly states: number; readonly transitions: number; readonly flows: readonly string[]; readonly unreached: readonly string[]; readonly refused: readonly string[] };

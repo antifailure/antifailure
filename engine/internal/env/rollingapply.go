@@ -25,16 +25,31 @@ import (
 // pending" and went on. The previous release then ran on the OLD schema, passed,
 // and the check said that it survives a schema it never met.
 //
-// THE ORDER is the one a deploy has. The previous release starts on the schema
-// it was deployed with and answers a few requests. Then the new migrations run
-// under it. It used to start on the new schema, which no old instance does, and
-// that hid a break of its own: Rails and others read a table's columns once and
-// keep them, so an old instance goes on writing a column that is gone, and one
-// that starts afterwards never learns of it.
+// For tools with a history, migrate under the running release so it keeps
+// any columns it cached. For a command without one, test a rolling restart.
 
-// migrateLimit bounds the new migrations. They run while a release is up, and a
-// connection that never lets go of a table would hold them for ever.
+// A connection that never lets go of a table could hold the migration forever.
 const migrateLimit = 10 * time.Minute
+
+var errRollingCommand = errors.New("could not apply the change's migration command")
+
+func (o *Orchestrator) applyRollingCommand(
+	ctx context.Context, s *session, branch provider.Branch, direct secrets.Value, in *rollingInputs,
+) error {
+	ctx, cancel := context.WithTimeout(ctx, migrateLimit)
+	defer cancel()
+	applier, why, err := o.applierFor(ctx, s, in.Set, branch)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errRollingCommand, err)
+	}
+	if applier == nil {
+		return fmt.Errorf("%w: %s", errRollingCommand, why)
+	}
+	if err := insights.RepeatCommand(ctx, direct, applier, in.Statements); err != nil {
+		return fmt.Errorf("%w: %w", errRollingCommand, notAppliedHere(err, InCI(o.getenv)))
+	}
+	return nil
+}
 
 // migrateUnder runs the pull request's migrations under the running previous
 // release. Nil means that they are applied and the workflows can be driven.

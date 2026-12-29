@@ -97,6 +97,10 @@ func measured(r *insights.Rehearsal, lint []insights.LintFinding, p report.Polic
 	timeout := -1
 	keep := make(map[string]bool)
 	for i, st := range ran {
+		// Statements that were sent as one text are all replayed, or none is.
+		if st.Replayed && !st.RewriteGuessed {
+			continue
+		}
 		for _, table := range st.Rewrote {
 			if !st.RewriteUncertain && !p.ExplicitMigrationRewrite && p.MigrationRewrite == report.LevelWarn && shortLock(r, st, table, p) {
 				advice[i] = true
