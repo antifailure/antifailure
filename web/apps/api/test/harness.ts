@@ -119,6 +119,7 @@ export interface StartApiOptions {
   /** The auth limiter's rate and burst, when a test needs it to trip before the
    *  per-endpoint limit that sits in front of it on the same key. */
   authLimit?: { rate: number; burst: number }
+  artifactStores?: import('../src/artifacts/store.ts').ArtifactStores
   /** The artifact quota, memory budget and body deadline, for a suite that
    *  needs them small enough to reach. */
   artifactLimits?: {
@@ -295,6 +296,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<ApiHarnes
     secureCookies: options.secureCookies ?? false,
     ...(options.trustedProxyHops ? { trustedProxyHops: options.trustedProxyHops } : {}),
     ...(options.authLimit ? { authLimit: options.authLimit } : {}),
+    artifactStores: options.artifactStores,
     ...(options.artifactLimits ? { artifactLimits: options.artifactLimits } : {}),
     appBaseUrl: options.appBaseUrl ?? 'http://app.test/',
     signInAllowlist: options.signInAllowlist ?? null,

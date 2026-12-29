@@ -8,12 +8,13 @@
 // file is not one statement has nothing to do with the database being unable to
 // do it.
 //
-// The reason is that four of the six things a deletion has to do are outside
+// The reason is that some of the things a deletion has to do are outside
 // this database and cannot be rolled back:
 //
 //   work that is running       in the customer's own CI
 //   a subscription             at Stripe, which keeps billing a card
 //   an App installation        at GitHub, which keeps being able to dispatch
+//   recordings on a mounted share
 //   the export the customer is owed, which cannot be produced afterwards
 //
 // A row deleted while Stripe still bills is not a data-model detail. It is a
@@ -60,6 +61,7 @@ import type { Billing } from '../billing/index.ts'
 import { LIVE_STATUSES } from '../billing/plans.ts'
 import { StripeError } from '../billing/stripe.ts'
 import { removeAlerts } from '../alerts/store.ts'
+import { lockArtifactOrganization, type ArtifactStores } from '../artifacts/store.ts'
 import { buildExport } from './export.ts'
 
 /** How long the export stays downloadable after the organization is gone. */
@@ -118,6 +120,7 @@ export interface DeletionView {
 export class DeletionError extends Error {}
 
 export interface DeletionDeps {
+  artifactStores?: ArtifactStores
   pool: Pool
   clock: Clock
   github: GitHubClient
@@ -439,9 +442,8 @@ export async function cancelDeletion(
  *
  * Every step's write carries `WHERE <its timestamp> IS NULL`, so two callers
  * arriving at once do not both do it: the first commits and the second's UPDATE
- * matches nothing and reports no progress. That is the whole of the concurrency
- * story, and it is in the WHERE clause rather than in a lock because a lock
- * held by a process that then dies is the state this design exists to avoid.
+ * matches nothing and reports no progress. Purge also locks the record before
+ * removing files so cancellation cannot race that irreversible step.
  *
  * Returns whether anything moved, so a caller can loop without guessing.
  */
@@ -1011,8 +1013,8 @@ async function produceExport(deps: DeletionDeps, orgId: string): Promise<boolean
 // ---------------------------------------------------------------------------
 
 /**
- * The one statement, at the end, after everything that could not be rolled back
- * has already happened.
+ * File removal can be retried if the transaction fails. Postgres chunks
+ * disappear with the organization in the same transaction.
  *
  * There is no audit entry for this step and there cannot be: `audit_entries`
  * references `organizations`, so an entry written before the DELETE is removed
@@ -1031,8 +1033,21 @@ async function purge(deps: DeletionDeps, orgId: string): Promise<boolean> {
     const ready = await db.execute<{ id: string }>(sql`
       SELECT id FROM organization_deletions
       WHERE org_id = ${orgId}::uuid AND purged_at IS NULL AND cancelled_at IS NULL
-        AND exported_at IS NOT NULL`)
+        AND exported_at IS NOT NULL FOR UPDATE`)
     if (ready.length === 0) return false
+
+    // Hold off uploads until the cascade has removed the runs they need.
+    await lockArtifactOrganization(db, orgId)
+    const stores = deps.artifactStores
+    if (!stores?.reader('files')) {
+      const held = await db.execute(sql`SELECT 1 FROM artifacts WHERE backend = 'files' AND retained LIMIT 1`)
+      if (held.length) throw new Error('Restore AF_ARTIFACT_DIR before deleting this organization.')
+    }
+    if (stores) {
+      for (const backend of stores.backends()) {
+        await stores.reader(backend)?.removeOrganization?.(orgId)
+      }
+    }
 
     // The organization's invitations are locked BEFORE its row, the order an
     // acceptance takes them in: the invitation first, then a share of the

@@ -59,6 +59,7 @@ function notFound(what: string, which: string): TRPCError {
 /** The deletion machine's dependencies, out of a request's context. */
 function deletionDeps(c: OrgContext): DeletionDeps {
   return {
+    artifactStores: c.artifactStores,
     pool: c.pool,
     clock: c.clock,
     github: c.github,

@@ -8,8 +8,8 @@
 // one short read of the organization's choice, the run, an existing artifact
 // and the quota. Only then is the body read, into memory reserved before the
 // first byte arrives, and the bytes are checked against the digest and the
-// signature of the declared type before one row is written. The row and its
-// bytes are then written in one transaction, so a failure leaves neither.
+// signature of the declared type before one row is written. A failed transaction
+// rolls back the chunks or asks the file store to remove its copy.
 //
 // The body is held in memory rather than streamed into the database. A
 // transaction open for as long as a CI runner takes to send sixty four
@@ -36,25 +36,12 @@ import {
   parseRange, readDeclaration, type UploadDeclaration,
 } from './policy.ts'
 import { trimTrailingSlashes } from '../trailingslash.ts'
-import type { ArtifactStores } from './store.ts'
+import { recordingLimit, refuseOverQuota, DEFAULT_ORG_QUOTA_BYTES, type Usage } from './quota.ts'
+import { lockArtifactOrganization, type ArtifactStores, type StoredObject } from './store.ts'
+
+export { DEFAULT_ORG_QUOTA_BYTES }
 
 const MIB = 1024 * 1024
-
-/**
- * The default for how much one organization may keep, retained, at once.
- *
- * 256 MiB, because the bytes live in the control plane's own database, which
- * every organization shares. Production's is 64 GiB (database_storage_mb in
- * production.tfvars), and at the 2 GiB this started at, thirty two
- * organizations turning storage on would have filled it, with the runs,
- * events and audit log of every other organization in the same volume. At
- * 256 MiB that is two hundred and fifty six, and a run that fails keeps a
- * video, a trace and a screenshot per failed workflow, a few megabytes each,
- * so it is still dozens of failed runs per organization inside a thirty day
- * retention. AF_ARTIFACT_ORG_QUOTA_MIB changes it for an installation whose
- * database is sized for more; see artifactQuotaBytesFrom.
- */
-export const DEFAULT_ORG_QUOTA_BYTES = 256 * MIB
 
 /** The largest quota AF_ARTIFACT_ORG_QUOTA_MIB may set, which is a terabyte. */
 export const MAX_ORG_QUOTA_MIB = 1024 * 1024
@@ -94,14 +81,6 @@ export function artifactQuotaBytesFrom(value: string | undefined | null): number
   const mib = Number(raw)
   if (mib < 1 || mib > MAX_ORG_QUOTA_MIB) throw refuse()
   return mib * MIB
-}
-
-/** What the process says about the quota at startup, so it is never a guess. */
-export function describeArtifactQuota(bytes: number): string {
-  const mib = Math.round(bytes / MIB)
-  return bytes === DEFAULT_ORG_QUOTA_BYTES
-    ? `each organization may keep ${mib} MiB of run artifacts (AF_ARTIFACT_ORG_QUOTA_MIB is not set)`
-    : `each organization may keep ${mib} MiB of run artifacts (AF_ARTIFACT_ORG_QUOTA_MIB=${mib})`
 }
 
 /**
@@ -363,52 +342,23 @@ function describe(row: {
   }
 }
 
-/** The JSON body a refusal is answered with. */
-/**
- * The refusal for an organization whose kept artifacts would pass its quota.
- *
- * Both checks, the one before the body and the one under the lock, say the
- * same sentence, and the engine repeats it to a person, so the sizes are
- * written the way a person reads them. It does not suggest shortening the
- * retention: a new retention applies to files stored after it, so the room
- * comes back only as the files already kept expire.
- */
-function quotaRefusal(quota: number, used: number): ArtifactRefusal {
-  return new ArtifactRefusal(507, 'quota',
-    `This organization keeps at most ${mib(quota)} of artifacts and holds ${mib(used)}. Room comes ` +
-    'back as kept artifacts expire.')
-}
+// What an organization keeps. Which part belongs to workflows that passed is read
+// from the run's own verdicts, so files an older af stored are counted as well.
+const USAGE = sql`CROSS JOIN LATERAL (
+  SELECT coalesce(sum(size_bytes), 0)::text AS used,
+         coalesce(sum(size_bytes) FILTER (WHERE passed), 0)::text AS used_by_passed,
+         min(expires_at) AS next_expiry,
+         min(expires_at) FILTER (WHERE passed) AS next_passed_expiry
+  FROM (
+    SELECT a.size_bytes, a.expires_at, EXISTS (
+      SELECT 1 FROM verdicts v
+      WHERE v.run_id = a.run_id AND v.workflow = a.workflow AND v.value = 'pass'
+    ) AS passed
+    FROM artifacts a WHERE a.retained AND a.org_id = o.id
+  ) kept
+) usage_totals`
 
-const mib = (n: number) => `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MiB`
-
-/** The bytes kept for workflows that passed, read from the run's own verdicts,
- *  so files an older af stored are counted as well. */
-const USED_BY_PASSED = sql`(
-  SELECT coalesce(sum(a.size_bytes), 0) FROM artifacts a
-  WHERE a.retained AND EXISTS (
-    SELECT 1 FROM verdicts v
-    WHERE v.run_id = a.run_id AND v.workflow = a.workflow AND v.value = 'pass'))::text`
-
-/**
- * Refuses a file there is no room for.
- *
- * What passed may take half. Most runs pass, so without a limit of their own
- * they fill the storage, and the run that fails is the one whose video is
- * refused. An upload that does not say how its workflow ended has the whole
- * quota, which is what an af from before this sends.
- */
-function refuseOverQuota(
-  quota: number, declared: UploadDeclaration, held: { used: string; used_by_passed: string },
-): void {
-  if (Number(held.used) + declared.sizeBytes > quota) throw quotaRefusal(quota, Number(held.used))
-  const half = Math.floor(quota / 2)
-  if (declared.passed && Number(held.used_by_passed) + declared.sizeBytes > half) {
-    throw new ArtifactRefusal(507, 'quota',
-      `Recordings of workflows that passed may take ${mib(half)}, half of what this organization may ` +
-      `keep, and they take ${mib(Number(held.used_by_passed))}. The rest is for workflows that did not ` +
-      'pass. Room comes back as kept artifacts expire.')
-  }
-}
+type StorageRow = Usage & { enabled: boolean }
 
 /** The refusal for a file of a run that another job began. It would be shown as
  *  that run's evidence, and the run keeps the first of each kind it is given. */
@@ -428,7 +378,6 @@ function refusalBody(err: ArtifactRefusal) {
 
 export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRouteOptions): void {
   const { pool, clock, stores } = options
-  const quota = options.orgQuotaBytes ?? DEFAULT_ORG_QUOTA_BYTES
   const consoleBase = options.consoleBase ? trimTrailingSlashes(options.consoleBase) : null
   const watch = (kind: string, run: string, id: string): { watch?: string } =>
     kind === 'video' && consoleBase
@@ -483,17 +432,16 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
     let before: { existing: ArtifactRecord | null; retentionDays: number }
     try {
       before = await pool.withTenant(tenant, async (db) => {
-        const org = await db.execute<{
-          enabled: boolean; retention_days: number; used: string; used_by_passed: string
+        const org = await db.execute<StorageRow & {
+          retention_days: number
           run_exists: boolean; own: boolean
         }>(sql`
           SELECT o.artifact_uploads_enabled AS enabled,
                  o.artifact_retention_days AS retention_days,
-                 (SELECT coalesce(sum(a.size_bytes), 0) FROM artifacts a WHERE a.retained)::text AS used,
-                 ${USED_BY_PASSED} AS used_by_passed,
+                 o.plan, usage_totals.*,
                  EXISTS (SELECT 1 FROM runs r WHERE r.id = ${runRow}::uuid) AS run_exists,
                  EXISTS (SELECT 1 FROM runs WHERE runs.id = ${runRow}::uuid AND ${mayWriteRun(engine)}) AS own
-          FROM organizations o WHERE o.id = ${engine.orgId}::uuid`)
+          FROM organizations o ${USAGE} WHERE o.id = ${engine.orgId}::uuid`)
         const row = org[0]
         if (!row || !row.enabled) {
           throw new ArtifactRefusal(403, 'uploads_disabled',
@@ -527,7 +475,8 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
             `This run already holds a ${declared.kind} for ${declared.workflow}, and it is a different ` +
             'file. A run keeps one of each kind per workflow, so the first one stands.')
         }
-        refuseOverQuota(quota, declared, row)
+        refuseOverQuota(await recordingLimit(db, clock.now(), engine.orgId, row.plan,
+          stores.writer.backend, options.orgQuotaBytes), declared, row)
         return { existing: null, retentionDays: row.retention_days }
       })
     } catch (err) {
@@ -598,6 +547,7 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
           : 'This server is already receiving as many artifacts as it holds at once. Try again shortly.',
         10))
     }
+    const pending: { rollback?: () => Promise<void> } = {}
     try {
       const bytes = await readExactly(c.req.raw, declared.sizeBytes, deadlineMs, pace)
       const digest = createHash('sha256').update(bytes).digest('hex')
@@ -627,7 +577,7 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
         // organization's writes and nobody else's. That is the point rather
         // than a cost: a write it lets through concurrently is one the quota
         // did not see.
-        await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'artifact-org:' + engine.orgId}, 0))`)
+        await lockArtifactOrganization(db, engine.orgId)
         // Asked again where the row is written: the body took time, and a run
         // that named nobody then can have been taken by another job since.
         if (!await holdRun(db, engine, runRow)) throw notItsRun(engine, runRow)
@@ -648,11 +598,10 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
           throw new ArtifactRefusal(409, 'artifact_exists',
             `This run already holds a ${declared.kind} for ${declared.workflow}, and it is a different file.`)
         }
-        const settings = await db.execute<{ enabled: boolean; used: string; used_by_passed: string }>(sql`
+        const settings = await db.execute<StorageRow>(sql`
           SELECT o.artifact_uploads_enabled AS enabled,
-                 (SELECT coalesce(sum(a.size_bytes), 0) FROM artifacts a WHERE a.retained)::text AS used,
-                 ${USED_BY_PASSED} AS used_by_passed
-          FROM organizations o WHERE o.id = ${engine.orgId}::uuid`)
+                 o.plan, usage_totals.*
+          FROM organizations o ${USAGE} WHERE o.id = ${engine.orgId}::uuid`)
         // Asked again, because the body took time and the answer can change in
         // it: an administrator who turns storage off while a file is arriving
         // has said no to that file too.
@@ -660,12 +609,13 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
           throw new ArtifactRefusal(403, 'uploads_disabled',
             'This organization turned artifact storage off while this upload was arriving.')
         }
-        refuseOverQuota(quota, declared, settings[0])
+        refuseOverQuota(await recordingLimit(db, clock.now(), engine.orgId, settings[0].plan,
+          stores.writer.backend, options.orgQuotaBytes), declared, settings[0])
 
         const id = randomUUID()
         const writer = stores.writer
         // The row first, so the chunks' foreign key has something to name, in
-        // the same transaction, so neither survives without the other.
+        // the same transaction as the final locator.
         //
         // The expiry is the DATABASE's clock plus the retention, never this
         // process's. The sweeper's policy decides on the database's now(), as
@@ -685,7 +635,27 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
             ${now.toISOString()}::timestamptz)
           RETURNING expires_at`)
         const expiresAt = new Date(inserted[0]!.expires_at)
-        const stored = await writer.put(db, { orgId: engine.orgId, artifactId: id, expiresAt }, bytes)
+        let stored: StoredObject
+        try {
+          stored = await writer.put(db, { orgId: engine.orgId, artifactId: id, expiresAt }, bytes)
+        } catch (error) {
+          // Filesystem messages can include the mount path.
+          const cause = error as NodeJS.ErrnoException
+          console.error('recording write failed', {
+            orgId: engine.orgId, id, backend: writer.backend,
+            cause: cause?.name, code: cause?.code, syscall: cause?.syscall,
+          })
+          throw new ArtifactRefusal(503, 'store_unavailable',
+            'The recording could not be stored. It is still on the machine that made it.', 30)
+        }
+        if (writer.backend === 'files') {
+          // Asked in a new transaction. When the connection is lost during the
+          // commit the row may be there, and then the file belongs to it.
+          pending.rollback = () => pool.withTenant(tenant, async (after) => {
+            const kept = await after.execute(sql`SELECT 1 FROM artifacts WHERE id = ${id}::uuid`)
+            if (kept.length === 0) await writer.remove(after, { id, locator: stored.locator })
+          })
+        }
         await db.execute(sql`UPDATE artifacts SET storage_key = ${stored.locator} WHERE id = ${id}::uuid`)
         return {
           id, kind: declared.kind, workflow: declared.workflow, step: declared.step,
@@ -693,8 +663,11 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
           expires_at: expiresAt.toISOString(), created: true, ...watch(declared.kind, runRow, id),
         }
       })
+      pending.rollback = undefined
       return c.json(record, record.created ? 201 : 200)
     } catch (err) {
+      // What this cannot remove, the sweep removes a day after its expiry.
+      await pending.rollback?.().catch(() => {})
       if (err instanceof ArtifactRefusal) return refuse(c, err)
       throw err
     } finally {
@@ -800,7 +773,11 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
     c.header('content-length', String(length))
     if (range) c.header('content-range', `bytes ${range.start}-${range.end}/${size}`)
     // A HEAD reaches this handler too, and Hono drops the body on the way out.
-    // The stream is lazy, so nothing past the shape check is read for one.
+    // Release the handle even when nobody pulls from the stream.
+    if (c.req.method === 'HEAD') {
+      await opened.body.cancel()
+      return c.body(null, range ? 206 : 200)
+    }
     return c.body(opened.body, range ? 206 : 200)
   }
 

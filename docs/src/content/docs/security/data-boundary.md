@@ -157,14 +157,17 @@ rather than uploaded. A video or a trace may be at most 64 MiB and a screenshot
 8 MiB. The control plane checks the declared type against the file's own first
 bytes, and the SHA-256 against the body it received.
 
-**Where they are kept.** In the control plane's own Postgres database, in an
+**Where they are kept.** By default, in the control plane's own Postgres database, in an
 `artifact_chunks` table, so a database backup holds them too. The table is under
 the same row-level security as every tenant table. The installation operator's
 read role, `antifailure_admin`, is granted read on every table by default and
 has that grant revoked on this one: it can read that an artifact exists, its
-size and its hash, and not its contents. The code reads and writes through a store interface named by a
-`backend` column on each artifact, so a later object-store backend changes where
-the bytes are and not who may read them.
+size and its hash, and not its contents.
+
+With `AF_ARTIFACT_DIR` set, new recordings go to a directory outside the
+database. Restrict access to the share and its backups. Anyone with file
+access can read recordings without going through the console. Deleting an
+organization removes its files. Copies in backups remain until they expire.
 
 **How long.** 30 days unless the organization chooses between 1 and 365. The
 expiry is computed by the database's clock when the file is stored, so a change

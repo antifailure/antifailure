@@ -114,6 +114,10 @@ module "control_plane" {
   artifact_org_quota_mib = var.artifact_org_quota_mib
   app_base_url           = var.app_base_url
 
+  recordings_share_enabled  = var.recordings_share_enabled
+  recordings_share_quota_gb = var.recordings_share_quota_gb
+  recordings_backup_days    = var.recordings_backup_days
+
   event_retention_months = var.event_retention_months
 
   github_client_id     = var.github_client_id
