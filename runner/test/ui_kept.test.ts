@@ -203,7 +203,7 @@ for (const [how, answer] of [
   ['gets its line only when its time is up', undefined],
 ] as const) {
   test(`the next windows are given a file although the first request for it ${how}`, { timeout: 60_000 }, async () => {
-    let own = 0; let pages = 0; let lines = 0;
+    let own = 0; let pages = 0; let lines = 0; let asked = 0;
     const app = createServer((q, r) => {
       if (q.url !== '/app.js') { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>none</title><script src="/app.js"></script>'); return; }
       if (q.headers['sec-fetch-dest'] !== undefined) pages++; else if (++own === 1 && answer) { answer(r); return; }
@@ -211,17 +211,18 @@ for (const [how, answer] of [
     });
     await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
     const browser = await chromium.launch(); const never = () => new Promise<never>(() => undefined);
-    const files = new Kept({}, async (h) => { if (++lines === 1 && !answer) await new Promise((ok) => setTimeout(ok, 4_000)); const l = await request.newContext(h); return { get: l.get.bind(l), dispose: async () => { void l.dispose(); return never(); } }; });
+    const files = new Kept({}, async (h) => { asked ||= Date.now(); if (++lines === 1 && !answer) await new Promise((ok) => setTimeout(ok, 4_000)); const l = await request.newContext(h); return { get: l.get.bind(l), dispose: async () => { void l.dispose(); return never(); } }; });
     const visit = async () => {
-      const c = await browser.newContext(); const pw = await c.newPage(); let taken: Promise<void> | undefined;
+      const c = await browser.newContext(); const pw = await c.newPage(); let taken: Promise<void> | undefined; let ended: Promise<number> | undefined;
       await c.route('**/*', async (route) => { if (!await files.give(route)) await route.fallback(); });
-      pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) { taken = files.take(r); taken.catch(() => undefined); } });
-      await pw.goto(at); while (!taken) await pw.waitForTimeout(20); const title = await pw.title(); return { title, taken: taken.catch(() => undefined), close: () => c.close() };
+      pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) { taken = files.take(r); taken.catch(() => undefined); ended = taken.then(Date.now, Date.now); } });
+      await pw.goto(at); while (!taken) await pw.waitForTimeout(20); const title = await pw.title(); return { title, taken: taken.catch(() => undefined), ended: ended!, close: () => c.close() };
     };
     try {
       const began = Date.now(); const first = await visit(); const beside = await visit();
       assert.equal(beside.title, 'ran', 'a window that comes meanwhile has the file from the application'); await beside.taken;
-      await first.taken; assert.ok(Date.now() - began < 6_000, `the first try held everybody up for ${Date.now() - began} ms`);
+      // From its first word to its end, and not the time that the windows took to open.
+      const held = await first.ended - asked; assert.ok(asked > 0 && held > 2_000 && held < 6_000, `the first try held everybody up for ${held} ms`);
       await (await visit()).taken; assert.equal(pages, 3, 'the control: nothing was kept so far');
       assert.equal((await visit()).title, 'ran'); assert.equal(pages, 3, 'and from here on it is given');
       if (!answer) { await new Promise((ok) => setTimeout(ok, Math.max(0, began + 4_500 - Date.now()))); assert.equal(own, 1, 'and nothing goes out on the line that came too late'); }
