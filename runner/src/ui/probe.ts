@@ -114,8 +114,10 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
     }
     return { ...w, holder };
   };
+  // The page as a whole is not called by its text. One changed sentence would make the
+  // same problem of the target branch another one, and this one new.
   const push = (kind: UIKind, e: Element, n: RawProblem['n'], more: Partial<RawProblem> = {}) =>
-    problems.push({ kind, name: nameOf(e) || e.tagName.toLowerCase(), where: where(e), n, ...more });
+    problems.push({ kind, name: (e === document.body ? '' : nameOf(e)) || e.tagName.toLowerCase(), where: where(e), n, ...more });
 
   // Every visible run of text, with the boxes its lines really occupy.
   const runs: { node: Text; el: Element; rects: DOMRect[] }[] = [];
@@ -507,7 +509,7 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
 
 const q = (s: string) => `"${s}"`;
 const SAY: Partial<Record<UIKind, (p: RawProblem) => { detail: string; fix: string }>> = {
-  page_overflow: (p) => ({ detail: `The page is ${p.n['pageWidth']}px wide in a ${p.n['windowWidth']}px window, so it scrolls sideways. ${q(p.name)} sticks out furthest.${p.n['font'] ? ' It has so little room that this depends on the font: it was measured with the one this machine has in place of yours.' : ''}`, fix: 'Let that element shrink or wrap, or give it a scrolling box of its own.' }),
+  page_overflow: (p) => ({ detail: `The page is ${p.n['pageWidth']}px wide in a ${p.n['windowWidth']}px window, so it scrolls sideways. ${p.name === 'body' ? '' : `${q(p.name)} sticks out furthest.`}${p.n['font'] ? ' It has so little room that this depends on the font: it was measured with the one this machine has in place of yours.' : ''}`, fix: 'Let that element shrink or wrap, or give it a scrolling box of its own.' }),
   text_clipped: (p) => ({ detail: `${q(p.name)} is cut off: ${p.n['hiddenPx']}px of its ${p.n['axis']} is hidden, with nothing showing that there is more.`, fix: 'Let the text wrap or the box grow, or shorten it with an ellipsis and a way to read the rest.' }),
   text_truncated: (p) => ({ detail: `${q(p.name)} is shortened with an ellipsis and the full text is not available anywhere on the element.`, fix: 'Put the full text in a title or a tooltip, or give it room.' }),
   text_overlap: (p) => ({ detail: `${q(p.name)} is printed on top of ${q(p.other ?? '')}, across ${p.n['widthPx']} by ${p.n['heightPx']}px.`, fix: 'Give both of them space in the layout instead of a fixed position.' }),

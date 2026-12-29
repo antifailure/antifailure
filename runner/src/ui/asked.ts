@@ -67,7 +67,7 @@ const REQUESTS: ReadonlySet<string> = new Set(['server_error', 'request_storm'])
 const file = (s: string): string => s.replace(/https?:\/\/[^\s/)"']+/g, '').replace(/([-._/])(?:(?=\w*[a-f])(?=\w*\d)[0-9a-f]{8,}|(?=\w+[A-Z])(?=\w*[a-z])\w{8,})(?=[-./])/g, '$1#');
 /** sent is a request without the ids in its path. */
 const sent = (s: string): string => s.replace(/\/\S*/, (path) => template(path));
-const called = (kind: string, control: string | undefined): string => (ERRORS.has(kind) ? same(control ?? '') : REQUESTS.has(kind) ? sent(control ?? '') : kind === 'script_failed' ? file(control ?? '') : (control ?? '').trim());
+const called = (kind: string, control: string | undefined): string => (kind === 'page_overflow' ? '' : ERRORS.has(kind) ? same(control ?? '') : REQUESTS.has(kind) ? sent(control ?? '') : kind === 'script_failed' ? file(control ?? '') : (control ?? '').trim());
 /** told is a sentence of ours: what it quotes stays as it is, and the numbers go. */
 const told = (s: string): string => s.split(/("[^"]*")/).map((x, i) => (i % 2 ? x : same(x))).join(' ');
 /** partOf is one part: its name as it is, and its place without the numbers. */
@@ -109,7 +109,9 @@ export function says(o: UIObservation): string {
   const { request, element, source, status } = o.measured;
   let detail = o.detail;
   // What is quoted there is the first of the parts, and they are compared one by one.
-  if (o.parts?.length) detail = detail.replace(/".*"/s, '');
+  // The widest element is called by its text, and rows change places. How far the page
+  // sticks out is compared instead.
+  if (o.parts?.length || o.kind === 'page_overflow') detail = detail.replace(/".*"/s, '');
   // Which of the requests of a page that is opened failed first is chance. A
   // press sends one thing, and then it matters which.
   if (typeof request === 'string' && !o.control) detail = detail.replaceAll(request, '');

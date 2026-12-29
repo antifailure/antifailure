@@ -77,9 +77,9 @@ export const ask = async (b: Build, change: Build, found: readonly UIFinding[]):
 
 /** between asks the target branch, which shows was, about what now has. Both are pages of
  *  one address, where whatever is sent is answered. */
-export async function between(was: string, now: string, kinds: readonly UIKind[], maxMs = 90_000, /** alone puts each question by itself. */ alone = false): Promise<Record<string, Answer>> {
+export async function between(was: string, now: string, kinds: readonly UIKind[], maxMs = 90_000, /** alone puts each question by itself. */ alone = false, /** sized is whether the pages ask for the width of a phone. */ sized = true): Promise<Record<string, Answer>> {
   const serve = async (body: string) => {
-    const s = createServer((q, r) => { if (q.method === 'POST') { setTimeout(() => r.end('{}'), 150); return; } r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><html lang="en"><title>Board</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><h1>Board</h1>${body}<p id="o"></p>`); });
+    const s = createServer((q, r) => { if (q.method === 'POST') { setTimeout(() => r.end('{}'), 150); return; } r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><html lang="en"><title>Board</title>${sized ? '<meta name="viewport" content="width=device-width">' : ''}<link rel="icon" href="data:,"><h1>Board</h1>${body}<p id="o"></p>`); });
     await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
     return { url: `http://127.0.0.1:${(s.address() as { port: number }).port}`, close: () => { s.closeAllConnections(); s.close(); } };
   };
