@@ -44,7 +44,8 @@ A web service is taken to be an API, and not opened, when no page of it is found
 folder has no template or component either. When it has one, the service is opened, and an
 answer that is data says that it has no pages. The first web service is never left out for
 this. A persona signs in to another service than the first only when its `sign_in_path`
-is a page there. Each service opened has the full `ui.duration`.
+is a page there. If you set `ui.duration`, each service gets that much time.
+Otherwise, when the run has a deadline, the services share up to half the time left.
 
 **It leaves an application without pages alone.** When the start page is missing, it
 goes to the addresses your workflows start from, and then to a page found in your code.
@@ -289,8 +290,10 @@ ui:
       reason: The ticker is meant to run off the edge.
 ```
 
-`duration` is three minutes unless you say otherwise, and it goes on the change
-first. An ignored finding still appears in the count. `enabled: false` turns the
+The inspection aims to finish in three minutes and can take up to twelve minutes
+in all if page checks are still open. If you set `ui.duration`, that is the limit.
+
+An ignored finding still appears in the count. `enabled: false` turns the
 inspection off, and `policy.ui: warn` reports without failing. Naming workflows
 with the `--only` flag runs just those and skips it.
 

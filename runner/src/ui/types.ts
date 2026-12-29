@@ -138,6 +138,8 @@ export interface UIJobDoc {
   readonly viewports?: readonly Viewport[];
   readonly conditions?: readonly Condition[];
   readonly maxMs?: number;
+  /** Extra time to finish the page checks. */
+  readonly moreMs?: number;
   /** outage is where to ask the engine to stop the real database and to start
    *  it again. Absent when the runtime cannot, and the report says so. */
   readonly outage?: { readonly url: string; readonly token: string };

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import type { AddressInfo } from 'node:net'
-import { checksCut, checksEnd, inspectUI, walksFor } from '../src/ui/inspect.ts'
+import { checksCut, checksEnd, inspectionTimes, inspectUI, walksFor } from '../src/ui/inspect.ts'
 
 const PROFILE = '<h1>Home</h1><p><button id="e" onclick="document.getElementById(\'d\').hidden=false">Edit profile</button></p><div id="d" hidden><h2>Your profile</h2><p><label>Name <input name="n"></label></p><p><button onclick="document.getElementById(\'d\').hidden=true">Close profile</button></p></div>'
 
@@ -17,7 +17,7 @@ const TWO = new Map(['/a', '/b'].map((p) => [p, shell(PROFILE.replace('Home', `P
 const NONE = shell('<h1>Page not found</h1>')
 
 /** Inspects one page. `home` is told how often the page was asked for. */
-async function inspect(home: (load: number) => string, maxMs: number, more: { leastWalksMs?: number; maxWalks?: number } = {}) {
+async function inspect(home: (load: number) => string, maxMs: number, more: { leastWalksMs?: number; maxWalks?: number; moreMs?: number; finishMs?: number } = {}) {
   let loads = 0
   const server = createServer((q, r) => {
     const found = q.url === '/'
@@ -26,7 +26,8 @@ async function inspect(home: (load: number) => string, maxMs: number, more: { le
   })
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
   try {
-    const report = await inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, artifacts: '/tmp', personas: [], ...(more.leastWalksMs === undefined ? {} : { leastWalksMs: more.leastWalksMs }), doc: { seed: 's', users: 0, maxWalks: more.maxWalks ?? 1, maxMs } })
+    const { maxWalks = 1, moreMs, ...options } = more
+    const report = await inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, artifacts: '/tmp', personas: [], ...options, doc: { seed: 's', users: 0, maxWalks, maxMs, ...(moreMs === undefined ? {} : { moreMs }) } })
     return { inspected: [...report.inspected], missing: report.missing.join('\n'), defects: report.findings.filter((f) => f.severity === 'defect').map((f) => f.kind as string), loads, walks: report.walks, took: report.durationMs }
   } finally { server.closeAllConnections(); server.close() }
 }
@@ -42,6 +43,39 @@ test('a page with a check the time did not reach is not inspected', { timeout: 1
   const got = await inspect(() => PROFILE, 6_000)
   assert.match(got.missing, /The time ran out before/)
   assert.deepEqual(got.inspected, [])
+})
+
+test('the map and the checks can finish after the first time is up', { timeout: 150_000 }, async () => {
+  const got = await inspect(() => PROFILE, 6_000, { moreMs: 90_000, finishMs: 0 })
+  assert.doesNotMatch(got.missing, /The time ran out|Did not finish/)
+  assert.deepEqual(got.inspected, ['/'], got.missing)
+  assert.equal(got.walks.taken, 1)
+
+  const short = await inspect(() => PROFILE, 1, { moreMs: 1 })
+  assert.match(short.missing, /^The time ran out before the map .*set ui\.duration in antifailure\.yaml/m)
+  assert.match(short.missing, /^The time ran out before \d+ of \d+ checks, .*set ui\.duration in antifailure\.yaml/m)
+  assert.deepEqual(short.inspected, [])
+})
+
+test('only the page checks get the longer time', () => {
+  const times = inspectionTimes(1_000, 180_000, 540_000)
+  assert.equal(times.mapEnd(11_000), 62_000)
+  assert.equal(times.restOfMap(61_000), 145_000)
+  assert.equal(times.end, 721_000)
+  assert.equal(inspectionTimes(0, 1, 1).end, 2)
+  assert.equal(checksEnd(62_000, times.end, 30_000), 691_000)
+  assert.equal(checksEnd(62_000, times.end), 631_000)
+  assert.equal(times.afterChecks(141_000), 181_000)
+  assert.equal(times.afterChecks(171_000), 201_000)
+  assert.equal(times.afterChecks(201_000), 231_000)
+  assert.equal(inspectionTimes(1_000, 180_000).afterChecks(201_000), 181_000)
+})
+
+test('the walks do not fill the extra time on a small app', { timeout: 150_000 }, async () => {
+  const got = await inspect(() => PROFILE, 60_000, { moreMs: 540_000, maxWalks: 100_000 })
+  assert.deepEqual(got.inspected, ['/'], got.missing)
+  assert.ok(got.walks.taken > 0)
+  assert.ok(got.took < 90_000, `it took ${got.took} ms`)
 })
 
 test('a page with a defect that was seen once is not inspected', { timeout: 300_000 }, async () => {
@@ -63,7 +97,7 @@ test('a page with a defect that was seen once is not inspected', { timeout: 300_
 // A machine that is slow had no time for the second try, and a dead button of the change was not reported.
 test('a defect on a changed page whose second try had no time is reported, and the page is not inspected', { timeout: 600_000 }, async () => {
   const dead = '<h1>Home</h1><p><button>Save</button></p>'
-  const long = await inspect(() => dead, 90_000)
+  const long = await inspect(() => dead, 1_000, { moreMs: 89_000 })
   assert.ok(long.defects.includes('dead_control'), `the control: with time for both it is a defect: ${long.missing}`)
   assert.doesNotMatch(long.missing, /second try/)
   // How much time is enough for the first try and not for the second depends on the machine.
@@ -79,7 +113,7 @@ test('a defect on a changed page whose second try had no time is reported, and t
 
 // History called an old error repaired when its button had only not been pressed.
 test('a page with buttons the map had no time for is not inspected, and only the changed ones are unfinished', { timeout: 300_000 }, async () => {
-  const run = async (hold: number, changed: string[]) => {
+  const run = async (hold: number, changed: string[], maxMs = 80_000, moreMs = 0) => {
     let loads = 0
     const server = createServer((q, r) => {
       const wait = q.url === '/a' && ++loads === 2 ? hold : 0 // the first is the look at the start, the second is the map
@@ -87,7 +121,7 @@ test('a page with buttons the map had no time for is not inspected, and only the
     })
     await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
     try {
-      const got = await inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, conditions: [], startPaths: ['/a', '/b'], changed, maxMs: 80_000 } })
+      const got = await inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, conditions: [], startPaths: ['/a', '/b'], changed, maxMs, moreMs } })
       return { inspected: [...got.inspected].sort(), missing: got.missing.join('\n') }
     } finally { server.closeAllConnections(); server.close() }
   }
@@ -96,6 +130,10 @@ test('a page with buttons the map had no time for is not inspected, and only the
   assert.deepEqual(got.inspected, [], got.missing)
   assert.match(got.missing, /The time ran out with 2 known actions never taken/)
   assert.match(got.missing, /^The time ran out before the map had taken 1 known action on the changed pages, starting with \/b/m)
+  const longer = await run(0, ['/b'], 1, 120_000)
+  assert.deepEqual(longer.inspected, ['/b'], longer.missing)
+  assert.match(longer.missing, /The time ran out with 1 known action never taken/)
+  assert.doesNotMatch(longer.missing, /The time ran out before|Did not finish/)
 })
 
 test('the first check left for another page is its short look, and it is said', { timeout: 200_000 }, async () => {

@@ -67,6 +67,21 @@ func TestParse_MinimalManifestValidates(t *testing.T) {
 	require.Len(t, m.Services, 1)
 }
 
+func TestOnlyAWrittenUIDurationIsALimit(t *testing.T) {
+	m := mustParse(t, minimal)
+	require.Empty(t, m.UI.Duration)
+	require.Contains(t, manifest.Explain(m, 100), "3m, up to 12m to finish page checks")
+	body, err := yaml.Marshal(m.UI)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "duration")
+
+	m = mustParse(t, minimal+"ui: {duration: 3m}\n")
+	require.Equal(t, "3m", m.UI.Duration)
+	require.Contains(t, strings.Join(strings.Fields(manifest.Explain(m, 100)), " "), "Interface limit 3m")
+	_, err = parse(t, minimal+"ui: {duration: 0s}\n")
+	require.Contains(t, messages(problems(t, err)), "ui.duration")
+}
+
 // The single most important validation rule. A typo that is silently ignored
 // produces an environment that is subtly not what the user asked for, and they
 // find out in production.

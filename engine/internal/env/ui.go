@@ -36,6 +36,7 @@ type uiDoc struct {
 	Changed []string `json:"changed,omitempty"`
 	Routes  []string `json:"routes,omitempty"`
 	MaxMs   int64    `json:"maxMs"`
+	MoreMs  int64    `json:"moreMs,omitempty"`
 	// WorkflowStarts are the addresses the project's workflows start from. The
 	// runner asks them when "/" is missing, to tell an application that only
 	// answers with data from one whose home page is broken.
@@ -84,20 +85,35 @@ func (o *Orchestrator) inspects(opts TestOptions) (bool, []coverage.Route) {
 // inspectionSeed decides who the simulated people are and what they do.
 const inspectionSeed = "ui"
 
+// inspectionTime gives each open service a share of half the time left.
+// Keep the same divisor as they finish, or the later ones spend the other half.
+func inspectionTime(ui *schema.UI, now, deadline time.Time, services int) (maxMs, moreMs int64, err error) {
+	if ui != nil && ui.Duration != "" {
+		limit, err := manifest.ParseDuration(ui.Duration)
+		return limit.Milliseconds(), 0, err
+	}
+	target, err := manifest.ParseDuration(manifest.DefaultUIDuration)
+	if err != nil {
+		return 0, 0, err
+	}
+	limit, err := manifest.ParseDuration(manifest.DefaultUILimit)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !deadline.IsZero() {
+		share := max(0, deadline.Sub(now)) / 2 / time.Duration(services)
+		limit = min(limit, share)
+	}
+	target = min(target, limit)
+	return target.Milliseconds(), (limit - target).Milliseconds(), nil
+}
+
 // inspectUI maps and inspects the interface of one web service, from the change
 // outward. The first one has no name here.
 func (o *Orchestrator) inspectUI(
-	ctx context.Context, runner string, base jobDocument, service string, routes []coverage.Route,
+	ctx context.Context, runner string, base jobDocument, service string, routes []coverage.Route, services int,
 ) (*uiinspect.Report, error) {
-	duration := manifest.DefaultUIDuration
-	if ui := o.opts.Manifest.UI; ui != nil && ui.Duration != "" {
-		duration = ui.Duration
-	}
-	limit, err := manifest.ParseDuration(duration)
-	if err != nil {
-		return nil, err
-	}
-	doc := uiDoc{Seed: inspectionSeed, MaxMs: limit.Milliseconds()}
+	doc := uiDoc{Seed: inspectionSeed}
 	for _, r := range routes {
 		if r.Kind == coverage.KindPage {
 			doc.Routes = append(doc.Routes, r.Pattern)
@@ -135,6 +151,12 @@ func (o *Orchestrator) inspectUI(
 	base.Workflows, base.Terminal, base.Diversity, base.Live = nil, nil, nil, ""
 	base.UI = &doc
 	began := time.Now()
+	deadline, _ := ctx.Deadline()
+	maxMs, moreMs, err := inspectionTime(o.opts.Manifest.UI, began, deadline, services)
+	if err != nil {
+		return nil, err
+	}
+	doc.MaxMs, doc.MoreMs = maxMs, moreMs
 	out, err := o.invokeRunner(ctx, runner, base)
 	if err != nil {
 		return nil, err
@@ -229,20 +251,20 @@ func (o *Orchestrator) InspectInterface(ctx context.Context, opts TestOptions) (
 	}
 	was := &targetBranch{of: o, opts: opts}
 	defer was.close(ctx)
-	return o.inspectApps(ctx, func(ctx context.Context, service string, routes []coverage.Route) (*uiinspect.Report, error) {
-		return o.runInspection(ctx, opts, service, routes)
+	return o.inspectApps(ctx, func(ctx context.Context, service string, routes []coverage.Route, services int) (*uiinspect.Report, error) {
+		return o.runInspection(ctx, opts, service, routes, services)
 	}, was.ask)
 }
 
 // runInspection inspects one web service, or the one a run opens when it has no name.
 func (o *Orchestrator) runInspection(
-	ctx context.Context, opts TestOptions, service string, routes []coverage.Route,
+	ctx context.Context, opts TestOptions, service string, routes []coverage.Route, services int,
 ) (*uiinspect.Report, error) {
 	doc, err := o.inspectionJob(ctx, opts, service, routes)
 	if err != nil {
 		return nil, err
 	}
-	return o.inspectUI(ctx, opts.RunnerPath, doc, service, routes)
+	return o.inspectUI(ctx, opts.RunnerPath, doc, service, routes, services)
 }
 
 // inspectionJob is what the runner is told of one web service and who signs in.

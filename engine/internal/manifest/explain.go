@@ -516,6 +516,18 @@ func Explain(m *schema.Manifest, width int) string {
 		}
 	}
 
+	if ui := m.UI; ui != nil {
+		b.WriteString("\nInterface\n")
+		switch {
+		case !deref(ui.Enabled):
+			b.WriteString("  off\n")
+		case ui.Duration != "":
+			fmt.Fprintf(&b, "  limit        %s\n", ui.Duration)
+		default:
+			fmt.Fprintf(&b, "  time         %s\n", value(DefaultUIDuration+", up to "+DefaultUILimit+" to finish page checks", 15, width))
+		}
+	}
+
 	if m.AutomaticLoad() {
 		b.WriteString("\nLoad\n  Short traffic test after the database checks.\n")
 	} else if m.Load.Enabled {

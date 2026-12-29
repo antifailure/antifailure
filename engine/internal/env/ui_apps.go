@@ -25,7 +25,7 @@ import (
 // the outside world is still compared like with like. The base is never inspected,
 // and what an inspection asks for is read after that comparison is made.
 func (o *Orchestrator) inspectApps(
-	ctx context.Context, inspect func(ctx context.Context, service string, routes []coverage.Route) (*uiinspect.Report, error),
+	ctx context.Context, inspect func(ctx context.Context, service string, routes []coverage.Route, services int) (*uiinspect.Report, error),
 	askBefore func(ctx context.Context, service string, routes []coverage.Route, rep *uiinspect.Report, blocking []int),
 ) (*uiinspect.Report, []report.Finding, error) {
 	inv := coverage.Enumerate(o.opts.Root, o.opts.Manifest, coverage.DefaultDetectors()...)
@@ -38,6 +38,12 @@ func (o *Orchestrator) inspectApps(
 	var findings []report.Finding
 	var errs []error
 	var closed []string
+	services := 0
+	for _, app := range apps {
+		if app.Open {
+			services++
+		}
+	}
 	policy := report.Configure(o.opts.Manifest.Policy)
 	for _, app := range apps {
 		if !app.Open {
@@ -55,7 +61,7 @@ func (o *Orchestrator) inspectApps(
 		if service == inv.Opened {
 			service = ""
 		}
-		rep, err := inspect(ctx, service, inv.RoutesOf(app.Service))
+		rep, err := inspect(ctx, service, inv.RoutesOf(app.Service), services)
 		if rep != nil && rep.Verdict == "skipped" && app.Unlisted && len(rep.Findings) == 0 {
 			closed = append(closed, fmt.Sprintf("The pages of %s were not opened: %s.", app.Service, uiinspect.AnswersData))
 			continue

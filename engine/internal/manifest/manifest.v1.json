@@ -1711,8 +1711,7 @@
         "duration": {
           "type": "string",
           "pattern": "^[0-9]+(s|m)$",
-          "default": "3m",
-          "description": "How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left, up to five minutes or a third of the duration, whichever is longer. A fast machine can finish sooner."
+          "description": "The inspection aims to finish in three minutes and can take up to twelve minutes in all if page checks are still open. A value you set is the limit."
         },
         "ignore": {
           "type": "array",

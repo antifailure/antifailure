@@ -2356,7 +2356,7 @@ func jsonContentType(headers map[string]string) bool {
 // ui checks the one part of the block a shape cannot: a duration that parses
 // and is worth starting a browser for.
 func (v *validator) ui(m *schema.Manifest) {
-	if m.UI == nil {
+	if m.UI == nil || m.UI.Duration == "" {
 		return
 	}
 	if d, err := ParseDuration(m.UI.Duration); err != nil || d <= 0 {
