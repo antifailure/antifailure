@@ -38,7 +38,7 @@ func (o *Orchestrator) settingsUnlike(ctx context.Context, rev string, ownSeed b
 	}
 	text, ok, _ := change.FileAtRef(ctx, root, rev, prefix+manifest.FileName)
 	if !ok {
-		if listed, err := manifestListedAtRef(ctx, root, rev, prefix); err == nil && !listed {
+		if absent, err := absentAtRef(ctx, root, rev, prefix+manifest.FileName); err == nil && absent {
 			return "the base branch has no " + manifest.FileName
 		}
 		return unread
