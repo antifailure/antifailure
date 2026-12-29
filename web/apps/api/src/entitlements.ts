@@ -483,7 +483,22 @@ export async function resolveEntitlements(
             AND org_id = ${subject.orgId})
       )`)
 
+  if (!Object.hasOwn(PLAN_QUOTAS, subject.plan)) sayUnknownPlan(subject)
   return applyOverrides(subject.plan, rows)
+}
+
+/** What was said already, because this is read on most requests. */
+const unknownPlansSaid = new Set<string>()
+
+/** An organization on a plan that does not exist gets the free limits, which is wrong for
+ *  one that pays. Nobody may find that out from a customer, so it is said in the log. */
+function sayUnknownPlan({ orgId, plan }: Subject): void {
+  const one = `${orgId} ${plan}`
+  if (unknownPlansSaid.has(one)) return
+  unknownPlansSaid.add(one)
+  console.error(
+    `organization ${orgId} is on a plan that does not exist, ${JSON.stringify(plan)}, so it gets the ` +
+    `${DEFAULT_PLAN} limits. Set one of ${plans.join(', ')} in the operator portal.`)
 }
 
 /**

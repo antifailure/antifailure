@@ -14,6 +14,7 @@ import {
   TableSkeleton,
   When,
   inputClass,
+  selectClass,
 } from "@/components/ui";
 import { DataTable, EmptyList, type Column } from "@/components/admin/primitives";
 import { operatorMay, resumeTenant, suspendTenant, useAdminContext, useTenant } from "@/lib/admin";
@@ -23,6 +24,7 @@ import {
   type TenantMember,
 } from "@/lib/admin-customers";
 import { accountName } from "@/lib/account-name";
+import { PLANS, isPlan, planToStartWith } from "@/lib/plans";
 import type { ApiError } from "@/lib/api";
 
 /**
@@ -232,7 +234,15 @@ function Detail() {
                     numeric
                     hint="Not deleted"
                   />
-                  <Fact label="Plan" value={tenant.plan} />
+                  <Fact
+                    label="Plan"
+                    value={tenant.plan}
+                    hint={
+                      isPlan(tenant.plan)
+                        ? undefined
+                        : "No plan is spelled like this, so the free limits apply. Change the plan."
+                    }
+                  />
                   <Fact label="Created" value={<When value={tenant.createdAt} />} />
                   {tenant.suspendedReason ? (
                     <Fact label="Suspended because" value={tenant.suspendedReason} />
@@ -413,7 +423,7 @@ function PlanControls({
 }) {
   const { me } = useAdminContext();
   const [asking, setAsking] = useState(false);
-  const [next, setNext] = useState(plan);
+  const [next, setNext] = useState(planToStartWith(plan));
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -439,9 +449,13 @@ function PlanControls({
           setError(null);
         }}
         onConfirm={() => {
+          if (next === "") {
+            setError("Choose a plan.");
+            return;
+          }
           setBusy(true);
           setError(null);
-          void setTenantPlan(orgId, next.trim(), reason)
+          void setTenantPlan(orgId, next, reason)
             .then(() => {
               setAsking(false);
               setReason("");
@@ -456,17 +470,20 @@ function PlanControls({
           effect on their next request, and the before and after are both recorded.
         </p>
         <div className="mt-4 grid gap-4">
-          <Field
-            label="New plan"
-            hint="Type the plan name exactly. Each installation has its own plans."
-          >
-            <input
-              className={inputClass}
+          <Field label="New plan">
+            <select
+              className={`mt-1.5 w-full ${selectClass}`}
               value={next}
               onChange={(e) => setNext(e.target.value)}
-              maxLength={64}
               required
-            />
+            >
+              {next === "" && <option value="">Choose a plan</option>}
+              {PLANS.map((one) => (
+                <option key={one.name} value={one.name}>
+                  {one.label}
+                </option>
+              ))}
+            </select>
           </Field>
           <Field label="Reason" hint="Recorded in both audit logs beside the old plan and the new one.">
             <input
