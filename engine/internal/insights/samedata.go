@@ -44,6 +44,11 @@ type SameData struct {
 	Unread  string
 	Differs []string
 	LeftOut []string
+	// How is what each of Differs was told by, for the log.
+	How []string
+	// HeldUp is whether time alone may have made the difference: only times differ, by no
+	// more than the last seed ran longer than usual. Seeds that run again tell.
+	HeldUp bool
 }
 
 // Same is whether both hold the same data. No answer is no.
@@ -80,12 +85,15 @@ func CompareSeeds(ctx context.Context, old [2]SeededCopy, now SeededCopy) SameDa
 	if c.out.Unread == "" && ctx.Err() != nil {
 		c.out.Unread = "the time to compare the test data ran out"
 	}
+	c.out.HeldUp = c.out.Unread == "" && c.late > 0 && c.late == len(c.out.Differs)
 	slices.Sort(c.out.Differs)
 	c.out.Differs = slices.Compact(c.out.Differs)
 	return c.out
 }
 
 type seedComparison struct {
+	// late counts the differences that HeldUp explains.
+	late  int
 	sides [3]SeededCopy
 	tx    [3]pgx.Tx
 	out   SameData
@@ -263,10 +271,10 @@ func (c *seedComparison) contents(ctx context.Context) {
 			c.out.LeftOut = append(c.out.LeftOut, t.name+"."+col.name)
 			switch at := quoted(col.name); col.kind {
 			case "time":
-				ok = c.times(ctx, t, at, "(SELECT 1)")
+				ok = c.times(ctx, t, col.name, at, "(SELECT 1)")
 			case "text":
 				// Each time of a text by its place, because one can stay and the next move.
-				ok = c.kinds(ctx, t, col) && c.times(ctx, t, "af_m[1]::timestamp", "regexp_matches("+at+"::text,'("+aTime+")','g') WITH ORDINALITY")
+				ok = c.kinds(ctx, t, col) && c.times(ctx, t, col.name, "af_m[1]::timestamp", "regexp_matches("+at+"::text,'("+aTime+")','g') WITH ORDINALITY")
 			default:
 				ok = c.kinds(ctx, t, col)
 			}
@@ -335,12 +343,12 @@ func (c *seedComparison) columns(ctx context.Context, t *seededTable) bool {
 		return c.unread("two runs of the old command made a different number of rows in %s", t.name)
 	}
 	if got[0][0] != got[2][0] {
-		c.differs(t)
+		c.differs(t, "the number of rows")
 		return true
 	}
 	for i, col := range t.columns {
 		if col.varies = got[0][i+1] != got[1][i+1]; !col.varies && got[2][i+1] != got[0][i+1] {
-			c.differs(t)
+			c.differs(t, "the values in "+col.name)
 		}
 	}
 	if !c.maskTexts(ctx, t) {
@@ -361,7 +369,7 @@ func (c *seedComparison) columns(ctx context.Context, t *seededTable) bool {
 	case whole[0][0] != whole[1][0]:
 		return c.unread("two runs of the old command put the values of %s into different rows", t.name)
 	case whole[0][0] != whole[2][0]:
-		c.differs(t)
+		c.differs(t, "which values are in one row")
 	}
 	return true
 }
@@ -416,7 +424,12 @@ func (c *seedComparison) rows(ctx context.Context, t *seededTable) ([3][]string,
 	return ask(ctx, c, t.name, "SELECT concat(sum("+t.fixed+")) FROM ONLY "+t.name, texts)
 }
 
-func (c *seedComparison) differs(t *seededTable) { c.out.Differs = append(c.out.Differs, t.name) }
+func (c *seedComparison) differs(t *seededTable, how string) {
+	c.out.Differs = append(c.out.Differs, t.name)
+	if said := how + " of " + t.name; !slices.Contains(c.out.How, said) {
+		c.out.How = append(c.out.How, said)
+	}
+}
 
 // bounds are what a group of numbers or times holds.
 type bounds struct {
@@ -442,7 +455,7 @@ func near(a, b, by float64) bool { return a == b || math.Abs(a-b) <= by }
 
 // times compares the times that at reads out of a table by the distance to the moment
 // its seed ended. each lists them when a row has several.
-func (c *seedComparison) times(ctx context.Context, t *seededTable, at, each string) bool {
+func (c *seedComparison) times(ctx context.Context, t *seededTable, name, at, each string) bool {
 	names := "af_f(af_n)"
 	if strings.HasPrefix(at, "af_m") {
 		names = "af_f(af_m,af_n)"
@@ -458,19 +471,35 @@ func (c *seedComparison) times(ctx context.Context, t *seededTable, at, each str
 	}
 	took := max(c.sides[0].Took, c.sides[1].Took).Seconds() + 5
 	loose := 2 * took
-	alike := func(a, b int, by float64) bool {
+	// The change's seed can be held up where the other two were not. A row that it
+	// writes as it runs is then older at the end, by no more than it ran. How long it runs
+	// is up to the change, so this never makes two times the same. It only says that
+	// running the seeds again may.
+	older := max(loose, c.sides[2].Took.Seconds()+5)
+	differs := func(how string, same func(below float64) bool) {
+		if same(loose) {
+			return
+		}
+		if same(older) {
+			c.late++
+		}
+		c.differs(t, how+name)
+	}
+	alike := func(a, b int, below, above float64) bool {
+		near := func(x, y float64) bool {
+			x, y = x-ends[a], y-ends[b]
+			return x == y || y-x >= -below && y-x <= above
+		}
 		for at, x := range got[a] {
 			y := got[b][at]
-			if x.n != y.n || x.n > 0 && !(near(x.low-ends[a], y.low-ends[b], by) && near(x.high-ends[a], y.high-ends[b], by) && near(x.by-ends[a], y.by-ends[b], by)) {
+			if x.n != y.n || x.n > 0 && !(near(x.low, y.low) && near(x.high, y.high) && near(x.by, y.by)) {
 				return false
 			}
 		}
 		return true
 	}
-	if alike(0, 1, took) {
-		if !alike(0, 2, loose) {
-			c.differs(t)
-		}
+	if alike(0, 1, took, took) {
+		differs("the times in ", func(below float64) bool { return alike(0, 2, below, loose) })
 		return true
 	}
 	// Random times. They have to stay where the old seed puts them, and on the same
@@ -486,24 +515,25 @@ func (c *seedComparison) times(ctx context.Context, t *seededTable, at, each str
 		}
 	}
 	a, b, is := all[0], all[1], all[2]
-	if !within(a, b, is, loose) || is.high > loose && max(a.high, b.high) <= took || is.low < -loose && min(a.low, b.low) >= -took {
-		c.differs(t)
-	}
+	differs("the random times in ", func(below float64) bool {
+		return within(a, b, is, below, loose) && (is.high <= loose || max(a.high, b.high) > took) && (is.low >= -below || min(a.low, b.low) < -took)
+	})
 	return true
 }
 
 // within is whether random values stay in the range that both old runs show. The
-// range of a few values is known badly, so it gets a little more on both ends.
-func within(a, b, is bounds, more float64) bool {
+// range of a few values is known badly, so it gets a little more on both ends, and what
+// the caller allows for below and above.
+func within(a, b, is bounds, below, above float64) bool {
 	if is.n == 0 && min(a.n, b.n) > 0 {
 		return false
 	}
 	low, high, n := min(a.low, b.low), max(a.high, b.high), float64(max(1, min(a.n, b.n)))
-	room := (high-low)*min(0.1, 10/n) + more
+	room := (high - low) * min(0.1, 10/n)
 	if !near(float64(a.n), float64(is.n), math.Abs(float64(a.n-b.n))*2) {
 		return false
 	}
-	return is.n == 0 || is.low >= low-room && is.high <= high+room
+	return is.n == 0 || is.low >= low-room-below && is.high <= high+room+above
 }
 
 // kindOf is what a column holds beside the values themselves: how long they are, or how
@@ -550,20 +580,20 @@ func (c *seedComparison) kinds(ctx context.Context, t *seededTable, col *seededC
 		return c.unread("%s.%s holds too many values to compare", t.name, col.name)
 	}
 	if !sameKind(got[0], got[1], got[2], col.kind) {
-		c.differs(t)
+		c.differs(t, "the kind of values in "+col.name)
 	}
 	return true
 }
 
 func sameKind(a, b, is kindOf, kind string) bool {
 	number := kind == "integer" || kind == "number"
-	if !number && !within(a.size, b.size, is.size, 0) {
+	if !number && !within(a.size, b.size, is.size, 0, 0) {
 		return false
 	}
 	if kind == "text" {
 		return kept(a.values, b.values, is.values)
 	}
-	if number && (!within(a.value, b.value, is.value, 0) || !known(a.signs, b.signs, is.signs)) {
+	if number && (!within(a.value, b.value, is.value, 0, 0) || !known(a.signs, b.signs, is.signs)) {
 		return false
 	}
 	shared := 0
@@ -625,7 +655,7 @@ func (c *seedComparison) ties(ctx context.Context, tables []*seededTable) bool {
 				continue
 			}
 			if got[2][0] != got[0][0] {
-				c.differs(t)
+				c.differs(t, "which rows share a value in "+col.name)
 			}
 			// Small numbers of two tables are equal by chance. For them keys asks.
 			if col.kind == "text" {
@@ -682,7 +712,7 @@ func (c *seedComparison) keys(ctx context.Context, tables []*seededTable) {
 		}
 		// A key that chance sets says nothing. Whose it is was random before.
 		if got[0][0] == got[1][0] && got[2][0] != got[0][0] {
-			c.differs(from)
+			c.differs(from, "which row of "+to.name+" belongs to a row")
 		}
 	}
 }

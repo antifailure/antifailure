@@ -132,6 +132,70 @@ func TestCompareSeeds_AnOlderCopyIsTheSame(t *testing.T) {
 	require.False(t, insights.CompareSeeds(context.Background(), old, now).Same(), "every time moved by three hours")
 }
 
+// How long the seed of the change runs is up to the change. So a seed that was held up is
+// never called the same. It is said that running again may tell.
+func TestCompareSeeds_ASeedThatWasHeldUpHasToRunAgain(t *testing.T) {
+	const heldUp = 40 * time.Second
+	old, now := seededCopies(t, [3]string{oldSeed, oldSeed, oldSeed}, 0)
+	require.False(t, insights.CompareSeeds(context.Background(), old, now).HeldUp, "nothing differs")
+	now.Seeded, now.Took = now.Seeded.Add(heldUp), now.Took+heldUp
+	got := insights.CompareSeeds(context.Background(), old, now)
+	require.False(t, got.Same(), "%+v", got)
+	require.True(t, got.HeldUp, "%+v", got)
+	require.Contains(t, got.How, "the times in expires of public.users")
+
+	late, soon := old, now
+	for i := range late {
+		late[i].Seeded, late[i].Took = late[i].Seeded.Add(heldUp), late[i].Took+heldUp
+	}
+	soon.Seeded, soon.Took = soon.Seeded.Add(-heldUp), soon.Took-heldUp
+	got = insights.CompareSeeds(context.Background(), late, soon)
+	require.True(t, got.Same(), "the old seeds were held up: %+v", got)
+
+	const lately = `CREATE TABLE visits (n int, at timestamptz); INSERT INTO visits SELECT i, now()-random()*interval '1 minute' FROM generate_series(1,600) i;`
+	random, held := seededCopies(t, [3]string{lately, lately, lately}, 0)
+	held.Seeded, held.Took = held.Seeded.Add(heldUp), held.Took+heldUp
+	got = insights.CompareSeeds(context.Background(), random, held)
+	require.False(t, got.Same(), "random times: %+v", got)
+	require.True(t, got.HeldUp, "random times: %+v", got)
+}
+
+func TestCompareSeeds_TimesThatMovedByMoreThanTheSeedRan(t *testing.T) {
+	const heldUp = 40 * time.Second
+	old, now := seededCopies(t, [3]string{oldSeed, oldSeed, oldSeed}, 0)
+	now.Seeded = now.Seeded.Add(heldUp)
+	got := insights.CompareSeeds(context.Background(), old, now)
+	require.False(t, got.Same(), "the times moved by more than the seed ran")
+	require.False(t, got.HeldUp, "running again cannot help")
+	require.Contains(t, got.How, "the times in expires of public.users")
+}
+
+// A difference that being held up does not explain is said at once, and nothing runs again
+// for it. A time moved by 80 seconds is still 40 newer at the end, and no row gets newer by
+// being held up.
+func TestCompareSeeds_ASeedThatWasHeldUpHidesNothing(t *testing.T) {
+	const heldUp = 40 * time.Second
+	for name, c := range map[string]struct{ add, how string }{
+		"a role":                 {"UPDATE users SET role='owner' WHERE name='planted 9'", "the values in role of public.users"},
+		"a price":                {"UPDATE orders SET price=0 WHERE price=70", "the values in price of public.orders"},
+		"a row less":             {"DELETE FROM posts WHERE title='post 8'", "the number of rows of public.posts"},
+		"one expiry of many":     {"UPDATE users SET expires=expires-interval '10 minutes' WHERE name='planted 77'", "the times in expires of public.users"},
+		"an expiry a bit later":  {"UPDATE users SET expires=expires+interval '80 seconds' WHERE name='planted 77'", "the times in expires of public.users"},
+		"a random time to come":  {"UPDATE users SET seen=now()+interval '80 seconds' WHERE name='planted 3'", "the random times in seen of public.users"},
+		"a random time too late": {"UPDATE users SET seen=now()+interval '10 minutes' WHERE name='planted 3'", "the random times in seen of public.users"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			old, now := seededCopies(t, [3]string{oldSeed, oldSeed, oldSeed + c.add}, 0)
+			now.Seeded, now.Took = now.Seeded.Add(heldUp), now.Took+heldUp
+			got := insights.CompareSeeds(context.Background(), old, now)
+			require.Empty(t, got.Unread)
+			require.False(t, got.Same())
+			require.False(t, got.HeldUp, "%+v", got)
+			require.Contains(t, got.How, c.how)
+		})
+	}
+}
+
 // Each of these is a way in which a defect of the change could pass as an old one.
 func TestCompareSeeds_WhatTheChangeDoesToTheDataIsSeen(t *testing.T) {
 	const users, posts, orders = "public.users", "public.posts", "public.orders"

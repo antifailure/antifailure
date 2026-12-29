@@ -111,6 +111,12 @@ func (o *Orchestrator) tryOld(ctx context.Context, command, data, changes, from 
 	}
 	o.progress("running the command of the version before this change twice, to see whether the " + data + " would be the same")
 	got, err := compare(ctx, from)
+	// A busy machine can hold up one of them, and its rows are then older than the others.
+	// The next time that is over. A command that the change made slow is slow every time.
+	for again := 0; again < 2 && err == nil && got.HeldUp; again++ {
+		o.progress("the command as it is now took unusually long, and only times differ (" + few(got.How) + "). Running all three again")
+		got, err = compare(ctx, from)
+	}
 	switch {
 	case ctx.Err() != nil:
 		return unknown + "the time ran out"
@@ -122,6 +128,9 @@ func (o *Orchestrator) tryOld(ctx context.Context, command, data, changes, from 
 	case len(got.Differs) > 0:
 		why := changes + " as it is now fills " + few(got.Differs) + " differently than before the change"
 		o.progress(why)
+		if len(got.How) > 0 {
+			o.progress("not the same: " + few(got.How))
+		}
 		return why
 	}
 	line := "the same " + data + " as before the change"
