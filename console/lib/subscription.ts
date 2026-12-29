@@ -53,3 +53,8 @@ export function currentSubscription<T extends { status: string }>(subscription: 
   if (subscription === null) return null;
   return ENDED_STATUSES.includes(subscription.status) ? null : subscription;
 }
+
+/** Whether a refusal is about the plan. Each one ends by offering to change it. */
+export function planLimit(message: string | null | undefined): boolean {
+  return /\bchange the plan\b/.test(message ?? "");
+}
