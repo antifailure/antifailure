@@ -7,6 +7,9 @@ name: Dogfood engine
 # A workflow of its own, because the customer's build waits for a CI run on main
 # that is green as a whole, and a check that is not required must not stop it.
 on:
+  # Main too, so that a merge that breaks together with another one is seen.
+  push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
@@ -20,7 +23,8 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-dogfood-engine${{ inputs.plant }}
-  cancel-in-progress: true
+  # On main a run that has started finishes and the newest merge waits, as in ci.yml.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read

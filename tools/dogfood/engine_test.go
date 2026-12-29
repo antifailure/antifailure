@@ -47,6 +47,14 @@ func TestTheEnginesTestsRunAsInCI(t *testing.T) {
 	require.Contains(t, workflow, `'["1","2","3","4","5","6"]'`)
 	require.Contains(t, workflow, "ENGINE_PART: ${{ steps.part.outputs.part }}/6")
 
+	// Both also run after a merge, and a run that has started there is not cut off.
+	onMain := regexp.MustCompile(`(?m)^on:\n(?:  #.*\n)*  push:\n    branches: \[main\]\n`)
+	require.Regexp(t, onMain, ci)
+	require.Regexp(t, onMain, workflow)
+	const keep = "\n  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}\n"
+	require.Contains(t, ci, keep)
+	require.Contains(t, workflow, keep)
+
 	// Each limit ends before the one around it, so the inner one can still say what hung.
 	last := 0
 	for _, limit := range [][2]string{
