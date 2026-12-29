@@ -128,44 +128,10 @@ jobs:
     secrets: inherit
 ```
 
-If a migration stops the app from starting, `af ci` and `af test` check whether
-the previous version starts on the same masked data. When it does and masking
-cannot explain the database error, the default `migration_failed` policy
-blocks the merge with exit code `8`. Otherwise the report explains what kept
-the check from reaching a conclusion. Fetch the base branch and its history
-so the check can compare both versions.
-
-A syntax error or missing table needs no masking check. For a value that is
-too long or a number that overflows, the check uses the migration file and
-line to find the affected columns. When it can identify only the tables, it
-checks the replacements across those tables. For a failed conversion it
-leaves the value out of the report.
-
-If Postgres rolled back a new key, index or `CHECK`, the check reads the definition
-in the failing statement. Without a line number it needs one pending
-definition with the same name. An ambiguous key or an index that uses an
-expression leaves the result open.
-
-For a `CHECK`, Antifailure looks at the columns the expression uses. For
-example, a replacement that keeps the length of a phone number can prove
-that it exceeds a limit. It cannot prove that the number starts with a
-particular digit. A subquery or a function that may read other data leaves
-the result open.
-
-If the test copy loses its connection or runs out of space, the report
-says what stopped the test and how to retry. A migration that raises the
-same error itself still fails. So does a migration that hits a timeout
-it set. A message from a migration tool alone cannot prove an interruption.
-
-If Postgres reports a resource limit that Antifailure cannot confirm,
-the answer is “Could not tell”. The stricter of `policy.migration_failed`
-and `policy.unevaluated` applies. The command exits with a nonzero status
-even if both rules only warn.
-
-Locks already measured still count. If the interrupted file rolls back,
-Antifailure compares records from earlier files that committed. If it
-cannot separate their changes, it says so and uses the stricter rule.
-It skips plan comparisons on an unfinished copy.
+If a migration stops the app from starting, `af ci` also starts the previous version on
+the same masked data. That shows whether the change or the masking is the reason, so
+fetch the base branch and its history.
+[How a failed migration is judged](https://antifailure.dev/docs/concepts/insights#when-a-migration-fails).
 
 ## Use it from your coding agent
 
