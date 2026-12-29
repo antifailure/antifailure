@@ -219,6 +219,35 @@ export async function provisionPersonalOrganization(
   return { orgId: created, slug }
 }
 
+/** Tables that may hold rows for an organization that is still unused: who is in it,
+ *  its history, and what was paid. Members and invitations are looked at one by one. */
+export const MOVES_WITH_IT = [
+  'members', 'invitations', 'sessions', 'audit_entries',
+  'billing_customers', 'billing_contacts', 'billing_checkout_attempts', 'billing_events',
+  'payment_methods', 'subscriptions', 'invoices',
+  // What an operator set for it, and how far the usage job has counted.
+  'admin_operations', 'entitlement_overrides', 'feature_flag_targets', 'usage_rollup_state',
+]
+
+/** Every other table that belongs to an organization. A test compares both lists with
+ *  the schema, so a new table has to be put in one of them. */
+export const STAYS_WHERE_IT_IS = [
+  'alert_channels', 'alert_messages', 'alert_states', 'artifact_chunks', 'artifacts',
+  'audit_stream_destinations', 'audit_stream_positions', 'check_results', 'check_runs',
+  'check_schedules', 'custom_role_grants', 'custom_role_permissions', 'custom_roles',
+  'engine_tokens', 'environment_usage', 'environment_usage_daily', 'environments', 'events',
+  'github_deliveries', 'github_installations', 'golden_versions', 'masking_rules',
+  'network_rules', 'oidc_repository_bindings', 'organization_deletion_exports',
+  'organization_deletions', 'pr_generations', 'provider_budgets', 'provider_keys',
+  'pull_requests', 'repositories', 'repository_group_members', 'repository_groups',
+  'repository_setups', 'runs', 'runtime_commands', 'runtimes', 'scheduled_check_runs',
+  'scim_group_members', 'scim_groups', 'scim_resources', 'scim_tokens', 'sso_assertions_seen',
+  'sso_break_glass_codes', 'sso_connection_secrets', 'sso_connections', 'sso_domains',
+  'sso_login_states', 'teardown_requests', 'verdicts', 'workload_evidence',
+  'workload_route_metrics', 'workload_run_results', 'workload_runs',
+  'workload_threshold_verdicts', 'workload_versions', 'workloads',
+]
+
 /**
  * Turns the unused organization of a signup into the organization of the
  * company the person installs the App for.
@@ -226,12 +255,12 @@ export async function provisionPersonalOrganization(
  * Without this the installation made a second organization, and the person who
  * had just made it stayed in the first. They saw no repositories, and a plan
  * they bought there was a plan for nothing. Renaming the row keeps their
- * session, a plan they already paid for and the colleagues they invited. The
- * audit record names those colleagues, because GitHub was not asked about them.
+ * session and a plan they already paid for.
  *
- * GitHub has to say that they administer the account. And it happens only
- * while nothing has been recorded: work somebody did under their own name, or
- * an AI key they pay for, is not the company's, so it stays where it is, and the company gets an
+ * GitHub has to say that they administer the account, and that is the only
+ * person GitHub was asked about. So it happens only while nobody else is in the
+ * organization or invited to it, and while no table outside MOVES_WITH_IT holds
+ * a row for it. Everything else stays where it is, and the company gets an
  * organization of its own.
  */
 export async function connectSignupOrganization(
@@ -267,29 +296,29 @@ export async function connectSignupOrganization(
   const slug = slugFor(account.login)
   try {
     return await pool.withTenant({ orgId, userId: user.id }, async (db) => {
+      // A new token or member refers to this row, so it either is there before the
+      // question below or waits until this has ended.
+      await db.execute(sql`SELECT 1 FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`)
+      const now = clock.now().toISOString()
+      const empty = STAYS_WHERE_IT_IS.map((table) =>
+        sql`NOT EXISTS (SELECT 1 FROM ${sql.identifier(table)} t WHERE t.org_id = o.id)`)
       const rows = await db.execute(sql`
         UPDATE organizations o
         SET slug = ${slug}, github_login = ${account.login},
             name = CASE WHEN name = ${login} THEN ${account.login} ELSE name END,
-            updated_at = ${clock.now().toISOString()}
+            updated_at = ${now}
         WHERE id = ${orgId}::uuid
+          AND lower(github_login) = ${login.toLowerCase()}
           AND EXISTS (SELECT 1 FROM members m
             WHERE m.org_id = o.id AND m.user_id = ${user.id}::uuid AND m.role = 'owner')
           AND EXISTS (SELECT 1 FROM audit_entries a
             WHERE a.org_id = o.id AND a.action = 'organization.created' AND a.origin = 'signup')
-          AND NOT EXISTS (SELECT 1 FROM github_installations i WHERE i.org_id = o.id)
-          AND NOT EXISTS (SELECT 1 FROM repositories r WHERE r.org_id = o.id)
-          AND NOT EXISTS (SELECT 1 FROM provider_keys k WHERE k.org_id = o.id)
+          AND NOT EXISTS (SELECT 1 FROM members m WHERE m.org_id = o.id AND m.user_id <> ${user.id}::uuid)
+          AND NOT EXISTS (SELECT 1 FROM invitations i WHERE i.org_id = o.id
+            AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ${now})
+          AND ${sql.join(empty, sql` AND `)}
         RETURNING id`)
       if (rows.length === 0) return false
-      // GitHub was not asked about these people. The owner let them in before.
-      const kept = await db.execute<{ login: string | null; role: string }>(sql`
-        SELECT u.github_login AS login, m.role::text AS role FROM members m JOIN users u ON u.id = m.user_id
-        WHERE m.org_id = ${orgId}::uuid AND m.user_id <> ${user.id}::uuid ORDER BY m.created_at, u.id`)
-      const [open] = await db.execute<{ n: number }>(sql`
-        SELECT count(*)::int AS n FROM invitations
-        WHERE org_id = ${orgId}::uuid AND accepted_at IS NULL AND revoked_at IS NULL
-          AND expires_at > ${clock.now().toISOString()}`)
       await appendAudit(db, {
         orgId,
         actorUserId: user.id,
@@ -298,10 +327,7 @@ export async function connectSignupOrganization(
         targetType: 'organization',
         targetId: slug,
         origin: 'github',
-        detail: {
-          from: login, githubLogin: account.login,
-          membersKept: [...kept], invitationsKept: open?.n ?? 0,
-        },
+        detail: { from: login, githubLogin: account.login },
         occurredAt: clock.now(),
       })
       return true

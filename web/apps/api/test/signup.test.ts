@@ -25,7 +25,9 @@
 import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { provisionPersonalOrganization, connectSignupOrganization } from '../src/auth/provision.ts'
+import {
+  provisionPersonalOrganization, connectSignupOrganization, MOVES_WITH_IT, STAYS_WHERE_IT_IS,
+} from '../src/auth/provision.ts'
 import { RealGitHubClient } from '../src/auth/github.ts'
 import { slugFor } from '../src/slug.ts'
 import {
@@ -346,6 +348,19 @@ describe('self serve signup', {
     assert.equal((await membershipsOf(githubId)).length, 0)
   })
 
+  const DAY = 86_400_000
+  async function invite(orgId: string, who: string, { expires = DAY, revoked = false } = {}) {
+    const at = (ms: number) => new Date(h.clock.now().getTime() + ms).toISOString()
+    await h.admin`INSERT INTO invitations (org_id, email, role, token_hash, invited_by_label, expires_at, revoked_at)
+      VALUES (${orgId}, ${who + '@example.test'}, 'member', ${randomBytes(32)}, 'test', ${at(expires)},
+        ${revoked ? at(-DAY) : null})`
+  }
+
+  async function engineToken(orgId: string, on: typeof h.admin = h.admin) {
+    await on`INSERT INTO engine_tokens (org_id, name, token_hash, prefix)
+      VALUES (${orgId}, 'test', ${randomBytes(32)}, 'af_test')`
+  }
+
   /** GitHub's word on what this person is in the company's organization. */
   function inCompany(company: string, login: string, githubId: number, role: 'admin' | 'member') {
     h.github.setMembers(company, [{
@@ -359,21 +374,9 @@ describe('self serve signup', {
     inCompany(company, login, githubId, 'admin')
     // Paid before the installation. The plan has to end up where the repositories are.
     await h.admin`UPDATE organizations SET plan = 'team' WHERE id = ${me.orgId}`
-    // Colleagues the owner let in before. They stay, and the record names them.
-    const colleague = freshLogin('colleague')
-    const [person] = await h.admin<{ id: string }[]>`INSERT INTO users (github_id, github_login, email, name)
-      VALUES (${freshId()}, ${colleague}, ${colleague + '@example.test'}, 'Colleague') RETURNING id`
-    await h.admin`INSERT INTO members (org_id, user_id, role) VALUES (${me.orgId}, ${person!.id}, 'member')`
-    const day = 86_400_000, at = (ms: number) => new Date(h.clock.now().getTime() + ms).toISOString()
-    for (const [who, expires, accepted, revoked] of [
-      ['open', at(day), null, null], ['late', at(-day), null, null],
-      ['joined', at(day), at(-day), null], ['withdrawn', at(day), null, at(-day)],
-    ] as const) {
-      await h.admin`INSERT INTO invitations
-          (org_id, email, role, token_hash, invited_by_label, expires_at, accepted_at, accepted_user_id, revoked_at)
-        VALUES (${me.orgId}, ${who + '@example.test'}, 'member', ${randomBytes(32)}, 'test', ${expires},
-          ${accepted}, ${accepted && person!.id}, ${revoked})`
-    }
+    // Invitations that nobody can use any more are no reason to stay.
+    await invite(me.orgId!, 'late', { expires: -DAY })
+    await invite(me.orgId!, 'withdrawn', { revoked: true })
     assert.equal((await install({ login: company, type: 'Organization' }, { id: githubId, login })).status, 200)
 
     const after = await sessionOf(cookie)
@@ -390,9 +393,7 @@ describe('self serve signup', {
     const audit = await h.admin`SELECT detail, origin FROM audit_entries
       WHERE org_id = ${me.orgId} AND action = 'organization.connected'`
     assert.deepEqual(audit.map((a) => ({ ...a })), [{
-      detail: {
-        from: login, githubLogin: company, membersKept: [{ login: colleague, role: 'member' }], invitationsKept: 1,
-      },
+      detail: { from: login, githubLogin: company },
       origin: 'github',
     }])
 
@@ -424,6 +425,14 @@ describe('self serve signup', {
     'they already stored an AI provider key': async (s) => h.admin`
       INSERT INTO provider_keys (org_id, provider, ciphertext, nonce, fingerprint, last4)
       VALUES (${s.orgId}, 'openai', 'test', 'test', 'test', 'test')`,
+    'a colleague is already in it': async (s) => {
+      const login = freshLogin('colleague')
+      const [person] = await h.admin`INSERT INTO users (github_id, github_login, email)
+        VALUES (${freshId()}, ${login}, ${login + '@example.test'}) RETURNING id`
+      await h.admin`INSERT INTO members (org_id, user_id, role) VALUES (${s.orgId}, ${person!.id}, 'member')`
+    },
+    'an invitation to it is open': async (s) => invite(s.orgId, 'open'),
+    'an engine can still report to it': async (s) => engineToken(s.orgId),
     'their own account is connected': async (s) => install({ login: s.login, type: 'User' }, { id: s.githubId, login: s.login }),
     'they no longer own it': async (s) => h.admin`UPDATE members SET role = 'admin' WHERE org_id = ${s.orgId}`,
     'the company already has one': async (s) => {
@@ -459,6 +468,71 @@ describe('self serve signup', {
       }
     })
   }
+
+  it('knows every table that belongs to an organization, and may read those it asks', async () => {
+    const tables = await h.admin<{ name: string }[]>`
+      SELECT c.relname AS name FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+      WHERE a.attname = 'org_id' AND NOT a.attisdropped AND NOT c.relispartition
+        AND c.relkind IN ('r', 'p') AND c.relnamespace = 'public'::regnamespace`
+    assert.deepEqual([...MOVES_WITH_IT, ...STAYS_WHERE_IT_IS].sort(), tables.map((t) => t.name).sort())
+    // Row security that hides a table's rows from the tenant would read as empty.
+    const open = await h.admin<{ name: string }[]>`
+      SELECT c.relname AS name FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
+      WHERE c.relnamespace = 'public'::regnamespace AND p.polpermissive AND p.polcmd IN ('r', '*')
+        AND pg_get_expr(p.polqual, p.polrelid) = '(org_id = current_org())'
+        AND (0 = ANY (p.polroles) OR 'antifailure_app'::regrole = ANY (p.polroles))`
+    const seen = new Set(open.map((t) => t.name))
+    assert.deepEqual(STAYS_WHERE_IT_IS.filter((t) => !seen.has(t)), [])
+  })
+
+  it('waits for a token that is being made, and then leaves the organization alone', async () => {
+    const { login, githubId, me } = await signUp('midway')
+    const company = freshLogin('company')
+    inCompany(company, login, githubId, 'admin')
+    let moved: Promise<boolean> | undefined
+    await h.admin.begin(async (tx) => {
+      await engineToken(me.orgId!, tx as unknown as typeof h.admin)
+      moved = connectSignupOrganization(h.pool, h.clock, h.github, {
+        installationId: freshId(), account: { login: company, type: 'Organization' }, sender: { id: githubId, login },
+      })
+      for (let i = 0; ; i++) {
+        const [w] = await h.admin`SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`
+        if (w!.n > 0) break
+        assert.ok(i < 200, 'nothing waited for the token')
+        await new Promise((r) => setTimeout(r, 25))
+      }
+    })
+    assert.equal(await moved, false)
+    assert.deepEqual((await organizationsFor(login)).map((o) => o.id), [me.orgId])
+  })
+
+  it('installing for two companies at the same moment turns it into one of them', async () => {
+    const { login, githubId, me } = await signUp('both')
+    const companies = [freshLogin('company'), freshLogin('company')]
+    for (const c of companies) inCompany(c, login, githubId, 'admin')
+    // Both have found the organization before either may change it.
+    let release!: () => void
+    const held = new Promise<void>((r) => { release = r })
+    const roleIn = h.github.roleIn.bind(h.github)
+    let asked = 0
+    h.github.roleIn = async (...a: Parameters<typeof roleIn>) => {
+      if (++asked === 2) release()
+      await held
+      return roleIn(...a)
+    }
+    try {
+      const moved = await Promise.all(companies.map((c) => connectSignupOrganization(h.pool, h.clock, h.github, {
+        installationId: freshId(), account: { login: c, type: 'Organization' }, sender: { id: githubId, login },
+      })))
+      assert.equal(moved.filter(Boolean).length, 1)
+      const winner = companies[moved.indexOf(true)]!
+      assert.deepEqual((await organizationsFor(winner)).map((o) => o.id), [me.orgId])
+      assert.equal((await organizationsFor(companies[moved.indexOf(false)]!)).length, 0)
+    } finally {
+      h.github.roleIn = roleIn
+    }
+  })
 
   it('leaves an organization alone that no signup made', async () => {
     const login = freshLogin('operator')
