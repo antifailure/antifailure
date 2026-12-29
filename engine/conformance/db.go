@@ -592,14 +592,43 @@ func (h *harness) refresh(ctx context.Context) provider.GoldenVersion {
 	return gv
 }
 
+// branches are those on the server, and others the ones that this suite did not make.
+func (h *harness) branches(ctx context.Context) (all, others []string) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	items, err := h.p.Inventory(ctx)
+	if err != nil {
+		return nil, nil
+	}
+	for _, r := range items {
+		if r.EnvID == "" {
+			continue
+		}
+		all = append(all, r.ID)
+		if !h.created.matches(r.ID) && !h.created.matches(r.EnvID) {
+			others = append(others, r.ID)
+		}
+	}
+	return all, others
+}
+
 func (h *harness) branch(ctx context.Context, version, env string) provider.Branch {
 	h.t.Helper()
 	b, err := h.p.Branch(ctx, version, env)
-	// The limit covers the whole server, where other packages have branches for
-	// a moment too. A provider that refuses too early goes on refusing.
-	for end := time.Now().Add(time.Minute); errors.Is(err, aferrors.Coded(aferrors.AFDB006)) && time.Now().Before(end); {
+	// The limit covers the whole server, where other packages have branches too. As long
+	// as one of them is there, the refusal is right, and the behavior's own time limit
+	// ends the wait. A provider that refuses with nobody there refuses too early.
+	alone := time.Now()
+	for errors.Is(err, aferrors.Coded(aferrors.AFDB006)) && ctx.Err() == nil && time.Since(alone) < 20*time.Second {
+		if _, others := h.branches(ctx); len(others) > 0 {
+			alone = time.Now()
+		}
 		time.Sleep(250 * time.Millisecond)
 		b, err = h.p.Branch(ctx, version, env)
+	}
+	if errors.Is(err, aferrors.Coded(aferrors.AFDB006)) {
+		all, others := h.branches(context.WithoutCancel(ctx))
+		h.t.Fatalf("Branch(%s, %s): %v There are %v, of which %v are not from this suite", version, env, err, all, others)
 	}
 	if err != nil {
 		h.t.Fatalf("Branch(%s, %s): %v", version, env, err)
