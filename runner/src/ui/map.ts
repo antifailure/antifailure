@@ -330,6 +330,8 @@ export interface MapRun {
   readonly maxStates?: number;
   readonly maxDepth?: number;
   readonly maxMs?: number;
+  /** Only actions on changed pages may use this time. */
+  readonly moreMs?: number;
   /** atOnce is how many pages are open at the same time. */
   readonly atOnce?: number;
   /** heard is given what went wrong while each transition was taken. */
@@ -344,6 +346,7 @@ export const fewer = (atOnce: number): number => Math.max(2, Math.round(atOnce *
 export async function mapFlows(o: MapRun): Promise<FlowMap> {
   const maxStates = o.maxStates ?? 60; const maxDepth = o.maxDepth ?? 8;
   let end = Date.now() + (o.maxMs ?? 240_000);
+  let moreMs = o.moreMs ?? 0;
   const states = new Map<string, FlowState>();
   const transitions: Transition[] = [];
   const refused = new Set<string>(); const exits: { name: string; state: FlowState }[] = []; const gaps: string[] = [];
@@ -385,10 +388,13 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
     if (queue.length === 0) queue = known();
     // Never fewer than keep every window busy, and few enough to stop in time.
     const jobs = (only ? queue.filter((j) => only.has(j.state.id)) : queue).slice(0, only ? undefined : 4 * (o.atOnce ?? 4)); const now = new Set(jobs); queue = queue.filter((j) => !now.has(j));
+    // A dialog left open leaves the page under it without an answer too.
+    const changed = moreMs > 0 ? o.wanted?.([...states.values()]) : undefined;
+    const until = (state: FlowState) => changed?.some((s) => s.url === state.url) ? end + moreMs : end;
     // Every action starts from a fresh page walked to its state, so what one
     // action leaves behind in the page cannot change what the next one finds.
     const attempt = async ({ state, action }: Job, patience?: number) => {
-      if (Date.now() > end) return { state, action, late: true as const };
+      if (Date.now() > until(state)) return { state, action, late: true as const };
       let p: Watched | undefined;
       try {
         p = await o.open();
@@ -410,7 +416,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
     // not be done in company is tried again in little of it and with more time. A
     // control with something on top of it has had its answer.
     const failed = done.flatMap((d, i) => ('error' in d && !('covered' in d && d.covered) ? [i] : []));
-    await inBatches(failed, fewer(o.atOnce ?? 4), async (i) => { if (Date.now() < end) done[i] = await attempt(jobs[i]!, PATIENT); });
+    await inBatches(failed, fewer(o.atOnce ?? 4), async (i) => { if (Date.now() < until(jobs[i]!.state)) done[i] = await attempt(jobs[i]!, PATIENT); });
     // Folded in the order they were asked, not the order they finished, so one
     // application gives one map.
     for (const d of done) {
@@ -437,13 +443,15 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
   // page of the change is still asked, because that says which pages are near it.
   const wanted = new Set(o.wanted?.([...states.values()]).map((s) => s.id));
   if (wanted.size > 0) { queue.push(...known()); await some(wanted); }
+  moreMs = 0;
   return { ...whole(), more: async (ms) => { end = ms > 0 ? Date.now() + ms : 0; while (rest()) await some(); return whole(); } };
 
   function whole(): FlowMap {
   const missing = [...gaps];
   if (past > 0) missing.push(`The map stopped at ${maxStates} states, and ${past} ways led to others.`);
   if (deep > 0) missing.push(`${deep} states are ${maxDepth} steps in, and nothing past them was tried.`);
-  if (untaken.size > 0) missing.push(`The time ran out with ${[...untaken.values()].reduce((a, b) => a + b)} known actions never taken.`);
+  const left = [...untaken.values()].reduce((a, b) => a + b, 0);
+  if (left > 0) missing.push(`The time ran out with ${left} known ${left === 1 ? 'action' : 'actions'} never taken.`);
 
   const list = [...states.values()];
   const stood = new Set(list.map((s) => template(s.url)));

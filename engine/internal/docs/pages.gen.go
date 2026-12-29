@@ -2379,7 +2379,8 @@ A web service is taken to be an API, and not opened, when no page of it is found
 folder has no template or component either. When it has one, the service is opened, and an
 answer that is data says that it has no pages. The first web service is never left out for
 this. A persona signs in to another service than the first only when its ` + "`" + `sign_in_path` + "`" + `
-is a page there. Each service opened has the full ` + "`" + `ui.duration` + "`" + `.
+is a page there. If you set ` + "`" + `ui.duration` + "`" + `, each service gets that much time.
+Otherwise, when the run has a deadline, the services share up to half the time left.
 
 **It leaves an application without pages alone.** When the start page is missing, it
 goes to the addresses your workflows start from, and then to a page found in your code.
@@ -2624,8 +2625,10 @@ ui:
       reason: The ticker is meant to run off the edge.
 ` + "`" + "`" + "`" + `
 
-` + "`" + `duration` + "`" + ` is three minutes unless you say otherwise, and it goes on the change
-first. An ignored finding still appears in the count. ` + "`" + `enabled: false` + "`" + ` turns the
+The inspection aims to finish in three minutes and can take up to twelve minutes
+in all if page checks are still open. If you set ` + "`" + `ui.duration` + "`" + `, that is the limit.
+
+An ignored finding still appears in the count. ` + "`" + `enabled: false` + "`" + ` turns the
 inspection off, and ` + "`" + `policy.ui: warn` + "`" + ` reports without failing. Naming workflows
 with the ` + "`" + `--only` + "`" + ` flag runs just those and skips it.
 
@@ -31074,7 +31077,7 @@ The inspection of the interface that runs with every test. It needs no configura
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| ` + "`" + `duration` + "`" + ` | string | no | How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left, up to five minutes or a third of the duration, whichever is longer. A fast machine can finish sooner. Defaults to ` + "`" + `3m` + "`" + `. Matches ` + "`" + `^[0-9]+(s\|m)$` + "`" + `. |
+| ` + "`" + `duration` + "`" + ` | string | no | The inspection aims to finish in three minutes and can take up to twelve minutes in all if page checks are still open. A value you set is the limit. Matches ` + "`" + `^[0-9]+(s\|m)$` + "`" + `. |
 | ` + "`" + `enabled` + "`" + ` | boolean | no | Whether the interface is inspected. On unless this says otherwise. Defaults to ` + "`" + `true` + "`" + `. |
 | ` + "`" + `ignore` + "`" + ` | list of [Accepted finding](#accepted-finding) | no | Findings the project has accepted. Each is still counted in the report. Max items 200. |
 

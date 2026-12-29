@@ -74,8 +74,21 @@ const STEPS = 8;
  *  application, ten reached 164 and sixteen 165, with the same findings. */
 export const checksAtOnce = (processors: number): number => Math.max(3, Math.min(30, Math.round(processors * 2.5)));
 
+/** Only page checks may spend the extra time. */
+export function inspectionTimes(began: number, maxMs: number, moreMs = 0) {
+  const target = began + maxMs;
+  const end = target + moreMs;
+  return {
+    end,
+    mapEnd: (now: number) => Math.min(target, now + (target - now) * 0.3),
+    restOfMap: (now: number) => checksEnd(now, target),
+    // When the checks took all of it, the crowd and walks still share half a minute.
+    afterChecks: (now: number) => moreMs > 0 ? Math.max(target, now + 30_000) : target,
+  };
+}
+
 /** checksEnd is when the last check of a page begins. */
-export const checksEnd = (now: number, end: number): number => end - Math.min((end - now) * 0.3, 90_000);
+export const checksEnd = (now: number, end: number, reserve = 90_000): number => end - Math.min((end - now) * 0.3, reserve);
 
 /** checksCut is when a check that is still running is given up. The slowest take
  *  about forty seconds. */
@@ -88,7 +101,9 @@ export const walksFor = (left: number, whole: number, least = 300_000): number =
 export async function inspectUI(job: UIJob): Promise<UIReport> {
   const began = Date.now();
   const { doc } = job;
-  const end = began + (doc.maxMs ?? 600_000);
+  const { maxMs = 600_000, moreMs = 0 } = doc;
+  const times = inspectionTimes(began, maxMs, moreMs);
+  const { end } = times;
   const lacking = new Map<string, Map<string, Lacked>>();
   const found: Found[] = []; const missing: string[] = []; const secrets: string[] = [];
   const conditions = doc.conditions ?? [...NETWORK, ...TEXT];
@@ -242,7 +257,6 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       return { pw, watch: await step('listening to a tab', Watch.attach(context, pw, moves)), close: () => shut(context) };
     }).catch((e: unknown) => { if (e instanceof NotOpened) unopened.push(e.message); throw e; });
     const laptop = () => open({ viewport: LAPTOP });
-    const left = () => end - Date.now();
     const base = job.baseURL.replace(/\/+$/, '');
     const to = (p: string) => `${base}/${p.replace(/^\/+/, '')}`;
     let starts: readonly string[] = (doc.startPaths?.length ? doc.startPaths : ['/']).map(to);
@@ -353,8 +367,8 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     };
     if (doc.asks) { await ask(doc.asks); return; }
 
-    const mapEnd = Date.now() + left() * 0.3;
-    map = await mapFlows({ open: laptop, starts, seed: doc.seed, ...(doc.routes ? { routes: doc.routes } : {}), maxMs: mapEnd - Date.now(), atOnce, wanted: (states) => changedStates({ states }, doc.changed ?? []), heard: (r, state, action) => add(r, { viewport: LAPTOP.name, path: [], origin: { by: 'map', state, action } }) });
+    const mapEnd = times.mapEnd(Date.now());
+    map = await mapFlows({ open: laptop, starts, seed: doc.seed, ...(doc.routes ? { routes: doc.routes } : {}), maxMs: mapEnd - Date.now(), moreMs, atOnce, wanted: (states) => changedStates({ states }, doc.changed ?? []), heard: (r, state, action) => add(r, { viewport: LAPTOP.name, path: [], origin: { by: 'map', state, action } }) });
     const spare = mapEnd - Date.now();
     if (!map.more) ahead.delete('the map of the application');
     if (map.states.length === 0) throw new Error(map.missing[0] ?? 'No page could be read.');
@@ -377,6 +391,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // would never have either. They fill whatever they are given, and a check that is
     // left out for them leaves its page without an answer, so it is never much.
     const later = checksEnd(Date.now(), end);
+    const mapStop = times.restOfMap(Date.now());
     const go = async (w: Work): Promise<Found[]> => {
       const origin: Origin = { by: 'check', check: w.id, state: w.state };
       // A reading that says it missed something leaves its page unsure.
@@ -408,20 +423,23 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // Nothing of the others begins before the last check of these has ended, its
     // second try with it. Half a minute is kept, so that the report is written, and
     // less of a short time, or no check would ever begin in it.
-    await judge(work.filter((w) => w.near), end - Math.min(30_000, left() * 0.3));
+    await judge(work.filter((w) => w.near), checksEnd(Date.now(), end, 30_000));
     await judge(work.filter((w) => !w.near), later);
 
     // The rest of the map, in what the checks have left and never more than it would
     // have had at first, or a fast machine takes as long as a slow one.
-    if (map.more) { map = await map.more(Math.max(0, Math.min(spare, later - Date.now()))); ahead.delete('the map of the application'); }
+    if (map.more) { map = await map.more(Math.max(0, Math.min(spare, mapStop - Date.now()))); ahead.delete('the map of the application'); }
     // What nobody pressed may be where an old error is, so its page is not read to the end.
     const untaken = map.untaken ?? []; for (const { state } of untaken) unsure.add(at(state));
     const mine = untaken.filter(({ state }) => touched.has(state.id)); const many = mine.reduce((n, u) => n + u.actions, 0);
-    if (many > 0) missing.push(`The time ran out before the map had taken ${many} known ${many === 1 ? 'action' : 'actions'} on the changed pages, starting with ${mine[0]!.state.place}. Raise the budget to take them.`);
-    if (late.length > 0) missing.push(`The time ran out before ${late.length} of ${work.length} checks, starting with ${late[0]}. Raise the budget to run them.`);
+    const advice = 'For more time, set ui.duration in antifailure.yaml.';
+    if (many > 0) missing.push(`The time ran out before the map had taken ${many} known ${many === 1 ? 'action' : 'actions'} on the changed pages, starting with ${mine[0]!.state.place}. ${advice}`);
+    if (late.length > 0) missing.push(`The time ran out before ${late.length} of ${work.length} checks, starting with ${late[0]}. ${advice}`);
 
     ahead.delete('the checks of each page');
     inspected = [...new Set(chosen.map(at))].filter((page) => !unsure.has(page));
+    const stop = times.afterChecks(Date.now());
+    const left = () => stop - Date.now();
     const users = doc.users ?? 12;
     if (users > 0) {
       const from = [...new Set(chosen.filter((s) => s.path.every((a) => a.kind === 'follow')).slice(0, 6).map((s) => s.url))];
@@ -434,7 +452,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     walks = await takeWalks({ open: laptop, map, changed: doc.changed ?? [], seed: doc.seed, atOnce,
       // What only the crowd met is still to be explained: they had been elsewhere
       // first. A walk that meets it says what led there.
-      known: new Set(found.filter((f) => !f.users).map((f) => knownKey(f.o))), inspect: (pw) => probe(pw, { touch: false }), maxMs: walksFor(left(), end - began, job.leastWalksMs), ...(doc.maxWalks === undefined ? {} : { maxWalks: doc.maxWalks }) });
+      known: new Set(found.filter((f) => !f.users).map((f) => knownKey(f.o))), inspect: (pw) => probe(pw, { touch: false }), maxMs: walksFor(left(), maxMs, job.leastWalksMs), ...(doc.maxWalks === undefined ? {} : { maxWalks: doc.maxWalks }) });
     missing.push(...walks.missing);
     const known = [...new Set(found.filter((f) => !f.users).map((f) => knownKey(f.o)))];
     const named = new Map(map.states.map((s) => [s.id, s.place]));

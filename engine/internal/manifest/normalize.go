@@ -704,20 +704,16 @@ func normalizeExplore(m *schema.Manifest) {
 	}
 }
 
-// DefaultUIDuration is how long the interface is inspected for. Short enough to
-// sit in front of a merge, and spent on what the change touches first.
+// DefaultUIDuration is the target. Page checks may run up to DefaultUILimit.
 const DefaultUIDuration = "3m"
+const DefaultUILimit = "12m"
 
-// normalizeUI fills the block in, because a manifest that says nothing about
-// the interface still has it inspected.
+// normalizeUI leaves duration empty. Even an explicit 3m is a limit.
 func normalizeUI(m *schema.Manifest) {
 	if m.UI == nil {
 		m.UI = &schema.UI{}
 	}
 	setTrue(&m.UI.Enabled)
-	if m.UI.Duration == "" {
-		m.UI.Duration = DefaultUIDuration
-	}
 }
 
 func normalizeFidelity(m *schema.Manifest) {
