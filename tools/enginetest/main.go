@@ -3,16 +3,24 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/antifailure/antifailure/tools/internal/shard"
 )
 
 const storage = "github.com/antifailure/antifailure/engine/internal/db/docker"
+
+// testLimit is when go test ends a package that hangs, and says which test was running.
+// The job around it has to end later, or nobody learns that.
+const testLimit = "-timeout=35m"
 
 type invoke func(dir string, args ...string) (string, error)
 
@@ -46,11 +54,11 @@ func run(root string, call invoke, spec shard.ShardSpec) error {
 	// If no shard spec, run everything as before (unsharded mode)
 	if !spec.Ok {
 		args := append([]string{"test"}, parallel...)
-		args = append(args, "-race", "-count=1", "-timeout=30m")
+		args = append(args, "-race", "-count=1", testLimit)
 		if _, err := call(dir, args...); err != nil {
 			return fmt.Errorf("engine package batch: %w", err)
 		}
-		if _, err := call(dir, "test", storage, "-race", "-count=1", "-timeout=30m"); err != nil {
+		if _, err := call(dir, "test", storage, "-race", "-count=1", testLimit); err != nil {
 			return fmt.Errorf("isolated Docker database suite: %w", err)
 		}
 		fmt.Printf("enginetest: all %d packages passed; Docker database tests ran separately with unchanged thresholds\n", len(seen))
@@ -99,10 +107,10 @@ func run(root string, call invoke, spec shard.ShardSpec) error {
 	isStorageShard := spec.Spec.Index == spec.Spec.Total
 	var args []string
 	if isStorageShard {
-		args = []string{"test", storage, "-race", "-count=1", "-timeout=30m"}
+		args = []string{"test", storage, "-race", "-count=1", testLimit}
 	} else {
 		args = append([]string{"test"}, myBin...)
-		args = append(args, "-race", "-count=1", "-timeout=30m")
+		args = append(args, "-race", "-count=1", testLimit)
 	}
 
 	fmt.Printf("enginetest: shard %d/%d runs %d of %d packages\n", spec.Spec.Index, spec.Spec.Total, len(myBin), len(universe))
@@ -114,6 +122,20 @@ func run(root string, call invoke, spec shard.ShardSpec) error {
 		return fmt.Errorf("engine package batch: %w", err)
 	}
 	return nil
+}
+
+var tookTime = regexp.MustCompile(`(?m)^(?:ok|FAIL)\s+(\S+)\s+([0-9.]+)s\b`)
+
+// outgrown names the packages that take much longer than the time they are divided by.
+// The parts are only as even as those times, and a part that grows too long is cut off.
+func outgrown(out string, weight func(string) int) (lines []string) {
+	for _, m := range tookTime.FindAllStringSubmatch(out, -1) {
+		took, err := strconv.ParseFloat(m[2], 64)
+		if was := weight(m[1]); err == nil && took > 300 && took > 1.5*float64(was) {
+			lines = append(lines, fmt.Sprintf("%s took %.0f seconds and is planned with %d. Run tools/ci/engine-weights.sh and commit what it writes.", m[1], took, was))
+		}
+	}
+	return lines
 }
 
 func main() {
@@ -129,8 +151,13 @@ func main() {
 			out, err := command.Output()
 			return string(out), err
 		}
-		command.Stdout = os.Stdout
-		return "", command.Run()
+		var said bytes.Buffer
+		command.Stdout = io.MultiWriter(os.Stdout, &said)
+		err := command.Run()
+		for _, line := range outgrown(said.String(), shard.Weight) {
+			fmt.Println("::warning title=The parts of the engine tests are uneven::" + line)
+		}
+		return "", err
 	}
 
 	// Verify mode: works on its own -- no shard spec required, no report
