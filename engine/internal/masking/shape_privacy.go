@@ -136,14 +136,17 @@ func snakeName(name string) string {
 
 func privateTextName(name string) bool {
 	normalized := snakeName(name)
-	// A capital inside a word can look like a boundary, as in HbA1c.
-	// Try each part alone and with the next one.
-	before := ""
-	for word := range strings.SplitSeq(normalized, "_") {
-		if privateWords[word] || privateWords[before+word] {
-			return true
+	// A capital inside a word can look like a boundary, as in HbA1C.
+	// Try each part alone and with those that follow it.
+	parts := strings.Split(normalized, "_")
+	for i := range parts {
+		joined := ""
+		for _, part := range parts[i:] {
+			joined += part
+			if privateWords[joined] {
+				return true
+			}
 		}
-		before = word
 	}
 	prev := ""
 	// Repeated fields can have a number, as in gender2 and hiv1_status.

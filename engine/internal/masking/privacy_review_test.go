@@ -162,7 +162,7 @@ func TestReviewANumberInAPrivateName(t *testing.T) {
 		t.Fatal(name)
 		return masking.Assignment{}
 	}
-	for _, name := range strings.Fields("gender gender2 race1 hiv1_status salary2024 q3_religion sex_1 medical1notes contact2_name bp cd4 weight bmi hba1c HbA1c patientHbA1c HbA1cLevel result results lgbt lgbtq refugee mental") {
+	for _, name := range strings.Fields("gender gender2 race1 hiv1_status salary2024 q3_religion sex_1 medical1notes contact2_name bp cd4 weight bmi hba1c HbA1c patientHbA1c HbA1cLevel HbA1C hbA1C patientHbA1C result results lgbt lgbtq refugee mental") {
 		require.NotEqual(t, masking.PreserveTransform, assign(name).Transform, name)
 		require.Equal(t, "nullify", reviewDecision(t, name, reviewCodes(40)).Transform, name)
 	}
@@ -422,6 +422,8 @@ func TestStructuralColumnsMatchInEverySpelling(t *testing.T) {
 		{"reset_token", "resetToken", "uuid"}, {"client_secret", "clientSecret", "uuid"},
 		{"api_key", "apiKey", "uuid"}, {"api_key", "apikey", "uuid"}, {"session_token", "sessionToken", "uuid"},
 		{"card_number", "cardNumber", "bigint"}, {"card_number", "cardnumber", "bigint"}, {"zip_code", "zipCode", "integer"},
+		{"reset_token", "resettoken", "uuid"}, {"session_token", "sessiontoken", "uuid"}, {"client_secret", "clientsecret", "uuid"},
+		{"zip_code", "zipcode", "integer"}, {"postal_code", "postalcode", "integer"},
 	} {
 		for _, nullable := range []bool{true, false} {
 			c := masking.ColumnInfo{Name: tc.snake, Type: tc.kind, SQLType: tc.kind, Nullable: nullable}

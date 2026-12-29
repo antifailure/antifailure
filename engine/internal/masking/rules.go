@@ -310,6 +310,18 @@ func builtinName(name string) string {
 	return name
 }
 
+// structuralName separates the words of a secret or a code that Postgres
+// folded together, as in resettoken.
+func structuralName(name string) string {
+	name = snakeName(name)
+	for _, end := range []string{"token", "secret", "number", "key", "code", "hash"} {
+		if start, ok := strings.CutSuffix(name, end); ok && start != "" && !strings.HasSuffix(start, "_") {
+			return start + "_" + end
+		}
+	}
+	return name
+}
+
 // DefaultRules classify the columns that appear in almost every schema.
 //
 // They exist so that a first run of af mask plan is mostly answered rather
@@ -586,13 +598,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			if normalized.Name == c.Name && knownStructural(cc) {
 				// Unmatched text is emptied. An unmatched number or uuid is
 				// kept, so resetToken has to count as reset_token here.
-				normalized.Name = snakeName(c.Name)
-				switch normalized.Name {
-				case "cardnumber":
-					normalized.Name = "card_number"
-				case "apikey":
-					normalized.Name = "api_key"
-				}
+				normalized.Name = structuralName(c.Name)
 			}
 
 			// A table Supabase creates on every branch, whose rows the golden
