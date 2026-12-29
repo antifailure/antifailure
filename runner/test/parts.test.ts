@@ -140,8 +140,10 @@ test('no result is lost, however slowly the results are read', { timeout: 120_00
   const child = spawn(process.execPath, [join(scripts, 'part.mjs'), pattern], { cwd: dir, env: inherited, stdio: ['ignore', 'pipe', 'inherit'] });
   const ended = new Promise<number | null>((ok) => { child.on('close', ok); });
   let said = '';
+  // A piece can end inside the three bytes of a tick.
+  child.stdout.setEncoding('utf8');
   // Every piece is taken a moment late, so the pipe is full when the run is over.
-  child.stdout.on('data', (piece: Buffer) => { said += piece; child.stdout.pause(); setTimeout(() => child.stdout.resume(), 5); });
+  child.stdout.on('data', (piece: string) => { said += piece; child.stdout.pause(); setTimeout(() => child.stdout.resume(), 5); });
   assert.equal(await ended, 0, said.slice(-2000));
   assert.equal(said.match(/^. \d+ x{2000} /gm)?.length, 3200);
   assert.match(said.slice(-2000), /tests 3200\b/);
