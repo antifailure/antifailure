@@ -143,13 +143,16 @@ const idOf = (s: Seen) => fnv1a(`${place(s)}\n${s.shape}`).toString(16);
  *  busy machine is the exception that a second try alone tells apart. */
 export const PATIENT = 15_000;
 
-export async function take(pw: PWPage, a: Action, seed: string, patience = 3_000): Promise<void> {
-  if (a.kind === 'back') { await pw.goBack({ waitUntil: 'load', timeout: 10_000 }); await settle(pw, 6_000, 350); return; }
-  if (a.kind === 'submit') await fillForm(pw, seed);
+/** take does it, and says whether a field on the page did not take its value in time. A
+ *  form that is sent without one can be refused, and then nothing seems to happen. */
+export async function take(pw: PWPage, a: Action, seed: string, patience = 3_000): Promise<{ readonly unfilled: boolean }> {
+  if (a.kind === 'back') { await pw.goBack({ waitUntil: 'load', timeout: 10_000 }); await settle(pw, 6_000, 350); return { unfilled: false }; }
+  const unfilled = a.kind === 'submit' && (await fillForm(pw, seed)).length > 0;
   const loc = await appear(pw, a, patience);
   await click(loc, patience, { noWaitAfter: true });
   await pw.waitForLoadState('load', { timeout: 10_000 }).catch(() => undefined);
   await settle(pw, 6_000, 350);
+  return { unfilled };
 }
 
 /** closed is whether a press only took something away: the control itself is
@@ -393,11 +396,13 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
         if (place(here) !== state.place) return { state, action, error: 'the way there did not lead there a second time' };
         p.watch.did(doing(action));
         const used = resourcesOf(p.pw);
-        await take(p.pw, action, o.seed, patience);
-        if (new URL(p.pw.url()).origin !== new URL(state.start).origin) return { state, action, left: p.pw.url() };
+        const { unfilled } = await take(p.pw, action, o.seed, patience);
+        // A field may never take a value, so the second time it counts as it is.
+        if (unfilled && patience === undefined) return { state, action, error: 'a field could not be filled in in time' };
+        if (new URL(p.pw.url()).origin !== new URL(state.start).origin) return { state, action, left: p.pw.url(), unfilled };
         const seen = await look(p.pw);
         o.heard?.(await p.watch.take(), state, plain(action));
-        return { state, action, here, seen, used };
+        return { state, action, here, seen, used, unfilled };
       } catch (e) { return { state, action, error: why(e), covered: /intercepts pointer events/.test(String(e)) }; } finally { await p?.close(); }
     };
     const done = await inBatches(jobs, o.atOnce ?? 4, (j) => attempt(j));
@@ -412,6 +417,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
       const action = plain(d.action);
       const base = { from: d.state.id, action };
       if ('late' in d) { untaken.set(d.state, (untaken.get(d.state) ?? 0) + 1); continue; }
+      if ('unfilled' in d && d.unfilled) gaps.push(`A field on ${d.state.place} could not be filled in in time, so "${action.name}" was tried without it.`);
       if ('left' in d && d.left) { transitions.push({ ...base, result: 'left', detail: new URL(d.left).origin }); continue; }
       if (!('seen' in d) || !d.seen) { transitions.push({ ...base, result: 'failed', detail: d.error ?? '' }); gaps.push(`Could not take "${action.name}" on ${d.state.place}: ${d.error}`); continue; }
       const brings = brought(d);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { chromium, type Browser } from 'playwright';
 import { diffMaps, mapFlows, template, type FlowMap } from '../src/ui/map.ts';
-import { watchedWindow } from './fixtures/window.ts';
+import { watchedWindow, windowOf } from './fixtures/window.ts';
 
 // A small shop with every shape a list of pages misses: a dialog, tabs, a
 // wizard at one address, records that are one place, and a loop.
@@ -62,6 +62,19 @@ test('a step that cannot be taken is named, and the map goes on', { timeout: 60_
   const m = await map((path) => (path === '/' ? page('<h1>Home</h1><button id="b">Under a cover</button><a href="/orders">Orders</a><div style="position:fixed;left:0;top:300px;width:300px;height:200px"></div><style>#b{position:absolute;top:340px;left:20px}</style>') : path === '/orders' ? page('<h1>Orders</h1>') : undefined));
   assert.ok(m.missing.some((s) => s.startsWith('Could not take "Under a cover" on /: ')), m.missing.join('\n'));
   assert.ok(m.states.some((s) => s.place === '/orders'));
+});
+
+// On a machine that is busy a field sometimes takes no value in its time. The form was sent
+// without it, the page refused it, and the map ended there as if nothing came after.
+test('a field that could not be filled in in time is tried again, and then said', { timeout: 120_000 }, async (t) => {
+  const probe = await windowOf(browser); const proto = Object.getPrototypeOf(probe.pw.locator('x')) as { fill: (...a: unknown[]) => Promise<void> }; await probe.c.close();
+  const fill = proto.fill; t.after(() => { proto.fill = fill; });
+  const slow = (times: number) => { let left = times; proto.fill = function (this: unknown, ...a) { return left-- > 0 ? Promise.reject(Object.assign(new Error('Timeout 5000ms exceeded.'), { name: 'TimeoutError' })) : fill.apply(this, a); }; };
+  const end = '/ > Checkout > Continue > Pay now > Home';
+  slow(1); const once = await map(shop({ invite: false }));
+  assert.ok(once.flows.some((f) => f.name === end), once.flows.map((f) => f.name).join('\n')); assert.deepEqual(once.missing, []);
+  slow(Infinity); const never = await map(shop({ invite: false }));
+  assert.ok(!never.flows.some((f) => f.name === end)); assert.deepEqual(never.missing, ['A field on /checkout could not be filled in in time, so "Continue" was tried without it.']);
 });
 
 test('which parts of an address name a record', () => {

@@ -238,7 +238,8 @@ export async function fillForm(pw: PWPage, seed: string): Promise<string[]> {
         // Nobody can type into a closed drawer, also when a component stands in it.
         const inert = (x: Element): boolean => { const root = x.getRootNode(); return !!x.closest('[inert]') || (root instanceof ShadowRoot && inert(root.host)); };
         return { type: e.tagName === 'SELECT' ? 'select' : e.type, name: (e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? e.placeholder ?? e.name ?? '').trim(), value: e.value, required: e.required, digits: /^(?:numeric|decimal)$/.test(e.inputMode) && e.autocomplete !== 'one-time-code' && !/code|card|post|zip|phone|account/i.test(`${e.name} ${e.labels?.[0]?.textContent ?? ''}`), off: e.disabled || e.readOnly || inert(e), shows: e.placeholder ?? '', min: e.min ?? '', max: e.max ?? '',
-        hint: `${(e.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' ')} ${e.placeholder ?? ''}` }; });
+        hint: `${(e.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' ')} ${e.placeholder ?? ''}` }; })
+        .catch((e: unknown) => { if (e instanceof PageSilent) late.push('unknown'); throw e; });
       if (info.off) continue;
       if (info.type === 'checkbox' || info.type === 'radio') { if (info.required) await f.check({ timeout: SLOW }); continue; }
       if (info.value || /^(?:hidden|submit|button|file|image|reset|range|color)$/.test(info.type)) continue;
