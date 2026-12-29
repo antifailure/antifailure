@@ -139,6 +139,7 @@ func (r Run) tally() string {
 	count(&did, len(r.findingsAt(LevelFail, false)), "problem found", "problems found")
 	count(&did, len(r.asked()), "question to answer", "questions to answer")
 	count(&did, len(r.warnings()), "warning", "warnings")
+	count(&did, len(r.olderProblems()), "older problem", "older problems")
 
 	// One phrase for each sort of gap, in the order the gaps come.
 	total := map[string]int{}

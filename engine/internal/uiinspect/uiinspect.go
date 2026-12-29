@@ -351,6 +351,7 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		out = append(out, keep(report.Finding{
 			FromPage: true, Rule: RulePrefix + f.Kind, Level: level, Title: Title(f),
 			Detail: detail, Fix: f.Fix, Count: 1, Where: f.URL, NotChecked: notChecked,
+			Older: !notChecked && f.Before != nil && f.Before.Before == BeforeSeen,
 		})...)
 	}
 	return out

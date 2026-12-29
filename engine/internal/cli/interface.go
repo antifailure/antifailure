@@ -22,7 +22,8 @@ func printInterface(e *Env, rep *env.TestReport) {
 	warned := 0
 	for _, level := range []report.Level{report.LevelFail, report.LevelWarn} {
 		for _, f := range rep.UIFindings {
-			if f.Level != level {
+			// printFindings lists every older problem, even when no task came back.
+			if f.Level != level || f.Older {
 				continue
 			}
 			symbol := e.Out.S(StyleBad, SymbolFail)

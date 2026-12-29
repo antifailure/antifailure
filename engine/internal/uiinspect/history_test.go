@@ -31,6 +31,26 @@ func TestHistory_TwoButtonsOnOnePageAreTwoProblems(t *testing.T) {
 		"the answer has to find its way back to the finding in the report")
 }
 
+func TestHistory_AnOlderProblemKeepsItsKey(t *testing.T) {
+	r := inspected(broken("Pay"))
+	policy := report.Configure(nil)
+	before, _ := uiinspect.History(r, nil, policy)
+	require.Len(t, before, 1)
+	r.Findings[0].Before = &uiinspect.Answer{Before: uiinspect.BeforeSeen}
+	checks, looked := uiinspect.History(r, nil, policy)
+	run := report.Run{InterfaceInspected: true, Findings: uiinspect.Findings(r, nil, policy)}
+	h := run.History(report.HistoryOptions{Interface: checks, InterfaceLooked: looked, Policy: policy})
+	require.Len(t, h.Checks, 1)
+	c := h.Checks[0]
+	require.Equal(t, before[0].Key, c.Key)
+	require.Equal(t, "warn", c.Result)
+	require.Equal(t, "Older problem. Dead control on /orders", c.Title)
+	require.Equal(t, &run.Findings[0], c.Of)
+	run.Compare(h, &report.Comparison{Base: &report.ComparisonBase{Branch: "main"}, Relations: map[string]string{c.Key: "new"}})
+	require.NotContains(t, run.Comment(), "New:")
+	require.Contains(t, run.Comment(), "Dead control on /orders")
+}
+
 func TestHistory_ANumberInAButtonDoesNotMakeItAnotherButton(t *testing.T) {
 	one, _ := uiinspect.History(inspected(broken("Cart (3)")), nil, report.Configure(nil))
 	two, _ := uiinspect.History(inspected(broken("Cart (12)")), nil, report.Configure(nil))

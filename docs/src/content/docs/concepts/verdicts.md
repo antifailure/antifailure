@@ -83,6 +83,10 @@ somebody can see it, rather than being a silence nobody chose.
 blocking a merge over. A migration that rewrites a table of four hundred rows
 is worth a line in the comment and is not worth stopping a release for.
 
+The report lists a page problem under **Older problems** when the same check
+finds it on that page on the target branch too. It does not count as a warning
+or affect the verdict.
+
 Which findings warn and which fail is yours to set. Nothing about the split is
 hardcoded.
 

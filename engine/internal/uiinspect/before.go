@@ -128,7 +128,7 @@ func weighedBy(r *Report, f Finding) (report.Level, string) {
 	case f.Before == nil:
 		return report.LevelFail, " It may be older than this change. The target branch was not asked, because " + r.NotCompared + "."
 	case f.Before.Before == BeforeSeen:
-		return report.LevelWarn, " It was there before this change: the target branch shows the same on the same page, looked at in the same way."
+		return report.LevelWarn, " It was there before this change. The same check on the same page shows it on the target branch too."
 	case f.Before.Before == BeforeNotSeen:
 		return report.LevelFail, " It is new: " + f.Before.Why + "."
 	}
