@@ -1233,6 +1233,13 @@ func (o *Orchestrator) OldRunnerNote(override string) string {
 	return runnerpath.Choose(o.opts.Root).Runner.OldNote()
 }
 
+// NoRunner reports that this machine has no runner that can start, so no task and no
+// page check can give an answer. A runner that was named is left to findRunner, which
+// says what is wrong with that path.
+func (o *Orchestrator) NoRunner(override string) bool {
+	return override == "" && !runnerpath.Choose(o.opts.Root).Runner.Exists()
+}
+
 func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
 	wanted := map[string]bool{}
 	for _, n := range only {
