@@ -319,21 +319,6 @@
     },
     "envVar": {
       "title": "Environment variable",
-      "not": {
-        "anyOf": [
-          { "required": ["value", "from"] },
-          {
-            "required": ["public_url"],
-            "properties": { "public_url": { "const": true } },
-            "anyOf": [
-              { "required": ["value"] },
-              { "required": ["from"] },
-              { "required": ["scope"] },
-              { "properties": { "sandbox": { "const": true } }, "required": ["sandbox"] }
-            ]
-          }
-        ]
-      },
       "description": "One variable a service needs. Choose one of value, from or public_url. Leave all three out to look up a secret by name.",
       "type": "object",
       "additionalProperties": false,

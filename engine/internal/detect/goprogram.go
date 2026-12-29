@@ -158,7 +158,10 @@ func (files draftFiles) goStages(packages map[string]bool) (dockerfile, frontend
 		}
 		stages.WriteString(stage)
 	}
-	fmt.Fprintf(&stages, "FROM golang:%s AS af-go\nWORKDIR /src\nCOPY . .\n", mod.Go.Version)
+	// The version is the project's own, so no digest can be written here. The
+	// generated Go build does the same.
+	fmt.Fprintf(&stages, "FROM golang:%s AS af-go\n", mod.Go.Version)
+	stages.WriteString("WORKDIR /src\nCOPY . .\n")
 	if assets != "" {
 		fmt.Fprintf(&stages, "COPY --from=runtime /app/%s /src/%s\n", assets, assets)
 	}
