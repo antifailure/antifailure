@@ -37,6 +37,7 @@ export interface Session {
   signedIn: boolean;
   label?: string;
   orgId?: string | null;
+  orgSlug?: string | null;
   role?: string | null;
   csrfToken?: string;
   /** The ways in this deployment offers, when signed out. Absent from an

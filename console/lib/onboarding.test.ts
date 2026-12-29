@@ -24,6 +24,7 @@ import {
   previousStep,
   primaryPath,
   readSetup,
+  returnedFromInstall,
   selectedUses,
   setupKey,
   tierAvailability,
@@ -34,6 +35,7 @@ import {
   type BillingRead,
 } from "./onboarding.ts";
 import { readChoice, storageKey } from "./start.ts";
+import type { Setup } from "./onboarding.ts";
 import type { RepositorySetup } from "./setup.ts";
 
 // Every number and every sentence below is checked against the place it came
@@ -431,6 +433,16 @@ test("the cover carries the step: a headline and a line for each, the first bein
       assert.ok(!/seamless|empower|unlock|effortless|supercharge|elevate/i.test(text), `${step} cover has no buzzword`);
     }
   }
+});
+
+test("coming back from the installation continues at setup with pull request checks ticked", () => {
+  const terminal: Setup = { uses: ["terminal"], tier: "team", done: ["terminal"] };
+  assert.equal(returnedFromInstall("", terminal), null);
+  assert.equal(returnedFromInstall("?setup_action=install&installation_id=", terminal), null);
+  assert.deepEqual(returnedFromInstall("?installation_id=12&setup_action=install", terminal),
+    { uses: ["ci", "terminal"], tier: "team", done: ["terminal"] });
+  const both: Setup = { ...terminal, uses: ["ci", "terminal"] };
+  assert.deepEqual(returnedFromInstall("?installation_id=12", both), both);
 });
 
 test("the shell gives /start the whole window, the way the sign-in screen has it", () => {
