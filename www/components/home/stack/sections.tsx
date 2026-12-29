@@ -403,23 +403,11 @@ export function WorksWith() {
 }
 
 /*
- * What a company gets on top of the free edition. Two names in ee/engine/feature/catalogue.go are not built (billing,
+ * Each line below has to work today. Two names in ee/engine/feature/catalogue.go are not built (billing,
  * enterprise_dashboard), so neither may be listed. Antifailure tests an app that runs on ECS, Cloud Run or Container
- * Apps on a copy in Docker or Kubernetes and does not start the copy on those three, so the words say where the app is
- * and never where the copy runs. The databases are the providers in ee/engine/db; ClickHouse and MySQL are in every
- * edition.
+ * Apps on a copy in Docker or Kubernetes, so the words say where the app is and never where the copy runs. Team is the
+ * price and the limits in web/apps/api/src/entitlements.ts.
  */
-const PAID: { name: string; text: string; icon: string }[] = [
-  { name: "We host the dashboard", text: "The results from all your projects, in one place.", icon: "M4 13.5a4 4 0 0 1 .6-7.9 5.5 5.5 0 0 1 10.6 1.2 3.4 3.4 0 0 1-.5 6.7z" },
-  { name: "Your company sign-in", text: "Okta, Microsoft or your own. People who leave are signed out at once.", icon: "M7 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10.5 10.5L18 10.5M15 10.5v3.5" },
-  { name: "Works with your cloud", text: "Apps on AWS ECS, Google Cloud Run or Azure Container Apps.", icon: "M3 3h14v5H3zM3 12h14v5H3zM6 5.5h.01M6 14.5h.01" },
-  { name: "Works with your data", text: "Aurora, RDS, Cloud SQL, Azure Postgres, ClickHouse and MySQL.", icon: "M4 5c0-1.4 2.7-2.5 6-2.5s6 1.1 6 2.5-2.7 2.5-6 2.5S4 6.4 4 5zM4 5v10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V5M4 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5" },
-  { name: "Rules every copy must follow", text: "A copy that breaks a company rule never starts.", icon: "M10 2l7 3v5c0 4-3 6.8-7 8-4-1.2-7-4-7-8V5zM7 10l2.2 2.2L13.5 8" },
-  { name: "Nothing leaves your network", text: "It runs on your own servers, in your region, without internet access.", icon: "M5 9h10v8H5zM7 9V6.5a3 3 0 0 1 6 0V9M10 12v2" },
-  { name: "Proof for your auditors", text: "SOC 2 and HIPAA evidence, from what really ran.", icon: "M5 2.5h7l3 3v12H5zM12 2.5v3h3M7.5 11.5l1.8 1.8 3.2-3.6" },
-  { name: "Passwords stay in your vault", text: "HashiCorp Vault or Azure Key Vault.", icon: "M3 4h14v11H3zM5 15v2M15 15v2M10 12.2a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM10 6.8v1.4M10 10.8v1.4" },
-];
-
 export function Cost() {
   return (
     <div className="hm">
@@ -429,7 +417,7 @@ export function Cost() {
           <p>Start free on your own machines. Pay when the whole team needs it.</p>
           <Shot
             name="cheaper"
-            sizes="(max-width: 860px) 88vw, 400px"
+            sizes="(max-width: 599px) 80vw, 320px"
             alt="A small stack of money next to a huge pile of broken blocks."
           />
         </div>
@@ -446,29 +434,36 @@ export function Cost() {
               Start free
             </Go>
           </div>
-          <div className="paid">
-            <div className="ask">
-              <h3>Enterprise</h3>
-              <p>From $500 a month, depending on your size and needs.</p>
-              <Go to={LINKS.requestDemo}>Book a demo</Go>
-            </div>
+          <div className="team">
+            <h3>Team</h3>
+            <p>$500 a month for the whole organization.</p>
             <ul>
-              {PAID.map(({ name, text, icon }) => (
-                <li key={name}>
-                  <svg viewBox="0 0 20 20" aria-hidden="true">
-                    <path d={icon} />
-                  </svg>
-                  <div>
-                    <b>{name}</b>
-                    <p>{text}</p>
-                  </div>
-                </li>
-              ))}
+              <li>We host the dashboard</li>
+              <li>For each change, see what ran, which data it used, what broke and what was not checked</li>
+              <li>Search and export change records</li>
+              <li>Up to 50 members</li>
             </ul>
-            <p className="terms">
-              You can also set who may do what, and send a record of it to your security tools. Some of this is in the edition you run
-              yourself. <a href="/docs/enterprise/licensing">See what is included</a>
-            </p>
+            <Go to={LINKS.requestDemo}>Book a demo</Go>
+          </div>
+          <div className="enterprise">
+            <h3>Enterprise</h3>
+            <p>Priced with you.</p>
+            <ul>
+              <li>Company sign-in and roles</li>
+              <li>Audit log sent to your tools</li>
+              <li>Runs on your own servers, even offline</li>
+              <li>Company rules for every copy</li>
+              <li>Passwords stay in your vault</li>
+              <li>Tests apps on AWS ECS, Google Cloud Run or Azure Container Apps</li>
+              <li>Works with Aurora, RDS, Cloud SQL and Azure Postgres</li>
+              <li>Proof for your auditors</li>
+              <li>
+                <a href="/docs/enterprise/licensing">See what is included</a>
+              </li>
+            </ul>
+            <Go line to={LINKS.requestDemo}>
+              Book a demo
+            </Go>
           </div>
         </div>
       </section>
