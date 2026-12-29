@@ -1,13 +1,13 @@
 import { after, afterEach, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
-import { answerWithin, limitCalls } from '../src/ui/limit.ts';
+import { answerWithin, limitCalls, NotOpened, openWindow, shut } from '../src/ui/limit.ts';
 import { onPhones, setLooking } from '../src/ui/use.ts';
 import { Watch } from '../src/ui/watch.ts';
 
 let browser: Browser;
-before(async () => { browser = await chromium.launch(); });
-after(() => answerWithin('closing', 30_000, browser.close()).catch(() => undefined));
+before(async () => { browser = await chromium.launch(); void keepAsking().catch(() => undefined); });
+after(async () => { over = true; await answerWithin('closing', 30_000, browser.close()).catch(() => undefined); });
 
 const LIMIT = { timeout: 240_000 };
 const PHONE = { name: 'phone', width: 390, height: 844, mobile: true };
@@ -16,20 +16,52 @@ const LINKS = '<a href="/boards">Boards</a> <a href="/links">Links</a> <a href="
 const page = (body: string, script = '') => `<style>.n{display:block}.m{display:none}@media(max-width:600px){.n{display:none}.m{display:block}}</style><h1>Websites</h1><nav class="n">${LINKS}</nav>${body}<script>${script}</script>`;
 const menu = (ms: number, links = LINKS) => page('<div class="m"><button id="b">Menu</button><div id="d"></div></div>', `b.onclick=()=>{setTimeout(()=>{d.innerHTML='${links}'},${ms})};addEventListener('keydown',(e)=>{if(e.key==='Escape')d.innerHTML=''})`);
 
-/** phones compares one page. html is told how many times the page was opened before. */
 /** counts is how often each of them was heard of at the server. */
 const counts = new WeakMap<object, Record<string, number>>();
 /** details is what the finding says. */
 const details = new WeakMap<object, string>();
 /** waits is how often the comparison looked again whether a menu had come. */
 const waits = new WeakMap<object, number>();
-async function phones(html: string | ((opened: number, phone: boolean) => string)) {
+/** STOOD is how long the browser may leave the plainest question unanswered. Here a menu
+ *  that opens three seconds late must still be to come when the next button is pressed. */
+const STOOD = 1_000;
+/** answers are the times an empty tab of the same browser took to say anything, by when
+ *  each came. It is asked all the time, and asked is when the open question was put. */
+const answers: { readonly at: number; readonly ms: number }[] = []; let asked = Date.now(); let over = false;
+async function keepAsking(): Promise<void> {
+  const tab = await openWindow(() => browser.newContext(), async (c, step) => step('opening a tab', c.newPage()));
+  for (; !over; await new Promise((ok) => setTimeout(ok, 50))) { asked = Date.now(); await tab.evaluate(() => 1); answers.push({ at: Date.now(), ms: Date.now() - asked }); asked = Infinity; }
+  await shut(tab.context());
+}
+/** stoodStill is the longest that the browser gave no answer, since then. */
+const stoodStill = (since: number) => Math.max(Date.now() - asked, ...answers.filter((a) => a.at >= since).map((a) => a.ms));
+/** phones compares one page. html is told how many times the page was opened before.
+ *
+ *  A Windows machine that is busy stands still for many seconds. A menu that should still
+ *  be to come is open by then, and a button cannot be pressed in its time. What the
+ *  comparison says is true of that, and it is not what the test asked. A tab that did not
+ *  open says nothing about the page either, and the others can answer all the while. So it
+ *  is measured again, for two minutes at most, and the last answer counts whatever the
+ *  machine did. */
+async function phones(html: Parameters<typeof once>[0]): ReturnType<typeof once> {
+  for (const began = Date.now(); ;) {
+    const since = Date.now(); const got = await once(html).then((r) => ({ r }), (e: unknown) => ({ e })); const ms = stoodStill(since);
+    const unopened = 'e' in got && got.e instanceof NotOpened;
+    if ((ms < STOOD && !unopened) || Date.now() - began > 120_000) { if ('e' in got) throw got.e; return got.r; }
+    process.stderr.write(`${unopened ? 'the browser did not open a tab' : `the browser stood still for ${ms} ms`}, so the comparison is made again\n`);
+  }
+}
+async function once(html: string | ((opened: number, phone: boolean) => string)) {
   let opened = 0; let looks = 0; let waited = 0; const pressed = new Set<string>(); const times: Record<string, number> = {};
   const open = async (o: { viewport?: typeof PHONE } = {}) => {
     const phone = o.viewport !== undefined; if (phone) looks++; const v = o.viewport ?? { width: 1280, height: 800, mobile: false };
-    const c = await browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile }); const pw = await c.newPage(); limitCalls(pw); const wait = pw.waitForTimeout.bind(pw); pw.waitForTimeout = (ms) => { if (ms === 250) waited++; return wait(ms); };
-    await pw.route('http://app.test/**', (r) => { const { pathname } = new URL(r.request().url()); if (pathname.startsWith('/did/')) { const it = pathname.slice(5); pressed.add(it); times[it] = (times[it] ?? 0) + 1; } return r.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">${typeof html === 'string' ? html : html(opened++, phone)}` }); });
-    return { pw, watch: await Watch.attach(c, pw), close: async () => { await answerWithin('closing', 30_000, c.close()).catch(() => undefined); } };
+    // Opened with the limits the inspection has. Without them one call the browser never
+    // answers takes the whole time of the test, and the test cannot say which call it was.
+    return openWindow(() => browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile }), async (c, step) => {
+      const pw = await step('opening a tab', c.newPage()); limitCalls(pw); const wait = pw.waitForTimeout.bind(pw); pw.waitForTimeout = (ms) => { if (ms === 250) waited++; return wait(ms); };
+      await step('answering for the application', pw.route('http://app.test/**', (r) => { const { pathname } = new URL(r.request().url()); if (pathname.startsWith('/did/')) { const it = pathname.slice(5); pressed.add(it); times[it] = (times[it] ?? 0) + 1; } return r.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">${typeof html === 'string' ? html : html(opened++, phone)}` }); }));
+      return { pw, watch: await step('listening to a tab', Watch.attach(c, pw)), close: () => shut(c) };
+    });
   };
   const r = await onPhones({ open, state: { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' }, seed: 's', phone: PHONE });
   const all = { looks, found: r.observations.map((x) => `${x.kind} ${x.measured?.missing}`), missing: r.missing, pressed: [...pressed] }; counts.set(all, times); waits.set(all, waited); details.set(all, r.observations.map((x) => x.detail).join('\n')); return all;

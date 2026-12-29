@@ -8,6 +8,7 @@ import { fail } from '../src/ui/conditions.ts';
 import { inspectUI } from '../src/ui/inspect.ts';
 import { Kept, keepsFor } from '../src/ui/kept.ts';
 import { Watch } from '../src/ui/watch.ts';
+import { tabOf, windowOf } from './fixtures/window.ts';
 
 const h = (o: Record<string, string>) => Object.entries(o).map(([name, value]) => ({ name, value }));
 const FOREVER = 'public, max-age=31536000, immutable';
@@ -129,7 +130,7 @@ test('a file is kept although the window that asked for it has closed', { timeou
   await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
   const browser = await chromium.launch(); const files = new Kept();
   try {
-    const c = await browser.newContext(); const pw = await c.newPage(); let taken: Promise<void> | undefined;
+    const { c, pw } = await windowOf(browser); let taken: Promise<void> | undefined;
     pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) { taken = files.take(r); taken.catch(() => undefined); } });
     await pw.goto(at); await second; await c.close(); answer(); await taken;
     assert.equal(files.get(`${at}app.js`)?.body.toString(), "document.title='ran'");
@@ -156,7 +157,7 @@ test('the cookie of a login goes to no host the browser did not send it to', { t
   await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
   const browser = await chromium.launch(); const files = new Kept();
   try {
-    const pw = await (await browser.newContext()).newPage(); const taken: Promise<void>[] = [];
+    const { pw } = await windowOf(browser); const taken: Promise<void>[] = [];
     pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) taken.push(files.take(r)); });
     await pw.goto(at, { waitUntil: 'networkidle' }); assert.equal(taken.length, 2); await Promise.all(taken);
     assert.deepEqual(first, [['page', '/', ''], ['page', '/app.js', 'who=ada'], ['own', '/app.js', 'who=ada']]);
@@ -181,7 +182,7 @@ test('a cookie set by the answer to the inspection reaches no window and no othe
       // With a route, as every window of an inspection has one, the browser leaves its own cache alone.
       const c = await browser.newContext(); await c.route('**/*', (route) => route.fallback()); if (login) await c.addCookies([{ name: 'who', value: login.slice(4), url: at }]);
       for (const visit of ['first', 'second']) {
-        heard.length = 0; const pw = await c.newPage(); const taken: Promise<void>[] = [];
+        heard.length = 0; const pw = await tabOf(c); const taken: Promise<void>[] = [];
         pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) taken.push(files.take(r)); });
         await pw.goto(at, { waitUntil: 'networkidle' }); await Promise.all(taken); await pw.close();
         assert.deepEqual(heard, [['page', '/', login], ['page', '/app.js', login], ['own', '/app.js', login]], `the ${visit} visit with ${login || 'no login'}`);
@@ -213,7 +214,7 @@ for (const [how, answer] of [
     const browser = await chromium.launch(); const never = () => new Promise<never>(() => undefined);
     const files = new Kept({}, async (h) => { asked ||= Date.now(); if (++lines === 1 && !answer) await new Promise((ok) => setTimeout(ok, 4_000)); const l = await request.newContext(h); return { get: l.get.bind(l), dispose: async () => { void l.dispose(); return never(); } }; });
     const visit = async () => {
-      const c = await browser.newContext(); const pw = await c.newPage(); let taken: Promise<void> | undefined; let ended: Promise<number> | undefined;
+      const { c, pw } = await windowOf(browser); let taken: Promise<void> | undefined; let ended: Promise<number> | undefined;
       await c.route('**/*', async (route) => { if (!await files.give(route)) await route.fallback(); });
       pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) { taken = files.take(r); taken.catch(() => undefined); ended = taken.then(Date.now, Date.now); } });
       await pw.goto(at); while (!taken) await pw.waitForTimeout(20); const title = await pw.title(); return { title, taken: taken.catch(() => undefined), ended: ended!, close: () => c.close() };
@@ -247,7 +248,7 @@ test('a file is named when it was fetched again after a try that failed, and not
     r.writeHead(q.headers['sec-fetch-dest'] === undefined && own === 'refused' ? 503 : 200, { 'content-type': 'text/javascript', 'cache-control': FOREVER }); r.end('1');
   });
   await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
-  const browser = await chromium.launch(); const files = new Kept(); const c = await browser.newContext(); const pw = await c.newPage(); let taken: Promise<void> | undefined;
+  const browser = await chromium.launch(); const files = new Kept(); const { pw } = await windowOf(browser); let taken: Promise<void> | undefined;
   pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) { taken = files.take(r); taken.catch(() => undefined); } });
   const visit = async (path: string) => { taken = undefined; await pw.goto(at + path); while (!taken) await pw.waitForTimeout(20); return taken; };
   try {
@@ -274,7 +275,7 @@ test('a file that is made to fail fails, although it was kept, and a window with
   await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
   const browser = await chromium.launch(); const files = new Kept();
   const visit = async (lose: boolean) => {
-    const c = await browser.newContext(); const pw = await c.newPage(); const kept: Promise<void>[] = [];
+    const { c, pw } = await windowOf(browser); const kept: Promise<void>[] = [];
     await c.route('**/*', async (route) => { if (!await files.give(route)) await route.fallback(); });
     pw.on('requestfinished', (r) => { kept.push(files.take(r)); });
     if (lose) await pw.route('**/app.js', (route) => route.abort());
@@ -283,7 +284,7 @@ test('a file that is made to fail fails, although it was kept, and a window with
   try {
     assert.equal(await visit(false), 'ran'); assert.equal(await visit(false), 'ran'); assert.equal(asked, 2, 'the control: once by the first window and once to keep it');
     assert.equal(await visit(true), 'none');
-    const c = await browser.newContext(); const pw = await c.newPage(); const watch = await Watch.attach(c, pw);
+    const { c, pw } = await windowOf(browser); const watch = await Watch.attach(c, pw);
     await c.route('**/*', async (route) => { if (!await files.give(route)) await route.fallback(); });
     const later = () => pw.evaluate(() => new Promise<string>((ok) => { const s = document.createElement('script'); s.src = '/app.js'; s.onload = () => ok('ran'); s.onerror = () => ok('failed'); document.head.append(s); }));
     await pw.goto(`${at}empty`); const broke = await fail({ pw, watch, close: () => c.close() }, 'offline');
@@ -308,7 +309,7 @@ test('a kept file is the same bytes, in its own encoding and with the mark at it
   const browser = await chromium.launch(); const kept = new Kept();
   try {
     for (const window of ['first', 'later']) {
-      const c = await browser.newContext(); const pw = await c.newPage(); const all: Promise<void>[] = [];
+      const { c, pw } = await windowOf(browser); const all: Promise<void>[] = [];
       await c.route('**/*', async (route) => { if (!await kept.give(route)) await route.fallback(); });
       pw.on('requestfinished', (r) => { all.push(kept.take(r)); });
       await pw.goto(`http://127.0.0.1:${(app.address() as { port: number }).port}/`); await Promise.all(all);
@@ -330,7 +331,7 @@ test('data for everybody is given again until somebody changes something', { tim
   await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
   const browser = await chromium.launch(); const kept = new Kept();
   const window = async <T>(act: (pw: Page) => Promise<T>): Promise<T> => {
-    const c = await browser.newContext(); const pw = await c.newPage(); const all: Promise<void>[] = [];
+    const { c, pw } = await windowOf(browser); const all: Promise<void>[] = [];
     await c.route('**/*', async (route) => { if (!await kept.give(route)) await route.fallback(); });
     pw.on('request', (r) => { if (r.method() === 'POST') kept.changed(); });
     pw.on('requestfinished', (r) => { if (r.method() === 'POST') kept.changed(); all.push(kept.take(r)); });
