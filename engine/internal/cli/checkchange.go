@@ -175,6 +175,7 @@ type copyTarget interface {
 	MaskedByDefaultNote(context.Context) string
 	StartMigrationBase(context.Context, env.BaselineTwinOptions, env.MigrationExit) env.MigrationBase
 	OldRunnerNote(override string) string
+	NoRunner(override string) bool
 	Thresholds() (float64, float64)
 	CheckPages(context.Context, env.PageCheck) (env.PageSample, error)
 	ReportPhases(context.Context, string, []phasetime.Timing)
@@ -546,6 +547,7 @@ func runPhases(
 	var inspected interfaceResult
 	records := &recordCheck{}
 	defer func() { earlyUI.stop() }()
+	noRunner := false
 	finish := func() {
 		if finished {
 			return
@@ -594,6 +596,10 @@ func runPhases(
 				unverified.Title = "The migration stopped the app before any task ran."
 				unverified.Detail = "Checks that need a running app have no result."
 				unverified.Fix = "Rerun the check after fixing the migration."
+			} else if noRunner && unverified != nil && len(run.Workflows) == 0 {
+				unverified.Title = noRunnerTitle
+				unverified.Detail = noRunnerDetail
+				unverified.Fix = noRunnerFix
 			}
 		}
 		add := func(findings ...*report.Finding) {
@@ -686,6 +692,12 @@ func runPhases(
 		runChecks()
 		finish()
 		return out
+	}
+
+	// Said before the copy is made. The rest of the run still finds what a migration
+	// does wrong, so it goes on, but a person who waits for the pages waits for nothing.
+	if noRunner = plan.App && len(m.Workflows) > 0 && o.NoRunner(opts.runner); noRunner {
+		e.Out.Printf("  %s %s %s\n", e.Out.S(StyleWarn, SymbolWarn), noRunnerDetail, noRunnerFix)
 	}
 
 	wasUp := false

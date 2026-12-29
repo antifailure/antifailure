@@ -57,6 +57,7 @@ type fakeCopy struct {
 	// refused is an upErr from before anything was made.
 	refused   bool
 	oldRunner string
+	noRunner  bool
 	// during is called when the workflows run, for a test that interrupts them.
 	during func()
 	// stopping is called while the copy is removed.
@@ -288,6 +289,7 @@ func (f *fakeCopy) OldRunnerNote(override string) string {
 	}
 	return f.oldRunner
 }
+func (f *fakeCopy) NoRunner(override string) bool  { return f.noRunner && override == "" }
 func (f *fakeCopy) BrowserNotes() []string         { return f.browserNotes }
 func (f *fakeCopy) BrowserUnwatched() []string     { return f.unwatched }
 func (f *fakeCopy) Unchanged(context.Context) bool { return f.unchanged }
@@ -1658,6 +1660,43 @@ func TestCheckChange_SaysThatTheRunnerIsOldWhenTheTasksDidNotRun(t *testing.T) {
 				}
 			}
 			require.Equal(t, c.want, got, out.Run.Notes)
+		})
+	}
+}
+
+// The copy and the checks around it take minutes, and none of them can open a page
+// without the runner. So it is said before the copy is made, and the report says it too.
+func TestCheckChange_SaysFirstThatThereIsNoRunner(t *testing.T) {
+	for _, c := range []struct {
+		name, named    string
+		missing, tasks bool
+		want           bool
+	}{
+		{"no runner", "", true, true, true},
+		{"a runner", "", false, true, false},
+		{"a runner that was named", "mine", true, true, false},
+		{"nothing to open", "", true, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeCopy("web/page.tsx")
+			f.noRunner, f.testErr = c.missing, errors.New("no answer")
+			if !c.tasks {
+				f.m.Workflows = nil
+			}
+			var printed bytes.Buffer
+			before := ""
+			f.starting = func() { before = printed.String() }
+			e := checkEnv(t, &printed)
+			out, _ := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{Runner: c.named})
+			require.True(t, f.up)
+			require.Equal(t, c.want, strings.Contains(before, "af runner install"), before)
+			said := false
+			for _, finding := range out.Run.Findings {
+				if finding.Rule == ruleWorkflowsUnverified {
+					said = said || strings.Contains(finding.Fix, "af runner install")
+				}
+			}
+			require.Equal(t, c.want, said, out.Run.Findings)
 		})
 	}
 }

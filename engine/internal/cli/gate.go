@@ -62,6 +62,13 @@ func egressFindings(e *report.Egress, p report.Policy, base *egress.Beside) []re
 	return egress.Findings(e, p, base)
 }
 
+// What a run says when the runner is not installed, before it starts and in its report.
+const (
+	noRunnerTitle  = "No tasks ran, because the browser runner is not installed."
+	noRunnerDetail = "Antifailure opens your app's pages with its browser runner, and this machine has none, so nothing can check the pages."
+	noRunnerFix    = "Run 'af runner install', then run the check again."
+)
+
 // workflowsUnverifiedFinding is a whole run that reached no verdict about the
 // application.
 //
