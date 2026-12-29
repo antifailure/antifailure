@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -10,10 +11,38 @@ import (
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/masking"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
+
+func TestMigrationNamesAppliedRule(t *testing.T) {
+	c := masking.ColumnInfo{Name: "po_number", Type: "text", Nullable: true}
+	table := masking.Table{Schema: "public", Name: "invoices", Columns: []masking.ColumnInfo{c}}
+	tables := []masking.Table{table}
+	names := []migrationColumn{{table: table.Name, column: c.Name}}
+	_, key, err := verify.GenerateKey()
+	require.NoError(t, err)
+	f := MigrationExit{fact: integerInput}
+	for _, rule := range []string{"string_remap:shape", "nullify", ""} {
+		report := verify.Report{Scanner: "test"}
+		if rule != "" {
+			report.Applied = masking.AppliedRules([]masking.Assignment{{Table: table, Column: c, Transform: rule}})
+		}
+		att, err := verify.Sign(report, "", "rules", "project", key)
+		require.NoError(t, err)
+		raw, err := json.Marshal(att)
+		require.NoError(t, err)
+		s := session{goldens: []provider.GoldenVersion{{ID: "copy", Verified: true, Attestation: string(raw), RulesHash: "seed-another", Provenance: "project"}}}
+		why := f.MaskingReason(s.originalColumns(t.Context(), "copy", tables, names))
+		if rule == "" {
+			require.Contains(t, why, "Could not verify")
+		} else {
+			require.Contains(t, why, "The "+rule+" rule on public.invoices.po_number may break integer syntax")
+		}
+	}
+}
 
 // The fake has no server. A missing catalog must not count as an empty plan.
 type migrationDB struct{ *onceDB }

@@ -8,13 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -97,7 +96,9 @@ func (o *Orchestrator) StartMigrationBase(ctx context.Context, opts BaselineTwin
 			return
 		}
 		defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-		columns = base.originalColumns(ctx, conn, names)
+		if tables, err := masking.ReadCatalog(ctx, conn); err == nil {
+			columns = s.originalColumns(ctx, opts.Golden, tables, names)
+		}
 		if failure.numberedCode && len(names) == 1 && names[0].column != "" {
 			// The failed branch may already have committed earlier files.
 			// Only the untouched copy can show they ran before masking.
@@ -269,17 +270,29 @@ func keyColumnsOrSQL(f MigrationExit, names []migrationColumn, read func() (insi
 	return names
 }
 
-func (o *Orchestrator) originalColumns(ctx context.Context, conn *pgx.Conn, names []migrationColumn) []masking.Assignment {
-	rules, _, err := o.rules()
-	if err != nil {
+// Sampling again sees the replacements. Scrambled prefixes alone can
+// make a column that used shape look like a candidate for nullify.
+func (s *session) originalColumns(ctx context.Context, version string, tables []masking.Table, names []migrationColumn) []masking.Assignment {
+	g, ok := findGolden(s.goldens, version)
+	if !ok || !g.Verified {
 		return nil
 	}
-	tables, err := masking.ReadCatalog(ctx, conn)
-	if err != nil {
+	if g.Attestation == "" {
+		if reader, ok := s.dbProv.(interface {
+			Attestation(context.Context, string) (string, error)
+		}); ok {
+			raw, err := reader.Attestation(ctx, version)
+			if err != nil {
+				return nil
+			}
+			g.Attestation = raw
+		}
+	}
+	a, ok := verify.ParseAttestation(g.Attestation)
+	if !ok || !a.Verify() || a.Provenance != g.Provenance {
 		return nil
 	}
-	all := rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables)
-	return matchingColumns(all, names)
+	return matchingColumns(masking.RecordedColumns(tables, a.Report.Applied), names)
 }
 
 func matchingColumns(all []masking.Assignment, names []migrationColumn) []masking.Assignment {
