@@ -424,6 +424,7 @@ func TestStructuralColumnsMatchInEverySpelling(t *testing.T) {
 		{"card_number", "cardNumber", "bigint"}, {"card_number", "cardnumber", "bigint"}, {"zip_code", "zipCode", "integer"},
 		{"reset_token", "resettoken", "uuid"}, {"session_token", "sessiontoken", "uuid"}, {"client_secret", "clientsecret", "uuid"},
 		{"zip_code", "zipcode", "integer"}, {"postal_code", "postalcode", "integer"},
+		{"postcode", "Postcode", "integer"}, {"postcode", "postCode", "integer"},
 	} {
 		for _, nullable := range []bool{true, false} {
 			c := masking.ColumnInfo{Name: tc.snake, Type: tc.kind, SQLType: tc.kind, Nullable: nullable}

@@ -314,6 +314,9 @@ func builtinName(name string) string {
 // folded together, as in resettoken.
 func structuralName(name string) string {
 	name = snakeName(name)
+	if name == "postcode" || name == "post_code" {
+		return "postcode"
+	}
 	for _, end := range []string{"token", "secret", "number", "key", "code", "hash"} {
 		if start, ok := strings.CutSuffix(name, end); ok && start != "" && !strings.HasSuffix(start, "_") {
 			return start + "_" + end
