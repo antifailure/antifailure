@@ -114,9 +114,13 @@ type DockerBuilder struct {
 	noCache bool
 	// buildKit is whether the daemon was asked for the modern builder.
 	buildKit bool
+	// whyOldBuilder is why it was not.
+	whyOldBuilder string
 	// cache is the Buildx cache and builder from the environment. The zero
 	// value leaves every build as it was before caches existed.
 	cache cacheConfig
+	// buildxWaits replaces the package's buildxWaits in a test.
+	buildxWaits []time.Duration
 }
 
 // DockerOptions configure the builder.
@@ -150,20 +154,20 @@ func NewDockerBuilder(opts DockerOptions) (*DockerBuilder, error) {
 		return nil, err
 	}
 	b := &DockerBuilder{cli: cli, clock: opts.Clock, redactor: opts.Redactor, noCache: opts.NoCache, cache: cache}
-	// The 2 second bound in wantsBuildKit limits how long an interrupt during
-	// construction waits for the daemon to answer.
-	b.buildKit = wantsBuildKit(context.Background(), cli, opts.Getenv)
+	// buildKitPingWaits limits how long an interrupt during construction waits
+	// for the daemon to answer.
+	b.whyOldBuilder = whyOldBuilder(context.Background(), cli, opts.Getenv)
+	b.buildKit = b.whyOldBuilder == ""
 	return b, nil
 }
 
-// buildKitPingTimeout bounds the one question asked at construction.
-//
-// A daemon that cannot answer which builder it has in two seconds is a daemon
-// that is about to fail the build for its own reasons, and waiting longer here
-// only moves where that shows up.
-const buildKitPingTimeout = 2 * time.Second
+// buildKitPingWaits bounds the question asked at construction, for each time it
+// is asked. A daemon on a busy machine can need longer than the first one, and
+// it still has the modern builder.
+var buildKitPingWaits = []time.Duration{2 * time.Second, 10 * time.Second}
 
-// wantsBuildKit decides which builder to ask the daemon for.
+// whyOldBuilder decides which builder to ask the daemon for. It returns why that
+// has to be the old one, or nothing when it is the modern one.
 //
 // Asked once, at construction, rather than per build, because the answer is a
 // property of the daemon and a build should not pay for a round trip to learn
@@ -173,27 +177,43 @@ const buildKitPingTimeout = 2 * time.Second
 // user already knows, and because a new builder needs one. Anything else,
 // including the variable being unset, means "whatever the daemon says it has",
 // which is what the docker CLI does.
-func wantsBuildKit(ctx context.Context, cli *client.Client, getenv func(string) string) bool {
+func whyOldBuilder(ctx context.Context, cli *client.Client, getenv func(string) string) string {
 	if v := getenv("DOCKER_BUILDKIT"); v == "0" || strings.EqualFold(v, "false") {
-		return false
+		return "DOCKER_BUILDKIT turns BuildKit off"
 	}
-	ctx, cancel := context.WithTimeout(ctx, buildKitPingTimeout)
-	defer cancel()
-	ping, err := cli.Ping(ctx, client.PingOptions{})
+	var ping client.PingResult
+	var err error
+	for _, wait := range buildKitPingWaits {
+		asked, cancel := context.WithTimeout(ctx, wait)
+		ping, err = cli.Ping(asked, client.PingOptions{})
+		silent := asked.Err() != nil
+		cancel()
+		if err == nil || !silent || ctx.Err() != nil {
+			break
+		}
+	}
 	if err != nil {
 		// The legacy builder is the safe answer when the daemon will not say.
 		// It is slower and it is present on every daemon that has ever
 		// existed, and a build that runs slowly is better than one that does
 		// not run.
-		return false
+		return "Docker did not say whether it has BuildKit"
 	}
-	return ping.BuilderVersion == dockerbuild.BuilderBuildKit
+	if ping.BuilderVersion != dockerbuild.BuilderBuildKit {
+		return "Docker does not offer BuildKit"
+	}
+	return ""
 }
 
-// UsesBuildKit reports which builder this one talks to. The lifecycle prints
-// it, because a silent fall back to the slow builder is a regression nobody
-// would notice.
-func (b *DockerBuilder) UsesBuildKit() bool { return b.buildKit }
+// OldBuilderNotice says that builds use the old builder, and why. It is empty when
+// they use BuildKit. The lifecycle prints it, because a silent fall back to the slow
+// builder is a regression nobody would notice.
+func (b *DockerBuilder) OldBuilderNotice() string {
+	if b.whyOldBuilder == "" {
+		return ""
+	}
+	return "this build uses Docker's old builder and will be slow, because " + b.whyOldBuilder
+}
 
 // Close releases the daemon connection.
 func (b *DockerBuilder) Close() error { return b.cli.Close() }
@@ -299,10 +319,12 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 	// goes there before the daemon API. If Buildx cannot be used the build
 	// still runs on the daemon, without the cache, and the operator is told.
 	directTried := false
+	var dockerPath string
+	var missing error
 	if usesBuildxDirectly(b.cache) {
 		directTried = true
-		dockerPath, available := b.buildxAvailable(ctx)
-		if available {
+		dockerPath, missing = b.buildxAvailable(ctx)
+		if missing == nil {
 			if done, buildxErr := b.buildWithBuildx(ctx, req, opts, extra, ref, &res, started, dockerPath); done {
 				return res, buildxErr
 			}
@@ -310,7 +332,11 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		if ctx.Err() != nil {
 			return res, b.startFailure(ctx.Err(), req)
 		}
-		req.notice(cacheNotUsedNotice)
+		if errors.Is(missing, errBuildxSilent) {
+			req.notice(cacheNotUsedNotice + ", because Docker did not answer in time when asked for Buildx")
+		} else {
+			req.notice(cacheNotUsedNotice)
+		}
 	}
 
 	log, buildErr, err := b.attempt(ctx, req, opts, extra, b.buildKit)
@@ -320,12 +346,10 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		// builder already sent. If Buildx is unavailable or its setup fails,
 		// the slower legacy builder remains the safety net. A build that already
 		// tried Buildx above is not sent to it again.
-		var dockerPath string
-		available := false
 		if !directTried {
-			dockerPath, available = b.buildxAvailable(ctx)
+			dockerPath, missing = b.buildxAvailable(ctx)
 		}
-		if available {
+		if !directTried && missing == nil {
 			if req.Progress != nil {
 				req.Progress("BuildKit needs a session; building with Docker Buildx")
 			}
@@ -336,7 +360,11 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		if ctx.Err() != nil {
 			return res, b.startFailure(ctx.Err(), req)
 		}
-		req.notice(sessionFallbackNotice)
+		if errors.Is(missing, errBuildxSilent) {
+			req.notice(buildxSilentNotice)
+		} else {
+			req.notice(sessionFallbackNotice)
+		}
 		log, buildErr, err = b.attempt(ctx, req, opts, extra, false)
 	}
 	if err != nil {
@@ -571,6 +599,9 @@ func (b *DockerBuilder) attempt(
 	return log, buildErr, nil
 }
 
+const buildxSilentNotice = "Docker did not answer in time when asked for Buildx, so this build uses " +
+	"Docker's old builder. It is slower and cannot run some Dockerfiles. The machine may be too busy: run it again when it has less to do"
+
 const sessionFallbackNotice = "Docker Buildx is not installed or did not work, so this build uses " +
 	"Docker's old builder. It is slower and cannot run some Dockerfiles. Install the Docker Buildx plugin to fix it"
 
@@ -613,7 +644,7 @@ func (b *DockerBuilder) platformArgs(ctx context.Context, set map[string]*string
 // to Docker, including a Kubernetes client that would then have to be kept in
 // step with the one the cluster runtime already pins.
 //
-// This is why the negotiation in wantsBuildKit is not enough on its own. The
+// This is why the negotiation in whyOldBuilder is not enough on its own. The
 // daemon's ping advertises BuildKit as the default builder, which is true and
 // is what the CLI uses, and the CLI opens a session. So the ping is an honest
 // answer to a question this client is asking slightly wrong, and there is no

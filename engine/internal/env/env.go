@@ -4083,8 +4083,8 @@ func (o *Orchestrator) buildOneFrom(
 	// before it does any work. Falling back to it silently would be a
 	// regression that looks exactly like a slow machine, and Docker is
 	// removing it, so the day it disappears the message is already there.
-	if s.builder != nil && !s.builder.UsesBuildKit() {
-		o.say(svc.Name + ": the daemon has no BuildKit, so this build uses the legacy builder and will be slow")
+	if s.builder != nil && s.builder.OldBuilderNotice() != "" {
+		o.say(svc.Name + ": " + s.builder.OldBuilderNotice())
 		o.event(s, events.Warning, svc.Name+": building with the legacy builder",
 			events.F("service", svc.Name), events.F("builder", "legacy"))
 	}
