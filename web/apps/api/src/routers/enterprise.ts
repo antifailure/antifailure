@@ -23,8 +23,8 @@
 import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
-import { router, orgProcedure, audit, type OrgContext } from '../trpc.ts'
-import { ROLES, ROLE_PERMISSIONS, permits } from '../permissions.ts'
+import { router, orgProcedure, audit, withinOwnRole, type OrgContext } from '../trpc.ts'
+import { ROLES, ROLE_PERMISSIONS, permits, type Role } from '../permissions.ts'
 import { hasHostedAccess } from '../hosted.ts'
 import { MailError } from '../auth/mail.ts'
 import { StripeError } from '../billing/stripe.ts'
@@ -373,6 +373,8 @@ export const invitationsRouter = router({
       }
 
       const created = await c.pool.withTenant(c.tenant, async (db) => {
+        await withinOwnRole(db, c, { gives: input.role })
+
         // A person who is already here does not need inviting, and an
         // invitation that could never be accepted for a reason the sender
         // cannot see is worse than a refusal that names it.
@@ -476,7 +478,7 @@ export const invitationsRouter = router({
       const expiresAt = new Date(c.clock.now().getTime() + INVITATION_TTL_MS)
 
       const invitation = await c.pool.withTenant(c.tenant, async (db) => {
-        const rows = await db.execute<{ email: string; role: string }>(sql`
+        const rows = await db.execute<{ email: string; role: Role }>(sql`
           UPDATE invitations
           SET token_hash = ${hashInvitationToken(token)}, expires_at = ${expiresAt.toISOString()}
           WHERE id = ${input.id}::uuid AND accepted_at IS NULL AND revoked_at IS NULL
@@ -487,6 +489,8 @@ export const invitationsRouter = router({
             message: 'That invitation has already been used or withdrawn. Send a new one.',
           })
         }
+        // The answer carries a working link, so sending it again is handing out the role.
+        await withinOwnRole(db, c, { gives: rows[0]!.role })
         await audit(db, c, {
           action: 'member.invitation_resent',
           targetType: 'invitation',
