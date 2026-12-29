@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -72,4 +73,44 @@ func TestCloudSetupSaysWhenItCouldNotCompare(t *testing.T) {
 	run := report.Run{}
 	require.Empty(t, cloudSetupFindings(t.Context(), e, report.Policy{}, &run, "HEAD"))
 	require.Contains(t, strings.Join(run.Notes, " "), "the look at the cloud setup files did not finish: ")
+}
+
+// The target branch moved after GitHub recorded the base, and the checkout is the
+// change merged into the new tip. What others merged is not a part of this change.
+func TestBaseWhenTheTargetBranchMoved(t *testing.T) {
+	accepted := "allow:\n  - id: GHSA-aaaa-bbbb-cccc\n    package: old\n    expires: " + time.Now().AddDate(0, 0, 9).Format(time.DateOnly) + "\n    reason: no fix yet\n"
+	for _, shallow := range []bool{false, true} {
+		t.Run(map[bool]string{false: "whole history", true: "two commits"}[shallow], func(t *testing.T) {
+			origin := changedRepo(t, map[string]string{"infra/main.tf": setupTable, "lib.js": "x\n"}, map[string]*string{"lib.js": to("y\n")})
+			git := func(dir string, args ...string) { t.Helper(); gitOut(t, dir, args...) }
+			recorded := gitOut(t, origin, "rev-parse", "main")
+			// Somebody else removes the table and accepts an advisory, on main.
+			git(origin, "checkout", "-q", "main")
+			require.NoError(t, os.WriteFile(filepath.Join(origin, "infra/main.tf"), []byte("# empty\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(origin, "antifailure-advisories.yaml"), []byte(accepted), 0o600))
+			git(origin, "add", "-A")
+			git(origin, "commit", "-qm", "somebody else")
+			git(origin, "checkout", "-q", "--detach", "main")
+			git(origin, "merge", "-q", "--no-ff", "-m", "merge", "attack")
+			git(origin, "branch", "merged")
+
+			dir := filepath.Join(t.TempDir(), "checkout")
+			clone := []string{"clone", "-q", "--branch", "merged"}
+			if shallow {
+				clone = append(clone, "--depth", "2")
+			}
+			git(origin, append(clone, "file://"+filepath.ToSlash(origin), dir)...)
+			// A clone with one branch lacks the target. Our workflows name it.
+			git(dir, "update-ref", "refs/remotes/origin/main", "HEAD^1")
+
+			env := prosePR(t, dir, recorded)
+			e := &Env{WorkDir: dir, Clock: clock.New(), Getenv: func(k string) string { return env[k] }}
+			run := report.Run{}
+			require.Empty(t, cloudSetupFindings(t.Context(), e, report.Policy{}, &run, "HEAD"))
+			for _, f := range vulnerablePackageFindings(t.Context(), e, report.Policy{}, &run) {
+				require.NotContains(t, f.Title, "accepts a known vulnerability")
+			}
+			require.NotContains(t, strings.Join(run.Notes, " "), "did not finish")
+		})
+	}
 }
