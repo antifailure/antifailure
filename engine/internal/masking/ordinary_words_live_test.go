@@ -226,6 +226,50 @@ ALTER TABLE payments ALTER COLUMN method TYPE pay_method USING method::pay_metho
 	require.EqualValues(t, 3001, queryOne(t, conn, "SELECT count(*) FROM events WHERE kind IS NULL"))
 }
 
+// Every shape in which an app keeps an enum. Emptying one stops the copy or the app.
+func TestVocabularyEnumsOnCopy(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+CREATE TYPE "MembershipRole" AS ENUM ('approved','pending');
+CREATE TYPE enum_orders_role AS ENUM ('approved','pending');
+CREATE TYPE tumor_stage AS ENUM ('approved','pending');
+CREATE DOMAIN membership_role AS text;
+CREATE DOMAIN hiv_status AS text;
+CREATE FUNCTION role_text("MembershipRole") RETURNS text IMMUTABLE LANGUAGE sql AS $$ SELECT $1::text $$;
+CREATE TABLE a1 (id int PRIMARY KEY, role "MembershipRole" NOT NULL);
+CREATE TABLE a2 (id int PRIMARY KEY, role enum_orders_role NOT NULL DEFAULT 'pending');
+CREATE TABLE a3 (id int PRIMARY KEY, role tumor_stage NOT NULL);
+CREATE TABLE a4 (id int, role "MembershipRole", UNIQUE (id, role));
+CREATE TABLE a5 (id int PRIMARY KEY, role "MembershipRole"[] NOT NULL);
+CREATE TABLE a6 (id int PRIMARY KEY, role "MembershipRole", shown text NOT NULL GENERATED ALWAYS AS (role_text(role)) STORED);
+CREATE TABLE a7 (id int, role "MembershipRole") PARTITION BY LIST (role);
+CREATE TABLE a7_1 PARTITION OF a7 FOR VALUES IN ('approved');
+CREATE TABLE a8 (id int PRIMARY KEY, role membership_role NOT NULL CHECK (role IN ('approved','pending')));
+CREATE TABLE a9 (id int PRIMARY KEY, role enum_orders_role);
+CREATE TABLE b1 (id int PRIMARY KEY, stage hiv_status);
+CREATE TABLE users (id int PRIMARY KEY, role "MembershipRole" NOT NULL);
+CREATE TABLE orders (id int PRIMARY KEY, user_id int REFERENCES users(id), status text);
+INSERT INTO a1 VALUES (1,'approved'); INSERT INTO a2 VALUES (1,'approved'); INSERT INTO a3 VALUES (1,'approved');
+INSERT INTO a4 VALUES (1,'approved'); INSERT INTO a5 VALUES (1,'{approved}'); INSERT INTO a6 (id, role) VALUES (1,'approved');
+INSERT INTO a7 VALUES (1,'approved'); INSERT INTO a8 VALUES (1,'approved'); INSERT INTO a9 VALUES (1,'approved');
+INSERT INTO b1 VALUES (1,'approved'); INSERT INTO users VALUES (1,'approved'); INSERT INTO orders VALUES (1,1,'pending');`)
+	defer done()
+	tables, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	_, plan := planWithSample(t, masking.NewPostgresProber(conn), nil, tables...)
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	result, err := exec.Apply(ctx, conn, plan)
+	require.NoError(t, err)
+	require.False(t, result.Refused)
+	for _, name := range []string{"a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "users"} {
+		require.EqualValues(t, 1, queryOne(t, conn, "SELECT count(*) FROM "+name+" WHERE role::text IN ('approved','{approved}')"), name)
+	}
+	require.EqualValues(t, 1, queryOne(t, conn, "SELECT count(*) FROM b1 WHERE stage IS NULL"))
+	require.EqualValues(t, 1, queryOne(t, conn, "SELECT count(*) FROM orders WHERE status = 'pending'"), "the role of a user says nothing about an order")
+}
+
 func TestVocabularyOrdinaryWordExclusions(t *testing.T) {
 	ctx := t.Context()
 	conn, done := openLiveDatabase(t, `

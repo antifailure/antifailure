@@ -185,9 +185,10 @@ func TestVocabularyTypeNames(t *testing.T) {
 		typ           string
 		enum, private bool
 	}{
-		{"hiv_status", false, true}, {"visa_status", false, true}, {"visa_status", true, true},
+		{"hiv_status", false, true}, {"visa_status", false, true}, {"visa_status", true, false},
 		{`public."TumorStage"`, true, true}, {"tumor_stage", true, true},
 		{"order_status", false, false}, {"order_stage", true, false},
+		{"MembershipRole", true, false}, {"enum_orders_role", true, false}, {"MembershipRole", false, true},
 	} {
 		tb := shapeTable("documents", "status")
 		c := ColumnInfo{Name: "stage", Type: "text", SQLType: tc.typ, Domain: !tc.enum, Enum: tc.enum, Nullable: true}
@@ -198,8 +199,11 @@ func TestVocabularyTypeNames(t *testing.T) {
 		require.Equal(t, tc.private, privateVocabulary(tb, tb.Columns[0]), tc)
 		if tc.private {
 			require.False(t, ordinaryColumn(tb, c, c), tc)
-			require.Equal(t, "nullify", rs.Assign([]Table{tb})[1].Transform, tc)
 		}
+		// An app cannot start without a value of its enum, so the list itself stays.
+		stage := rs.Assign([]Table{tb})[1]
+		require.Equal(t, tc.enum, stage.Transform == PreserveTransform, tc)
+		require.Empty(t, stage.Problem, tc)
 	}
 }
 
@@ -288,9 +292,15 @@ func TestVocabularyFailedPayment(t *testing.T) {
 		{"orders", "payment_status", "failed", "foreign", true},
 		{"payments", "status", "failed", "foreign", true},
 		{"orders", "status", "PAYMENT-FAILED", "", true},
+		{"requests", "status", "failed", "own last_name", false},
+		{"requests", "status", "failed", "own firstName", false},
+		{"requests", "status", "pending", "own last_name", true},
+		{"requests", "status", "failed", "own title", true},
 	} {
 		tb := shapeTable(tc.table, tc.column)
-		if tc.key != "" {
+		if own, ok := strings.CutPrefix(tc.key, "own "); ok {
+			tb.Columns = append(tb.Columns, ColumnInfo{Name: own, Type: "text"})
+		} else if tc.key != "" {
 			tb.Columns = append(tb.Columns, ColumnInfo{Name: "user_id", ForeignKey: users.String() + ".id", Unique: tc.key == "unique"})
 			if tc.key == "primary" {
 				tb.PrimaryKey = []string{"user_id"}

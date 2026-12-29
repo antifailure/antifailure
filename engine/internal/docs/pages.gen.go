@@ -3668,6 +3668,11 @@ uppercase or all lowercase, and one of ` + "`" + `-` + "`" + `, ` + "`" + `_` + 
 ` + "`" + `INV-0042` + "`" + `, ` + "`" + `2024/0017` + "`" + ` and ` + "`" + `ord_991-2` + "`" + ` keep their length and the positions
 of letters, digits and separators. A lone zero stays zero.
 
+With no rule of yours, a common business prefix like ` + "`" + `PO` + "`" + ` can stay if every
+numbered code in the whole column and its linked columns starts with those
+exact letters in the same case. A saved ` + "`" + `string_remap:shape` + "`" + ` rule still
+scrambles the letters too.
+
 In a column using this rule, other text and unsafe codes become 16 letters.
 File names and UUIDs written as text lose their format. A value like
 ` + "`" + `PO-17-draft` + "`" + ` still breaks a cast to an integer. NULL stays NULL and an

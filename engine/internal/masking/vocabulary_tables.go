@@ -13,6 +13,8 @@ type vocabularySubject struct {
 var businessNames = setOf(`account billing booking cart checkout delivery document event invoice
 item order payment product project purchase refund session shipment subscription team ticket`)
 
+var personalNames = setOf(`first_name last_name full_name given_name family_name surname`)
+
 func (s *vocabularySubject) include(schema, table string) {
 	if !knownName(table, personNames) || privateVocabularyName(table) ||
 		schema != "public" && (!knownName(schema, personNames) || privateVocabularyName(schema)) {
@@ -47,6 +49,8 @@ func vocabularySubjects(tables []Table, overrides ...Rule) map[string]vocabulary
 		s := t.subject
 		s.include(t.Schema, t.Name)
 		for _, c := range t.Columns {
+			// Failed beside a name is a judgement about that person.
+			s.person = s.person || personalNames[builtinName(c.Name)]
 			if privateVocabularyType(c) || privateVocabularyName(c.Name) && !maskedDetail(t, c, overrides) {
 				s.private = true
 				break

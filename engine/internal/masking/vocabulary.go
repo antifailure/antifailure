@@ -112,7 +112,7 @@ func privateVocabulary(t Table, c ColumnInfo) bool {
 }
 
 func privateVocabularyType(c ColumnInfo) bool {
-	return (c.Domain || c.Enum) && (!knownColumnName(c.SQLType) || privateVocabularyName(c.SQLType))
+	return (c.Domain || c.Enum) && privateVocabularyName(c.SQLType) || c.Domain && !knownColumnName(c.SQLType)
 }
 
 func privateVocabularyName(name string) bool {

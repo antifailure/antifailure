@@ -1046,7 +1046,7 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 
 	// A fixed list can identify a category only on an unmatched column.
 	// A private text field can have a short list of answers too.
-	if !fromBuiltin && !privateTextName(a.Column.Name) && !privateVocabularyType(a.Column) {
+	if !fromBuiltin && !privateTextName(a.Column.Name) {
 		for _, c := range checks {
 			if c.Enumerates(a.Column.Name) {
 				a.Transform, a.Link = PreserveTransform, ""
@@ -1699,14 +1699,6 @@ func adaptToTriggers(a Assignment) Assignment {
 func unrecognisedDefault(a *Assignment, c, cc ColumnInfo) bool {
 	typ := strings.ToLower(cc.Type)
 	switch {
-	case c.Enum && c.SQLType != "" && privateVocabularyType(c) && (knownColumnName(c.Name) || privateVocabularyName(c.SQLType)):
-		if !c.Nullable || inUnique(c) {
-			a.Problem = fmt.Sprintf("%s.%s has a private enum type. Choose a rule for it.", a.Table, c.Name)
-		} else {
-			a.Transform = "nullify"
-			a.Why = "The enum type names a private subject, so the column is emptied."
-		}
-		return true
 	case c.Enum:
 		a.Transform, a.Link = PreserveTransform, ""
 		a.Why = "An enum: a fixed list of names the application matches by value, which holds no free text."
