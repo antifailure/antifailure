@@ -38,6 +38,7 @@ after(async () => { await browser.close(); for (const s of servers) { s.closeAll
 
 test('the map stands in every place, and says which it did not', async () => {
   const [a, again, without] = await Promise.all([map(shop({ invite: true })), map(shop({ invite: true })), map(shop({ invite: false }))]);
+  for (const [n, m] of [['a', a], ['again', again], ['without', without]] as const) console.log(`MAP ${n} flows ${m.flows.length} missing ${JSON.stringify(m.missing)} from checkout ${JSON.stringify(m.transitions.filter((t) => /checkout/.test(m.states.find((s) => s.id === t.from)!.url)).map((t) => [t.action.kind, t.action.name, t.result, t.detail]))}`);
   const places = a.states.map((s) => s.place).sort();
   assert.deepEqual([...new Set(places)], ['/', '/checkout', '/orders', '/orders/:id', '/team [Invite somebody + People]', '/team [Invite somebody + Roles]', '/team [People]', '/team [Roles]']);
   assert.equal(places.filter((p) => p === '/checkout').length, 3, 'three steps at one address are three states');
@@ -60,6 +61,7 @@ test('the map stands in every place, and says which it did not', async () => {
 test('a step that cannot be taken is named, and the map goes on', { timeout: 60_000 }, async () => {
   const page = (body: string) => `<!doctype html><title>x</title><body>${body}</body>`;
   const m = await map((path) => (path === '/' ? page('<h1>Home</h1><button id="b">Under a cover</button><a href="/orders">Orders</a><div style="position:fixed;left:0;top:300px;width:300px;height:200px"></div><style>#b{position:absolute;top:340px;left:20px}</style>') : path === '/orders' ? page('<h1>Orders</h1>') : undefined));
+  console.log(`MAP cover missing ${JSON.stringify(m.missing)}`);
   assert.ok(m.missing.some((s) => s.startsWith('Could not take "Under a cover" on /: ')), m.missing.join('\n'));
   assert.ok(m.states.some((s) => s.place === '/orders'));
 });
