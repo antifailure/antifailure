@@ -142,6 +142,35 @@ func TestReviewSensitiveWords(t *testing.T) {
 	}
 }
 
+// A repeated column often gets a number. A fixed list of answers must not
+// make a private one look like a category.
+func TestReviewANumberInAPrivateName(t *testing.T) {
+	assign := func(name string) masking.Assignment {
+		check := masking.Check{Name: "answers", Definition: "CHECK ((" + name + " = ANY (ARRAY['a'::text, 'b'::text])))", Columns: []string{name}}
+		table := masking.Table{
+			Schema: "public", Name: "items", PrimaryKey: []string{"id"},
+			Columns: []masking.ColumnInfo{{Name: "id", Type: "integer"}, {Name: name, Type: "text", Nullable: true}},
+			Checks:  []masking.Check{check},
+		}
+		rules, err := masking.NewRuleSet(nil)
+		require.NoError(t, err)
+		for _, a := range rules.Assign([]masking.Table{table}) {
+			if a.Column.Name == name {
+				return a
+			}
+		}
+		t.Fatal(name)
+		return masking.Assignment{}
+	}
+	for _, name := range strings.Fields("gender gender2 race1 hiv1_status salary2024 q3_religion sex_1 medical1notes contact2_name") {
+		require.NotEqual(t, masking.PreserveTransform, assign(name).Transform, name)
+		require.Equal(t, "nullify", reviewDecision(t, name, reviewCodes(40)).Transform, name)
+	}
+	for _, name := range strings.Fields("tier tier2 plan1 status_2 trace1") {
+		require.Equal(t, masking.PreserveTransform, assign(name).Transform, name)
+	}
+}
+
 func TestReviewTextIsNotACode(t *testing.T) {
 	for _, value := range []string{"Siobhan Fitzgerald-Hughes", "Mary McDonald", "Yes", "Sore throat", "A short message", "José", "東京", "山田太郎", "これは短い文です", strings.Repeat("文", 361), strings.Repeat("病歴", 180) + "1"} {
 		sample := reviewCodes(40)

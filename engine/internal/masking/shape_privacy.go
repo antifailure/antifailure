@@ -101,15 +101,16 @@ func snakeName(name string) string {
 }
 
 func privateTextName(name string) bool {
-	normalized := snakeName(name)
 	prev := ""
-	for _, word := range strings.Split(normalized, "_") {
+	// A number is part of no word here: gender2 and hiv1_status are private.
+	words := strings.FieldsFunc(snakeName(name), func(r rune) bool { return !unicode.IsLetter(r) })
+	for _, word := range words {
 		if privateWords[word] || prev == "party" && word == "affiliation" || word == "name" && personNames[prev] {
 			return true
 		}
 		prev = word
 	}
-	compact := strings.ReplaceAll(normalized, "_", "")
+	compact := strings.Join(words, "")
 	for _, stem := range sensitiveStems {
 		if strings.Contains(compact, stem) {
 			return true
