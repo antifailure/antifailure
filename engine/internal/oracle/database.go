@@ -495,8 +495,8 @@ func compareSnapshots(
 			continue
 		}
 
-		if diff := columnDifference(b.Columns, c.Columns); diff != "" {
-			f := newFinding(KindColumns, Major, name, "")
+		if diff, severity := columnDifference(b.Columns, c.Columns); diff != "" {
+			f := newFinding(KindColumns, severity, name, "")
 			f.Baseline, f.Candidate = joinColumns(b.Columns), joinColumns(c.Columns)
 			f.Detail = diff
 			findings = append(findings, f)
@@ -534,13 +534,16 @@ func joinColumns(cols []Column) string {
 	return strings.Join(parts, ", ")
 }
 
-// columnDifference describes how two column lists differ, or returns empty.
+// columnDifference describes how two column lists differ, or returns empty, and
+// says how much it matters. A dropped or retyped column is major. A table that
+// only gained columns is minor, as a new table, a new row and a new field are:
+// everything the old version could read is still there.
 //
 // Compared on name and type together, so a column retyped in place is a
 // difference. A reordering is not: the order of columns in a table is not
 // something an application can observe, and reporting it would fire on every
 // migration that drops and re-adds a column.
-func columnDifference(base, cand []Column) string {
+func columnDifference(base, cand []Column) (string, Severity) {
 	index := func(cols []Column) map[string]string {
 		out := map[string]string{}
 		for _, c := range cols {
@@ -577,9 +580,13 @@ func columnDifference(base, cand []Column) string {
 		parts = append(parts, "retypes "+strings.Join(retyped, ", "))
 	}
 	if len(parts) == 0 {
-		return ""
+		return "", Minor
 	}
-	return "the candidate " + strings.Join(parts, " and ")
+	severity := Major
+	if len(removed)+len(retyped) == 0 {
+		severity = Minor
+	}
+	return "the candidate " + strings.Join(parts, " and "), severity
 }
 
 // compareRows diffs one table's contents.

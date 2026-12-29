@@ -4028,8 +4028,8 @@ You can copy paths from the report. A path that does not parse is refused.
 | Severity | Findings |
 | --- | --- |
 | Critical | A request your change did not answer. A status that became an error. A row your change did not write. JSON that no longer parses. |
-| Major | Another status in the same class. A missing field. A changed JSON type. A shorter list. A changed media type. A changed row. A missing table or column. |
-| Minor | A new field or row. A changed value. A reordered list. A changed header. An error that became a success. |
+| Major | Another status in the same class. A missing field. A changed JSON type. A shorter list. A changed media type. A changed row. A missing table or column. A changed column type. |
+| Minor | A new field, row, column or table. A changed value. A reordered list. A changed header. An error that became a success. |
 
 ## How rows are matched
 
