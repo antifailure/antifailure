@@ -120,3 +120,16 @@ func TestTraceWindow(t *testing.T) {
 	require.Contains(t, got, "last frame")
 	require.NotContains(t, got, "private-canary")
 }
+
+func TestPublicAddressUsesBoundPort(t *testing.T) {
+	r := &Runtime{}
+	svc := provider.ServiceSpec{Name: "api", Port: 8080, Kind: "web", PublicURLNames: []string{"APP_URL", "ROOT_URL"}}
+	spec := provider.EnvSpec{Services: []provider.ServiceSpec{{Name: "site", Port: 80, Kind: "web"}, svc}, PublicPorts: map[string]int{"site": 42101, "api": 42102}}
+	for _, port := range []int{42102, 42103} {
+		r.setPublicPort(spec, "api", port)
+		for _, name := range svc.PublicURLNames {
+			require.Equal(t, "http://127.0.0.1:"+strconv.Itoa(port), told(t, r, spec, svc, name))
+		}
+		require.Equal(t, "http://127.0.0.1:42101", told(t, r, spec, svc, "AF_ENV_URL"))
+	}
+}

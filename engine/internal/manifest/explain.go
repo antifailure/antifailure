@@ -103,6 +103,9 @@ func Explain(m *schema.Manifest, width int) string {
 		if s.Schedule != "" {
 			fmt.Fprintf(&b, "  %-*s schedule %s\n", gut, "", s.Schedule)
 		}
+		if s.CreateIfEmpty != "" {
+			fmt.Fprintf(&b, "  %-*s create tables if empty %s\n", gut, "", value(s.CreateIfEmpty, gut+26, width))
+		}
 		if s.Migrate != "" {
 			fmt.Fprintf(&b, "  %-*s migrate %s\n", gut, "", value(s.Migrate, gut+11, width))
 		}
@@ -110,6 +113,9 @@ func Explain(m *schema.Manifest, width int) string {
 			names := make([]string, 0, len(s.Env))
 			for _, e := range s.Env {
 				n := e.Name
+				if e.PublicURL {
+					n += " (this service's public URL)"
+				}
 				if e.Sandbox {
 					n += " (sandbox)"
 				}

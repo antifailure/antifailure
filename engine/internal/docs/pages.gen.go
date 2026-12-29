@@ -10448,7 +10448,16 @@ Set values the service needs in its ` + "`" + `env` + "`" + `. See [secrets](/do
 reads ` + "`" + `.env` + "`" + ` on your machine for that. It also reads the names in it, so a public Supabase variable
 such as ` + "`" + `NEXT_PUBLIC_SUPABASE_URL` + "`" + ` gets the environment's own value in the build.
 
-If you write your own Dockerfile, only your ` + "`" + `.dockerignore` + "`" + ` decides what is left out.
+Your own Dockerfile uses your ` + "`" + `.dockerignore` + "`" + `. One exception is a Dockerfile
+that copies and starts a missing Go program. If the root module has one
+command and its name matches the missing file, Antifailure can build it
+from source. If the program embeds web assets, Antifailure builds them
+before compiling the program with the Go version in ` + "`" + `go.mod` + "`" + `.
+
+Some releases start ` + "`" + `.dockerignore` + "`" + ` with ` + "`" + `*` + "`" + ` and list only exceptions,
+including the program itself. For that layout, the generated build adds
+the Go sources it imports, the module files and the web build inputs.
+A separate rule excluding a source file prevents this step.
 
 Every build leaves out git worktrees inside your repository, and says so:
 
@@ -14218,11 +14227,14 @@ second image, no base image, and no package download.
 AF-RUN-004 Service web did not become ready within 3m0s.
 ` + "`" + "`" + "`" + `
 
-Readiness is an HTTP request to ` + "`" + `health_path` + "`" + `, defaulting to ` + "`" + `/` + "`" + `. Any status
-counts, including 500: readiness means the process is listening and routing,
-not that the application is healthy. A service answering 500 has started, and
-reporting it as never having started would send you to the runtime instead of
-to your own handler.
+An HTTP response on ` + "`" + `health_path` + "`" + ` tells the runtime that a service is
+listening. Before reporting success, ` + "`" + `af up` + "`" + ` also asks for the page you
+open, even if the health check uses a different path. It follows redirects
+only within the same origin. A login prompt or another 4xx response counts
+as a start. If the page keeps returning 5xx or never answers, the command
+fails. It shows the last HTTP status and page title when available.
+If the gateway refused a call from that service during a page request,
+the error names the host. Run ` + "`" + `af net log` + "`" + ` to see why.
 
 The usual cause is binding to ` + "`" + `127.0.0.1` + "`" + ` inside the container, which makes the
 service unreachable from anywhere including the check. Bind to ` + "`" + `0.0.0.0` + "`" + `. ` + "`" + `PORT` + "`" + `
@@ -14283,6 +14295,15 @@ AF-RUN-005 Service web exited with code 1 during startup.
 The last lines of its output come with the error. ` + "`" + `af logs web` + "`" + ` has the rest.
 The most common causes are a missing environment variable and a command that is
 correct for your shell but not for the image's.
+
+A start script that downloads a program can fail when the gateway blocks
+the download. When the gateway records a matching refusal, ` + "`" + `af up` + "`" + ` names
+the host. Use an image that already includes the program, or review the
+host and add an egress rule for it. Run ` + "`" + `af net log` + "`" + ` to see actual calls
+and ` + "`" + `af net policy` + "`" + ` to see the rules.
+
+If the app starts without an optional service, the result names it first
+and explains why it did not start.
 
 ## Ports
 
@@ -27974,8 +27995,9 @@ what it deliberately does not cover.
 | ` + "`" + `args` + "`" + ` | list | Keep the image's entrypoint and replace its default arguments. For example, ` + "`" + `args: [start-single-node]` + "`" + `. Each item is one word. There is no shell, so ` + "`" + `$PORT` + "`" + ` stays as written. Use either ` + "`" + `args` + "`" + ` or ` + "`" + `command` + "`" + `. |
 | ` + "`" + `port` + "`" + ` | int | What it listens on. ` + "`" + `PORT` + "`" + ` is set for you. |
 | ` + "`" + `health_path` + "`" + ` | string | Readiness check, default ` + "`" + `/` + "`" + `. On a ` + "`" + `kind: cron` + "`" + ` service with no ` + "`" + `command` + "`" + ` or ` + "`" + `args` + "`" + ` it is the route the schedule calls. |
-| ` + "`" + `optional` + "`" + ` | boolean | Default ` + "`" + `false` + "`" + `. With ` + "`" + `true` + "`" + `, ` + "`" + `af up` + "`" + ` tries to start the service and keeps going if it fails. ` + "`" + `af status` + "`" + ` gives the reason. Checks list what did not start. The first web service and anything a required service names in ` + "`" + `depends_on` + "`" + ` must start. |
+| ` + "`" + `optional` + "`" + ` | boolean | Default ` + "`" + `false` + "`" + `. With ` + "`" + `true` + "`" + `, ` + "`" + `af up` + "`" + ` tries to start the service and keeps going if it fails. ` + "`" + `af status` + "`" + ` gives the reason. Checks list what did not start. The first web service must start. A required service also needs the services it names in ` + "`" + `depends_on` + "`" + ` or uses as hosts in its environment settings. |
 | ` + "`" + `health_timeout` + "`" + ` | duration | Default ` + "`" + `180s` + "`" + `. |
+| ` + "`" + `create_if_empty` + "`" + ` | string | Creates tables before ` + "`" + `migrate` + "`" + ` on a database with no user tables. Requires ` + "`" + `migrate` + "`" + ` and a database. |
 | ` + "`" + `migrate` + "`" + ` | string | Runs to completion before the service starts, with an elevated connection. See below. |
 | ` + "`" + `schedule` + "`" + ` | cron | For ` + "`" + `kind: cron` + "`" + `. |
 | ` + "`" + `method` + "`" + ` | string | For a ` + "`" + `kind: cron` + "`" + ` service that calls a path: ` + "`" + `GET` + "`" + `, the default, or ` + "`" + `POST` + "`" + `. See [scheduled routes](/docs/guides/webhooks#scheduled-routes). |
@@ -27992,6 +28014,27 @@ the same URL and leaves ` + "`" + `PORT` + "`" + ` alone. To keep the change, ed
 remove the comment. If the service listens only on ` + "`" + `localhost` + "`" + `, set it to
 listen on ` + "`" + `0.0.0.0` + "`" + `. A port without that comment is yours. If the service
 listens somewhere else, ` + "`" + `af up` + "`" + ` stops and names the port it found.
+
+### Create tables on the first start
+
+Some projects need a starting schema before their first migration can alter a table.
+When the project gives one clear command, ` + "`" + `af init` + "`" + ` can write both steps.
+
+` + "`" + "`" + "`" + `yaml
+services:
+  - name: web
+    kind: web
+    port: 8000
+    create_if_empty: python manage.py database create_tables
+    migrate: python manage.py db upgrade
+` + "`" + "`" + "`" + `
+
+Before each migration, Antifailure checks the Postgres catalog on the app copy.
+One user table in any schema, even a table with no rows, skips creation.
+If the check fails or another copy of the setup command holds the lock,
+the service stops. Both commands run in the service image with the migration
+connection. A failed create step stops the migration. Keep the create command
+out of the normal startup script so it runs only through this check.
 
 ### What a service is given
 
@@ -28157,6 +28200,8 @@ report exactly what a correct one reports.
 
 ` + "`" + "`" + "`" + `yaml
     env:
+      - name: ROOT_URL
+        public_url: true
       - name: STRIPE_SECRET_KEY
         sandbox: true
       - name: LOG_LEVEL
@@ -28167,7 +28212,22 @@ report exactly what a correct one reports.
         scope: service
 ` + "`" + "`" + "`" + `
 
-A name, never a secret. ` + "`" + `sandbox: true` + "`" + ` marks a variable that must hold a
+Choose one of ` + "`" + `value` + "`" + `, ` + "`" + `from` + "`" + ` or ` + "`" + `public_url: true` + "`" + `. With none of these,
+the engine looks up a secret by the variable's own name. An explicit
+` + "`" + `value: ""` + "`" + ` sets the variable to an empty string and skips the secret lookup.
+
+Use ` + "`" + `public_url: true` + "`" + ` for a web service that needs its own address at startup.
+After the runtime publishes the service, ` + "`" + `ROOT_URL` + "`" + ` in this example gets the
+address a person opens, such as ` + "`" + `http://127.0.0.1:42103` + "`" + `, without a trailing
+slash. On Kubernetes this requires an ingress domain. Each service gets its
+own address. This setting cannot be scoped or used for a sandbox credential.
+
+` + "`" + `af init` + "`" + ` recognizes local and example addresses in Compose and example
+environment files. It leaves real public hosts alone. When a published image
+matches the project and port, the build keeps its Compose dependencies and
+plain settings. Check the service and port if setup reports a mismatch.
+
+` + "`" + `sandbox: true` + "`" + ` marks a variable that must hold a
 sandbox credential and never a live one, which is checked before anything
 starts. ` + "`" + `from` + "`" + ` is the name the value is stored under when that differs from the
 name the service reads: the value above is looked up as ` + "`" + `PROD_DATABASE_URL` + "`" + ` and
@@ -30363,12 +30423,13 @@ What the environment may do with one host. A rule is per host because that is th
 
 ## Environment variable
 
-One variable a service needs. The manifest declares the name and where the value comes from; it never holds the value itself, which is why the file is safe to commit.
+One variable a service needs. Choose one of value, from or public_url. Leave all three out to look up a secret by name.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | ` + "`" + `from` + "`" + ` | string | no | The name the value is stored under, when it differs from the name the service reads. The service receives it under name. With scope set to service, this stored name is the one spelled as the service's own. Max length 256. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | Max length 128, matches ` + "`" + `^[A-Za-z_][A-Za-z0-9_.]*$` + "`" + `. |
+| ` + "`" + `public_url` + "`" + ` | boolean | no | Set this variable to the address a person opens for this web service, without a trailing slash. The runtime supplies it after choosing the port. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `required` + "`" + ` | boolean | no | Whether the environment fails to start without it. Defaults to true, because a service silently missing configuration is the failure this product exists to prevent. Defaults to ` + "`" + `true` + "`" + `. |
 | ` + "`" + `sandbox` + "`" + ` | boolean | no | Marks a credential that must be a sandbox one. The secrets subsystem refuses a value carrying a known live prefix, and the proxy trips a wire if one reaches the network anyway. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `scope` + "`" + ` | ` + "`" + `service` + "`" + ` | no | Whose value this is. Leave it out for a value every service that declares the name shares. service makes it this service's own: it is looked up as the service's name in capitals with hyphens as underscores, two underscores, then the name, so the storage service's DATABASE_URL is looked up as STORAGE__DATABASE_URL and no other service receives it. A sandbox credential cannot be scoped, because the egress proxy holds one value per credential for the whole environment. |
@@ -30742,8 +30803,9 @@ One process the environment runs. A service is built from the repository, given 
 | ` + "`" + `args` + "`" + ` | list of string | no | Keep the image's entrypoint and pass these words as they are. Use either args or command. Max items 256. |
 | ` + "`" + `build` + "`" + ` | [Build](#build) | no | How to turn the service directory into an image. |
 | ` + "`" + `command` + "`" + ` | string | no | Run this line with /bin/sh -c in place of the image's start command. Max length 4096. |
+| ` + "`" + `create_if_empty` + "`" + ` | string | no | Run this command before migrate only when the app copy has no user tables. Requires migrate and a database. Max length 1024. |
 | ` + "`" + `depends_on` + "`" + ` | list of string | no | Services that must be ready first. A cycle is rejected at validation. Max items 50. |
-| ` + "`" + `env` + "`" + ` | list of [Environment variable](#environment-variable) | no | Names of environment variables this service needs. Names only. Values come from the secrets subsystem, and a name with no value anywhere fails with AF-SEC-001 rather than starting a service that will misbehave. Max items 200. |
+| ` + "`" + `env` + "`" + ` | list of [Environment variable](#environment-variable) | no | Settings for this service. Each entry names a secret, gives a plain value or requests the service's public address. Max items 200. |
 | ` + "`" + `health_path` + "`" + ` | string | no | HTTP path that reports readiness. A service is not considered up until this returns a 2xx or 3xx status. Defaults to ` + "`" + `/` + "`" + `. Max length 512. |
 | ` + "`" + `health_timeout` + "`" + ` | string | no | How long to wait for readiness before failing with AF-RUN-004. On a cron service that calls a path, nothing is started, so it is how long af cron run waits for the route to answer (5m when absent). Defaults to ` + "`" + `180s` + "`" + `. Matches ` + "`" + `^[0-9]+(ms\|s\|m)$` + "`" + `. |
 | ` + "`" + `kind` + "`" + ` | ` + "`" + `web` + "`" + `, ` + "`" + `worker` + "`" + `, ` + "`" + `cron` + "`" + ` | no | What the service is. A web service gets a hostname and a readiness check; a worker gets neither; a cron service is invoked on a schedule instead of run continuously. Defaults to ` + "`" + `web` + "`" + `. |

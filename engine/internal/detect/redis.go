@@ -44,10 +44,13 @@ func (s *composeService) redisLinks(file string, caches map[string]string) []Fin
 		if !redisKey.MatchString(key) || !validEnvName(key) {
 			continue
 		}
-		match := redisEndpoint.FindStringSubmatch(s.envValues[key])
-		if match == nil || caches[match[1]] == "" || s.soft[match[1]] {
+		match := redisEndpoint.FindStringSubmatch(composeDefault(s.envValues[key]))
+		if match == nil || caches[match[1]] == "" {
 			links = append(links, Finding{Kind: KindNote, Subject: "redis.local", Value: key, Evidence: file})
 			continue
+		}
+		if s.soft[match[1]] {
+			links = append(links, Finding{Kind: KindNote, Subject: sanitizeServiceName(s.name) + ".host", Value: match[1], Evidence: file, Confidence: High})
 		}
 		links = append(links, Finding{Kind: KindNote, Subject: "redis.local", Value: key, Evidence: file,
 			Extra: map[string]string{"cache": match[1], "db": orDefault(match[2], "0"), "dockerfile": dockerfile}})

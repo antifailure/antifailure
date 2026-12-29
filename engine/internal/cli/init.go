@@ -699,6 +699,12 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 				}
 			}
 			prompt := q.Prompt
+			if strings.HasSuffix(q.ID, ".dockerfile") {
+				e := aferrors.Coded(aferrors.AFDET004, "question", prompt, "id", q.ID)
+				e.Entry.Message = "{question}"
+				e.Entry.NextStep = "Choose one of these builds."
+				return e
+			}
 			if len(q.Options) > 0 {
 				prompt = q.Prompt + " (one of: " + strings.Join(q.Options, ", ") + ")"
 			}
@@ -713,6 +719,12 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 			}
 			if !applyMigrationAnswer(res.Draft, *q, answer) {
 				return aferrors.Coded(aferrors.AFDET006, "id", q.ID+"="+answer, "known", strings.Join(q.Options, ", "))
+			}
+			continue
+		}
+		if strings.HasSuffix(q.ID, ".dockerfile") {
+			if !q.ApplyDockerfile(res.Draft, answer) {
+				return aferrors.Coded(aferrors.AFDET006, "id", q.ID, "known", strings.Join(q.Options, ", "))
 			}
 			continue
 		}
@@ -1233,6 +1245,24 @@ func renderManifest(m *schema.Manifest) ([]byte, error) {
 	return renderManifestWithNotes(m, nil)
 }
 
+// Mark only the Make override written by the webpack detector.
+func markWebpackCommand(doc *yaml.Node) {
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		if doc.Content[i].Value != "services" {
+			continue
+		}
+		for _, service := range doc.Content[i+1].Content {
+			for j := 0; j+1 < len(service.Content); j += 2 {
+				key, command := service.Content[j], service.Content[j+1].Value
+				if key.Value == "command" && strings.HasPrefix(command, `npm run start -- "`) &&
+					strings.Contains(command, "webpack serve ") && strings.HasSuffix(command, ` --host 0.0.0.0 --port $PORT"`) {
+					key.HeadComment = "Make still builds the assets. Webpack listens beyond localhost so the app copy can reach it over HTTP."
+				}
+			}
+		}
+	}
+}
+
 // renderManifestWithNotes is renderManifest with paragraphs of explanation
 // written as a comment block above the services key. The notes say why
 // something detection found is absent from the file, which is the one thing a
@@ -1278,6 +1308,7 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 		return nil, fmt.Errorf("init: render the manifest: %w", err)
 	}
 	manifest.MarkPortGuesses(&doc, m.Services)
+	markWebpackCommand(&doc)
 	if err := enc.Encode(&doc); err != nil {
 		return nil, fmt.Errorf("init: render the manifest: %w", err)
 	}

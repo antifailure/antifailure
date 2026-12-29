@@ -258,6 +258,7 @@ func (p *proxy) decideH2(
 	}
 
 	if !d.Allowed() {
+		rec.Peer = peerIP(r.RemoteAddr)
 		rec.Status = http.StatusForbidden
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)

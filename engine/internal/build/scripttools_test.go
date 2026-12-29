@@ -41,3 +41,41 @@ func TestInstallExit127(t *testing.T) {
 	require.Contains(t, msg("127"), "cmake")
 	require.NotContains(t, msg("1"), "cmake")
 }
+
+func TestMakeOwnsSource(t *testing.T) {
+	for _, dir := range []string{"", "ui"} {
+		for _, hook := range []string{"", `,"postinstall":"patch-package"`} {
+			fs := mapFS{at(dir, "package.json"): `{"scripts":{"start":"make dev"` + hook + `}}`, at(dir, "package-lock.json"): "{}"}
+			df := detect(t, fs, dir, "npm run start", 8080).Dockerfile
+			runtime := df[strings.LastIndex(df, "FROM "):]
+			require.Contains(t, runtime, "--chown=node:node")
+			if hook != "" {
+				require.Contains(t, runtime, "COPY --from=deps --chown=node:node /app /app")
+			} else {
+				require.Contains(t, runtime, "COPY --chown=node:node . .")
+			}
+			require.Contains(t, runtime, "USER node")
+			require.NotContains(t, runtime, "chmod 777")
+		}
+	}
+	plain := detect(t, mapFS{"package.json": `{"scripts":{"start":"node app.js"}}`}, "", "", 8080)
+	require.NotContains(t, plain.Dockerfile, "--chown=node:node")
+}
+
+func TestAbsentCopySource(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want bool
+	}{
+		{"COPY --chown=user:user portal /bin/portal", true},
+		{"COPY --from=build /portal /bin/portal", false},
+		{"COPY other /bin/portal", false},
+	} {
+		c := build(t, tree(t, map[string]string{"Dockerfile": "FROM alpine\n" + tc.line + "\n"}), "")
+		e := coded(t, buildFailure(errors.New(`failed to compute cache key: "/portal": not found`), Request{Context: c, DockerfilePath: "Dockerfile", Service: "web"}, "2s"))
+		require.Equal(t, tc.want, strings.Contains(e.Message(), "The Dockerfile copies `portal`, which is not in the repository. Something else has to build it first"))
+		if tc.want {
+			require.Contains(t, e.NextStep(), "af up")
+		}
+	}
+}

@@ -22,7 +22,7 @@ func useImage(m *schema.Manifest, q detect.Question, answer string) bool {
 			// The command, the directory and the migration describe this
 			// repository's build, and the image brings its own.
 			s.Build = &schema.Build{Strategy: schema.BuildImage, Image: answer, External: true}
-			s.Command, s.Args, s.Path, s.Migrate = "", nil, "", ""
+			s.Command, s.Args, s.Path, s.Migrate, s.CreateIfEmpty = "", nil, "", "", ""
 			return true
 		}
 	}

@@ -92,6 +92,7 @@ type nodeManager struct {
 	corepack            bool
 	pin                 string
 	early               bool
+	makeStart           bool
 	depsTools, runTools scriptTools
 }
 
@@ -292,10 +293,13 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	}
 	// Install hooks can put tools in subfolders beside node_modules.
 	if mgr.early {
-		b.WriteString("COPY --from=deps /app /app\n")
+		b.WriteString(mgr.copySource("--from=deps /app /app"))
 	} else {
 		b.WriteString("COPY --from=deps /app/node_modules ./node_modules\n")
-		b.WriteString("COPY . .\n")
+		b.WriteString(mgr.copySource(". ."))
+	}
+	if mgr.makeStart {
+		b.WriteString("RUN chown node:node /app\nUSER node\n")
 	}
 	if hasBuild {
 		fmt.Fprintf(&b, "RUN %s run build\n", mgr.name)
@@ -304,7 +308,9 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 		fmt.Fprintf(&b, "ENV PORT=%d\nEXPOSE %d\n", port, port)
 	}
 	// Let the server create its data directory without running as root.
-	b.WriteString("RUN chown node:node /app\nUSER node\n")
+	if !mgr.makeStart {
+		b.WriteString("RUN chown node:node /app\nUSER node\n")
+	}
 	fmt.Fprintf(&b, "CMD %s\n", shellForm(start))
 
 	why := fmt.Sprintf(
@@ -382,7 +388,7 @@ func nodeNestedBuildpack(
 		// build, so this is source.
 		// pnpm records its store under the install user's home. Use the
 		// same user at start so it can reuse that store and write caches.
-		if mgr.name == "pnpm" && mgr.pin != "" {
+		if mgr.makeStart || mgr.name == "pnpm" && mgr.pin != "" {
 			b.WriteString("RUN chown node:node /app\nCOPY --chown=node:node . .\nUSER node\n")
 		} else {
 			b.WriteString("COPY . .\n")
@@ -429,12 +435,15 @@ func nodeNestedBuildpack(
 			b.WriteString(mgr.enable(corepackRuntime))
 		}
 		if mgr.early {
-			b.WriteString("COPY --from=deps /app /app\n")
+			b.WriteString(mgr.copySource("--from=deps /app /app"))
 		} else {
-			b.WriteString("COPY . .\n")
+			b.WriteString(mgr.copySource(". ."))
 			fmt.Fprintf(&b, "COPY --from=deps /app/%s/node_modules ./%s/node_modules\n", dir, dir)
 		}
 		fmt.Fprintf(&b, "WORKDIR /app/%s\n", dir)
+		if mgr.makeStart {
+			b.WriteString("RUN chown node:node /app\nUSER node\n")
+		}
 		if hasBuild {
 			fmt.Fprintf(&b, "RUN %s run build\n", mgr.name)
 		}

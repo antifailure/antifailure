@@ -56,6 +56,8 @@ func (o *Orchestrator) shareStart(env provider.Env, err error) (provider.Env, er
 	return env, err
 }
 
+var databaseCause = regexp.MustCompile(`(?i)(?:\b(?:psycopg[23]?|sqlalchemy\.exc|asyncpg|pg|sqlite3|pymysql)[.:][\w.:]+:|\bSQLSTATE\b|\b(?:relation|column|table|type|schema) .+ does not exist|duplicate key value|violates .+ constraint|\bERROR:\s)`)
+
 var traceCause = regexp.MustCompile(`(?i)\b(?:[\w.]*?(?:error|exception)\b(?: \[[^\]]+\])?(?::|\)|$)|caused by:|traceback \(most recent call last\)|fatal:|panic:)|: (?:command )?not found\s*$`)
 
 // Select lines only after sharing rules have seen the entire log.
@@ -67,16 +69,26 @@ func startExcerpt(log string) string {
 		return log
 	}
 	tail := len(lines) - limit
+	// The first database error explains later transaction failures.
+	for i, line := range lines[:tail] {
+		if databaseCause.MatchString(line) && !strings.Contains(strings.ToLower(line), "transaction is aborted") {
+			return excerptAt(lines, i, tail)
+		}
+	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
 		if strings.HasPrefix(line, "at ") || strings.HasPrefix(line, "from ") || !traceCause.MatchString(line) {
 			continue
 		}
 		if i < tail {
-			head := []string{lines[i], lines[i+1], "..."}
-			return strings.Join(append(head, lines[tail+len(head):]...), "\n")
+			return excerptAt(lines, i, tail)
 		}
 		break
 	}
 	return strings.Join(lines[tail:], "\n")
+}
+
+func excerptAt(lines []string, i, tail int) string {
+	head := []string{lines[i], lines[i+1], "..."}
+	return strings.Join(append(head, lines[tail+len(head):]...), "\n")
 }

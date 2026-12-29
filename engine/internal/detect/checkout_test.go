@@ -101,15 +101,19 @@ func TestDraftDoesNotCopyExampleAddresses(t *testing.T) {
 	res := run(t, "web", map[string]string{"compose.yaml": "services:\n  web:\n    build: .\n    environment: [ROOT_URL=https://tenant1.example.com, APP_URL=http://localhost, PUBLIC_URL=http://localhost]\n",
 		".env.example": "NEXTAUTH_URL=http://localhost:3000\nBASE_URL=https://shop.example.org\nSITE_URL=https://host.invalid\n",
 		"Dockerfile":   "FROM alpine\nEXPOSE 8080\nCMD serve\n"})
-	require.Empty(t, res.Draft.Services[0].Env)
+	// The draft must still contain no literal or secret lookup.
+	require.Equal(t, []schema.EnvVar{
+		{Name: "APP_URL", PublicURL: true}, {Name: "NEXTAUTH_URL", PublicURL: true},
+		{Name: "PUBLIC_URL", PublicURL: true}, {Name: "ROOT_URL", PublicURL: true}, {Name: "SITE_URL", PublicURL: true},
+	}, res.Draft.Services[0].Env)
 	classes := map[string]string{}
 	for _, d := range res.Env {
 		classes[d.Name] = d.Class
 	}
-	for _, name := range []string{"ROOT_URL", "APP_URL", "NEXTAUTH_URL", "BASE_URL", "SITE_URL"} {
-		require.Equal(t, detect.EnvClassUnknown, classes[name], name)
+	for _, name := range []string{"ROOT_URL", "APP_URL", "NEXTAUTH_URL", "PUBLIC_URL", "SITE_URL"} {
+		require.Equal(t, detect.EnvClassProvided, classes[name], name)
 	}
-	require.Equal(t, detect.EnvClassUnset, classes["PUBLIC_URL"])
+	require.Equal(t, detect.EnvClassUnknown, classes["BASE_URL"])
 }
 
 func TestDraftCopiedGoProgram(t *testing.T) {

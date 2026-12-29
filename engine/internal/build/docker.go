@@ -458,8 +458,12 @@ func buildFailure(err error, req Request, duration string, log ...string) error 
 		}
 	}
 	if req.Context != nil {
-		if hint := missingInput(req.Context, strings.Join(log, "\n")+"\n"+reason); hint != "" {
+		detail := strings.Join(log, "\n") + "\n" + err.Error() + "\n" + reason
+		if hint := missingInput(req.Context, detail); hint != "" {
 			failure.Entry.NextStep = hint
+		} else if name := absentCopySource(req, detail); name != "" {
+			failure.Fields["reason"] = fmt.Sprintf("The Dockerfile copies `%s`, which is not in the repository. Something else has to build it first.", name)
+			failure.Entry.NextStep = "Run the project's build step before af up, or choose a Dockerfile that builds from source."
 		}
 	}
 	return failure
@@ -754,3 +758,44 @@ func (c *Context) tarWith(extra map[string]string) io.Reader {
 type failingReader struct{ err error }
 
 func (f failingReader) Read([]byte) (int, error) { return 0, f.err }
+
+var missingLocalPath = regexp.MustCompile(`["']/([\w.-]+(?:/[\w.-]+)*)["']: not found`)
+var copyInstruction = regexp.MustCompile(`(?im)^\s*COPY[ \t]+([^\r\n]+)`)
+
+// A missing file inside a previous stage or a RUN is not a missing
+// checkout artifact. Require the reported path in a local COPY as well.
+func absentCopySource(req Request, log string) string {
+	match := missingLocalPath.FindStringSubmatch(log)
+	if match == nil {
+		match = missingCopy.FindStringSubmatch(log)
+	}
+	if match == nil || path.Clean(match[1]) != match[1] || strings.HasPrefix(match[1], ".") || req.Context.Has(match[1]) {
+		return ""
+	}
+	name := match[1]
+	root, err := os.OpenRoot(req.Context.Root)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = root.Close() }()
+	if _, err := root.Lstat(name); !os.IsNotExist(err) {
+		return ""
+	}
+	body := req.Dockerfile
+	if body == "" {
+		raw, _ := req.Context.Read(orDefault(req.DockerfilePath, "Dockerfile"))
+		body = string(raw)
+	}
+	for _, m := range copyInstruction.FindAllStringSubmatch(body, -1) {
+		args := strings.Fields(m[1])
+		if strings.Contains(strings.ToLower(m[1]), "--from=") || len(args) < 2 {
+			continue
+		}
+		for _, src := range args[:len(args)-1] {
+			if strings.TrimPrefix(src, "./") == name {
+				return name
+			}
+		}
+	}
+	return ""
+}

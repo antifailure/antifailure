@@ -77,14 +77,18 @@ func Check(fsys fs.FS, svc schema.Service) []Gap {
 	}
 
 	var programs []string
+	commands := map[string]string{}
 	seen := map[string]bool{}
-	for _, part := range commandSplit.Split(svc.Migrate, -1) {
-		p := programOf(part)
-		if !knownClientTools[p] || seen[p] {
-			continue
+	for _, cmd := range []string{svc.CreateIfEmpty, svc.Migrate} {
+		for _, part := range commandSplit.Split(cmd, -1) {
+			p := programOf(part)
+			if !knownClientTools[p] || seen[p] {
+				continue
+			}
+			seen[p] = true
+			programs = append(programs, p)
+			commands[p] = cmd
 		}
-		seen[p] = true
-		programs = append(programs, p)
 	}
 	if len(programs) == 0 {
 		return nil
@@ -96,7 +100,7 @@ func Check(fsys fs.FS, svc schema.Service) []Gap {
 		if has(p) {
 			continue
 		}
-		gaps = append(gaps, Gap{Service: svc.Name, Command: svc.Migrate, Binary: p, Image: image})
+		gaps = append(gaps, Gap{Service: svc.Name, Command: commands[p], Binary: p, Image: image})
 	}
 	return gaps
 }

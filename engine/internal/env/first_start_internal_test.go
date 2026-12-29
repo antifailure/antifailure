@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/build"
+	"github.com/antifailure/antifailure/engine/internal/detect"
 )
 
 func TestFirstStartIgnoredDockerfile(t *testing.T) {
@@ -110,6 +111,82 @@ func TestBuildCopiedGoProgram(t *testing.T) {
 				require.Less(t, strings.Index(df, "npm run build"), strings.Index(df, "go build"))
 			} else {
 				require.NotContains(t, df, "npm")
+			}
+		})
+	}
+}
+
+func TestGoReleaseContext(t *testing.T) {
+	const packaging = "*\n!docker/*\n!healthcheck.sh\n!docker_config.json\n!portal\n"
+	for _, tc := range []struct {
+		name, ignore string
+		want         bool
+	}{
+		{"packaged binary", packaging, true},
+		{"explicit exclusion", packaging + "main.go\n", false},
+		{"other artifact", strings.Replace(packaging, "!portal", "!other", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			const runtime = "FROM alpine:latest\nRUN apk add curl \\\n  jq\nCOPY healthcheck.sh /healthcheck.sh\nEXPOSE 80\nCOPY docker_config.json /.portal.json\nCOPY portal /portal\nENTRYPOINT [ \"/portal\" ]\n"
+			files := map[string]string{
+				"Dockerfile":            runtime,
+				"Dockerfile.s6":         "FROM alpine\nCOPY portal /usr/bin/portal\n",
+				"Dockerfile.s6.aarch64": "FROM alpine\nCOPY portal /usr/bin/portal\n",
+				"healthcheck.sh":        "exit 0", "docker_config.json": "{}",
+				".dockerignore":           tc.ignore,
+				"go.mod":                  "module example.org/portal/v2\ngo 1.23\n",
+				"go.sum":                  "",
+				"main.go":                 "package main\nimport _ \"example.org/portal/v2/cmd\"\nfunc main(){}",
+				"cmd/root.go":             "package cmd\nimport _ \"example.org/portal/v2/frontend\"",
+				"frontend/assets.go":      "//go:build !dev\n\npackage frontend\nimport \"embed\"\n//go:embed dist/*\nvar assets embed.FS",
+				"frontend/package.json":   `{"engines":{"node":">=22.0.0"},"scripts":{"build":"pnpm run typecheck && vite build"},"devDependencies":{"vite":"6"},"packageManager":"pnpm@9.15.4+sha512.123"}`,
+				"frontend/pnpm-lock.yaml": "lockfileVersion: '9.0'",
+				"frontend/src/app.vue":    "", "frontend/public/index.html": "", "frontend/vite.config.ts": "",
+				"private.txt":                        "",
+				"unrelated/notes.go":                 "package unrelated",
+				".env":                               "",
+				"frontend/.npmrc":                    "",
+				"frontend/.env.local":                "",
+				"frontend/node_modules/foo/index.js": "",
+				"frontend/src/private.key":           "",
+			}
+			for name, body := range files {
+				p := filepath.Join(root, name)
+				require.NoError(t, os.MkdirAll(filepath.Dir(p), 0755))
+				require.NoError(t, os.WriteFile(p, []byte(body), 0600))
+			}
+			result, err := detect.Run(t.Context(), os.DirFS(root), "portal", detect.Options{})
+			require.NoError(t, err)
+			require.Len(t, result.Draft.Services, 1)
+			ig, err := readIgnore(root)
+			require.NoError(t, err)
+			var seen build.Request
+			o, progress := parallelOrchestrator(t, parallelManifest("web"), 1, false, func(_ context.Context, req build.Request) (build.Result, error) {
+				seen = req
+				return build.Result{ImageRef: "test"}, nil
+			})
+			_, _, err = o.buildOneFrom(t.Context(), &session{}, root, result.Draft.Services[0], ig, nil)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, strings.Contains(strings.Join(progress.snapshot(), "\n"), "source files excluded by * in .dockerignore"))
+			require.True(t, seen.Context.Has("healthcheck.sh"))
+			require.True(t, seen.Context.Has("docker_config.json"))
+			require.False(t, seen.Context.Has("private.txt"))
+			require.False(t, seen.Context.Has("unrelated/notes.go"))
+			if !tc.want {
+				require.Equal(t, runtime, seen.Dockerfile)
+				require.False(t, seen.Context.Has("main.go"))
+				return
+			}
+			require.Contains(t, seen.Dockerfile, "FROM node:22-")
+			require.Contains(t, seen.Dockerfile, "pnpm@9.15.4")
+			require.Contains(t, seen.Dockerfile, "FROM golang:1.23 AS af-go")
+			require.Contains(t, seen.Dockerfile, strings.Replace(runtime, "COPY portal /portal", "COPY --from=af-go /out/portal /portal", 1))
+			for _, p := range []string{"main.go", "go.mod", "go.sum", "cmd/root.go", "frontend/assets.go", "frontend/package.json", "frontend/pnpm-lock.yaml", "frontend/src/app.vue", "frontend/public/index.html", "frontend/vite.config.ts"} {
+				require.True(t, seen.Context.Has(p), p)
+			}
+			for _, p := range []string{".env", "frontend/.npmrc", "frontend/.env.local", "frontend/node_modules/foo/index.js", "frontend/src/private.key", ".dockerignore"} {
+				require.False(t, seen.Context.Has(p), p)
 			}
 		})
 	}

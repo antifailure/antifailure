@@ -718,6 +718,8 @@ const defaultTuning = `{
         "security.access.objects[].route": "/api/orders/{id}",
         "services[].build.strategy": "image",
         "services[].optional": false,
+        "services[].env[].public_url": false,
+        "services[].create_if_empty": "make create-tables",
         "services[].depends_on": [
           "dep"
         ],
@@ -805,6 +807,8 @@ const defaultTuning = `{
         "services[].schedule": "0 3 * * *",
         "datastores[].stance": "derived",
         "services[].env[].from": "OTHER_VAR",
+        "services[].env[].public_url": false,
+        "services[].create_if_empty": "make create-tables",
         "load.source_config": {
           "path": "telemetry/traces.json"
         },
@@ -880,6 +884,8 @@ const defaultTuning = `{
         "security.access.objects[].route": "/api/orders/{id}",
         "services[].build.strategy": "image",
         "services[].optional": false,
+        "services[].env[].public_url": false,
+        "services[].create_if_empty": "make create-tables",
         "services[].depends_on": [
           "dep"
         ],
@@ -964,6 +970,8 @@ const defaultTuning = `{
         "security.access.objects[].route": "/api/orders/{id}",
         "services[].build.strategy": "image",
         "services[].optional": false,
+        "services[].env[].public_url": false,
+        "services[].create_if_empty": "make create-tables",
         "services[].depends_on": [
           "dep"
         ],
@@ -1729,7 +1737,8 @@ func TestSchemaConstraintReport(t *testing.T) {
 // and the policy keys must_happen and invariant_healed, a string with an enum
 // each. always is pinned to false in every base, because the timeout pinned
 // beside it contradicts it and the validator refuses the pair.
-const wantConstraints = 1018
+// The public URL flag adds a type. The create command adds a type and a length limit.
+const wantConstraints = 1021
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

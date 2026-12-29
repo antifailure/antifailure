@@ -78,7 +78,12 @@ func (r *Runtime) migrateService(
 	if !spec.MigrationDatabaseURL.IsZero() {
 		migrateSpec.DatabaseURL = spec.MigrationDatabaseURL
 	}
-	if err := r.runOnce(ctx, migrateSpec, s, nets, proxyIP, s.Migrate, journal); err != nil {
+	if err := spec.RunMigration(ctx, s, func(cmd string) error {
+		if cmd == s.CreateIfEmpty {
+			return r.runOnceAs(ctx, migrateSpec, s, nets, proxyIP, cmd, s.Name+"-create", s.Name+" table creation", []string{s.Name}, journal)
+		}
+		return r.runOnce(ctx, migrateSpec, s, nets, proxyIP, cmd, journal)
+	}); err != nil {
 		return provider.RunningService{
 			Name: s.Name, Kind: s.Kind, State: "migration failed", Detail: err.Error(),
 		}, err
@@ -119,6 +124,7 @@ func (r *Runtime) launchService(
 	proxyIP string,
 	journal func(string, string) error,
 	progress func(string),
+	peers []startupPeer,
 ) (provider.RunningService, error) {
 	want := s.Instances()
 	running := provider.RunningService{Name: s.Name, Kind: s.Kind}
@@ -133,6 +139,16 @@ func (r *Runtime) launchService(
 			// dropping the id would leave the failure findable only by label
 			// and its logs unread.
 			ids = append(ids, id)
+			if err == nil {
+				peer, cpu, memory := r.startupInfo(ctx, id, nets.inner)
+				peers[ordinal-1] = peer
+				if peer.ip != "" {
+					running.GatewayPeers = append(running.GatewayPeers, peer.ip)
+				}
+				if ordinal == 1 {
+					running.CPUMillis, running.MemoryBytes = cpu, memory
+				}
+			}
 		}
 		if err != nil {
 			// Reported with the instances that did come up rather than with
@@ -152,7 +168,6 @@ func (r *Runtime) launchService(
 	running.ContainerID = ids[0]
 	running.Instances = want
 	running.State = "running"
-	running.CPUMillis, running.MemoryBytes = r.appliedResources(ctx, ids[0])
 
 	// The service itself is on a network with no route out, which is also a
 	// network the host cannot publish a port from. A forwarder on both sides
@@ -181,18 +196,21 @@ func (r *Runtime) launchService(
 	if timeout <= 0 {
 		timeout = r.readyTimeout
 	}
-	for _, id := range ids {
+	checking := r.clock.Now()
+	for i, id := range ids {
 		if err := r.waitReady(ctx, s, id, hostPort, timeout, progress); err != nil {
+			running.State, running.URL = "not ready", ""
 			running.Detail = r.lastLogLines(ctx, id)
-			return running, startupDiagnostic(err, running.Detail)
+			return running, r.explainStop(ctx, spec.EnvID, s, peers[i], running.Detail, err)
 		}
 	}
+	running.HealthWait = r.clock.Since(checking)
 	running.Ready = true
 	switch {
 	case running.URL != "" && want > 1:
-		progress(fmt.Sprintf("%s: ready at %s, %d instances", s.Name, running.URL, want))
+		progress(fmt.Sprintf("%s: listening at %s, %d instances", s.Name, running.URL, want))
 	case running.URL != "":
-		progress(fmt.Sprintf("%s: ready at %s", s.Name, running.URL))
+		progress(fmt.Sprintf("%s: listening at %s", s.Name, running.URL))
 	case want > 1:
 		progress(fmt.Sprintf("%s: ready, %d instances", s.Name, want))
 	default:
@@ -678,6 +696,9 @@ func (r *Runtime) envList(spec provider.EnvSpec, s provider.ServiceSpec) []strin
 		// one of them and an application that does needs no change at all.
 		vars["PUBLIC_URL"] = public
 		vars["BASE_URL"] = public
+		for _, name := range s.PublicURLNames {
+			vars[name] = public
+		}
 	}
 	// The environment's own address, which is a different question from this
 	// service's.
@@ -1096,6 +1117,10 @@ func (r *Runtime) waitReady(
 			failure := aferrors.Coded(aferrors.AFRUN004,
 				"service", s.Name, "timeout", timeout.Round(time.Second).String(),
 				"health", health)
+			if health == "/" {
+				failure.Entry.Message = "Service {service} did not become ready within {timeout}. Its opening page did not answer."
+				failure.Entry.NextStep = "Check the service port and its logs with af logs {service}."
+			}
 			if hint != "" {
 				failure.Entry.Message += " " + hint
 			}
@@ -1136,15 +1161,7 @@ func ask(ctx context.Context, hc, page *http.Client, healthPath string, hostPort
 		path = "/" + path
 	}
 	target := fmt.Sprintf("http://127.0.0.1:%d%s", hostPort, path)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := hc.Do(req)
-	if err == nil && airgap.LeadsInside(resp) {
-		_ = resp.Body.Close()
-		resp, err = page.Do(req.Clone(ctx))
-	}
+	resp, err := serviceResponse(ctx, hc, page, target)
 	if err != nil {
 		// A service that speaks something other than HTTP still counts as
 		// ready once it holds a connection, so the port is tried directly
@@ -1204,7 +1221,7 @@ func (r *Runtime) confirmStillRunning(ctx context.Context, s provider.ServiceSpe
 		return "", nil
 	}
 	return "", aferrors.Coded(aferrors.AFRUN005,
-		"service", s.Name, "code", strconv.Itoa(insp.Container.State.ExitCode))
+		"service", s.Name, "code", strconv.Itoa(insp.Container.State.ExitCode), "finished", insp.Container.State.FinishedAt)
 }
 
 // Read past the frames. The orchestrator shortens the log after redaction.

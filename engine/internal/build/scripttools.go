@@ -94,7 +94,20 @@ func (mgr *nodeManager) scriptTools(fs fileSet, dir string, scripts map[string]s
 		mgr.depsTools.scan(nil, "node-gyp rebuild")
 	}
 	mgr.runTools.scan(scripts, start)
+	mgr.makeStart = mgr.runTools["make"]
 	if scripts["build"] != "" {
 		mgr.runTools.scan(scripts, "npm run build")
 	}
+}
+
+// Make targets can write next to their inputs. Owning /app only lets
+// node create new directories, not write inside the ones already copied.
+func (mgr nodeManager) copySource(args string) string {
+	if mgr.makeStart {
+		if rest, ok := strings.CutPrefix(args, "--from=deps "); ok {
+			return "COPY --from=deps --chown=node:node " + rest + "\n"
+		}
+		return "COPY --chown=node:node " + args + "\n"
+	}
+	return "COPY " + args + "\n"
 }

@@ -802,8 +802,12 @@ func (r *Runtime) migrationJob(
 	// The true is what selects the migration's own command and the migration
 	// database URL, which bypasses a transaction pooler because a schema
 	// migration uses session level features one does not support.
+	role := "migrate"
+	if s.CreateIfEmpty != "" && s.Migrate == s.CreateIfEmpty {
+		role = "create"
+	}
 	return r.oneShotJob(spec, namespace, resolverIP,
-		s.Name+"-migrate", "migrate", oneShotContainer(spec, s, s.Migrate, true))
+		s.Name+"-"+role, role, oneShotContainer(spec, s, s.Migrate, true))
 }
 
 // stanceJob builds the Job that brings one datastore to its declared stance.

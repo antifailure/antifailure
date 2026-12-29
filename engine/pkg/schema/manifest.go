@@ -117,9 +117,11 @@ type Service struct {
 	// Method is the HTTP method a platform cron sends to health_path. Only a
 	// cron service declares it, and empty means GET, which is what Vercel
 	// crons send.
-	Method    string   `json:"method,omitempty" yaml:"method,omitempty"`
-	Migrate   string   `json:"migrate,omitempty" yaml:"migrate,omitempty"`
-	DependsOn []string `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
+	Method string `json:"method,omitempty" yaml:"method,omitempty"`
+	// CreateIfEmpty runs before Migrate only on a branch without user tables.
+	CreateIfEmpty string   `json:"create_if_empty,omitempty" yaml:"create_if_empty,omitempty"`
+	Migrate       string   `json:"migrate,omitempty" yaml:"migrate,omitempty"`
+	DependsOn     []string `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
 	// PortGuessed records a comment from init. It is not a setting.
 	PortGuessed bool `json:"-" yaml:"-"`
 }
@@ -227,10 +229,13 @@ type EnvVar struct {
 	Name string `json:"name" yaml:"name"`
 	// Required defaults to true. The pointer distinguishes "not set, so use
 	// the default" from "explicitly set to false", which a bare bool cannot.
-	Required *bool  `json:"required,omitempty" yaml:"required,omitempty"`
-	Sandbox  bool   `json:"sandbox,omitempty" yaml:"sandbox,omitempty"`
-	Value    string `json:"value,omitempty" yaml:"value,omitempty"`
-	From     string `json:"from,omitempty" yaml:"from,omitempty"`
+	Required   *bool  `json:"required,omitempty" yaml:"required,omitempty"`
+	Sandbox    bool   `json:"sandbox,omitempty" yaml:"sandbox,omitempty"`
+	Value      string `json:"value,omitempty" yaml:"value,omitempty"`
+	emptyValue bool
+	From       string `json:"from,omitempty" yaml:"from,omitempty"`
+	// PublicURL is resolved after the runtime publishes this service.
+	PublicURL bool `json:"public_url,omitempty" yaml:"public_url,omitempty"`
 	// Scope says whose value this is. Empty is the environment's: every
 	// service that declares the name and reads it from the same place gets
 	// the same value. ScopeService is this service's own, stored under

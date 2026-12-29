@@ -449,10 +449,19 @@ func repoHas(r *Repo, p string) bool {
 	return false
 }
 
+func devContainer(p string) bool {
+	for _, part := range strings.Split(p, "/") {
+		if part == ".devcontainer" || part == ".devcontainers" {
+			return true
+		}
+	}
+	return false
+}
+
 func isExamplePath(p string) bool {
 	for _, seg := range strings.Split(p, "/") {
 		switch seg {
-		case "test", "tests", "testdata", "example", "examples", "fixtures",
+		case "test", "tests", "testdata", "tests-data", "test-data", "example", "examples", "fixtures",
 			"docs", "doc", "sample", "samples", "e2e", "__tests__":
 			return true
 		}
@@ -600,7 +609,14 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 				}
 				if own, ok := publishedHere(r, svc.image); ok {
 					svc.ownImage = true
-					out = append(out, own.publishedBuild(r, name, kind, p, svc.image, detail)...)
+					if recipes := svc.namedReleases(r, p); len(recipes) > 0 && (own.dockerfile == "" || !own.sure || own.target == "") {
+						own.dockerfile = ""
+						f := own.findings(name, "web", p, svc.image, detail)[0]
+						f.recipes = recipes
+						out = append(out, f)
+					} else {
+						out = append(out, own.publishedBuild(r, name, kind, p, svc.image, detail)...)
+					}
 					out = append(out, svc.details(name, p, declared, provided)...)
 					continue
 				}
@@ -651,6 +667,8 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 }
 
 type composeService struct {
+	healthPort   int
+	volumes      []string
 	plainRedis   bool
 	name         string
 	image        string
@@ -859,12 +877,12 @@ func (svc *composeService) details(name, p string, declared, provided map[string
 }
 
 // setEnv records one compose environment entry, name and value.
-func (c *composeService) setEnv(name, value string) {
+func (c *composeService) setEnv(name, value string, assigned bool) {
 	if name == "" {
 		return
 	}
 	c.envNames = append(c.envNames, name)
-	if value == "" {
+	if !assigned {
 		return
 	}
 	if c.envValues == nil {
@@ -952,8 +970,13 @@ func readCompose(body, file string) ([]composeService, []string) {
 	fields := doc.Services.Content
 	for i := 0; i < len(fields); i += 2 {
 		var spec struct {
-			Image                                          string
-			Profiles                                       []string
+			Image       string
+			Profiles    []string
+			Volumes     yaml.Node
+			Healthcheck struct {
+				Test    yaml.Node
+				Disable bool
+			}
 			Build, Command, Entrypoint, Ports, Environment yaml.Node
 			DependsOn                                      yaml.Node `yaml:"depends_on"`
 		}
@@ -968,6 +991,16 @@ func readCompose(body, file string) ([]composeService, []string) {
 		}
 		svc := composeService{name: fields[i].Value, image: spec.Image, hasBuild: spec.Build.Kind != 0, profiled: len(spec.Profiles) > 0}
 		svc.plainRedis = plainRedis(fields[i+1], svc)
+		for _, v := range spec.Volumes.Content {
+			if v.Kind == yaml.ScalarNode {
+				svc.volumes = append(svc.volumes, v.Value)
+			}
+		}
+		if words, reason := composeWords(spec.Healthcheck.Test); !spec.Healthcheck.Disable && reason == "" {
+			if hits := localHTTPPort.FindAllStringSubmatch(strings.Join(words, " "), 2); len(hits) == 1 {
+				svc.healthPort, _ = strconv.Atoi(hits[0][1])
+			}
+		}
 		if spec.Build.Kind == yaml.ScalarNode {
 			svc.buildContext = normalizeDir(spec.Build.Value)
 		} else if svc.hasBuild {
@@ -975,6 +1008,9 @@ func readCompose(body, file string) ([]composeService, []string) {
 			if spec.Build.Decode(&build) == nil {
 				svc.buildContext, svc.dockerfile, svc.target = normalizeDir(build.Context), build.Dockerfile, build.Target
 			}
+		}
+		if devContainer(path.Join(dirOf(file), svc.buildContext, svc.dockerfile)) {
+			continue
 		}
 		svc.entrypoint, svc.omitted = composeWords(spec.Entrypoint)
 		if svc.omitted == "" {
@@ -1006,14 +1042,19 @@ func readCompose(body, file string) ([]composeService, []string) {
 		switch spec.Environment.Kind {
 		case yaml.SequenceNode:
 			for _, item := range spec.Environment.Content {
-				svc.setEnv(envPair(item.Value))
+				name, value := envPair(item.Value)
+				svc.setEnv(name, value, strings.Contains(item.Value, "="))
 			}
 		case yaml.MappingNode:
 			// YAML applies merge keys and gives explicit values priority.
-			var env map[string]string
+			var env map[string]*string
 			if spec.Environment.Decode(&env) == nil {
-				for _, name := range sortedEnvNames(env) {
-					svc.setEnv(name, env[name])
+				for _, name := range slices.Sorted(maps.Keys(env)) {
+					if value := env[name]; value != nil {
+						svc.setEnv(name, *value, true)
+					} else {
+						svc.setEnv(name, "", false)
+					}
 				}
 			}
 		}

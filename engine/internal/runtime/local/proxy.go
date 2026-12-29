@@ -402,6 +402,7 @@ func (r *Runtime) copyInto(ctx context.Context, id, path string, mode int64, bod
 // blocked" and not "did anything reach Stripe", and the second question is the
 // one somebody asks after an incident.
 type Decision struct {
+	Peer     string    `json:"peer,omitempty"`
 	Event    string    `json:"event"`
 	At       time.Time `json:"-"`
 	AtRaw    string    `json:"at"`

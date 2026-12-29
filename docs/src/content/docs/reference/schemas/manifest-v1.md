@@ -297,12 +297,13 @@ What the environment may do with one host. A rule is per host because that is th
 
 ## Environment variable
 
-One variable a service needs. The manifest declares the name and where the value comes from; it never holds the value itself, which is why the file is safe to commit.
+One variable a service needs. Choose one of value, from or public_url. Leave all three out to look up a secret by name.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `from` | string | no | The name the value is stored under, when it differs from the name the service reads. The service receives it under name. With scope set to service, this stored name is the one spelled as the service's own. Max length 256. |
 | `name` | string | **yes** | Max length 128, matches `^[A-Za-z_][A-Za-z0-9_.]*$`. |
+| `public_url` | boolean | no | Set this variable to the address a person opens for this web service, without a trailing slash. The runtime supplies it after choosing the port. Defaults to `false`. |
 | `required` | boolean | no | Whether the environment fails to start without it. Defaults to true, because a service silently missing configuration is the failure this product exists to prevent. Defaults to `true`. |
 | `sandbox` | boolean | no | Marks a credential that must be a sandbox one. The secrets subsystem refuses a value carrying a known live prefix, and the proxy trips a wire if one reaches the network anyway. Defaults to `false`. |
 | `scope` | `service` | no | Whose value this is. Leave it out for a value every service that declares the name shares. service makes it this service's own: it is looked up as the service's name in capitals with hyphens as underscores, two underscores, then the name, so the storage service's DATABASE_URL is looked up as STORAGE__DATABASE_URL and no other service receives it. A sandbox credential cannot be scoped, because the egress proxy holds one value per credential for the whole environment. |
@@ -676,8 +677,9 @@ One process the environment runs. A service is built from the repository, given 
 | `args` | list of string | no | Keep the image's entrypoint and pass these words as they are. Use either args or command. Max items 256. |
 | `build` | [Build](#build) | no | How to turn the service directory into an image. |
 | `command` | string | no | Run this line with /bin/sh -c in place of the image's start command. Max length 4096. |
+| `create_if_empty` | string | no | Run this command before migrate only when the app copy has no user tables. Requires migrate and a database. Max length 1024. |
 | `depends_on` | list of string | no | Services that must be ready first. A cycle is rejected at validation. Max items 50. |
-| `env` | list of [Environment variable](#environment-variable) | no | Names of environment variables this service needs. Names only. Values come from the secrets subsystem, and a name with no value anywhere fails with AF-SEC-001 rather than starting a service that will misbehave. Max items 200. |
+| `env` | list of [Environment variable](#environment-variable) | no | Settings for this service. Each entry names a secret, gives a plain value or requests the service's public address. Max items 200. |
 | `health_path` | string | no | HTTP path that reports readiness. A service is not considered up until this returns a 2xx or 3xx status. Defaults to `/`. Max length 512. |
 | `health_timeout` | string | no | How long to wait for readiness before failing with AF-RUN-004. On a cron service that calls a path, nothing is started, so it is how long af cron run waits for the route to answer (5m when absent). Defaults to `180s`. Matches `^[0-9]+(ms\|s\|m)$`. |
 | `kind` | `web`, `worker`, `cron` | no | What the service is. A web service gets a hostname and a readiness check; a worker gets neither; a cron service is invoked on a schedule instead of run continuously. Defaults to `web`. |

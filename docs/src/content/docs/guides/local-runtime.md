@@ -95,11 +95,14 @@ second image, no base image, and no package download.
 AF-RUN-004 Service web did not become ready within 3m0s.
 ```
 
-Readiness is an HTTP request to `health_path`, defaulting to `/`. Any status
-counts, including 500: readiness means the process is listening and routing,
-not that the application is healthy. A service answering 500 has started, and
-reporting it as never having started would send you to the runtime instead of
-to your own handler.
+An HTTP response on `health_path` tells the runtime that a service is
+listening. Before reporting success, `af up` also asks for the page you
+open, even if the health check uses a different path. It follows redirects
+only within the same origin. A login prompt or another 4xx response counts
+as a start. If the page keeps returning 5xx or never answers, the command
+fails. It shows the last HTTP status and page title when available.
+If the gateway refused a call from that service during a page request,
+the error names the host. Run `af net log` to see why.
 
 The usual cause is binding to `127.0.0.1` inside the container, which makes the
 service unreachable from anywhere including the check. Bind to `0.0.0.0`. `PORT`
@@ -160,6 +163,15 @@ AF-RUN-005 Service web exited with code 1 during startup.
 The last lines of its output come with the error. `af logs web` has the rest.
 The most common causes are a missing environment variable and a command that is
 correct for your shell but not for the image's.
+
+A start script that downloads a program can fail when the gateway blocks
+the download. When the gateway records a matching refusal, `af up` names
+the host. Use an image that already includes the program, or review the
+host and add an egress rule for it. Run `af net log` to see actual calls
+and `af net policy` to see the rules.
+
+If the app starts without an optional service, the result names it first
+and explains why it did not start.
 
 ## Ports
 

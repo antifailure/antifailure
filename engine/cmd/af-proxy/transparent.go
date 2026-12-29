@@ -117,6 +117,7 @@ func (p *proxy) serveTransparentTLS(conn net.Conn) {
 		Allowed: d.Allowed(), Via: "transparent", HostOnly: true,
 	}
 	if !d.Allowed() {
+		rec.Peer = peerIP(conn.RemoteAddr().String())
 		rec.Status = http.StatusForbidden
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
