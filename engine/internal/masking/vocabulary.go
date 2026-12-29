@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata" // zone names must resolve on a machine with no zoneinfo, or no zone is ever a member
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/text/language"
 )
 
@@ -40,16 +42,80 @@ func vocabularyKind(column string) string {
 	return ""
 }
 
+const ordinaryWhy = "Every value is an ordinary word such as a state or a type."
+
 // Older drafts wrote the sample verdict as a permanent preserve rule.
 // Recognize only the exact generated reason on a matching vocabulary.
 // A person's own decision, including a new reason, still wins.
-func sampledVocabularyRule(r Rule) bool {
-	if r.Transform != PreserveTransform || r.Table == "" || r.Type != "" || r.Link != "" {
+func draftedVocabularyRule(r Rule) bool {
+	if r.Transform != PreserveTransform || r.Table == "" || r.Column == "" || r.Type != "" || r.Link != "" {
 		return false
+	}
+	if r.Why == ordinaryWhy && !strings.ContainsAny(r.Table+r.Column, "*?") {
+		return true
 	}
 	kind := vocabularyKind(r.Column)
 	return kind != "" && r.Why == "Every sampled value is a "+kind+" from its standard set, which the application parses, "+
 		"so a generated value would not be a member; a "+kind+" names a convention, not a person."
+}
+
+// A status can describe a patient. Check the subject as well as
+// the column heading, including plurals such as patients.
+var privateSubjects = setOf(`patient hospital clinic doctor nurse debt loan arrears bankruptcy
+foreclosure creditworthiness delinquency defaulted family spouse death deceased crime arrest
+prison conviction belief vote election dismissal
+depression anxiety cancer psychiatric psychiatry psychology stress pain
+glucose cholesterol alcohol addiction substance probation parole custody risk
+password passwd passphrase pwd credential secret token apikey security answer`)
+
+// Stems find the other forms of a word, such as bankruptcies.
+var privateStems = strings.Fields(`bankrupt foreclos delinquen psych depress diagnos addict immigra crimin suicid debt loan arrest`)
+
+// foldedPrivate finds a private word in a name without separators, because
+// Postgres turns an unquoted LoanStatus into loanstatus. A short word can be
+// part of another one, as in trace, so it counts only at the start and with
+// four letters or more. A wrong hit masks a column that could have stayed.
+func foldedPrivate(name string) bool {
+	for _, words := range []map[string]bool{privateWords, privateSubjects} {
+		for word := range words {
+			switch {
+			case len(word) >= 6 && strings.Contains(name, word),
+				len(word) >= 4 && strings.HasPrefix(name, word):
+				return true
+			}
+		}
+	}
+	return slices.ContainsFunc(privateStems, func(stem string) bool { return strings.Contains(name, stem) })
+}
+
+func ordinaryColumn(t Table, c, cc ColumnInfo) bool {
+	if !plainText(t, c, cc) || c.Generated || c.Enum || c.partitionKey ||
+		inUnique(c) || hasColumn(t.PrimaryKey, c.Name) || c.ForeignKey != "" {
+		return false
+	}
+	// A custom type can print something quite different from what it stores.
+	if c.Type == "USER-DEFINED" && bareTypeName(c.SQLType) != "citext" && bareTypeName(c.DomainBase) != "citext" {
+		return false
+	}
+	return !privateVocabulary(t, c)
+}
+
+func privateVocabulary(t Table, c ColumnInfo) bool {
+	return t.privateRelative || privateVocabularyName(t.Schema) || privateVocabularyName(t.Name) ||
+		privateVocabularyName(c.Name) || !knownColumnName(c.Name)
+}
+
+func privateVocabularyName(name string) bool {
+	if privateTextName(name) {
+		return true
+	}
+	for _, word := range strings.FieldsFunc(snakeName(name), func(r rune) bool { return r < 'a' || r > 'z' }) {
+		singular := singularize(word)
+		if privateSubjects[word] || privateSubjects[singular] || privateWords[singular] || foldedPrivate(word) {
+			return true
+		}
+	}
+	return false
 }
 
 // A sample can disprove membership, but only the database can prove it.
@@ -102,6 +168,75 @@ func vocabularyEvidence(p CheckProber, t Table, c ColumnInfo, kind string) (stri
 		return "", false
 	}
 	return "Every non-null value is a standard " + kind + ".", true
+}
+
+// The batch runs in one implicit transaction, in one round trip. Keep
+// the settings local and never join a caller's transaction. No value or
+// database error leaves this function. A view might hide rows on its own.
+func ordinaryEvidence(p CheckProber, t Table, c, cc ColumnInfo) bool {
+	db, ok := p.(*postgresProber)
+	if !ok || db == nil || db.conn == nil || !ordinaryColumn(t, c, cc) {
+		return false
+	}
+	conn := db.conn.PgConn()
+	if conn.TxStatus() != 'I' {
+		return false
+	}
+	const limit = 60
+	query := fmt.Sprintf(`SELECT DISTINCT pg_catalog.left(%[1]s::text, 256) COLLATE pg_catalog."C"
+ FROM %[2]s WHERE %[1]s IS NOT NULL
+   AND EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid = $1::text::regclass
+               AND relkind IN ('r','p') AND NOT pg_catalog.row_security_active(oid))
+ LIMIT %[3]d`, quoteIdent(c.Name), alone(t)+t.Qualified(), limit+1)
+	var batch pgconn.Batch
+	ms := []byte(fmt.Sprint(db.timeout.Milliseconds()))
+	batch.ExecParams(`SELECT pg_catalog.set_config('transaction_read_only', 'on', true),
+ pg_catalog.set_config('statement_timeout', $1, true)`, [][]byte{ms}, nil, nil, nil)
+	batch.ExecParams(query, [][]byte{[]byte(t.Qualified())}, nil, nil, nil)
+	results, err := conn.ExecBatch(context.Background(), &batch).ReadAll()
+	if err != nil || len(results) != 2 || results[0].Err != nil || results[1].Err != nil {
+		return false
+	}
+	rows := results[1].Rows
+	if len(rows) == 0 || len(rows) > limit {
+		return false
+	}
+	words := wordsForColumn(c.Name)
+	for _, row := range rows {
+		if len(row) != 1 || row[0] == nil || !ordinaryValue(string(row[0]), words) {
+			return false
+		}
+	}
+	return true
+}
+
+// Check the spelling before folding case. An accent, an extra separator
+// or a non-ASCII lookalike must never disappear in normalization.
+var ordinaryForm = regexp.MustCompile(`^[A-Za-z]+([ ._-][A-Za-z]+){0,2}$`)
+
+func ordinaryValue(v string, words map[string]bool) bool {
+	return v == "" || len(v) <= 40 && ordinaryForm.MatchString(v) && ordinarySequence(v, 3, words)
+}
+
+// Try a capital as a boundary only after a complete word. This admits
+// mixed case within a word and acronyms such as APIRequest.
+func ordinarySequence(s string, left int, words map[string]bool) bool {
+	lower := strings.ToLower(s)
+	if words[lower] {
+		return true
+	}
+	if left == 1 {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if !isASCIILetter(s[i]) {
+			return words[lower[:i]] && ordinarySequence(s[i+1:], left-1, words)
+		}
+		if s[i] >= 'A' && s[i] <= 'Z' && words[lower[:i]] && ordinarySequence(s[i:], left-1, words) {
+			return true
+		}
+	}
+	return false
 }
 
 // Accept the common language, script and region forms. A personal name

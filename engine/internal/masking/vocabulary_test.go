@@ -202,7 +202,7 @@ func TestThePresetOnlyAppliesToASupabaseCatalog(t *testing.T) {
 }
 
 func TestVocabularyRequiresDatabase(t *testing.T) {
-	for name, value := range map[string]string{"currency": "USD", "country_code": "us", "time_zone": "UTC", "locale": "fr_FR"} {
+	for name, value := range map[string]string{"currency": "USD", "country_code": "us", "time_zone": "UTC", "locale": "fr_FR", "status": "pending"} {
 		require.Equal(t, "nullify", reviewDecision(t, name, []string{value}).Transform, name)
 		tables := []masking.Table{tableOf("public", "items", textCol(name))}
 		a := assignIn(t, nil, masking.NewPostgresProber(nil), tables, "public", "items", name)

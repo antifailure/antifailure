@@ -307,9 +307,9 @@ func TestShapeSamplingPartitionsAndSparseEnds(t *testing.T) {
 	require.Equal(t, "nullify", a.Transform)
 	require.Contains(t, a.Why, "prose")
 	require.Equal(t, "nullify", assignIn(t, nil, p, catalog, "public", "samples", "sparse").Transform)
-	for _, name := range []string{"empty_sample", "blanks"} {
-		require.Equal(t, "nullify", assignIn(t, nil, p, catalog, "public", name, "v").Transform)
-	}
+	require.Equal(t, "nullify", assignIn(t, nil, p, catalog, "public", "empty_sample", "v").Transform)
+	// An empty string is a non-null value and can stay empty.
+	require.Equal(t, "preserve", assignIn(t, nil, p, catalog, "public", "blanks", "v").Transform)
 	for _, name := range []string{"status", "currency", "country_code"} {
 		require.Equal(t, "preserve", assignIn(t, nil, p, catalog, "public", "codes", name).Transform)
 	}

@@ -8,8 +8,8 @@ import (
 	"unicode/utf8"
 )
 
-// A column no rule names is replaced, whatever text it holds and whether or not
-// it accepts NULL.
+// Text no rule names is replaced unless the database proves it belongs
+// to a fixed vocabulary.
 //
 // It used to be emptied only when it accepts NULL. A NOT NULL column was copied
 // as it was, with a line in the plan saying so, and the plan of a real
@@ -25,7 +25,8 @@ import (
 // masked by string_fpe or postcode.
 // 3 emptied nullable text and changed the shape of other text without a rule.
 // 4 could expose short lists of answers and produce real-looking values.
-const DefaultsVersion = 5
+// 5 could erase ordinary words such as order states.
+const DefaultsVersion = 6
 
 const chunkedWhy = "The indexed table is too large for a whole table swap or has no row estimate. With string_remap the length can change and digits can become letters."
 

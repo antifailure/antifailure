@@ -245,7 +245,7 @@ func NewRuleSet(rules []Rule) (*RuleSet, error) {
 		if err := r.compile(); err != nil {
 			return nil, err
 		}
-		if sampledVocabularyRule(r) {
+		if draftedVocabularyRule(r) {
 			continue
 		}
 		// A user rule that is a drafted placeholder for a platform table
@@ -692,12 +692,18 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 
 			// Only evidence that the values form a vocabulary can keep them.
 			if a.Transform == "" && !a.Matched && rs.prober != nil {
+				var why string
+				var proven bool
 				if kind := vocabularyKind(c.Name); kind != "" && looksSensitive(cc) && !isJSON(cc) {
-					if why, ok := vocabularyEvidence(rs.prober, t, c, kind); ok {
-						a.Transform, a.Link, a.Why = PreserveTransform, "", why
-						a.vocabulary = true
-						a.FromDefault, a.Matched = true, true
-					}
+					why, proven = vocabularyEvidence(rs.prober, t, c, kind)
+				}
+				if !proven && !savedShape && ordinaryEvidence(rs.prober, t, c, cc) {
+					why, proven = ordinaryWhy, true
+				}
+				if proven {
+					a.Transform, a.Link, a.Why = PreserveTransform, "", why
+					a.vocabulary = true
+					a.FromDefault, a.Matched = true, true
 				}
 			}
 			if a.Transform == "" && !knownStructural(cc) {
