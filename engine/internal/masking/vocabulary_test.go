@@ -1,6 +1,7 @@
 package masking_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -82,6 +83,26 @@ func TestAVocabularyColumnIsKeptOnlyWhenEveryValueIsAMember(t *testing.T) {
 		bad := append(append([]string{}, tc.values...), "not-a-member-123")
 		a = assignIn(t, nil, sampling(bad...), tables, "public", "brands", tc.col)
 		require.NotEqual(t, masking.PreserveTransform, a.Transform, tc.col+" with a non member")
+	}
+}
+
+// Payment services write codes in small letters, and an emptied currency stops
+// an app that needs one.
+func TestACodeInSmallLettersIsKept(t *testing.T) {
+	for _, tc := range []struct {
+		col, values string
+		kept        bool
+	}{
+		{"currency", "usd eur", true},
+		{"currency", "usd EUR", true},
+		{"country_code", "us de", true},
+		{"currency", "usd Eur", false},
+		{"currency", "usd ann", false},
+		{"country_code", "us xx", false},
+	} {
+		tables := []masking.Table{tableOf("public", "invoices", textCol(tc.col))}
+		a := assignIn(t, nil, sampling(strings.Fields(tc.values)...), tables, "public", "invoices", tc.col)
+		require.Equal(t, tc.kept, a.Transform == masking.PreserveTransform, tc)
 	}
 }
 

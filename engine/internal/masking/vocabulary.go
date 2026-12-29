@@ -69,11 +69,20 @@ func vocabularyMember(kind, v string) bool {
 	case "locale":
 		return bcp47.MatchString(v)
 	case "currency":
-		return iso4217[v]
+		return iso4217[oneCase(v)]
 	case "country code":
-		return iso3166[v]
+		return iso3166[oneCase(v)]
 	}
 	return false
+}
+
+// oneCase is a code in the capitals its standard uses. Payment services write
+// usd and us. A mix such as Usd is no known way to write one and stays as it is.
+func oneCase(v string) string {
+	if v == strings.ToLower(v) {
+		return strings.ToUpper(v)
+	}
+	return v
 }
 
 var iso4217 = setOf(`AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD

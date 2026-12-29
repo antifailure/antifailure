@@ -1584,8 +1584,9 @@ uses this app copy's database when one is running, and your source database
 otherwise.
 
 A column it recognizes, such as an email address, gets a matching rule.
-For other Postgres text it usually scrambles the value. Its length, punctuation
-and which rows are equal stay visible. Use nullify to empty a nullable column.
+Other Postgres text can be scrambled in place if a sample looks like codes
+and passes the privacy checks. Length, punctuation and equal rows stay
+visible. Use nullify to empty a nullable column.
 Numbers, times and UUIDs usually keep their values.
 
 It does not replace an existing masking.yaml unless you add --force.

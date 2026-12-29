@@ -247,7 +247,8 @@ A running environment keeps its database. Replace it with `af down`, then
 
 A text column named `timezone`, `time_zone`, `tz`, `locale`, `currency`,
 `currency_code` or `country_code` is kept only if every sampled value is a real
-time zone, locale, currency or country code.
+time zone, locale, currency or country code. A code such as `usd` counts in small
+letters too.
 
 ## Columns the plan refuses
 
