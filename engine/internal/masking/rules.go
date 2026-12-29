@@ -855,8 +855,48 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 		out = adoptParentTransforms(out)
 		out = deferReferenceProblems(out)
 	}
+	for i := range out {
+		fitBuiltin(&out[i])
+	}
 	finishShapes(out)
 	return out
+}
+
+// A replacement that is longer than the column stops the write, so use one
+// that fits. Changing one side of a join or a rule already proved against a
+// check would invalidate the plan.
+func fitBuiltin(a *Assignment) {
+	name := a.Transform
+	if a.cascaded != "" {
+		name = a.cascaded
+	}
+	inner := strings.TrimPrefix(name, "each:")
+	width := builtinWidth[inner]
+	if width == 0 || a.userRule() || a.Problem != "" {
+		return
+	}
+	c := a.Column
+	limit, bounded := charLimit(c)
+	if !bounded || limit >= width {
+		return
+	}
+	parent := slices.ContainsFunc(a.Table.ReferencedBy, func(ref Reference) bool { return hasColumn(ref.ParentColumns, c.Name) })
+	if parent || a.cascaded != "" || c.ForeignKey != "" || len(a.Table.ChecksOn(c.Name)) > 0 ||
+		c.Domain || inUnique(c) && limit < remapShort {
+		// No other replacement is safe here, and most values may still fit.
+		return
+	}
+	replacement := "free_text"
+	if inUnique(c) {
+		replacement = "string_remap"
+	} else if c.Nullable {
+		replacement = "nullify"
+	}
+	if inner != name && replacement != "nullify" {
+		replacement = "each:" + replacement
+	}
+	a.Transform, a.Link = replacement, replacement
+	a.Why = fmt.Sprintf("%s can write %d characters. Only %d fit, so this column uses %s.", name, width, limit, replacement)
 }
 
 // checkFeasible records why an assignment cannot be carried out.

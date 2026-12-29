@@ -86,7 +86,7 @@ CREATE TABLE events (kind text);
 INSERT INTO events SELECT 'view' FROM generate_series(1,3000);
 CREATE TABLE people (last_name text, nickname text);
 INSERT INTO people VALUES ('Card','Card');
-CREATE TABLE x (label text, state text, detail text, health_status text, "paymentMethod" text);
+CREATE TABLE x (label text, state text, stage text, health_status text, "paymentMethod" text);
 INSERT INTO x VALUES ('card','Mobile','paid','high','creditCard');
 CREATE TABLE patients (kind text);
 INSERT INTO patients VALUES ('view');`)
@@ -96,7 +96,7 @@ INSERT INTO patients VALUES ('view');`)
 	p := masking.NewPostgresProber(conn)
 	got, plan := planWithSample(t, p, nil, tables...)
 	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
-	for _, key := range []string{"payments.method", "events.kind", "x.detail", "x.paymentMethod"} {
+	for _, key := range []string{"payments.method", "events.kind", "x.stage", "x.paymentMethod"} {
 		require.Equal(t, masking.PreserveTransform, got[key].Transform, key)
 		require.Equal(t, "Every value is an ordinary word such as a state or a type.", got[key].Why, key)
 	}
@@ -111,7 +111,7 @@ INSERT INTO patients VALUES ('view');`)
 	require.False(t, result.Refused)
 	require.EqualValues(t, 1, queryOne(t, conn, "SELECT count(*) FROM people WHERE last_name <> 'Card' AND nickname IS NULL"))
 	require.EqualValues(t, 1, queryOne(t, conn, `SELECT count(*) FROM x WHERE label IS NULL AND state IS NULL
- AND health_status IS NULL AND detail='paid' AND "paymentMethod"='creditCard'`))
+ AND health_status IS NULL AND stage='paid' AND "paymentMethod"='creditCard'`))
 	require.EqualValues(t, 1, queryOne(t, conn, "SELECT count(*) FROM patients WHERE kind IS NULL"))
 	require.EqualValues(t, 3000, queryOne(t, conn, "SELECT count(*) FROM events WHERE kind='view'"))
 	_, err = conn.Exec(ctx, `CREATE TYPE pay_method AS ENUM ('card');

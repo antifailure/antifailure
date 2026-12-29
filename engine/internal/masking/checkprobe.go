@@ -20,6 +20,7 @@ type CheckResult struct {
 	Rejected int     // how many of the provided values (by position) made a check false or could not be stored
 	Total    int     // len(values)
 	Failing  *string // one rejected value, only when wantExample is true; never a real value or derived from one
+	partial  bool    // some rows were outside the multi-column check
 }
 
 // CheckProber is an interface for evaluating CHECK constraints against

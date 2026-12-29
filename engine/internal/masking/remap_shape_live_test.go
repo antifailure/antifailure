@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
@@ -292,7 +293,7 @@ func TestShapeSamplingPartitionsAndSparseEnds(t *testing.T) {
    CASE WHEN i BETWEEN 100 AND 106 THEN 'short-'||i END
  FROM generate_series(1,10000) i;
  CREATE TABLE empty_sample(v text);
- CREATE TABLE blanks(v text);
+ CREATE TABLE blanks(label text);
  INSERT INTO blanks SELECT CASE WHEN i%2=0 THEN '' END FROM generate_series(1,100) i;
  CREATE TABLE codes (status text CHECK (status IN ('open','closed')), country_code text, currency text);
  INSERT INTO codes VALUES ('open','GB','GBP'),('closed','US','USD');`)
@@ -309,7 +310,7 @@ func TestShapeSamplingPartitionsAndSparseEnds(t *testing.T) {
 	require.Equal(t, "nullify", assignIn(t, nil, p, catalog, "public", "samples", "sparse").Transform)
 	require.Equal(t, "nullify", assignIn(t, nil, p, catalog, "public", "empty_sample", "v").Transform)
 	// An empty string is a non-null value and can stay empty.
-	require.Equal(t, "preserve", assignIn(t, nil, p, catalog, "public", "blanks", "v").Transform)
+	require.Equal(t, "preserve", assignIn(t, nil, p, catalog, "public", "blanks", "label").Transform)
 	for _, name := range []string{"status", "currency", "country_code"} {
 		require.Equal(t, "preserve", assignIn(t, nil, p, catalog, "public", "codes", name).Transform)
 	}
@@ -503,6 +504,73 @@ FROM (SELECT i, 'BOX'||i AS v FROM generate_series(101,360) i) codes;`)
  AND counted IS NULL AND paired IS NULL AND tagged IS NULL
  AND length(required_code) = 6 AND required_code <> 'TILE7X'`))
 	require.Equal(t, int64(1), queryOne(t, conn, "SELECT count(*) FROM tiles WHERE id=361 AND flexible ~ '^[a-z]{16}$'"))
+}
+
+func maskSampledTable(t *testing.T, conn *pgx.Conn) map[string]masking.Assignment {
+	t.Helper()
+	tables, err := masking.ReadCatalog(t.Context(), conn)
+	require.NoError(t, err)
+	got, plan := planWithSample(t, masking.NewPostgresProber(conn), nil, tables...)
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	result, err := exec.Apply(t.Context(), conn, plan)
+	require.NoError(t, err)
+	require.False(t, result.Refused)
+	return got
+}
+
+func TestCodeViewRefresh(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE q (id int PRIMARY KEY, v text, w text, other text);
+INSERT INTO q SELECT i, x, x, i::text FROM
+ (SELECT i, CASE WHEN i=3000 THEN '12.50' ELSE (1000+i)::text END x FROM generate_series(1,5000) i) s;
+CREATE VIEW via AS SELECT w FROM q;
+CREATE VIEW plain AS SELECT other FROM q;
+CREATE MATERIALIZED VIEW direct_sum AS SELECT sum(v::numeric) AS n FROM q;
+CREATE MATERIALIZED VIEW indirect_sum AS SELECT sum(w::numeric) AS n FROM via;`)
+	defer done()
+	got := maskSampledTable(t, conn)
+	require.Equal(t, shapeMode, got["q.other"].Transform)
+	require.EqualValues(t, 1, queryOne(t, conn, "SELECT count(*) FROM direct_sum d, indirect_sum i WHERE d.n IS NULL AND i.n IS NULL"))
+}
+
+func TestCodeCheckExemptRows(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE q (id int PRIMARY KEY, v text, CHECK (id < 1000 OR v ~ '[0-9]'));
+INSERT INTO q SELECT i, CASE WHEN i=3000 THEN 'PO-7X' ELSE 'PO-'||(100000+i) END FROM generate_series(1,5000) i;
+CREATE TABLE small_q (LIKE q INCLUDING ALL);
+INSERT INTO small_q SELECT * FROM q WHERE id <= 200;`)
+	defer done()
+	got := maskSampledTable(t, conn)
+	require.Equal(t, shapeMode, got["small_q.v"].Transform)
+	require.EqualValues(t, 5000, queryOne(t, conn, "SELECT count(*) FROM q WHERE v IS NULL"))
+}
+
+func TestCodeWholeRowIndex(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE q (id int PRIMARY KEY, v text, other text);
+INSERT INTO q SELECT i, CASE WHEN i=3000 THEN '12.50' ELSE (1000+i)::text END, i::text FROM generate_series(1,5000) i;
+CREATE FUNCTION amount(q) RETURNS numeric IMMUTABLE LANGUAGE sql AS 'SELECT ($1).v::numeric';
+CREATE INDEX ON q (amount(q));`)
+	defer done()
+	got := maskSampledTable(t, conn)
+	require.True(t, got["q.other"].Column.ShapeBlocked)
+	require.EqualValues(t, 5000, queryOne(t, conn, "SELECT count(*) FROM q WHERE v IS NULL AND other IS NULL"))
+}
+
+func TestShortBuiltinCopy(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE contacts (id int PRIMARY KEY, workemail varchar(20) NOT NULL, work_email varchar(30) NOT NULL UNIQUE,
+ email varchar(31) NOT NULL, photo_url varchar(20), firstname varchar(2) NOT NULL);
+INSERT INTO contacts VALUES (1,'x@y.test','x+t@y.test','x+t@y.test','https://x.test','AB');`)
+	defer done()
+	got := maskSampledTable(t, conn)
+	require.Equal(t, "free_text", got["contacts.workemail"].Transform)
+	require.Equal(t, "string_remap", got["contacts.work_email"].Transform)
+	require.Equal(t, "email", got["contacts.email"].Transform)
+	require.EqualValues(t, 1, queryOne(t, conn, `SELECT count(*) FROM contacts WHERE workemail <> 'x@y.test'
+ AND work_email ~ '^[a-z]{16}$' AND length(email)=31 AND photo_url IS NULL AND firstname <> 'AB'`))
 }
 
 func TestNumberedCodeExpressionInputs(t *testing.T) {

@@ -382,14 +382,40 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 	return out, nil
 }
 
+// An expression index like lower(email) also depends on the table itself.
+// When it names columns too, check for a whole-row variable in either expression.
+const indexReadsColumn = `a.attnum = ANY(idx.indkey) OR EXISTS (
+  SELECT 1 FROM pg_depend d
+  WHERE d.classid = 'pg_class'::regclass AND d.objid = idx.indexrelid
+    AND d.refclassid = 'pg_class'::regclass AND d.refobjid = idx.indrelid
+    AND (d.refobjsubid = a.attnum OR d.refobjsubid = 0 AND
+         (idx.indexprs::text LIKE '%:varattno 0 %' OR idx.indpred::text LIKE '%:varattno 0 %'
+          OR NOT EXISTS (SELECT FROM pg_depend col
+            WHERE col.classid = d.classid AND col.objid = d.objid AND col.refclassid = d.refclassid
+              AND col.refobjid = d.refobjid AND col.refobjsubid > 0))))`
+
 // A leaf may have its own indexes or be partitioned on a different key.
 // Match by name on the root, since physical column numbers can differ.
 // An expression partition key has a zero slot. In that case avoid shape
 // on the entire relation rather than guessing which columns feed it.
 func readShapeRestrictions(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
 	rows, err := conn.Query(ctx, `
-WITH restricted AS (
-  SELECT pt.partrelid AS relid, a.attname, pt.partstrat IN ('r', 'l') AS block_shape, true AS is_key
+WITH RECURSIVE view_inputs(relid, attnum) AS (
+  /* Only materialized views are refreshed. UNION visits each input once. */
+  SELECT oid, 0 FROM pg_class WHERE relkind = 'm'
+  UNION
+  SELECT d.refobjid, d.refobjsubid
+  FROM view_inputs v
+  JOIN pg_rewrite rw ON rw.ev_class = v.relid AND rw.ev_type = '1'
+  JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = rw.oid
+  WHERE d.refclassid = 'pg_class'::regclass AND d.refobjid <> v.relid
+), restricted AS (
+  SELECT v.relid, a.attname, true AS block_shape, false AS is_key
+  FROM view_inputs v
+  JOIN pg_attribute a ON a.attrelid = v.relid AND v.attnum IN (0, a.attnum)
+  WHERE a.attnum > 0 AND NOT a.attisdropped
+  UNION
+  SELECT pt.partrelid, a.attname, pt.partstrat IN ('r', 'l'), true
   FROM pg_partitioned_table pt
   JOIN pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum > 0 AND NOT a.attisdropped
   WHERE a.attnum = ANY(pt.partattrs) OR 0 = ANY(pt.partattrs)
@@ -409,18 +435,14 @@ WITH restricted AS (
     WHERE co.oid = ANY(idx.indcollation) AND NOT co.collisdeterministic) AS nondeterministic) coll
   WHERE (idx.indexprs IS NOT NULL OR idx.indpred IS NOT NULL OR idx.indisexclusion OR nondeterministic
          OR (cl.relispartition AND idx.indisunique))
-    AND (a.attnum = ANY(idx.indkey) OR EXISTS (
-           SELECT 1 FROM pg_depend d
-           WHERE d.classid = 'pg_class'::regclass AND d.objid = idx.indexrelid
-             AND d.refclassid = 'pg_class'::regclass AND d.refobjid = idx.indrelid
-             AND d.refobjsubid = a.attnum))
+    AND (`+indexReadsColumn+`)
   UNION
   SELECT def.adrelid, a.attname, true, false
   FROM pg_attrdef def
   JOIN pg_attribute dest ON dest.attrelid = def.adrelid AND dest.attnum = def.adnum
   JOIN pg_depend d ON d.classid = 'pg_attrdef'::regclass AND d.objid = def.oid
                   AND d.refclassid = 'pg_class'::regclass AND d.refobjid = def.adrelid
-  JOIN pg_attribute a ON a.attrelid = def.adrelid AND a.attnum = d.refobjsubid
+  JOIN pg_attribute a ON a.attrelid = def.adrelid AND d.refobjsubid IN (0, a.attnum)
   WHERE dest.attgenerated <> '' AND a.attnum > 0 AND a.attnum <> def.adnum
   UNION
   /* A check local to a partition is absent from the root's proof. */
@@ -579,18 +601,14 @@ WHERE idx.indisunique AND array_length(idx.indkey::int[], 1) = 1
 // index depends on it, so both are asked.
 func readInUnique(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
 	rows, err := conn.Query(ctx, `
-SELECT DISTINCT ns.nspname, cl.relname, att.attname
+SELECT DISTINCT ns.nspname, cl.relname, a.attname
 FROM pg_index idx
 JOIN pg_class cl ON cl.oid = idx.indrelid
 JOIN pg_namespace ns ON ns.oid = cl.relnamespace
-JOIN pg_attribute att ON att.attrelid = idx.indrelid AND att.attnum > 0
+JOIN pg_attribute a ON a.attrelid = idx.indrelid AND a.attnum > 0 AND NOT a.attisdropped
 WHERE idx.indisunique
   AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
-  AND (att.attnum = ANY (idx.indkey::int2[])
-       OR EXISTS (SELECT 1 FROM pg_depend d
-                  WHERE d.classid = 'pg_class'::regclass AND d.objid = idx.indexrelid
-                    AND d.refclassid = 'pg_class'::regclass AND d.refobjid = idx.indrelid
-                    AND d.refobjsubid = att.attnum))`)
+  AND (`+indexReadsColumn+`)`)
 	if err != nil {
 		return fmt.Errorf("masking: reading unique indexes: %w", err)
 	}

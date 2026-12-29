@@ -27,7 +27,8 @@ import (
 // 4 could expose short lists of answers and produce real-looking values.
 // 5 could erase ordinary words such as order states.
 // 6 changed even a shared business prefix on numbered codes.
-const DefaultsVersion = 7
+// 7 could keep the digit count of a private measurement.
+const DefaultsVersion = 8
 
 const chunkedWhy = "The indexed table is too large for a whole table swap or has no row estimate. With string_remap the length can change and digits can become letters."
 
@@ -139,7 +140,7 @@ func hideShape(a *Assignment, c ColumnInfo, p CheckProber, probeKey *Key) string
 		return prose
 	}
 	if c.ShapeBlocked {
-		return " A key, index, generated column, constraint or collation rules out keeping the format."
+		return " A key, index, generated column, materialized view, constraint or collation rules out keeping the format."
 	}
 	limit, limited := charLimit(c)
 	if limited && limit < remapShort {

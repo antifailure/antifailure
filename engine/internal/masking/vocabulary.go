@@ -71,18 +71,24 @@ password passwd passphrase pwd credential secret token apikey security answer`)
 // Stems find the other forms of a word, such as bankruptcies.
 var privateStems = strings.Fields(`bankrupt foreclos delinquen psych depress diagnos addict immigra crimin suicid debt loan arrest`)
 
-// foldedPrivate finds a private word in a name without separators, because
-// Postgres turns an unquoted LoanStatus into loanstatus. A short word can be
-// part of another one, as in trace, so it counts only at the start and with
-// four letters or more. A wrong hit masks a column that could have stayed.
-func foldedPrivate(name string) bool {
-	for _, words := range []map[string]bool{privateWords, privateSubjects} {
-		for word := range words {
-			switch {
-			case len(word) >= 6 && strings.Contains(name, word),
-				len(word) >= 4 && strings.HasPrefix(name, word):
-				return true
-			}
+// Postgres folds unquoted names together. A digit makes even a short
+// term like cd4 distinctive. Short prefixes alone can mislead (bloodhound).
+func foldedPrivate(name string, vocabulary bool) bool {
+	for word := range privateWords {
+		if !vocabulary && word == "origin" && strings.Contains(name, "original") {
+			continue
+		}
+		if strings.Contains(name, word) && (len(word) >= 6 || strings.ContainsAny(word, "0123456789")) ||
+			vocabulary && len(word) >= 4 && strings.HasPrefix(name, word) {
+			return true
+		}
+	}
+	if !vocabulary {
+		return false
+	}
+	for word := range privateSubjects {
+		if len(word) >= 6 && strings.Contains(name, word) || len(word) >= 4 && strings.HasPrefix(name, word) {
+			return true
 		}
 	}
 	return slices.ContainsFunc(privateStems, func(stem string) bool { return strings.Contains(name, stem) })
@@ -111,7 +117,7 @@ func privateVocabularyName(name string) bool {
 	}
 	for _, word := range strings.FieldsFunc(snakeName(name), func(r rune) bool { return r < 'a' || r > 'z' }) {
 		singular := singularize(word)
-		if privateSubjects[word] || privateSubjects[singular] || privateWords[singular] || foldedPrivate(word) {
+		if privateSubjects[word] || privateSubjects[singular] || privateWords[singular] || foldedPrivate(word, true) {
 			return true
 		}
 	}

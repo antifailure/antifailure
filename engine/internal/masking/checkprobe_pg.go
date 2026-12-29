@@ -170,6 +170,7 @@ func (p *postgresProber) Evaluate(ctx context.Context, t Table, column ColumnInf
 		return CheckResult{}, fmt.Errorf("masking: setting statement timeout: %w", err)
 	}
 
+	var partial bool
 	for _, check := range checks {
 		if check.Expr == "" {
 			return CheckResult{}, &UnprovableError{Reason: "the constraint expression was not read from the catalog"}
@@ -200,9 +201,10 @@ func (p *postgresProber) Evaluate(ctx context.Context, t Table, column ColumnInf
 		if !res.OK {
 			return res, nil
 		}
+		partial = partial || res.partial
 	}
 
-	return CheckResult{OK: true, Rejected: 0, Total: len(values)}, nil
+	return CheckResult{OK: true, Total: len(values), partial: partial}, nil
 }
 
 // CallShape describes a function call found in a CHECK expression.
@@ -621,21 +623,26 @@ func (p *postgresProber) evalMultiColumn(ctx context.Context, tx pgx.Tx, t Table
 	// so which generated value fails says something about those rows. No
 	// example is ever returned here, whatever the caller asked for.
 	_ = wantExample
-	const exampleSelect = "NULL"
+	// One extra row tells us whether the first 200 cover the table.
 	query := fmt.Sprintf(
-		"WITH checked AS (SELECT g.v, g.n, CASE WHEN g.v IS NULL THEN (SELECT (%s) IS FALSE FROM (SELECT %s, NULL::%s AS %s) z) WHEN NOT pg_input_is_valid(g.v, '%s') THEN true ELSE (SELECT (%s) IS FALSE FROM (SELECT %s, g.v::%s AS %s) z) END AS bad FROM (SELECT %s FROM %s LIMIT 200) r CROSS JOIN (SELECT v, n FROM unnest($1::text[]) WITH ORDINALITY AS u(v, n)) g) SELECT count(DISTINCT n) FILTER (WHERE bad), count(DISTINCT n), %s FROM checked",
-		check.Expr, otherColsStr, sqlType, colIdent, sqlTypeQuoted, check.Expr, otherColsStr, sqlType, colIdent, otherColsStr, t.Qualified(), exampleSelect)
+		`WITH sample AS (SELECT %s FROM %s LIMIT 201), checked AS (
+ SELECT g.n, CASE WHEN g.v IS NULL THEN (SELECT (%s) IS FALSE FROM (SELECT %s, NULL::%s AS %s) z)
+                  WHEN NOT pg_input_is_valid(g.v, '%s') THEN true
+                  ELSE (SELECT (%s) IS FALSE FROM (SELECT %s, g.v::%s AS %s) z) END AS bad
+ FROM (SELECT * FROM sample LIMIT 200) r CROSS JOIN unnest($1::text[]) WITH ORDINALITY AS g(v, n))
+ SELECT count(DISTINCT n) FILTER (WHERE bad), count(DISTINCT n), EXISTS (SELECT FROM sample OFFSET 200) FROM checked`,
+		otherColsStr, t.Qualified(), check.Expr, otherColsStr, sqlType, colIdent, sqlTypeQuoted, check.Expr, otherColsStr, sqlType, colIdent)
 
 	var rejected, total int
-	var failing sql.NullString
-	err = tx.QueryRow(ctx, query, values).Scan(&rejected, &total, &failing)
+	var partial bool
+	err = tx.QueryRow(ctx, query, values).Scan(&rejected, &total, &partial)
 	if err != nil {
 		return CheckResult{}, wrapPgError(err, fmt.Sprintf("masking: evaluating multi column check %s", check.Name))
 	}
 	if rejected > 0 {
 		return CheckResult{OK: false, Rejected: rejected, Total: total}, nil
 	}
-	return CheckResult{OK: true, Rejected: 0, Total: total}, nil
+	return CheckResult{OK: true, Total: total, partial: partial}, nil
 }
 
 // wrapPgError wraps a *pgconn.PgError without including any value in the message.

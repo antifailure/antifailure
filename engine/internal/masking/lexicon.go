@@ -13,6 +13,31 @@ package masking
 // defence if an application under test somehow reaches a real mail provider.
 const syntheticDomain = "example.test"
 
+// Room for a replacement that can grow. A sample can miss a plus tag,
+// a long name or an IPv6 address.
+var builtinWidth = map[string]int{
+	"string_remap": remapShort,
+	"email":        13 + len("+xxxx@") + len(syntheticDomain),
+	"url":          len("postgresql://") + 13 + 1 + len(syntheticDomain),
+	"ip":           len("2001:db8:0000:0000:0000:0000:0000:0000"),
+	"username":     longest(givenNames) + 1 + 8,
+	"first_name":   longest(givenNames),
+	"last_name":    longest(familyNames),
+	"name":         longest(givenNames) + len(" A. ") + longest(familyNames),
+	"address":      len("999  ") + longest(streetNames) + longest(streetTypes),
+	"city":         longest(cityNames),
+	"company":      longest(companyPrefixes) + 1 + longest(companySuffixes),
+	"empty_json":   2,
+}
+
+func longest(words []string) int {
+	n := 0
+	for _, word := range words {
+		n = max(n, len(word))
+	}
+	return n
+}
+
 // givenNames and familyNames produce recognisably fake but plausibly shaped
 // names, so that a user interface built for real names still looks right.
 var givenNames = []string{

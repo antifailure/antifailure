@@ -90,7 +90,7 @@ func fewValues(s shapeStats) bool {
 
 var privateWords = setOf(`health healthcare medical medicine diagnosis diagnoses diagnosed diagnostic religious religion religions faith
  pin passcode pay wage wages viral covid covid19 std orientation gay lesbian transgender abortion asylum felon felony
- bp cd4 weight bmi hba1c result results lgbt lgbtq refugee mental
+ bp cd4 weight bmi hba1c egfr phq9 pincode result results lgbt lgbtq refugee mental
  smoker smoking suicidal suicide geschlecht konfession familienstand
  politics political politician sex sexual sexuality gender origin origins ethnic ethnicity ethnicities criminal conviction convictions
  union unions unionized unionised income salary race races racial disability disabilities disabled marital nationality nationalities citizen citizens
@@ -112,7 +112,7 @@ var personNames = setOf(`patient customer contact user employee client member pe
 
 // Long stems also cover names folded to one word by Postgres. Short
 // words such as race, sex and HIV must have boundaries.
-var sensitiveStems = strings.Fields(`medical health marital sexual religio ethnic diagnos disabilit pregnan
+var sensitiveStems = strings.Fields(`medical health marital sexual religio ethnic diagnos disabilit pregnan viral egfr
  medicat allerg nationality surname firstname lastname fullname dateofbirth birthdate
  street address hivstatus hivpositive patientname customername contactname symptom prescription disease krankheit gesundheit malattia enfermedad salari`)
 
@@ -151,6 +151,9 @@ func privateTextName(name string) bool {
 	// A capital inside a word can look like a boundary, as in HbA1C.
 	// Try each part alone and with those that follow it.
 	parts := strings.Split(normalized, "_")
+	if foldedPrivate(strings.Join(parts, ""), false) {
+		return true
+	}
 	for i := range parts {
 		joined := ""
 		for _, part := range parts[i:] {

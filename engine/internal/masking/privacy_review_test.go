@@ -126,6 +126,29 @@ func TestReviewNameRules(t *testing.T) {
 	require.Equal(t, "preserve", c.Transform)
 }
 
+func TestShortBuiltinKey(t *testing.T) {
+	c := masking.ColumnInfo{Name: "workemail", Type: "character varying", SQLType: "varchar(15)", Unique: true}
+	table := tableOf("public", "contacts", c)
+	got, plan := planOne(t, nil, table)
+	require.True(t, plan.Runnable())
+	require.Equal(t, "email", got["contacts.workemail"].Transform)
+	got, plan = planOne(t, []masking.Rule{{Column: c.Name, Transform: "hash_hex"}}, table)
+	require.True(t, plan.Runnable())
+	require.Equal(t, "hash_hex", got["contacts.workemail"].Transform)
+}
+
+func TestPrivateJoinedCodes(t *testing.T) {
+	codes := reviewCodes(40)
+	for _, word := range strings.Fields("cd4count labresult viralload weightkg egfr phq9 hba1cvalue patienthba1c pincode") {
+		for _, name := range []string{word, "last" + word + "reading"} {
+			require.Equal(t, "nullify", reviewDecision(t, name, codes).Transform, name)
+		}
+	}
+	for _, name := range strings.Fields("accounts discount counter shippingcode original_value trace bloodhound") {
+		require.Equal(t, shapeMode, reviewDecision(t, name, codes).Transform, name)
+	}
+}
+
 func TestReviewSensitiveWords(t *testing.T) {
 	for _, column := range strings.Fields(`medicalnotes healthstatus maritalstatus sexualorientation HIVstatus patientHIVStatus medical_notes
  religioncode ethnicgroup diagnosiscode disabilitytype pregnancydate medicationlist allergypanel nationalitycode
@@ -535,7 +558,12 @@ func TestReviewPrivateWordBoundaries(t *testing.T) {
 	for _, name := range strings.Fields("bp cd4 weight bmi hba1c result results lgbt lgbtq refugee mental CD4 HbA1c HBA1C") {
 		require.Equal(t, "nullify", reviewDecision(t, "tile_"+name+"_code", reviewCodes(40)).Transform, name)
 	}
-	for _, name := range strings.Fields("spinner payload payment_method payment pinned standard bps cd40 cd4x lightweight bmix hba1code resultant resultsheet lgbtree refugees instrumental") {
+	// A long private word counts inside another one too. A wrong hit only
+	// hides the format.
+	for _, name := range strings.Fields("cd40 cd4x hba1code resultsheet refugees instrumental") {
+		require.Equal(t, "nullify", reviewDecision(t, name, reviewCodes(40)).Transform, name)
+	}
+	for _, name := range strings.Fields("spinner payload payment_method payment pinned standard bps bmix lgbtree") {
 		require.Equal(t, shapeMode, reviewDecision(t, name, reviewCodes(40)).Transform, name)
 	}
 }
