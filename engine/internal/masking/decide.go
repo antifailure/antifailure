@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
 )
 
 // maxWhyRunes is the longest reason a decision may carry. A rule's why is
@@ -330,7 +332,7 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("masking: close the temporary file for %s: %w", path, err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := privatefs.Replace(tmpName, path); err != nil {
 		return fmt.Errorf("masking: replace %s: %w", path, err)
 	}
 	return nil

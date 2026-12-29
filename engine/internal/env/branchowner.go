@@ -19,6 +19,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/lock"
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
@@ -309,7 +310,7 @@ func recordOwner(ctx context.Context, path string, ownerHash string, e ownerRegi
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("branchowner: close temp registry: %w", err)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := privatefs.Replace(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("branchowner: rename registry: %w", err)
 	}

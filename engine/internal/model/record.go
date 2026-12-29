@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
 	"github.com/antifailure/antifailure/engine/internal/state"
 )
 
@@ -116,7 +117,7 @@ func WriteRecord(root string, cfg Config, at time.Time) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), recordPath(root))
+	return privatefs.Replace(tmp.Name(), recordPath(root))
 }
 
 // ForgetRecord removes the verification note, if there is one.

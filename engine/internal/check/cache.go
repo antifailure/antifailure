@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
@@ -541,7 +542,7 @@ func writeEntry(dir string, e cacheEntry, macKey []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), entryPath(dir, e.Name))
+	return privatefs.Replace(tmp.Name(), entryPath(dir, e.Name))
 }
 
 // forgetEntry removes a check's entry after a failure. A failure is a result the
