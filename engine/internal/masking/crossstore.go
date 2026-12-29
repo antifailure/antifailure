@@ -202,7 +202,7 @@ func CrossStoreCheck(key *Key, stores []StoreAssignments, probes []string) (Cros
 				Transform: a.Transform, Link: a.Link,
 				Identity: Column{
 					Schema: a.Table.Schema, Table: a.Table.Name,
-					Name: a.Column.Name, Link: a.Link,
+					Name: a.Column.Name, Link: a.Link, codePrefix: a.codePrefix,
 				},
 			}
 			if a.Problem != "" {

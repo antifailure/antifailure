@@ -92,6 +92,9 @@ type Table struct {
 	// alone. Without that, both plans wrote the same rows, and a child's own column
 	// kept production's values while the run reported it as masked.
 	Inherited bool
+	// The root plan also covers names and keys found only on partitions.
+	subject             vocabularySubject
+	partitionReferences []Reference
 	// ReferencedBy are the foreign keys, from any table, that point at columns of
 	// this one, single column and composite. Rewriting a referenced column is
 	// only possible when the constraint is ON UPDATE CASCADE, and the plan needs
@@ -195,6 +198,9 @@ type ColumnInfo struct {
 	// ShapeBlocked marks columns whose format affects routing, comparisons
 	// or expressions the check probe cannot test.
 	ShapeBlocked bool
+	// The root plan must also exclude routing keys and keys declared
+	// only on a partition from the ordinary word check.
+	partitionKey bool
 	// InUnique reports that some unique index reads this column, together with
 	// others or inside an expression. A replacement that can repeat would
 	// collide there, and the run would stop partway.
@@ -356,16 +362,17 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 	if err := readChecks(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
-	if err := readReferences(ctx, conn, byTable); err != nil {
+	partitions := map[string]*Table{}
+	if err := readAncestors(ctx, conn, byTable, partitions); err != nil {
+		return nil, err
+	}
+	if err := readReferences(ctx, conn, byTable, partitions); err != nil {
 		return nil, err
 	}
 	if err := readTriggers(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
 	if err := readEstimates(ctx, conn, byTable); err != nil {
-		return nil, err
-	}
-	if err := readAncestors(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
 
@@ -376,54 +383,84 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 	return out, nil
 }
 
+// An expression index like lower(email) also depends on the table itself.
+// When it names columns too, check for a whole-row variable in either expression.
+const indexReadsColumn = `a.attnum = ANY(idx.indkey) OR EXISTS (
+  SELECT 1 FROM pg_depend d
+  WHERE d.classid = 'pg_class'::regclass AND d.objid = idx.indexrelid
+    AND d.refclassid = 'pg_class'::regclass AND d.refobjid = idx.indrelid
+    AND (d.refobjsubid = a.attnum OR d.refobjsubid = 0 AND
+         (idx.indexprs::text LIKE '%:varattno 0 %' OR idx.indpred::text LIKE '%:varattno 0 %'
+          OR NOT EXISTS (SELECT FROM pg_depend col
+            WHERE col.classid = d.classid AND col.objid = d.objid AND col.refclassid = d.refclassid
+              AND col.refobjid = d.refobjid AND col.refobjsubid > 0))))`
+
 // A leaf may have its own indexes or be partitioned on a different key.
 // Match by name on the root, since physical column numbers can differ.
 // An expression partition key has a zero slot. In that case avoid shape
 // on the entire relation rather than guessing which columns feed it.
 func readShapeRestrictions(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
 	rows, err := conn.Query(ctx, `
-WITH restricted AS (
-  SELECT pt.partrelid AS relid, a.attname
+WITH RECURSIVE view_inputs(relid, attnum) AS (
+  /* Only materialized views are refreshed. UNION visits each input once. */
+  SELECT oid, 0 FROM pg_class WHERE relkind = 'm'
+  UNION
+  SELECT d.refobjid, d.refobjsubid
+  FROM view_inputs v
+  JOIN pg_rewrite rw ON rw.ev_class = v.relid AND rw.ev_type = '1'
+  JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = rw.oid
+  WHERE d.refclassid = 'pg_class'::regclass AND d.refobjid <> v.relid
+), restricted AS (
+  SELECT v.relid, a.attname, true AS block_shape, false AS is_key
+  FROM view_inputs v
+  JOIN pg_attribute a ON a.attrelid = v.relid AND v.attnum IN (0, a.attnum)
+  WHERE a.attnum > 0 AND NOT a.attisdropped
+  UNION
+  SELECT pt.partrelid, a.attname, pt.partstrat IN ('r', 'l'), true
   FROM pg_partitioned_table pt
   JOIN pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum > 0 AND NOT a.attisdropped
-  WHERE pt.partstrat IN ('r', 'l')
-    AND (a.attnum = ANY(pt.partattrs) OR 0 = ANY(pt.partattrs))
+  WHERE a.attnum = ANY(pt.partattrs) OR 0 = ANY(pt.partattrs)
   UNION
-  SELECT idx.indrelid, a.attname
+  SELECT con.conrelid, a.attname, false, true
+  FROM pg_constraint con
+  JOIN pg_class cl ON cl.oid = con.conrelid AND cl.relispartition
+  JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)
+  WHERE con.contype = 'f'
+  UNION
+  SELECT idx.indrelid, a.attname,
+         idx.indexprs IS NOT NULL OR idx.indpred IS NOT NULL OR idx.indisexclusion OR nondeterministic, idx.indisunique
   FROM pg_index idx
+  JOIN pg_class cl ON cl.oid = idx.indrelid
   JOIN pg_attribute a ON a.attrelid = idx.indrelid AND a.attnum > 0 AND NOT a.attisdropped
-  WHERE (idx.indexprs IS NOT NULL OR idx.indpred IS NOT NULL OR idx.indisexclusion OR EXISTS (
-           SELECT 1 FROM pg_collation co
-           WHERE co.oid = ANY(idx.indcollation) AND NOT co.collisdeterministic))
-    AND (a.attnum = ANY(idx.indkey) OR EXISTS (
-           SELECT 1 FROM pg_depend d
-           WHERE d.classid = 'pg_class'::regclass AND d.objid = idx.indexrelid
-             AND d.refclassid = 'pg_class'::regclass AND d.refobjid = idx.indrelid
-             AND d.refobjsubid = a.attnum))
+  CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM pg_collation co
+    WHERE co.oid = ANY(idx.indcollation) AND NOT co.collisdeterministic) AS nondeterministic) coll
+  WHERE (idx.indexprs IS NOT NULL OR idx.indpred IS NOT NULL OR idx.indisexclusion OR nondeterministic
+         OR (cl.relispartition AND idx.indisunique))
+    AND (`+indexReadsColumn+`)
   UNION
-  SELECT def.adrelid, a.attname
+  SELECT def.adrelid, a.attname, true, false
   FROM pg_attrdef def
   JOIN pg_attribute dest ON dest.attrelid = def.adrelid AND dest.attnum = def.adnum
   JOIN pg_depend d ON d.classid = 'pg_attrdef'::regclass AND d.objid = def.oid
                   AND d.refclassid = 'pg_class'::regclass AND d.refobjid = def.adrelid
-  JOIN pg_attribute a ON a.attrelid = def.adrelid AND a.attnum = d.refobjsubid
+  JOIN pg_attribute a ON a.attrelid = def.adrelid AND d.refobjsubid IN (0, a.attnum)
   WHERE dest.attgenerated <> '' AND a.attnum > 0 AND a.attnum <> def.adnum
   UNION
   /* A check local to a partition is absent from the root's proof. */
-  SELECT con.conrelid, a.attname
+  SELECT con.conrelid, a.attname, true, false
   FROM pg_constraint con
   JOIN pg_class part ON part.oid = con.conrelid AND part.relispartition
   JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)
   WHERE con.contype = 'c' AND con.conislocal
   UNION
   /* A constraint trigger can read any column of the row. */
-  SELECT tg.tgrelid, a.attname
+  SELECT tg.tgrelid, a.attname, true, false
   FROM pg_trigger tg
   JOIN pg_constraint con ON con.oid = tg.tgconstraint AND con.contype = 't'
   JOIN pg_attribute a ON a.attrelid = tg.tgrelid AND a.attnum > 0 AND NOT a.attisdropped
   WHERE (tg.tgtype & 16) <> 0
 )
-SELECT DISTINCT ns.nspname, root.relname, r.attname
+SELECT DISTINCT ns.nspname, root.relname, r.attname, r.block_shape, r.is_key
 FROM restricted r
 JOIN pg_class cl ON cl.oid = r.relid
 JOIN pg_class root ON root.oid = CASE WHEN cl.relispartition THEN pg_partition_root(cl.oid)::oid ELSE cl.oid END
@@ -434,13 +471,15 @@ JOIN pg_namespace ns ON ns.oid = root.relnamespace`)
 	defer rows.Close()
 	for rows.Next() {
 		var schema, table, name string
-		if err := rows.Scan(&schema, &table, &name); err != nil {
+		var blockShape, key bool
+		if err := rows.Scan(&schema, &table, &name, &blockShape, &key); err != nil {
 			return fmt.Errorf("masking: reading code restrictions: %w", err)
 		}
 		if t := tables[schema+"."+table]; t != nil {
 			for i := range t.Columns {
 				if t.Columns[i].Name == name {
-					t.Columns[i].ShapeBlocked = true
+					t.Columns[i].ShapeBlocked = t.Columns[i].ShapeBlocked || blockShape
+					t.Columns[i].partitionKey = t.Columns[i].partitionKey || key
 				}
 			}
 		}
@@ -563,18 +602,14 @@ WHERE idx.indisunique AND array_length(idx.indkey::int[], 1) = 1
 // index depends on it, so both are asked.
 func readInUnique(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
 	rows, err := conn.Query(ctx, `
-SELECT DISTINCT ns.nspname, cl.relname, att.attname
+SELECT DISTINCT ns.nspname, cl.relname, a.attname
 FROM pg_index idx
 JOIN pg_class cl ON cl.oid = idx.indrelid
 JOIN pg_namespace ns ON ns.oid = cl.relnamespace
-JOIN pg_attribute att ON att.attrelid = idx.indrelid AND att.attnum > 0
+JOIN pg_attribute a ON a.attrelid = idx.indrelid AND a.attnum > 0 AND NOT a.attisdropped
 WHERE idx.indisunique
   AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
-  AND (att.attnum = ANY (idx.indkey::int2[])
-       OR EXISTS (SELECT 1 FROM pg_depend d
-                  WHERE d.classid = 'pg_class'::regclass AND d.objid = idx.indexrelid
-                    AND d.refclassid = 'pg_class'::regclass AND d.refobjid = idx.indrelid
-                    AND d.refobjsubid = att.attnum))`)
+  AND (`+indexReadsColumn+`)`)
 	if err != nil {
 		return fmt.Errorf("masking: reading unique indexes: %w", err)
 	}
@@ -687,10 +722,11 @@ WHERE cl.relkind IN ('r', 'p')
 }
 
 // readAncestors notes on every inherited column which tables it comes from.
+// Partitions have only the root plan, so report their names to the root.
 //
 // A table that others inherit from is written alone, so a rule somebody wrote for
 // it has to be found from the tables below it, where the same column stands again.
-func readAncestors(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
+func readAncestors(ctx context.Context, conn *pgx.Conn, tables, partitions map[string]*Table) error {
 	rows, err := conn.Query(ctx, `
 WITH RECURSIVE above AS (
   SELECT i.inhrelid AS child, i.inhparent AS parent
@@ -698,28 +734,49 @@ WITH RECURSIVE above AS (
   UNION
   SELECT above.child, i.inhparent FROM above JOIN pg_inherits i ON i.inhrelid = above.parent
 )
-SELECT cn.nspname || '.' || c.relname, pn.nspname || '.' || p.relname, a.attname::text
+SELECT cn.nspname || '.' || c.relname, pn.nspname, p.relname, a.attname::text, false
 FROM above
 JOIN pg_class c ON c.oid = above.child JOIN pg_namespace cn ON cn.oid = c.relnamespace
 JOIN pg_class p ON p.oid = above.parent JOIN pg_namespace pn ON pn.oid = p.relnamespace
 JOIN pg_attribute a ON a.attrelid = p.oid AND a.attnum > 0 AND NOT a.attisdropped
-ORDER BY 1, 2, 3`)
+UNION ALL
+/* The child is about the same subject in the columns it adds. */
+SELECT cn.nspname || '.' || c.relname, pn.nspname, p.relname, '', false
+FROM above
+JOIN pg_class c ON c.oid = above.child JOIN pg_namespace cn ON cn.oid = c.relnamespace
+JOIN pg_class p ON p.oid = above.parent JOIN pg_namespace pn ON pn.oid = p.relnamespace
+UNION ALL
+SELECT rn.nspname || '.' || root.relname, pn.nspname, part.relname, '', true
+FROM pg_class part JOIN pg_namespace pn ON pn.oid = part.relnamespace
+JOIN pg_class root ON root.oid = pg_partition_root(part.oid)::oid
+JOIN pg_namespace rn ON rn.oid = root.relnamespace
+WHERE part.relispartition AND part.relkind IN ('r', 'p', 'f')
+ORDER BY 1, 2, 3, 4`)
 	if err != nil {
 		return fmt.Errorf("masking: reading which tables inherit: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var child, parent, column string
-		if err := rows.Scan(&child, &parent, &column); err != nil {
+		var target, schema, name, column string
+		var partition bool
+		if err := rows.Scan(&target, &schema, &name, &column, &partition); err != nil {
 			return fmt.Errorf("masking: reading which tables inherit: %w", err)
 		}
-		t, ok := tables[child]
+		t, ok := tables[target]
 		if !ok {
+			continue
+		}
+		related := schema + "." + name
+		if column == "" {
+			t.subject.include(schema, name)
+			if partition {
+				partitions[related] = t
+			}
 			continue
 		}
 		for i := range t.Columns {
 			if t.Columns[i].Name == column {
-				t.Columns[i].Above = append(t.Columns[i].Above, parent)
+				t.Columns[i].Above = append(t.Columns[i].Above, related)
 			}
 		}
 	}
@@ -773,12 +830,26 @@ type Reference struct {
 func (r Reference) Cascades() bool { return r.OnUpdate == "c" }
 
 // readReferences attaches every foreign key to the table it points at.
-func readReferences(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
+func readReferences(ctx context.Context, conn *pgx.Conn, tables, partitions map[string]*Table) error {
 	fks, err := readForeignKeys(ctx, conn)
 	if err != nil {
 		return err
 	}
 	for _, f := range fks {
+		// A leaf's key tells us about the row, but cannot join the root's keys.
+		child, parent := partitions[f.child()], partitions[f.parent()]
+		if child != nil || parent != nil {
+			if child == nil {
+				child = tables[f.child()]
+			}
+			if child != nil {
+				target := f.parent()
+				if parent != nil {
+					target = parent.String()
+				}
+				child.partitionReferences = append(child.partitionReferences, Reference{Parent: target, ChildColumns: f.childCols})
+			}
+		}
 		t, ok := tables[f.parent()]
 		if !ok {
 			continue

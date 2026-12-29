@@ -245,7 +245,7 @@ func NewRuleSet(rules []Rule) (*RuleSet, error) {
 		if err := r.compile(); err != nil {
 			return nil, err
 		}
-		if sampledVocabularyRule(r) {
+		if draftedVocabularyRule(r) {
 			continue
 		}
 		// A user rule that is a drafted placeholder for a platform table
@@ -429,9 +429,13 @@ type Assignment struct {
 	unknown         bool
 	savedShape      bool
 	vocabulary      bool
+	readTimedOut    bool
+	checkWidth      bool
 	shapeRestricted bool
 	shapeRepeated   bool
 	shapeLink       string
+	sampledPrefix   string
+	codePrefix      string
 	// cascaded records the replacement Postgres writes through a parent key.
 	cascaded string
 	// tight says that Problem is only that the type has no room for a unique
@@ -564,9 +568,16 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 	numUser := len(rs.rules) - numDefaults
 	supabase := detectSupabase(tables)
 	chunked := chunkedTextKeys(tables)
+	var subjects map[string]vocabularySubject
+	if rs.prober != nil {
+		subjects = vocabularySubjects(tables, rs.rules[:numUser]...)
+	}
 
 	var out []Assignment
 	for _, t := range tables {
+		if subjects != nil {
+			t.subject = tableSubject(t, subjects)
+		}
 		// The dialect is looked up once per table and its failure is carried
 		// onto every column of that table rather than reported once and
 		// forgotten. An engine nobody has a dialect for is refused: guessing
@@ -692,12 +703,18 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 
 			// Only evidence that the values form a vocabulary can keep them.
 			if a.Transform == "" && !a.Matched && rs.prober != nil {
+				var why string
+				var proven bool
 				if kind := vocabularyKind(c.Name); kind != "" && looksSensitive(cc) && !isJSON(cc) {
-					if why, ok := vocabularyEvidence(rs.prober, t, c, kind); ok {
-						a.Transform, a.Link, a.Why = PreserveTransform, "", why
-						a.vocabulary = true
-						a.FromDefault, a.Matched = true, true
-					}
+					why, proven = vocabularyEvidence(rs.prober, &a, kind)
+				}
+				if !proven && !savedShape && ordinaryEvidence(rs.prober, &a, cc) {
+					why, proven = ordinaryWhy, true
+				}
+				if proven {
+					a.Transform, a.Link, a.Why = PreserveTransform, "", why
+					a.vocabulary = true
+					a.FromDefault, a.Matched = true, true
 				}
 			}
 			if a.Transform == "" && !knownStructural(cc) {
@@ -840,14 +857,73 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 	// transform, and a referenced column the executor can mask with its keys is let
 	// through. All of these need the whole set.
 	planShapeKeys(out)
+	rs.keepCodePrefixes(out)
 	out = settleTextKeys(out)
 	out = alignDefaultChildLinks(out)
 	if rs.deferKeys {
 		out = adoptParentTransforms(out)
 		out = deferReferenceProblems(out)
 	}
-	requireSavedShape(out)
+	for i := range out {
+		fitBuiltin(&out[i], rs.prober)
+	}
+	finishShapes(out)
 	return out
+}
+
+// A replacement that is longer than the column stops the write, so use one
+// that fits. Changing one side of a join or a rule already proved against a
+// check would invalidate the plan.
+func fitBuiltin(a *Assignment, p CheckProber) {
+	name := a.Transform
+	if a.cascaded != "" {
+		name = a.cascaded
+	}
+	inner := strings.TrimPrefix(name, "each:")
+	width := builtinWidth[inner]
+	if width == 0 || a.userRule() || a.Problem != "" {
+		return
+	}
+	c := a.Column
+	limit, bounded := charLimit(c)
+	if !bounded || limit >= width {
+		return
+	}
+	parent := slices.ContainsFunc(a.Table.ReferencedBy, func(ref Reference) bool { return hasColumn(ref.ParentColumns, c.Name) })
+	if parent || a.cascaded != "" || c.ForeignKey != "" || len(a.Table.ChecksOn(c.Name)) > 0 ||
+		c.Domain || inUnique(c) && limit < remapShort {
+		// No other replacement is safe here, and most values may still fit.
+		return
+	}
+	if short, ok := shortBuiltin[inner]; ok && limit >= short.width {
+		// Check again on every copy, even if this one needs the longer form.
+		a.checkWidth = true
+		if !needsLongForm(p, a, short.mark) {
+			return
+		}
+	}
+	replacement := "free_text"
+	if inUnique(c) {
+		replacement = "string_remap"
+	} else if c.Nullable {
+		replacement = "nullify"
+	}
+	if inner != name && replacement != "nullify" {
+		replacement = "each:" + replacement
+	}
+	a.Transform, a.Link = replacement, replacement
+	a.Why = fmt.Sprintf("%s can write %d characters. Only %d fit, so this column uses %s.", name, width, limit, replacement)
+}
+
+// Only give up the rule if the read finds a value that needs more room.
+func needsLongForm(p CheckProber, a *Assignment, mark string) bool {
+	t := a.Table
+	query := fmt.Sprintf(`SELECT 1 FROM %s
+ WHERE pg_catalog.strpos(%s::text COLLATE pg_catalog."C", $2::text) > 0
+   AND EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid = $1::text::regclass
+               AND relkind IN ('r','p') AND NOT pg_catalog.row_security_active(oid))
+ LIMIT 1`, alone(t)+t.Qualified(), quoteIdent(a.Column.Name))
+	return len(a.columnEvidence(p, query, []byte(t.Qualified()), []byte(mark))) == 1
 }
 
 // checkFeasible records why an assignment cannot be carried out.

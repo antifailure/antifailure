@@ -20,6 +20,7 @@ type CheckResult struct {
 	Rejected int     // how many of the provided values (by position) made a check false or could not be stored
 	Total    int     // len(values)
 	Failing  *string // one rejected value, only when wantExample is true; never a real value or derived from one
+	partial  bool    // some rows were outside the multi-column check
 }
 
 // CheckProber is an interface for evaluating CHECK constraints against
@@ -575,14 +576,8 @@ func sampleOutputsWithInputs(transform string, a Assignment, inputs []*string, p
 		return nil, fmt.Errorf("transform %q does not exist", transform)
 	}
 
-	col := Column{
-		Schema: a.Table.Schema,
-		Table:  a.Table.Name,
-		Name:   a.Column.Name,
-		Link:   transform,
-
-		keepKeys: a.KeepKeys, json: holdsJSON(a.Column),
-	}
+	col := (*Keys)(nil).Column(a.Table, a)
+	col.Link = transform
 
 	var outputs []*string
 	seen := map[string]bool{}

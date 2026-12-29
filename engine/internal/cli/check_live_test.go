@@ -584,16 +584,27 @@ func TestLive_MigrationEvidenceAfterRollback(t *testing.T) {
 	}{
 		{"unique", "UPDATE orders SET total_cents=7;\nALTER TABLE orders ADD CONSTRAINT once_only UNIQUE(total_cents);", "once_only", 8},
 		{"foreign key", "ALTER TABLE orders ADD CONSTRAINT needs_order FOREIGN KEY(total_cents) REFERENCES orders;", "needs_order", 8},
-		{"cast", "UPDATE orders SET state='private-row';\nUPDATE orders SET total_cents=state::int;", "Could not tell", 1},
+		{"cast", "UPDATE orders SET state='private-row';\nUPDATE orders SET total_cents=state::int;", "invalid input syntax", 8},
+		{"cast masked", "UPDATE orders SET customer_name='private-row';\nUPDATE orders SET total_cents=customer_name::int;", "Could not tell", 1},
 		{"check original", "ALTER TABLE orders ADD CONSTRAINT payment CHECK (total_cents < 1);", "payment", 8},
 		{"check kept", "ALTER TABLE orders ADD CONSTRAINT short_state CHECK (length(state) <= 2);", "short_state", 8},
 		{"check catalog", "ALTER TABLE orders VALIDATE CONSTRAINT short_state;", "short_state", 8},
-		{"check lost", "ALTER TABLE orders ADD CONSTRAINT specific_state CHECK (state = 'one_specific_state');", "Could not tell", 1},
+		{"check state", "ALTER TABLE orders ADD CONSTRAINT specific_state CHECK (state = 'one_specific_state');", "specific_state", 8},
+		{"check lost", "ALTER TABLE orders ADD CONSTRAINT specific_name CHECK (customer_name = 'one_specific_name');", "Could not tell", 1},
 		{"check function", "CREATE FUNCTION allowed(int) RETURNS boolean LANGUAGE sql AS 'SELECT $1 < (SELECT min(id) FROM orders)';\nALTER TABLE orders ADD CONSTRAINT valid_total CHECK (allowed(total_cents));", "Could not tell", 1},
 		{"partial", "UPDATE orders SET total_cents=7;\nCREATE UNIQUE INDEX only_paid ON orders(total_cents) WHERE total_cents>0;", "Could not tell", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newShop(t)
+			if strings.Contains(tc.sql, "customer_name") {
+				// A copy keeps the ordinary words in state and replaces a name.
+				s.git("checkout", "-q", "main")
+				named := strings.Replace(orderSchema, "'paid'", "'paid', customer_name text NOT NULL DEFAULT 'Sam Example'", 1)
+				s.write("seed.sql", strings.Replace(orderSeed, orderSchema, named, 1))
+				s.write("migrations/0001_orders.sql", named)
+				s.commit("record who ordered")
+				s.git("checkout", "-qB", "feature")
+			}
 			s.write("migrate.sh", strings.Replace(orderMigrate, "-q -f", "-q -1 -f", 1))
 			file := "migrations/0002_change.sql"
 			if tc.name == "check catalog" {

@@ -252,6 +252,10 @@ var leftByDefaults = map[int]string{
 	2: "could leave a name as it was in a column of phone numbers or codes",
 	3: "could empty or change the shape of text without a rule and give the wrong migration result",
 	4: "could reveal sensitive answers through their length or frequency",
+	5: "could erase order states and other words your app needs",
+	6: "could change a shared code prefix your app needs",
+	7: "could reveal the number of digits in a private measurement",
+	8: "could leave a private status such as a failed application readable",
 }
 
 // goldenFromOldDefaults says that a golden here was made for this project by a
