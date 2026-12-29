@@ -267,6 +267,10 @@ func (o *Orchestrator) pullWithin(ctx context.Context, s *session, version strin
 
 	result := &PullResult{From: version}
 	rulesHash := attestedRulesHash(attestation)
+	// A pull scans the restored copy again, but never masks it again.
+	if a, ok := verify.ParseAttestation(attestation); ok && a.Verify() {
+		o.applied = a.Report.Applied
+	}
 
 	gv, err := s.dbProv.RefreshGolden(ctx, provider.GoldenSpec{
 		Version: databaseVersion(o.opts.Manifest),

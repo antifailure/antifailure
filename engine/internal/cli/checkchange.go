@@ -98,7 +98,8 @@ type checked struct {
 	// not.
 	TestErr, ChecksErr error
 	// UpErr is why the copy did not come up.
-	UpErr error
+	UpErr           error
+	failedMigration bool
 	// Started says this run started the copy, and Up that it is still up.
 	Started, Up bool
 	// Replaced are the services of a copy that was up which this run restarted.
@@ -172,6 +173,7 @@ type copyTarget interface {
 	BrowserUnwatched() []string
 	Unchanged(context.Context) bool
 	MaskedByDefaultNote(context.Context) string
+	StartMigrationBase(context.Context, env.BaselineTwinOptions, env.MigrationExit) env.MigrationBase
 	OldRunnerNote(override string) string
 	Thresholds() (float64, float64)
 	CheckPages(context.Context, env.PageCheck) (env.PageSample, error)
@@ -215,14 +217,21 @@ func (l liveTarget) FileContent(ctx context.Context, head, path string) (string,
 	return l.Orchestrator.FileContent(ctx, head, path)
 }
 
-// BaselineTwin compares a change that is on disk and in no commit with the commit
-// it stands on.
-func (l liveTarget) BaselineTwin(ctx context.Context, opts env.BaselineTwinOptions) (*env.BaselineTwin, error) {
+// A change on disk can be compared with the commit it stands on.
+func (l liveTarget) baseOptions(ctx context.Context, opts env.BaselineTwinOptions) env.BaselineTwinOptions {
 	if l.workingTree {
 		p, err := l.Change(ctx, env.ChangeOptions{Getenv: l.getenv})
 		opts.Uncommitted = err == nil && p.Files > 0
 	}
-	return l.Orchestrator.BaselineTwin(ctx, opts)
+	return opts
+}
+
+func (l liveTarget) BaselineTwin(ctx context.Context, opts env.BaselineTwinOptions) (*env.BaselineTwin, error) {
+	return l.Orchestrator.BaselineTwin(ctx, l.baseOptions(ctx, opts))
+}
+
+func (l liveTarget) StartMigrationBase(ctx context.Context, opts env.BaselineTwinOptions, f env.MigrationExit) env.MigrationBase {
+	return l.Orchestrator.StartMigrationBase(ctx, l.baseOptions(ctx, opts), f)
 }
 
 func (l liveTarget) InspectInterface(
@@ -442,6 +451,7 @@ func runPhases(
 	}
 
 	var migration []report.Finding
+	var migrationLeft []env.Leftover
 	// The fault injection findings. The faults run last of all, after everything
 	// else has measured an environment nothing broke on purpose, and are appended
 	// in finish in one line like the rest.
@@ -555,6 +565,7 @@ func runPhases(
 		tearDown()
 		addLeftover(e, run, inspected.leftover)
 		addLeftoverOf(e, run, "records environment", records.leftover)
+		addLeftoverOf(e, run, "migration base", migrationLeft)
 		addLeftover(e, run, visits.Release())
 		addLeftoverOf(e, run, "base environment", append(pages.leftover, pages.both.Release()...))
 		switch {
@@ -579,6 +590,11 @@ func runPhases(
 		var unverified *report.Finding
 		if opts.throwaway || (plan.App && !m.ChecksOnly()) {
 			unverified = workflowsUnverifiedFinding(*run, gate)
+			if out.failedMigration && unverified != nil {
+				unverified.Title = "The migration stopped the app before any task ran."
+				unverified.Detail = "Checks that need a running app have no result."
+				unverified.Fix = "Rerun the check after fixing the migration."
+			}
 		}
 		add := func(findings ...*report.Finding) {
 			for _, f := range findings {
@@ -731,21 +747,25 @@ func runPhases(
 			run.Notes = append(run.Notes, up.OpenDatabases...)
 		}
 		if upErr != nil {
-			// The environment did not come up, which is not evidence about the change.
-			// The report says so and the exit code agrees. It says what stopped it too,
-			// scrubbed, because it is posted where anybody who can read the pull request
-			// can read it.
-			run.Workflows = nil
-			run.Stopped = redact.Log(clean(upErr.Error()))
 			if up == nil || !up.Made {
 				// Refused, or stopped before it made anything. What is there under this
 				// name was there before, and stays.
 				tornDown = true
-				out.Up = wasUp
 			}
+			upErr = env.SafeMigrationStart(upErr)
 			out.UpErr = upErr
-			if note := o.MaskedByDefaultNote(ctx); note != "" {
-				run.Notes = append(run.Notes, note)
+			out.Up = wasUp
+			run.Stopped = redact.Log(clean(upErr.Error()))
+			if whole {
+				base := env.BaselineTwinOptions{Golden: run.Golden, BaseRef: baseBranch(e), TTL: ttl}
+				migration, migrationLeft = out.checkFailedStart(ctx, o, m, up, base, gate, rec)
+			}
+			// Masking is not the reason when the version before the change
+			// started on the same masked copy.
+			if ctx.Err() == nil && !out.failedMigration {
+				if note := o.MaskedByDefaultNote(ctx); note != "" {
+					run.Notes = append(run.Notes, note)
+				}
 			}
 			finish()
 			return out
@@ -1045,7 +1065,7 @@ func runPhases(
 				Settings: cmp.Or(held.twin.Settings, held.twin.SameCode, sameImage(held.twin.Published))}
 		}
 		migration = append(migration, queries.findings(ctx, o, run, m, gate, held, out.Test, concurrentLoad, reasonCleaner(e))...)
-		if records.wanted {
+		if records.wanted && (run.Migration == nil || !run.Migration.Interrupted) {
 			_ = rec.Run("records", func() error {
 				migration = append(migration, records.findings(ctx, o, run, gate, held, ttl, migration, clean)...)
 				return nil
@@ -1140,6 +1160,54 @@ func runPhases(
 
 	finish()
 	return out
+}
+
+// checkFailedStart leaves the start error in place unless all three checks agree.
+func (out *checked) checkFailedStart(ctx context.Context, o copyTarget, m *schema.Manifest, up *env.Result,
+	base env.BaselineTwinOptions, policy report.Policy, rec *phasetime.Recorder,
+) ([]report.Finding, []env.Leftover) {
+	run := &out.Run
+	var tried env.MigrationBase
+	unknown := func(reason string) ([]report.Finding, []env.Leftover) {
+		run.Notes = append(run.Notes, reason)
+		return nil, tried.Leftover
+	}
+	// A start that was stopped, or that failed elsewhere, says nothing about a migration.
+	if ctx.Err() != nil || !env.StoppedInMigration(out.UpErr) {
+		return nil, nil
+	}
+	failure, why := env.ReadMigrationExit(m, out.UpErr)
+	if why != "" {
+		return unknown(why)
+	}
+	if up == nil || !up.Made || !up.NewDatabase || base.Golden == "" || o.NotNew() != "" {
+		return unknown("Could not compare both versions on fresh branches of the same masked copy. Run 'af ci' on a fresh copy.")
+	}
+	defer o.Using("migration comparison")()
+	const unavailable = "Could not start the version before this change on the same masked copy."
+	err := rec.Run("migration-base", func() error {
+		tried = o.StartMigrationBase(ctx, base, failure)
+		if ctx.Err() != nil || tried.Reason != "" || tried.Golden != base.Golden {
+			return errors.New(cmp.Or(tried.Reason, unavailable))
+		}
+		return nil
+	})
+	if err != nil {
+		return unknown(err.Error())
+	}
+	if why := tried.MaskingReason(failure); why != "" {
+		return unknown(why)
+	}
+	out.UpErr, run.Stopped = nil, ""
+	out.failedMigration = true
+	out.Up, out.Started = false, false
+	run.Unfinished = append(run.Unfinished, report.Unfinished{Check: "The migration failed before the app could start"})
+	return []report.Finding{{
+		Rule: ruleMigrationFailed, Level: policy.MigrationFailed,
+		Title: "The migration failed on the same masked copy where the previous version started.",
+		Where: cmp.Or(tried.Where, failure.Where, failure.Service), Detail: failure.Detail(tried.Columns),
+		Fix: failure.Fix,
+	}}, tried.Leftover
 }
 
 // redacted is the outcome with secrets taken out of what the load generator said.

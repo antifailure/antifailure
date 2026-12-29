@@ -128,6 +128,11 @@ jobs:
     secrets: inherit
 ```
 
+If a migration stops the app from starting, `af ci` also starts the previous version on
+the same masked data. That shows whether the change or the masking is the reason, so
+fetch the base branch and its history.
+[How a failed migration is judged](https://antifailure.dev/docs/concepts/insights#when-a-migration-fails).
+
 ## Use it from your coding agent
 
 Run one of these in your project:

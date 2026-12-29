@@ -16,7 +16,6 @@ package docker
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"os"
 	"sort"
@@ -402,8 +401,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		changes = append(changes, `LABEL `+dockerutil.LabelPreload+`=`+strings.Join(p.preload, ","))
 	}
 	if attestation != "" {
-		changes = append(changes, `LABEL `+dockerutil.LabelAttestation+`=`+
-			base64.StdEncoding.EncodeToString([]byte(attestation)))
+		changes = append(changes, attestationLabels(attestation)...)
 	}
 	if _, err := p.cli.ContainerCommit(ctx, c.id, client.ContainerCommitOptions{
 		Reference: tag,
@@ -579,11 +577,7 @@ func (p *Provider) ListGoldens(ctx context.Context) ([]provider.GoldenVersion, e
 				RulesHash:  img.Labels[dockerutil.LabelRules],
 				Provenance: img.Labels[dockerutil.LabelProvenance],
 			}
-			if raw := img.Labels[dockerutil.LabelAttestation]; raw != "" {
-				if decoded, decErr := base64.StdEncoding.DecodeString(raw); decErr == nil {
-					gv.Attestation = string(decoded)
-				}
-			}
+			gv.Attestation = attestationFrom(img.Labels)
 			// Read from the attestation rather than assumed.
 			//
 			// This said Verified: true for every image, with a comment

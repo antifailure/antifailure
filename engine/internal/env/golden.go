@@ -846,7 +846,8 @@ func (o *Orchestrator) maskDatabase(
 		return 0, 0, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
 	// Deferred keys on: the refresh runs this plan on the copy it fills, and the executor below has AllowDeferredKeys on.
-	plan := masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
+	assignments := rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables)
+	plan := masking.BuildPlan(tables, assignments, hash)
 	if !plan.Runnable() {
 		return 0, 0, aferrors.Coded(aferrors.AFMSK010,
 			"detail", masking.DescribeProblems(plan.Problems))
@@ -966,6 +967,7 @@ func (o *Orchestrator) maskDatabase(
 	o.tellLeftovers(res.Left)
 	o.replacedKeys = exec.Replaced()
 	o.tellReplacedKeys(o.replacedKeys)
+	o.applied = verify.PackApplied(masking.AppliedRules(assignments))
 	return res.Rows, res.Tables, nil
 }
 
@@ -1022,6 +1024,9 @@ func (o *Orchestrator) verifyDatabase(
 	}
 
 	report.ReplacedKeys = o.replacedKeys
+	if s != nil && s.dbProv != nil && holdsLongRecord(s.dbProv.Name()) {
+		report.Applied = o.applied
+	}
 	_, priv, err := verify.GenerateKey()
 	if err != nil {
 		return report, "", err

@@ -175,6 +175,12 @@ var migrationTitles = map[string]*regexp.Regexp{
 // The gate uses the same rule for a skipped file and a refused statement.
 // Only the file has a location. Never repeat the location or detail as advice.
 func findingMigrationWords(f report.Finding) ruleWords {
+	if f.Rule == gate.RuleMigrationNotChecked && f.NotChecked {
+		if stop := insights.InterruptionFor(f.Title); stop != "" {
+			_, fix := stop.Advice()
+			return ruleWords{f.Title, fix}
+		}
+	}
 	if f.Rule == gate.RuleMigrationNotChecked && f.Where != "" {
 		if f.Detail == string(insights.AlreadyApplied) {
 			return ruleWords{"The database already recorded a migration that changed.", "Write a new migration instead of changing an old one."}

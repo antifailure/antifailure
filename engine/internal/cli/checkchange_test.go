@@ -77,6 +77,7 @@ type fakeCopy struct {
 	// baseTried is a base twin that came with baseErr.
 	baseTried        *env.BaselineTwin
 	rehearsedRecords bool
+	rehearsal        *insights.Full
 
 	results   []env.WorkflowResult
 	migration []report.Finding
@@ -128,8 +129,11 @@ type fakeCopy struct {
 	seenTest   env.TestOptions
 	// browserNotes and unwatched are what the test browser had to say.
 	browserNotes, unwatched []string
+	migrationBase           env.MigrationBase
+	migrationSQL            insights.MigrationSet
 	// maskedNote names the columns that were replaced only because no rule names them.
-	maskedNote string
+	maskedNote  string
+	failedStart *env.Result
 	// openDatabase is the warning about a database that others can open.
 	openDatabase string
 	// services and baseServices are what became of the services here and on the
@@ -270,6 +274,13 @@ func (f *fakeCopy) NotNew() string { return f.notNew }
 func (f *fakeCopy) LeftOutNotes() []string                     { return f.leftOut }
 func (f *fakeCopy) Thresholds() (float64, float64)             { return 0, 0 }
 func (f *fakeCopy) MaskedByDefaultNote(context.Context) string { return f.maskedNote }
+func (f *fakeCopy) StartMigrationBase(_ context.Context, opts env.BaselineTwinOptions, failure env.MigrationExit) env.MigrationBase {
+	f.did("migration-base")
+	f.seenGolden = opts.Golden
+	base := f.migrationBase
+	base.CodeSource = f.migrationSQL.FailureCodeSource(failure.Where, nil)
+	return base
+}
 func (f *fakeCopy) OldRunnerNote(override string) string {
 	if override != "" {
 		return ""
@@ -296,6 +307,9 @@ func (f *fakeCopy) Status(context.Context) (*env.Result, error) {
 func (f *fakeCopy) Up(ctx context.Context) (*env.Result, error) {
 	f.did("up")
 	if f.upErr != nil {
+		if f.failedStart != nil {
+			return f.failedStart, f.upErr
+		}
 		return &env.Result{Made: !f.refused}, f.upErr
 	}
 	if ctx.Err() != nil {
@@ -556,6 +570,11 @@ func (f *fakeCopy) readDatabase(
 	if err := f.fails("migrations"); err != nil {
 		run.Notes = append(run.Notes, "the database checks did not run: "+err.Error())
 	}
+	if f.rehearsal != nil {
+		findings, m := migrationFindings(*f.rehearsal, report.Configure(f.m.Policy))
+		run.Migration = m
+		return findings
+	}
 	if f.rehearsedRecords {
 		run.Migration = &report.Migration{RecordsCompared: true}
 	}
@@ -758,7 +777,7 @@ func TestAfTest_ACopyThatDoesNotStartIsTheError(t *testing.T) {
 	require.False(t, f.didIt("workflows"))
 	require.False(t, f.didIt("down"), "it stays for somebody to look at, as it does after af up")
 	require.NotEmpty(t, out.Run.Stopped)
-	require.NotContains(t, printed, "eady to merge")
+	require.Contains(t, printed, "Could not tell if this is ready to merge")
 }
 
 func TestAfTest_InterruptedWhileTheCopyStarts(t *testing.T) {

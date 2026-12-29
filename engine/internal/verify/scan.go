@@ -177,6 +177,9 @@ type Report struct {
 	// Kept names the columns that hold what production holds and are not plainly
 	// harmless.
 	Kept []KeptColumn `json:"kept,omitempty"`
+	// Applied records the original decisions, before the scan reads the replacements.
+	// See PackApplied.
+	Applied string `json:"applied,omitempty"`
 }
 
 // ReplacedKeys says how many different keys inside the JSON of a column were replaced,

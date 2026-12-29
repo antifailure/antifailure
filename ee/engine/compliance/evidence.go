@@ -421,6 +421,9 @@ type AttestationReport struct {
 
 	ReplacedKeys []AttestationReplacedKeys `json:"replaced_keys,omitempty"`
 	Kept         []AttestationKept         `json:"kept,omitempty"`
+
+	// Applied is the rule of every column, packed by verify.PackApplied.
+	Applied string `json:"applied,omitempty"`
 }
 
 // AttestationReplacedKeys is one column with JSON in which keys were replaced. It mirrors

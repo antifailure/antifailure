@@ -22,9 +22,12 @@ import (
 func briefInsights(o *Output, full insights.Full) string {
 	var b strings.Builder
 	width := min(o.Width, 100)
+	full = full.Measured()
 	r := full.Rehearsal
 
 	switch {
+	case r != nil && r.Interrupted != "":
+		fmt.Fprintf(&b, "  %s %s\n\n", o.S(StyleWarn, "Could not tell whether the migration works."), r.Error)
 	case r.Broke():
 		fmt.Fprintf(&b, "  %s\n    %s\n\n", o.S(StyleBad, "The migrations did not apply"), coverage.Flatten(r.Error))
 	case r != nil && r.Failed:
@@ -36,7 +39,7 @@ func briefInsights(o *Output, full insights.Full) string {
 	if r != nil && r.External {
 		b.WriteString("The number of pending files was unknown.\n")
 	}
-	if r != nil && len(r.Pending) > 0 {
+	if r != nil && len(r.Pending) > 0 && r.Interrupted == "" {
 		fmt.Fprintf(&b, "  %s rehearsed in %s\n\n",
 			count(len(r.Pending), "migration"), o.S(StyleBold, briefDuration(r.TotalMS)))
 	}

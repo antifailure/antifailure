@@ -58,6 +58,7 @@ const (
 // counts. Somebody who reads only the first finding has read the most
 // important one.
 func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *report.Migration) {
+	full = full.Measured()
 	var out []report.Finding
 	m := &report.Migration{Pending: -1, Notes: append([]string(nil), full.Missing...)}
 	for _, off := range full.Off {
@@ -72,7 +73,9 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 		}
 		m.TotalMS = r.TotalMS
 
-		if r.Declined {
+		if r.Interrupted != "" {
+			m.Interrupted = true
+		} else if r.Declined {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationNotChecked, Level: p.Unevaluated, NotChecked: true,
 				Title:  "Nobody could check the migrations, because one of their statements was not run.",
@@ -80,13 +83,17 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 				Fix: "This says nothing against the migration. Move the statement out of your migrations, " +
 					"or look at them yourself before you merge.",
 			})
-		} else if r.Failed {
+		} else if r.Broke() {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationFailed, Level: p.MigrationFailed,
 				Title:  "The migrations failed on the test copy.",
 				Detail: r.Error,
 				Fix:    "Check the failing statement and try the migration again.",
 			})
+			if r.OwnTimeout == "statement_timeout" || r.OwnTimeout == "lock_timeout" {
+				out[len(out)-1].Title = "The migration hit the " + r.OwnTimeout + " it set."
+				out[len(out)-1].Fix = "Reduce the work in this statement or revise the limit in the migration."
+			}
 		}
 
 		if r.External {
@@ -249,7 +256,27 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			Title: "A migration was not checked.", Where: migrationPath(gap.Path), Detail: string(gap.Reason),
 			Fix: fix})
 	}
+	// Last so a measured failure still decides the exit.
+	if m.Interrupted {
+		r := full.Rehearsal
+		level := p.Unevaluated
+		if (r.Interrupted == insights.UnconfirmedResource || r.RecordsSkipped) && p.MigrationFailed == report.LevelFail {
+			level = report.LevelFail
+		}
+		gap := InterruptedFinding(r.Interrupted, level)
+		gap.Title, gap.Fix = r.InterruptionAdvice()
+		out = append(out, gap)
+	}
 	return out, m
+}
+
+// InterruptedFinding also translates an older saved failure with a known cause.
+func InterruptedFinding(stop insights.Interruption, level report.Level) report.Finding {
+	cause, fix := stop.Advice()
+	if level != report.LevelFail {
+		level = report.LevelWarn
+	}
+	return report.Finding{Rule: RuleMigrationNotChecked, NotChecked: true, Level: level, Title: cause, Fix: fix}
 }
 
 // locksUnread says why a lock over the project's limit can have gone unseen, and

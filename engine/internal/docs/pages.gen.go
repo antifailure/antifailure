@@ -1958,6 +1958,38 @@ A migrate command of your own commits when it wants, so a lock it holds only bri
 missed. When no sample saw a lock, the report says the locks were not observed. That does
 not mean that none was taken.
 
+### When a migration fails
+
+If a migration stops the app from starting, ` + "`" + `af ci` + "`" + ` and ` + "`" + `af test` + "`" + ` also start the previous
+version on the same masked data. There are three answers:
+
+- **Not ready to merge.** The previous version starts, and masking can't explain the error.
+  The default ` + "`" + `migration_failed` + "`" + ` policy blocks the merge with exit code ` + "`" + `8` + "`" + `.
+- **Could not tell, because of a masked value.** The migration may only fail because a
+  value was replaced. The report names the columns.
+- **Could not tell, because the copy stopped.** The test copy lost its connection or ran
+  out of space. The report says what stopped it and how to try again.
+
+Fetch the base branch and its history, or the previous version can't be started.
+
+What the check looks at depends on the error:
+
+| Error | What decides |
+| --- | --- |
+| Syntax error, missing table | The error alone. No masking check is needed. |
+| Value too long, number too large | The columns in the failing line of the migration file, or its tables when the columns aren't clear. |
+| Failed conversion, such as text to a number | Counts only when the hidden value can't be the reason. The report leaves the value out. |
+| New key, index or ` + "`" + `CHECK` + "`" + ` | The definition in the failing statement. An index on an expression, a subquery or a function that reads other data leaves the result open. |
+| No space, no memory, too many connections | Asked again in a new session. Only a limit that the server confirms counts as a problem of the copy. |
+
+A migration that raises one of those last errors itself still fails, and so does one that hits a
+timeout it set. When Postgres reports a limit that nobody can confirm, the stricter of
+` + "`" + `policy.migration_failed` + "`" + ` and ` + "`" + `policy.unevaluated` + "`" + ` applies, and the exit code isn't ` + "`" + `0` + "`" + ` even if both only
+warn.
+
+Locks measured before the failure still count. Records are compared for the files that
+finished. Query plans aren't compared on a copy that is only half migrated.
+
 ### Who has to wait
 
 The report says what nobody could do with a table, and for how long:

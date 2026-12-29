@@ -265,6 +265,8 @@ type Orchestrator struct {
 	// is what af up, the oracle's baseline and every long-lived environment
 	// want.
 	ephemeralTTL time.Duration
+	// beforeMigrations reads the pinned copy before any service can change it.
+	beforeMigrations func(context.Context, *session)
 	// filled is the golden that this run made from SeedRoot, for the one who deletes it.
 	filled string
 	// seededAt is when the seed command of this run ended, and seedTook how long it ran.
@@ -310,6 +312,9 @@ type Orchestrator struct {
 	// predictStores replaces goldenDatastoreNames for the overlapped build, and
 	// is set only by tests. See predictedStores.
 	predictStores func(*schema.Manifest) []string
+	// applied is the rule each column was masked with, for the report of the copy.
+	// Not in the session, because seeds that run beside each other share one.
+	applied string
 }
 
 // MarkEphemeral bounds the lifetime of the environment this orchestrator
@@ -544,6 +549,8 @@ type Result struct {
 	Services []provider.RunningService
 	// Golden is the database version the branch came from.
 	Golden string
+	// NewDatabase means this start got a fresh branch of Golden.
+	NewDatabase bool
 	// Built counts images built, and Cached counts those already present.
 	Built, Cached int
 	// Images is what each service was made from, by service. Up fills it in.
@@ -2335,6 +2342,7 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error
 	p, err := o.prepare(ctx, s, rec)
 	if p != nil {
 		result.Golden = p.golden
+		result.NewDatabase = p.branch.New && p.branch.From == p.golden && p.golden != ""
 		result.EmptySource = p.emptySource
 		// Before the error is looked at: the database is there either way.
 		o.recordBranchWarning(ctx, s, result, p.branch)
@@ -2628,6 +2636,9 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error
 			events.F("state", "starting"))
 	}
 
+	if o.beforeMigrations != nil && result.NewDatabase {
+		o.beforeMigrations(ctx, s)
+	}
 	var env provider.Env
 	err = rec.Run("start", func() error {
 		var serr error

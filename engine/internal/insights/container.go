@@ -235,7 +235,10 @@ func (a *ContainerApplier) Apply(
 		if share == nil {
 			share = redact.Log
 		}
-		return nil, fmt.Errorf("the migration command exited %d: %s", code, share(lastLines(ctx, cli, created.ID)))
+		log := lastLines(ctx, cli, created.ID)
+		err := fmt.Errorf("the migration command exited %d: %s", code, share(log))
+		// Read codes before redaction can cut off a second error.
+		return nil, resourceResult(ctx, url, err, printedResource(log), probeResource)
 	}
 	// The applier does not know what it ran; the server does.
 	return nil, nil

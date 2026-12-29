@@ -767,6 +767,7 @@ func (v timeoutValue) sentence() string {
 // a SET made inside the transaction it ends. RESET returns to the value the
 // session started with, which is the server's.
 type sessionTimeout struct {
+	setting string
 	server  timeoutValue
 	session timeoutValue
 	local   *timeoutValue
@@ -783,7 +784,7 @@ func newSessionTimeout(serverSetsIt bool) *sessionTimeout {
 	if serverSetsIt {
 		server.state = timeoutOn
 	}
-	return &sessionTimeout{server: server, session: server, begun: server}
+	return &sessionTimeout{setting: "LOCK_TIMEOUT", server: server, session: server, begun: server}
 }
 
 // effective is the value a statement runs with.
@@ -851,7 +852,7 @@ func (s *sessionTimeout) apply(st Statement, upper string) {
 		}
 		s.rollback(at)
 	case "RESET":
-		if rest := strings.TrimSpace(strings.TrimPrefix(upper, "RESET")); rest == "LOCK_TIMEOUT" || rest == "ALL" {
+		if rest := strings.TrimSpace(strings.TrimPrefix(upper, "RESET")); rest == s.setting || rest == "ALL" {
 			s.set(false, s.serverValue(at+" resets it to the server's value, which is 0"))
 		}
 	case "SET":
@@ -881,10 +882,10 @@ func (s *sessionTimeout) applySet(upper, at string) {
 	case strings.HasPrefix(rest, "SESSION "):
 		rest = strings.TrimSpace(strings.TrimPrefix(rest, "SESSION "))
 	}
-	if !strings.HasPrefix(rest, "LOCK_TIMEOUT") {
+	if !strings.HasPrefix(rest, s.setting) {
 		return
 	}
-	rest = strings.TrimSpace(strings.TrimPrefix(rest, "LOCK_TIMEOUT"))
+	rest = strings.TrimSpace(strings.TrimPrefix(rest, s.setting))
 	switch {
 	case strings.HasPrefix(rest, "="):
 		rest = strings.TrimSpace(strings.TrimPrefix(rest, "="))
@@ -919,7 +920,7 @@ func (s *sessionTimeout) applySetConfig(upper, at string) {
 		unreadable(" calls set_config with a setting name the file does not spell out")
 		return
 	}
-	if name != "LOCK_TIMEOUT" {
+	if name != s.setting {
 		return
 	}
 	if len(args) != 3 {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/migrationtext"
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/urlshape"
@@ -485,6 +486,8 @@ func read(verdict string) string {
 // anything is in Findings, so a reader who only wants the answer does not have
 // to interpret a duration.
 type Migration struct {
+	// Interrupted says the test copy stopped before the migrations finished.
+	Interrupted bool `json:"interrupted,omitempty"`
 	// Skipped counts all files the migration check missed, including Edited.
 	Skipped int `json:",omitempty"`
 	// Edited counts migrations changed after the database recorded them.
@@ -1265,7 +1268,7 @@ const seeQuoted = "Run af ci locally on this commit to see what it wrote or answ
 
 // SeeError and SeeRows stand where the words of the database and its rows were.
 const (
-	SeeError = "Run af ci locally on this commit to see the database message."
+	SeeError = migrationtext.SeeError
 	SeeRows  = "Run af ci locally on this commit to see the rows."
 )
 
@@ -1276,12 +1279,6 @@ var (
 	failedStatement = regexp.MustCompile(`(?s)^([^:"'\n]* statement \d+): (?:.*\(SQLSTATE ([0-9A-Z]{5})\)$)?`)
 	alreadyShared   = regexp.MustCompile(`^(?:[^:"'\n]* statement \d+ failed(?: with SQLSTATE [0-9A-Z]{5})?\. |The migration command exited \d+\. )?` +
 		regexp.QuoteMeta(SeeError) + `$`)
-	// These sentences of Postgres hold only names of tables, columns and constraints.
-	brokenConstraint = regexp.MustCompile(strings.ReplaceAll(`^ERROR: (?:null value in column N of relation N violates not-null constraint|`+
-		`column N of relation N contains null values|duplicate key value violates unique constraint N|could not create unique index N|`+
-		`(?:insert or update|update or delete) on table N violates foreign key constraint N(?: on table N)?|`+
-		`new row for relation N violates check constraint N|check constraint N of relation N is violated by some row)`+
-		` \(SQLSTATE 23[0-9A-Z]{3}\)$`, "N", `"[^"]{1,63}"`))
 	failedCommand = regexp.MustCompile(`^the migration command exited \d+`)
 )
 
@@ -1291,13 +1288,13 @@ const NotApplied = "the migrations did not apply to this branch, so there is no 
 	"migrated schema to run the previous release against: "
 
 // SharedMigrationError says where a migration stopped. The database's own words
-// can quote a value from a row, so they stay only for a broken constraint.
+// can quote a value from a row. Keep only known sentences.
 func SharedMigrationError(s string) string {
-	if alreadyShared.MatchString(s) {
+	if alreadyShared.MatchString(s) || safeStartMessage(s) {
 		return s
 	}
 	if m := failedStatement.FindStringSubmatch(s); m != nil {
-		if brokenConstraint.MatchString(strings.TrimPrefix(s, m[1]+": ")) {
+		if m[2] != "" && brokenConstraint.MatchString(strings.TrimPrefix(s, m[1]+": ")) {
 			return s
 		}
 		if m[2] != "" {

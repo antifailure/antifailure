@@ -86,7 +86,10 @@ type Rehearsal struct {
 	moving map[string]bool
 	// RecordsCompared is how many tables with records were compared as a whole, after
 	// something was done to the database. It is zero when a loss was excused.
-	RecordsCompared int `json:"-"`
+	RecordsCompared int `json:"records_compared,omitempty"`
+	// Only records from this many finished files survived an interruption.
+	CommittedFiles int  `json:"committed_files,omitempty"`
+	RecordsSkipped bool `json:"records_skipped,omitempty"`
 	// Tool is the migration tool that was recognised.
 	Tool Tool `json:"tool,omitempty"`
 	// Applier says how the migrations were run.
@@ -139,21 +142,23 @@ type Rehearsal struct {
 	// Unseen says that the project's own tool ran, and that nobody knows what it
 	// changed: the tool's files are not SQL and the server could not be asked.
 	Unseen bool `json:"unseen,omitempty"`
-	// Failed and Error record a migration that did not apply. This is the
-	// AF-DB-030 case, and it is a finding rather than an error from the
-	// rehearsal itself: the rehearsal did its job.
+	// Failed means the migrations did not finish. Broke says whether the
+	// failure counts against the migration.
 	Failed bool   `json:"failed"`
 	Error  string `json:"error,omitempty"`
-	// Declined says that it did not apply because Antifailure refused to run one of
-	// its statements. Nobody knows then whether it works.
+	// Declined covers refusals and interruptions for older readers.
 	Declined bool `json:"declined,omitempty"`
+	// Interrupted means the test copy could not finish. OwnTimeout names
+	// the limit set by the migration when that caused a real failure.
+	Interrupted Interruption `json:"interrupted,omitempty"`
+	OwnTimeout  string       `json:"own_timeout,omitempty"`
 	// Missing says what could not be measured, and why.
 	Missing []string `json:"missing,omitempty"`
 }
 
 // Broke reports a migration that was run and did not apply, which is what would have
 // happened in production.
-func (r *Rehearsal) Broke() bool { return r != nil && r.Failed && !r.Declined }
+func (r *Rehearsal) Broke() bool { return r != nil && r.Failed && !r.Declined && r.Interrupted == "" }
 
 // LargeTableRows is the default row count above which a table is large enough
 // that a rewrite or a blocking lock on it is an outage rather than a pause.
@@ -283,19 +288,10 @@ func Rehearse(
 	waits := newWaitLog(ctx, watch)
 	locks := watchLocks(ctx, watch, exclude, LockSampleInterval, waits)
 	clock := startStopwatch()
-	var timings []StatementTiming
-	var applyErr error
-	watched, runsTransactions := applier.(transactionApplier)
-	if runsTransactions {
-		timings, r.completed, applyErr = watched.applyWatched(ctx, url, r.Pending, locks)
-	} else {
-		timings, applyErr = applier.Apply(ctx, url, r.Pending)
-	}
+	runsTransactions := r.apply(ctx, url, applier, locks)
 	r.TotalMS = max(0, clock.elapsedMS()-locks.waitedMS())
-
 	r.Locks = locks.finish()
 	annotateLockTimeout(r.Lint, r.Locks)
-	r.Statements = timings
 	if watcher != nil {
 		// The applier may have finished before the server did, which is
 		// normal when it ran somewhere else.
@@ -311,6 +307,14 @@ func Rehearse(
 	}
 	r.Waits = waits.result(r.Statements)
 
+	if r.Interrupted != "" {
+		if checkRecords {
+			r.compareCommitted(ctx, original, func() *recordSnapshot {
+				return settledRecords(ctx, conn, helpers, 3*recordTime)
+			})
+		}
+		return r, nil
+	}
 	// A tool's history that reads the same before and after says that the command
 	// applied nothing. One that cannot be read says neither.
 	after := Recorded(ctx, conn, set.Tool)
@@ -380,18 +384,36 @@ func Rehearse(
 		}
 	}
 
-	if applyErr != nil {
-		r.Failed = true
-		r.Error = short(applyErr)
-		var refused declined
-		r.Declined = errors.As(applyErr, &refused)
-	}
 	if checkRecords {
 		now := settledRecords(ctx, conn, helpers, 3*recordTime)
 		r.values.Compare(ctx, &Records{snap: now})
 		r.compareRecords(original, now)
 	}
 	return r, nil
+}
+
+// apply keeps the completed work even when a later statement stopped the run.
+func (r *Rehearsal) apply(ctx context.Context, url secrets.Value, applier Applier, locks *sampler) bool {
+	var err error
+	watched, transactions := applier.(transactionApplier)
+	if transactions {
+		r.Statements, r.completed, err = watched.applyWatched(ctx, url, r.Pending, locks)
+	} else {
+		r.Statements, err = applier.Apply(ctx, url, r.Pending)
+	}
+	if err != nil {
+		r.stop(err)
+		if r.Interrupted != "" {
+			var failure *applyFailure
+			if errors.As(err, &failure) {
+				r.RecordsSkipped = !failure.isolated
+			} else {
+				// A connection failure before the first file leaves nothing to compare.
+				r.RecordsSkipped = !transactions || r.completed > 0
+			}
+		}
+	}
+	return transactions
 }
 
 // LocksUnread opens the note about a time without a look. The gate knows the
@@ -577,6 +599,7 @@ func (a *SQLApplier) applyWatched(
 	if locks != nil {
 		defer locks.nextFile()
 	}
+	limits := newMigrationLimits()
 	for i, m := range pending {
 		if a.Progress != nil {
 			a.Progress("rehearsing " + m.Name)
@@ -586,7 +609,7 @@ func (a *SQLApplier) applyWatched(
 		}
 		// Only Drizzle's migrations carry a time, and Drizzle keeps every
 		// statement in a transaction.
-		tx := &fileTx{conn: conn, whole: m.When > 0}
+		tx := &fileTx{conn: conn, limits: limits, whole: m.When > 0}
 		start := len(out)
 		file := startStopwatch()
 		var notes []removal
@@ -608,16 +631,18 @@ func (a *SQLApplier) applyWatched(
 				})
 			}
 			if err != nil {
+				failure := &applyFailure{err, conn.IsClosed(), !tx.partial}
 				tx.rollback(ctx)
 				var pgErr *pgconn.PgError
 				if url.Source() == "pgurl" && errors.As(err, &pgErr) && pgErr.Code == "42501" && strings.HasPrefix(pgErr.Message, "must be owner of extension ") {
 					return out, i, declined("Not checked: this migration changes an extension, and the login of a copy may not do that")
 				}
-				return out, i, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, err)
+				return out, i, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, verifyResource(ctx, url, failure, probeResource))
 			}
 		}
 		if err := tx.commit(ctx); err != nil {
-			return out, i, fmt.Errorf("%s: %w", m.Name, err)
+			failure := &applyFailure{err, conn.IsClosed(), false}
+			return out, i, fmt.Errorf("%s: %w", m.Name, verifyResource(ctx, url, failure, probeResource))
 		}
 		if len(out) > start {
 			out[start].removals = notes
