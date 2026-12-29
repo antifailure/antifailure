@@ -266,6 +266,8 @@ type endsSessions struct {
 	after   time.Duration
 	// then is a table to lock when nobody looks any more, in a transaction of its own.
 	then string
+	// watched is how long the lock was there when the watcher was gone.
+	watched time.Duration
 }
 
 func (*endsSessions) Name() string { return "container" }
@@ -282,13 +284,16 @@ func (e *endsSessions) Apply(
 	if err != nil {
 		return nil, err
 	}
+	began := time.Now()
 	if _, err := tx.Exec(ctx, "LOCK TABLE orders IN ACCESS EXCLUSIVE MODE"); err != nil {
 		return nil, err
 	}
 	time.Sleep(e.seen)
-	if _, err := tx.Exec(ctx, "SELECT pg_terminate_backend($1)", e.watcher); err != nil {
+	// With a time to wait, this answers when the session is really gone.
+	if _, err := tx.Exec(ctx, "SELECT pg_terminate_backend($1, 10000)", e.watcher); err != nil {
 		return nil, err
 	}
+	e.watched = time.Since(began)
 	if e.then != "" {
 		if err := tx.Commit(ctx); err != nil {
 			return nil, err
@@ -323,7 +328,8 @@ func TestLockTime_AWatcherThatIsCutOffIsSaid(t *testing.T) {
 				command, insights.LargeTableRows)
 			require.NoError(t, err)
 			require.False(t, r.Failed, r.Error)
-			require.Less(t, holdOn(t, r.Locks, "orders").HeldMS, inMS(c.seen+c.after),
+			// Ending a session can take a slow machine longer than the last moment.
+			require.LessOrEqual(t, holdOn(t, r.Locks, "orders").HeldMS, inMS(command.watched),
 				"the watcher was not cut off, so this shows nothing")
 
 			t.Logf("not read for %.0fms", r.LocksUnreadMS)
