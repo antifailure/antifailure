@@ -5028,6 +5028,16 @@ the verdict.
 | ` + "`" + `cleanup` + "`" + ` | Teardown left a resource behind. |
 | ` + "`" + `review` + "`" + ` | The static code reviewer read the change's added lines and flagged a correctness defect. It defaults to ` + "`" + `warn` + "`" + ` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
 
+A migration that rewrites a table or sets no ` + "`" + `lock_timeout` + "`" + ` gives no warning when
+the copy showed that it is quick. That needs a complete copy of your source
+database, a count of the rows in every table it locked, and locks held for less
+than half of the lower limit in ` + "`" + `migration_lock` + "`" + `. With the default limits that is
+250 milliseconds. The report then lists the statement with its time. A copy that
+a ` + "`" + `seed` + "`" + ` command filled, or that holds only part of the rows, proves nothing about
+production, so the warning stays. A large table without a ` + "`" + `lock_timeout` + "`" + ` keeps its
+warning too. If you set ` + "`" + `migration_rewrite` + "`" + ` or ` + "`" + `migration_lint` + "`" + ` yourself, your
+level always applies.
+
 A level this file does not list is refused when the manifest is read, rather
 than quietly treated as the weakest one. A manifest that said ` + "`" + `block` + "`" + ` and
 warned instead would only be found out by a merge that should not have

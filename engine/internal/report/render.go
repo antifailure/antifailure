@@ -517,16 +517,29 @@ func (r Run) migrationSection() string {
 		return b.String()
 	}
 
-	fmt.Fprintf(&b, "**%s tried on a copy with production's row counts, %s in total**\n\n",
+	fmt.Fprintf(&b, "**%s tried on a test copy, %s in total**\n\n",
 		plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
 	if m.Tool != "" {
 		fmt.Fprintf(&b, "Tool: %s\n\n", codeSpan(m.Tool))
 	}
 	if len(m.Slowest) > 0 {
-		b.WriteString("| Statement | Took | Rewrote |\n| --- | --- | --- |\n")
+		hasAdvice := slices.ContainsFunc(m.Slowest, func(st Statement) bool { return st.Advice != "" })
+		if hasAdvice {
+			b.WriteString("| Statement | Took | Rewrote | Lock details |\n| --- | --- | --- | --- |\n")
+		} else {
+			b.WriteString("| Statement | Took | Rewrote |\n| --- | --- | --- |\n")
+		}
 		for _, st := range m.Slowest {
-			fmt.Fprintf(&b, "| %s | %s | %s |\n",
-				tableSpan(clip(strings.TrimSpace(st.SQL), 120)), duration(st.MS), cell(strings.Join(st.Rewrote, ", ")))
+			took := duration(st.MS)
+			if st.MS > 0 && st.MS < 1 {
+				took = "under 1ms"
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s |",
+				tableSpan(clip(strings.TrimSpace(st.SQL), 120)), took, cell(strings.Join(st.Rewrote, ", ")))
+			if hasAdvice {
+				fmt.Fprintf(&b, " %s |", cell(st.Advice))
+			}
+			b.WriteString("\n")
 		}
 		b.WriteString("\n")
 	}

@@ -94,8 +94,24 @@ type LintFinding struct {
 	// Detail says what will happen. Fix says what to write instead.
 	Detail string `json:"detail"`
 	Fix    string `json:"fix"`
+	// Index distinguishes repeated SQL. Later holds the other statements
+	// with no timeout, so a quick first one cannot hide a slow second one.
+	Index int           `json:"-"`
+	Later []LintFinding `json:"-"`
 	// others says that it is about more statements than this one.
 	others bool
+}
+
+// Matches requires the exact statement the linter saw. A display string
+// can be clipped or differ only inside a quoted value.
+func (l LintFinding) Matches(st StatementTiming) bool {
+	return l.Index > 0 && l.Index == st.Index && l.Migration == st.Migration &&
+		l.Statement != "" && (st.raw == l.Statement || st.raw == "" && st.SQL == l.Statement)
+}
+
+// AboutWaiting excludes rules about lost data, compatibility and access.
+func (l LintFinding) AboutWaiting() bool {
+	return aboutWaiting[l.Rule] || l.Rule == RuleBackfillWithDDL
 }
 
 // Schema is what the database looked like before the migrations ran.
@@ -277,7 +293,10 @@ func Lint(stmts []Statement, schema Schema, largeRows int) []LintFinding {
 	}
 	locking := lockingDDLPerMigration(stmts, schema)
 	for _, st := range stmts {
-		out = append(out, lintStatement(st, schema, largeRows, locking)...)
+		for _, l := range lintStatement(st, schema, largeRows, locking) {
+			l.Index = st.Index
+			out = append(out, l)
+		}
 	}
 	// The identifier is stamped here rather than at each rule, so that a rule
 	// added tomorrow cannot ship a finding with an empty one by forgetting a
@@ -661,40 +680,35 @@ func lintLockTimeout(stmts []Statement, schema Schema) (LintFinding, bool) {
 		if now.state == timeoutOn {
 			continue
 		}
-		if first != nil {
-			first.others = true
-			break
-		}
 		// The table is unknown when the statement names an index the branch's
 		// catalogue does not have, which is every index the migrations
 		// themselves created. The rule is still right; only the name is
 		// missing, and a sentence with a hole in it reads like a bug.
-		locked, its := "the table it touches", "that table"
+		locked := "the table it touches"
 		if ddl.Table != "" {
-			locked, its = ddl.Table, ddl.Table
+			locked = ddl.Table
 		}
 		detail := fmt.Sprintf(
-			"%s, and this statement locks %s in %s mode. A lock request that is not granted "+
-				"immediately queues, and every query that arrives after it queues behind the "+
-				"request rather than behind the table, so a statement that would have taken "+
-				"milliseconds stops all traffic on %s for as long as whatever it is waiting for runs.",
-			now.sentence(), locked, ddl.Mode, its)
+			"%s. This statement requests a lock on %s in %s mode. "+
+				"If this request has to wait, later work that conflicts with it queues behind the request.",
+			now.sentence(), locked, ddl.Mode)
 		if rows := schema.Rows[ddl.Table]; rows > 0 {
 			detail += fmt.Sprintf(" That table holds about %d rows.", rows)
 		}
 		for _, note := range s.notes {
 			detail += " " + note
 		}
-		first = &LintFinding{
-			Rule: RuleNoLockTimeout, Migration: st.Migration, Statement: st.SQL,
+		finding := LintFinding{
+			Index: st.Index,
+			Rule:  RuleNoLockTimeout, Migration: st.Migration, Statement: st.SQL,
 			Table: ddl.Table, Rows: schema.Rows[ddl.Table], Detail: detail,
-			Fix: "SET lock_timeout = '3s' before the first statement, or SET LOCAL " +
-				"lock_timeout = '3s' inside the transaction, and have the deploy retry the " +
-				"migration. The statement then gives up instead of queueing, which turns a " +
-				"stalled table into a failed migration somebody runs again. Setting it on the " +
-				"migration role with ALTER ROLE ... SET lock_timeout covers every migration run " +
-				"in a session that starts afterwards, though not the session that ran the ALTER " +
-				"ROLE, and this rule reads that setting from the server.",
+			Fix: "Run SET lock_timeout = '3s' before the first statement. Retry the migration if the wait times out.",
+		}
+		if first == nil {
+			first = &finding
+		} else {
+			first.others = true
+			first.Later = append(first.Later, finding)
 		}
 	}
 	if first == nil {

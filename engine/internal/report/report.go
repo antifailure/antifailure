@@ -487,9 +487,9 @@ type Migration struct {
 	Tool string
 	// Pending is the measured file count, or -1 when there was no file list.
 	Pending int
-	// TotalMS is how long they took against production's row counts.
+	// TotalMS is how long they took on the rehearsal copy.
 	TotalMS float64
-	// Slowest are the statements worth a line, slowest first.
+	// Slowest includes every statement with advice, slowest first.
 	Slowest []Statement
 	// Locks are the locks that stopped other work.
 	Locks []Lock
@@ -515,6 +515,7 @@ func (m Migration) MarshalJSON() ([]byte, error) {
 
 // Statement is one migration statement and what it cost.
 type Statement struct {
+	Advice  string `json:",omitempty"`
 	SQL     string
 	MS      float64
 	Rewrote []string
