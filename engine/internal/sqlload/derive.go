@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 )
 
 // Deriving a mix from pg_stat_statements is what makes this a rehearsal rather
@@ -22,7 +23,9 @@ import (
 // to compare the rehearsal against. Both come from the customer's own traffic.
 //
 // WHAT IT DOES NOT GIVE US, AND WHY THAT DECIDES THE DESIGN. Normalisation
-// replaces every literal with a placeholder, so the values are gone. There is
+// usually replaces literals with placeholders. Utility statements and some
+// queries retain values, so readStatements removes credentials before even
+// a refusal can repeat them. For statements with placeholders there is
 // no way to recover the id that was read or the amount that was written. Two
 // consequences follow and neither is hidden:
 //
@@ -110,6 +113,12 @@ func Derive(ctx context.Context, conn *pgx.Conn, opts DeriveOptions) (*Mix, erro
 				Reason: "only a query can be prepared and replayed, and this is not one",
 			})
 			continue
+		case row.redacted:
+			mix.Refused = append(mix.Refused, Refused{
+				Statement: truncate(row.text), Code: RefusedCredential,
+				Reason: "the statement contains a credential and cannot be replayed with it removed",
+			})
+			continue
 		case kind == statementWrite && !opts.Writes:
 			mix.Refused = append(mix.Refused, Refused{
 				Statement: truncate(row.text), Code: RefusedWrite,
@@ -163,10 +172,11 @@ func Derive(ctx context.Context, conn *pgx.Conn, opts DeriveOptions) (*Mix, erro
 
 // statementRow is one row of pg_stat_statements.
 type statementRow struct {
-	id     int64
-	text   string
-	calls  int64
-	meanMs float64
+	id       int64
+	text     string
+	redacted bool
+	calls    int64
+	meanMs   float64
 }
 
 // readStatements pulls the busiest statements, ordered by how often they ran.
@@ -193,6 +203,7 @@ SELECT COALESCE(queryid, 0), query, calls, mean_exec_time
 FROM pg_stat_statements
 WHERE calls >= $1
   AND query NOT LIKE '%af_invariant%'
+  AND strpos(query, '/* af_own_password */') = 0
   AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
 ORDER BY calls DESC
 LIMIT 500`
@@ -209,7 +220,9 @@ LIMIT 500`
 		if err := rows.Scan(&r.id, &r.text, &r.calls, &r.meanMs); err != nil {
 			return nil, err
 		}
-		r.text = strings.TrimSpace(r.text)
+		safe := redact.PostgresStatement(r.text)
+		r.redacted = safe != r.text
+		r.text = strings.TrimSpace(safe)
 		out = append(out, r)
 	}
 	return out, rows.Err()

@@ -156,13 +156,14 @@ func scramVerifier(password string) (string, error) {
 const ownRulesNotUsed = "af-own-rules-not-used"
 
 // ownPasswordSQL gives the role its password, because a filled data directory
-// keeps the golden's.
-const ownPasswordSQL = `DO $$ BEGIN
+// keeps the golden's. Mark both commands inside the statement so the
+// statistics readers can leave them out before taking the busiest queries.
+const ownPasswordSQL = `DO /* af_own_password */ $$ BEGIN
   IF current_setting('hba_file') <> '` + hbaFile + `' THEN
     RAISE EXCEPTION '` + ownRulesNotUsed + `';
   END IF;
 END $$;
-ALTER ROLE antifailure PASSWORD '%s';
+ALTER ROLE antifailure /* af_own_password */ PASSWORD '%s';
 `
 
 // letNetworkIn makes the server read hbaOpen, and succeeds once it refuses a

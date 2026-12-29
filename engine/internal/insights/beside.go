@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/antifailure/antifailure/engine/internal/redact"
 )
 
 // Counts is how often a database had run each statement at one moment.
@@ -82,6 +84,7 @@ SELECT query, sum(calls)::bigint, sum(total_exec_time)::float8,
        sum(shared_blks_hit + shared_blks_read)::bigint
 FROM pg_stat_statements
 WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+  AND strpos(query, '/* af_own_password */') = 0
 GROUP BY query
 LIMIT $1`, countDepth+1)
 	if err != nil {
@@ -140,13 +143,14 @@ func countsOf(recorded []Query, at time.Time) (Counts, error) {
 			c.hidden += q.Calls
 			continue
 		}
+		q.Text = redact.PostgresStatement(q.Text)
 		key := shapeOf(q.Text)
 		if !explainable(key) || catalogRead.MatchString(key) {
 			continue
 		}
 		sum, seen := c.statements[key]
 		if !seen {
-			sum.Text = normalise(q.Text)
+			sum.Text = compactStatement(q.Text)
 		}
 		sum.Calls += q.Calls
 		sum.TotalMs += q.TotalMs

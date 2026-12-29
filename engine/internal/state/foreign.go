@@ -131,7 +131,7 @@ func checkOwn(ctx context.Context, dir string, also []string) error {
 	if err != nil {
 		return refuseUnread(filepath.Dir(dir), err)
 	}
-	if !spelledAs(dir, beside) {
+	if !spelledAs(ctx, dir, beside) {
 		return refuse(dir, otherName, moveIt)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
@@ -157,14 +157,14 @@ func checkOwn(ctx context.Context, dir string, also []string) error {
 		}
 		for _, name := range names {
 			path := filepath.Join(dir, name)
-			file, err := lstat(path)
+			file, err := settled(ctx, path)
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			if err != nil {
 				return refuseUnread(path, err)
 			}
-			if !spelledAs(path, entries) {
+			if !spelledAs(ctx, path, entries) {
 				return refuse(path, otherName, moveIt)
 			}
 			if file.Mode()&os.ModeSymlink != 0 {
@@ -203,15 +203,38 @@ func checkOwn(ctx context.Context, dir string, also []string) error {
 	return nil
 }
 
+// settledWithin is how long a file that refuses to be looked at is asked again.
+const settledWithin = 2 * time.Second
+
+// settled is lstat for a file that another af process may be removing. While
+// Windows removes a file, the name is still there and answers "Access is
+// denied". Two commands at once then stopped, although nothing was wrong. The
+// same moment is known to the lock package. A file that keeps refusing is still
+// an error, so nothing unread is ever believed.
+func settled(ctx context.Context, path string) (os.FileInfo, error) {
+	until := time.Now().Add(settledWithin)
+	for {
+		file, err := lstat(path)
+		if !errors.Is(err, os.ErrPermission) || time.Now().After(until) {
+			return file, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 // spelledAs says whether path is in its folder under exactly its own name.
 // entries was read before path was found, and another af process may have made
 // or removed the file since, so the folder is read again before the answer is no.
-func spelledAs(path string, entries []os.DirEntry) bool {
+func spelledAs(ctx context.Context, path string, entries []os.DirEntry) bool {
 	for range 5 {
 		if hasName(entries, filepath.Base(path)) {
 			return true
 		}
-		if _, err := lstat(path); errors.Is(err, os.ErrNotExist) {
+		if _, err := settled(ctx, path); errors.Is(err, os.ErrNotExist) {
 			return true // it is gone, so nothing is read from it
 		}
 		var err error
