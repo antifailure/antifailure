@@ -7,6 +7,7 @@ import { standing } from '../src/ui/inspect.ts';
 import { Watch } from '../src/ui/watch.ts';
 import type { FlowState } from '../src/ui/map.ts';
 import { answers, ask, blocking, inspect, met, name, o, state } from './ui_asked_app.ts';
+import { windowOf } from './fixtures/window.ts';
 
 const OLD = ['double_submit Star it', 'false_empty', 'low_contrast Words that are hard to read', 'server_error GET /api/totals', 'uncaught_error the old one broke'];
 test('what the target branch has as well was there before', { timeout: 400_000 }, async () => {
@@ -24,7 +25,7 @@ test('a button on the way that the target branch does not have is an answer, and
   const server = createServer((_, r) => { r.writeHead(status, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>Board</title><link rel="icon" href="data:,"><h1>Board</h1><button>Help</button>${body}`); });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
-  const open = async () => { const c = await browser.newContext(); const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; };
+  const open = async () => { const { c, pw } = await windowOf(browser); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; };
   const state: FlowState = { id: 'x', place: 'behind the button', url, title: 'Board', start: url, path: [{ kind: 'press', name: 'More', nth: 0 }] };
   try {
     assert.equal(await standing(open, state, 's'), 'absent');

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { againFor, checksAtOnce, gather, hideCut, inspectUI, inTwoRounds, merge, onceMore, oneOfEach, sameHouse, seenTwice, sooner, type Found } from '../src/ui/inspect.ts';
 import type { UIKind } from '../src/ui/types.ts';
+import { windowOf } from './fixtures/window.ts';
 
 const found = (kind: UIKind, severity: 'defect' | 'advice', control: string, more: Partial<Found> = {}, measured: Found['o']['measured'] = {}): Found =>
   ({ o: { kind, severity, url: 'http://x/spend', control, confidence: 'high', detail: '', fix: '', measured }, path: [], ...more });
@@ -143,7 +144,7 @@ test('nothing is sent to a site that is not the application', { timeout: 120_000
   // and the count would be nought whatever the inspection did.
   const { chromium } = await import('playwright'); const control = await chromium.launch({ args: ['--host-resolver-rules=MAP not-ours.test 127.0.0.1'] });
   try {
-    const pw = await control.newPage(); await pw.goto(`${there}/control`); assert.deepEqual(got, ['GET /control']); got.length = 0;
+    const { pw } = await windowOf(control); await pw.goto(`${there}/control`); assert.deepEqual(got, ['GET /control']); got.length = 0;
     await inspectUI({ baseURL: `http://127.0.0.1:${(app.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], browserArgs: ['--host-resolver-rules=MAP not-ours.test 127.0.0.1'], doc: { seed: 's', users: 4, stepsPerUser: 4, maxWalks: 6, maxMs: 60_000 } });
     assert.deepEqual(got, []);
   } finally { await control.close(); for (const s of [app, other]) { s.closeAllConnections(); s.close(); } }

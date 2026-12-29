@@ -9,6 +9,7 @@ import { drawUser, population } from '../src/ui/population.ts';
 import { sweep } from '../src/ui/sweep.ts';
 import { Watch } from '../src/ui/watch.ts';
 import type { OpenOptions } from '../src/ui/types.ts';
+import { tabOf, windowOf } from './fixtures/window.ts';
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
@@ -32,7 +33,7 @@ const PRESSED = `<script>let n=0;b.onclick=()=>{fetch('/pressed');o.textContent=
 
 /** acts counts how often a control is tried when its first time ran out. */
 async function acts(body: string, o: Parameters<typeof patiently>[3] = {}, first?: (pw: Page) => Promise<unknown>): Promise<number[]> {
-  const pw = await (await browser.newContext({ viewport: { width: 600, height: 400 } })).newPage(); const given: number[] = [];
+  const { pw } = await windowOf(browser, { viewport: { width: 600, height: 400 } }); const given: number[] = [];
   try {
     await pw.setContent(html(body)); await first?.(pw);
     await patiently(pw.locator('#b'), async (timeout) => { given.push(timeout); if (given.length === 1) throw new Error('time ran out'); }, 100, o).catch((e: Error) => assert.equal(e.message, 'time ran out'));
@@ -63,7 +64,7 @@ test('what nothing stops is tried again, and what something stops is not', async
 
 // Every styled box in a form took the long time each, so a healthy form took two minutes.
 test('what Playwright found something in front of is not tried for longer', async () => {
-  const pw = await (await browser.newContext()).newPage();
+  const { pw } = await windowOf(browser);
   const tries = async (body: string) => {
     await pw.setContent(html(body)); let n = 0; let e: unknown;
     await patiently(pw.locator('#b'), (timeout) => { n++; return pw.locator('#b').click({ timeout, trial: true }); }, 600, { until: Date.now() + 2_000 }).catch((x: unknown) => { e = x; });
@@ -82,7 +83,7 @@ test('what Playwright found something in front of is not tried for longer', asyn
 // enough to see that one moves, and then it rightly says that its time ran out.
 test('after two controls that never stand still the others on that page get the short time', { timeout: 120_000 }, async () => {
   const MOVING = '<style>@keyframes m{from{margin-left:0}to{margin-left:90px}}#b{animation:m .3s infinite alternate linear}</style>';
-  const c = await browser.newContext(); const pw = await c.newPage();
+  const { c, pw } = await windowOf(browser);
   const tries = async (path: string, body: string, busyMs = 0) => {
     await c.unrouteAll(); await c.route('http://shop.test/**', (r) => r.fulfill({ contentType: 'text/html', body: html(body) })); await pw.goto(`http://shop.test${path}`);
     let n = 0; let e: unknown; const press = (timeout: number) => pw.locator('#b').click({ timeout, trial: true });
@@ -98,7 +99,7 @@ test('after two controls that never stand still the others on that page get the 
 });
 
 test('time that ran out is told from something that is in the way', { timeout: 60_000 }, async () => {
-  const pw = await (await browser.newContext()).newPage();
+  const { pw } = await windowOf(browser);
   const how = async (body: string, ms = 1_500, busyMs = 0) => {
     await pw.setContent(html(body)); let n = 0; let e: unknown; const press = (timeout: number) => pw.locator('#b').click({ timeout, trial: true });
     await patiently(pw.locator('#b'), (timeout) => (++n === 1 && busyMs > 0 ? heldUp(pw, busyMs, () => press(timeout)) : press(timeout)), 300, { until: Date.now() + ms }).catch((x: unknown) => { e = x; });
@@ -119,7 +120,7 @@ test('nothing is tried past the end', async () => {
 });
 
 test('a press that was under way when its time ran out is not made again', { timeout: 60_000 }, async () => {
-  const pw = await (await browser.newContext()).newPage();
+  const { pw } = await windowOf(browser);
   try {
     await pw.setContent(html(`${SAVE}<script>window.n=0;b.onclick=()=>{window.n++;${busy(3_000)}}</script>`));
     await assert.rejects(click(await find(pw, { name: 'Save' }), 1_000), /performing click action/);
@@ -135,7 +136,7 @@ function shop(body: string) {
     const c = await browser.newContext(o ? { viewport: { width: o.viewport.width, height: o.viewport.height }, isMobile: o.viewport.mobile, hasTouch: o.viewport.mobile } : {});
     const mine = pressed.push(0) - 1;
     await c.route('http://shop.test/**', (r) => { if (r.request().url().endsWith('/pressed')) { pressed[mine]!++; return r.fulfill({ contentType: 'application/json', body: '{}' }); } return r.fulfill({ contentType: 'text/html', body: html(body) }); });
-    const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
+    const pw = await tabOf(c); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
   } };
 }
 /** SEED draws a finger, a mouse and a keyboard among the first four visitors. */
