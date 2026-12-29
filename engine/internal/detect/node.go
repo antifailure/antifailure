@@ -245,6 +245,7 @@ func (a *NodeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 		if buildOnly.MatchString(pkg.Scripts["start"]) || buildOnly.MatchString(pkg.Scripts["start:prod"]) {
 			out = append(out, Finding{Kind: KindNote, Subject: name + ".build_only", Evidence: p})
 		}
+		wpPort, wpCommand := webpackListener(r, dir, pkg)
 		matched := false
 		for _, fw := range nodeFrameworks {
 			if _, has := deps[fw.dep]; !has {
@@ -262,12 +263,12 @@ func (a *NodeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 				Confidence: High, Evidence: p,
 				Extra: map[string]string{"dir": dir, "framework": fw.name, "name_from": nameFrom},
 			})
-			port, portConf, portWhy := nodePort(pkg, fw)
+			port, portConf, portWhy := nodePort(pkg, fw, wpPort)
 			out = append(out, Finding{
 				Kind: KindPort, Subject: name, Value: strconv.Itoa(port),
 				Confidence: portConf, Evidence: p, Detail: portWhy,
 			})
-			if cmd, conf := nodeStartCommand(pkg, fw, r); cmd != "" {
+			if cmd, conf := nodeStartCommand(pkg, fw, r, wpCommand); cmd != "" {
 				out = append(out, Finding{
 					Kind: KindCommand, Subject: name, Value: cmd,
 					Confidence: conf, Evidence: p,
@@ -310,7 +311,10 @@ func (a *NodeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 				Confidence: Low, Evidence: p,
 				Detail: "The package has a start script but no framework was recognised.",
 				Extra:  map[string]string{"dir": dir, "name_from": nameFrom}})
-			if cmd, _ := nodeStartCommand(pkg, nodeFramework{}, r); cmd != "" {
+			if port, confidence, why := nodePort(pkg, nodeFramework{}, wpPort); port != 0 {
+				out = append(out, Finding{Kind: KindPort, Subject: name, Value: strconv.Itoa(port), Confidence: confidence, Evidence: p, Detail: why})
+			}
+			if cmd, _ := nodeStartCommand(pkg, nodeFramework{}, r, wpCommand); cmd != "" {
 				out = append(out, Finding{Kind: KindCommand, Subject: name, Value: cmd,
 					Confidence: Medium, Evidence: p})
 			}
@@ -341,18 +345,19 @@ func hasStartScript(pkg packageJSON) bool {
 
 // portFlagRe finds a port in a script command, which is the only place an
 // application states the port it will actually bind.
-var portFlagRe = regexp.MustCompile(`(?:--port[= ]|-p |PORT=)(\d{2,5})\b`)
+var portFlagRe = regexp.MustCompile(`(?:^|\s)(?:--port[=\s]+|-p[=\s]+|(?:-b|--bind)[=\s]+(?:[\w.-]+|\[::\])?:|PORT=)(\d{1,5})(?:\s|$|[;&|])`)
 
-func nodePort(pkg packageJSON, fw nodeFramework) (int, Confidence, string) {
+func nodePort(pkg packageJSON, fw nodeFramework, wpPort int) (int, Confidence, string) {
+	if wpPort != 0 && (fw.startScript == "" || fw.startScript == "start" || pkg.Scripts[fw.startScript] == "") {
+		return wpPort, High, fmt.Sprintf("The webpack development server uses port %d.", wpPort)
+	}
 	for _, key := range []string{fw.startScript, "start", "dev", "serve"} {
 		script, ok := pkg.Scripts[key]
 		if !ok {
 			continue
 		}
-		if m := portFlagRe.FindStringSubmatch(script); m != nil {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n < 65536 {
-				return n, High, fmt.Sprintf("The %q script binds port %d.", key, n)
-			}
+		if port := portFromCommand(script); port != 0 {
+			return port, High, fmt.Sprintf("The %q script binds port %d.", key, port)
 		}
 	}
 	return fw.port, Medium, fmt.Sprintf("%s listens on %d by default.", fw.name, fw.port)
@@ -362,7 +367,7 @@ func nodePort(pkg packageJSON, fw nodeFramework) (int, Confidence, string) {
 var buildOnly = regexp.MustCompile(`^\s*(?:make(?:\s+(?:build|all|dist|package))?|(?:npm\s+run|(?:pnpm|yarn|bun)(?:\s+run)?)\s+build|(?:next|vite|tsc|ng)\s+build)\s*$`)
 
 // nodeStartCommand picks the command that runs the service in production.
-func nodeStartCommand(pkg packageJSON, fw nodeFramework, r *Repo) (string, Confidence) {
+func nodeStartCommand(pkg packageJSON, fw nodeFramework, r *Repo, wpCommand string) (string, Confidence) {
 	mgr := startCommandPrefix(r)
 	skipped := false
 	for _, key := range []string{fw.startScript, "start"} {
@@ -370,6 +375,9 @@ func nodeStartCommand(pkg packageJSON, fw nodeFramework, r *Repo) (string, Confi
 			if buildOnly.MatchString(script) {
 				skipped = true
 				continue
+			}
+			if key == "start" && wpCommand != "" {
+				return wpCommand, High
 			}
 			return mgr + " " + key, High
 		}

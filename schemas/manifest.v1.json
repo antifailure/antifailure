@@ -210,7 +210,7 @@
           "items": {
             "$ref": "#/$defs/envVar"
           },
-          "description": "Names of environment variables this service needs. Names only. Values come from the secrets subsystem, and a name with no value anywhere fails with AF-SEC-001 rather than starting a service that will misbehave."
+          "description": "Settings for this service. Each entry names a secret, gives a plain value or requests the service's public address."
         },
         "replicas": {
           "type": "integer",
@@ -234,6 +234,11 @@
           ],
           "default": "GET",
           "description": "For a cron service that calls an HTTP path: the method the platform sends. Vercel crons send GET; a Vercel schedule with a path sends POST unless it says otherwise."
+        },
+        "create_if_empty": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "Run this command before migrate only when the app copy has no user tables. Requires migrate and a database."
         },
         "migrate": {
           "type": "string",
@@ -314,7 +319,7 @@
     },
     "envVar": {
       "title": "Environment variable",
-      "description": "One variable a service needs. The manifest declares the name and where the value comes from; it never holds the value itself, which is why the file is safe to commit.",
+      "description": "One variable a service needs. Choose one of value, from or public_url. Leave all three out to look up a secret by name.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -340,6 +345,11 @@
           "type": "string",
           "maxLength": 2048,
           "description": "A literal value for a variable that is configuration rather than a secret, such as a feature flag or a public URL. A value that looks like a credential is rejected."
+        },
+        "public_url": {
+          "type": "boolean",
+          "default": false,
+          "description": "Set this variable to the address a person opens for this web service, without a trailing slash. The runtime supplies it after choosing the port."
         },
         "from": {
           "type": "string",

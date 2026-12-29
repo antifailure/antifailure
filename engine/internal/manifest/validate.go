@@ -171,6 +171,12 @@ func (v *validator) services(m *schema.Manifest) {
 				"Check the spelling, or remove the key to use the repository root.")
 		}
 
+		if declaredAt(v.doc, base+".create_if_empty") && (strings.TrimSpace(s.CreateIfEmpty) == "" || strings.TrimSpace(s.Migrate) == "" || s.IsHTTPCron() || m.Database == nil) {
+			v.add(base+".create_if_empty", "Creating tables needs a database and a migration.", "Set create_if_empty and migrate on the service that owns the tables.")
+		}
+		if s.CreateIfEmpty != "" && strings.TrimSpace(s.CreateIfEmpty) == strings.TrimSpace(s.Migrate) {
+			v.add(base+".create_if_empty", "The create command also runs as the migration.", "Keep the create command only in create_if_empty.")
+		}
 		if s.Method != "" && s.Kind != schema.ServiceCron {
 			v.add(base+".method",
 				fmt.Sprintf("Service %q is not a cron service and declares a method.", s.Name),
@@ -447,11 +453,22 @@ func (v *validator) env(base string, s *schema.Service) {
 				fmt.Sprintf("The variable %q has a literal value shaped like a credential.", e.Name),
 				"antifailure.yaml is committed. Remove the value and let the secrets subsystem supply it.")
 		}
-		if e.Value != "" && e.From != "" {
+		if e.PublicURL {
+			if e.Name == "DATABASE_URL" {
+				v.add(p+".name", "DATABASE_URL belongs to the app database.", "Choose a different name for the public URL.")
+			}
+			if s.Kind != schema.ServiceWeb || s.Port == 0 {
+				v.add(p+".public_url", "Only a web service has a public URL.", "Set a web port or remove public_url.")
+			}
+			if declaredAt(v.doc, p+".value") || declaredAt(v.doc, p+".from") || e.Sandbox || e.Scope != "" {
+				v.add(p+".public_url", "A public URL cannot also have a value, source or secret settings.", "Keep only name and public_url.")
+			}
+		}
+		if declaredAt(v.doc, p+".value") && declaredAt(v.doc, p+".from") {
 			v.add(p, fmt.Sprintf("The variable %q sets both value and from.", e.Name),
 				"Use one or the other.")
 		}
-		if e.Sandbox && e.Value != "" {
+		if e.Sandbox && e.HasValue() {
 			v.add(p, fmt.Sprintf("The variable %q is marked sandbox and has a literal value.", e.Name),
 				"A sandbox credential comes from the secrets subsystem so that it can be checked against the live key formats.")
 		}
@@ -492,7 +509,7 @@ func (v *validator) envScopes(m *schema.Manifest) {
 					"The one scope is service, which makes the value this service's own. Leave scope out for a value every service shares.")
 				continue
 			}
-			if e.Value != "" {
+			if e.HasValue() {
 				v.add(p+".scope",
 					fmt.Sprintf("The variable %q is scoped to %s and has a literal value.", e.Name, s.Name),
 					"A literal is written under this service already, so it is this service's own. Scope is for a value looked up from a secret source; remove one or the other.")
@@ -4242,7 +4259,7 @@ func SecretEnvNames(m *schema.Manifest) []string {
 	}
 	for _, s := range m.Services {
 		for _, v := range s.Env {
-			if v.Value == "" || v.Sandbox {
+			if !v.HasValue() && !v.PublicURL || v.Sandbox {
 				add(v.Name)
 			}
 			add(v.From)

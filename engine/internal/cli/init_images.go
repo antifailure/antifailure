@@ -22,7 +22,7 @@ func useImage(m *schema.Manifest, q detect.Question, answer string) bool {
 			// The command, the directory and the migration describe this
 			// repository's build, and the image brings its own.
 			s.Build = &schema.Build{Strategy: schema.BuildImage, Image: answer, External: true}
-			s.Command, s.Args, s.Path, s.Migrate = "", nil, "", ""
+			s.Command, s.Args, s.Path, s.Migrate, s.CreateIfEmpty = "", nil, "", "", ""
 			return true
 		}
 	}
@@ -67,7 +67,11 @@ func imageSources(res *detect.Result) []initExtra {
 			}
 			for _, f := range res.Findings {
 				if f.Kind == detect.KindPort && f.Evidence == b.Dockerfile && f.Value == fmt.Sprint(s.Port) && f.Extra["healthcheck"] == "" {
-					line += ", which exposes port " + f.Value
+					if f.Extra["command_port"] != "" {
+						line += ". Its start command uses port " + f.Value
+					} else {
+						line += ", which exposes port " + f.Value
+					}
 					break
 				}
 			}

@@ -2,12 +2,16 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // What af status says about a service running more than one instance.
@@ -68,4 +72,52 @@ func TestOptionalStartOrder(t *testing.T) {
 	require.Contains(t, buf.String(), "Started without helper: missing file")
 	require.Equal(t, 1, strings.Count(buf.String(), "helper"))
 	require.Zero(t, servicesJSON(services)[0].Instances)
+}
+
+func TestSkippedServiceLeadsTheResult(t *testing.T) {
+	var buf bytes.Buffer
+	e := &Env{Out: NewOutput(&buf, &buf)}
+	renderUpServices(e, []provider.RunningService{{Name: "portal", Ready: true, URL: "http://127.0.0.1:8080"}, {Name: "extra", State: provider.NotStarted, Detail: "missing file"}}, true)
+	require.True(t, strings.HasPrefix(strings.TrimSpace(buf.String()), "Started without extra: missing file"), buf.String())
+}
+
+func TestStartNetworkNotes(t *testing.T) {
+	m := &schema.Manifest{Egress: &schema.Egress{}}
+	for i := range 80 {
+		m.Egress.Rules = append(m.Egress.Rules, schema.EgressRule{Host: fmt.Sprintf("host%d.test", i), Mode: schema.ModeBlock})
+	}
+	m.Egress.Rules = append(m.Egress.Rules, schema.EgressRule{Host: "allowed.test", Mode: schema.ModeAllow})
+	for _, seen := range [][]string{nil, {}} {
+		notes := startNetworkNotes(m, seen)
+		require.Len(t, notes, 1)
+		require.Contains(t, notes[0], "80 hosts")
+		require.Contains(t, notes[0], "af net policy")
+		require.NotContains(t, notes[0], "host1.test")
+	}
+	notes := startNetworkNotes(m, []string{"host6.test"})
+	require.Contains(t, notes[0], "host6.test")
+	require.Contains(t, notes[0], "af net log")
+	require.NotContains(t, strings.Join(notes, " "), "host7.test")
+}
+
+func TestPageFailureComesFirst(t *testing.T) {
+	var buf bytes.Buffer
+	e := &Env{Out: NewOutput(&buf, &buf)}
+	res := &env.Result{Services: []provider.RunningService{{Name: "site", State: "not ready"}, {Name: "extra", State: provider.NotStarted, Detail: "missing file"}}}
+	failure := aferrors.Coded(aferrors.AFRUN004, "opening", "Opening page returned HTTP 503 (Waiting for data).")
+	failure.Entry.Message = "{opening}"
+	failure.Entry.NextStep = "Check the logs."
+	err := renderUpFailure(e, res, failure)
+	var quiet *silentError
+	require.ErrorAs(t, err, &quiet)
+	require.NotZero(t, quiet.ExitCode())
+	require.True(t, strings.HasPrefix(buf.String(), "AF-RUN-004 Opening page returned HTTP 503"), buf.String())
+	require.Contains(t, buf.String(), "Started without extra: missing file")
+	require.Equal(t, 1, strings.Count(buf.String(), "HTTP 503"))
+	buf.Reset()
+	e.Out.Format = FormatJSON
+	err = renderUpFailure(e, res, failure)
+	require.Empty(t, buf.String())
+	require.ErrorContains(t, err, "503")
+	require.NotZero(t, aferrors.ExitCodeOf(err))
 }

@@ -569,6 +569,8 @@ type DecisionJSON struct {
 	// carrying a key nobody meant to use" has nothing else to read.
 	Emulator string `json:"emulator,omitempty"`
 	KeyID    string `json:"key_id,omitempty"`
+	// Peer is the address inside the app copy that a refused call came from.
+	Peer string `json:"peer,omitempty"`
 	// Duration is how long the request took, WaitedMs how much of that the
 	// policy itself held it for, and Limit that rate in words. Without the
 	// last two, a request the policy deliberately slowed reads as an
@@ -684,7 +686,7 @@ func decisionDoc(d local.Decision) DecisionJSON {
 		Substituted: d.Substituted, Synthesized: d.Synthesized,
 		Pack: d.Pack, Fixture: d.Fixture,
 		RequestBytes: d.RequestBytes, RequestType: d.RequestType,
-		Emulator: d.Emulator, KeyID: d.KeyID,
+		Emulator: d.Emulator, KeyID: d.KeyID, Peer: d.Peer,
 		Duration: d.Duration, WaitedMs: d.WaitedMs, Limit: d.Limit,
 		Via: d.Via, HostOnly: d.HostOnly, Stream: d.Stream, Seq: d.Seq,
 		Browser: d.Browser, Credential: d.Credential,

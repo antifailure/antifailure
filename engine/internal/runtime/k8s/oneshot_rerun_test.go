@@ -166,3 +166,32 @@ func TestRunMigration_ReplacesAnEarlierJobOnceItHasFinished(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "registry.test/web:second", imageOfJob(t, r, "web-migrate"))
 }
+
+func TestCreateThenMigrateAtPublicAddress(t *testing.T) {
+	r := rerunCluster(t)
+	s := rerunService
+	s.Kind = "web"
+	s.Port = 8080
+	s.PublicURLNames = []string{"ROOT_URL"}
+	s.CreateIfEmpty = "setup"
+	s.Migrate = "upgrade"
+	spec := rerunSpec
+	spec.OnEmptyDatabase = func(_ context.Context, create func() error) error { return create() }
+	stop := func(string, string) error { return context.Canceled }
+	_, err := r.startService(t.Context(), spec, s, rerunNamespace, "10.43.0.9", stop, func(string) {})
+	require.ErrorContains(t, err, "domain")
+	r.domain = "*.example.test"
+	_, err = r.startService(t.Context(), spec, s, rerunNamespace, "10.43.0.9", stop, func(string) {})
+	require.ErrorIs(t, err, context.Canceled)
+	var commands []string
+	for _, action := range r.cli.(*k8sfake.Clientset).Actions() {
+		if action.GetVerb() != "create" || action.GetResource().Resource != "jobs" {
+			continue
+		}
+		job := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
+		c := job.Spec.Template.Spec.Containers[0]
+		require.Equal(t, "http://"+r.hostFor(spec.EnvID, s.Name), envValue(t, c.Env, "ROOT_URL"))
+		commands = append(commands, append(c.Command, c.Args...)[2])
+	}
+	require.Equal(t, []string{"setup", "upgrade"}, commands)
+}

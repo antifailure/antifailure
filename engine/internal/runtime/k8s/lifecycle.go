@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -483,8 +484,24 @@ func (r *Runtime) startService(
 ) (provider.RunningService, error) {
 	running := provider.RunningService{Name: s.Name, Kind: s.Kind}
 
+	if len(s.PublicURLNames) > 0 {
+		if r.domain == "" {
+			return running, aferrors.Coded(aferrors.AFRUN040, "detail", "Set an ingress domain to publish "+s.Name+".")
+		}
+		s.Env = maps.Clone(s.Env)
+		if s.Env == nil {
+			s.Env = map[string]secrets.Value{}
+		}
+		for _, key := range s.PublicURLNames {
+			s.Env[key] = secrets.New("http://" + r.hostFor(spec.EnvID, s.Name))
+		}
+	}
 	if s.Migrate != "" {
-		if err := r.runMigration(ctx, spec, s, namespace, resolverIP, progress); err != nil {
+		if err := spec.RunMigration(ctx, s, func(command string) error {
+			step := s
+			step.Migrate = command
+			return r.runMigration(ctx, spec, step, namespace, resolverIP, progress)
+		}); err != nil {
 			return running, err
 		}
 	}
@@ -525,6 +542,7 @@ func (r *Runtime) startService(
 	want := s.Instances()
 	running.Instances = want
 	if s.Port > 0 {
+		checking := time.Now()
 		if err := r.waitForPods(ctx, namespace, map[string]string{
 			LabelService: s.Name,
 		}, want, timeout, s.Name); err != nil {
@@ -535,6 +553,7 @@ func (r *Runtime) startService(
 				return running, aferrors.Coded(aferrors.AFRUN004, "service", s.Name, "timeout", timeout.Round(time.Second).String(), "health", err.Error())
 			}
 		}
+		running.HealthWait = time.Since(checking)
 		running.Ready = true
 		running.State = "running"
 		return running, nil

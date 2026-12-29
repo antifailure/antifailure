@@ -112,6 +112,7 @@ const (
 
 // Finding is one observation about the repository.
 type Finding struct {
+	recipes []namedRelease
 	// Keep Compose words intact, including empty strings.
 	args []string
 	Kind Kind
@@ -192,9 +193,14 @@ func NewRepo(fsys fs.FS, root string) (*Repo, error) {
 		}
 		name := path.Base(p)
 		if d.IsDir() {
-			if skipDir(name) && p != "." {
+			if path.Base(path.Dir(p)) == "bin" || skipDir(name) && name != "bin" && p != "." {
 				return fs.SkipDir
 			}
+			return nil
+		}
+		// bin normally contains build output. A source entrypoint there
+		// can be the only place a database setup command is defined.
+		if path.Base(path.Dir(p)) == "bin" && !strings.Contains(name, "entrypoint") {
 			return nil
 		}
 		if !d.Type().IsRegular() {
@@ -227,7 +233,7 @@ func NewRepo(fsys fs.FS, root string) (*Repo, error) {
 // repository's file count.
 func skipDir(name string) bool {
 	switch name {
-	case ".git", ".hg", ".svn", "node_modules", "vendor", ".venv", "venv",
+	case ".git", ".hg", ".svn", ".devcontainer", ".devcontainers", "node_modules", "vendor", ".venv", "venv",
 		"__pycache__", ".next", ".nuxt", ".svelte-kit", "dist", "build",
 		"target", ".turbo", ".cache", "coverage", ".pytest_cache", ".mypy_cache",
 		".terraform", ".gradle", ".idea", ".vscode", ".antifailure", "bin", "obj",
@@ -392,6 +398,7 @@ type Result struct {
 
 // Question is something detection could not decide.
 type Question struct {
+	recipes     []namedRelease
 	GuessedPort bool `json:"-"`
 	// Migration is the command awaiting an explicit runtime owner.
 	Migration string `json:",omitempty"`

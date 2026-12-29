@@ -3,6 +3,8 @@ package env
 import (
 	"errors"
 	"maps"
+	"regexp"
+	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/redact"
@@ -31,15 +33,62 @@ func (o *Orchestrator) shareStart(env provider.Env, err error) (provider.Env, er
 		said = err.Error()
 		clean := *coded
 		clean.Fields = maps.Clone(coded.Fields)
-		clean.Fields["code"] = o.shareLog(coded.Fields["code"])
+		if program := clean.Fields["program"]; program != "" {
+			clean.Fields["program"] = o.hide(program)
+		}
+		code, log, ok := strings.Cut(o.shareLog(coded.Fields["code"]), "\n")
+		clean.Fields["code"] = code
+		if ok {
+			clean.Fields["code"] += "\n" + startExcerpt(log)
+		}
 		err = &clean
 	}
 	for i := range env.Services {
 		if s := &env.Services[i]; said != "" && s.Detail == said {
 			s.Detail = err.Error()
 		} else {
-			s.Detail = o.shareLog(s.Detail)
+			s.Detail = startExcerpt(o.shareLog(s.Detail))
 		}
 	}
+	if err == nil {
+		err = o.missingCheckout(env.Services)
+	}
 	return env, err
+}
+
+var databaseCause = regexp.MustCompile(`(?i)(?:\b(?:psycopg[23]?|sqlalchemy\.exc|asyncpg|pg|sqlite3|pymysql)[.:][\w.:]+:|\bSQLSTATE\b|\b(?:relation|column|table|type|schema) .+ does not exist|duplicate key value|violates .+ constraint|\bERROR:\s)`)
+
+var traceCause = regexp.MustCompile(`(?i)\b(?:[\w.]*?(?:error|exception)\b(?: \[[^\]]+\])?(?::|\)|$)|caused by:|traceback \(most recent call last\)|fatal:|panic:)|: (?:command )?not found\s*$`)
+
+// Select lines only after sharing rules have seen the entire log.
+// Cutting out a DETAIL line first could expose the rest of a private row.
+func startExcerpt(log string) string {
+	const limit = 12
+	lines := strings.Split(strings.TrimRight(log, "\n"), "\n")
+	if len(lines) <= limit {
+		return log
+	}
+	tail := len(lines) - limit
+	// The first database error explains later transaction failures.
+	for i, line := range lines[:tail] {
+		if databaseCause.MatchString(line) && !strings.Contains(strings.ToLower(line), "transaction is aborted") {
+			return excerptAt(lines, i, tail)
+		}
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "at ") || strings.HasPrefix(line, "from ") || !traceCause.MatchString(line) {
+			continue
+		}
+		if i < tail {
+			return excerptAt(lines, i, tail)
+		}
+		break
+	}
+	return strings.Join(lines[tail:], "\n")
+}
+
+func excerptAt(lines []string, i, tail int) string {
+	head := []string{lines[i], lines[i+1], "..."}
+	return strings.Join(append(head, lines[tail+len(head):]...), "\n")
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/detect"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -79,6 +80,34 @@ func untestedProviders(m *schema.Manifest) []string {
 				notes = append(notes, r.Host+" was not tested because calls were blocked. "+r.Note)
 			}
 		}
+	}
+	return notes
+}
+
+// Keep policy entries out of the list of calls the gateway actually refused.
+func startNetworkNotes(m *schema.Manifest, refused []string) []string {
+	var notes []string
+	blocked := map[string]bool{}
+	if m != nil && m.Egress != nil {
+		for _, rule := range m.Egress.Rules {
+			if rule.Mode == schema.ModeBlock {
+				blocked[rule.Host] = true
+			}
+		}
+	}
+	if n := len(refused); n > 0 {
+		shown := strings.Join(refused[:min(n, 5)], ", ")
+		if n > 5 {
+			shown += fmt.Sprintf(" and %d more", n-5)
+		}
+		notes = append(notes, "The gateway refused calls to "+shown+". Run 'af net log' to see why.")
+	}
+	if n := len(blocked); n > 0 {
+		noun := "hosts"
+		if n == 1 {
+			noun = "host"
+		}
+		notes = append(notes, fmt.Sprintf("The policy blocks %d %s. Run 'af net policy' to see the rules.", n, noun))
 	}
 	return notes
 }

@@ -39,6 +39,7 @@ import (
 	pgurldb "github.com/antifailure/antifailure/engine/internal/db/pgurl"
 	supabasedb "github.com/antifailure/antifailure/engine/internal/db/supabase"
 	xatadb "github.com/antifailure/antifailure/engine/internal/db/xata"
+	"github.com/antifailure/antifailure/engine/internal/detect"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
@@ -100,6 +101,8 @@ const storeDestroyWait = 60 * time.Second
 
 // Options configure an orchestrator.
 type Options struct {
+	// VerifyOpeningPage makes af up wait for the page before reporting success.
+	VerifyOpeningPage bool
 	// goOn is set by MarkFreshDatabase, see keepUnproven. The second app copies of a run
 	// are made from the same options, so they share it.
 	goOn *notNew
@@ -523,7 +526,10 @@ func (o *Orchestrator) phaseEmitter(s *session, command string) func(phasetime.E
 
 // Result is what Up produced.
 type Result struct {
-	EnvID string
+	// RefusedHosts lists hosts the gateway blocked during this start.
+	// A nil slice means the log could not be read.
+	RefusedHosts []string
+	EnvID        string
 	// Made says that this call made a part of the environment, or began to, also
 	// when it failed later. Without it there is nothing new of this call to remove.
 	// A golden or an image does not count: they outlive every environment, and Down
@@ -2488,6 +2494,7 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error
 				o.progress(line)
 			},
 		}
+		spec.OnEmptyDatabase = emptyDatabaseCheck(migrateURL)
 		spec.SandboxCredentials = resolved.Sidecar
 		spec.ModelEnv = o.modelEnv(ctx)
 
@@ -2582,7 +2589,7 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error
 		}
 		o.opts.Redactor.Register(spec.DatabaseURL.Reveal())
 		o.opts.Redactor.Register(spec.MigrationDatabaseURL.Reveal())
-		return nil
+		return requireResolvedServices(spec.Services)
 	})
 	if err != nil {
 		return result, err
@@ -2686,6 +2693,12 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error
 		return result, err
 	}
 
+	if o.opts.VerifyOpeningPage {
+		if err := o.checkOpeningPage(ctx, result, s.runtime, local.WaitForOpeningPage); err != nil {
+			return result, err
+		}
+		result.RefusedHosts = o.startRefusals(ctx, s.runtime, started)
+	}
 	result.URL = o.openedURL(env)
 	result.Proxied = env.ProxyReady
 	result.Duration = o.opts.Clock.Since(started)
@@ -3617,6 +3630,7 @@ func (o *Orchestrator) buildServices(
 		}
 		spec := serviceSpec(svc, results[i].image)
 		spec.Migrate = svc.Migrate
+		spec.CreateIfEmpty = svc.CreateIfEmpty
 		specs = append(specs, spec)
 	}
 	for _, err := range failures {
@@ -3691,6 +3705,11 @@ func serviceSpec(svc schema.Service, image string) provider.ServiceSpec {
 		Env:         serviceEnv(svc),
 		Replicas:    svc.Replicas,
 	}
+	for _, v := range svc.Env {
+		if v.PublicURL {
+			spec.PublicURLNames = append(spec.PublicURLNames, v.Name)
+		}
+	}
 	// The size, resolved here so that neither runtime parses a manifest
 	// string for itself. A quantity that will not parse is refused at
 	// validation, so an unparseable one here is a manifest that never reached
@@ -3757,7 +3776,9 @@ func resolveInto(service string, env map[string]secrets.Value, resolved *secrets
 func serviceEnv(svc schema.Service) map[string]secrets.Value {
 	out := map[string]secrets.Value{}
 	for _, e := range svc.Env {
-		out[e.Name] = secrets.New(e.Value)
+		if !e.PublicURL {
+			out[e.Name] = secrets.New(e.Value)
+		}
 	}
 	return out
 }
@@ -3864,7 +3885,12 @@ func (o *Orchestrator) buildOneFrom(
 	// leaves out. The same three questions the switch below asks of the
 	// context, asked of the disk with the same ignore file, so the two cannot
 	// disagree about a Dockerfile the ignore file excludes.
-	if generatesDockerfile(contextRoot, svc, dir, ig, inContext) {
+	program, inputs := detect.GoProgramDockerfile(contextRoot, svc, ig)
+	if inputs != ig {
+		o.say(svc.Name + ": the release needs a compiled program. Including source files excluded by * in .dockerignore.")
+		ig = inputs
+	}
+	if program != "" || generatesDockerfile(contextRoot, svc, dir, ig, inContext) {
 		withDefaults, igErr := ig.With(build.GeneratedBuildExcludes...)
 		if igErr != nil {
 			return "", false, igErr
@@ -3930,6 +3956,10 @@ func (o *Orchestrator) buildOneFrom(
 	}
 
 	switch {
+	case program != "":
+		req.Dockerfile, req.DockerfilePath = program, "Dockerfile"
+		o.say(svc.Name + ": building the Go program the Dockerfile copies")
+		explained = true
 	case svc.Build != nil && svc.Build.Dockerfile != "":
 		named := strings.TrimPrefix(filepath.ToSlash(svc.Build.Dockerfile), "./")
 		translated, inside := inContext(named)

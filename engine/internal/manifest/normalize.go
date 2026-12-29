@@ -129,6 +129,7 @@ func normalize(m *schema.Manifest, root string) {
 	for i := range m.Services {
 		normalizeService(&m.Services[i])
 	}
+	requireAddressedServices(m)
 	normalizeDatabase(m)
 	normalizeDatastores(m)
 	normalizeEgress(m)
@@ -1097,6 +1098,39 @@ func normalizeAuth(m *schema.Manifest) {
 		}
 		if a.Table.Email == "" {
 			a.Table.Email = "email"
+		}
+	}
+}
+
+// Older drafts can still call a service optional after giving its
+// address to the application. Do not add scheduler edges for URLs:
+// two services can call each other after both have started.
+func requireAddressedServices(m *schema.Manifest) {
+	byName := map[string]*schema.Service{}
+	var todo []string
+	for i := range m.Services {
+		s := &m.Services[i]
+		byName[s.Name] = s
+		if !s.Optional {
+			for _, v := range s.Env {
+				if host := schema.AddressHost(v.Value); host != "" {
+					todo = append(todo, host)
+				}
+			}
+		}
+	}
+	for len(todo) > 0 {
+		s := byName[todo[0]]
+		todo = todo[1:]
+		if s == nil || !s.Optional {
+			continue
+		}
+		s.Optional = false
+		todo = append(todo, s.DependsOn...)
+		for _, v := range s.Env {
+			if host := schema.AddressHost(v.Value); host != "" {
+				todo = append(todo, host)
+			}
 		}
 	}
 }

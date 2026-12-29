@@ -301,6 +301,11 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 	}
 	m.SetDeclaredKeys(keys)
 	for i, s := range m.Services {
+		for j, v := range s.Env {
+			if v.Value == "" && declaredAt(&doc, fmt.Sprintf("services[%d].env[%d].value", i, j)) {
+				s.Env[j].SetLiteral("")
+			}
+		}
 		if n := nodeAt(&doc, fmt.Sprintf("services[%d].port", i)); n != nil && s.Port > 0 {
 			m.Services[i].PortGuessed = n.LineComment == portNote(s.Port)
 		}
@@ -592,9 +597,9 @@ var knownKeys = []string{
 	"invariants", "insights", "change", "explore", "fidelity",
 	"load", "policy", "runtime", "github", "infrastructure", "stacks", "workspace", "var_files",
 	"path", "kind", "build", "command", "port", "health_path", "health_timeout", "optional",
-	"env", "replicas", "resources", "schedule", "method", "migrate", "depends_on",
+	"env", "replicas", "resources", "schedule", "method", "create_if_empty", "migrate", "depends_on",
 	"strategy", "dockerfile", "target", "context", "image", "external", "args", "allow_hosts",
-	"required", "sandbox", "value", "from", "scope", "cpu", "memory",
+	"required", "sandbox", "value", "from", "public_url", "scope", "cpu", "memory",
 	"provider", "source_url_env", "url_env", "masking_rules", "golden", "subset", "seed",
 	// What the Postgres a golden is built in actually is. `image` is already
 	// above, because a service build declares one too, and one flat list is

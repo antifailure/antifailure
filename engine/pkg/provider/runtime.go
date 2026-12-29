@@ -233,6 +233,8 @@ type EnvSpec struct {
 	// and must respect an error from it, because a resource created before it
 	// was recorded is a resource teardown cannot find.
 	Journal func(kind, id string) error
+	// OnEmptyDatabase checks the branch immediately before the create step.
+	OnEmptyDatabase func(context.Context, func() error) error
 	// Progress receives human readable progress, already redacted.
 	Progress func(line string)
 }
@@ -412,6 +414,10 @@ type ServiceSpec struct {
 	// Env are additional variables. Values are secrets because some of them
 	// are, and separating the two at this layer means guessing.
 	Env map[string]secret.Value
+	// PublicURLNames receive the service address after publication.
+	PublicURLNames []string
+	// CreateIfEmpty runs once before the migration on an empty branch.
+	CreateIfEmpty string
 	// Optional lets the rest of the app start if this service fails.
 	Optional bool
 	// SkipReason records a build or pull that failed before launch.
@@ -444,6 +450,25 @@ type ServiceSpec struct {
 	// behind it. schema.Resources carries the reasoning.
 	CPUMillis   int64
 	MemoryBytes int64
+}
+
+// RunMigration keeps both commands on the same image and connection.
+// A missing or failed check must never authorize a create command.
+func (spec EnvSpec) RunMigration(ctx context.Context, s ServiceSpec, run func(string) error) error {
+	if s.CreateIfEmpty != "" {
+		// The checked branch and the target of the command must agree.
+		// A service setting otherwise wins over the runtime's DATABASE_URL.
+		if override, ok := s.Env["DATABASE_URL"]; ok && (override.IsZero() || override.Reveal() != spec.MigrationDatabaseURL.Reveal() && override.Reveal() != spec.DatabaseURL.Reveal()) {
+			return fmt.Errorf("%s overrides DATABASE_URL, so the target of create_if_empty cannot be verified", s.Name)
+		}
+		if spec.OnEmptyDatabase == nil || s.Migrate == "" {
+			return errors.New("cannot verify that the app database is empty")
+		}
+		if err := spec.OnEmptyDatabase(ctx, func() error { return run(s.CreateIfEmpty) }); err != nil {
+			return err
+		}
+	}
+	return run(s.Migrate)
 }
 
 // Instances is how many containers or pods this service asks for.
@@ -507,6 +532,12 @@ func (s ServiceSpec) Skipped(reason string) RunningService {
 
 // RunningService is one container in a running environment.
 type RunningService struct {
+	// HealthWait is the part of health_timeout used by the initial
+	// readiness checks. The opening page gets the remaining retries.
+	HealthWait time.Duration `json:"-"`
+	// GatewayPeers identifies the service instances during the opening
+	// page check. Container addresses are local to this run.
+	GatewayPeers []string `json:"-" yaml:"-"`
 	// Name is the manifest service name.
 	Name string
 	// Kind is web, worker, or cron.

@@ -118,6 +118,13 @@ func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 
 func (df dockerfileInfo) portFindings(name, file string) []Finding {
 	var out []Finding
+	if len(df.ports) == 0 {
+		if port := portFromCommand(df.entry + " " + df.cmd); port != 0 {
+			return []Finding{{Kind: KindPort, Subject: name, Value: strconv.Itoa(port), Confidence: High,
+				Evidence: file, Extra: map[string]string{"dockerfile": file, "target": df.finalStage, "command_port": "yes"},
+				Detail: fmt.Sprintf("The start command in %s uses port %d.", file, port)}}
+		}
+	}
 	if len(df.ports) == 0 && df.healthPort != 0 {
 		return []Finding{{
 			Kind: KindPort, Subject: name, Value: strconv.Itoa(df.healthPort),
@@ -442,10 +449,19 @@ func repoHas(r *Repo, p string) bool {
 	return false
 }
 
+func devContainer(p string) bool {
+	for _, part := range strings.Split(p, "/") {
+		if part == ".devcontainer" || part == ".devcontainers" {
+			return true
+		}
+	}
+	return false
+}
+
 func isExamplePath(p string) bool {
 	for _, seg := range strings.Split(p, "/") {
 		switch seg {
-		case "test", "tests", "testdata", "example", "examples", "fixtures",
+		case "test", "tests", "testdata", "tests-data", "test-data", "example", "examples", "fixtures",
 			"docs", "doc", "sample", "samples", "e2e", "__tests__":
 			return true
 		}
@@ -495,6 +511,7 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 		caches := map[string]string{}
 		for _, svc := range services {
 			if !active[svc.name] {
+				provided[svc.name] = true
 				continue
 			}
 			declared[svc.name] = true
@@ -509,7 +526,11 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 		for _, svc := range services {
 			name := sanitizeServiceName(svc.name)
 			if !active[svc.name] {
-				out = append(out, Finding{Kind: KindNote, Subject: name + ".inactive", Evidence: p,
+				var extra map[string]string
+				if svc.hasBuild {
+					extra = map[string]string{"dir": normalizeDir(path.Join(dirOf(p), svc.buildContext))}
+				}
+				out = append(out, Finding{Kind: KindNote, Subject: name + ".inactive", Evidence: p, Extra: extra,
 					Detail: "only enabled by a Compose profile"})
 				continue
 			}
@@ -588,7 +609,14 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 				}
 				if own, ok := publishedHere(r, svc.image); ok {
 					svc.ownImage = true
-					out = append(out, own.publishedBuild(r, name, kind, p, svc.image, detail)...)
+					if recipes := svc.namedReleases(r, p); len(recipes) > 0 && (own.dockerfile == "" || !own.sure || own.target == "") {
+						own.dockerfile = ""
+						f := own.findings(name, "web", p, svc.image, detail)[0]
+						f.recipes = recipes
+						out = append(out, f)
+					} else {
+						out = append(out, own.publishedBuild(r, name, kind, p, svc.image, detail)...)
+					}
 					out = append(out, svc.details(name, p, declared, provided)...)
 					continue
 				}
@@ -639,6 +667,8 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 }
 
 type composeService struct {
+	healthPort   int
+	volumes      []string
 	plainRedis   bool
 	name         string
 	image        string
@@ -684,11 +714,27 @@ func activeServices(services []composeService) map[string]bool {
 			continue
 		}
 		active[name] = true
-		todo = append(todo, s.dependsOn...)
-		for _, key := range s.envNames {
-			if host := s.host(key); host != "" {
-				todo = append(todo, host)
+		// One explicit helper can be required even though it has a
+		// profile. Several alternatives do not identify a default.
+		var helper string
+		ambiguous := false
+		consider := func(name string) {
+			if dep := byName[name]; dep == nil || !dep.profiled || infraKind(dep.image) != "" {
+				return
 			}
+			if helper != "" && helper != name {
+				ambiguous = true
+			}
+			helper = name
+		}
+		for _, dep := range s.dependsOn {
+			consider(dep)
+		}
+		for _, key := range s.envNames {
+			consider(s.host(key))
+		}
+		if helper != "" && !ambiguous {
+			todo = append(todo, helper)
 		}
 	}
 	return active
@@ -766,11 +812,15 @@ func (svc *composeService) details(name, p string, declared, provided map[string
 		case !svc.hasBuild && !svc.ownImage && svc.image != "":
 			extra = map[string]string{"compose_image": "external"}
 		}
+		detail := fmt.Sprintf("%s publishes container port %d.", p, svc.port)
+		if !svc.published {
+			detail = fmt.Sprintf("The start command in %s uses port %d.", p, svc.port)
+		}
 		out = append(out, Finding{
 			Kind: KindPort, Subject: name, Value: strconv.Itoa(svc.port),
 			Extra:      extra,
 			Confidence: High, Evidence: p,
-			Detail: fmt.Sprintf("%s publishes container port %d.", p, svc.port),
+			Detail: detail,
 		})
 	}
 	// The image names its own start again here. It may have no shell to run it in.
@@ -827,12 +877,12 @@ func (svc *composeService) details(name, p string, declared, provided map[string
 }
 
 // setEnv records one compose environment entry, name and value.
-func (c *composeService) setEnv(name, value string) {
+func (c *composeService) setEnv(name, value string, assigned bool) {
 	if name == "" {
 		return
 	}
 	c.envNames = append(c.envNames, name)
-	if value == "" {
+	if !assigned {
 		return
 	}
 	if c.envValues == nil {
@@ -920,8 +970,13 @@ func readCompose(body, file string) ([]composeService, []string) {
 	fields := doc.Services.Content
 	for i := 0; i < len(fields); i += 2 {
 		var spec struct {
-			Image                                          string
-			Profiles                                       []string
+			Image       string
+			Profiles    []string
+			Volumes     yaml.Node
+			Healthcheck struct {
+				Test    yaml.Node
+				Disable bool
+			}
 			Build, Command, Entrypoint, Ports, Environment yaml.Node
 			DependsOn                                      yaml.Node `yaml:"depends_on"`
 		}
@@ -936,6 +991,16 @@ func readCompose(body, file string) ([]composeService, []string) {
 		}
 		svc := composeService{name: fields[i].Value, image: spec.Image, hasBuild: spec.Build.Kind != 0, profiled: len(spec.Profiles) > 0}
 		svc.plainRedis = plainRedis(fields[i+1], svc)
+		for _, v := range spec.Volumes.Content {
+			if v.Kind == yaml.ScalarNode {
+				svc.volumes = append(svc.volumes, v.Value)
+			}
+		}
+		if words, reason := composeWords(spec.Healthcheck.Test); !spec.Healthcheck.Disable && reason == "" {
+			if hits := localHTTPPort.FindAllStringSubmatch(strings.Join(words, " "), 2); len(hits) == 1 {
+				svc.healthPort, _ = strconv.Atoi(hits[0][1])
+			}
+		}
 		if spec.Build.Kind == yaml.ScalarNode {
 			svc.buildContext = normalizeDir(spec.Build.Value)
 		} else if svc.hasBuild {
@@ -944,12 +1009,21 @@ func readCompose(body, file string) ([]composeService, []string) {
 				svc.buildContext, svc.dockerfile, svc.target = normalizeDir(build.Context), build.Dockerfile, build.Target
 			}
 		}
+		if devContainer(path.Join(dirOf(file), svc.buildContext, svc.dockerfile)) {
+			continue
+		}
 		svc.entrypoint, svc.omitted = composeWords(spec.Entrypoint)
 		if svc.omitted == "" {
 			svc.command, svc.omitted = composeWords(spec.Command)
 		}
 		svc.port = publishedPort(spec.Ports)
 		svc.published = svc.port != 0
+		if !svc.published && svc.omitted == "" {
+			words := append(slices.Clone(svc.entrypoint), svc.command...)
+			if cmd := strings.Join(words, " "); commandLogin(cmd) == "" {
+				svc.port = portFromCommand(cmd)
+			}
+		}
 		for j, dep := range spec.DependsOn.Content {
 			if spec.DependsOn.Kind == yaml.SequenceNode || j%2 == 0 {
 				if spec.DependsOn.Kind == yaml.MappingNode {
@@ -968,14 +1042,19 @@ func readCompose(body, file string) ([]composeService, []string) {
 		switch spec.Environment.Kind {
 		case yaml.SequenceNode:
 			for _, item := range spec.Environment.Content {
-				svc.setEnv(envPair(item.Value))
+				name, value := envPair(item.Value)
+				svc.setEnv(name, value, strings.Contains(item.Value, "="))
 			}
 		case yaml.MappingNode:
 			// YAML applies merge keys and gives explicit values priority.
-			var env map[string]string
+			var env map[string]*string
 			if spec.Environment.Decode(&env) == nil {
-				for _, name := range sortedEnvNames(env) {
-					svc.setEnv(name, env[name])
+				for _, name := range slices.Sorted(maps.Keys(env)) {
+					if value := env[name]; value != nil {
+						svc.setEnv(name, *value, true)
+					} else {
+						svc.setEnv(name, "", false)
+					}
 				}
 			}
 		}
@@ -1181,10 +1260,10 @@ func (a *ProcfileAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error
 				command = "apache2-foreground"
 			}
 			name := sanitizeServiceName(procName)
-			// Heroku's convention: the process named web receives traffic and
-			// everything else does not.
+			// An explicit listener is stronger than a process name.
+			port := portFromCommand(command)
 			kind := "worker"
-			if procName == "web" {
+			if procName == "web" || port != 0 {
 				kind = "web"
 			}
 			if procName == "release" {
@@ -1203,7 +1282,7 @@ func (a *ProcfileAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error
 				Finding{Kind: KindCommand, Subject: name, Value: command,
 					Confidence: High, Evidence: p},
 			)
-			if port := portFromCommand(command); port != 0 {
+			if port != 0 {
 				out = append(out, Finding{
 					Kind: KindPort, Subject: name, Value: strconv.Itoa(port),
 					Confidence: High, Evidence: p,
@@ -1215,6 +1294,14 @@ func (a *ProcfileAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error
 }
 
 func portFromCommand(cmd string) int {
+	// A client names the port it connects to. A worker can also use
+	// the short flag for its pool. Neither declares a listener.
+	if words := strings.Fields(cmd); len(words) > 0 {
+		switch path.Base(words[0]) {
+		case "echo", "printf", "curl", "wget", "psql", "pg_isready", "mysql", "redis-cli", "ssh", "scp", "celery":
+			return 0
+		}
+	}
 	if m := portFlagRe.FindStringSubmatch(cmd); m != nil {
 		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n < 65536 {
 			return n
@@ -1222,9 +1309,6 @@ func portFromCommand(cmd string) int {
 	}
 	return 0
 }
-
-// unusedPathHelper keeps the path import honest if the analyzer set changes.
-var _ = path.Base
 
 func readyPHP(r *Repo) bool {
 	if !r.Exists("index.php") || !r.Exists("composer.json") || r.Exists("package.json") || r.Exists("Dockerfile") {

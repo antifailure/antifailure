@@ -70,14 +70,6 @@ func merge(findings []Finding, root string, files draftFiles) (*schema.Manifest,
 	proposals.LeftOut = append(aside, silent...)
 	proposals.Unapplied = unapplied
 
-	// The checkout directory is whatever the developer happened to clone into,
-	// and it is often not the application's name at all. A framework backed
-	// service name comes from the package itself, so it is what a reader will
-	// recognise.
-	if name := primaryServiceName(findings, services); name != "" {
-		m.Name = name
-	}
-
 	m.Database = mergeDatabase(findings, services, &questions)
 	// A store beside the primary, with the stance detection proposes for it.
 	// Only the ones this build can bring up reach the draft; the rest are
@@ -107,6 +99,9 @@ func merge(findings []Finding, root string, files draftFiles) (*schema.Manifest,
 			return services[i].Kind == schema.ServiceWeb
 		}
 		if services[i].Kind == schema.ServiceWeb {
+			if a, b := fromImage(services[i]), fromImage(services[j]); a != b {
+				return !a
+			}
 			if a, b := rootDockerfile(services[i]), rootDockerfile(services[j]); a != b {
 				return a
 			}
@@ -122,22 +117,41 @@ func merge(findings []Finding, root string, files draftFiles) (*schema.Manifest,
 		}
 		return services[i].Name < services[j].Name
 	})
+	// The checkout directory is whatever the developer happened to clone into,
+	// and it is often not the application's name at all. A framework backed
+	// service name comes from the package itself, so it is what a reader will
+	// recognise.
+	if name := primaryServiceName(findings, services); name != "" {
+		m.Name = name
+	}
+
 	proposals.hosts = map[string][]string{}
 	for name, c := range byName {
 		if len(c.hosts) > 0 {
 			proposals.hosts[name] = c.hosts
 		}
 	}
-	sort.SliceStable(questions, func(i, j int) bool { return questions[i].ID < questions[j].ID })
+
 	// The env block belongs to the first web service, and only once personas and
 	// egress are settled: the admin address and the sandbox credentials come from
 	// them. A manifest with no web service has no service to hold the block.
 	if i := firstWebService(m.Services); i >= 0 {
-		m.Services[i].Env, proposals.Env = draftEnv(findings, m)
+		mainFindings := slices.DeleteFunc(slices.Clone(findings), func(f Finding) bool {
+			return f.Analyzer == "compose" && f.Kind == KindEnvVar && !redisKey.MatchString(f.Subject) && !slices.Contains(byName[m.Services[i].Name].origins, composeOrigin{f.Value, f.Evidence})
+		})
+		m.Services[i].Env, proposals.Env = draftEnv(mainFindings, m)
 		wireRedis(own, m, &proposals, byName)
 	}
+	if files.repo != nil {
+		draftSettings(files.repo, m, byName, &proposals, &questions)
+	}
+	sort.SliceStable(questions, func(i, j int) bool { return questions[i].ID < questions[j].ID })
 	markOptional(m.Services, proposals.hosts)
 	return m, questions, proposals
+}
+
+func fromImage(s schema.Service) bool {
+	return s.Build != nil && s.Build.Image != ""
 }
 
 func rootDockerfile(s schema.Service) bool {
@@ -184,7 +198,17 @@ func markOptional(services []schema.Service, hosts map[string][]string) {
 	todo := []string{main.Name}
 	deps := map[string][]string{}
 	for _, s := range services {
-		deps[s.Name] = s.DependsOn
+		deps[s.Name] = slices.Clone(s.DependsOn)
+		// Compose may call a dependency optional while still pointing
+		// the app at it. Follow the final settings after defaults and answers.
+		for _, v := range s.Env {
+			if host := schema.AddressHost(v.Value); host != "" {
+				deps[s.Name] = appendUnique(deps[s.Name], host)
+			}
+		}
+		if fromImage(main) && !fromImage(s) && !s.IsHTTPCron() {
+			todo = append(todo, s.Name)
+		}
 		// Compose can run a separate job with the same image and its own
 		// arguments. Only a dependency or migration makes that job essential.
 		separate := s.Kind == schema.ServiceWorker && len(s.Args) > 0 && s.Migrate == ""
@@ -363,12 +387,12 @@ func primaryServiceName(findings []Finding, services []schema.Service) string {
 		framework[f.Subject] = true
 	}
 	for _, s := range services {
-		if s.Kind == schema.ServiceWeb && framework[s.Name] {
+		if s.Kind == schema.ServiceWeb && !fromImage(s) && framework[s.Name] {
 			return s.Name
 		}
 	}
 	for _, s := range services {
-		if s.Kind == schema.ServiceWeb {
+		if s.Kind == schema.ServiceWeb && !fromImage(s) {
 			return s.Name
 		}
 	}
@@ -377,6 +401,7 @@ func primaryServiceName(findings []Finding, services []schema.Service) string {
 
 // candidate accumulates every finding about one service before it becomes one.
 type candidate struct {
+	recipes         []namedRelease
 	name            string
 	kind            schema.ServiceKind
 	dir             string
@@ -387,6 +412,7 @@ type candidate struct {
 	cmdConf         Confidence
 	cmdEvidence     string
 	compose         *Finding
+	origins         []composeOrigin
 	buildSource     string
 	nodeStart       bool
 	imageStart      bool
@@ -468,6 +494,10 @@ func mergeServices(findings []Finding, questions *[]Question, files draftFiles, 
 		switch f.Kind {
 		case KindService:
 			c := get(f.Subject)
+			if f.Analyzer == "compose" {
+				c.origins = append(c.origins, composeOrigin{f.Subject, f.Evidence})
+				c.recipes = append(c.recipes, f.recipes...)
+			}
 			// One source that says it runs is enough, whichever comes first.
 			c.silent = f.Extra["listens"] == "no" && (c.silent || len(c.declaredBy) == 0)
 			declare(c, f)
@@ -526,6 +556,9 @@ func mergeServices(findings []Finding, questions *[]Question, files draftFiles, 
 
 		case KindCommand:
 			c := get(f.Subject)
+			if f.Analyzer == "python" && path.Ext(f.Evidence) == ".py" && files.repo != nil && !files.Has(f.Evidence) {
+				continue
+			}
 			if f.Analyzer == "compose" {
 				c.compose = &f
 			} else if c.command == "" || f.Confidence > c.cmdConf {
@@ -611,8 +644,48 @@ func mergeServices(findings []Finding, questions *[]Question, files draftFiles, 
 		}
 	}
 
+	// A published image without a host port can still run the server
+	// declared in its directory. An explicit queue command is a separate job.
+	webDirs := map[string]bool{}
+	inactiveDirs := map[string]bool{}
+	for _, f := range findings {
+		if f.Kind == KindNote && f.Analyzer == "compose" && strings.HasSuffix(f.Subject, ".inactive") && f.Extra["dir"] != "" {
+			inactiveDirs[f.Extra["dir"]] = true
+		}
+		if f.Kind == KindService && f.Value == "web" && f.Analyzer != "compose" && f.Extra["listens"] != "no" {
+			webDirs[normalizeDir(f.Extra["dir"])] = true
+		}
+	}
+	for _, c := range byName {
+		if c.kind != schema.ServiceWorker || c.omitStart {
+			continue
+		}
+		command := c.command
+		if c.compose != nil {
+			command = c.compose.Value
+		} else if c.imageStart {
+			command = ""
+		}
+		if port := portFromCommand(command); port != 0 {
+			c.kind = schema.ServiceWeb
+			c.ports = append(c.ports, Finding{Kind: KindPort, Value: strconv.Itoa(port), Confidence: High, Detail: fmt.Sprintf("The start command uses port %d.", port)})
+		} else if c.published != "" && c.compose == nil && webDirs[normalizeDir(c.dir)] {
+			c.kind = schema.ServiceWeb
+		}
+	}
+
 	// Two sources describing one service are still one service.
 	order = coalesceServices(byName, order)
+	program, frontend, _ := files.goProgram()
+	// An independent file scan can rediscover a profiled build or a
+	// frontend that the Go binary already serves.
+	order = slices.DeleteFunc(order, func(name string) bool {
+		c := byName[name]
+		if inactiveDirs[normalizeDir(c.dir)] && !c.declaredBy["compose"] {
+			return true
+		}
+		return frontend != "" && c.dir == frontend && c.kind == schema.ServiceWeb && c.declaredBy["node"] && len(c.declaredBy) == 1 && c.build == nil
+	})
 	order, silent := leaveOutSilent(byName, order)
 	// A separate context is built from its own directory. A published
 	// image does not need any files in the root context.
@@ -649,12 +722,31 @@ func mergeServices(findings []Finding, questions *[]Question, files draftFiles, 
 		if len(c.declaredBy) == 0 {
 			continue
 		}
-		if note := c.preferSource(files); note != "" {
-			unapplied = append(unapplied, note)
+		if len(c.recipes) > 0 && files.repo != nil && c.build == nil {
+			c.kind = schema.ServiceWeb
+			c.command = ""
+			if j := chooseRecipe(files.repo, c.recipes); j >= 0 {
+				chosen := c.recipes[j]
+				c.build = chosen.build()
+				c.buildSource = chosen.file
+				c.imageStart = true
+				c.ports = []Finding{{Kind: KindPort, Confidence: High, Value: strconv.Itoa(chosen.port), Evidence: chosen.file, Extra: map[string]string{"dockerfile": chosen.file}}}
+				for i, other := range c.recipes {
+					if i != j {
+						unapplied = append(unapplied, fmt.Sprintf("%s uses %s. Another release image is built with %s.", name, chosen.file, other.file))
+					}
+				}
+				c.recipes = []namedRelease{chosen}
+			}
+		}
+		if program == "" || c.build == nil || c.build.Dockerfile != "Dockerfile" {
+			if note := c.preferSource(files); note != "" {
+				unapplied = append(unapplied, note)
+			}
 		}
 		c.choosePort()
 		// A candidate with nothing but a migration command is not a service.
-		if c.kind == schema.ServiceWeb && c.port == 0 && c.compose == nil && c.command == "" && c.build == nil && c.framework == "" && !c.buildOnly {
+		if c.kind == schema.ServiceWeb && c.port == 0 && c.compose == nil && c.command == "" && c.build == nil && c.framework == "" && !c.buildOnly && len(c.recipes) == 0 {
 			continue
 		}
 		s := schema.Service{
@@ -704,7 +796,14 @@ func mergeServices(findings []Finding, questions *[]Question, files draftFiles, 
 				s.HealthPath = c.cronPath
 			}
 		}
+		if files.repo != nil {
+			s.CreateIfEmpty = draftCreate(files.repo, &s, c)
+		}
 		out = append(out, s)
+		if c.build == nil && len(c.recipes) > 0 {
+			*questions = append(*questions, recipeQuestion(name, c.recipes))
+			continue
+		}
 		if c.published != "" {
 			if c.publishedAsk {
 				*questions = append(*questions, publishedImageQuestion(c))
@@ -1097,6 +1196,8 @@ func pickName(byName map[string]*candidate, members []string) string {
 // wins field by field, which is the same rule the finding loop applies, so a
 // Dockerfile's EXPOSE still outranks a framework's default port after folding.
 func (c *candidate) absorb(o *candidate) {
+	c.origins = append(c.origins, o.origins...)
+	c.recipes = append(c.recipes, o.recipes...)
 	c.ports = append(c.ports, o.ports...)
 	if c.build == nil {
 		c.build, c.buildSource, c.nodeStart = o.build, o.buildSource, o.nodeStart
