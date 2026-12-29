@@ -14,6 +14,7 @@ import { FOOTER_MENUS, GITHUB_URL, HEADER_MENUS, LEGAL_LINKS, type FooterItem, t
 
 const HEADER_ACTIONS = [
   { id: "signin", text: "Log in", href: "/signin" },
+  { id: "signup", text: "Sign up", href: "/signup" },
   { id: "demo", text: "Book a demo", href: "/request-demo" },
 ];
 

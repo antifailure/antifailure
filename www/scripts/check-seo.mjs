@@ -180,12 +180,20 @@ if (has("sitemap.xml")) {
   // /signin and /signup both stay out, and /request-demo is IN, and every half
   // is asserted so that flipping one by accident is loud. A sitemap that
   // submits the sign-in button for indexing is spending crawl budget on a page
-  // with nothing to say; /signup is a 301 to /request-demo now, so submitting
-  // it would ask engines to index a redirect; and omitting /request-demo hides
+  // with nothing to say, and the sign-up button is the same page with other
+  // words; and omitting /request-demo hides
   // the page a person searching for the product by name wants.
   assert(!sitemap.includes("/signin"), "sitemap excludes /signin, which is noindex");
-  assert(!sitemap.includes("/signup"), "sitemap excludes /signup, which 301s to /request-demo");
+  assert(!sitemap.includes("/signup"), "sitemap excludes /signup, which is noindex");
   assert(sitemap.includes("/request-demo"), "sitemap includes /request-demo, which is indexable");
+  // The two account pages are one link each. The host reads its redirects before
+  // the page, so a redirect left on /signup would hide a page that is built well.
+  const hostRoutes = JSON.parse(read("staticwebapp.config.json")).routes ?? [];
+  for (const route of ["/signin", "/signup"]) {
+    const page = read(`${route.slice(1)}.html`);
+    assert(/href="https?:\/\/[^"]+\/auth\/github"/.test(page), `${route} links to the GitHub sign-in`);
+    assert(!hostRoutes.some((entry) => entry.route === route && entry.redirect), `${route} is not redirected away`);
+  }
   // The count above is a canary against a truncated sitemap and says nothing
   // about what the URLs in it are. A sitemap listing 32 URLs on a host the
   // pages do not canonicalise to passes it and is worse than no sitemap,
@@ -430,8 +438,8 @@ for (const file of pages) {
 // and lib/seo.ts advertised one anyway. Two <link rel="alternate"> tags pointed
 // at https://antifailure.dev/signin.md and /signup.md, the host answered 404 for
 // both, and the only thing that noticed was the external link checker, after
-// the build was green and merged. /signin and /signup are both noindex now
-// (/signup 301s to /request-demo), so neither advertises a twin, and this is
+// the build was green and merged. /signin and /signup are both noindex, so
+// neither advertises a twin, and this is
 // the case that guards against one of them starting to.
 //
 // So this walks every built page, indexable or not, reads the address it

@@ -131,7 +131,7 @@ const MobileMenu = () => {
           }}
         >
           <div
-            className={cn('relative h-full pt-14 pb-[101px] sm:pb-[125px]', {
+            className={cn('relative h-full pt-14 pb-[165px] sm:pb-[141px]', {
               'pt-[104px]': hasTopbar,
             })}
           >
@@ -140,13 +140,18 @@ const MobileMenu = () => {
                 <MobileMenuItem key={item.id} {...item} />
               ))}
             </ul>
-            <div className="absolute inset-x-0 bottom-0 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-gray-new-94 bg-white p-8 dark:border-gray-new-20 dark:bg-black-pure sm:grid-cols-1 sm:p-5">
+            <div className="absolute inset-x-0 bottom-0 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-gray-new-94 bg-white p-8 dark:border-gray-new-20 dark:bg-black-pure sm:gap-x-3 sm:p-5">
               {actions.map(({ id, text, href }, index) => (
                 <Button
                   key={id}
-                  className={cn('h-11 px-[18px]', index === 0 && 'border border-gray-new-40')}
+                  className={cn(
+                    'h-11 px-[18px]',
+                    index < actions.length - 1
+                      ? 'border border-gray-new-40'
+                      : actions.length % 2 === 1 && 'col-span-2'
+                  )}
                   to={href}
-                  theme={index === 0 ? 'transparent' : 'white-filled-multi'}
+                  theme={index < actions.length - 1 ? 'transparent' : 'white-filled-multi'}
                   size="xxs"
                 >
                   <span data-cms-key={`header.actions.${id}.text`}>{text}</span>

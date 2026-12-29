@@ -272,16 +272,13 @@ export const ROUTES: readonly Route[] = [
 
   // Book a demo, and sign-in.
   //
-  // /request-demo replaced /signup as the site's front door to the hosted
-  // plane, as a decision about the funnel rather than because the door is shut.
+  // Two ways into the hosted plane: /request-demo to see it with somebody, and
+  // /signup to start alone. The demo is the first button and sign-up the second.
   // `AF_SELF_SERVE_SIGNUP` is ON, and the value lives in `self_serve_signup` in
   // `infra/terraform/stacks/control-plane/staging.tfvars` and
   // `production.tfvars`, both `true` since 61f8578c6 on 2026-09-02; the
   // `variables.tf` default of `false` is what made three comments here claim
-  // otherwise, because a default is not a value. Every self-serve call to
-  // action across the site leads here. /signup is kept only as a 301 to this
-  // route, in public/staticwebapp.config.json and as a MovedPage, so a bookmark
-  // or an inbound link still lands somewhere true.
+  // otherwise, because a default is not a value.
   //
   // /request-demo IS INDEXABLE, and it is the page a person searching for the
   // product by name is looking for: it says what the demo is and puts a real
@@ -290,7 +287,7 @@ export const ROUTES: readonly Route[] = [
   // piece of copy a person reads before the page renders and the only piece
   // that survives being sent to somebody else, so it names the action plainly.
   //
-  // /signin stays out. It is a button for people who already have an account,
+  // /signin and /signup stay out. Each is one button,
   // it says nothing a stranger wants, and indexing it spends crawl budget that
   // belongs to the product pages.
   {
@@ -302,6 +299,17 @@ export const ROUTES: readonly Route[] = [
     section: "utility",
     indexable: true,
     priority: 0.8,
+    parent: "/",
+  },
+  {
+    path: "/signup",
+    title: pageTitle("Sign up"),
+    description:
+      "Sign up for Antifailure with your GitHub account. Start on the free plan, with no card, and choose which repositories it checks.",
+    summary: "Sign up for Antifailure with GitHub.",
+    section: "utility",
+    indexable: false,
+    priority: 0.1,
     parent: "/",
   },
   {
