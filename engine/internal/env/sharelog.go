@@ -46,7 +46,7 @@ func (o *Orchestrator) shareStart(env provider.Env, err error) (provider.Env, er
 		if len(report.MigrationSentences(code)) == 0 || !strings.HasSuffix(coded.Fields["service"], " migration") {
 			clean.Fields["code"] = o.shareLog(code)
 		}
-		err = SafeMigrationStart(&clean)
+		err = safeMigrationStart(&clean, coded.Fields["code"])
 		// Shorten last, once every private value is out of the log.
 		if errors.As(err, &coded) {
 			if status, log, ok := strings.Cut(coded.Fields["code"], "\n"); ok {

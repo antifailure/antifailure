@@ -130,6 +130,7 @@ type fakeCopy struct {
 	// browserNotes and unwatched are what the test browser had to say.
 	browserNotes, unwatched []string
 	migrationBase           env.MigrationBase
+	migrationSQL            insights.MigrationSet
 	// maskedNote names the columns that were replaced only because no rule names them.
 	maskedNote  string
 	failedStart *env.Result
@@ -273,10 +274,12 @@ func (f *fakeCopy) NotNew() string { return f.notNew }
 func (f *fakeCopy) LeftOutNotes() []string                     { return f.leftOut }
 func (f *fakeCopy) Thresholds() (float64, float64)             { return 0, 0 }
 func (f *fakeCopy) MaskedByDefaultNote(context.Context) string { return f.maskedNote }
-func (f *fakeCopy) StartMigrationBase(_ context.Context, opts env.BaselineTwinOptions, _ env.MigrationExit) env.MigrationBase {
+func (f *fakeCopy) StartMigrationBase(_ context.Context, opts env.BaselineTwinOptions, failure env.MigrationExit) env.MigrationBase {
 	f.did("migration-base")
 	f.seenGolden = opts.Golden
-	return f.migrationBase
+	base := f.migrationBase
+	base.CodeSource = f.migrationSQL.FailureCodeSource(failure.Where, nil)
+	return base
 }
 func (f *fakeCopy) OldRunnerNote(override string) string {
 	if override != "" {

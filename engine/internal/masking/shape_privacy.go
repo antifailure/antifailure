@@ -20,6 +20,12 @@ const (
 // spelling before trimming, folding case or normalizing Unicode.
 var numberedCode = regexp.MustCompile(`^([A-Z]{1,6}|[a-z]{1,6})?[-_/#]?[0-9]{1,12}([-/][0-9]{1,6})?$`)
 
+// NonIntegerCode reports whether a shape output proves the original had
+// non-integer syntax. The fallback has no digits. Overflow is a separate fact.
+func NonIntegerCode(value string) bool {
+	return numberedCode.MatchString(value) && strings.Trim(strings.TrimPrefix(value, "-"), "0123456789") != ""
+}
+
 type shapeStats struct{ rows, distinct, mostCommon, nonCodes, prefixes, rare int }
 
 // Count what a reader can see, including case, width and each separator.

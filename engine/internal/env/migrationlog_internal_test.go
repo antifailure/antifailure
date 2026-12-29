@@ -152,7 +152,7 @@ func TestMigrationSizeEvidence(t *testing.T) {
 				return masking.Assignment{Table: masking.Table{Schema: "public", Name: table}, Column: masking.ColumnInfo{Name: name, Type: "text"}, Transform: transform}
 			}
 			all := []masking.Assignment{column("orders", "item", tc.transform), column("orders", "other", "email"), column("totals", "total", "preserve")}
-			names := o.failureColumns(t.Context(), f)
+			names, _ := o.failureColumns(t.Context(), f)
 			got := f.MaskingReason(matchingColumns(all, names))
 			if tc.reason == "" {
 				require.Empty(t, got)

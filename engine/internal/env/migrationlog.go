@@ -9,6 +9,7 @@ import (
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
@@ -20,7 +21,21 @@ var (
 	prismaHeader   = regexp.MustCompile(`^Error: P3018\b`)
 	toolNoise      = regexp.MustCompile(`(?i)\b(?:timeout|timed out|connection (?:closed|lost)|fatal:)`)
 	errorLine      = regexp.MustCompile(`(?i)\b(?:error|PostgresError|QueryFailedError|IntegrityError|pq):\s*\S`)
+	integerSyntax  = regexp.MustCompile(`^invalid input syntax for type (?:smallint|integer|bigint)$`)
+	quotedInput    = regexp.MustCompile(`^: "([^"\r\n]+)"`)
 )
+
+// The runtime error carries one unprinted bit across repeated sharing.
+// A row can imitate words in the log but cannot set an error field.
+const numberedCodeField = "numbered_code"
+
+// A shape output has no quotes or newlines. Ignore the tool's suffix, but
+// never let stripping controls or secrets manufacture a match before it.
+func failedOnCode(raw, plain, sentence string) bool {
+	before, rest, _ := strings.Cut(plain, sentence)
+	m := quotedInput.FindStringSubmatch(rest)
+	return m != nil && masking.NonIntegerCode(m[1]) && strings.HasPrefix(raw, before+sentence+m[0])
+}
 
 // Migration tools can print one error several times, wrapped in SQL or a stack trace.
 // A later line can contradict the diagnosis but cannot supply it after a row value.
@@ -73,11 +88,19 @@ func migrationMessage(log string) (where, message string) {
 
 // SafeMigrationStart also protects the error shown when the comparison cannot run.
 func SafeMigrationStart(err error) error {
+	return safeMigrationStart(err, "")
+}
+
+func safeMigrationStart(err error, raw string) error {
 	var coded *aferrors.Error
 	if !errors.As(err, &coded) || coded.Code() != aferrors.AFRUN005 || !strings.HasSuffix(coded.Fields["service"], " migration") {
 		return err
 	}
-	status, log, ok := strings.Cut(redact.PlainText(coded.Fields["code"]), "\n")
+	if raw == "" {
+		raw = coded.Fields["code"]
+	}
+	plain := redact.PlainText(coded.Fields["code"])
+	status, log, ok := strings.Cut(plain, "\n")
 	if !ok {
 		return err
 	}
@@ -100,6 +123,9 @@ func SafeMigrationStart(err error) error {
 	clean := *coded
 	clean.Fields = maps.Clone(coded.Fields)
 	clean.Fields["code"] = status + "\n" + shared
+	if integerSyntax.MatchString(message) && failedOnCode(raw, plain, message) {
+		clean.Fields[numberedCodeField] = "true"
+	}
 	// A wrapped cause can repeat the private value. Keep only cancellation.
 	clean.Err = nil
 	switch {

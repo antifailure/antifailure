@@ -22,12 +22,13 @@ import (
 // MigrationBase names the copy the previous version actually started on.
 // No golden means the start was not proved.
 type MigrationBase struct {
-	Golden   string
-	Where    string
-	Reason   string
-	Columns  []masking.Assignment
-	Check    map[string]insights.CheckUse
-	Leftover []Leftover
+	Golden     string
+	Where      string
+	Reason     string
+	Columns    []masking.Assignment
+	CodeSource insights.FailureTarget
+	Check      map[string]insights.CheckUse
+	Leftover   []Leftover
 }
 
 // StartMigrationBase stops after startup. Running workflows would change the data.
@@ -81,7 +82,7 @@ func (o *Orchestrator) StartMigrationBase(ctx context.Context, opts BaselineTwin
 
 	// The failed branch may have acquired a constraint earlier in the same file.
 	// Read its columns there, but the rules on the untouched copy.
-	names := o.failureColumns(ctx, failure)
+	names, set := o.failureColumns(ctx, failure)
 	if len(names) > 0 {
 		result.Where = names[0].where
 		result.Check = names[0].check
@@ -97,6 +98,15 @@ func (o *Orchestrator) StartMigrationBase(ctx context.Context, opts BaselineTwin
 		}
 		defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 		columns = base.originalColumns(ctx, conn, names)
+		if failure.numberedCode && len(names) == 1 && names[0].column != "" {
+			// The failed branch may already have committed earlier files.
+			// Only the untouched copy can show they ran before masking.
+			applied, err := set.Applied(ctx, conn)
+			if err != nil {
+				applied = nil
+			}
+			result.CodeSource = set.FailureCodeSource(failure.Where, applied)
+		}
 	}
 
 	up, err := base.Up(ctx)
@@ -140,20 +150,24 @@ type migrationColumn struct {
 	check                         map[string]insights.CheckUse
 }
 
-// A constraint name need not be unique. Keep its identity and both ends of
-// every reference. A partial index can depend on columns outside its key.
-func (o *Orchestrator) failureColumns(ctx context.Context, f MigrationExit) []migrationColumn {
+func (o *Orchestrator) failureColumns(ctx context.Context, f MigrationExit) ([]migrationColumn, insights.MigrationSet) {
 	switch f.fact {
 	case schemaOnly:
-		return nil
+		return nil, insights.MigrationSet{}
 	case valueLength, numberSize, integerInput, otherInput, rangeError:
 		set := insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest)
 		var names []migrationColumn
 		for _, t := range set.FailureTargets(f.Where) {
 			names = append(names, migrationColumn{schema: t.Schema, table: t.Table, column: t.Column})
 		}
-		return names
+		return names, set
 	}
+	return o.constraintColumns(ctx, f), insights.MigrationSet{}
+}
+
+// A constraint name need not be unique. Keep its identity and both ends of
+// every reference. A partial index can depend on columns outside its key.
+func (o *Orchestrator) constraintColumns(ctx context.Context, f MigrationExit) []migrationColumn {
 	conn, closeConn, err := o.connectBranch(ctx)
 	if err != nil {
 		return nil
@@ -314,9 +328,17 @@ func matchingColumns(all []masking.Assignment, names []migrationColumn) []maskin
 	return columns
 }
 
-// MaskingReason checks each use of each column in the failed CHECK.
-// For an existing constraint the catalog and the expression must agree.
+// MaskingReason compares the failing expression with the original catalog.
 func (b MigrationBase) MaskingReason(f MigrationExit) string {
+	if t := b.CodeSource; f.numberedCode && t.Column != "" && len(b.Columns) == 1 {
+		// A missing column can fall back to its table, even a one-column table.
+		a := b.Columns[0]
+		if a.Table.Name == t.Table && (t.Schema == "" || t.Schema == a.Table.Schema) && a.Column.Name == t.Column &&
+			!a.Table.Inherited && len(a.Table.UpdateTriggers)+len(a.Table.UpdateRules) == 0 &&
+			a.Transform == "string_remap:shape" && a.Problem == "" && !a.Column.Generated && a.Column.ForeignKey == "" {
+			return ""
+		}
+	}
 	if f.fact != checkConstraint {
 		return f.MaskingReason(b.Columns)
 	}

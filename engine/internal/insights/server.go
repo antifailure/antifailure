@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -42,6 +43,7 @@ type token struct {
 	name           string
 	quoted         bool
 	literal, empty bool
+	unsafeForCode  bool
 }
 
 type tokenList []token
@@ -68,7 +70,12 @@ func tokens(sql string) tokenList {
 			} else {
 				i = scanQuoted(sql, i, c)
 			}
-			out = append(out, token{quoted: true, literal: true, empty: i == start+2})
+			// Keep no literal text. For a code conversion, even a nested
+			// replacement must not inspect digits or letters or add a log delimiter.
+			unsafe := strings.ContainsFunc(sql[start:i], func(r rune) bool {
+				return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '"' || r == '\n' || r == '\r'
+			})
+			out = append(out, token{quoted: true, literal: true, empty: i == start+2, unsafeForCode: unsafe})
 		case isIdentByte(c) || c >= 0x80:
 			start := i
 			for i < len(sql) && (isIdentByte(sql[i]) || sql[i] == '$' || sql[i] >= 0x80) {

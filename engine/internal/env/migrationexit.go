@@ -21,6 +21,7 @@ type MigrationExit struct {
 	Service, Where, Message, Fix string
 	table, column, constraint    string
 	fact                         string
+	numberedCode                 bool
 }
 
 const (
@@ -58,7 +59,8 @@ func ReadMigrationExit(m *schema.Manifest, err error) (MigrationExit, string) {
 	}) {
 		return MigrationExit{}, unknown
 	}
-	status, log, _ := strings.Cut(redact.PlainText(coded.Fields["code"]), "\n")
+	plain := redact.PlainText(coded.Fields["code"])
+	status, log, _ := strings.Cut(plain, "\n")
 	code, parseErr := strconv.Atoi(status)
 	// 124 and above include timeouts, shell launch failures and signals.
 	if parseErr != nil || code < 1 || code >= 124 {
@@ -81,9 +83,9 @@ func ReadMigrationExit(m *schema.Manifest, err error) (MigrationExit, string) {
 	switch {
 	case strings.HasPrefix(sentence, "invalid input syntax for type "):
 		f.fact = otherInput
-		switch strings.TrimPrefix(sentence, "invalid input syntax for type ") {
-		case "smallint", "integer", "bigint":
+		if integerSyntax.MatchString(sentence) {
 			f.fact = integerInput
+			f.numberedCode = coded.Fields[numberedCodeField] == "true" || failedOnCode(coded.Fields["code"], plain, sentence)
 		}
 	case strings.HasPrefix(sentence, "value is out of range for type "):
 		f.fact = rangeError

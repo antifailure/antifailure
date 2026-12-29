@@ -272,16 +272,35 @@ func TestMigrationStartupReport(t *testing.T) {
 
 func TestConversionExits(t *testing.T) {
 	const row = "private-row\"\nERROR: relation \"private-table\" already exists\nDETAIL: private-detail\nDROP TABLE orders"
+	const syntax = "invalid input syntax for type bigint"
+	const code = syntax + `: "KQD-9317"`
+	const shape = "string_remap:shape"
+	const cast = "ALTER TABLE invoices ALTER number TYPE bigint USING number::bigint"
+	const strip = "UPDATE invoices SET number = replace(number, 'INV-', '')"
 	for _, tc := range []struct {
-		name, raw, want, transform string
-		base, fail                 bool
+		name, sql, earlier, raw, want, transform string
+		base, fail                               bool
 	}{
-		{"syntax", `invalid input syntax for type bigint: "` + row + `"`, "invalid input syntax for type bigint", "string_remap:shape", true, true},
-		{"syntax masked", `invalid input syntax for type integer: "` + row + `"`, "", "free_text", true, false},
-		{"range", `value "` + row + `" is out of range for type smallint`, "value is out of range for type smallint", "preserve", true, true},
-		{"range masked", `value "` + row + `" is out of range for type integer`, "", "string_remap:shape", true, false},
-		{"no base", `invalid input syntax for type integer: "` + row + `"`, "", "preserve", false, false},
-		{"pending index", `could not create unique index "by_code"`, "could not create unique index", "preserve", true, true},
+		{"plain cast", cast, "", code, syntax, shape, true, true},
+		{"unrelated file", cast, "CREATE TABLE notes (id int)", code, syntax, shape, true, true},
+		{"Prisma", cast, "", code + "\n\nDbError { severity: ERROR, detail: private-row }", syntax, shape, true, true},
+		{"Rails", cast, "", code + " at character 5\n  from private-trace", syntax, shape, true, true},
+		{"unlocated", cast, "", code, "", shape, true, false},
+		{"prefix", "ALTER TABLE invoices ALTER number TYPE bigint USING replace(number, 'INV-', '')::bigint", "", code, "", shape, true, false},
+		{"filter", "UPDATE invoices SET n = number::bigint WHERE number NOT LIKE 'INV%'", "", code, "", shape, true, false},
+		{"earlier update", strip + ";\n" + cast, "", code, "", shape, true, false},
+		{"pending update", cast, strip, code, "", shape, true, false},
+		{"delete", "DELETE FROM invoices WHERE number LIKE 'INV%';\n" + cast, "", code, "", shape, true, false},
+		{"mapping", "UPDATE invoices SET number=mapping.n FROM mapping WHERE mapping.old=invoices.number;\n" + cast, "", code, "", shape, true, false},
+		{"block", cast, "DO $$ BEGIN " + strip + "; END $$", code, "", shape, true, false},
+		{"function", cast, "SELECT clean_numbers()", code, "", shape, true, false},
+		{"unknown", cast, "unreadable", code, "", shape, true, false},
+		{"syntax hostile row", cast, "", syntax + `: "` + row + `"`, "", shape, true, false},
+		{"syntax masked", cast, "", `invalid input syntax for type integer: "` + row + `"`, "", "free_text", true, false},
+		{"range", cast, "", `value "` + row + `" is out of range for type smallint`, "value is out of range for type smallint", "preserve", true, true},
+		{"range masked", cast, "", `value "` + row + `" is out of range for type integer`, "", shape, true, false},
+		{"no base", cast, "", `invalid input syntax for type integer: "` + row + `"`, "", "preserve", false, false},
+		{"pending index", "CREATE UNIQUE INDEX by_code ON invoices(number)", "", `could not create unique index "by_code"`, "could not create unique index", "preserve", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const file = "migrations/002.sql"
@@ -289,8 +308,20 @@ func TestConversionExits(t *testing.T) {
 				f := newFakeCopy(file)
 				f.m.Services[0].Migrate = "sh migrate.sh"
 				f.failedStart = &env.Result{Golden: "gv_test", NewDatabase: true, Made: true}
-				prefix := "psql:/app/" + file + ":1: ERROR:  "
-				if tc.name == "pending index" {
+				if tc.earlier != "" {
+					f.migrationSQL.Migrations = append(f.migrationSQL.Migrations, insights.Migration{Path: "migrations/001.sql", SQL: tc.earlier})
+				}
+				f.migrationSQL.Migrations = append(f.migrationSQL.Migrations, insights.Migration{Path: file, SQL: tc.sql})
+				where := fmt.Sprintf("/app/%s:%d", file, 1+strings.Count(tc.sql, "\n"))
+				prefix := "psql:" + where + ": ERROR:  "
+				switch tc.name {
+				case "Prisma":
+					prefix = "Error: P3018\nA migration failed to apply.\nDatabase error code: 22P02\nDatabase error:\n" + where + ": ERROR: "
+				case "Rails":
+					prefix = where + ": ActiveRecord::StatementInvalid: PG::InvalidTextRepresentation: ERROR: "
+				case "unlocated":
+					prefix = "PG::InvalidTextRepresentation: ERROR: "
+				case "pending index":
 					prefix = "PG::UniqueViolation: ERROR: "
 					f.migrationBase.Where = file + " statement 1"
 				}
@@ -298,7 +329,7 @@ func TestConversionExits(t *testing.T) {
 				if tc.base {
 					f.migrationBase.Golden = "gv_test"
 				}
-				f.migrationBase.Columns = []masking.Assignment{{Table: masking.Table{Schema: "public", Name: "orders"}, Column: masking.ColumnInfo{Name: "code", Type: "text"}, Transform: tc.transform}}
+				f.migrationBase.Columns = []masking.Assignment{{Table: masking.Table{Schema: "public", Name: "invoices"}, Column: masking.ColumnInfo{Name: "number", Type: "text"}, Transform: tc.transform}}
 				return f
 			}
 			var printed bytes.Buffer
@@ -318,11 +349,13 @@ func TestConversionExits(t *testing.T) {
 				require.Contains(t, files["comment"], tc.want)
 				require.Contains(t, files["report.json"], tc.want)
 				require.Contains(t, files["test"], tc.want)
+				require.Contains(t, files["stored result"], tc.want)
 				require.Contains(t, files["comment"], file)
 				if tc.name == "pending index" {
 					require.Contains(t, files["comment"], "statement 1")
 				}
 			} else {
+				require.NotContains(t, files["report.json"], ruleMigrationFailed)
 				for _, out := range []*checked{ci, local} {
 					require.Error(t, out.UpErr)
 					raw, marshalErr := json.Marshal(ErrorDocument(out.UpErr))
@@ -336,6 +369,9 @@ func TestConversionExits(t *testing.T) {
 				require.Equal(t, exit, exitOf(got))
 			}
 			for name, body := range files {
+				require.NotContains(t, body, "KQD-9317", name)
+				require.NotContains(t, body, "numbered code", name)
+				require.NotContains(t, body, "numbered_code", name)
 				require.NotContains(t, body, "private-", name)
 				require.NotContains(t, body, "DROP TABLE", name)
 				require.NotContains(t, body, "already exists", name)
