@@ -140,6 +140,16 @@ func (b *earlyBaseline) wait() {
 	}
 }
 
+// refused is every host no rule mentions that the target branch asked for too. It
+// waits for the base twin.
+func (b *earlyBaseline) refused() []string {
+	b.wait()
+	if b == nil || b.twin == nil {
+		return nil
+	}
+	return b.twin.RefusedBefore
+}
+
 // stop ends a base twin nobody is going to read and returns once it is torn
 // down. After a finished one it does nothing.
 func (b *earlyBaseline) stop() {

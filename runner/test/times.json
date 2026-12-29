@@ -1,6 +1,6 @@
 {
   "about": "Seconds each test file took on 4 processors. scripts/part.mjs deals the files out by it. npm run test:times writes it again.",
-  "from": "#1027 at 47846f318, measured on 2026-12-23, and for promptguard, ui_hard_broken and ui_hard_healthy the CI run of 2026-12-25, and for parts, ui_limit and browser_outside a run on a build machine that day, and for ui_use and ui_patience the CI run of 2026-12-27, and for ui_sweep a run on a build machine that day",
+  "from": "#1027 at 47846f318, measured on 2026-12-23, and for promptguard, ui_hard_broken and ui_hard_healthy the CI run of 2026-12-25, and for parts, ui_limit and browser_outside a run on a build machine that day, and for ui_use and ui_patience the CI run of 2026-12-27, and for ui_sweep a run on a build machine that day, and for ui_asked, its four other files and ui_same_fault the CI run of 2026-12-28",
   "seconds": {
     "test/access.test.ts": 0,
     "test/browser.test.ts": 144.9,
@@ -62,6 +62,11 @@
     "test/terminal_group.test.ts": 4.8,
     "test/terminal_release.test.ts": 5,
     "test/totp.test.ts": 0,
+    "test/ui_asked.test.ts": 15,
+    "test/ui_asked_again.test.ts": 203,
+    "test/ui_asked_between.test.ts": 200,
+    "test/ui_asked_new.test.ts": 378,
+    "test/ui_asked_old.test.ts": 237,
     "test/ui_baseline.test.ts": 59.1,
     "test/ui_conditions.test.ts": 43,
     "test/ui_control.test.ts": 7.1,
@@ -89,6 +94,7 @@
     "test/ui_population.test.ts": 31.1,
     "test/ui_probe.test.ts": 2.8,
     "test/ui_said.test.ts": 0,
+    "test/ui_same_fault.test.ts": 60,
     "test/ui_shift.test.ts": 69.5,
     "test/ui_steady.test.ts": 401.8,
     "test/ui_sweep.test.ts": 167.4,

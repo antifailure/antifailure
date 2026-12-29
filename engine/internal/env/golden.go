@@ -84,8 +84,8 @@ func (o *Orchestrator) MaskingKey(ctx context.Context, s *session) (*masking.Key
 		if _, err := rand.Read(buf); err != nil {
 			return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 		}
-		stored = base64.StdEncoding.EncodeToString(buf)
-		if err := s.db.SetMeta(ctx, maskingKeyMeta, stored); err != nil {
+		// Two runs can both find no key. The one that was stored first is that of both.
+		if stored, err = s.db.SetMetaOnce(ctx, maskingKeyMeta, base64.StdEncoding.EncodeToString(buf)); err != nil {
 			return nil, err
 		}
 	}

@@ -42,6 +42,13 @@ describe('each is found, and its healthy neighbour is not', { concurrency: 4 }, 
   };
   for (const [kind, [check, bad, fine]] of Object.entries(cases)) test(kind, { timeout: 60_000 }, async () => { const [a, b] = await Promise.all([on(check, bad), on(check, fine)]); assert.deepEqual([a, b], [bad ? [kind] : [], []]); });
 
+  // The field for a code writes in capitals and keeps eight letters. A "/" that takes the focus leaves the beginning as it was typed.
+  test('a field that writes in its own way has swallowed nothing, and a shortcut in the middle has', { timeout: 60_000 }, async () => {
+    const own = '<h1>Go</h1><label>Code <input id="t"></label><script>t.oninput=()=>{const v=t.value.toUpperCase().replace(/[^A-Z]/g,"").slice(0,8);t.value=v.length>4?v.slice(0,4)+"-"+v.slice(4):v}</script>';
+    const taken = '<h1>Go</h1><label>Title <input id="t"></label><label>Find <input id="q"></label><script>t.onkeydown=e=>{if(e.key==="/"){e.preventDefault();q.focus()}}</script>';
+    assert.deepEqual([await on(habits, own), await on(habits, taken)], [[], ['typing_swallowed']]);
+  });
+
   // The same tab goes to the page four times, and n says which visit it is.
   const MOVES = '<style>@keyframes in{to{opacity:1}}.in{opacity:0}@media (prefers-reduced-motion:no-preference){.in{animation:in .1s forwards}}</style>';
   const visits = (shown: string) => `${MOVES}<h1>Alerts</h1><p id="o"></p><script>const n=sessionStorage.n=Number(sessionStorage.n||0)+1;${shown}</script>`;

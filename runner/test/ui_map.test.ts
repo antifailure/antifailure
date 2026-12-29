@@ -56,6 +56,15 @@ test('the map stands in every place, and says which it did not', async () => {
   assert.deepEqual(diffMaps(a, again), { gone: [], added: [] });
 });
 
+// The name of the step used to be read from a variable that was not there, and the
+// whole inspection ended with the first step nobody could take.
+test('a step that cannot be taken is named, and the map goes on', { timeout: 60_000 }, async () => {
+  const page = (body: string) => `<!doctype html><title>x</title><body>${body}</body>`;
+  const m = await map((path) => (path === '/' ? page('<h1>Home</h1><button id="b">Under a cover</button><a href="/orders">Orders</a><div style="position:fixed;left:0;top:300px;width:300px;height:200px"></div><style>#b{position:absolute;top:340px;left:20px}</style>') : path === '/orders' ? page('<h1>Orders</h1>') : undefined));
+  assert.ok(m.missing.some((s) => s.startsWith('Could not take "Under a cover" on /: ')), m.missing.join('\n'));
+  assert.ok(m.states.some((s) => s.place === '/orders'));
+});
+
 test('which parts of an address name a record', () => {
   for (const [url, want] of [['http://x/orders/17?a=1', '/orders/:id'],['/account_settings', '/account_settings'], ['/password_resets/new', '/password_resets/new'], ['/user_profile', '/user_profile'], ['/Payment_Methods', '/Payment_Methods'], ['/c/cus_NffrFeUfNV2Hib', '/c/:id'], ['/c/usr_01h9x8', '/c/:id'], ['/c/acct_kLmNoPqR', '/c/:id'], ['/u/3f2504e0-4f89-11d3-9a0c-0305e82c3301/edit', '/u/:id/edit'], ['/c/cus_9s6XKzkNRiz8i3', '/c/:id'], ['/blog/what-changed-in-2026', '/blog/what-changed-in-2026'], ['/u/anna@example.com', '/u/:id'], ['/u/Anna%20Smith/edit', '/u/:id/edit'], ['/u/Smith,Anna', '/u/:id'], ['/%D0%BE-%D0%BD%D0%B0%D1%81', '/%D0%BE-%D0%BD%D0%B0%D1%81'], ['/', '/']] as const) assert.equal(template(url), want);
 });

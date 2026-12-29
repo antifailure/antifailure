@@ -170,6 +170,7 @@ type copyTarget interface {
 	Decisions(context.Context, int) ([]local.Decision, error)
 	BrowserNotes() []string
 	BrowserUnwatched() []string
+	Unchanged(context.Context) bool
 	MaskedByDefaultNote(context.Context) string
 	OldRunnerNote(override string) string
 	Thresholds() (float64, float64)
@@ -1124,6 +1125,9 @@ func runPhases(
 		} else if unwatched := o.BrowserUnwatched(); len(ds) > 0 || len(unwatched) > 0 {
 			run.Egress = summariseEgress(ds)
 			run.Egress.BrowserUnwatched = unwatched
+			// The base twin is finished by now: its end was waited for above.
+			run.Egress.Unchanged = o.Unchanged(ctx)
+			egress.SeenBefore(run.Egress, append(early.refused(), inspected.report.AskedBefore()...))
 		}
 	}
 	// Without counts, as in a quick run or beside a log nobody could read, the notes

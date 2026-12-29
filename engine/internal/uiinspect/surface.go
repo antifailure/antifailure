@@ -17,6 +17,38 @@ func Join(reps []*Report) *Report {
 	return first
 }
 
+// AskedBefore is every host the environments of the target branch asked for and no
+// rule mentions.
+func (r *Report) AskedBefore() []string {
+	if r == nil {
+		return nil
+	}
+	out := append([]string{}, r.RefusedBefore...)
+	for _, other := range r.Also {
+		out = append(out, other.AskedBefore()...)
+	}
+	return out
+}
+
+// Leftover is one thing that a teardown did not remove, as a line of a report. Unproven
+// is as in provider.PendingResource.
+type Leftover struct {
+	Line     string
+	Unproven bool
+}
+
+// Remains is what the environments of the target branch did not remove.
+func (r *Report) Remains() []Leftover {
+	if r == nil {
+		return nil
+	}
+	out := append([]Leftover{}, r.Leftover...)
+	for _, other := range r.Also {
+		out = append(out, other.Remains()...)
+	}
+	return out
+}
+
 // NotChecked is everything the inspections say they could not look at.
 func (r *Report) NotChecked() []string {
 	if r == nil {

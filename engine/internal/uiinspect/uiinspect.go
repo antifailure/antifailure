@@ -50,6 +50,11 @@ type Finding struct {
 	Measured     map[string]any `json:"measured"`
 	Users        *UserRate      `json:"users,omitempty"`
 	Reproduction []string       `json:"reproduction"`
+	// Ask is this finding as a question to the target branch, in the runner's own
+	// words. It holds raw addresses, so it is in no report and in no log.
+	Ask json.RawMessage `json:"-"`
+	// Before is what the target branch answered, and nil when it was not asked.
+	Before *Answer `json:"-"`
 }
 
 // Report is the `ui` field of the runner's result document.
@@ -106,6 +111,15 @@ type Report struct {
 	// meant to work without it, and is judged as it is.
 	Unruled []string `json:"-"`
 	Changed []string `json:"changed,omitempty"`
+	// Stopped is why the inspection ended before its end.
+	Stopped string `json:"stopped,omitempty"`
+	// NotCompared is why no finding could be looked for on the target branch.
+	NotCompared string `json:"notCompared,omitempty"`
+	// RefusedBefore are the hosts the target branch asked for while it was asked
+	// about findings, and that no rule mentions.
+	RefusedBefore []string `json:"-"`
+	// Leftover is what the environment of the target branch did not remove.
+	Leftover []Leftover `json:"-"`
 }
 
 // Decode reads the field, one finding at a time, so a finding this engine
@@ -131,12 +145,18 @@ func Decode(raw json.RawMessage) (*Report, error) {
 			unread++
 			continue
 		}
-		out.Findings = append(out.Findings, scrubbed(f))
+		var q struct {
+			Ask json.RawMessage `json:"ask"`
+		}
+		_ = json.Unmarshal(r, &q)
+		f = scrubbed(f)
+		f.Ask = q.Ask
+		out.Findings = append(out.Findings, f)
 	}
 	// The runner scrubs all of this already. It is done again here because a
 	// report leaves the machine, and one side missing an address must not be
 	// enough to put it in a pull request comment.
-	out.Detail = words(out.Detail)
+	out.Detail, out.Stopped = words(out.Detail), words(out.Stopped)
 	out.Missing = wordsOf(out.Missing)
 	out.Pages = wordsOf(out.Pages)
 	for i, page := range out.Inspected {
@@ -194,6 +214,7 @@ func (r *Report) Redact(clean func(string) string) {
 		other.Redact(clean)
 	}
 	all(r.NotOpened)
+	r.NotCompared, r.Stopped = clean(r.NotCompared), clean(r.Stopped)
 	r.Detail, r.Walks.Ended, r.Loose = clean(r.Detail), clean(r.Walks.Ended), clean(r.Loose)
 	all(r.Missing)
 	all(r.Pages)
@@ -304,43 +325,18 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 			return out
 		}
 	}
-	var rules []schema.UIIgnore
-	if cfg != nil {
-		rules = cfg.Ignore
-	}
-	kept, _ := Ignored(r.Findings, rules)
+	kept, _ := Ignored(r.Findings, ignoreRules(cfg))
 	also, repeats := alike(r, kept)
 	for i, f := range kept {
 		if repeats[i] {
 			continue // the first one names this page
 		}
-		level := policy.UI
-		if level == report.LevelFail && (f.Severity != "defect" || r.NoChange || !reaches(r.Changed, f)) {
-			level = report.LevelWarn
-		}
-		detail := f.Detail
-		if host := refusedJustBefore(r.Refused, f); host != "" {
-			detail = strings.Replace(detail, ", with nothing made to fail on purpose", "", 1) +
-				" This app copy had just kept it from reaching " + words(host) + ", as the rules for outside calls say."
-			if handled(f) {
-				detail += " The answer says somebody else did not answer, which was so."
-				if level == report.LevelFail {
-					level = report.LevelWarn
-				}
-			} else {
-				detail += " The same will happen on the day " + words(host) + " is down."
-			}
-		}
-		if r.NoChange {
-			detail += " No file that git tracks differs from the base, so this change did not cause it."
-		}
-		why := withheld(r, f)
-		if why != "" {
-			detail += why
-			if level == report.LevelFail {
-				level = report.LevelWarn
-			}
-			detail += also[i]
+		level, detail, notChecked := judge(r, f, policy)
+		detail += also[i]
+		if level == report.LevelFail {
+			var said string
+			level, said, notChecked = weighed(r, f)
+			detail += said
 		}
 		if len(f.Viewports) > 0 {
 			detail += " Seen on " + strings.Join(f.Viewports, ", ") + "."
@@ -354,7 +350,7 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		}
 		out = append(out, keep(report.Finding{
 			FromPage: true, Rule: RulePrefix + f.Kind, Level: level, Title: Title(f),
-			Detail: detail, Fix: f.Fix, Count: 1, Where: f.URL, NotChecked: why != "",
+			Detail: detail, Fix: f.Fix, Count: 1, Where: f.URL, NotChecked: notChecked,
 		})...)
 	}
 	return out
@@ -382,6 +378,39 @@ func (r *Report) HomeUnknown(why string) {
 		Detail: fmt.Sprintf(`"/" answers %d, and %s. Nobody could tell whether there was a page before.`, r.HomeMissing, why),
 		Fix:    `Look whether "/" showed a page before this change, and put it back if it did.`,
 	}}, r.Findings...)
+}
+
+// judge is the level a finding has by itself and the words that go with it, before
+// the target branch is asked.
+func judge(r *Report, f Finding, policy report.Policy) (level report.Level, detail string, notChecked bool) {
+	level = policy.UI
+	if level == report.LevelFail && (f.Severity != "defect" || r.NoChange || !reaches(r.Changed, f)) {
+		level = report.LevelWarn
+	}
+	detail = f.Detail
+	if host := refusedJustBefore(r.Refused, f); host != "" {
+		detail = strings.Replace(detail, ", with nothing made to fail on purpose", "", 1) +
+			" This app copy had just kept it from reaching " + words(host) + ", as the rules for outside calls say."
+		if handled(f) {
+			detail += " The answer says somebody else did not answer, which was so."
+			if level == report.LevelFail {
+				level = report.LevelWarn
+			}
+		} else {
+			detail += " The same will happen on the day " + words(host) + " is down."
+		}
+	}
+	if r.NoChange {
+		detail += " No file that git tracks differs from the base, so this change did not cause it."
+	}
+	why := withheld(r, f)
+	if why != "" {
+		detail += why
+		if level == report.LevelFail {
+			level = report.LevelWarn
+		}
+	}
+	return level, detail, why != ""
 }
 
 // Refusal is a call the application made to somebody else and this environment
@@ -473,7 +502,11 @@ func Unfinished(r *Report) []string {
 	}
 	var out []string
 	if strings.HasPrefix(r.Detail, inspectionStopped) {
-		out = append(out, "The inspection of the interface stopped before the end")
+		said := "The inspection of the interface stopped before the end"
+		if why := strings.TrimRight(strings.TrimSpace(r.Stopped), "."); why != "" {
+			said += ": " + why
+		}
+		out = append(out, said)
 	}
 	for _, m := range r.Missing {
 		if slices.ContainsFunc(cutShort, func(p string) bool { return strings.HasPrefix(m, p) }) {

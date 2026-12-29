@@ -7,7 +7,7 @@ import { chromium, type Browser } from 'playwright';
 import { startDefectApp, DEFECTS, type DefectApp } from './fixtures/uidefects/server.ts';
 import { limitCalls, openWindow, setOpening, shut } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
-import { repeated, sentTwice, sweep, trackPosts } from '../src/ui/sweep.ts';
+import { repeated, sentTwice, sweep, type SweepRun, trackPosts } from '../src/ui/sweep.ts';
 import { rate, wilson } from '../src/ui/stats.ts';
 
 let browser: Browser; let broken: DefectApp; let healthy: DefectApp;
@@ -170,9 +170,9 @@ describe('what is asked twice and what is sent twice', { concurrency: 4 }, () =>
 describe('two presses on a slow machine', { concurrency: 4 }, () => {
   /** slowly sweeps one page. html is told which opening of it this is: the first lists what
    *  is there, the second presses the first control once, and the third presses it twice. */
-  const slowly = async (html: string | ((opened: number) => string), late: { readonly press?: number; readonly choice?: number } = {}) => {
+  const slowly = async (html: string | ((opened: number) => string), late: { readonly press?: number; readonly choice?: number } = {}, more: Pick<SweepRun, 'only' | 'maxControls'> = {}) => {
     let opened = 0;
-    const r = await sweep({ seed: 's', url: 'http://app.test/', open: async () => {
+    const r = await sweep({ ...more, seed: 's', url: 'http://app.test/', open: async () => {
       const p = await open(); const n = ++opened; const { mouse } = p.pw; const click = mouse.click.bind(mouse); const wait = p.pw.waitForTimeout.bind(p.pw); let presses = 0;
       if (late.press) mouse.click = async (...a) => { if (++presses === 2) await wait(late.press!); await click(...a); };
       // The pause between two quick choices, which nothing else is as long as.
@@ -201,6 +201,15 @@ describe('two presses on a slow machine', { concurrency: 4 }, () => {
     ['a second choice after the answer', lists('get(n)'), { choice: 9_000 }, /Could not compare "First" and then "Second" .*the first had been answered before the second came/],
     ['a choice that asks for nothing in time', (n: number) => lists(n > 5 ? 'setTimeout(()=>get(n),15000)' : 'get(n)'), {}, /Could not press "First" before another choice on .*: what a press sends did not come within 10 seconds/],
   ] as const) test(`${what} is said`, async () => { const r = await slowly(html, late); assert.deepEqual(r.found, [], r.missing); assert.match(r.missing, says); });
+  // Only what is asked about is pressed, and the target branch may have it further down.
+  test('a control that is asked about is pressed wherever it stands', async () => {
+    const html = `<button onclick="o.textContent='x'">Other</button>${pay('pay()')}`; const ask = (name: string) => slowly(html, {}, { maxControls: 1, only: { controls: new Set([name]), hurried: false, search: false } });
+    assert.deepEqual((await ask('Pay')).found, ['double_submit']); assert.deepEqual((await ask('Other')).found, []);
+  });
+  test('asked about one choice, it is still known that the other asks something', async () => {
+    const r = await slowly((n) => lists(n > 5 ? 'setTimeout(()=>get(n),15000)' : 'get(n)'), {}, { only: { controls: new Set(['Second']), hurried: true, search: false } });
+    assert.deepEqual(r.found, [], r.missing); assert.match(r.missing, /Could not press "First" before another choice on .*: what a press sends did not come within 10 seconds/);
+  });
 });
 
 // Each of them says that it is at work, and never sends anything.

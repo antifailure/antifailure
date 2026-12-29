@@ -582,6 +582,16 @@ func (d *DB) SetMeta(ctx context.Context, key, value string) error {
 	return nil
 }
 
+// SetMetaOnce stores value under a key that has none, and returns what is stored. Of
+// several callers at the same moment the first one's value is kept, and all of them get it.
+func (d *DB) SetMetaOnce(ctx context.Context, key, value string) (string, error) {
+	if _, err := d.db.ExecContext(ctx,
+		"INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", key, value); err != nil {
+		return "", fmt.Errorf("state: set meta %s: %w", key, err)
+	}
+	return d.Meta(ctx, key)
+}
+
 // Meta reads a value stored by SetMeta. A missing key returns the empty string
 // and no error, because absent and empty mean the same thing for these values.
 func (d *DB) Meta(ctx context.Context, key string) (string, error) {

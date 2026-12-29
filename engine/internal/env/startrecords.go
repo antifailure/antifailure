@@ -254,7 +254,7 @@ func (o *Orchestrator) copyDependencies(ctx context.Context, seed, to string) er
 	if err != nil {
 		return whyNot("git could not list what the seed command needs")
 	}
-	words := strings.FieldsFunc(seed, func(r rune) bool { return strings.ContainsRune(" \t\n\"'=;&|<>()", r) })
+	words := wordsOf(seed)
 	for _, name := range strings.Split(out, "\x00") {
 		name = strings.TrimSuffix(name, "/")
 		target, ok := confined(to, name)
@@ -275,6 +275,11 @@ func (o *Orchestrator) copyDependencies(ctx context.Context, seed, to string) er
 		}
 	}
 	return nil
+}
+
+// wordsOf are the words of a command, without what a shell writes around them.
+func wordsOf(command string) []string {
+	return strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(" \t\n\"'=;&|<>()", r) })
 }
 
 func (o *Orchestrator) destroyGolden(ctx context.Context, version string) error {

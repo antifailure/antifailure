@@ -26,6 +26,7 @@ var clearPaths = []string{
 	"rehearsalBranch",        // insights.go: before the migrations are rehearsed
 	"VerifyGolden",           // golden.go: before the branch is read
 	"publishGolden",          // goldenstore.go: before the dump is taken
+	"scratchCopy",            // seedeffect.go: before the copy is read
 }
 
 // branchMakers are the functions that call s.dbProv.Branch. Each one must
@@ -37,6 +38,7 @@ var branchMakers = []string{
 	"rehearsalBranch",
 	"VerifyGolden",
 	"publishGolden",
+	"scratchCopy",
 }
 
 // branchCallerChain is the call chain from a maker that does not clear itself

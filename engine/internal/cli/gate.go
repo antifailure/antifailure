@@ -301,6 +301,17 @@ func maskingFinding(v *report.Verification, p report.Policy) *report.Finding {
 	if v == nil || v.Unavailable != "" || v.Clean || p.Masking == report.LevelIgnore {
 		return nil
 	}
+	if len(v.Findings) == 0 {
+		// Nobody saw real data, and nobody saw all of the copy. It stops the check like real
+		// data does, and says what is so.
+		return &report.Finding{
+			Rule: ruleMasking, Level: p.Masking, NotChecked: true,
+			Title: fmt.Sprintf("%s of the app copy's database could not be read, so nobody knows whether real data is there.",
+				plural(len(v.Unread), "column", "columns")),
+			Detail: strings.Join(v.Unread, ", "),
+			Fix:    "Run the check again. If it stays, the reason is in the report, next to the name of the column.",
+		}
+	}
 	return &report.Finding{
 		Rule: ruleMasking, Level: p.Masking,
 		Title: fmt.Sprintf("The scan of the app copy's database found %s that still looks like real data.",

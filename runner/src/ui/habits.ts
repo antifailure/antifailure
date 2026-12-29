@@ -10,6 +10,7 @@ import { destructive } from '../explore.ts';
 import { fillForm, settle, turnedDown } from './conditions.ts';
 import { controls, find, judged, pressJudged } from './control.ts';
 import { goTo, look } from './map.ts';
+import { others, partsOfAll, type Spot } from './spots.ts';
 import type { Watched } from './sweep.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
 import { UI_KINDS } from './types.ts';
@@ -129,6 +130,9 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         if (r.secret && r.got !== undefined && r.got.length < r.phrase.length && r.limit > 0 && !r.told) { add('typed_is_changed', r.name, `A password longer than ${r.limit} characters is cut short in "${r.name}" with nothing said. The person believes in a password that was never set.`, 'Take the length limit off, or say it and refuse a longer one.', { limit: r.limit }); return; }
         if (r.secret || r.limit > 0 && r.got === r.phrase.slice(0, r.limit).trim()) continue;
         const letters = (t: string) => t.toLowerCase().replace(/[^a-z]/g, '');
+        // A field for a code writes what is typed in its own way and keeps the beginning. A
+        // shortcut that takes the focus leaves the beginning as it was typed.
+        if (!r.moved && r.got !== undefined && letters(r.phrase).startsWith(letters(r.got)) && !r.phrase.startsWith(r.got)) continue;
         if (r.moved || (r.got !== undefined && letters(r.got) !== letters(r.phrase) && letters(r.got).length > 2)) { add('typing_swallowed', r.name, `"${r.phrase}" typed in "${r.name}" ${r.moved ? 'took the person to another place in the middle of it' : `came out as "${(r.got ?? '').slice(0, 60)}"`}. A shortcut is listening while somebody writes.`, 'Leave single letter shortcuts alone whenever a field or an editable box has the focus.'); return; }
       }
     });
@@ -145,10 +149,12 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
             e.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' })); e.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: '\u306b\u307b' }));
             e.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true, data: '\u306b\u307b', inputType: 'insertCompositionText' }));
           });
-          await pw.waitForTimeout(250); const mid = await text(pw); const asked = sent; const by = pw.url();
+          const empty = () => f.evaluate((e) => ((e as HTMLInputElement).value ?? (e as HTMLElement).innerText) === '', undefined, { timeout: 1_000 }).catch(() => true);
+          // A field that takes no such letters is empty before the Enter.
+          await pw.waitForTimeout(250); const mid = await text(pw); const asked = sent; const by = pw.url(); const refused = await empty();
           await f.evaluate((e) => { e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true })); });
           await pw.waitForTimeout(400); const after = await text(pw);
-          const emptied = await f.evaluate((e) => ((e as HTMLInputElement).value ?? (e as HTMLElement).innerText) === '', undefined, { timeout: 1_000 }).catch(() => true);
+          const emptied = !refused && await empty();
           return before !== '' && by === was && (pw.url() !== by || emptied || (after !== mid && sent > asked)) ? await f.evaluate(nameOf, undefined, { timeout: 1_000 }).catch(() => 'a field') : undefined;
         });
         if (acted) { add('enter_while_composing', acted, `In "${acted}", the Enter that accepts a word in Japanese, Chinese or Korean is taken as the end of the entry, so half written text is sent.`, 'Do nothing on Enter while event.isComposing is true.'); return; }
@@ -375,21 +381,32 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
 
   // Something to press that only a mouse can.
   attempt('what only a mouse can press', async () => {
-    const name = await at(async ({ pw }) => {
-      const n = await pw.evaluate(() => {
-        const CAN = 'a[href], button, input, select, textarea, summary, label, option, [tabindex]:not([tabindex^="-"]), [contenteditable], [role=option], [role=menuitem], [role=tab], [role=gridcell], th, canvas, video';
-        const all = [...document.querySelectorAll<HTMLElement>('body *')].filter((e) => { const s = getComputedStyle(e); return s.cursor === 'pointer' && getComputedStyle(e.parentElement!).cursor !== 'pointer' && e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !e.hasAttribute('tabindex') && !e.closest(CAN) && !e.querySelector(CAN) && !e.closest('[aria-hidden=true], [aria-disabled=true]') && (e.innerText.trim() || e.getAttribute('aria-label')); }).slice(0, 4);
-        all.forEach((e, i) => e.setAttribute('data-af-mouse', String(i))); return all.map((e) => (e.getAttribute('aria-label') ?? e.innerText).replace(/\s+/g, ' ').trim().slice(0, 60));
+    const hits: Spot[] = [];
+    try {
+      await at(async ({ pw }) => {
+        const mark = () => pw.evaluate(() => {
+          const CAN = 'a[href], button, input, select, textarea, summary, label, option, [tabindex]:not([tabindex^="-"]), [contenteditable], [role=option], [role=menuitem], [role=tab], [role=gridcell], th, canvas, video';
+          const all = [...document.querySelectorAll<HTMLElement>('body *')].filter((e) => { const s = getComputedStyle(e); return s.cursor === 'pointer' && getComputedStyle(e.parentElement!).cursor !== 'pointer' && e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !e.hasAttribute('tabindex') && !e.closest(CAN) && !e.querySelector(CAN) && !e.closest('[aria-hidden=true], [aria-disabled=true]') && (e.innerText.trim() || e.getAttribute('aria-label')); });
+          const where = (e: Element) => { const steps: string[] = []; for (let c: Element | null = e; c && c !== document.documentElement && steps.length < 8; c = c.parentElement) { if (c.id) { steps.unshift(`#${c.id}`); break; } const like = [...c.parentElement!.children].filter((x) => x.tagName === c!.tagName); steps.unshift(c.tagName.toLowerCase() + (like.length > 1 ? `:nth-of-type(${like.indexOf(c) + 1})` : '')); } return steps.join(' > '); };
+          document.querySelectorAll('[data-af-mouse]').forEach((e) => e.removeAttribute('data-af-mouse'));
+          return all.map((e, i) => { e.setAttribute('data-af-mouse', String(i)); return { name: (e.getAttribute('aria-label') ?? e.innerText).replace(/\s+/g, ' ').trim().slice(0, 60), where: where(e) }; });
+        });
+        let now = await mark(); const first = now.slice(0, 4); let pressed = false;
+        if (now.length > first.length) missing.push(`Only the first ${first.length} of ${now.length} things on ${o.state.place} that look as if a mouse can press them were pressed.`);
+        for (const x of first) {
+          // What a press changed is no page to try the next one on.
+          if (pressed) { if (!await goTo(pw, o.state, o.seed)) throw new Error('the way to the page did not lead there again'); now = await mark(); pressed = false; }
+          const i = now.findIndex((y) => y.name === x.name && y.where === x.where); if (i < 0) continue;
+          const j = await judged(pw, pw.locator(`[data-af-mouse="${i}"]`)); if (j.harms || destructive(x.name)) continue;
+          await pw.evaluate(() => { const w = window as unknown as { __afMoved: boolean }; w.__afMoved = false; new MutationObserver(() => { w.__afMoved = true; }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true }); });
+          const was = pw.url(); if (!await pressJudged(pw, j, 2_000).catch(() => false)) continue; await pw.waitForTimeout(400);
+          if (pw.url() !== was || await pw.evaluate(() => (window as unknown as { __afMoved?: boolean }).__afMoved !== false)) { hits.push(x); pressed = true; }
+        }
       });
-      for (let i = 0; i < n.length; i++) {
-        const j = await judged(pw, pw.locator(`[data-af-mouse="${i}"]`)); if (j.harms || destructive(n[i]!)) continue;
-        await pw.evaluate(() => { const w = window as unknown as { __afMoved: boolean }; w.__afMoved = false; new MutationObserver(() => { w.__afMoved = true; }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true }); });
-        const was = pw.url(); if (!await pressJudged(pw, j, 2_000).catch(() => false)) continue; await pw.waitForTimeout(400);
-        if (pw.url() !== was || await pw.evaluate(() => (window as unknown as { __afMoved?: boolean }).__afMoved !== false)) return n[i];
-      }
-      return undefined;
-    });
-    if (name) add('mouse_only', name, `"${name}" answers a click and cannot be reached with the keyboard, so nobody without a mouse can use it.`, 'Make it a button, or give it a role, tabindex="0" and the keys that go with it.');
+    } finally {
+      const name = hits[0]?.name;
+      if (name) observations.push({ kind: 'mouse_only', severity: UI_KINDS.mouse_only, url, control: name, confidence: 'high', detail: `"${name}" answers a click and cannot be reached with the keyboard, so nobody without a mouse can use it.${others(hits)}`, fix: 'Make it a button, or give it a role, tabindex="0" and the keys that go with it.', measured: {}, parts: partsOfAll(hits) });
+    }
   });
 
   // A slider under a finger.

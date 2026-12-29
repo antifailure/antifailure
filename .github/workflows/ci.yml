@@ -1263,17 +1263,17 @@ jobs:
           GOTOOLCHAIN: local
 
   # The runner's tests took so long that their one job ran into its own limit of 20
-  # minutes. Two parts share them, dealt out by measured seconds (runner/scripts/part.mjs),
+  # minutes. Three parts share them, dealt out by measured seconds (runner/scripts/part.mjs),
   # and `runner`, which is the required check, adds them up.
   runner-tests:
-    name: runner tests ${{ matrix.part }}/2
+    name: runner tests ${{ matrix.part }}/3
     needs: machine
     runs-on: ${{ needs.machine.outputs.label }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1316,7 +1316,7 @@ jobs:
         run: npm test
         working-directory: runner
         env:
-          AF_RUNNER_PART: ${{ matrix.part }}/2
+          AF_RUNNER_PART: ${{ matrix.part }}/3
           AF_RUNNER_PART_REPORT: ${{ runner.temp }}/runner-parts
 
       # Which files really ran, for the job that adds the parts up. A part that failed

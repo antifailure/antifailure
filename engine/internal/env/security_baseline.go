@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/egress"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
@@ -77,6 +78,9 @@ type BaselineTwin struct {
 	// captured message log, the two sources side_effect classifies.
 	Decisions []local.Decision
 	Messages  []local.Message
+	// RefusedBefore are the hosts it asked for that no rule mentions, when it can
+	// speak for the time before this change. Empty when it cannot.
+	RefusedBefore []string
 	// Workflows are the results of the workflows, so that a retry on one side
 	// only is seen before the two are compared.
 	Workflows []WorkflowResult
@@ -246,6 +250,13 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	result.Decisions, result.Messages, result.Workflows = decisions, messages, workflows
 	result.Services = services.Reading()
 	result.Queries, result.QueriesErr = queries, queriesErr
+	// It ran with this change's manifest and data. Where the change touches those,
+	// what it asked for says nothing about the time before.
+	if refused := egress.Summarise(decisions).Surprises; len(refused) > 0 {
+		if from, why := o.sameSetup(ctx); why == "" && from == rev {
+			result.RefusedBefore = refused
+		}
+	}
 	result.betweenUsers(ctx, baseline, opts.RunnerPath)
 	// The short comparison can borrow this copy only after the side-effect
 	// counts are final. The check that supplied the visits owns cleanup.

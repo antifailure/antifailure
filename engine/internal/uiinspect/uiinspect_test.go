@@ -209,13 +209,13 @@ func TestAnErrorWhileACallWasKeptInSaysSo(t *testing.T) {
 // report is compared whole, so a field added later and forgotten is found.
 func TestNoFieldKeepsASecret(t *testing.T) {
 	const secret = "hunter2-hunter2"
-	r, err := uiinspect.Decode([]byte(`{"verdict":"fail","detail":"S","missing":["S"],"pages":["S"],"map":{"flows":["S"],"unreached":["S"],"refused":["S"]},"walks":{"ended":"S"},"findings":[{"kind":"dead_control","severity":"defect","url":"/S","control":"S","condition":"S","detail":"S","fix":"S","measured":{"action":"S"},"reproduction":["S"]}]}`))
+	r, err := uiinspect.Decode([]byte(`{"verdict":"fail","detail":"S","stopped":"S","missing":["S"],"pages":["S"],"map":{"flows":["S"],"unreached":["S"],"refused":["S"]},"walks":{"ended":"S"},"findings":[{"kind":"dead_control","severity":"defect","url":"/S","control":"S","condition":"S","detail":"S","fix":"S","measured":{"action":"S"},"reproduction":["S"]}]}`))
 	require.NoError(t, err)
 	fill := func(string) string { return secret }
 	r.Redact(fill)
 	before, err := json.Marshal(r)
 	require.NoError(t, err)
-	require.Equal(t, 15, strings.Count(string(before), secret), "the control: every field was reached")
+	require.Equal(t, 17, strings.Count(string(before), secret), "the control: every field was reached")
 	r.Redact(func(s string) string { return strings.ReplaceAll(s, secret, "[redacted]") })
 	after, err := json.Marshal(r)
 	require.NoError(t, err)

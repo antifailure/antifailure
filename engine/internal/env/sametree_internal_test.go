@@ -170,6 +170,7 @@ func TestAnIdenticalTreeIsProvenAndNothingElseIs(t *testing.T) {
 			got := c.extent()
 			require.Empty(t, got.unread)
 			require.Equal(t, tc.same, got.same)
+			require.Equal(t, tc.same, c.orchestrator().Unchanged(context.Background()))
 			if tc.files != nil {
 				require.Equal(t, tc.files, got.files)
 			}

@@ -264,6 +264,20 @@ type Orchestrator struct {
 	ephemeralTTL time.Duration
 	// filled is the golden that this run made from SeedRoot, for the one who deletes it.
 	filled string
+	// seededAt is when the seed command of this run ended, and seedTook how long it ran.
+	seededAt time.Time
+	seedTook time.Duration
+	// seedPath holds the stand ins of an old seed, before the programs on PATH.
+	seedPath string
+	// seedLimit is how long a seed may run that is only compared. An old one that waits
+	// for a container waits for ever, because it reaches none.
+	seedLimit time.Duration
+	// personaTree is where the persona command runs when that is not Root: the version
+	// before the change, for a copy that must hold nothing of the change.
+	personaTree string
+	// seeds is what seedEffect found, which takes long and does not change. The second
+	// environment of this run shares it.
+	seeds *seedAnswer
 	// noCache is set by MarkNoCache for a run that must execute every check again
 	// rather than answer from an earlier run. See RunChecks.
 	noCache bool
@@ -354,7 +368,7 @@ func New(opts Options) (*Orchestrator, error) {
 		defer lineMu.Unlock()
 		unlocked(line)
 	}
-	return &Orchestrator{opts: opts, envID: EnvID(opts.Manifest.Name, opts.Branch), progress: progress, seen: &seenAddresses{}}, nil
+	return &Orchestrator{opts: opts, envID: EnvID(opts.Manifest.Name, opts.Branch), progress: progress, seeds: &seedAnswer{}, seen: &seenAddresses{}}, nil
 }
 
 // EnvID returns the identifier for a project and branch.
@@ -4778,13 +4792,24 @@ func (o *Orchestrator) runSeed(
 	o.progress("seeding the database copy with the command in antifailure.yaml")
 	o.event(s, events.MaskProgress, "seeding the database copy", events.F("phase", "seed"))
 
+	if o.seedLimit > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, o.seedLimit)
+		defer stop()
+	}
 	cmd, err := hostshell.Command(ctx, seed)
 	if err != nil {
 		return aferrors.Coded(aferrors.AFDB013, "command", seed, "detail", err.Error())
 	}
 	cmd.Dir = orDefault(o.opts.SeedRoot, o.opts.Root)
-	cmd.Env = append(os.Environ(), "DATABASE_URL="+candidate.Reveal())
+	cmd.Env = append(o.seedEnviron(os.Environ()), "DATABASE_URL="+candidate.Reveal())
+	if o.seedLimit > 0 {
+		kill := personas.KillWithChildren(cmd)
+		defer func() { _ = kill() }()
+	}
+	began := o.opts.Clock.Now()
 	out, err := seedOutput(ctx, cmd)
+	o.seededAt, o.seedTook = o.opts.Clock.Now(), o.opts.Clock.Since(began)
 	// Cut before a line is taken, because a value can hold a line break.
 	said := o.hide(redact.PlainText(string(out)))
 	shared := redact.Log(said)
@@ -4798,6 +4823,9 @@ func (o *Orchestrator) runSeed(
 		// Through the redactor, because a seed script prints connection
 		// strings and the golden's own URL is in its environment.
 		o.progress("  " + o.opts.Redactor.String(line))
+	}
+	if err != nil && o.seedLimit > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return whyNot(fmt.Sprintf("the command did not end within %s", o.seedLimit.Round(time.Second)))
 	}
 	if err != nil {
 		return aferrors.Coded(aferrors.AFDB013,

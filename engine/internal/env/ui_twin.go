@@ -55,12 +55,8 @@ type InterfaceTwin struct {
 	Finish   string
 }
 
-// Leftover is one thing that a teardown did not remove, as a line of a report. Unproven
-// is as in provider.PendingResource.
-type Leftover struct {
-	Line     string
-	Unproven bool
-}
+// Leftover is one thing that a teardown did not remove.
+type Leftover = uiinspect.Leftover
 
 // leftBehind is what a teardown did not remove. A teardown can return no error
 // and still hold resources whose provider did not answer, and reading only the
@@ -99,25 +95,29 @@ func (o *Orchestrator) interfaceOrchestrator(golden string) (*Orchestrator, erro
 	opts.Branch = o.opts.Branch + interfaceSuffix
 	opts.PinGolden = golden
 	opts.Progress = func(line string) { o.progress("interface: " + line) }
-	// The image cache is read and never written. The candidate's build has just
-	// written it from these same files, the base twin may be writing it now, and
-	// a directory two builds export to at once keeps neither.
-	getenv := opts.Getenv
+	opts.Getenv = cacheReadOnly(opts.Getenv)
+	side, err := New(opts)
+	if err != nil {
+		return nil, err
+	}
+	side.change, side.seeds, side.seen = o.change, o.seeds, o.seen
+	return side, nil
+}
+
+// cacheReadOnly is this environment with an image cache that is read and never
+// written. The candidate's build has just written it from these same files, the
+// base twin may be writing it now, and a directory two builds export to at once
+// keeps neither.
+func cacheReadOnly(getenv func(string) string) func(string) string {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	opts.Getenv = func(key string) string {
+	return func(key string) string {
 		if key == build.EnvCacheTo {
 			return ""
 		}
 		return getenv(key)
 	}
-	side, err := New(opts)
-	if err != nil {
-		return nil, err
-	}
-	side.change, side.seen = o.change, o.seen
-	return side, nil
 }
 
 // InterfaceTwin brings the second environment up, inspects the interface in it

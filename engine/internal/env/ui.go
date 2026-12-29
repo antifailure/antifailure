@@ -45,8 +45,15 @@ type uiDoc struct {
 	// Outage is where the runner asks for the database to be stopped. Nil when
 	// this runtime has no container to stop, and the runner reports the gap.
 	Outage *outageDoc `json:"outage,omitempty"`
+	// Asks are findings to look for again. Then nothing else is inspected.
+	Asks []uiinspect.Question `json:"asks,omitempty"`
+	// Again is where the runner asks for this change to be looked at again, and
+	// Twice makes a run that second look.
+	Again *outageDoc `json:"again,omitempty"`
+	Twice bool       `json:"twice,omitempty"`
 }
 
+// outageDoc is a place on this machine where the runner asks for something.
 type outageDoc struct {
 	URL   string `json:"url"`
 	Token string `json:"token"`
@@ -74,6 +81,9 @@ func (o *Orchestrator) inspects(opts TestOptions) (bool, []coverage.Route) {
 	return false, routes
 }
 
+// inspectionSeed decides who the simulated people are and what they do.
+const inspectionSeed = "ui"
+
 // inspectUI maps and inspects the interface of one web service, from the change
 // outward. The first one has no name here.
 func (o *Orchestrator) inspectUI(
@@ -87,7 +97,7 @@ func (o *Orchestrator) inspectUI(
 	if err != nil {
 		return nil, err
 	}
-	doc := uiDoc{Seed: "ui", MaxMs: limit.Milliseconds()}
+	doc := uiDoc{Seed: inspectionSeed, MaxMs: limit.Milliseconds()}
 	for _, r := range routes {
 		if r.Kind == coverage.KindPage {
 			doc.Routes = append(doc.Routes, r.Pattern)
@@ -217,35 +227,48 @@ func (o *Orchestrator) InspectInterface(ctx context.Context, opts TestOptions) (
 	if !inspect {
 		return nil, nil, nil
 	}
+	was := &targetBranch{of: o, opts: opts}
+	defer was.close(ctx)
 	return o.inspectApps(ctx, func(ctx context.Context, service string, routes []coverage.Route) (*uiinspect.Report, error) {
 		return o.runInspection(ctx, opts, service, routes)
-	})
+	}, was.ask)
 }
 
 // runInspection inspects one web service, or the one a run opens when it has no name.
 func (o *Orchestrator) runInspection(
 	ctx context.Context, opts TestOptions, service string, routes []coverage.Route,
 ) (*uiinspect.Report, error) {
-	status, err := o.Status(ctx)
+	doc, err := o.inspectionJob(ctx, opts, service, routes)
 	if err != nil {
 		return nil, err
+	}
+	return o.inspectUI(ctx, opts.RunnerPath, doc, service, routes)
+}
+
+// inspectionJob is what the runner is told of one web service and who signs in.
+func (o *Orchestrator) inspectionJob(
+	ctx context.Context, opts TestOptions, service string, routes []coverage.Route,
+) (doc jobDocument, err error) {
+	status, err := o.Status(ctx)
+	if err != nil {
+		return doc, err
 	}
 	address, signIn, err := whereToInspect(status, service, routes)
 	if err != nil {
-		return nil, err
+		return doc, err
 	}
 	provisioned, err := o.ProvisionPersonas(ctx)
 	if err != nil {
-		return nil, err
+		return doc, err
 	}
 	artifacts := filepath.Join(o.opts.Root, StateDir, "artifacts", o.envID)
 	if err := os.MkdirAll(artifacts, 0o755); err != nil {
-		return nil, err
+		return doc, err
 	}
-	return o.inspectUI(ctx, opts.RunnerPath, documentFor(runnerJob{
+	return documentFor(runnerJob{
 		BaseURL: address, Artifacts: artifacts, Personas: signIn(o.personaDocs(provisioned)),
 		WorkDir: o.opts.Root, Headless: !opts.Headed,
-	}, selfPath()), service, routes)
+	}, selfPath()), nil
 }
 
 // openOutageGate listens for the runner to ask for the database to be stopped
@@ -327,15 +350,6 @@ func (o *Orchestrator) databaseAnswers(ctx context.Context) error {
 // whatever is still broken. It takes the breaking as a function so that its
 // promise, that nothing is left broken, is proved without a daemon.
 func serveOutage(breakIt func(context.Context) (func(context.Context) error, error)) (*outageDoc, func() error, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return nil, nil, err
-	}
-	token := hex.EncodeToString(raw)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, nil, err
-	}
 	var mu sync.Mutex
 	var undo func(context.Context) error
 	closed := false
@@ -353,11 +367,7 @@ func serveOutage(breakIt func(context.Context) (func(context.Context) error, err
 		undo = nil
 		return nil
 	}
-	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			http.Error(w, "refused", http.StatusUnauthorized)
-			return
-		}
+	at, end, err := listenToRunner(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		var err error
@@ -377,16 +387,41 @@ func serveOutage(breakIt func(context.Context) (func(context.Context) error, err
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
-	})}
-	go func() { _ = srv.Serve(ln) }()
-	return &outageDoc{URL: "http://" + ln.Addr().String(), Token: token}, func() error {
-		_ = srv.Close()
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return at, func() error {
+		end()
 		// The lock waits for a break still in progress, whose undo is needed.
 		mu.Lock()
 		defer mu.Unlock()
 		closed = true
 		return mend()
 	}, nil
+}
+
+// listenToRunner answers the runner on a loopback address with a token that is new
+// each time, so nothing else on this machine can ask.
+func listenToRunner(answer http.HandlerFunc) (*outageDoc, func(), error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, nil, err
+	}
+	token := hex.EncodeToString(raw)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, nil, err
+	}
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+			http.Error(w, "refused", http.StatusUnauthorized)
+			return
+		}
+		answer(w, r)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	return &outageDoc{URL: "http://" + ln.Addr().String(), Token: token}, func() { _ = srv.Close() }, nil
 }
 
 // selfPath is this binary, which the runner calls back for the inbox. Empty

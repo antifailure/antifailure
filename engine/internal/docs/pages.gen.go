@@ -2465,8 +2465,84 @@ than before, or a mistake in how something looks.
 A defect the change can reach fails it. A defect on a page the change does not
 reach was there before, so it is a warning, and so is anything smaller than a
 defect. When files changed and none can be tied to a page, or the change could not
-be read, a defect still fails the check, and the report says that it may be older
-than the change.
+be read, every page counts as reached.
+
+Before a defect fails the check, it is looked for once more on the target branch. That
+is a second app copy, built from the commit your change began at, with the same
+` + "`" + `antifailure.yaml` + "`" + `, settings and masked data. It is started only when something would fail the
+check, and it is removed afterwards.
+
+| The target branch | The check |
+| --- | --- |
+| Shows the same defect, on the same page and screen, in the same situation | A warning that says it was there before |
+| Has no such page or control | Fails, and says that it is new |
+| Does not show it in two looks, and your change shows it in two more | Fails, and says that it is new |
+| Does not show it, and your change shows it in one of two more looks | Two more looks at the target branch decide |
+| Does not show it, and your change does not show it again either | Listed under "Could not be checked", with what was seen. It does not fail the check |
+| Shows the same defect, and your change makes it a good deal worse | Counts as new |
+| Shows some of the things a finding names | Only the others count, and the report names them |
+| Could not be asked, or not within two minutes | Something that does not work is listed under "Could not be checked", so the check does not pass. Something that only looks wrong is a warning. Both say why |
+
+A check on the target branch can leave something out, such as a button whose two quick
+presses could not be compared, or a menu on a phone that could not be opened. Then nobody
+knows whether the defect is old, and it counts as one that could not be asked about. It is
+called neither old nor new.
+
+The first defect that is certain to be new ends the questions, because it fails the check
+by itself. Whatever was not compared by then is listed under "Could not be checked" with
+that reason. It is compared in the next run, once the new one is gone or ignored.
+
+A host that no egress rule names is treated the same way: one the target branch asked for
+as well is a warning. When nothing differs from the target branch, every such host is one.
+
+Nothing is let off when both sides would run what the change did, because then the target
+branch cannot say what it was like before. That is so when the change touches
+` + "`" + `antifailure.yaml` + "`" + ` or a file it names, a settings file such as ` + "`" + `.env` + "`" + ` or a pipeline, or
+the masking rules, and when a service runs a published image. Well known images that run
+beside an application, such as ` + "`" + `postgres` + "`" + `, ` + "`" + `redis` + "`" + ` or ` + "`" + `axllent/mailpit` + "`" + `, do not count. For
+any other image that this project does not make, set ` + "`" + `external: true` + "`" + ` under its build.
+
+A seed can use any file of your change, so what it does is tried. The seed as it was
+before the change fills two databases of its own, and the seed as it is now fills a third.
+They are compared with each other. This happens only when something would fail the check,
+and all three are removed afterwards. A seed that is one ` + "`" + `pg_restore` + "`" + ` of a file the change leaves alone
+needs no trial.
+
+- **The data is the same:** old defects are let off as described above.
+- **The data is not the same:** nothing is let off. The report says so and names the
+  tables.
+- **Nobody can tell:** nothing is let off, and the report says why. For example, the old
+  seed does not run, it starts a container, or the change touches a package file. A package
+  that comes from a folder of your project, with ` + "`" + `file:` + "`" + `, ` + "`" + `injected` + "`" + ` or a path in the lock file of Yarn 1, counts too.
+
+The tables, their rules and every row have to be the same. What is new in every run of the
+old seed, such as a random ID or the time, is compared by its kind: how long it is, whether
+it is empty, which rows share it, and how far a time is from the moment the seed ran. The
+words beside it, in a text or in JSON, have to be the same. When the seed picks words or
+short codes at random, nobody can tell, so give its random generator a fixed start value.
+No value of your data is written to a log or a report.
+
+Each of them may run for five minutes at most, and for less when the seed of your change was
+quick. An old script that has a fixed address in its text goes to that address again.
+
+A command that makes the personas, ` + "`" + `auth.seed` + "`" + `, is tried in the same way. On three copies of
+the data of this run, the command runs twice as it was before the change and once as it is
+now. When the accounts are the same, the target branch signs in with the old command, and
+its old defects are let off. When they are not, or nobody can tell, nothing is let off. That
+is so when the command fails there, for example because only your app makes the tables, when
+it writes nothing to the database, or when it takes longer than two minutes. An account in
+another service is not seen when the command writes to the database as well.
+
+Both commands must be able to run as they were. A Go program that was built from a module of
+this project and is installed elsewhere is the same for both versions, so nothing is let off.
+This is seen only when the command in ` + "`" + `antifailure.yaml` + "`" + ` names the program. One that a script
+starts, or one written in another language, is not noticed. Run it from its source, as in
+` + "`" + `go run ./cmd/seed` + "`" + `.
+
+Migrations that your app runs by itself do not count as a change of the data. When the
+seed runs a new migration, they do.
+
+The report says which of them it was, and every defect counts as it did before.
 
 When no file that git tracks differs from the base, and there is no new one, no
 page is reached. In a pipeline this needs the name of the branch the change goes
