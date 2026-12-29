@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -84,8 +85,8 @@ func newInspectMaskingTool(p *Project, readers maskingReaders) *Tool {
 			"no identifier. NO VALUE IS EVER RETURNED. You get the column, the rule, " +
 			"whether the value changed, its length before and after, and which kind of " +
 			"personal data was still found. To see values, a person can run af mask " +
-			"preview. To mask the data for real, which cannot be undone, use " +
-			"apply_data_masking.",
+			"preview. Use af golden refresh to make a new copy. Only an unmasked " +
+			"branch can use apply_data_masking, which cannot be undone.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "question"},
@@ -806,7 +807,8 @@ func newApplyMaskingTool(p *Project, eng *Engine, apply maskingApplier) *Tool {
 			"database with fake values (masking), and the original values are gone. It " +
 			"changes the app copy and never production. Anyone working in this app copy " +
 			"loses its current data. THIS IS NOT A PREVIEW. To see what masking would do, " +
-			"call inspect_data_masking first, which changes nothing. If the plan has " +
+			"call inspect_data_masking first, which changes nothing. A branch made from a masked copy is refused. " +
+			"Use af mask plan and af mask preview to try rules, then af golden refresh to use them. If the plan has " +
 			"unresolved problems, this call is refused and nothing is written. It " +
 			"rewrites every masked table, so it can take minutes and returns a run_id at " +
 			"once. Poll it with get_rehearsal_run. It returns counts only and never a " +
@@ -868,6 +870,9 @@ func runMaskApply(
 	eng.Phase(ctx, runID, "replacing this app copy's data as the plan says")
 
 	res, err := apply(ctx)
+	if errors.Is(err, env.ErrAlreadyMasked) {
+		return "", nil, &Fault{Code: FaultSafetyUnavailable, Detail: env.ErrAlreadyMasked.Error(), wrapped: err}
+	}
 	if err != nil {
 		// The executor commits chunks independently. A returned error can follow
 		// committed writes, so never promise that the branch is unchanged.

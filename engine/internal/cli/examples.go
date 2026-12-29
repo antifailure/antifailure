@@ -179,7 +179,7 @@ var commandExamples = map[string]string{
 		"af mask init\n" +
 		"af mask init --force",
 	"af mask apply": "" +
-		"# Overwrite this app copy's data. This cannot be undone.\n" +
+		"# Mask an unmasked branch. This cannot be undone.\n" +
 		"af mask apply",
 	"af mask crossstore": "" +
 		"# Reads table definitions and no rows.\n" +

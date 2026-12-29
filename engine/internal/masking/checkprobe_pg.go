@@ -43,20 +43,6 @@ type postgresProber struct {
 }
 
 func (p *postgresProber) Sample(ctx context.Context, t Table, column ColumnInfo, limit int) ([]*string, error) {
-	tx, err := p.conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, fmt.Errorf("masking: starting probe transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	// Set a statement timeout so a pathological query cannot block
-	// the masking run. Use set_config so the timeout applies to the
-	// transaction and all queries within it.
-	ms := p.timeout.Milliseconds()
-	if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", fmt.Sprintf("%d", ms)); err != nil {
-		return nil, fmt.Errorf("masking: setting statement timeout: %w", err)
-	}
-
 	// Build the ORDER BY clause using primary key columns, or ctid when none.
 	var orderBy string
 	if len(t.PrimaryKey) > 0 {
@@ -74,7 +60,74 @@ func (p *postgresProber) Sample(ctx context.Context, t Table, column ColumnInfo,
 		"SELECT %s::text FROM %s WHERE %s IS NOT NULL ORDER BY %s LIMIT 400",
 		colIdent, t.Qualified(), colIdent, orderBy)
 
-	rows, err := tx.Query(ctx, query)
+	return p.sampleValues(ctx, query, limit, true)
+}
+
+// Read a few slots on evenly spaced heap pages, including the first
+// and last. An indexed read from each end also covers sparse pages.
+// Do not sort a keyless table or count its rows to take a sample.
+func (p *postgresProber) sampleShape(ctx context.Context, t Table, c ColumnInfo) ([]*string, error) {
+	return p.sampleValues(ctx, shapeQuery(t, c), 320, false, t.Qualified())
+}
+
+// Read through the parent so the same row policies apply. Use leaf
+// sizes for the page offsets. A parent has no heap of its own.
+func shapeQuery(t Table, c ColumnInfo) string {
+	col := quoteIdent(c.Name)
+	from := alone(t) + t.Qualified()
+	query := fmt.Sprintf(`WITH heaps AS (
+   SELECT relid FROM pg_partition_tree($1::text::regclass) WHERE isleaf
+ ), pages AS (
+   SELECT relid, greatest(pg_relation_size(relid) /
+             current_setting('block_size')::bigint - 1, 0) AS last_page,
+          greatest(1,32/count(*) OVER ()) AS samples
+   FROM (SELECT relid FROM heaps UNION ALL
+         SELECT $1::text::regclass WHERE NOT EXISTS (SELECT FROM heaps)) objects
+ )
+ SELECT picked.* FROM pages CROSS JOIN LATERAL (
+   SELECT tableoid, ctid, left(%[1]s::text,512) FROM %[2]s AS source_rows
+   WHERE tableoid = pages.relid AND ctid = ANY(ARRAY(
+     SELECT ('(' || (pages.last_page * i / greatest(pages.samples-1,1)) || ',' || slot || ')')::tid
+     FROM generate_series(0,pages.samples-1) i, generate_series(1,8) slot
+   )) AND %[1]s IS NOT NULL LIMIT 256
+ ) picked LIMIT 256`, col, from)
+	parts := []string{"(" + query + ")"}
+	edge := fmt.Sprintf("SELECT tableoid, ctid, left(%s::text,512) FROM %s WHERE %s IS NOT NULL", col, from, col)
+	if len(t.PrimaryKey) > 0 {
+		for _, direction := range []string{" ASC", " DESC"} {
+			var keys []string
+			for _, key := range t.PrimaryKey {
+				keys = append(keys, quoteIdent(key)+direction)
+			}
+			parts = append(parts, "("+edge+" ORDER BY "+strings.Join(keys, ", ")+" LIMIT 32)")
+		}
+	} else {
+		parts = append(parts, "("+edge+" LIMIT 64)")
+	}
+	// UNION counts a row once even when both ends overlap. Do not
+	// deduplicate equal values in different rows.
+	return "SELECT v FROM (" + strings.Join(parts, " UNION ") + ") sampled(rel,pos,v)"
+}
+
+func (p *postgresProber) sampleValues(ctx context.Context, query string, limit int, distinct bool, args ...any) ([]*string, error) {
+	if p == nil || p.conn == nil {
+		return nil, errors.New("masking: no database connection for the probe")
+	}
+	tx, err := p.conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, fmt.Errorf("masking: starting probe transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Set a statement timeout so a pathological query cannot block
+	// the masking run. Use set_config so the timeout applies to the
+	// transaction and all queries within it.
+	ms := p.timeout.Milliseconds()
+	if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", fmt.Sprintf("%d", ms)); err != nil {
+		return nil, fmt.Errorf("masking: setting statement timeout: %w", err)
+	}
+
+	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
 		return nil, wrapPgError(err, "masking: sampling column values")
 	}
@@ -87,7 +140,7 @@ func (p *postgresProber) Sample(ctx context.Context, t Table, column ColumnInfo,
 		if err := rows.Scan(&v); err != nil {
 			return nil, wrapPgError(err, "masking: scanning sample value")
 		}
-		if !seen[v] {
+		if !distinct || !seen[v] {
 			seen[v] = true
 			copy := v
 			out = append(out, &copy)

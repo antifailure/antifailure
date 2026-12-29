@@ -456,13 +456,27 @@ func TestIP_LandsInADocumentationRange(t *testing.T) {
 	require.True(t, strings.HasPrefix(apply(t, "ip", col("events", "ip"), "2a00:1450:4009::200e"), "2001:db8:"))
 }
 
-func TestURL_KeepsTheSchemeAndReplacesTheHost(t *testing.T) {
+func TestURLKeepsOnlyAnAllowedLeadingScheme(t *testing.T) {
 	t.Parallel()
-	got := apply(t, "url", col("users", "website"), "https://acme-corp.com/customers/9182/invoice")
-	require.True(t, strings.HasPrefix(got, "https://"))
-	require.Contains(t, got, ".example.test")
-	require.NotContains(t, got, "acme-corp")
-	require.NotContains(t, got, "9182", "an identifier in a path is still an identifier")
+	a := reviewDecision(t, "photo_url", nil)
+	require.Equal(t, "url", a.Transform)
+	c := masking.Column{Link: a.Link}
+	const rest = "robot:dummy@paint.invalid:8123/a/b/c?tile=9#blue"
+	check := func(in, want string) {
+		got := apply(t, a.Transform, c, in)
+		require.Regexp(t, "^"+want+`://[a-z0-9]{13}\.example\.test$`, got, in)
+	}
+	for _, scheme := range strings.Fields("http https ftp sftp s3 gs ws wss postgres postgresql mysql redis mongodb amqp") {
+		check(scheme+"://"+rest, scheme)
+		check(strings.ToUpper(scheme)+"://"+rest, strings.ToUpper(scheme))
+	}
+	for _, in := range []string{"   ", "art", "http", " http://" + rest, "\nftp://" + rest,
+		"panel 7 http://" + rest, "blob+demo://" + rest, "redİs://" + rest, "://" + rest, "//" + rest} {
+		check(in, "https")
+	}
+	check("Ftp://"+rest, "Ftp")
+	require.Empty(t, apply(t, a.Transform, c, ""), "an application can test for an address that was never set")
+	require.NotEqual(t, apply(t, "url", c, rest), apply(t, "url", c, rest+"2"))
 }
 
 func TestName_KeepsThePartCount(t *testing.T) {

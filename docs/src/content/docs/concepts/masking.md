@@ -5,9 +5,8 @@ sidebar:
   order: 2
 ---
 
-Masking replaces the values that identify a person with made up ones. It keeps
-what your app depends on: formats, lengths, joins and unique values. Your tests
-then run on realistic data that belongs to nobody.
+Masking replaces personal data in a copy of your database. The rule for each
+column decides which facts your tests can still check.
 
 Masking only changes the copy. Antifailure copies your production database once
 with `pg_dump` and never writes to it. After masking,
@@ -35,8 +34,10 @@ It does not overwrite an existing `masking.yaml`. `--force` replaces the file, a
 you lose any rule you edited by hand. `af init` writes the same draft when it can
 reach your source database.
 
-To try rules on an environment that is already running, use `af mask apply` and
-then `af mask verify`. `apply` permanently overwrites that environment's data.
+Try rules with `af mask plan` and `af mask preview`. Run `af golden refresh`
+to use them on a fresh copy. Masking twice can bring back original values.
+That is why `af mask apply` refuses a branch made from a masked copy.
+On an unmasked branch it permanently overwrites the data.
 
 ## Write a rule
 
@@ -83,23 +84,33 @@ such as `emial` leaves the real column without your rule.
 
 ### Keep joins working
 
-Two columns joined by a foreign key must mask to the same value. Columns that use
-the same transform are linked by default, so this works with no `link`. If you set
-`link`, set the same one on both sides:
+With `string_remap:shape`, each column gets its own mapping. A declared
+foreign key links both columns, including along a chain. Matching names
+alone do not link columns. This prevents someone who knows one list of
+codes from reading a different list.
+
+If your app joins two columns without a foreign key, give both rules
+the same `link` in `masking.yaml`. For example, a customer and its billing
+profile can share a code.
 
 ```yaml
-  - table: users
-    column: id
-    transform: uuid_remap
-    link: user
-  - table: orders
-    column: user_id
-    transform: uuid_remap
-    link: user
+rules:
+  - table: public.customers
+    column: code
+    transform: string_remap:shape
+    link: billing
+  - table: public.billing_profiles
+    column: customer_code
+    transform: string_remap:shape
+    link: billing
 ```
 
-If the two sides differ, `af mask plan` refuses a foreign key that does not cascade. A
-join with no foreign key returns nothing, and no error tells you why.
+**A link lets anyone with one list of codes read matching values in the
+other column.** A repeated key can also reveal how often a record is used.
+The plan refuses an explicit shape link if either sample has repeats.
+For foreign keys it checks each referencing column and can choose a different
+replacement for the whole key. Run `af mask plan` to see the decision.
+Other transforms still share a mapping by default.
 
 ### Mask Stripe and other provider ids
 
@@ -153,9 +164,9 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 | Column | What happens |
 | --- | --- |
-| Text that can be null, `citext` included | Emptied with `nullify`. |
-| Text that cannot be null | Replaced with made up text of the same length. |
-| Text in a unique index, or that refers to another table | Replaced with `string_remap`, so values stay unique and joins work. |
+| Plain Postgres text, including `varchar`, `char`, `citext` and domains over them | Only plain numbered codes can keep their format with `string_remap:shape`. |
+| Long prose, sensitive column names, or too few distinct answers | Usually set to NULL where allowed. Otherwise replaced with made up text of the same length. |
+| Text in a unique index | Scrambled in place only when Postgres estimates at most 200,000 rows. With a larger or unknown estimate, `string_remap` can change the length and turn digits into letters. |
 | JSON | Replaced with empty JSON. |
 | A list of text | Each element is replaced with generated text. |
 | A list of JSON, `bytea` or another type that can hold text | Emptied. |
@@ -167,8 +178,70 @@ This is what happens to a column that neither you nor a built in rule covers:
 | A migration tool's own table, such as `_prisma_migrations` | The migration names are kept. Your app needs them to start. |
 | Anything else, such as a list of numbers or a point on a map | Copied unchanged, and counted. |
 
-Text is never copied without a rule. If no safe replacement exists, the plan names
-the column and refuses to run.
+A code has 1 to 12 digits. Before them it can have up to six letters, all
+uppercase or all lowercase, and one of `-`, `_`, `/` or `#`. It can end with
+`-` or `/` and 1 to 6 more digits. Only ASCII counts. Codes like `100234`,
+`INV-0042`, `2024/0017` and `ord_991-2` keep their length and the positions
+of letters, digits and separators. A lone zero stays zero.
+
+In a column using this rule, other text and unsafe codes become 16 letters.
+File names and UUIDs written as text lose their format. A value like
+`PO-17-draft` still breaks a cast to an integer. NULL stays NULL and an
+empty string stays empty. A user name like `ann1984` can fit the pattern,
+so give personal columns a rule of your own.
+
+The sample needs at least 30 rows with text and at least 98% codes.
+At most three prefixes are allowed, ignoring case and counting a missing
+prefix as one. A pattern seen fewer than five times is rare. At most 5% of
+codes may have rare patterns, or 20% in samples under 100 rows.
+
+At least half the answers must be distinct. No answer may occur in more
+than 10% of the rows. Counts ignore case and spaces at either end. Even
+answers of equal length can give away their meaning by how often they occur.
+
+The plan also checks column names against a fixed, mostly English list
+of sensitive words. It includes some German, French, Spanish, Italian,
+Portuguese and Dutch words. It cannot recognize every name. Built in rules
+also recognize `phoneNumber` and `phonenumber` for `phone_number`.
+Use the actual column name in your own rules.
+
+The plan checks saved `string_remap:shape` rules again each time. If it
+cannot get a sample, it uses the more cautious replacement. Run
+`af mask plan` to see why. A short list of status codes can stay when a
+`CHECK` limits the column to those codes. A name alone cannot prove that.
+
+The rule needs room for 16 letters. Even if the sample contains only codes,
+the plan tests a 16-letter replacement against checks and domains.
+It skips range and list partition keys, exclusion constraints and columns
+or indexes with a nondeterministic collation. It also skips columns used
+by expression indexes, partial indexes, generated columns or checks local
+to a partition. A custom constraint trigger on updates rules out this
+format for the table.
+
+To hide even the length and repeats, empty a column that allows NULL. Add a
+rule like this to `masking.yaml` and run `af golden refresh`.
+
+```yaml
+rules:
+  - table: public.orders
+    column: delivery_hint
+    transform: nullify
+    why: "The copy does not need delivery instructions."
+```
+
+Existing rules still apply. An old `nullify` rule keeps emptying the column
+until you change it.
+
+### Standard codes
+
+Antifailure checks the whole column before keeping `currency`,
+`currency_code` or `country_code`. Both `usd` and `USD` count. It checks up
+to 2,000 distinct values for `timezone`, `time_zone`, `tz` and `locale`.
+More values, a failed check or an unknown code mean the usual text rules apply.
+
+**A valid `country_code` is kept even when it reveals a person's nationality.**
+To empty it, use `transform: nullify` on that column in `masking.yaml` if
+it allows NULL, then run `af golden refresh`.
 
 ### If your app stops working on the masked copy
 
@@ -184,22 +257,17 @@ Keep a column only when it holds nothing about a person.
 
 ### Copies made by an earlier version
 
-Before this, text that cannot be null was copied unchanged. `af` does not use a copy
-made that way, and says so. Make a new one, then delete the old one, because it still
-holds that text:
+Older versions could leave personal text in the copy or empty a column
+that a migration needs to check. `af` refuses to branch those copies.
+Make a new copy before deleting the old one.
 
 ```sh
 af golden refresh
 af golden gc --yes
 ```
 
-An environment that is already running keeps its database, with the old text in it.
-Replace it with `af down`, then `af up`. A copy that you published to a store before
-this still holds the text too: publish a new one and delete the old one from the store.
-
-A text column named `timezone`, `time_zone`, `tz`, `locale`, `currency`,
-`currency_code` or `country_code` is kept only if every sampled value is a real
-time zone, locale, currency or country code.
+A running environment keeps its database. Replace it with `af down`, then
+`af up`. If you use a store, publish a new copy and delete the old one there too.
 
 ## Columns the plan refuses
 
@@ -219,8 +287,8 @@ are never logged or shown.
 
 For a column with no rule of yours, Antifailure tries several transforms and keeps
 the first that passes. For a pattern such as `accent ~ '^#[0-9a-fA-F]{6}$'`, it can
-write a transform named `matches:<pattern>`. A column with a fixed list of allowed
-values is kept, unless a built in rule marks it as personal data.
+write a transform named `matches:<pattern>`. A fixed list can be kept unless
+a built in rule or a sensitive word in the column name marks it as private.
 
 ### Foreign keys
 
@@ -335,7 +403,7 @@ without spaces, also in the same text.
   like that, it reaches nobody. But an Egyptian mobile number that has a `+` and lacks
   its country code can look the same, such as `+1000123456` for `010 0012 3456`.
 
-**A copy that an older version made is still used.** A made up number in it can be
+**A running environment keeps its older copy.** A made up number in it can be
 somebody's real number, and the scan does not see it when it has spaces or no `+`.
 Run `af golden refresh` once after the update. Every phone number in the copy then
 changes one time. When a project has more than one database, refresh all of them, so

@@ -174,7 +174,9 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 		// A uuid column arrives as pgx's [16]byte, which a transform would see
 		// as "[115 2 ...]" and uuid_remap would refuse (fourth proof, P4-7), so
 		// it is read as text for the same reason. json and jsonb arrive as a Go map.
-		if c.Column.Type == "ARRAY" || strings.EqualFold(c.Column.Type, "uuid") || holdsJSON(c.Column) {
+		// Shape probes read ::text too. Strip CHAR padding on both paths
+		// so the writer does not mistake padding for customer whitespace.
+		if c.Transform == shapeRemap || c.Column.Type == "ARRAY" || strings.EqualFold(c.Column.Type, "uuid") || holdsJSON(c.Column) {
 			cols = append(cols, quoteIdent(c.Column.Name)+"::text AS "+quoteIdent(c.Column.Name))
 		} else {
 			cols = append(cols, quoteIdent(c.Column.Name))

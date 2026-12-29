@@ -262,7 +262,7 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 			// store said. A table with no primary key is never checkpointed, and
 			// neither is one whose key is rewritten, which is read whole (readWhole).
 			return res, interruption(ctx, err, tp.Table.String(), res.Rows,
-				e.checkpoints != nil && len(tp.OrderBy) > 0 && !rewritesKey(tp))
+				e.checkpoints != nil && len(tp.OrderBy) > 0 && readWhole(tp).ChunkSize > 0)
 		}
 		res.Tables++
 	}
@@ -407,7 +407,8 @@ func rewritesKey(tp TablePlan) bool {
 // written, at the cost of holding the table's rewritten columns in memory,
 // which is what a table with no key at all already costs.
 func readWhole(tp TablePlan) TablePlan {
-	if rewritesKey(tp) {
+	// An indexed replacement may need a value held in a later chunk.
+	if rewritesKey(tp) || canStageShape(tp.Table) && tp.swapsTextKeys() {
 		tp.ChunkSize = 0
 	}
 	return tp
@@ -422,7 +423,7 @@ func (e *Executor) applyTable(ctx context.Context, conn *pgx.Conn, tp TablePlan)
 
 	var after []string
 	resumed := false
-	if e.checkpoints != nil {
+	if e.checkpoints != nil && (tp.ChunkSize > 0 || rewritesKey(tp)) {
 		saved, ok, err := e.checkpoints.Load(ctx, tp.Table.String())
 		if err != nil {
 			return 0, false, err
@@ -568,6 +569,14 @@ func (e *Executor) applyChunkOn(
 // readChunk reads the rows after an address on tx. Each row carries its address
 // first, then the values of the columns being rewritten.
 func readChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, after []string) ([]chunkRow, error) {
+	swaps := tp.swapsTextKeys()
+	if swaps && !canStageShape(tp.Table) {
+		return nil, fmt.Errorf("masking: plan %s again with string_remap. %s", tp.Table, chunkedWhy)
+	}
+	if swaps {
+		// Bound the query too. Closing a result can drain the rest of it.
+		tp.ChunkSize = maxShapeRows + 1
+	}
 	selectSQL, args := tp.selectChunk(after)
 	rows, err := tx.Query(ctx, selectSQL, args...)
 	if err != nil {
@@ -578,6 +587,10 @@ func readChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, after []string) ([]
 	width := tp.AddressWidth()
 	var batch []chunkRow
 	for rows.Next() {
+		// A stale estimate must not put an unbounded table in memory.
+		if swaps && len(batch) >= maxShapeRows {
+			return nil, fmt.Errorf("masking: %s has more than %d rows. Run ANALYZE on it and plan again, or use string_remap", tp.Table, maxShapeRows)
+		}
 		vals, scanErr := rows.Values()
 		if scanErr != nil {
 			return nil, fmt.Errorf("masking: reading %s: %w", tp.Table, scanErr)
@@ -607,6 +620,13 @@ func (e *Executor) Replaced() []verify.ReplacedKeys { return e.keys.Replaced() }
 // writeChunk computes the masked values for a chunk and writes them on tx. It
 // returns the address of the last row written.
 func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batch []chunkRow) ([]string, error) {
+	for i, a := range tp.Columns {
+		if indexedShape(a) {
+			if err := e.stageShape(ctx, tx, tp, batch, i); err != nil {
+				return nil, err
+			}
+		}
+	}
 	stmt := tp.Compile()
 	var last []string
 
@@ -621,6 +641,10 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 			params = append(params, k)
 		}
 		for i, c := range tp.Columns {
+			if indexedShape(c) {
+				params = append(params, r.values[i])
+				continue
+			}
 			col := e.keys.Column(tp.Table, c)
 			transform, ok := Lookup(c.Transform)
 			if !ok {

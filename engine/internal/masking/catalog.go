@@ -67,7 +67,7 @@ type Table struct {
 	// order by.
 	PrimaryKey []string
 	// Rows is the planner's estimate, used to size chunks and to report
-	// progress. It is an estimate and is treated as one.
+	// progress. Postgres reports -1 when it has no estimate.
 	Rows int64
 	// AccessMethod is the table access method the engine stores this table
 	// with, as pg_am names it. Empty for a store that has no such concept and
@@ -190,6 +190,11 @@ type ColumnInfo struct {
 	// Domain reports that the type is a domain, which can carry a constraint of
 	// its own that no table level CHECK shows.
 	Domain bool
+	// DomainBase includes the length hidden by a domain's SQL name.
+	DomainBase string
+	// ShapeBlocked marks columns whose format affects routing, comparisons
+	// or expressions the check probe cannot test.
+	ShapeBlocked bool
 	// InUnique reports that some unique index reads this column, together with
 	// others or inside an expression. A replacement that can repeat would
 	// collide there, and the run would stop partway.
@@ -269,6 +274,8 @@ SELECT ns.nspname, cl.relname, att.attname,
           EXISTS (SELECT 1 FROM pg_type e WHERE e.oid = ty.typelem AND e.typtype = 'e'))) AS is_enum,
        ty.typcategory::text AS category,
        ty.typtype = 'd' AS is_domain,
+       CASE WHEN ty.typtype = 'd' THEN format_type(ty.typbasetype, ty.typtypmod) ELSE '' END,
+       EXISTS (SELECT 1 FROM pg_collation co WHERE co.oid = att.attcollation AND NOT co.collisdeterministic),
        -- A partitioned parent holds no rows of its own and carries no access
        -- method, and masking addresses one through the parent, so reading
        -- relam off the parent alone would report "" for a tree whose leaves
@@ -310,11 +317,11 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 	byTable := map[string]*Table{}
 	var order []string
 	for rows.Next() {
-		var schema, table, column, dataType, sqlType, bareType, category, accessMethod string
-		var nullable, generated, isEnum, isDomain bool
+		var schema, table, column, dataType, sqlType, bareType, category, domainBase, accessMethod string
+		var nullable, generated, isEnum, isDomain, blocked bool
 		var position int
 		if err := rows.Scan(&schema, &table, &column, &dataType, &sqlType, &bareType, &nullable, &generated,
-			&position, &isEnum, &category, &isDomain, &accessMethod); err != nil {
+			&position, &isEnum, &category, &isDomain, &domainBase, &blocked, &accessMethod); err != nil {
 			return nil, fmt.Errorf("masking: reading the catalog: %w", err)
 		}
 		key := schema + "." + table
@@ -323,14 +330,14 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 			// read from Postgres says so and the compatibility case in
 			// DialectFor covers only values nothing read from a database.
 			byTable[key] = &Table{
-				Engine: enginePostgres, Schema: schema, Name: table,
+				Engine: enginePostgres, Schema: schema, Name: table, Rows: -1,
 				AccessMethod: accessMethod,
 			}
 			order = append(order, key)
 		}
 		byTable[key].Columns = append(byTable[key].Columns, ColumnInfo{
 			Name: column, Type: dataType, SQLType: sqlType, BareType: bareType, Nullable: nullable, Generated: generated, Enum: isEnum,
-			Category: category, Domain: isDomain,
+			Category: category, Domain: isDomain, DomainBase: domainBase, ShapeBlocked: blocked,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -341,6 +348,9 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 		return nil, err
 	}
 	if err := readUnique(ctx, conn, byTable); err != nil {
+		return nil, err
+	}
+	if err := readShapeRestrictions(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
 	if err := readChecks(ctx, conn, byTable); err != nil {
@@ -364,6 +374,78 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 		out = append(out, *byTable[key])
 	}
 	return out, nil
+}
+
+// A leaf may have its own indexes or be partitioned on a different key.
+// Match by name on the root, since physical column numbers can differ.
+// An expression partition key has a zero slot. In that case avoid shape
+// on the entire relation rather than guessing which columns feed it.
+func readShapeRestrictions(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
+	rows, err := conn.Query(ctx, `
+WITH restricted AS (
+  SELECT pt.partrelid AS relid, a.attname
+  FROM pg_partitioned_table pt
+  JOIN pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE pt.partstrat IN ('r', 'l')
+    AND (a.attnum = ANY(pt.partattrs) OR 0 = ANY(pt.partattrs))
+  UNION
+  SELECT idx.indrelid, a.attname
+  FROM pg_index idx
+  JOIN pg_attribute a ON a.attrelid = idx.indrelid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE (idx.indexprs IS NOT NULL OR idx.indpred IS NOT NULL OR idx.indisexclusion OR EXISTS (
+           SELECT 1 FROM pg_collation co
+           WHERE co.oid = ANY(idx.indcollation) AND NOT co.collisdeterministic))
+    AND (a.attnum = ANY(idx.indkey) OR EXISTS (
+           SELECT 1 FROM pg_depend d
+           WHERE d.classid = 'pg_class'::regclass AND d.objid = idx.indexrelid
+             AND d.refclassid = 'pg_class'::regclass AND d.refobjid = idx.indrelid
+             AND d.refobjsubid = a.attnum))
+  UNION
+  SELECT def.adrelid, a.attname
+  FROM pg_attrdef def
+  JOIN pg_attribute dest ON dest.attrelid = def.adrelid AND dest.attnum = def.adnum
+  JOIN pg_depend d ON d.classid = 'pg_attrdef'::regclass AND d.objid = def.oid
+                  AND d.refclassid = 'pg_class'::regclass AND d.refobjid = def.adrelid
+  JOIN pg_attribute a ON a.attrelid = def.adrelid AND a.attnum = d.refobjsubid
+  WHERE dest.attgenerated <> '' AND a.attnum > 0 AND a.attnum <> def.adnum
+  UNION
+  /* A check local to a partition is absent from the root's proof. */
+  SELECT con.conrelid, a.attname
+  FROM pg_constraint con
+  JOIN pg_class part ON part.oid = con.conrelid AND part.relispartition
+  JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)
+  WHERE con.contype = 'c' AND con.conislocal
+  UNION
+  /* A constraint trigger can read any column of the row. */
+  SELECT tg.tgrelid, a.attname
+  FROM pg_trigger tg
+  JOIN pg_constraint con ON con.oid = tg.tgconstraint AND con.contype = 't'
+  JOIN pg_attribute a ON a.attrelid = tg.tgrelid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE (tg.tgtype & 16) <> 0
+)
+SELECT DISTINCT ns.nspname, root.relname, r.attname
+FROM restricted r
+JOIN pg_class cl ON cl.oid = r.relid
+JOIN pg_class root ON root.oid = CASE WHEN cl.relispartition THEN pg_partition_root(cl.oid)::oid ELSE cl.oid END
+JOIN pg_namespace ns ON ns.oid = root.relnamespace`)
+	if err != nil {
+		return fmt.Errorf("masking: reading code restrictions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var schema, table, name string
+		if err := rows.Scan(&schema, &table, &name); err != nil {
+			return fmt.Errorf("masking: reading code restrictions: %w", err)
+		}
+		if t := tables[schema+"."+table]; t != nil {
+			for i := range t.Columns {
+				if t.Columns[i].Name == name {
+					t.Columns[i].ShapeBlocked = true
+				}
+			}
+		}
+	}
+	return rows.Err()
 }
 
 // readKeys fills in primary keys and foreign key references.
@@ -567,20 +649,16 @@ ORDER BY ns.nspname, cl.relname, con.conname`
 // to decide how to chunk them would read the whole database before masking any
 // of it, and the number is only used to size the work.
 func readEstimates(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
-	// A partitioned parent carries no rows of its own, so its own reltuples is
-	// zero however much data it holds. Left that way the planner sizes the
-	// largest table in the database as empty, masks it in one unchunked
-	// statement, and holds a lock on every partition for the length of it.
-	// The estimate has to be the sum over the partitions, which is where the
-	// rows actually are.
+	// Count only leaves. One unknown leaf makes the whole estimate unknown.
 	const query = `
 SELECT ns.nspname, cl.relname,
-       GREATEST(cl.reltuples, 0)::bigint + COALESCE((
-         SELECT sum(GREATEST(part.reltuples, 0))::bigint
-         FROM pg_inherits inh
-         JOIN pg_class part ON part.oid = inh.inhrelid
-         WHERE inh.inhparent = cl.oid AND cl.relkind = 'p'
-       ), 0) AS estimate,
+       CASE WHEN cl.relkind = 'p' THEN (
+         SELECT CASE WHEN bool_or(part.reltuples < 0) THEN -1
+                     ELSE coalesce(sum(part.reltuples::bigint), 0) END
+         FROM pg_partition_tree(cl.oid) tree
+         JOIN pg_class part ON part.oid = tree.relid
+         WHERE tree.isleaf
+       ) ELSE cl.reltuples END::bigint AS estimate,
        cl.relkind = 'r' AND EXISTS (SELECT 1 FROM pg_inherits inh WHERE inh.inhparent = cl.oid) AS inherited
 FROM pg_class cl
 JOIN pg_namespace ns ON ns.oid = cl.relnamespace

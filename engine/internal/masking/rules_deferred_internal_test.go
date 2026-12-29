@@ -17,7 +17,7 @@ func dpKeyTables(onUpdate string, parentCols, childCols []string) []Table {
 
 // dpKeyTablesOf is dpKeyTables with the key's column type given. A uuid a key points
 // at is a surrogate and the defaults keep it unchanged, so a test of a default
-// child's decision uses text, which the defaults empty.
+// child's decision uses text, which the defaults rewrite.
 func dpKeyTablesOf(colType, onUpdate string, parentCols, childCols []string) []Table {
 	var pc, cc []ColumnInfo
 	for _, c := range parentCols {
@@ -47,7 +47,7 @@ func dpAssign(t *testing.T, tables []Table, rules []Rule, deferred bool) []Assig
 	if deferred {
 		rs = rs.WithDeferredKeys()
 	}
-	return rs.Assign(tables)
+	return rs.Probing(shapeTestProbe{}).Assign(tables)
 }
 
 // dpRefused names the columns refused for their referencing keys, sorted.
@@ -163,21 +163,26 @@ func TestPlannerClearsOnlyTheKeysTheExecutorCanMaskTogether(t *testing.T) {
 // together. The case that is refused stays refused (asserted above); this one shows
 // the link change itself.
 func TestDefaultChildTakesTheParentsLinkWhenTheTransformMatches(t *testing.T) {
-	tables := dpKeyTablesOf("text", "a", []string{"ref"}, []string{"parent_ref"})
-	rules := []Rule{dpRule("parents", "ref", "nullify", "customer")}
-	as := dpAssign(t, tables, rules, false)
-	child := dpFind(t, as, "public.kids.parent_ref")
-	require.True(t, child.FromDefault || child.Unmatched, "the child is a default decision")
-	require.Equal(t, "nullify", child.Transform)
-	require.Equal(t, "customer", child.Link, "the child takes the parent's link")
-	require.Equal(t, []string{"public.parents.ref"}, dpRefused(as), "option off: still refused")
+	for _, tc := range []struct{ child, transform string }{
+		{"parent_ref", shapeRemap},
+		{"parent_notes", "nullify"},
+	} {
+		tables := dpKeyTablesOf("text", "a", []string{"ref"}, []string{tc.child})
+		rules := []Rule{dpRule("parents", "ref", tc.transform, "customer")}
+		as := dpAssign(t, tables, rules, false)
+		child := dpFind(t, as, "public.kids."+tc.child)
+		require.True(t, child.FromDefault || child.Unmatched, "the child is a default decision")
+		require.Equal(t, tc.transform, child.Transform)
+		require.Equal(t, "customer", child.Link, "the child takes the parent's link")
+		require.Equal(t, []string{"public.parents.ref"}, dpRefused(as), "option off: still refused")
 
-	on := dpAssign(t, tables, rules, true)
-	require.Empty(t, dpRefused(on), "option on: the pair is cleared")
-	cleared := dpFind(t, on, "public.parents.ref")
-	require.Equal(t, "nullify", cleared.Transform, "the transform is kept")
-	require.Equal(t, "customer", cleared.Link, "the link is kept")
-	require.Empty(t, cleared.Problem)
+		on := dpAssign(t, tables, rules, true)
+		require.Empty(t, dpRefused(on), "option on: the pair is cleared")
+		cleared := dpFind(t, on, "public.parents.ref")
+		require.Equal(t, tc.transform, cleared.Transform, "the transform is kept")
+		require.Equal(t, "customer", cleared.Link, "the link is kept")
+		require.Empty(t, cleared.Problem)
+	}
 }
 
 // A child whose default transform differs keeps its own link.
@@ -185,8 +190,8 @@ func TestDefaultChildKeepsItsLinkWhenTheTransformDiffers(t *testing.T) {
 	tables := dpKeyTablesOf("text", "a", []string{"ref"}, []string{"parent_ref"})
 	as := dpAssign(t, tables, []Rule{dpRule("parents", "ref", "hash_hex", "customer")}, false)
 	child := dpFind(t, as, "public.kids.parent_ref")
-	require.Equal(t, "nullify", child.Transform)
-	require.Equal(t, "nullify", child.Link, "no link is copied across a different transform")
+	require.Equal(t, shapeRemap, child.Transform)
+	require.Equal(t, `shape/"public"."kids"."parent_ref"`, child.Link, "no link is copied across a different transform")
 }
 
 // Clearing a refusal changes nothing else about the column: the transform, the link,
