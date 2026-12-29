@@ -219,6 +219,15 @@ describe('a cross-site refusal is written down and quotable', { skip: hasDatabas
     )
   })
 
+  it('POST /auth/organization', async () => {
+    await refused(
+      () => h.fetch('/auth/organization', {
+        method: 'POST', headers: { ...json, cookie: member.cookie }, body: JSON.stringify({ orgId: org.orgId }),
+      }),
+      { gate: 'customer-csrf', why: 'header-missing', message: /x-antifailure-csrf header from GET \/auth\/session/, secrets: [member.token, member.csrfToken] },
+    )
+  })
+
   it('POST /auth/invitation/accept', async () => {
     await refused(
       () => h.fetch('/auth/invitation/accept', {

@@ -59,15 +59,12 @@ export async function issueSession(
   input: {
     userId: string
     orgId: string | null
+    method?: 'github' | 'email_link' | 'sso' | 'recovery'
     ip?: string
     userAgent?: string
     replacing?: string
   },
 ): Promise<IssuedSession> {
-  const token = randomBytes(32).toString('base64url')
-  const tokenHash = hashToken(token)
-  const expiresAt = new Date(clock.now().getTime() + ABSOLUTE_LIFETIME_MS)
-
   // Removing the session being replaced happens in its own transaction, because
   // the policy on this table returns the row whose hash the transaction
   // declares, and these are two different sessions. Deleted rather than marked
@@ -83,24 +80,38 @@ export async function issueSession(
     )
   }
 
-  await pool.withoutTenant(
-    async (db) => {
-      await db.execute(sql`
-        INSERT INTO sessions (token_hash, user_id, org_id, ip, user_agent,
-                              created_at, last_seen_at, expires_at)
-        VALUES (${tokenHash}, ${input.userId}, ${input.orgId},
-                ${input.ip ?? null}, ${input.userAgent ?? null},
-                ${clock.now().toISOString()}, ${clock.now().toISOString()},
-                ${expiresAt.toISOString()})`)
-    },
-    { sessionHash: tokenHash },
-  )
+  const token = newToken()
+  return pool.withoutTenant((db) => insertSession(db, clock, token, input), { sessionHash: hashToken(token) })
+}
 
+export function newToken(): string {
+  return randomBytes(32).toString('base64url')
+}
+
+/**
+ * Writes the row of a new session. For a caller that has to issue it in the
+ * transaction that decided it may exist.
+ */
+export async function insertSession(
+  db: Db,
+  clock: Clock,
+  token: string,
+  input: Omit<Parameters<typeof issueSession>[2], 'replacing'>,
+): Promise<IssuedSession> {
+  const now = clock.now()
+  const expiresAt = new Date(now.getTime() + ABSOLUTE_LIFETIME_MS)
+  await db.execute(sql`
+    INSERT INTO sessions (token_hash, user_id, org_id, sign_in_method, ip, user_agent,
+                          created_at, last_seen_at, expires_at)
+    VALUES (${hashToken(token)}, ${input.userId}, ${input.orgId}, ${input.method ?? null},
+            ${input.ip ?? null}, ${input.userAgent ?? null},
+            ${now.toISOString()}, ${now.toISOString()}, ${expiresAt.toISOString()})`)
   return { token, csrfToken: csrfTokenFor(token), expiresAt }
 }
 
 export interface ResolvedSession {
   sessionId: string
+  method: string | null
   userId: string
   orgId: string | null
   /** The organization's human name, for a page to say which tenant it is
@@ -179,6 +190,7 @@ export async function resolveSession(
         id: string
         user_id: string
         org_id: string | null
+        sign_in_method: string | null
         expires_at: Date | string
         last_seen_at: Date | string
         revoked_at: Date | string | null
@@ -189,7 +201,7 @@ export async function resolveSession(
         impersonation_reason: string | null
         impersonation_audit_seq: string | number | null
       }>(sql`
-        SELECT s.id, s.user_id, s.org_id, s.expires_at, s.last_seen_at,
+        SELECT s.id, s.user_id, s.org_id, s.sign_in_method, s.expires_at, s.last_seen_at,
                s.revoked_at, u.suspended_at, u.github_login, u.name,
                s.impersonator_label, s.impersonation_reason, s.impersonation_audit_seq
         FROM sessions s
@@ -233,6 +245,7 @@ export async function resolveSession(
 
       return {
         sessionId: row.id,
+        method: row.sign_in_method,
         userId: row.user_id,
         orgId: row.org_id,
         label: row.name || row.github_login,

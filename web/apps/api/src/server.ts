@@ -89,6 +89,7 @@ import {
   EmailSignInError,
   type EmailSignInConfig,
 } from './auth/email.ts'
+import { openOrganization, organizationsFor } from './auth/organization.ts'
 import {
   CSRF_HEADER,
   SESSION_COOKIE,
@@ -1303,7 +1304,12 @@ export function createServer(options: ServerOptions) {
       options.github,
       c.req.query('redirect_to'),
     )
-    return c.redirect(url, 302)
+    // GitHub signs in whoever its own cookie names. Somebody who came here to
+    // use another account gets GitHub's picker instead of the same one again.
+    if (c.req.query('account') !== 'choose') return c.redirect(url, 302)
+    const picker = new URL(url)
+    picker.searchParams.set('prompt', 'select_account')
+    return c.redirect(picker.toString(), 302)
   })
 
   app.get('/auth/github/callback', async (c) => {
@@ -1344,6 +1350,7 @@ export function createServer(options: ServerOptions) {
       const issued = await issueSession(options.pool, clock, {
         userId: result.userId,
         orgId: decision.orgId,
+        method: 'github',
         ip: clientAddress(c.req.header('x-forwarded-for'), trustedProxyHops),
         userAgent: c.req.header('user-agent') ?? undefined,
         replacing: existing ?? undefined,
@@ -1548,6 +1555,27 @@ export function createServer(options: ServerOptions) {
   // that fails on press.
   const signInMethods = ['github', ...(options.emailSignIn ? ['email'] : [])]
 
+  app.post('/auth/organization', async (c) => {
+    c.header('cache-control', 'no-store')
+    const token = readCookie(c.req.header('cookie'), SESSION_COOKIE)
+    if (!token) return c.json({ error: 'Sign in first.' }, 401)
+    const session = await resolveSession(options.pool, clock, token)
+    if (!session) return c.json({ error: 'Sign in first.' }, 401)
+    if (!csrfMatches(token, c.req.header(CSRF_HEADER))) {
+      return refuseCrossSite(c, {
+        gate: 'customer-csrf',
+        why: tokenWhy(c.req.header(CSRF_HEADER)),
+        message: `This request needs the ${CSRF_HEADER} header from GET /auth/session.`,
+      })
+    }
+    const body = await c.req.json<{ orgId?: unknown }>().catch(() => null)
+    const result = await openOrganization(options.pool, clock, session, body?.orgId)
+    if ('error' in result) return c.json({ error: result.error }, result.status)
+    const { issued } = result
+    c.header('set-cookie', sessionCookie(issued.token, issued.expiresAt, secure))
+    return c.json({ orgId: result.orgId, csrfToken: issued.csrfToken })
+  })
+
   app.get('/auth/session', async (c) => {
     // Identity, membership, role and revocation are all read live here. A
     // cached response can restore a permission that was removed or hide one
@@ -1574,6 +1602,7 @@ export function createServer(options: ServerOptions) {
       label: session.label,
       orgId: session.orgId,
       orgSlug: session.orgSlug,
+      organizations: await organizationsFor(options.pool, session),
       role: session.role,
       plan: session.plan,
       // Whether THIS organization is the one operating this installation.
@@ -1695,6 +1724,7 @@ export function createServer(options: ServerOptions) {
         const issued = await issueSession(options.pool, clock, {
           userId: result.userId,
           orgId: decision.orgId,
+          method: 'email_link',
           ip: clientAddress(c.req.header('x-forwarded-for'), trustedProxyHops),
           userAgent: c.req.header('user-agent') ?? undefined,
           replacing: existing ?? undefined,
@@ -1966,7 +1996,7 @@ export function createServer(options: ServerOptions) {
     } catch {
       return c.json({ error: 'The body is not JSON.' }, 400)
     }
-    const token = String(body.token ?? '')
+    const token = typeof body?.token === 'string' ? body.token : ''
     if (!token) return c.json({ error: 'That link is missing its token.' }, 400)
 
     try {
@@ -1974,7 +2004,15 @@ export function createServer(options: ServerOptions) {
         token,
         userId: session.userId,
       })
-      return c.json(accepted)
+      // Joining stands even when this sign-in cannot open the organization.
+      c.header('cache-control', 'no-store')
+      const result = await openOrganization(options.pool, clock, session, accepted.orgId)
+      if ('error' in result) {
+        return c.json({ ...accepted, opened: false, message: result.error })
+      }
+      const { issued } = result
+      c.header('set-cookie', sessionCookie(issued.token, issued.expiresAt, secure))
+      return c.json({ ...accepted, opened: true, csrfToken: issued.csrfToken })
     } catch (err) {
       if (err instanceof InvitationError) return c.json({ error: err.message }, 400)
       throw err
@@ -4056,7 +4094,9 @@ export {
   IDLE_TIMEOUT_MS,
   ABSOLUTE_LIFETIME_MS,
   hashToken,
+  insertSession,
   issueSession,
+  newToken,
   resolveSession,
   revokeSession,
   sessionCookie,

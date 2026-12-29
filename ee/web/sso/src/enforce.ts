@@ -29,7 +29,10 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Pool } from '@antifailure/db'
 import { declare, licensed } from '@antifailure-ee/features'
 import { appendAudit, sql } from '@antifailure/db'
-import type { SignInAttempt, SignInDecision } from '@antifailure/api'
+import {
+  insertSession, newToken,
+  type Clock, type IssuedSession, type SignInAttempt, type SignInDecision,
+} from '@antifailure/api'
 
 export class BreakGlassRefused extends Error {}
 
@@ -199,16 +202,18 @@ export interface BreakGlassInput {
   pool: Pool
   orgId: string
   userId: string
+  /** The session the person is signed in with. The new one replaces it. */
+  sessionId: string
   code: string
-  now: Date
+  clock: Clock
   ip?: string | null
   userAgent?: string | null
 }
 
 /**
- * Spends a recovery code, and says whether it was good.
+ * Spends a recovery code and issues the session it opens, or refuses and changes nothing.
  *
- * Three things have to be true and each is checked here rather than by the
+ * Four things have to be true and each is checked here rather than by the
  * caller, because a caller that forgets one produces a hole with no symptom.
  *
  * The person must already be authenticated. This runs with their user id,
@@ -218,13 +223,19 @@ export interface BreakGlassInput {
  * would be able to walk around enforcement for themselves, which is most of
  * what enforcement is for. The specification says owner and it means it.
  *
+ * An admin must not have signed them out of this organization since they signed
+ * in. The membership is locked first, which is the lock that sign-out takes, and
+ * the new session is written in the same transaction. So a sign-out at the same
+ * moment is either seen here or ends the new session.
+ *
  * The code must be unused. The UPDATE that spends it carries the used_at IS
  * NULL condition, so two requests presenting the same code cannot both succeed:
  * the second updates no rows. Checking first and updating after would let both
  * through, which turns a single-use code into a reusable one for as long as
  * somebody keeps trying.
  */
-export async function spendRecoveryCode(input: BreakGlassInput): Promise<void> {
+export async function spendRecoveryCode(input: BreakGlassInput): Promise<IssuedSession> {
+  const now = input.clock.now()
   const normalised = normalise(input.code)
   if (normalised.length !== 20) {
     // The same message as a wrong code. A different one tells somebody
@@ -232,10 +243,10 @@ export async function spendRecoveryCode(input: BreakGlassInput): Promise<void> {
     throw new BreakGlassRefused('That recovery code is not valid.')
   }
 
-  await input.pool.withTenant({ orgId: input.orgId, userId: input.userId }, async (db) => {
+  return input.pool.withTenant({ orgId: input.orgId, userId: input.userId }, async (db) => {
     const membership = await db.execute<{ role: string }>(sql`
       SELECT role::text AS role FROM members
-      WHERE org_id = ${input.orgId} AND user_id = ${input.userId}`)
+      WHERE org_id = ${input.orgId} AND user_id = ${input.userId} FOR UPDATE`)
     if (membership[0]?.role !== 'owner') {
       throw new BreakGlassRefused(
         'Only an owner of this organization can use a recovery code. Ask an owner to sign in ' +
@@ -243,9 +254,21 @@ export async function spendRecoveryCode(input: BreakGlassInput): Promise<void> {
       )
     }
 
+    const replaced = await db.execute<{ ended: boolean }>(sql`
+      DELETE FROM sessions s USING members m
+      WHERE s.id = ${input.sessionId} AND s.user_id = ${input.userId} AND s.revoked_at IS NULL
+        AND m.org_id = ${input.orgId} AND m.user_id = s.user_id
+      RETURNING s.created_at <= coalesce(m.sessions_revoked_at, '-infinity') AS ended`)
+    if (!replaced[0]) throw new BreakGlassRefused('Sign in again to use a recovery code.')
+    if (replaced[0].ended) {
+      throw new BreakGlassRefused(
+        'An admin signed you out of this organization. Sign in again to use a recovery code.',
+      )
+    }
+
     const spent = await db.execute<{ id: string }>(sql`
       UPDATE sso_break_glass_codes
-      SET used_at = ${input.now.toISOString()}, used_by = ${input.userId}
+      SET used_at = ${now.toISOString()}, used_by = ${input.userId}
       WHERE org_id = ${input.orgId} AND code_hash = ${hashCode(input.code)} AND used_at IS NULL
       RETURNING id`)
 
@@ -272,7 +295,15 @@ export async function spendRecoveryCode(input: BreakGlassInput): Promise<void> {
         ip: input.ip ?? null,
         userAgent: input.userAgent ?? null,
       },
-      occurredAt: input.now,
+      occurredAt: now,
+    })
+
+    return insertSession(db, input.clock, newToken(), {
+      method: 'recovery',
+      userId: input.userId,
+      orgId: input.orgId,
+      ip: input.ip ?? undefined,
+      userAgent: input.userAgent ?? undefined,
     })
   })
 }

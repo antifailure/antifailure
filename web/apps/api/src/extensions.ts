@@ -209,7 +209,7 @@ export function clearExtensions(): void {
 
 export interface SignInAttempt {
   userId: string
-  /** The organization the sign-in would land in, when there is exactly one. */
+  /** The sole organization at sign-in or the one the person chose. */
   orgId: string | null
   /** How they authenticated. Both sign-ins this server completes itself ask
    *  the policy and name themselves here. A link sent by email is a second way
@@ -252,7 +252,10 @@ export function hasSignInPolicy(): boolean {
  * which tenant a session lands in rather than what it may do. Row-level
  * security still applies to every statement that session makes.
  */
-export async function decideSignIn(attempt: SignInAttempt): Promise<SignInDecision> {
+export async function decideSignIn(
+  attempt: SignInAttempt,
+  purpose: 'sign-in' | 'switch' = 'sign-in',
+): Promise<SignInDecision> {
   if (!signInPolicy) return { orgId: attempt.orgId }
   try {
     const decision = await signInPolicy(attempt)
@@ -260,7 +263,9 @@ export async function decideSignIn(attempt: SignInAttempt): Promise<SignInDecisi
       orgId: decision.orgId,
       note: decision.note && /^[A-Za-z0-9_-]{1,64}$/.test(decision.note) ? decision.note : null,
     }
-  } catch {
+  } catch (error) {
+    // A switch can leave the current session where it is.
+    if (purpose === 'switch') throw error
     return { orgId: attempt.orgId }
   }
 }

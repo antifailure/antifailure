@@ -657,12 +657,23 @@ export const sessionsRouter = router({
    * The single-session control is for a laptop somebody left on a train. This
    * one is for somebody who has left, and it is what an administrator reaches
    * for when they are about to change or remove a role.
+   *
+   * A session that stands in another organization belongs to that one, so it
+   * stays. The time on the membership is what stops it from opening this
+   * organization again. The membership is written first: it is the lock that
+   * openOrganization takes, so a switch at the same moment is either refused
+   * or already visible to the second statement.
    */
   revokeForPerson: orgProcedure('sessions.manage')
     .input(z.object({ githubLogin: z.string().min(1).max(120) }))
     .mutation(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
+        await db.execute(sql`
+          UPDATE members m SET sessions_revoked_at = ${c.clock.now().toISOString()}
+          FROM users u
+          WHERE u.id = m.user_id AND u.github_login = ${input.githubLogin}
+            AND m.org_id = ${c.actor.orgId}::uuid`)
         const rows = await db.execute<{ id: string }>(sql`
           UPDATE sessions s SET revoked_at = ${c.clock.now().toISOString()}
           FROM users u

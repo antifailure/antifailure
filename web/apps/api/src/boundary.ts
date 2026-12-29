@@ -200,6 +200,11 @@ export const ROUTE_BOUNDARY: Record<string, RouteBoundary> = {
     grounds: 'console-transport',
     reason: 'Renders what an invitation link is offering, before the person accepts it.',
   },
+  'POST /auth/organization': {
+    audience: 'excluded',
+    grounds: 'console-transport',
+    reason: 'The console replaces its session cookie when a member chooses an organization.',
+  },
   'POST /auth/invitation/accept': {
     audience: 'excluded',
     grounds: 'console-transport',

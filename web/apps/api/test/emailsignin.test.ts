@@ -174,12 +174,26 @@ describe('signing in with a link', { skip: hasDatabase ? false : 'no Postgres at
       )
       assert.ok(cookie, 'signing in issued no session cookie')
       const session = await h.fetch('/auth/session', { headers: { cookie: `${SESSION_COOKIE}=${cookie}` } })
-      const body = (await session.json()) as { signedIn: boolean; orgId: string | null; role: string | null }
+      const body = (await session.json()) as { signedIn: boolean; orgId: string | null; role: string | null; csrfToken: string }
       // Signed in, because the link proved who they are, and in no tenant,
       // because this organization does not accept that as a way in.
       assert.equal(body.signedIn, true)
       assert.equal(body.orgId, null, 'the link landed in an organization that requires single sign-on')
       assert.equal(body.role, null)
+
+      const change = await h.fetch('/auth/organization', {
+        method: 'POST',
+        headers: {
+          cookie: `${SESSION_COOKIE}=${cookie}`,
+          'x-antifailure-csrf': body.csrfToken,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ orgId: org.orgId }),
+      })
+      assert.equal(change.status, 403)
+      assert.match(await change.text(), /company sign-in/)
+      assert.equal(asked.length, 2)
+      assert.deepEqual(asked[1], { userId, orgId: org.orgId, method: 'email_link' })
 
       // The page they land on can say why it is empty.
       const landing = new URL(opened.headers.get('location') ?? '')
