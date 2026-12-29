@@ -270,6 +270,9 @@ type Orchestrator struct {
 	// seededAt is when the seed command of this run ended, and seedTook how long it ran.
 	seededAt time.Time
 	seedTook time.Duration
+	// replacedKeys is what masking says about JSON, for the report of the copy. It is not
+	// in the session, because seeds that run beside each other share one.
+	replacedKeys []verify.ReplacedKeys
 	// seedPath holds the stand ins of an old seed, before the programs on PATH.
 	seedPath string
 	// seedLimit is how long a seed may run that is only compared. An old one that waits
@@ -598,10 +601,8 @@ type session struct {
 	stores []*datastoreHandle
 	// goldens is what database listed before it chose one.
 	goldens []provider.GoldenVersion
-	// replacedKeys is what masking says about JSON, for the report of the copy.
-	replacedKeys []verify.ReplacedKeys
-	runtime      provider.Runtime
-	builder      *build.DockerBuilder
+	runtime provider.Runtime
+	builder *build.DockerBuilder
 	// keep is a run that brings a copy that is up to date and touches nothing else:
 	// its database stays, and production is not read. See BringUpToDate.
 	keep bool

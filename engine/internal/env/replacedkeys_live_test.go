@@ -3,12 +3,14 @@ package env
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
 	"github.com/antifailure/antifailure/engine/internal/masking"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 )
 
@@ -32,7 +34,7 @@ INSERT INTO people SELECT i, '{"fillColor":"+1415555'||(1000+i)||'","positionX":
 		_, _, err = o.maskDatabase(t.Context(), s, url, maskEventsKey(t), set, "h", nil)
 		require.NoError(t, err)
 		require.Zero(t, askDB[int](t, url, values), "a value stands there as it was")
-		report := verify.Report{ReplacedKeys: s.replacedKeys}
+		report := verify.Report{ReplacedKeys: o.replacedKeys}
 		_, body, _ := o.verifyDatabase(t.Context(), s, url, "h", "p")
 		var att verify.Attestation
 		require.NoError(t, json.Unmarshal([]byte(body), &att))
@@ -57,4 +59,34 @@ INSERT INTO people SELECT i, '{"fillColor":"+1415555'||(1000+i)||'","positionX":
 	require.Zero(t, columns)
 	require.NotContains(t, said, "holds JSON")
 	require.Empty(t, att.Report.ReplacedKeys)
+}
+
+// The two old seeds of one check share its session. What masking says about one
+// must not end up in the report of the other.
+func TestReplacedKeys_TwoSeedsInOneSessionKeepTheirOwn(t *testing.T) {
+	const withJSON = `
+CREATE TABLE people (id int PRIMARY KEY, phone text NOT NULL);
+INSERT INTO people SELECT i, '{"fillColor":"+1415555'||(1000+i)||'"}' FROM generate_series(1, 50) i;`
+	const without = `
+CREATE TABLE people (id int PRIMARY KEY, phone text NOT NULL);
+INSERT INTO people SELECT i, '+1415555'||(1000+i) FROM generate_series(1, 50) i;`
+
+	shared := maskPolicySession(t, maskEventsOrchestrator(t))
+	seeds := [2]*Orchestrator{maskEventsOrchestrator(t), maskEventsOrchestrator(t)}
+	urls := [2]secrets.Value{maskEventsDatabase(t, withJSON), maskEventsDatabase(t, without)}
+	key, rules := maskEventsKey(t), maskEventsRules(t)
+	var failed [2]error
+	var masked sync.WaitGroup
+	for i, o := range seeds {
+		masked.Go(func() {
+			_, _, failed[i] = o.maskDatabase(t.Context(), shared, urls[i], key, rules, "h", nil)
+		})
+	}
+	masked.Wait()
+
+	for i, o := range seeds {
+		require.NoError(t, failed[i])
+		report, _, _ := o.verifyDatabase(t.Context(), shared, urls[i], "h", "p")
+		require.Len(t, report.ReplacedKeys, 1-i)
+	}
 }
