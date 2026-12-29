@@ -409,13 +409,15 @@ func TestAKeyInATestTheChangeDoesNotTouchWarns(t *testing.T) {
 	r.track("src/__tests__/changed.spec.ts", key)
 	r.track("src/old.ts", key)
 	r.track("deploy/test/values.yaml", key)
+	r.track("deploy/oidc/settings.yml", pem("", 61))
+	r.track("deploy/changed.pem", pem("", 62))
 	r.track("server/testdata/account.test.js", `x = {"client_email":"a@b.iam.gserviceaccount.com","private_key":"`+
 		strings.ReplaceAll(pem("", 53), "\n", `\n`)+`"}`)
 	require.Equal(t, change.SurfaceTest, change.SurfaceOf("deploy/test/values.yaml", nil), "otherwise it shows nothing")
 	asked, broken := 0, error(nil)
 	since := func(context.Context) (Touched, error) {
 		asked++
-		return func(path string) bool { return path == "src/__tests__/changed.spec.ts" }, broken
+		return func(path string) bool { return path == "src/__tests__/changed.spec.ts" || path == "deploy/changed.pem" }, broken
 	}
 	rules := func(since func(context.Context) (Touched, error), set map[report.PolicyKey]report.Level) map[string]string {
 		got := probe(t, New(r.dir, Options{Note: func(string) {}, SinceTarget: since}), set)
@@ -432,12 +434,16 @@ func TestAKeyInATestTheChangeDoesNotTouchWarns(t *testing.T) {
 		"src/old.ts:1":                      "in_repository fail",
 		"deploy/test/values.yaml:1":         "in_repository fail",
 		"server/testdata/account.test.js:1": "in_repository fail",
+		// Nothing in a private key says whether it is used.
+		"deploy/oidc/settings.yml:1": "private_key_untouched warn",
+		"deploy/changed.pem:1":       "in_repository fail",
 	}
 	require.Equal(t, want, rules(since, nil))
 	require.Equal(t, 1, asked, "the change is read once")
 	require.Empty(t, rules(since, map[report.PolicyKey]report.Level{KeyInRepository: report.LevelIgnore}), "this project asked to hear nothing of keys")
 
 	want["src/__tests__/old.spec.ts:1"] = "in_repository fail"
+	want["deploy/oidc/settings.yml:1"] = "in_repository fail"
 	require.Equal(t, want, rules(nil, nil))
 	broken = errors.New("no pull request")
 	require.Equal(t, want, rules(since, nil), "nobody can say that the change did not put it there")
