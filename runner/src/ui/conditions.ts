@@ -5,7 +5,7 @@
 // plain readings and no browser, because a database the engine really stopped is
 // judged by the same rules as a request this file refused.
 
-import type { Page as PWPage, Request } from 'playwright';
+import type { Locator, Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { freshIdentity, identityValueFor } from '../workflow.ts';
 import { click, controls, find, waiting } from './control.ts';
@@ -196,6 +196,11 @@ async function doables(pw: PWPage): Promise<Doable[]> {
  *  value at once, so this is only ever spent on a machine that is very busy,
  *  where giving up sooner sends an empty form and calls it a filled one. */
 const SLOW = 5_000;
+/** canTake is whether a field that took no value takes any. A machine that was too slow to
+ *  fill it in can be too slow for this question as well, and no answer is not a no. Only a
+ *  field that is read only, or that is not there any more, has nothing to wait for. */
+const canTake = (f: Locator): Promise<boolean> =>
+  f.isEditable({ timeout: SLOW }).catch(async () => (await f.count().catch(() => 1)) > 0);
 
 /** dayFor is a day the field takes: the fifteenth of a month, which moves to the
  *  fourteenth or the sixteenth and never to another month when a time zone is
@@ -249,7 +254,7 @@ export async function fillForm(pw: PWPage, seed: string): Promise<string[]> {
       const given = /(?:for example|for instance|e\.g\.|such as|example:)[,:]? +["\u201c]?([^\n,;"\u201d]{2,40}?)["\u201d]?(?:\.?(?: |$)(?=[A-Z]|$)|[,;\n]|$)/i.exec(info.hint)?.[1]?.replace(/\.$/, '')
         ?? (/code|coupon|voucher|promo/i.test(info.name) ? /\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{5,14}\b/.exec(info.hint)?.[0] : undefined);
       await f.fill(typed[info.type] ?? given ?? (info.digits ? '3' : undefined) ?? (info.type === 'text' && shortName(info.shows) ? 'antifailure-test' : undefined) ?? identityValueFor(info.name || info.type, identity) ?? 'Antifailure test', { timeout: SLOW }).catch(async (e: unknown) => {
-        if (e instanceof PageSilent || (e instanceof Error && e.name === 'TimeoutError' && await f.isEditable({ timeout: SLOW }).catch(() => false))) late.push(await f.evaluate((e) => e.closest('[data-af-form]')?.getAttribute('data-af-form') ?? 'none').catch(() => 'unknown'));
+        if (e instanceof PageSilent || (e instanceof Error && e.name === 'TimeoutError' && await canTake(f))) late.push(await f.evaluate((e) => e.closest('[data-af-form]')?.getAttribute('data-af-form') ?? 'none').catch(() => 'unknown'));
         throw e;
       });
     } catch (e) {
