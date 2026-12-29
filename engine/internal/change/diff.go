@@ -151,7 +151,7 @@ func parseDiff(r io.Reader, perFile, inAll int, isRead func(n int, f *File) bool
 		case strings.HasPrefix(line, "+"):
 			cur.Added++
 			if newLine == 1 && strings.HasPrefix(line, "+#!") {
-				cur.script = true
+				cur.Script = true
 			}
 			if cur.Added == 1 && isRead != nil {
 				read = isRead(len(files), cur)
@@ -400,7 +400,7 @@ func compare(ctx context.Context, dir string, rules *schema.Change, refs ...stri
 	asked := files
 	files = join(entries, shown)
 	for i, f := range asked {
-		files[i].Kind, files[i].script, files[i].wasScript = f.Kind, f.script, f.wasScript
+		files[i].Kind, files[i].Script, files[i].WasScript = f.Kind, f.Script, f.WasScript
 	}
 	return files, truncated, nil
 }
@@ -482,7 +482,7 @@ func FileAtRef(ctx context.Context, dir, ref, path string) (string, bool, error)
 		// had none: it reads the added lines on their own.
 		return "", false, nil
 	}
-	if text, ok := textOf(path, out); ok {
+	if text, ok := TextOf(path, out); ok {
 		return text, true, nil
 	}
 	return string(out), true, nil

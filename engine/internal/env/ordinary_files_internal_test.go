@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/modelcall"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/review"
 )
@@ -155,7 +156,7 @@ func TestTextOfWindowsIsReadAndWhatOnlyLooksLikeItIsNamed(t *testing.T) {
 
 type noDefects struct{ asked int }
 
-func (n *noDefects) Complete(context.Context, string, string) (string, error) {
+func (n *noDefects) Complete(context.Context, modelcall.Safe) (string, error) {
 	n.asked++
 	return "[]", nil
 }
@@ -180,7 +181,7 @@ func TestAFileThatIsTooLongIsHeldUnlessItIsATestOrADocument(t *testing.T) {
 			files, err := o.CodeFiles(context.Background(), ChangeOptions{Getenv: o.getenv})
 			require.NoError(t, err)
 			require.Len(t, files, 1)
-			res, err := review.Review(context.Background(), &noDefects{}, nil, files, report.LevelWarn, review.DefaultCaps)
+			res, err := review.Review(context.Background(), &noDefects{}, nil, nil, files, files, report.LevelWarn, review.DefaultCaps)
 			require.NoError(t, err)
 			run := report.Run{Workflows: []report.Workflow{{Name: "x", Verdict: report.VerdictPass}}, Declared: 1, Notes: res.Notes}
 			require.Equal(t, held, strings.Contains(run.Markdown(), "Could not tell"), "%v", res.Notes)

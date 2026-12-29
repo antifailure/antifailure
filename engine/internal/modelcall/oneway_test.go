@@ -21,7 +21,6 @@ import (
 var others = map[string]string{
 	"engine/internal/model/model.go":        "names the addresses, and sends nothing",
 	"engine/internal/model/probe.go":        "asks whether a key works, with a fixed text of our own",
-	"engine/internal/review/client.go":      "the code reviewer, which moves to this package next",
 	"engine/internal/redact/redact.go":      "knows what a key looks like, to hide it",
 	"engine/cmd/af-proxy/sandbox.go":        "puts a test key into the application's own request, which goes to its vendor",
 	"engine/cmd/af-proxy/pagecredential.go": "knows the headers a key travels in, to report one a page sends",

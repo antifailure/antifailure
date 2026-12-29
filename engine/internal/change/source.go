@@ -68,7 +68,7 @@ func read(ctx context.Context, s Source) (files []File, rules *schema.Change, ba
 				"path", s.DiffPath, "detail", rErr.Error())
 		}
 		files, truncated, err = parseDiff(bytes.NewReader(body), MaxFileBytes, MaxDiffBytes, func(_ int, f *File) bool {
-			return len(readersOf(f.Path, f.script, s.Rules)) > 0
+			return len(readersOf(f.Path, f.Script, s.Rules)) > 0
 		})
 		if err != nil {
 			return nil, nil, base, head, truncated, aferrors.Coded(aferrors.AFDET011,

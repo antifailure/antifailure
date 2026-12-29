@@ -109,6 +109,10 @@ type File struct {
 	// build, the pipeline and a script without an ending are Aside and not this.
 	MayWait bool
 
+	// Script and WasScript report a first line that starts with #!, now and before
+	// the change.
+	Script, WasScript bool
+
 	// LinksTo is the file that a link leads to, when the checks read that file in
 	// its place. It is empty for a link that somebody has to look at.
 	LinksTo string
@@ -118,10 +122,9 @@ type File struct {
 	Opaque bool
 
 	// blob is git's name for the contents, oldBlob for those before the change,
-	// and unseen a file that git lists and the diff did not show. script and
-	// wasScript report a first line that starts with #!.
-	blob, oldBlob             string
-	unseen, script, wasScript bool
+	// and unseen a file that git lists and the diff did not show.
+	blob, oldBlob string
+	unseen        bool
 	// link is git's name for where a link leads.
 	link string
 	// edited reports a submodule with edits in it that are in no commit.

@@ -232,7 +232,7 @@ func notForTheTree(top, path string) (File, bool) {
 			_, err = io.ReadFull(file, first)
 			_ = file.Close()
 		}
-		f.script, f.unseen = string(first) == "#!", err != nil
+		f.Script, f.unseen = string(first) == "#!", err != nil
 	default:
 		file, err := os.Open(full)
 		if err == nil {

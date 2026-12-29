@@ -14,6 +14,9 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/model"
+	"github.com/antifailure/antifailure/engine/internal/modelcall"
+	"github.com/antifailure/antifailure/engine/internal/modelcall/modelcalltest"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
@@ -23,6 +26,7 @@ import (
 // network, the same way a fake reader lets the collector be tested without an
 // environment.
 type fakeClient struct {
+	t         testing.TB
 	reply     string
 	err       error
 	called    bool
@@ -30,9 +34,9 @@ type fakeClient struct {
 	gotUser   string
 }
 
-func (c *fakeClient) Complete(_ context.Context, system, user string) (string, error) {
+func (c *fakeClient) Complete(_ context.Context, prompt modelcall.Safe) (string, error) {
 	c.called = true
-	c.gotSystem, c.gotUser = system, user
+	c.gotSystem, c.gotUser = modelcalltest.Read(c.t, prompt)
 	return c.reply, c.err
 }
 
@@ -60,9 +64,17 @@ func (r fakeFileReader) FullFile(_ context.Context, path string) (string, bool, 
 	return c, ok, nil
 }
 
+// reviewed is Review of a change that has no other files than the ones to review.
+func reviewed(ctx context.Context, client Client, reader FileReader, known *redact.Redactor, files []change.File, level report.Level, caps Caps) (Result, error) {
+	return Review(ctx, client, reader, known, files, files, level, caps)
+}
+
+// OldFile says of every file that it was empty before the change.
+func (r fakeFileReader) OldFile(context.Context, string) (string, bool, error) { return "", true, nil }
+
 func TestReview_MapsAModelReviewIntoFindings(t *testing.T) {
 	t.Parallel()
-	client := &fakeClient{reply: `[
+	client := &fakeClient{t: t, reply: `[
 		{"category":"correctness","severity":"high","file":"app/pay.go","line":42,
 		 "title":"off by one on the last item","explanation":"the loop stops one short",
 		 "suggested_fix":"use <= len"},
@@ -71,7 +83,7 @@ func TestReview_MapsAModelReviewIntoFindings(t *testing.T) {
 		 "suggested_fix":"return the error"}
 	]`}
 
-	res, err := Review(context.Background(), client, nil,
+	res, err := reviewed(context.Background(), client, nil, nil,
 		[]change.File{codeFile("app/pay.go",
 			change.AddedLine{N: 10, Text: "v, _ := parse()"},
 			change.AddedLine{N: 42, Text: "for i < len(xs)"})},
@@ -95,9 +107,9 @@ func TestReview_MapsAModelReviewIntoFindings(t *testing.T) {
 
 func TestReview_TheLevelIsWhateverTheCallerPassed(t *testing.T) {
 	t.Parallel()
-	client := &fakeClient{reply: `[{"category":"correctness","file":"a.go","line":1,"title":"x"}]`}
+	client := &fakeClient{t: t, reply: `[{"category":"correctness","file":"a.go","line":1,"title":"x"}]`}
 
-	res, err := Review(context.Background(), client, nil,
+	res, err := reviewed(context.Background(), client, nil, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 1, Text: "x"})},
 		report.LevelFail, DefaultCaps)
 	require.NoError(t, err)
@@ -108,8 +120,8 @@ func TestReview_TheLevelIsWhateverTheCallerPassed(t *testing.T) {
 
 func TestReview_EmptyReviewIsNoFindingAndNoError(t *testing.T) {
 	t.Parallel()
-	client := &fakeClient{reply: `[]`}
-	res, err := Review(context.Background(), client, nil,
+	client := &fakeClient{t: t, reply: `[]`}
+	res, err := reviewed(context.Background(), client, nil, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 1, Text: "ok"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -121,9 +133,9 @@ func TestReview_EmptyReviewIsNoFindingAndNoError(t *testing.T) {
 
 func TestReview_AChangeWithNoAddedLinesMakesNoModelCall(t *testing.T) {
 	t.Parallel()
-	client := &fakeClient{reply: `[{"category":"correctness","file":"a.go","line":1,"title":"x"}]`}
+	client := &fakeClient{t: t, reply: `[{"category":"correctness","file":"a.go","line":1,"title":"x"}]`}
 	// A binary file and a file with no added lines: nothing for a line reviewer.
-	res, err := Review(context.Background(), client, nil,
+	res, err := reviewed(context.Background(), client, nil, nil,
 		[]change.File{{Path: "logo.png", Binary: true}, {Path: "a.go"}},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -135,8 +147,8 @@ func TestReview_AChangeWithNoAddedLinesMakesNoModelCall(t *testing.T) {
 
 func TestReview_AModelErrorIsReturnedNotSwallowed(t *testing.T) {
 	t.Parallel()
-	client := &fakeClient{err: context.DeadlineExceeded}
-	res, err := Review(context.Background(), client, nil,
+	client := &fakeClient{t: t, err: context.DeadlineExceeded}
+	res, err := reviewed(context.Background(), client, nil, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 1, Text: "x"})},
 		report.LevelWarn, DefaultCaps)
 	require.Error(t, err, "a call that failed is an error the collector turns into a note, never a clean pass")
@@ -147,8 +159,8 @@ func TestReview_AModelErrorIsReturnedNotSwallowed(t *testing.T) {
 
 func TestReview_AnUnreadableResponseIsANoteNotAFinding(t *testing.T) {
 	t.Parallel()
-	client := &fakeClient{reply: "I could not review this change, sorry."}
-	res, err := Review(context.Background(), client, nil,
+	client := &fakeClient{t: t, reply: "I could not review this change, sorry."}
+	res, err := reviewed(context.Background(), client, nil, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 1, Text: "x"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err, "an unreadable answer is not an error; it is a note")
@@ -163,12 +175,12 @@ func TestReview_OneMalformedEntryDoesNotBlankTheRest(t *testing.T) {
 	t.Parallel()
 	// One entry has no title and one has no file: both are dropped. The good one
 	// stands. A single bad element must never zero out the collection.
-	client := &fakeClient{reply: `[
+	client := &fakeClient{t: t, reply: `[
 		{"category":"correctness","file":"a.go","line":1,"title":""},
 		{"category":"correctness","line":2,"title":"has no file"},
 		{"category":"correctness","file":"a.go","line":3,"title":"a real defect"}
 	]`}
-	res, err := Review(context.Background(), client, nil,
+	res, err := reviewed(context.Background(), client, nil, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 3, Text: "x"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -178,8 +190,8 @@ func TestReview_OneMalformedEntryDoesNotBlankTheRest(t *testing.T) {
 
 func TestReview_AnUnknownCategoryBecomesCorrectness(t *testing.T) {
 	t.Parallel()
-	client := &fakeClient{reply: `[{"category":"vibes","file":"a.go","line":1,"title":"weird"}]`}
-	res, err := Review(context.Background(), client, nil,
+	client := &fakeClient{t: t, reply: `[{"category":"vibes","file":"a.go","line":1,"title":"weird"}]`}
+	res, err := reviewed(context.Background(), client, nil, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 1, Text: "x"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -190,11 +202,11 @@ func TestReview_AnUnknownCategoryBecomesCorrectness(t *testing.T) {
 
 func TestReview_DuplicateFindingsAreCollapsed(t *testing.T) {
 	t.Parallel()
-	client := &fakeClient{reply: `[
+	client := &fakeClient{t: t, reply: `[
 		{"category":"correctness","file":"a.go","line":1,"title":"same"},
 		{"category":"correctness","file":"a.go","line":1,"title":"Same"}
 	]`}
-	res, err := Review(context.Background(), client, nil,
+	res, err := reviewed(context.Background(), client, nil, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 1, Text: "x"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -203,8 +215,8 @@ func TestReview_DuplicateFindingsAreCollapsed(t *testing.T) {
 
 func TestReview_ALinelessFindingKeepsTheFileInWhere(t *testing.T) {
 	t.Parallel()
-	client := &fakeClient{reply: `[{"category":"dead_code","file":"a.go","title":"unused func"}]`}
-	res, err := Review(context.Background(), client, nil,
+	client := &fakeClient{t: t, reply: `[{"category":"dead_code","file":"a.go","title":"unused func"}]`}
+	res, err := reviewed(context.Background(), client, nil, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 1, Text: "x"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -311,7 +323,7 @@ func TestProviderClient_ReviewsThroughTheRealClient(t *testing.T) {
 	cfg := model.Config{Provider: p, Key: secrets.New("sk-ant-secret"), Model: "claude", BaseURL: srv.URL}
 	client := NewProviderClient(cfg)
 
-	res, err := Review(context.Background(), client, nil,
+	res, err := reviewed(context.Background(), client, nil, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 5, Text: "buggy"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -337,7 +349,7 @@ func TestProviderClient_ReadsTheOpenAIShape(t *testing.T) {
 
 	p, _ := model.Lookup("openai")
 	cfg := model.Config{Provider: p, Key: secrets.New("sk-openai"), Model: "gpt", BaseURL: srv.URL}
-	res, err := Review(context.Background(), NewProviderClient(cfg), nil,
+	res, err := reviewed(context.Background(), NewProviderClient(cfg), nil, nil,
 		[]change.File{codeFile("b.go", change.AddedLine{N: 2, Text: "x"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -360,7 +372,7 @@ func TestProviderClient_ANon2xxIsAnErrorAndNeverEchoesTheKey(t *testing.T) {
 
 	p, _ := model.Lookup("anthropic")
 	cfg := model.Config{Provider: p, Key: secrets.New(key), Model: "m", BaseURL: srv.URL}
-	_, err := NewProviderClient(cfg).Complete(context.Background(), "sys", "user")
+	_, err := NewProviderClient(cfg).Complete(context.Background(), modelcall.Compose("sys", "user", nil))
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), key, "the key must never reach an error a person reads")
 	require.Contains(t, err.Error(), "401")
@@ -379,7 +391,7 @@ func TestProviderClient_A200ThatIsNotACompletionIsUnreadable(t *testing.T) {
 
 	p, _ := model.Lookup("anthropic")
 	cfg := model.Config{Provider: p, Key: secrets.New("sk"), Model: "m", BaseURL: srv.URL}
-	_, err := NewProviderClient(cfg).Complete(context.Background(), "sys", "user")
+	_, err := NewProviderClient(cfg).Complete(context.Background(), modelcall.Compose("sys", "user", nil))
 	require.Error(t, err, "a 200 that is not the completion shape is unreadable, not a working call")
 	require.Contains(t, strings.ToLower(err.Error()), "completion shape")
 }
@@ -395,10 +407,10 @@ func TestReview_SendsWholeFileContextWithAddedLinesMarked(t *testing.T) {
 	t.Parallel()
 	content := "package p\n\nfunc f() {\n\tvar x *T\n\tx.Do()\n}\n"
 	reader := fakeFileReader{content: map[string]string{"p.go": content}}
-	client := &fakeClient{reply: `[{"category":"error_handling","file":"p.go","line":5,` +
+	client := &fakeClient{t: t, reply: `[{"category":"error_handling","file":"p.go","line":5,` +
 		`"title":"nil dereference","explanation":"x is nil from the line above","suggested_fix":"assign x"}]`}
 
-	res, err := Review(context.Background(), client, reader,
+	res, err := reviewed(context.Background(), client, reader, nil,
 		[]change.File{codeFile("p.go", change.AddedLine{N: 5, Text: "\tx.Do()"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -429,8 +441,8 @@ func TestReview_TooLargeFileFallsBackToWindowedContextAtTheBoundary(t *testing.T
 
 	// At the cap the file fits and is shown whole: a far away line is present and
 	// no windowing note fires.
-	whole := &fakeClient{reply: "[]"}
-	_, err := Review(context.Background(), whole, reader, file, report.LevelWarn,
+	whole := &fakeClient{t: t, reply: "[]"}
+	_, err := reviewed(context.Background(), whole, reader, nil, file, report.LevelWarn,
 		Caps{MaxFiles: 40, MaxLines: 1500, MaxFileBytes: len(content), ContextWindow: 2})
 	require.NoError(t, err)
 	require.Contains(t, whole.gotUser, "  1: line 1", "at the cap the whole file is shown")
@@ -438,8 +450,8 @@ func TestReview_TooLargeFileFallsBackToWindowedContextAtTheBoundary(t *testing.T
 	// One byte under the content size the file is over the cap and falls back to a
 	// window around the added line: the far line is gone, a gap marker appears,
 	// and the note names the fallback.
-	windowed := &fakeClient{reply: "[]"}
-	res, err := Review(context.Background(), windowed, reader, file, report.LevelWarn,
+	windowed := &fakeClient{t: t, reply: "[]"}
+	res, err := reviewed(context.Background(), windowed, reader, nil, file, report.LevelWarn,
 		Caps{MaxFiles: 40, MaxLines: 1500, MaxFileBytes: len(content) - 1, ContextWindow: 2})
 	require.NoError(t, err)
 	require.Contains(t, windowed.gotUser, "+ 50: line 50", "the added line is shown, marked")
@@ -467,12 +479,12 @@ func TestReview_TheTotalBudgetReviewsHighestSignalAndNotesTheRest(t *testing.T) 
 	// The rendered big.go fits, adding small.go would exceed the budget.
 	// The unsent file's finding is lineless on purpose: only the not-sent guard
 	// can drop it, so this test isolates that guard from the context-line rule.
-	client := &fakeClient{reply: `[
+	client := &fakeClient{t: t, reply: `[
 		{"category":"correctness","file":"big.go","line":1,"title":"real defect on the sent file"},
 		{"category":"correctness","file":"small.go","title":"defect on the unsent file"}
 	]`}
 
-	res, err := Review(context.Background(), client, reader,
+	res, err := reviewed(context.Background(), client, reader, nil,
 		[]change.File{small, big}, report.LevelWarn,
 		Caps{MaxFiles: 40, MaxLines: 1500, MaxFileBytes: 24000, MaxContextBytes: 30})
 	require.NoError(t, err)
@@ -493,12 +505,12 @@ func TestReview_AFindingOnAContextLineIsDropped(t *testing.T) {
 	t.Parallel()
 	content := "one\ntwo\nthree\nfour\nfive\n"
 	reader := fakeFileReader{content: map[string]string{"a.go": content}}
-	client := &fakeClient{reply: `[
+	client := &fakeClient{t: t, reply: `[
 		{"category":"correctness","file":"a.go","line":2,"title":"a pre-existing bug on a context line"},
 		{"category":"correctness","file":"a.go","line":5,"title":"a real defect on an added line"}
 	]`}
 
-	res, err := Review(context.Background(), client, reader,
+	res, err := reviewed(context.Background(), client, reader, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 5, Text: "five"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -514,14 +526,14 @@ func TestReview_FindingsThatWereAllDroppedAreNotedNotSilent(t *testing.T) {
 	t.Parallel()
 	content := "one\ntwo\nthree\nfour\nfive\n"
 	reader := fakeFileReader{content: map[string]string{"a.go": content}}
-	client := &fakeClient{reply: `[
+	client := &fakeClient{t: t, reply: `[
 		{"category":"correctness","file":"a.go","line":2,"title":"secret-looking words on a context line"},
 		{"category":"correctness","file":"a.go","line":3,"title":"another on a context line"},
 		{"category":"correctness","file":"never-sent.go","line":1,"title":"a file it was not shown"},
 		{"category":"correctness","file":"","title":"no file at all"}
 	]`}
 
-	res, err := Review(context.Background(), client, reader,
+	res, err := reviewed(context.Background(), client, reader, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 5, Text: "five"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -534,8 +546,8 @@ func TestReview_FindingsThatWereAllDroppedAreNotedNotSilent(t *testing.T) {
 		require.NotContains(t, n, "secret-looking", "a dropped entry's words reached a note")
 	}
 
-	clean := &fakeClient{reply: `[]`}
-	res, err = Review(context.Background(), clean, reader,
+	clean := &fakeClient{t: t, reply: `[]`}
+	res, err = reviewed(context.Background(), clean, reader, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 5, Text: "five"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -550,9 +562,9 @@ func TestReview_FindingsThatWereAllDroppedAreNotedNotSilent(t *testing.T) {
 func TestReview_ContentThatCannotBeReadFallsBackToAddedLinesWithANote(t *testing.T) {
 	t.Parallel()
 	reader := fakeFileReader{content: map[string]string{}} // no content for any path
-	client := &fakeClient{reply: `[{"category":"correctness","file":"a.go","line":3,"title":"still found"}]`}
+	client := &fakeClient{t: t, reply: `[{"category":"correctness","file":"a.go","line":3,"title":"still found"}]`}
 
-	res, err := Review(context.Background(), client, reader,
+	res, err := reviewed(context.Background(), client, reader, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 3, Text: "buggy"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
@@ -565,7 +577,7 @@ func TestReview_ContentThatCannotBeReadFallsBackToAddedLinesWithANote(t *testing
 
 // TestReview_AReadErrorFallsBackToAddedLinesWithANamedNote proves the read error
 // path: when the reader errors on a file's content, the reviewer reviews its
-// added lines and names the error in the note, so a broken reader narrows the
+// added lines and says so in the note, so a broken reader narrows the
 // review rather than blanking it.
 func TestReview_AReadErrorFallsBackToAddedLinesWithANamedNote(t *testing.T) {
 	t.Parallel()
@@ -573,16 +585,17 @@ func TestReview_AReadErrorFallsBackToAddedLinesWithANamedNote(t *testing.T) {
 		fail:    map[string]bool{"a.go": true},
 		failErr: errors.New("git object missing"),
 	}
-	client := &fakeClient{reply: `[{"category":"correctness","file":"a.go","line":2,"title":"found"}]`}
+	client := &fakeClient{t: t, reply: `[{"category":"correctness","file":"a.go","line":2,"title":"found"}]`}
 
-	res, err := Review(context.Background(), client, reader,
+	res, err := reviewed(context.Background(), client, reader, nil,
 		[]change.File{codeFile("a.go", change.AddedLine{N: 2, Text: "boom"})},
 		report.LevelWarn, DefaultCaps)
 	require.NoError(t, err)
 	require.Contains(t, client.gotUser, "+ 2: boom", "the added line is reviewed despite the read error")
 	require.Len(t, res.Findings, 1)
 	require.Len(t, res.Notes, 1)
-	require.Contains(t, res.Notes[0], "git object missing", "the read error is named in the note")
+	require.Contains(t, res.Notes[0], "because reading it failed", "the note says that it was an error")
+	require.NotContains(t, res.Notes[0], "git object missing", "what the error says can have a secret in it")
 }
 
 // Source from a folder of tests or documents is read as well, and must not take
@@ -609,7 +622,7 @@ func TestReview_WhatFoundNoRoomIsHeldOnlyWhenItIsTheApplicationsOwn(t *testing.T
 	build := codeFile("next.config.js", line)
 	build.Aside = true
 	const named, held = "not read by the code review, because the change is large and source in a folder of tests or documents comes last: ", "is not a clean bill"
-	content := fakeFileReader{content: map[string]string{"app/pay.go": "x", "app/tax.go": "x", "test/data.go": "x", "docs/run.go": "x"}}
+	content := fakeFileReader{content: map[string]string{"app/pay.go": "x", "app/tax.go": "x", "test/data.go": "x", "docs/run.go": "x", "next.config.js": "x"}}
 	for name, tc := range map[string]struct {
 		caps  Caps
 		files []change.File
@@ -625,7 +638,7 @@ func TestReview_WhatFoundNoRoomIsHeldOnlyWhenItIsTheApplicationsOwn(t *testing.T
 		"one of its own, by contents": {Caps{MaxContextBytes: 1}, []change.File{helper, second, app}, held},
 	} {
 		t.Run(name, func(t *testing.T) {
-			res, err := Review(context.Background(), &fakeClient{reply: "[]"}, content, tc.files, report.LevelWarn, tc.caps)
+			res, err := reviewed(context.Background(), &fakeClient{t: t, reply: "[]"}, content, nil, tc.files, report.LevelWarn, tc.caps)
 			require.NoError(t, err)
 			require.Len(t, res.Notes, 1)
 			require.Contains(t, res.Notes[0], tc.want)
@@ -701,7 +714,7 @@ func TestReview_ALargeFileIsReadWhenEveryAddedLineWasShown(t *testing.T) {
 			for _, f := range tc.files {
 				content[f.Path] = tc.content
 			}
-			res, err := Review(context.Background(), &fakeClient{reply: "[]"}, fakeFileReader{content: content}, tc.files, report.LevelWarn, tc.caps)
+			res, err := reviewed(context.Background(), &fakeClient{t: t, reply: "[]"}, fakeFileReader{content: content}, nil, tc.files, report.LevelWarn, tc.caps)
 			require.NoError(t, err)
 			require.Contains(t, strings.Join(res.Notes, "\n"), tc.want)
 			if strings.HasPrefix(tc.want, "read by") {
@@ -726,7 +739,7 @@ func TestReview_TheLineOfWhatIsLeftOutNamesEachFile(t *testing.T) {
 		files, names = append(files, f), append(names, f.Path)
 	}
 	noteOf := func(files []change.File) string {
-		res, err := Review(context.Background(), &fakeClient{reply: "[]"}, nil, files, report.LevelWarn, Caps{MaxFiles: 1})
+		res, err := reviewed(context.Background(), &fakeClient{t: t, reply: "[]"}, nil, nil, files, report.LevelWarn, Caps{MaxFiles: 1})
 		require.NoError(t, err)
 		require.Len(t, res.Notes, 1)
 		return res.Notes[0]
@@ -764,14 +777,14 @@ func TestReview_ALargeFileIsNotCalledReadWithoutAnAnswer(t *testing.T) {
 	reader := fakeFileReader{content: map[string]string{"big.go": numbered(100)}}
 	caps := Caps{MaxFileBytes: 100, ContextWindow: 2}
 	for name, client := range map[string]*fakeClient{
-		"it failed": {err: errors.New("no route")}, "it answered something else": {reply: "I will not"},
+		"it failed": {t: t, err: errors.New("no route")}, "it answered something else": {t: t, reply: "I will not"},
 	} {
-		res, _ := Review(context.Background(), client, reader, []change.File{codeFile("big.go", addedAt(50)...)}, report.LevelWarn, caps)
+		res, _ := reviewed(context.Background(), client, reader, nil, []change.File{codeFile("big.go", addedAt(50)...)}, report.LevelWarn, caps)
 		require.True(t, client.called, name)
 		require.NotContains(t, strings.Join(res.Notes, "\n"), "read by the code review", name)
 	}
-	client := &fakeClient{reply: "[]"}
-	res, err := Review(context.Background(), client, reader, []change.File{{Path: "big.go", Status: change.StatusModified, Removed: 3}}, report.LevelWarn, caps)
+	client := &fakeClient{t: t, reply: "[]"}
+	res, err := reviewed(context.Background(), client, reader, nil, []change.File{{Path: "big.go", Status: change.StatusModified, Removed: 3}}, report.LevelWarn, caps)
 	require.NoError(t, err)
 	require.False(t, client.called)
 	require.Empty(t, res.Notes)

@@ -75,7 +75,7 @@ func settleLinks(ctx context.Context, dir, head string, files []File, rules *sch
 			continue
 		}
 		var target *File
-		readers := readersOf(p, there[at].script, rules)
+		readers := readersOf(p, there[at].Script, rules)
 		if c := slices.IndexFunc(files, func(c File) bool { return c.Path == p }); c >= 0 {
 			if files[c].NotRead != "" {
 				continue
@@ -125,7 +125,7 @@ func contentsOf(ctx context.Context, dir string, files []File) map[string][]byte
 
 // isText reports what the review would be shown as text in a file of this name.
 func isText(p string, raw []byte) bool {
-	_, wide := textOf(p, raw)
+	_, wide := TextOf(p, raw)
 	return wide || bytes.IndexByte(raw, 0) < 0
 }
 

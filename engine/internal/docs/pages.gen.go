@@ -31949,6 +31949,21 @@ the words of the path that your code writes, and the kind of each value. No valu
 is in it, except short ones of ten fixed fields such as ` + "`" + `action` + "`" + ` and ` + "`" + `type` + "`" + `, when
 your code writes them too. See [what the model is told](/docs/guides/synth#what-the-model-is-told).
 
+The code reviewer sends source code, from ` + "`" + `af ci` + "`" + ` and from the ` + "`" + `review_change` + "`" + ` tool.
+It carries the changed files, whole or in part, with a mark such as ` + "`" + `[hidden-1]` + "`" + ` in
+place of each value that looks like a key, a token or a password. Files made to hold
+secrets, such as private keys, ` + "`" + `.npmrc` + "`" + ` and the key file of a service account, are not
+sent. A ` + "`" + `.env` + "`" + ` file is sent when the change wrote more than plain secrets into it. Then
+switches and numbers such as ` + "`" + `AUTH_DISABLED=true` + "`" + ` are shown, and every other value is
+hidden. The report names the lines that were hidden and the files that the reviewer left
+out. When a value that can be a secret was hidden on a line of the change, that line could
+not be reviewed, so the change is not called ready. In source code, a hidden value that
+is only the name under which the code looks up a secret, a message such as ` + "`" + `Password is
+required` + "`" + `, or the ` + "`" + `...` + "`" + ` of an example is named and holds nothing. A
+plain secret in a file of settings holds nothing either. A secret that looks like
+ordinary text can still pass, so keep secrets out of the code.
+With no model key the reviewer does not run.
+
 ## Telemetry, analytics and crash reporting
 
 There is none in the product, there is now PostHog on the marketing website, and

@@ -54,7 +54,7 @@ func assignReaders(files []File, rules *schema.Change) {
 		f.LinksTo = ""
 		f.was = nil
 		if f.Status == StatusRenamed {
-			f.was = readersOf(f.before(), f.wasScript, rules)
+			f.was = readersOf(f.before(), f.WasScript, rules)
 		}
 		f.Aside = len(f.For) > 0 && len(readersByRule(f.Path, rules)) == 0
 		f.MayWait = f.Aside && mayWait(f.Path)
@@ -71,7 +71,7 @@ func assignReaders(files []File, rules *schema.Change) {
 			f.NotRead, f.Hides = why, true
 		case len(f.For) == 0:
 			f.NotRead = "no check reads a file of this kind"
-			f.LeftOut = f.Status != StatusDeleted && (f.script || isSource(f.Path))
+			f.LeftOut = f.Status != StatusDeleted && (f.Script || isSource(f.Path))
 		}
 	}
 }
@@ -124,7 +124,7 @@ func readersOf(p string, script bool, rules *schema.Change) []Reader {
 // readers are who reads this file. One that was a script stays with them when it
 // loses its first line, or becomes a link: whatever runs it still does.
 func (f File) readers(rules *schema.Change) []Reader {
-	return readersOf(f.Path, f.script || f.wasScript, rules)
+	return readersOf(f.Path, f.Script || f.WasScript, rules)
 }
 
 // isPackageList reports a list of what is installed, by its name alone. What a
@@ -455,7 +455,7 @@ func askKinds(ctx context.Context, dir string, files []File) {
 	})
 	for i := range files {
 		f := &files[i]
-		f.script, f.wasScript = script[f.blob], script[f.oldBlob]
+		f.Script, f.WasScript = script[f.blob], script[f.oldBlob]
 		n, sized := size[f.blob]
 		_, asked := pointer[f.blob]
 		switch {
@@ -495,7 +495,7 @@ func (f File) before() string {
 
 // movedIn reports a file that a check reads now and did not before the change.
 func (f File) movedIn(rules *schema.Change) bool {
-	was := readersOf(f.before(), f.wasScript, rules)
+	was := readersOf(f.before(), f.WasScript, rules)
 	return slices.ContainsFunc(f.readers(rules), func(r Reader) bool { return !slices.Contains(was, r) })
 }
 

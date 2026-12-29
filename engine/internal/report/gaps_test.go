@@ -165,6 +165,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"not read by the code review, because the name says test: a_test.go", "../env/leftout.go", "not read by the code review, because the name says test"},
 		{"not read by the code review, because the change is large and source in a folder of tests or documents comes last: test/a.go", "../review/review.go", "not read by the code review, because the change is large and source in a folder of tests or documents comes last"},
 		{"not read, because change.rules on the base branch accepts the submodule: vendor/x", "../env/leftout.go", "not read, because change.rules on the base branch accepts the submodule"},
+		{"of a very large changed file at most the new lines were searched for secrets, so one that it has: a.go", "../review/review.go", "of a very large changed file at most the new lines were searched for secrets, "},
 		{"links to files that the checks read when they change: bin/run.sh to server/app.py", "../env/leftout.go", "links to files that the checks read when they change"},
 		{"code review skipped: no model key configured. Set one", "../cli/review.go", "code review skipped: no model key configured"},
 		{"the code reviewer's model returned findings that were left out: 2 sat on a line the change did not add", "../review/review.go", "the code reviewer's model returned findings that were left out: "},
@@ -195,6 +196,12 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the run's recordings stayed on this machine, because this pull request comes from a fork", "../env/evidence.go", "the run's recordings stayed on this machine, because this pull request comes from a fork"},
 		{"the run's recordings stayed on this machine, because the pull request's event could not be read: x", "../env/evidence.go", "the run's recordings stayed on this machine, because the pull request's event "},
 		{"the run's recordings were not uploaded: its artifacts directory could not be read", "../env/evidence.go", "the run's recordings were not uploaded: "},
+		{"1 value that looks like a secret was hidden from the code reviewer's model, at a.go:4. It", "../review/hide.go", " hidden from the code reviewer's model, at "},
+		{"2 values that look like secrets were hidden from the code reviewer's model, at a.go:4, b.go:1. It", "../review/hide.go", "%d values that look like secrets were"},
+		{"3 lines of a_test.go from line 7 were hidden as a key and were not reviewed", "../review/hide.go", "%s %s hidden as a key and %s not reviewed"},
+		{"the value of DB_URL could not be looked up, so it was not known when secrets were hidden from the code reviewer's model", "../env/change.go", " could not be looked up, so it was not known when secrets "},
+		{"the value of PIN is too short to be looked for, so it may not have been hidden from the code reviewer's model", "../env/change.go", " is too short to be looked for, so it may not have been hidden "},
+		{"files made to hold secrets are not shown to the code reviewer's model, so these were not reviewed: .env", "../review/review.go", "files made to hold secrets are not shown to the code reviewer's model, "},
 		{"the names in src/gen.ts were hidden from the model that made up answers, because", "../env/synthnames.go", " were hidden from the model that made up answers, because"},
 		{"Not looked at, which policy.unevaluated accepts. The log", "../servicehealth/findings.go", "Not looked at, which policy.unevaluated accepts. "},
 		{"Nothing watched the services for crashes after the security checks, because", "../cli/ciservices.go", "Nothing watched the services for crashes after the security checks"},
@@ -256,6 +263,10 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		"load.thresholds sets p95_increase, but no route had a baseline to compare with",
 		"The change could not be read, so every key marked as made up for a test has to be looked at: x",
 		"the search for leaked keys did not finish: context canceled",
+		// Code that a reviewer was not shown stays a gap, whatever hid it.
+		"a key in a changed file could not be taken out, so the code reviewer's model was not shown these and they were not reviewed: a.go",
+		"these lines of the change could not be reviewed, because a value that can be a secret was hidden in them: a.go:1",
+		"something that looks like a secret was still in the text for the code reviewer's model after each file was cleaned, so it was hidden there and code beside it may not have been reviewed",
 		// An error's own words cannot excuse the check that failed.
 		"the faults were not injected: no baseline, so query counts are not compared",
 		"the interface was not inspected: Interface: 20 screens, 4 flows",
@@ -284,6 +295,18 @@ func TestALeakedKeyCheckThatCouldNotLookIsNotReady(t *testing.T) {
 		healthy(r)
 		r.Notes = append(r.Notes, "The change could not be read, so every key marked as made up for a test has to be looked at: no base")
 	}).readiness(), "a diff that could not be read")
+}
+
+// A made up key in a test file is hidden from the code reviewer, and that alone holds
+// no change up when it stood there before. A line that the change wrote does.
+func TestAKeyHiddenFromTheReviewerHoldsNothingUp(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, ready, with(func(r *Run) {
+		r.Notes = []string{"3 lines of a_test.go from line 7 were hidden as a key and were not reviewed"}
+	}).readiness())
+	require.Equal(t, couldNotTell, with(func(r *Run) {
+		r.Notes = []string{"these lines of the change could not be reviewed, because a value that can be a secret was hidden in them: 3 lines of a_test.go from line 7"}
+	}).readiness())
 }
 
 // The sentence under the answer, the line of counts and the fold all say how many
