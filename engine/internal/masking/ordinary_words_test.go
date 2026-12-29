@@ -31,7 +31,7 @@ func TestOrdinaryWordList(t *testing.T) {
 		require.True(t, ordinaryValue(strings.ToUpper(word), wordsInPriorities), word)
 	}
 	for _, word := range strings.Fields(`will may grace frank rich summer chase art dean jack pat sue rob drew
-		fired suspended disabled arrested dead married bankrupt delinquent depressed pregnant insured unemployed unpaid overdue`) {
+		fired rejected denied blocked banned suspended disabled arrested dead married bankrupt delinquent depressed pregnant insured unemployed unpaid overdue`) {
 		require.NotContains(t, wordsInPriorities, word)
 	}
 }
@@ -161,6 +161,108 @@ func TestVocabularyCredit(t *testing.T) {
 	require.True(t, ordinaryValue("creditCard", wordsForColumn("payment_method")))
 }
 
+func TestVocabularyFoldedNames(t *testing.T) {
+	for _, tc := range []struct {
+		table, column string
+		keep          bool
+	}{
+		{"members", "prostate_status", false}, {"prostate_tasks", "status", false},
+		{"members", "procreate", false}, {"members", "procreation", false},
+		{"members", "orderpro", false}, {"subworker", "status", false},
+		{"subeditor", "status", false}, {"orders", "subcategory", true},
+		{"orders", "paymentmethod", true},
+	} {
+		tb := shapeTable(tc.table, tc.column)
+		c := tb.Columns[0]
+		require.Equal(t, tc.keep, ordinaryColumn(tb, c, c), tc)
+	}
+}
+
+func TestVocabularyTypeNames(t *testing.T) {
+	rs, err := NewRuleSet(nil)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		typ           string
+		enum, private bool
+	}{
+		{"hiv_status", false, true}, {"visa_status", false, true}, {"visa_status", true, true},
+		{`public."TumorStage"`, true, true}, {"tumor_stage", true, true},
+		{"order_status", false, false}, {"order_stage", true, false},
+	} {
+		tb := shapeTable("documents", "status")
+		c := ColumnInfo{Name: "stage", Type: "text", SQLType: tc.typ, Domain: !tc.enum, Enum: tc.enum, Nullable: true}
+		if c.Enum {
+			c.Type = "USER-DEFINED"
+		}
+		tb.Columns = append(tb.Columns, c)
+		require.Equal(t, tc.private, privateVocabulary(tb, tb.Columns[0]), tc)
+		if tc.private {
+			require.False(t, ordinaryColumn(tb, c, c), tc)
+			require.Equal(t, "nullify", rs.Assign([]Table{tb})[1].Transform, tc)
+		}
+	}
+}
+
+func TestVocabularyUndeclaredKeys(t *testing.T) {
+	for _, tc := range []struct {
+		table, key, parent string
+		private            bool
+	}{
+		{"documents", "visa_id", "", true}, {"requests", "inmate_id", "", true},
+		{"sessions", "therapist_id", "", true}, {"orders", "user_id", "users", true},
+		{"orders", "user_id", "user", true}, {"orders", "user_id", "", false},
+	} {
+		tb := shapeTable(tc.table, "status")
+		tb.Columns = append(tb.Columns, ColumnInfo{Name: tc.key, Type: "integer"}, ColumnInfo{Name: "account_id", Type: "integer"})
+		tb.References = []Reference{{Parent: "public.accounts", ChildColumns: []string{"account_id"}}}
+		tables := []Table{tb}
+		if tc.parent != "" {
+			tables = append(tables, shapeTable(tc.parent, "diagnosis_code"))
+		}
+		require.Equal(t, tc.private, tableSubject(tb, vocabularySubjects(tables)).private, tc)
+	}
+}
+
+func TestVocabularyMaskedDetails(t *testing.T) {
+	for _, tc := range []struct {
+		parent, fields string
+		private        bool
+	}{
+		{"users", "first_name address password_hash api_token email", false},
+		{"patients", "first_name", true}, {"users", "address diagnosis_code", true},
+		{"users", "patient_id email", true}, {"users", "patient_token", true},
+	} {
+		parent := Table{Schema: "public", Name: tc.parent, PrimaryKey: []string{"id"}, Columns: []ColumnInfo{{Name: "id", Type: "integer"}}}
+		for _, name := range strings.Fields(tc.fields) {
+			parent.Columns = append(parent.Columns, ColumnInfo{Name: name, Type: "text", Nullable: true})
+		}
+		tb := shapeTable("orders", "status")
+		tb.Columns = append(tb.Columns, ColumnInfo{Name: "shipping_address", Type: "text", Nullable: true},
+			ColumnInfo{Name: "user_id", Type: "integer", ForeignKey: parent.String() + ".id"})
+		tables := []Table{parent, tb}
+		a := dpFind(t, dpAssign(t, tables, nil, false), "public.orders.status")
+		require.Equal(t, !tc.private, ordinaryColumn(a.Table, a.Column, a.Column), tc)
+		if !tc.private {
+			rules := []Rule{dpRule("users", "address", PreserveTransform, "")}
+			a = dpFind(t, dpAssign(t, tables, rules, false), "public.orders.status")
+			require.True(t, privateVocabulary(a.Table, a.Column))
+		}
+	}
+}
+
+func TestVocabularyPeopleAtWork(t *testing.T) {
+	for _, tc := range []struct {
+		table string
+		keep  bool
+	}{
+		{"guest_workers", false}, {"guestWorkers", false}, {"guestworkers", false},
+		{"worker_members", false}, {"customer_orders", true}, {"team_members", true},
+	} {
+		tb := shapeTable(tc.table, "status")
+		require.Equal(t, tc.keep, ordinaryColumn(tb, tb.Columns[0], tb.Columns[0]), tc.table)
+	}
+}
+
 func TestVocabularyFailedPayment(t *testing.T) {
 	users := shapeTable("users", "id")
 	for _, tc := range []struct {
@@ -176,7 +278,11 @@ func TestVocabularyFailedPayment(t *testing.T) {
 		{"contactless_payments", "status", "failed", "", true},
 		{"users", "status", "failed_payment", "", false},
 		{"customers", "payment_status", "pending", "", true},
-		{"customers", "status", "failed", "", true},
+		{"customers", "status", "failed", "", false},
+		{"applicants", "status", "failed", "", false},
+		{"candidates", "status", "FAILED", "", false},
+		{"members", "status", "loginFailed", "", false},
+		{"applicants", "status", "pending", "", true},
 		{"payments", "status", "failed", "primary", false},
 		{"orders", "payment_status", "failed", "unique", false},
 		{"orders", "payment_status", "failed", "foreign", true},
@@ -192,7 +298,7 @@ func TestVocabularyFailedPayment(t *testing.T) {
 		}
 		s := tableSubject(tb, vocabularySubjects([]Table{users, tb}))
 		require.False(t, s.private, tc)
-		require.Equal(t, tc.keep, ordinaryForRow(s, tc.column, tc.value, wordsForColumn(tc.column)), tc)
+		require.Equal(t, tc.keep, ordinaryForRow(s, tc.value, wordsForColumn(tc.column)), tc)
 	}
 }
 

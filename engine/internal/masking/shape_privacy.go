@@ -108,7 +108,7 @@ var privateWords = setOf(`health healthcare medical medicine diagnosis diagnoses
 
 var personNames = setOf(`patient customer contact user employee client member person people resident
  guest staff owner sender recipient student doctor nurse subscriber buyer seller
- parent child spouse beneficiary applicant author participant`)
+ parent child spouse beneficiary applicant candidate author participant`)
 
 // Long stems also cover names folded to one word by Postgres. Short
 // words such as race, sex and HIV must have boundaries.

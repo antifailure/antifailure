@@ -430,6 +430,7 @@ type Assignment struct {
 	savedShape      bool
 	vocabulary      bool
 	readTimedOut    bool
+	checkWidth      bool
 	shapeRestricted bool
 	shapeRepeated   bool
 	shapeLink       string
@@ -569,7 +570,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 	chunked := chunkedTextKeys(tables)
 	var subjects map[string]vocabularySubject
 	if rs.prober != nil {
-		subjects = vocabularySubjects(tables)
+		subjects = vocabularySubjects(tables, rs.rules[:numUser]...)
 	}
 
 	var out []Assignment
@@ -864,7 +865,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 		out = deferReferenceProblems(out)
 	}
 	for i := range out {
-		fitBuiltin(&out[i])
+		fitBuiltin(&out[i], rs.prober)
 	}
 	finishShapes(out)
 	return out
@@ -873,7 +874,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 // A replacement that is longer than the column stops the write, so use one
 // that fits. Changing one side of a join or a rule already proved against a
 // check would invalidate the plan.
-func fitBuiltin(a *Assignment) {
+func fitBuiltin(a *Assignment, p CheckProber) {
 	name := a.Transform
 	if a.cascaded != "" {
 		name = a.cascaded
@@ -894,6 +895,13 @@ func fitBuiltin(a *Assignment) {
 		// No other replacement is safe here, and most values may still fit.
 		return
 	}
+	if short, ok := shortBuiltin[inner]; ok && limit >= short.width {
+		// Check again on every copy, even if this one needs the longer form.
+		a.checkWidth = true
+		if !needsLongForm(p, a, short.mark) {
+			return
+		}
+	}
 	replacement := "free_text"
 	if inUnique(c) {
 		replacement = "string_remap"
@@ -905,6 +913,17 @@ func fitBuiltin(a *Assignment) {
 	}
 	a.Transform, a.Link = replacement, replacement
 	a.Why = fmt.Sprintf("%s can write %d characters. Only %d fit, so this column uses %s.", name, width, limit, replacement)
+}
+
+// Only give up the rule if the read finds a value that needs more room.
+func needsLongForm(p CheckProber, a *Assignment, mark string) bool {
+	t := a.Table
+	query := fmt.Sprintf(`SELECT 1 FROM %s
+ WHERE pg_catalog.strpos(%s::text COLLATE pg_catalog."C", $2::text) > 0
+   AND EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid = $1::text::regclass
+               AND relkind IN ('r','p') AND NOT pg_catalog.row_security_active(oid))
+ LIMIT 1`, alone(t)+t.Qualified(), quoteIdent(a.Column.Name))
+	return len(a.columnEvidence(p, query, []byte(t.Qualified()), []byte(mark))) == 1
 }
 
 // checkFeasible records why an assignment cannot be carried out.
@@ -1027,7 +1046,7 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 
 	// A fixed list can identify a category only on an unmatched column.
 	// A private text field can have a short list of answers too.
-	if !fromBuiltin && !privateTextName(a.Column.Name) {
+	if !fromBuiltin && !privateTextName(a.Column.Name) && !privateVocabularyType(a.Column) {
 		for _, c := range checks {
 			if c.Enumerates(a.Column.Name) {
 				a.Transform, a.Link = PreserveTransform, ""
@@ -1680,6 +1699,14 @@ func adaptToTriggers(a Assignment) Assignment {
 func unrecognisedDefault(a *Assignment, c, cc ColumnInfo) bool {
 	typ := strings.ToLower(cc.Type)
 	switch {
+	case c.Enum && c.SQLType != "" && privateVocabularyType(c) && (knownColumnName(c.Name) || privateVocabularyName(c.SQLType)):
+		if !c.Nullable || inUnique(c) {
+			a.Problem = fmt.Sprintf("%s.%s has a private enum type. Choose a rule for it.", a.Table, c.Name)
+		} else {
+			a.Transform = "nullify"
+			a.Why = "The enum type names a private subject, so the column is emptied."
+		}
+		return true
 	case c.Enum:
 		a.Transform, a.Link = PreserveTransform, ""
 		a.Why = "An enum: a fixed list of names the application matches by value, which holds no free text."

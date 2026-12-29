@@ -105,7 +105,7 @@ func nameWords(name string) []string {
 			continue
 		}
 		for i := 3; i <= len(word)-3; i++ {
-			if columnWords[word[:i]] && columnWords[word[i:]] {
+			if canSplit(word[:i], word[i:]) {
 				words[index] = word[:i]
 				words = append(words, word[i:])
 				break
@@ -113,4 +113,15 @@ func nameWords(name string) []string {
 		}
 	}
 	return words
+}
+
+func canSplit(left, right string) bool {
+	// Pro and state make prostate. Subworker names a person too.
+	if left == "pro" || right == "pro" {
+		return false
+	}
+	if left == "sub" && (personNames[right] || right == "worker" || right == "editor" || right == "administrator") {
+		return false
+	}
+	return columnWords[left] && columnWords[right]
 }

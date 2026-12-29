@@ -41,7 +41,7 @@ func DraftRules(tables []Table, assignments []Assignment) []Rule {
 		// Skip drafted placeholders for platform tables. A user rule with
 		// this Why would outrank the preset and built in rules when production
 		// rows reach the table, so the placeholder must not be written.
-		if a.Why == platformTableWhy || a.vocabulary || a.codePrefix != "" {
+		if a.Why == platformTableWhy || a.vocabulary || a.codePrefix != "" || a.checkWidth {
 			continue
 		}
 		// A default child of a column this draft rewrites is left to the planner,

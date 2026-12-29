@@ -102,6 +102,8 @@ type Column struct {
 	// relationship joinable after masking.
 	Link       string
 	codePrefix string
+	// A late plus tag or IPv6 address must still fit after masking.
+	shortForm bool
 
 	// keepKeys leaves every key inside JSON as it is, and keys counts the replaced ones.
 	keepKeys bool

@@ -68,8 +68,8 @@ INSERT INTO "OrganizationBilling" VALUES ('paid');`)
 func TestVocabularyColumnTimeoutOnCopy(t *testing.T) {
 	ctx := t.Context()
 	conn, done := openLiveDatabase(t, `
-CREATE TABLE orders (status text);
-INSERT INTO orders VALUES ('paid');
+CREATE TABLE orders (status text, email varchar(30));
+INSERT INTO orders VALUES ('paid','a+t@b.test');
 CREATE TABLE tickets (priority text);
 INSERT INTO tickets VALUES ('low');`)
 	defer done()
@@ -88,12 +88,15 @@ INSERT INTO tickets VALUES ('low');`)
 	const note = "The full column check timed out."
 	require.Equal(t, "nullify", got["orders.status"].Transform)
 	require.Contains(t, got["orders.status"].Why, note)
+	require.Equal(t, "email", got["orders.email"].Transform)
+	require.Contains(t, got["orders.email"].Why, note)
 	require.Equal(t, masking.PreserveTransform, got["tickets.priority"].Transform)
-	require.Equal(t, 1, strings.Count(plan.Explain(), note))
+	require.Equal(t, 2, strings.Count(plan.Explain(), note))
 	require.NotContains(t, plan.Explain(), "paid")
 	require.NoError(t, tx.Rollback(ctx))
 	got, plan = planWithSample(t, p, nil, tables...)
 	require.Equal(t, masking.PreserveTransform, got["orders.status"].Transform)
+	require.Equal(t, "nullify", got["orders.email"].Transform)
 	require.NotContains(t, plan.Explain(), note)
 }
 

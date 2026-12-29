@@ -28,7 +28,8 @@ import (
 // 5 could erase ordinary words such as order states.
 // 6 changed even a shared business prefix on numbered codes.
 // 7 could keep the digit count of a private measurement.
-const DefaultsVersion = 8
+// 8 could keep a private status such as a failed application.
+const DefaultsVersion = 9
 
 const chunkedWhy = "The indexed table is too large for a whole table swap or has no row estimate. With string_remap the length can change and digits can become letters."
 

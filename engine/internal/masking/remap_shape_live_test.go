@@ -559,6 +559,62 @@ CREATE INDEX ON q (amount(q));`)
 	require.EqualValues(t, 5000, queryOne(t, conn, "SELECT count(*) FROM q WHERE v IS NULL AND other IS NULL"))
 }
 
+func TestBuiltinFormsOnCopy(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE indexed (ip varchar(15));
+CREATE INDEX ON indexed ((ip::inet));
+CREATE TABLE viewed (ip varchar(15));
+CREATE TABLE computed (ip varchar(15), addr inet GENERATED ALWAYS AS (ip::inet) STORED NOT NULL);
+CREATE TABLE contacts (ip varchar(15), ip_address varchar(15) NOT NULL,
+ email varchar(30), home_email varchar(30) NOT NULL, work_email varchar(30) UNIQUE);
+INSERT INTO indexed VALUES ('203.0.113.5');
+INSERT INTO viewed TABLE indexed;
+CREATE MATERIALIZED VIEW addresses AS SELECT ip::inet AS addr FROM viewed;
+INSERT INTO computed (ip) TABLE indexed;
+INSERT INTO contacts SELECT ip, ip, 'a@b.test', 'a@b.test', 'a@b.test' FROM indexed;
+CREATE TABLE mixed (ip varchar(15), email varchar(30));
+INSERT INTO mixed SELECT '203.0.113.5', 'a@b.test' FROM generate_series(1,3000);
+INSERT INTO mixed VALUES ('::1','a+t@b.test');`)
+	defer done()
+	tables, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	got, plan := planWithSample(t, masking.NewPostgresProber(conn), nil, tables...)
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	require.Equal(t, "nullify", got["mixed.ip"].Transform)
+	require.Equal(t, "nullify", got["mixed.email"].Transform)
+	require.Empty(t, masking.DraftRules(tables, []masking.Assignment{got["mixed.ip"], got["contacts.email"]}))
+	_, err = conn.Exec(ctx, `INSERT INTO contacts VALUES ('::1','::1','a+t@b.test','a+t@b.test','a+t@b.test')`)
+	require.NoError(t, err)
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	result, err := exec.Apply(ctx, conn, plan)
+	require.NoError(t, err)
+	require.False(t, result.Refused)
+	for _, tc := range []struct{ table, column, rule, input string }{
+		{"indexed", "ip", "ip", "203.0.113.5"},
+		{"viewed", "ip", "ip", "203.0.113.5"},
+		{"computed", "ip", "ip", "203.0.113.5"},
+		{"contacts", "ip", "ip", "203.0.113.5"},
+		{"contacts", "ip_address", "ip", "203.0.113.5"},
+		{"contacts", "email", "email", "a@b.test"},
+		{"contacts", "home_email", "email", "a@b.test"},
+		{"contacts", "work_email", "email", "a@b.test"},
+	} {
+		a := got[tc.table+"."+tc.column]
+		require.Equal(t, tc.rule, a.Transform, tc)
+		want := apply(t, tc.rule, masking.Column{Link: a.Link}, tc.input)
+		var count int
+		require.NoError(t, conn.QueryRow(ctx, "SELECT count(*) FROM "+tc.table+" WHERE "+tc.column+"=$1", want).Scan(&count))
+		require.Positive(t, count, tc)
+	}
+	require.EqualValues(t, 1, queryOne(t, conn, "SELECT count(*) FROM addresses, viewed WHERE addr=ip::inet"))
+	require.EqualValues(t, 2, queryOne(t, conn, `SELECT count(*) FROM contacts
+ WHERE ip::inet << inet '192.0.2.0/24' AND ip_address=ip
+ AND email ~ '^[a-z0-9]{13}@example[.]test$' AND home_email=email AND work_email=email`))
+	require.EqualValues(t, 3001, queryOne(t, conn, "SELECT count(*) FROM mixed WHERE ip IS NULL AND email IS NULL"))
+}
+
 func TestShortBuiltinCopy(t *testing.T) {
 	conn, done := openLiveDatabase(t, `
 CREATE TABLE contacts (id int PRIMARY KEY, workemail varchar(20) NOT NULL, work_email varchar(30) NOT NULL UNIQUE,

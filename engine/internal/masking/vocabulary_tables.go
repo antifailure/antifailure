@@ -3,12 +3,15 @@ package masking
 import "strings"
 
 type vocabularySubject struct {
-	private, person, payment bool
+	private, person bool
 	// known means that a name says so, here or behind the keys. An unknown
 	// name also makes a table private, but only for its direct neighbours.
 	known   bool
 	checked bool
 }
+
+var businessNames = setOf(`account billing booking cart checkout delivery document event invoice
+item order payment product project purchase refund session shipment subscription team ticket`)
 
 func (s *vocabularySubject) include(schema, table string) {
 	if !knownName(table, personNames) || privateVocabularyName(table) ||
@@ -18,21 +21,33 @@ func (s *vocabularySubject) include(schema, table string) {
 	if privateVocabularyName(table) || privateVocabularyName(schema) {
 		s.known = true
 	}
-	for _, word := range nameWords(table) {
+	person, business := false, true
+	words := nameWords(table)
+	for _, word := range words {
 		singular := singularize(word)
-		s.payment = s.payment || singular == "payment"
-		s.person = s.person || personNames[word] || personNames[singular]
+		if personNames[word] || personNames[singular] {
+			if person {
+				business = false
+			}
+			person = true
+		} else if !businessNames[singular] {
+			business = false
+		}
+	}
+	s.person = s.person || person
+	if person && len(words) > 1 && !business {
+		s.private = true
 	}
 }
 
 // Read each table before following keys so catalog order cannot matter.
-func vocabularySubjects(tables []Table) map[string]vocabularySubject {
+func vocabularySubjects(tables []Table, overrides ...Rule) map[string]vocabularySubject {
 	own := make(map[string]vocabularySubject, len(tables))
 	for _, t := range tables {
 		s := t.subject
 		s.include(t.Schema, t.Name)
 		for _, c := range t.Columns {
-			if privateVocabularyName(c.Name) {
+			if privateVocabularyType(c) || privateVocabularyName(c.Name) && !maskedDetail(t, c, overrides) {
 				s.private = true
 				break
 			}
@@ -48,7 +63,7 @@ func vocabularySubjects(tables []Table) map[string]vocabularySubject {
 			if s.known {
 				continue
 			}
-			eachParent(t, func(ref Reference) {
+			eachParent(t, own, func(ref Reference) {
 				s.known = s.known || parentSubject(own, ref).known
 			})
 			if s.known {
@@ -58,6 +73,36 @@ func vocabularySubjects(tables []Table) map[string]vocabularySubject {
 		}
 	}
 	return own
+}
+
+// A masked address or password says who uses the account. It says
+// nothing about an order. A private subject like patient still counts.
+func maskedDetail(t Table, c ColumnInfo, overrides []Rule) bool {
+	cc := canonical(t, c)
+	if c.Generated || !plainText(t, c, cc) {
+		return false
+	}
+	for _, r := range overrides {
+		if _, ok := r.matches(t, cc); ok && r.Transform == PreserveTransform {
+			return false
+		}
+	}
+	name := builtinName(c.Name)
+	for _, r := range DefaultRules() {
+		if r.Transform == PreserveTransform || r.Type != "" && !strings.EqualFold(r.Type, cc.Type) {
+			continue
+		}
+		if name == r.Column {
+			return true
+		}
+		if suffix, glob := strings.CutPrefix(r.Column, "*"); glob {
+			if prefix, ok := strings.CutSuffix(name, suffix); ok && knownColumnName(prefix) && !privateVocabularyName(prefix) {
+				return true
+			}
+		}
+	}
+	// The default for private text also empties a shipping address.
+	return snakeName(name) == "shipping_address"
 }
 
 func parentSubject(own map[string]vocabularySubject, ref Reference) vocabularySubject {
@@ -78,7 +123,7 @@ func tableSubject(t Table, own map[string]vocabularySubject) vocabularySubject {
 	}
 	s := own[t.String()]
 	s.checked = true
-	eachParent(t, func(ref Reference) {
+	eachParent(t, own, func(ref Reference) {
 		parent := parentSubject(own, ref)
 		if parent.private {
 			s.private = true
@@ -90,21 +135,36 @@ func tableSubject(t Table, own map[string]vocabularySubject) vocabularySubject {
 	return s
 }
 
-func eachParent(t Table, visit func(Reference)) {
+func eachParent(t Table, own map[string]vocabularySubject, visit func(Reference)) {
+	declared := map[string]bool{}
 	for _, ref := range t.References {
 		visit(ref)
+		for _, name := range ref.ChildColumns {
+			declared[name] = true
+		}
 	}
 	for _, ref := range t.partitionReferences {
 		visit(ref)
 	}
-	if len(t.References) > 0 {
-		return
-	}
 	for _, c := range t.Columns {
-		if c.ForeignKey == "" {
+		if declared[c.Name] {
 			continue
 		}
-		for _, ref := range keysOf(Assignment{Table: t, Column: c}) {
+		if c.ForeignKey != "" {
+			for _, ref := range keysOf(Assignment{Column: c}) {
+				visit(ref)
+			}
+			continue
+		}
+		// Use the name only for privacy. Never invent a join for the writer.
+		name, ok := strings.CutSuffix(snakeName(c.Name), "_id")
+		if !ok {
+			continue
+		}
+		ref := Reference{Parent: t.Schema + "." + name, ChildColumns: []string{c.Name}}
+		visit(ref)
+		if _, ok := own[ref.Parent+"s"]; ok {
+			ref.Parent += "s"
 			visit(ref)
 		}
 	}

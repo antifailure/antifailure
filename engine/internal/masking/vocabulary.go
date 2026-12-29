@@ -65,7 +65,7 @@ func draftedVocabularyRule(r Rule) bool {
 var privateSubjects = setOf(`patient hospital clinic doctor nurse debt loan arrears bankruptcy
 foreclosure creditworthiness delinquency defaulted family spouse death deceased crime arrest
 prison conviction belief vote election dismissal
-depression anxiety cancer psychiatric psychiatry psychology stress pain
+depression anxiety cancer tumor psychiatric psychiatry psychology stress pain
 glucose cholesterol alcohol addiction substance probation parole custody risk
 password passwd passphrase pwd credential secret token apikey security answer`)
 
@@ -108,7 +108,11 @@ func privateVocabulary(t Table, c ColumnInfo) bool {
 	if c.Type == "USER-DEFINED" && bareTypeName(c.SQLType) != "citext" && bareTypeName(c.DomainBase) != "citext" {
 		return true
 	}
-	return tableSubject(t, nil).private || privateVocabularyName(c.Name)
+	return tableSubject(t, nil).private || privateVocabularyName(c.Name) || privateVocabularyType(c)
+}
+
+func privateVocabularyType(c ColumnInfo) bool {
+	return (c.Domain || c.Enum) && (!knownColumnName(c.SQLType) || privateVocabularyName(c.SQLType))
 }
 
 func privateVocabularyName(name string) bool {
@@ -229,22 +233,18 @@ func ordinaryEvidence(p CheckProber, a *Assignment, cc ColumnInfo) bool {
 	words := wordsForColumn(c.Name)
 	subject := tableSubject(t, nil)
 	for _, row := range rows {
-		if len(row) != 1 || row[0] == nil || !ordinaryForRow(subject, c.Name, string(row[0]), words) {
+		if len(row) != 1 || row[0] == nil || !ordinaryForRow(subject, string(row[0]), words) {
 			return false
 		}
 	}
 	return true
 }
 
-func ordinaryForRow(s vocabularySubject, column, value string, words map[string]bool) bool {
-	if !ordinaryValue(value, words) {
+func ordinaryForRow(s vocabularySubject, value string, words map[string]bool) bool {
+	if s.person && strings.Contains(strings.ToLower(value), "failed") {
 		return false
 	}
-	lower := strings.ToLower(value)
-	if !s.person || !strings.Contains(lower, "failed") {
-		return true
-	}
-	return !s.payment && !strings.Contains(snakeName(column), "payment") && !strings.Contains(lower, "payment")
+	return ordinaryValue(value, words)
 }
 
 // Check the spelling before folding case. An accent, an extra separator

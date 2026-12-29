@@ -13,13 +13,21 @@ package masking
 // defence if an application under test somehow reaches a real mail provider.
 const syntheticDomain = "example.test"
 
-// Room for a replacement that can grow. A sample can miss a plus tag,
-// a long name or an IPv6 address.
+const shortEmail = emailLocal + len("@") + len(syntheticDomain)
+
+var shortBuiltin = map[string]struct {
+	width int
+	mark  string
+}{
+	"email": {shortEmail, "+"},
+	"ip":    {len(fakeIPv4(255)), ":"},
+}
+
 var builtinWidth = map[string]int{
 	"string_remap": remapShort,
-	"email":        13 + len("+xxxx@") + len(syntheticDomain),
+	"email":        shortEmail + len("+") + emailTag,
 	"url":          len("postgresql://") + 13 + 1 + len(syntheticDomain),
-	"ip":           len("2001:db8:0000:0000:0000:0000:0000:0000"),
+	"ip":           len(fakeIPv6(make([]byte, 12))),
 	"username":     longest(givenNames) + 1 + 8,
 	"first_name":   longest(givenNames),
 	"last_name":    longest(familyNames),
