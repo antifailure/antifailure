@@ -73,7 +73,7 @@ func TestADatabaseIsMarkedByItsCheckout(t *testing.T) {
 	cli, err := client.New(client.WithHost(d.URL), client.WithAPIVersion("1.44"))
 	require.NoError(t, err)
 	defer func() { _ = cli.Close() }()
-	p := &Provider{cli: cli, clock: clock.New(), ports: dockerutil.NewPortAllocator(42000), owner: &dockerutil.Owner{Hash: "mine"}}
+	p := &Provider{cli: cli, clock: clock.New(), ports: dockerutil.NewPortAllocator(42000, cli.ContainerList), owner: &dockerutil.Owner{Hash: "mine"}}
 	_, err = p.Branch(ctx, "gv_1", "shop-main-abc123")
 	require.Error(t, err)
 	_, err = p.ensureStorage(ctx, "shop-main-abc123", "image")
@@ -83,4 +83,24 @@ func TestADatabaseIsMarkedByItsCheckout(t *testing.T) {
 	for _, labels := range d.Asked() {
 		require.Equal(t, "mine", labels[dockerutil.LabelOwner], labels[LabelKind])
 	}
+}
+
+func TestDatabaseLabelsItsHostPortBeforeStart(t *testing.T) {
+	d := fakes.NewDaemon(t, fakes.Held{Kind: "containers", Name: "test-other", Stopped: true,
+		Labels: map[string]string{LabelManaged: "true", dockerutil.LabelHostPort: "42000"}})
+	t.Setenv("DOCKER_HOST", "tcp"+d.URL[len("http"):])
+	t.Setenv("DOCKER_API_VERSION", "1.44")
+	t.Setenv("DOCKER_TLS_VERIFY", "")
+	p, err := New(Options{PortFrom: 42000})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = p.Close() })
+	_, err = p.Branch(t.Context(), "gv_1", "test-port")
+	require.ErrorContains(t, err, "this daemon creates nothing")
+	require.Len(t, d.Asked(), 1)
+	require.Len(t, d.HostPorts(), 1)
+	port := d.HostPorts()[0]
+	require.NotEmpty(t, port)
+	require.NotEqual(t, "42000", port)
+	require.True(t, dockerutil.IsOurs(d.Asked()[0]))
+	require.Equal(t, port, d.Asked()[0][dockerutil.LabelHostPort])
 }

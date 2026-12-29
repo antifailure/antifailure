@@ -144,7 +144,7 @@ func New(opts Options) (*Runtime, error) {
 	}
 	return &Runtime{
 		cli: cli, clock: opts.Clock, redactor: opts.Redactor, getenv: opts.Getenv,
-		ports:        dockerutil.NewPortAllocator(opts.PortFrom),
+		ports:        dockerutil.NewPortAllocator(opts.PortFrom, cli.ContainerList),
 		readyTimeout: opts.ReadyTimeout,
 		ttl:          opts.TTL,
 		owner:        opts.Owner,

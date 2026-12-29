@@ -215,7 +215,7 @@ func New(opts Options) (*Provider, error) {
 		image: opts.Image, branchImage: opts.BranchImage,
 		extensions: opts.Extensions, preload: opts.PreloadLibraries,
 		storageBytes: opts.StorageBytes,
-		ports:        dockerutil.NewPortAllocator(opts.PortFrom),
+		ports:        dockerutil.NewPortAllocator(opts.PortFrom, cli.ContainerList),
 		project:      opts.Project,
 		owner:        opts.Owner,
 	}, nil
@@ -376,6 +376,8 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	changes := []string{
 		`LABEL ` + LabelManaged + `=` + dockerutil.ManagedValue,
 		`LABEL ` + LabelKind + `=golden`,
+		// A storage helper made from this image publishes no port.
+		`LABEL ` + dockerutil.LabelHostPort + `=""`,
 		// The candidate's own password, which the commit would otherwise keep
 		// in the golden's configuration.
 		`ENV POSTGRES_PASSWORD=`,
@@ -1196,7 +1198,7 @@ func publishedPort(ports network.PortMap) (int, error) {
 // freePort delegates to the shared allocator, which remembers what this
 // process handed out so that two branches created in one run cannot be given
 // the same port between the probe and the bind.
-func (p *Provider) freePort() (int, error) { return p.ports.Free() }
+func (p *Provider) freePort(ctx context.Context) (int, error) { return p.ports.Free(ctx) }
 
 // AttachToNetwork connects a branch's container to a network under an alias.
 //

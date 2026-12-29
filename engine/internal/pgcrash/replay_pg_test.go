@@ -13,6 +13,7 @@ import (
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/fault"
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 )
@@ -188,7 +189,7 @@ func TestRecovery_AReplayThatLostFlushedLogIsShort(t *testing.T) {
 	require.NoError(t, err)
 	waitStopped(t, cli, db.id)
 	zeroFrom(t, cli, db.id, pgData+"/pg_wal/"+cutFile, cutOffset)
-	_, err = cli.ContainerStart(ctx, db.id, client.ContainerStartOptions{})
+	err = dockerutil.StartAgain(ctx, cli, db.id)
 	require.NoError(t, err)
 
 	r := judgeAfterRecovery(t, cli, db, since, flush, 9)

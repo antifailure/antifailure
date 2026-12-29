@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/moby/moby/api/types/container"
@@ -50,28 +51,34 @@ func (d *takenPort) ContainerStart(context.Context, string, client.ContainerStar
 }
 
 func TestAStoppedContainerWaitsForItsPort(t *testing.T) {
-	was := portWait
-	portWait = time.Millisecond
-	t.Cleanup(func() { portWait = was })
-	taken := errors.New("failed to bind host port 127.0.0.1:43002/tcp: address already in use")
-	start := func(ctx context.Context, d *takenPort) error {
-		return (&Injector{cli: d}).startUndo(Container{ID: "db"})(ctx)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		taken := errors.New("failed to bind host port 127.0.0.1:43002/tcp: address already in use")
+		start := func(ctx context.Context, d *takenPort) error {
+			return (&Injector{cli: d}).startUndo(Container{ID: "db"})(ctx)
+		}
 
-	d := &takenPort{refusals: 3, why: taken}
-	require.NoError(t, start(t.Context(), d))
-	require.Equal(t, 4, d.starts)
+		d := &takenPort{refusals: 3, why: taken}
+		require.NoError(t, start(t.Context(), d))
+		require.Equal(t, 4, d.starts)
 
-	d = &takenPort{refusals: 1000, why: taken}
-	require.ErrorIs(t, start(t.Context(), d), taken, "a port that stays taken is said")
-	require.Equal(t, portTries+1, d.starts)
+		before := time.Now()
+		d = &takenPort{refusals: 1000, why: taken}
+		require.ErrorIs(t, start(t.Context(), d), taken, "a port that stays taken is said")
+		require.Equal(t, 21, d.starts)
+		require.Equal(t, 10*time.Second, time.Since(before))
 
-	d = &takenPort{refusals: 1000, why: errors.New("no such image")}
-	require.Error(t, start(t.Context(), d))
-	require.Equal(t, 1, d.starts, "nothing else gets better by waiting")
+		d = &takenPort{refusals: 1000, why: errors.New("no such image")}
+		require.Error(t, start(t.Context(), d))
+		require.Equal(t, 1, d.starts, "nothing else gets better by waiting")
 
-	portWait = time.Hour
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	require.ErrorIs(t, start(ctx, &takenPort{refusals: 1000, why: taken}), context.Canceled)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.AfterFunc(100*time.Millisecond, cancel)
+		d = &takenPort{refusals: 1000, why: taken}
+		err := start(ctx, d)
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, err, taken)
+		require.Equal(t, 1, d.starts)
+		require.ErrorIs(t, start(ctx, &takenPort{refusals: 1000, why: taken}), context.Canceled)
+	})
 }

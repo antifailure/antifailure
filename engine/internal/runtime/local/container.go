@@ -488,18 +488,13 @@ func (r *Runtime) startIngress(
 		return 0, err
 	}
 
-	// Falling back to allocating one here keeps a caller that did not reserve
-	// working.
-	hostPort, reserved := r.publicPort(spec, s.Name)
+	preferred, _ := r.publicPort(spec, s.Name)
 	for attempt := 0; ; attempt++ {
-		if !reserved {
-			var err error
-			hostPort, err = r.ports.Free()
-			if err != nil {
-				return 0, err
-			}
+		hostPort, err := r.ports.Prefer(ctx, preferred)
+		if err != nil {
+			return 0, err
 		}
-		err := r.createIngress(ctx, spec, s, nets, name, hostPort, within)
+		err = r.createIngress(ctx, spec, s, nets, name, hostPort, within)
 		if err == nil {
 			// Written back so that the caller's own record of the address, and
 			// every service created after this one, name the port the daemon
@@ -518,7 +513,7 @@ func (r *Runtime) startIngress(
 		if attempt >= dockerutil.PortRetries {
 			return 0, err
 		}
-		reserved = false
+		preferred = 0
 	}
 }
 
@@ -560,13 +555,7 @@ func (r *Runtime) createIngress(
 		},
 		HostConfig: &container.HostConfig{
 			RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
-			PortBindings: network.PortMap{port: []network.PortBinding{{
-				// Loopback only. Publishing on every interface would put an
-				// environment holding a copy of production data on whatever
-				// network the laptop happens to be joined to, which for a
-				// laptop is a coffee shop.
-				HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(hostPort),
-			}}},
+			PortBindings:  dockerutil.LoopbackBinding(labels, port, hostPort),
 		},
 		NetworkingConfig: &network.NetworkingConfig{
 			EndpointsConfig: map[string]*network.EndpointSettings{nets.edge: {}},

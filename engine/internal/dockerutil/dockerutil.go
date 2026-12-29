@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,6 +31,7 @@ import (
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
@@ -150,6 +152,8 @@ const (
 	LabelPreload = "dev.antifailure.preload"
 	// LabelService is the manifest service name a container runs.
 	LabelService = "dev.antifailure.service"
+	// LabelHostPort survives a stop, when Docker no longer lists the binding.
+	LabelHostPort = "dev.antifailure.host-port"
 	// LabelServiceKind is web, worker, or cron.
 	//
 	// Recorded rather than inferred. Status used to decide a service was web
@@ -388,25 +392,29 @@ func AwaitExit(ctx context.Context, cli *client.Client, id string) (int64, error
 	}
 }
 
-// PortAllocator hands out free localhost ports.
-//
-// Probing for a free port and then binding it is a race with everything else
-// on the machine, and the window is small enough that it almost never fires in
-// testing and fires regularly in a build that starts six containers at once.
-// Remembering what this process handed out closes the half of the race we can
-// close; the other half is the caller retrying on a bind failure, which is
-// what IsPortTaken and PortRetries below are for. Both callers do it: the
-// database provider around its container start, and the local runtime around
-// the forwarder's.
+// LoopbackBinding records the same port that Docker will bind. Only this
+// machine should be able to reach a copy of production data.
+func LoopbackBinding(labels map[string]string, port network.Port, hostPort int) network.PortMap {
+	labels[LabelHostPort] = strconv.Itoa(hostPort)
+	return network.PortMap{port: []network.PortBinding{{
+		HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: labels[LabelHostPort],
+	}}}
+}
+
+type listContainers func(context.Context, client.ContainerListOptions) (client.ContainerListResult, error)
+
+// PortAllocator remembers this process's choices until Docker can bind them.
+// Another process can still win the race, so callers retry a lost bind.
 type PortAllocator struct {
 	mu    sync.Mutex
 	from  int
 	taken map[int]bool
+	list  listContainers
 }
 
 // DefaultPortFrom is where allocation starts when nothing moves it.
 //
-// It is above the ephemeral range on macOS and Windows, which both hand out
+// It is below the ephemeral range on macOS and Windows, which both hand out
 // 49152 upwards, so an allocation there cannot collide with an outbound
 // connection somebody else made. It is INSIDE Linux's, which is 32768 to 60999
 // by default and has no gap above it wide enough to sit in, so on Linux, which
@@ -474,22 +482,73 @@ func IsPortTaken(err error) bool {
 		strings.Contains(msg, "address already in use")
 }
 
+type containerStarter interface {
+	ContainerStart(context.Context, string, client.ContainerStartOptions) (client.ContainerStartResult, error)
+}
+
+// StartAgain gives a passing connection time to close. Clients already
+// know this container's address, so we cannot pick another port.
+func StartAgain(ctx context.Context, cli containerStarter, id string) error {
+	until := time.Now().Add(10 * time.Second)
+	for {
+		_, err := cli.ContainerStart(ctx, id, client.ContainerStartOptions{})
+		if !IsPortTaken(err) || !time.Now().Before(until) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(min(500*time.Millisecond, time.Until(until))):
+		}
+	}
+}
+
 // maxPort is the last number that can be a TCP port.
 const maxPort = 65535
 
 // NewPortAllocator returns an allocator starting at from, or at the default.
-func NewPortAllocator(from int) *PortAllocator {
+func NewPortAllocator(from int, list listContainers) *PortAllocator {
 	if from <= 0 {
 		from = DefaultPortFrom
 	}
-	return &PortAllocator{from: from, taken: map[int]bool{}}
+	return &PortAllocator{from: from, taken: map[int]bool{}, list: list}
 }
 
-// Free returns a port nothing is listening on, or an error naming the range it
-// searched.
-func (a *PortAllocator) Free() (int, error) {
+// A container needs its port both before its first start and during an outage.
+// A failed list leaves the usual listen probe and bind retries in place.
+func (a *PortAllocator) stoppedPorts(ctx context.Context) map[int]bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	list, err := a.list(ctx, client.ContainerListOptions{All: true, Filters: Filter()})
+	if err != nil {
+		return nil
+	}
+	held := make(map[int]bool)
+	for _, c := range list.Items {
+		if c.State == "running" || !IsOurs(c.Labels) {
+			continue
+		}
+		if p, err := strconv.Atoi(c.Labels[LabelHostPort]); err == nil && p > 0 && p <= maxPort {
+			held[p] = true
+		}
+	}
+	return held
+}
+
+// Free returns a free loopback port or an error naming the range it searched.
+func (a *PortAllocator) Free(ctx context.Context) (int, error) {
+	return a.Prefer(ctx, 0)
+}
+
+// Prefer tries a caller's reservation first unless another container needs it.
+func (a *PortAllocator) Prefer(ctx context.Context, preferred int) (int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	held := a.stoppedPorts(ctx)
+	if preferred > 0 && preferred <= maxPort && !held[preferred] && !a.taken[preferred] {
+		a.taken[preferred] = true
+		return preferred, nil
+	}
 	const span = 2000
 	// Clamped to the port space. Without this, an allocator started near the
 	// top spends its whole search on numbers that cannot be a port, and
@@ -503,7 +562,7 @@ func (a *PortAllocator) Free() (int, error) {
 			"range", fmt.Sprintf("%d-%d", a.from, a.from+span))
 	}
 	for p := a.from; p < end; p++ {
-		if a.taken[p] {
+		if a.taken[p] || held[p] {
 			continue
 		}
 		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))

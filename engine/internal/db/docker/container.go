@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -115,7 +114,7 @@ func (p *Provider) startWithRetry(
 		return started{}, err
 	}
 
-	port, err := p.freePort()
+	port, err := p.freePort(ctx)
 	if err != nil {
 		return started{}, err
 	}
@@ -144,7 +143,7 @@ func (p *Provider) startWithRetry(
 		cmd = append(cmd, "-c", "fsync=off", "-c", "full_page_writes=off")
 	}
 
-	hostPort := network.MustParsePort("5432/tcp")
+	sqlPort := network.MustParsePort("5432/tcp")
 	// A create that was never sent cannot produce a container later, so an
 	// interrupt before the request goes out has nothing to wait for.
 	sent := ctx.Err() == nil
@@ -169,7 +168,7 @@ func (p *Provider) startWithRetry(
 				"POSTGRES_DB=antifailure",
 				"PGDATA=" + dataDir,
 			},
-			ExposedPorts: network.PortSet{hostPort: struct{}{}},
+			ExposedPorts: network.PortSet{sqlPort: struct{}{}},
 			Healthcheck: &container.HealthConfig{
 				Test:     []string{"CMD-SHELL", "pg_isready -U antifailure -d antifailure"},
 				Interval: time.Second,
@@ -178,12 +177,8 @@ func (p *Provider) startWithRetry(
 			},
 		},
 		HostConfig: &container.HostConfig{
-			Binds: binds,
-			PortBindings: network.PortMap{hostPort: []network.PortBinding{{
-				// Loopback only, so nothing outside this machine reaches it.
-				HostIP:   netip.MustParseAddr("127.0.0.1"),
-				HostPort: strconv.Itoa(port),
-			}}},
+			Binds:        binds,
+			PortBindings: dockerutil.LoopbackBinding(all, sqlPort, port),
 			// The container is removed when it stops, so a crashed run leaves
 			// no stopped container to accumulate.
 			AutoRemove:    false,

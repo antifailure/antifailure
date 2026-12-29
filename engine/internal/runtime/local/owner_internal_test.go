@@ -29,7 +29,7 @@ func runtimeOf(t *testing.T, d *fakes.Daemon, owner string) *Runtime {
 	cli, err := client.New(client.WithHost(d.URL), client.WithAPIVersion("1.44"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = cli.Close() })
-	return &Runtime{cli: cli, clock: clock.New(), ports: dockerutil.NewPortAllocator(41000),
+	return &Runtime{cli: cli, clock: clock.New(), ports: dockerutil.NewPortAllocator(41000, cli.ContainerList),
 		owner: &dockerutil.Owner{Hash: owner, Folder: func(hash string) string {
 			return map[string]string{"theirs": "/work/theirs"}[hash]
 		}}}
@@ -172,5 +172,37 @@ func TestANetworkThatAppearsDuringTheStartIsChecked(t *testing.T) {
 			continue
 		}
 		require.ErrorIs(t, err, want)
+	}
+}
+
+func TestForwardersLabelTheirHostPortsBeforeStart(t *testing.T) {
+	nets := networks{inner: "inner", edge: "edge"}
+	web := provider.ServiceSpec{Name: "web", Kind: "web", Port: 3000}
+	for _, name := range []string{"ingress", "reserved", "seed"} {
+		t.Run(name, func(t *testing.T) {
+			other := heldBy("theirs", "containers", "test-other", dockerutil.KindBranch)
+			other.Stopped = true
+			other.Labels[dockerutil.LabelHostPort] = "41000"
+			d := fakes.NewDaemon(t, other, heldBy("mine", "networks", "inner", dockerutil.KindNetwork))
+			r := runtimeOf(t, d, "mine")
+			var err error
+			if name == "seed" {
+				_, _, err = r.startSeedForwarder(t.Context(), sharedEnv, nets, "test-seed")
+			} else {
+				spec := provider.EnvSpec{EnvID: sharedEnv}
+				if name == "reserved" {
+					spec.PublicPorts = map[string]int{"web": 41000}
+				}
+				_, err = r.startIngress(t.Context(), spec, web, nets, func(string, string) error { return nil })
+			}
+			require.ErrorContains(t, err, "this daemon creates nothing")
+			require.Len(t, d.Asked(), 1)
+			require.Len(t, d.HostPorts(), 1)
+			port := d.HostPorts()[0]
+			require.NotEmpty(t, port)
+			require.NotEqual(t, "41000", port)
+			require.True(t, dockerutil.IsOurs(d.Asked()[0]))
+			require.Equal(t, port, d.Asked()[0][dockerutil.LabelHostPort])
+		})
 	}
 }

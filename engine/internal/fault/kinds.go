@@ -2,7 +2,6 @@ package fault
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -122,28 +121,12 @@ func (i *Injector) startUndo(c Container) func(context.Context) error {
 		if i.running(ctx, c.ID) {
 			return nil
 		}
-		_, err := i.cli.ContainerStart(ctx, c.ID, client.ContainerStartOptions{})
-		for n := 0; n < portTries && dockerutil.IsPortTaken(err); n++ {
-			select {
-			case <-ctx.Done():
-				return fmt.Errorf("fault: starting %s again: %w", name(c), errors.Join(err, ctx.Err()))
-			case <-time.After(portWait):
-			}
-			_, err = i.cli.ContainerStart(ctx, c.ID, client.ContainerStartOptions{})
-		}
-		if err != nil {
+		if err := dockerutil.StartAgain(ctx, i.cli, c.ID); err != nil {
 			return fmt.Errorf("fault: starting %s again: %w", name(c), err)
 		}
 		return nil
 	}
 }
-
-// A stopped container gives its port back, and another program can take it for a
-// moment, such as one that looks for a free port by trying it. The container has to get
-// the same port again, because its address was already given out.
-const portTries = 20
-
-var portWait = 500 * time.Millisecond
 
 // containerPause freezes every process in the container. The undo thaws it.
 func (i *Injector) containerPause(ctx context.Context, c Container, f Fault) (string, func(context.Context) error, error) {
