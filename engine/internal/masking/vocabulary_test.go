@@ -318,11 +318,15 @@ func TestVocabularyProbeFailure(t *testing.T) {
 CREATE VIEW slow_codes AS SELECT 'US'::text AS country_code FROM pg_sleep(0.2);
 CREATE VIEW bad_codes AS SELECT (1/(i-i))::text AS country_code FROM generate_series(1,1) i;`)
 	defer done()
-	p := masking.NewPostgresProberWithTimeout(conn, 30*time.Millisecond)
 	for _, name := range []string{"slow_codes", "bad_codes"} {
+		p := masking.NewPostgresProber(conn)
+		if name == "slow_codes" {
+			p = masking.NewPostgresProberWithTimeout(conn, 30*time.Millisecond)
+		}
 		tables := []masking.Table{tableOf("public", name, textCol("country_code"))}
 		a := assignIn(t, nil, p, tables, "public", name, "country_code")
 		require.Equal(t, "nullify", a.Transform)
+		require.Equal(t, name == "slow_codes", strings.Contains(a.Why, "The full column check timed out."))
 		require.NotContains(t, a.Why+a.Problem, "US")
 		require.NotContains(t, a.Why+a.Problem, "division by zero")
 		// A failed proof must also leave the connection usable.

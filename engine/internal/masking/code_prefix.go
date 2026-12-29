@@ -20,7 +20,7 @@ func businessPrefix(prefix string) bool {
 		(prefix == word || prefix == strings.ToUpper(word))
 }
 
-func prefixEvidence(p CheckProber, a Assignment) bool {
+func prefixEvidence(p CheckProber, a *Assignment) bool {
 	t, c := a.Table, a.Column
 	if a.sampledPrefix == "" || privateVocabulary(t, c) || !knownName(c.Name, codeNames) {
 		return false
@@ -36,7 +36,7 @@ func prefixEvidence(p CheckProber, a Assignment) bool {
 HAVING bool_and(prefix = $3::text)
    AND (count(*) - count(prefix)) * 100 <= count(*) * %[3]d`,
 		quoteIdent(c.Name), alone(t)+t.Qualified(), maxNonCodePercent)
-	rows := columnEvidence(p, query, []byte(t.Qualified()), []byte(`^([A-Za-z]{0,6})`+codeTail), []byte(a.sampledPrefix))
+	rows := a.columnEvidence(p, query, []byte(t.Qualified()), []byte(`^([A-Za-z]{0,6})`+codeTail), []byte(a.sampledPrefix))
 	return len(rows) == 1
 }
 
@@ -44,12 +44,13 @@ HAVING bool_and(prefix = $3::text)
 // own assignment. One missing proof rules out the whole chain.
 func (rs *RuleSet) keepCodePrefixes(out []Assignment) {
 	shared := map[string]string{}
-	for _, a := range out {
+	for i := range out {
+		a := &out[i]
 		if a.Transform != shapeRemap {
 			continue
 		}
 		prefix, seen := shared[a.Link]
-		if a.savedShape || !candidate(a) || seen && prefix != a.sampledPrefix || !prefixEvidence(rs.prober, a) {
+		if a.savedShape || !candidate(*a) || seen && prefix != a.sampledPrefix || !prefixEvidence(rs.prober, a) {
 			shared[a.Link] = ""
 			continue
 		}
@@ -60,7 +61,7 @@ func (rs *RuleSet) keepCodePrefixes(out []Assignment) {
 			if len(checks) == 0 {
 				checks = domainCheck(a.Column)
 			}
-			winner, _, _ := proveChecks(context.Background(), rs.prober, a, canonical(a.Table, a.Column), checks, rs.probeKey)
+			winner, _, _ := proveChecks(context.Background(), rs.prober, *a, canonical(a.Table, a.Column), checks, rs.probeKey)
 			if winner != shapeRemap {
 				a.codePrefix = ""
 			}

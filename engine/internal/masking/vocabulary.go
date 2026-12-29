@@ -2,6 +2,7 @@ package masking
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -107,15 +108,15 @@ func privateVocabulary(t Table, c ColumnInfo) bool {
 	if c.Type == "USER-DEFINED" && bareTypeName(c.SQLType) != "citext" && bareTypeName(c.DomainBase) != "citext" {
 		return true
 	}
-	return t.privateRelative || privateVocabularyName(t.Schema) || privateVocabularyName(t.Name) ||
-		privateVocabularyName(c.Name)
+	return tableSubject(t, nil).private || privateVocabularyName(c.Name)
 }
 
 func privateVocabularyName(name string) bool {
-	if privateTextName(name) {
+	normalized := snakeName(name)
+	if privateTextName(name) || strings.Contains(strings.ReplaceAll(normalized, "_", ""), "credit") {
 		return true
 	}
-	for _, word := range strings.FieldsFunc(snakeName(name), func(r rune) bool { return r < 'a' || r > 'z' }) {
+	for _, word := range strings.FieldsFunc(normalized, func(r rune) bool { return r < 'a' || r > 'z' }) {
 		singular := singularize(word)
 		if privateSubjects[word] || privateSubjects[singular] || privateWords[singular] || foldedPrivate(word, true) {
 			return true
@@ -127,7 +128,8 @@ func privateVocabularyName(name string) bool {
 // A sample can disprove membership, but only the database can prove it.
 // Compare text byte for byte, even for citext and case-insensitive indexes.
 // A row policy that hides part of the table also invalidates the proof.
-func vocabularyEvidence(p CheckProber, t Table, c ColumnInfo, kind string) (string, bool) {
+func vocabularyEvidence(p CheckProber, a *Assignment, kind string) (string, bool) {
+	t, c := a.Table, a.Column
 	db, ok := p.(*postgresProber)
 	if !ok || db == nil || db.conn == nil {
 		return "", false
@@ -151,7 +153,7 @@ func vocabularyEvidence(p CheckProber, t Table, c ColumnInfo, kind string) (stri
    AND NOT EXISTS (SELECT FROM %[1]s WHERE %[2]s IS NOT NULL
                    AND %[2]s::text COLLATE "C" <> ALL($1::text[]))`, from, col)
 		rows, err := db.sampleValues(ctx, query, 2, false, allowed, t.Qualified())
-		if err != nil || len(rows) != 1 {
+		if a.readFailed(err) || len(rows) != 1 {
 			return "", false
 		}
 	case "time zone", "locale":
@@ -162,7 +164,7 @@ func vocabularyEvidence(p CheckProber, t Table, c ColumnInfo, kind string) (stri
  FROM %s WHERE %s IS NOT NULL AND NOT pg_catalog.row_security_active($1::text::regclass)
  LIMIT %d`, col, from, col, limit+1)
 		values, err := db.sampleValues(ctx, query, limit+1, false, t.Qualified())
-		if err != nil || len(values) == 0 || len(values) > limit {
+		if a.readFailed(err) || len(values) == 0 || len(values) > limit {
 			return "", false
 		}
 		for _, v := range values {
@@ -176,9 +178,19 @@ func vocabularyEvidence(p CheckProber, t Table, c ColumnInfo, kind string) (stri
 	return "Every non-null value is a standard " + kind + ".", true
 }
 
+func (a *Assignment) readFailed(err error) bool {
+	if err == nil {
+		return false
+	}
+	if sqlState(err) == "SQLSTATE 57014" || errors.Is(err, errStatementTimeout) || errors.Is(err, context.DeadlineExceeded) {
+		a.readTimedOut = true
+	}
+	return true
+}
+
 // Run the proof in one read-only round trip. Never join a caller's
 // transaction or put a failed query or its values in a message.
-func columnEvidence(p CheckProber, query string, args ...[]byte) [][][]byte {
+func (a *Assignment) columnEvidence(p CheckProber, query string, args ...[]byte) [][][]byte {
 	db, ok := p.(*postgresProber)
 	if !ok || db == nil || db.conn == nil || db.timeout.Milliseconds() < 1 {
 		return nil
@@ -193,13 +205,14 @@ func columnEvidence(p CheckProber, query string, args ...[]byte) [][][]byte {
  pg_catalog.set_config('statement_timeout', $1, true)`, [][]byte{ms}, nil, nil, nil)
 	batch.ExecParams(query, args, nil, nil, nil)
 	results, err := conn.ExecBatch(context.Background(), &batch).ReadAll()
-	if err != nil || len(results) != 2 || results[0].Err != nil || results[1].Err != nil {
+	if a.readFailed(err) || len(results) != 2 || a.readFailed(results[0].Err) || a.readFailed(results[1].Err) {
 		return nil
 	}
 	return results[1].Rows
 }
 
-func ordinaryEvidence(p CheckProber, t Table, c, cc ColumnInfo) bool {
+func ordinaryEvidence(p CheckProber, a *Assignment, cc ColumnInfo) bool {
+	t, c := a.Table, a.Column
 	if !ordinaryColumn(t, c, cc) {
 		return false
 	}
@@ -209,17 +222,29 @@ func ordinaryEvidence(p CheckProber, t Table, c, cc ColumnInfo) bool {
    AND EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid = $1::text::regclass
                AND relkind IN ('r','p') AND NOT pg_catalog.row_security_active(oid))
  LIMIT %[3]d`, quoteIdent(c.Name), alone(t)+t.Qualified(), limit+1)
-	rows := columnEvidence(p, query, []byte(t.Qualified()))
+	rows := a.columnEvidence(p, query, []byte(t.Qualified()))
 	if len(rows) == 0 || len(rows) > limit {
 		return false
 	}
 	words := wordsForColumn(c.Name)
+	subject := tableSubject(t, nil)
 	for _, row := range rows {
-		if len(row) != 1 || row[0] == nil || !ordinaryValue(string(row[0]), words) {
+		if len(row) != 1 || row[0] == nil || !ordinaryForRow(subject, c.Name, string(row[0]), words) {
 			return false
 		}
 	}
 	return true
+}
+
+func ordinaryForRow(s vocabularySubject, column, value string, words map[string]bool) bool {
+	if !ordinaryValue(value, words) {
+		return false
+	}
+	lower := strings.ToLower(value)
+	if !s.person || !strings.Contains(lower, "failed") {
+		return true
+	}
+	return !s.payment && !strings.Contains(snakeName(column), "payment") && !strings.Contains(lower, "payment")
 }
 
 // Check the spelling before folding case. An accent, an extra separator

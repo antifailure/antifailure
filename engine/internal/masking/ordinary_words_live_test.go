@@ -3,12 +3,99 @@ package masking_test
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/masking"
 )
+
+func TestVocabularyPrivacyOnCopy(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE customers (credit_tier text, "creditTier" text);
+INSERT INTO customers SELECT v,v FROM unnest(ARRAY['low','medium','high']) v;
+CREATE TABLE vitals AS SELECT credit_tier AS status FROM customers;
+CREATE TABLE lab_tests AS TABLE vitals;
+CREATE TABLE screenings AS SELECT status AS category FROM vitals;
+CREATE TABLE "患者" AS TABLE vitals;
+CREATE TABLE visas (status text);
+INSERT INTO visas VALUES ('approved'),('pending'),('cleared'),('failed');
+CREATE TABLE background_checks AS TABLE visas;
+CREATE TABLE diabetes_program AS TABLE visas;
+CREATE TABLE offenders (release_type text);
+INSERT INTO offenders VALUES ('temporary'),('partial');
+CREATE TABLE patients (id integer PRIMARY KEY);
+INSERT INTO patients VALUES (1);
+CREATE TABLE visits (patient_id integer REFERENCES patients, status text);
+INSERT INTO visits SELECT 1,status FROM visas;
+CREATE TABLE users (id integer PRIMARY KEY, payment_status text);
+INSERT INTO users VALUES (1,'failed'),(2,'pending');
+CREATE TABLE payments (user_id integer PRIMARY KEY REFERENCES users, status text);
+INSERT INTO payments VALUES (1,'failed');
+CREATE TABLE orders (user_id integer REFERENCES users, status text, payment_status text);
+INSERT INTO orders VALUES (1,'paid','failed'),(1,'shipped','pending');
+CREATE TABLE tickets (priority text, status text);
+INSERT INTO tickets VALUES ('low','low'),('high','high');
+CREATE TABLE "OrganizationBilling" (status text);
+INSERT INTO "OrganizationBilling" VALUES ('paid');`)
+	defer done()
+	tables, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	got, plan := planWithSample(t, masking.NewPostgresProber(conn), nil, tables...)
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	for _, key := range strings.Fields(`customers.credit_tier customers.creditTier vitals.status lab_tests.status
+		screenings.category 患者.status visas.status background_checks.status diabetes_program.status
+		offenders.release_type visits.status users.payment_status payments.status tickets.status`) {
+		require.Equal(t, "nullify", got[key].Transform, key)
+	}
+	for _, key := range strings.Fields("orders.status orders.payment_status tickets.priority OrganizationBilling.status") {
+		require.Equal(t, masking.PreserveTransform, got[key].Transform, key)
+	}
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	result, err := exec.Apply(ctx, conn, plan)
+	require.NoError(t, err)
+	require.False(t, result.Refused)
+	require.EqualValues(t, 2, queryOne(t, conn, "SELECT count(*) FROM users WHERE payment_status IS NULL"))
+	require.EqualValues(t, 2, queryOne(t, conn, "SELECT count(DISTINCT status) FROM orders WHERE status IN ('paid','shipped')"))
+	require.EqualValues(t, 2, queryOne(t, conn, "SELECT count(DISTINCT priority) FROM tickets WHERE priority IN ('low','high') AND status IS NULL"))
+	require.EqualValues(t, 1, queryOne(t, conn, `SELECT count(*) FROM "OrganizationBilling" WHERE status='paid'`))
+}
+
+func TestVocabularyColumnTimeoutOnCopy(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE orders (status text);
+INSERT INTO orders VALUES ('paid');
+CREATE TABLE tickets (priority text);
+INSERT INTO tickets VALUES ('low');`)
+	defer done()
+	tables, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	locker, err := pgx.ConnectConfig(ctx, conn.Config())
+	require.NoError(t, err)
+	defer locker.Close(ctx)
+	tx, err := locker.Begin(ctx)
+	require.NoError(t, err)
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, "LOCK TABLE orders IN ACCESS EXCLUSIVE MODE")
+	require.NoError(t, err)
+	p := masking.NewPostgresProberWithTimeout(conn, 100*time.Millisecond)
+	got, plan := planWithSample(t, p, nil, tables...)
+	const note = "The full column check timed out."
+	require.Equal(t, "nullify", got["orders.status"].Transform)
+	require.Contains(t, got["orders.status"].Why, note)
+	require.Equal(t, masking.PreserveTransform, got["tickets.priority"].Transform)
+	require.Equal(t, 1, strings.Count(plan.Explain(), note))
+	require.NotContains(t, plan.Explain(), "paid")
+	require.NoError(t, tx.Rollback(ctx))
+	got, plan = planWithSample(t, p, nil, tables...)
+	require.Equal(t, masking.PreserveTransform, got["orders.status"].Transform)
+	require.NotContains(t, plan.Explain(), note)
+}
 
 func TestVocabularyOrdinaryWordsOnCopy(t *testing.T) {
 	ctx := t.Context()
@@ -86,8 +173,10 @@ CREATE TABLE events (kind text);
 INSERT INTO events SELECT 'view' FROM generate_series(1,3000);
 CREATE TABLE people (last_name text, nickname text);
 INSERT INTO people VALUES ('Card','Card');
-CREATE TABLE x (label text, state text, stage text, health_status text, "paymentMethod" text);
-INSERT INTO x VALUES ('card','Mobile','paid','high','creditCard');
+CREATE TABLE items (label text, state text, stage text, "paymentMethod" text);
+INSERT INTO items VALUES ('card','Mobile','paid','creditCard');
+CREATE TABLE accounts (health_status text);
+INSERT INTO accounts VALUES ('high');
 CREATE TABLE patients (kind text);
 INSERT INTO patients VALUES ('view');`)
 	defer done()
@@ -96,12 +185,12 @@ INSERT INTO patients VALUES ('view');`)
 	p := masking.NewPostgresProber(conn)
 	got, plan := planWithSample(t, p, nil, tables...)
 	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
-	for _, key := range []string{"payments.method", "events.kind", "x.stage", "x.paymentMethod"} {
+	for _, key := range []string{"payments.method", "events.kind", "items.stage", "items.paymentMethod"} {
 		require.Equal(t, masking.PreserveTransform, got[key].Transform, key)
 		require.Equal(t, "Every value is an ordinary word such as a state or a type.", got[key].Why, key)
 	}
 	require.Equal(t, "last_name", got["people.last_name"].Transform)
-	for _, key := range []string{"people.nickname", "x.label", "x.state", "x.health_status", "patients.kind"} {
+	for _, key := range []string{"people.nickname", "items.label", "items.state", "accounts.health_status", "patients.kind"} {
 		require.Equal(t, "nullify", got[key].Transform, key)
 	}
 	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
@@ -110,8 +199,9 @@ INSERT INTO patients VALUES ('view');`)
 	require.NoError(t, err)
 	require.False(t, result.Refused)
 	require.EqualValues(t, 1, queryOne(t, conn, "SELECT count(*) FROM people WHERE last_name <> 'Card' AND nickname IS NULL"))
-	require.EqualValues(t, 1, queryOne(t, conn, `SELECT count(*) FROM x WHERE label IS NULL AND state IS NULL
- AND health_status IS NULL AND stage='paid' AND "paymentMethod"='creditCard'`))
+	require.EqualValues(t, 1, queryOne(t, conn, `SELECT count(*) FROM items WHERE label IS NULL AND state IS NULL
+ AND stage='paid' AND "paymentMethod"='creditCard'`))
+	require.EqualValues(t, 1, queryOne(t, conn, "SELECT count(*) FROM accounts WHERE health_status IS NULL"))
 	require.EqualValues(t, 1, queryOne(t, conn, "SELECT count(*) FROM patients WHERE kind IS NULL"))
 	require.EqualValues(t, 3000, queryOne(t, conn, "SELECT count(*) FROM events WHERE kind='view'"))
 	_, err = conn.Exec(ctx, `CREATE TYPE pay_method AS ENUM ('card');
@@ -150,7 +240,7 @@ INSERT INTO requests VALUES (1,'pending');
 CREATE TABLE updates (id int, kind text) PARTITION BY LIST(id);
 CREATE TABLE medical_updates PARTITION OF updates FOR VALUES IN (1);
 INSERT INTO updates VALUES (1,'view');
-CREATE TABLE empty_orders (status text);
+CREATE TABLE new_orders (status text);
 CREATE TABLE methods (code text PRIMARY KEY);
 INSERT INTO methods VALUES ('transfer');
 CREATE TABLE orders (id int, method text REFERENCES methods(code), state text, kind text, gender2 text, missing text, notes text);
@@ -158,10 +248,10 @@ CREATE UNIQUE INDEX ON orders(lower(state), id);
 INSERT INTO orders VALUES (1,'transfer','paid','pending2','active',NULL,'paid');
 CREATE VIEW visible_orders AS SELECT state AS status FROM orders;
 CREATE TABLE events (bucket text, status text, tag text, method text) PARTITION BY LIST(bucket);
-CREATE TABLE early PARTITION OF events FOR VALUES IN ('open');
-CREATE TABLE late PARTITION OF events FOR VALUES IN ('closed');
-CREATE UNIQUE INDEX ON early(tag);
-ALTER TABLE late ADD FOREIGN KEY(method) REFERENCES methods(code);
+CREATE TABLE events_1 PARTITION OF events FOR VALUES IN ('open');
+CREATE TABLE events_2 PARTITION OF events FOR VALUES IN ('closed');
+CREATE UNIQUE INDEX ON events_1(tag);
+ALTER TABLE events_2 ADD FOREIGN KEY(method) REFERENCES methods(code);
 INSERT INTO events VALUES ('open','pending','active','transfer'),('closed','paid','active','transfer');
 CREATE TABLE lanes (id int, kind text, PRIMARY KEY (id, kind));
 CREATE TABLE trips (lane int, kind text, FOREIGN KEY (lane, kind) REFERENCES lanes(id, kind));
@@ -173,13 +263,13 @@ INSERT INTO trips VALUES (1,'express');`)
 	require.Empty(t, findTable(tables, "visible_orders").Name)
 	p := masking.NewPostgresProber(conn)
 	got, _ := planWithSample(t, p, nil, tables...)
-	for _, key := range strings.Fields(`diagnoses.status patients.type records.type updates.kind empty_orders.status methods.code orders.method
+	for _, key := range strings.Fields(`diagnoses.status patients.type records.type updates.kind new_orders.status methods.code orders.method
 		orders.state orders.kind orders.gender2 orders.missing orders.notes events.bucket events.tag events.method lanes.kind trips.kind visits.stage requests.stage`) {
 		require.Contains(t, got, key)
 		require.NotEqual(t, masking.PreserveTransform, got[key].Transform, key)
 	}
 	require.Equal(t, masking.PreserveTransform, got["events.status"].Transform)
-	_, err = conn.Exec(ctx, "UPDATE late SET status='AnnSmith'")
+	_, err = conn.Exec(ctx, "UPDATE events_2 SET status='AnnSmith'")
 	require.NoError(t, err)
 	a := assignIn(t, nil, p, tables, "public", "events", "status")
 	require.Equal(t, "nullify", a.Transform)

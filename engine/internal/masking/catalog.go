@@ -92,9 +92,9 @@ type Table struct {
 	// alone. Without that, both plans wrote the same rows, and a child's own column
 	// kept production's values while the run reported it as masked.
 	Inherited bool
-	// A partition or a table above can name a private subject even when
-	// this one does not.
-	privateRelative bool
+	// The root plan also covers names and keys found only on partitions.
+	subject             vocabularySubject
+	partitionReferences []Reference
 	// ReferencedBy are the foreign keys, from any table, that point at columns of
 	// this one, single column and composite. Rewriting a referenced column is
 	// only possible when the constraint is ON UPDATE CASCADE, and the plan needs
@@ -362,16 +362,17 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 	if err := readChecks(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
-	if err := readReferences(ctx, conn, byTable); err != nil {
+	partitions := map[string]*Table{}
+	if err := readAncestors(ctx, conn, byTable, partitions); err != nil {
+		return nil, err
+	}
+	if err := readReferences(ctx, conn, byTable, partitions); err != nil {
 		return nil, err
 	}
 	if err := readTriggers(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
 	if err := readEstimates(ctx, conn, byTable); err != nil {
-		return nil, err
-	}
-	if err := readAncestors(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
 
@@ -725,7 +726,7 @@ WHERE cl.relkind IN ('r', 'p')
 //
 // A table that others inherit from is written alone, so a rule somebody wrote for
 // it has to be found from the tables below it, where the same column stands again.
-func readAncestors(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
+func readAncestors(ctx context.Context, conn *pgx.Conn, tables, partitions map[string]*Table) error {
 	rows, err := conn.Query(ctx, `
 WITH RECURSIVE above AS (
   SELECT i.inhrelid AS child, i.inhparent AS parent
@@ -733,39 +734,44 @@ WITH RECURSIVE above AS (
   UNION
   SELECT above.child, i.inhparent FROM above JOIN pg_inherits i ON i.inhrelid = above.parent
 )
-SELECT cn.nspname || '.' || c.relname, pn.nspname || '.' || p.relname, a.attname::text
+SELECT cn.nspname || '.' || c.relname, pn.nspname, p.relname, a.attname::text, false
 FROM above
 JOIN pg_class c ON c.oid = above.child JOIN pg_namespace cn ON cn.oid = c.relnamespace
 JOIN pg_class p ON p.oid = above.parent JOIN pg_namespace pn ON pn.oid = p.relnamespace
 JOIN pg_attribute a ON a.attrelid = p.oid AND a.attnum > 0 AND NOT a.attisdropped
 UNION ALL
 /* The child is about the same subject in the columns it adds. */
-SELECT cn.nspname || '.' || c.relname, pn.nspname || '.' || p.relname, ''
+SELECT cn.nspname || '.' || c.relname, pn.nspname, p.relname, '', false
 FROM above
 JOIN pg_class c ON c.oid = above.child JOIN pg_namespace cn ON cn.oid = c.relnamespace
 JOIN pg_class p ON p.oid = above.parent JOIN pg_namespace pn ON pn.oid = p.relnamespace
 UNION ALL
-SELECT rn.nspname || '.' || root.relname, pn.nspname || '.' || part.relname, ''
+SELECT rn.nspname || '.' || root.relname, pn.nspname, part.relname, '', true
 FROM pg_class part JOIN pg_namespace pn ON pn.oid = part.relnamespace
 JOIN pg_class root ON root.oid = pg_partition_root(part.oid)::oid
 JOIN pg_namespace rn ON rn.oid = root.relnamespace
 WHERE part.relispartition AND part.relkind IN ('r', 'p', 'f')
-ORDER BY 1, 2, 3`)
+ORDER BY 1, 2, 3, 4`)
 	if err != nil {
 		return fmt.Errorf("masking: reading which tables inherit: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var target, related, column string
-		if err := rows.Scan(&target, &related, &column); err != nil {
+		var target, schema, name, column string
+		var partition bool
+		if err := rows.Scan(&target, &schema, &name, &column, &partition); err != nil {
 			return fmt.Errorf("masking: reading which tables inherit: %w", err)
 		}
 		t, ok := tables[target]
 		if !ok {
 			continue
 		}
+		related := schema + "." + name
 		if column == "" {
-			t.privateRelative = t.privateRelative || privateVocabularyName(related)
+			t.subject.include(schema, name)
+			if partition {
+				partitions[related] = t
+			}
 			continue
 		}
 		for i := range t.Columns {
@@ -824,12 +830,26 @@ type Reference struct {
 func (r Reference) Cascades() bool { return r.OnUpdate == "c" }
 
 // readReferences attaches every foreign key to the table it points at.
-func readReferences(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
+func readReferences(ctx context.Context, conn *pgx.Conn, tables, partitions map[string]*Table) error {
 	fks, err := readForeignKeys(ctx, conn)
 	if err != nil {
 		return err
 	}
 	for _, f := range fks {
+		// A leaf's key tells us about the row, but cannot join the root's keys.
+		child, parent := partitions[f.child()], partitions[f.parent()]
+		if child != nil || parent != nil {
+			if child == nil {
+				child = tables[f.child()]
+			}
+			if child != nil {
+				target := f.parent()
+				if parent != nil {
+					target = parent.String()
+				}
+				child.partitionReferences = append(child.partitionReferences, Reference{Parent: target, ChildColumns: f.childCols})
+			}
+		}
 		t, ok := tables[f.parent()]
 		if !ok {
 			continue

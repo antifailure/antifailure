@@ -16,6 +16,14 @@ func finishShapes(out []Assignment) {
 		if a.codePrefix != "" {
 			a.Why += prefixWhy
 		}
+		if a.readTimedOut {
+			const note = "The full column check timed out."
+			if a.Problem != "" {
+				a.Problem = note + " " + a.Problem
+			} else {
+				a.Why = strings.TrimSpace(a.Why + " " + note)
+			}
+		}
 		if !a.savedShape {
 			continue
 		}

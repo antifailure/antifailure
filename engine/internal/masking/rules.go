@@ -429,6 +429,7 @@ type Assignment struct {
 	unknown         bool
 	savedShape      bool
 	vocabulary      bool
+	readTimedOut    bool
 	shapeRestricted bool
 	shapeRepeated   bool
 	shapeLink       string
@@ -566,9 +567,16 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 	numUser := len(rs.rules) - numDefaults
 	supabase := detectSupabase(tables)
 	chunked := chunkedTextKeys(tables)
+	var subjects map[string]vocabularySubject
+	if rs.prober != nil {
+		subjects = vocabularySubjects(tables)
+	}
 
 	var out []Assignment
 	for _, t := range tables {
+		if subjects != nil {
+			t.subject = tableSubject(t, subjects)
+		}
 		// The dialect is looked up once per table and its failure is carried
 		// onto every column of that table rather than reported once and
 		// forgotten. An engine nobody has a dialect for is refused: guessing
@@ -697,9 +705,9 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				var why string
 				var proven bool
 				if kind := vocabularyKind(c.Name); kind != "" && looksSensitive(cc) && !isJSON(cc) {
-					why, proven = vocabularyEvidence(rs.prober, t, c, kind)
+					why, proven = vocabularyEvidence(rs.prober, &a, kind)
 				}
-				if !proven && !savedShape && ordinaryEvidence(rs.prober, t, c, cc) {
+				if !proven && !savedShape && ordinaryEvidence(rs.prober, &a, cc) {
 					why, proven = ordinaryWhy, true
 				}
 				if proven {

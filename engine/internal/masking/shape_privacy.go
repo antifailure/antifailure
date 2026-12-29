@@ -106,7 +106,7 @@ var privateWords = setOf(`health healthcare medical medicine diagnosis diagnoses
  saude doenca prescricao remedio salario gravidez sintomas
  gezondheid ziekte recept medicijn zwangerschap symptomen`)
 
-var personNames = setOf(`patient customer contact user employee client member person resident
+var personNames = setOf(`patient customer contact user employee client member person people resident
  guest staff owner sender recipient student doctor nurse subscriber buyer seller
  parent child spouse beneficiary applicant author participant`)
 

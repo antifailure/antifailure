@@ -645,6 +645,8 @@ func (p *postgresProber) evalMultiColumn(ctx context.Context, tx pgx.Tx, t Table
 	return CheckResult{OK: true, Total: total, partial: partial}, nil
 }
 
+var errStatementTimeout = errors.New("the test query hit the statement timeout")
+
 // wrapPgError wraps a *pgconn.PgError without including any value in the message.
 // Maps SQLSTATE 57014 to "the test query hit the statement timeout".
 func wrapPgError(err error, msg string) error {
@@ -654,7 +656,7 @@ func wrapPgError(err error, msg string) error {
 	}
 	if pgErr != nil {
 		if pgErr.Code == "57014" {
-			return fmt.Errorf("%s: the test query hit the statement timeout", msg)
+			return fmt.Errorf("%s: %w", msg, errStatementTimeout)
 		}
 		return fmt.Errorf("%s: the database refused the test query (SQLSTATE %s)", msg, pgErr.Code)
 	}

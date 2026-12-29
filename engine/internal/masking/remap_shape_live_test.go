@@ -293,8 +293,8 @@ func TestShapeSamplingPartitionsAndSparseEnds(t *testing.T) {
    CASE WHEN i BETWEEN 100 AND 106 THEN 'short-'||i END
  FROM generate_series(1,10000) i;
  CREATE TABLE empty_sample(v text);
- CREATE TABLE blanks(label text);
- INSERT INTO blanks SELECT CASE WHEN i%2=0 THEN '' END FROM generate_series(1,100) i;
+ CREATE TABLE tasks(label text);
+ INSERT INTO tasks SELECT CASE WHEN i%2=0 THEN '' END FROM generate_series(1,100) i;
  CREATE TABLE codes (status text CHECK (status IN ('open','closed')), country_code text, currency text);
  INSERT INTO codes VALUES ('open','GB','GBP'),('closed','US','USD');`)
 	defer done()
@@ -310,7 +310,7 @@ func TestShapeSamplingPartitionsAndSparseEnds(t *testing.T) {
 	require.Equal(t, "nullify", assignIn(t, nil, p, catalog, "public", "samples", "sparse").Transform)
 	require.Equal(t, "nullify", assignIn(t, nil, p, catalog, "public", "empty_sample", "v").Transform)
 	// An empty string is a non-null value and can stay empty.
-	require.Equal(t, "preserve", assignIn(t, nil, p, catalog, "public", "blanks", "label").Transform)
+	require.Equal(t, "preserve", assignIn(t, nil, p, catalog, "public", "tasks", "label").Transform)
 	for _, name := range []string{"status", "currency", "country_code"} {
 		require.Equal(t, "preserve", assignIn(t, nil, p, catalog, "public", "codes", name).Transform)
 	}

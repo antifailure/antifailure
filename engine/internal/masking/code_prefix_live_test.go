@@ -11,6 +11,52 @@ import (
 
 const prefixNote = "shared letter prefix stays"
 
+func TestVocabularyNamesGuardWordsAndPrefixes(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE SCHEMA visas;
+CREATE TABLE orders (id integer PRIMARY KEY, status text, code text);
+INSERT INTO orders SELECT i, 'paid', 'PO-'||i FROM generate_series(100,199) i;
+CREATE TABLE public.visas AS TABLE orders;
+CREATE TABLE visas.items AS TABLE orders;
+CREATE TABLE sessions AS TABLE orders;
+ALTER TABLE sessions ADD COLUMN patient_id integer;
+CREATE TABLE events (id integer PRIMARY KEY, diagnosis_code integer);
+INSERT INTO events SELECT id,1 FROM orders;
+CREATE TABLE tasks AS TABLE orders;
+ALTER TABLE tasks ADD FOREIGN KEY (id) REFERENCES events;
+CREATE TABLE users (id integer PRIMARY KEY);
+INSERT INTO users SELECT id FROM orders;
+CREATE TABLE tickets AS TABLE orders;
+ALTER TABLE tickets ADD FOREIGN KEY (id) REFERENCES users;
+CREATE TABLE invoices (LIKE orders) PARTITION BY RANGE (id);
+CREATE TABLE visas.invoices_1 PARTITION OF invoices DEFAULT;
+INSERT INTO invoices TABLE orders;
+CREATE TABLE shipments (LIKE orders) PARTITION BY RANGE (id);
+CREATE TABLE screenings PARTITION OF shipments DEFAULT;
+INSERT INTO shipments TABLE orders;
+CREATE TABLE jobs (LIKE orders) PARTITION BY RANGE (id);
+CREATE TABLE jobs_1 PARTITION OF jobs DEFAULT;
+ALTER TABLE jobs_1 ADD FOREIGN KEY (id) REFERENCES events;
+INSERT INTO jobs TABLE orders;
+CREATE TABLE products (LIKE orders) PARTITION BY RANGE (id);
+CREATE TABLE products_1 PARTITION OF products DEFAULT;
+INSERT INTO products TABLE orders;`)
+	defer done()
+	tables, err := masking.ReadCatalog(t.Context(), conn)
+	require.NoError(t, err)
+	got, plan := planWithSample(t, masking.NewPostgresProber(conn), nil, tables...)
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	for _, name := range []string{"visas", "items", "sessions", "tasks", "invoices", "shipments", "jobs"} {
+		require.Equal(t, "nullify", got[name+".status"].Transform, name)
+		require.Equal(t, shapeMode, got[name+".code"].Transform, name)
+		require.NotContains(t, got[name+".code"].Why, prefixNote, name)
+	}
+	for _, name := range []string{"orders", "products", "tickets"} {
+		require.Equal(t, masking.PreserveTransform, got[name+".status"].Transform, name)
+		require.Contains(t, got[name+".code"].Why, prefixNote, name)
+	}
+}
+
 func TestCodePrefixOnCopy(t *testing.T) {
 	ctx := t.Context()
 	conn, done := openLiveDatabase(t, `
@@ -54,10 +100,11 @@ func TestCodePrefixWholeColumn(t *testing.T) {
 	ctx := t.Context()
 	conn, done := openLiveDatabase(t, `
 CREATE EXTENSION citext;
-CREATE TABLE orders (id int PRIMARY KEY, code text, ref citext, serial text, sku text, ticket text, loan_number text);
+CREATE TABLE orders (id int PRIMARY KEY, code text, ref citext, serial text, sku text, ticket text);
 INSERT INTO orders SELECT i, (CASE WHEN i%2=0 THEN 'INV-' ELSE 'PO-' END)||i,
  (CASE WHEN i=100 THEN 'po-' ELSE 'PO-' END)||i, CASE WHEN i=100 THEN '123' ELSE 'PO-'||i END,
- 'HIV-'||i, (CASE WHEN i=100 THEN 'Po-' ELSE 'PO-' END)||i, 'PO-'||i FROM generate_series(100,199) i;
+ 'HIV-'||i, (CASE WHEN i=100 THEN 'Po-' ELSE 'PO-' END)||i FROM generate_series(100,199) i;
+CREATE TABLE accounts AS SELECT 'PO-'||id AS loan_number FROM orders;
 CREATE TABLE patients AS SELECT 'PO-'||id AS code FROM orders;
 CREATE TABLE shipments (id int PRIMARY KEY, code text);
 INSERT INTO shipments SELECT i, (CASE WHEN i=5100 THEN 'SO-' ELSE 'PO-' END)||(100000+i)
@@ -71,7 +118,7 @@ INSERT INTO shipments SELECT i, (CASE WHEN i=5100 THEN 'SO-' ELSE 'PO-' END)||(1
 	p := masking.NewPostgresProber(conn)
 	got, plan := planWithSample(t, p, nil, tables...)
 	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
-	for _, name := range []string{"orders.code", "orders.ref", "orders.serial", "orders.sku", "orders.ticket", "orders.loan_number", "patients.code", "shipments.code"} {
+	for _, name := range []string{"orders.code", "orders.ref", "orders.serial", "orders.sku", "orders.ticket", "accounts.loan_number", "patients.code", "shipments.code"} {
 		a := got[name]
 		require.Equal(t, shapeMode, a.Transform, name)
 		require.NotContains(t, a.Why, prefixNote, name)

@@ -40,11 +40,14 @@ validation verified verify viewer visible voided waiting warning web webhook yea
 // These can also be names or places. Neither list includes unpaid or
 // overdue, which can describe a person's financial trouble.
 const categoryWordList = `
-bank bill card cash free guest high highest low lowest mark medium member mobile owner page user view
+bank bill card cash free guest mark member mobile owner page user view
 `
+
+const priorityWordList = " high highest low lowest medium"
 
 var ordinaryWords = setOf(ordinaryWordList)
 var wordsInCategories = setOf(ordinaryWordList + categoryWordList)
+var wordsInPriorities = setOf(ordinaryWordList + categoryWordList + priorityWordList)
 
 // State and unit can be part of an address. A provider or a source
 // can be a person. A level can be a finding about one, as in
@@ -55,6 +58,9 @@ method mode plan priority role stage status tier type`)
 func wordsForColumn(column string) map[string]bool {
 	name := snakeName(column)
 	last := name[strings.LastIndexByte(name, '_')+1:]
+	if last == "priority" {
+		return wordsInPriorities
+	}
 	if categoryEndings[last] {
 		return wordsInCategories
 	}
@@ -65,13 +71,13 @@ func wordsForColumn(column string) map[string]bool {
 // An unknown one, as in diabetes_status, can name a private subject that
 // no list of private words has.
 var columnWords = setOf(ordinaryWordList + categoryWordList + `
-account app batch billing branch build bus campaign carrier channel charge check client comment
+account app audit batch billing booking branch build bus campaign carrier cart channel charge client collection comment
 connector content currency current customer default delivery deployment device discount document
 environment external feature file final flow folder initial item job label lane language last
-layout line load locale log main media new next object old order package parcel parent payout plan
-platform post previous primary product project provider record region release report resource
-route rule sale secondary seat segment service session settlement shipment source state step stock
-storage sub target task template theme thread ticket timezone transaction trip unit usage
+layout line load locale log main media new next object old order organization package parcel parent payout plan
+platform post previous primary product project provider purchase quote reference region report resource return
+route rule run sale secondary seat segment service session settlement shipment source state step stock
+storage sub supplier target task template theme thread ticket timezone trace transaction trip unit usage
 variant vehicle vendor version visibility warehouse worker workflow workspace
 action category event format frequency interval kind method mode priority role stage status tier type
 `)
@@ -81,9 +87,10 @@ func knownColumnName(name string) bool {
 }
 
 func knownName(name string, extra map[string]bool) bool {
-	words := strings.FieldsFunc(snakeName(name), func(r rune) bool { return r == '_' || '0' <= r && r <= '9' })
+	words := nameWords(name)
 	for _, word := range words {
-		if !extra[word] && !knownColumnWord(word) {
+		singular := singularize(word)
+		if !extra[word] && !extra[singular] && !columnWords[word] && !columnWords[singular] {
 			return false
 		}
 	}
@@ -91,14 +98,19 @@ func knownName(name string, extra map[string]bool) bool {
 }
 
 // Postgres folds an unquoted PaymentMethod into paymentmethod.
-func knownColumnWord(word string) bool {
-	if columnWords[word] || columnWords[singularize(word)] {
-		return true
-	}
-	for i := 3; i <= len(word)-3; i++ {
-		if columnWords[word[:i]] && columnWords[word[i:]] {
-			return true
+func nameWords(name string) []string {
+	words := strings.FieldsFunc(snakeName(name), func(r rune) bool { return r == '_' || '0' <= r && r <= '9' })
+	for index, word := range words {
+		if columnWords[word] || columnWords[singularize(word)] {
+			continue
+		}
+		for i := 3; i <= len(word)-3; i++ {
+			if columnWords[word[:i]] && columnWords[word[i:]] {
+				words[index] = word[:i]
+				words = append(words, word[i:])
+				break
+			}
 		}
 	}
-	return false
+	return words
 }
