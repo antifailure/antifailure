@@ -1,13 +1,13 @@
 import { after, afterEach, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
-import { answerWithin, limitCalls, openWindow, shut } from '../src/ui/limit.ts';
+import { answerWithin, limitCalls, NotOpened, openWindow, shut } from '../src/ui/limit.ts';
 import { onPhones, setLooking } from '../src/ui/use.ts';
 import { Watch } from '../src/ui/watch.ts';
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); void keepAsking().catch(() => undefined); });
-after(() => answerWithin('closing', 30_000, browser.close()).catch(() => undefined));
+after(async () => { over = true; await answerWithin('closing', 30_000, browser.close()).catch(() => undefined); });
 
 const LIMIT = { timeout: 240_000 };
 const PHONE = { name: 'phone', width: 390, height: 844, mobile: true };
@@ -27,10 +27,11 @@ const waits = new WeakMap<object, number>();
 const STOOD = 1_000;
 /** answers are the times an empty tab of the same browser took to say anything, by when
  *  each came. It is asked all the time, and asked is when the open question was put. */
-const answers: { readonly at: number; readonly ms: number }[] = []; let asked = Date.now();
+const answers: { readonly at: number; readonly ms: number }[] = []; let asked = Date.now(); let over = false;
 async function keepAsking(): Promise<void> {
   const tab = await openWindow(() => browser.newContext(), async (c, step) => step('opening a tab', c.newPage()));
-  for (; ; await new Promise((ok) => setTimeout(ok, 50))) { asked = Date.now(); await tab.evaluate(() => 1); answers.push({ at: Date.now(), ms: Date.now() - asked }); asked = Infinity; }
+  for (; !over; await new Promise((ok) => setTimeout(ok, 50))) { asked = Date.now(); await tab.evaluate(() => 1); answers.push({ at: Date.now(), ms: Date.now() - asked }); asked = Infinity; }
+  await shut(tab.context());
 }
 /** stoodStill is the longest that the browser gave no answer, since then. */
 const stoodStill = (since: number) => Math.max(Date.now() - asked, ...answers.filter((a) => a.at >= since).map((a) => a.ms));
@@ -38,13 +39,16 @@ const stoodStill = (since: number) => Math.max(Date.now() - asked, ...answers.fi
  *
  *  A Windows machine that is busy stands still for many seconds. A menu that should still
  *  be to come is open by then, and a button cannot be pressed in its time. What the
- *  comparison says is true of that, and it is not what the test asked. So it is measured
- *  again, for two minutes at most, and the last answer counts whatever the machine did. */
+ *  comparison says is true of that, and it is not what the test asked. A tab that did not
+ *  open says nothing about the page either, and the others can answer all the while. So it
+ *  is measured again, for two minutes at most, and the last answer counts whatever the
+ *  machine did. */
 async function phones(html: Parameters<typeof once>[0]): ReturnType<typeof once> {
   for (const began = Date.now(); ;) {
     const since = Date.now(); const got = await once(html).then((r) => ({ r }), (e: unknown) => ({ e })); const ms = stoodStill(since);
-    if (ms < STOOD || Date.now() - began > 120_000) { if ('e' in got) throw got.e; return got.r; }
-    process.stderr.write(`the browser stood still for ${ms} ms, so the comparison is made again\n`);
+    const unopened = 'e' in got && got.e instanceof NotOpened;
+    if ((ms < STOOD && !unopened) || Date.now() - began > 120_000) { if ('e' in got) throw got.e; return got.r; }
+    process.stderr.write(`${unopened ? 'the browser did not open a tab' : `the browser stood still for ${ms} ms`}, so the comparison is made again\n`);
   }
 }
 async function once(html: string | ((opened: number, phone: boolean) => string)) {

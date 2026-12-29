@@ -8,11 +8,11 @@ jobs:
   look:
     name: look ${{ matrix.n }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        n: [new 1, new 2, new 3, new 4, new 5, new 6, new 7, new 8, old 1, old 2, old 3, old 4]
+        n: [whole 1, whole 2, whole 3, whole 4, near 1, near 2, near 3, near 4, near 5, near 6, near 7, near 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -26,12 +26,23 @@ jobs:
         working-directory: runner
       - run: npx tsc --noEmit
         working-directory: runner
-      - if: startsWith(matrix.n, 'old')
-        shell: bash
-        run: cp trial-old-phones.txt runner/test/ui_phones.test.ts
-      - run: node scripts/alive.mjs test/*.test.ts
+      - if: startsWith(matrix.n, 'whole')
+        run: node scripts/alive.mjs test/*.test.ts
         shell: bash
         working-directory: runner
         env:
           ALIVE: ${{ runner.temp }}/alive
           AF_RUNNER_PART: 2/3
+          LIMIT_S: 1700
+      - if: startsWith(matrix.n, 'near')
+        run: |
+          set +e; bad=0
+          for i in 1 2 3 4; do
+            echo "ROUND $i"; node scripts/alive.mjs test/ui_kept.test.ts test/ui_limit.test.ts test/ui_map.test.ts test/ui_phones.test.ts test/ui_same_fault.test.ts; c=$?
+            echo "ROUND $i ended with $c"; [ $c = 0 ] || bad=1; [ $c = 99 ] && break
+          done; exit $bad
+        shell: bash
+        working-directory: runner
+        env:
+          ALIVE: ${{ runner.temp }}/alive
+          LIMIT_S: 840

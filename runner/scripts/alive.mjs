@@ -10,4 +10,5 @@ const look = () => {
   for (const f of readdirSync(dir)) console.log(`BEAT ${at}s ${readFileSync(`${dir}/${f}`, 'utf8').trim()}`);
 };
 const timer = setInterval(look, 120_000);
-spawn(process.execPath, ['scripts/part.mjs', ...process.argv.slice(2)], { stdio: 'inherit' }).on('exit', (c) => { clearInterval(timer); process.exitCode = c ?? 1; });
+const child = spawn(process.execPath, ['scripts/part.mjs', ...process.argv.slice(2)], { stdio: 'inherit' }).on('exit', (c) => { clearInterval(timer); process.exitCode = c ?? 1; });
+setTimeout(() => { console.log('HUNG: this is what still lives'); look(); spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']); process.exit(99); }, Number(process.env.LIMIT_S) * 1000).unref();
