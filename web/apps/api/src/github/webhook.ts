@@ -25,6 +25,7 @@ import type { Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
 import type { Analytics } from '../analytics/record.ts'
 import type { GitHubClient } from '../auth/github.ts'
+import { connectSignupOrganization } from '../auth/provision.ts'
 import { grantMembership } from '../auth/signin.ts'
 import { verifySignature } from './app.ts'
 import { slugFor } from '../slug.ts'
@@ -265,6 +266,11 @@ async function handleCoverage(
       throw new Error(`installation ${id} is not on ${login} at GitHub, so nothing was recorded for it`)
     }
     const suspended = state === 'suspended'
+    if (event === 'installation' && action === 'created' && deps.github) {
+      await connectSignupOrganization(pool, clock, deps.github, {
+        installationId: id, account, sender: payload.sender as Sender | undefined,
+      })
+    }
     orgId = await rememberInstallation(pool, clock, account, id, deps.analytics, { suspended, version })
     if ((await isSuspended(pool, login, id)) !== suspended) orgId = null
   }

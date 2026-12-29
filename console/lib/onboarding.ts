@@ -481,6 +481,15 @@ export function toggleUse(uses: readonly Path[], path: Path): Path[] {
   return PATHS.filter((p) => next.includes(p));
 }
 
+/**
+ * GitHub returns here with an installation_id. The person has just connected a
+ * repository, so they continue at the setup step that lists it.
+ */
+export function returnedFromInstall(search: string, setup: Setup): Setup | null {
+  if (!new URLSearchParams(search).get("installation_id")) return null;
+  return setup.uses.includes("ci") ? setup : { ...setup, uses: toggleUse(setup.uses, "ci") };
+}
+
 /** Marking one setup card done, or not done again. */
 export function toggleDone(done: readonly Path[], path: Path): Path[] {
   const next = done.includes(path) ? done.filter((p) => p !== path) : [...done, path];

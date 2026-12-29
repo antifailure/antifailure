@@ -417,6 +417,11 @@ const repositoriesRouter = router({
    * The same permission as list, because it is the same fact about the same
    * rows: which repositories this organization has, and whether each one can
    * run a check yet.
+   *
+   * The row says what the App did, and it is finished once the pull request is
+   * open. What people did with it since is read from the pull request itself.
+   * A report from any other pull request proves the workflow is there too, for
+   * a file somebody added by hand.
    */
   setup: orgProcedure('environments.view').query(async ({ ctx }) => {
     const c = ctx as OrgContext
@@ -433,7 +438,19 @@ const repositoriesRouter = router({
         requested_at: string
         finished_at: string | null
       }>(sql`
-        SELECT s.id, r.full_name AS repository, s.state, s.attempts, s.branch,
+        SELECT s.id, r.full_name AS repository,
+               CASE
+                 WHEN EXISTS (
+                   SELECT 1 FROM pull_requests p JOIN pr_generations g ON g.pull_request_id = p.id
+                   WHERE p.repository_id = s.repository_id AND g.reported_by IS NOT NULL
+                     AND p.number IS DISTINCT FROM s.pull_request_number) THEN 'present'
+                 WHEN s.state <> 'opened' THEN s.state
+                 ELSE coalesce((
+                   SELECT CASE p.state WHEN 'merged' THEN 'present' WHEN 'closed' THEN 'closed' END
+                   FROM pull_requests p
+                   WHERE p.repository_id = s.repository_id AND p.number = s.pull_request_number), 'opened')
+               END AS state,
+               s.attempts, s.branch,
                s.pull_request_number, s.pull_request_url, s.last_error,
                s.requested_at, s.finished_at
         FROM repository_setups s

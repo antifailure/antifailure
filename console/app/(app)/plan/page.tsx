@@ -412,6 +412,12 @@ function Billing() {
                       Checkout is disabled while we confirm your payment.
                     </p>
                   ) : null}
+                  {session.data?.orgSlug ? (
+                    <p className="text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">
+                      You are buying this for the organization{" "}
+                      <strong className="font-medium text-ink">{session.data.orgSlug}</strong>.
+                    </p>
+                  ) : null}
                   {data.billing.plans.map((plan, index) => (
                     <div key={plan} className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-4">
                       <p className="tnum text-[14px] leading-5 text-ink">
