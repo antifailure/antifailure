@@ -28,7 +28,7 @@ import (
 // else, which on main was 2 of 25 runs and poisoned all ten live tests each
 // time.
 
-// fakeDaemon answers the four calls createLocalServer makes, and nothing else.
+// fakeDaemon answers the calls createLocalServer makes, and nothing else.
 type fakeDaemon struct {
 	t *testing.T
 
@@ -85,6 +85,9 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/json"):
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "sha256:fake"})
+
+	case r.Method == http.MethodGet && path == "/containers/json":
+		_, _ = w.Write([]byte("[]"))
 
 	case r.Method == http.MethodPost && path == "/containers/create":
 		// The name is unique, as it is on a real daemon. This is what turns a

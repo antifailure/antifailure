@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -164,7 +163,7 @@ func findOrCreate(
 					"it, so this will not use it; rename it or remove it", opts.Name)
 		}
 		if insp.Container.State == nil || !insp.Container.State.Running {
-			if _, err := cli.ContainerStart(ctx, insp.Container.ID, dockerclient.ContainerStartOptions{}); err != nil {
+			if err := dockerutil.StartAgain(ctx, cli, insp.Container.ID); err != nil {
 				if cerrdefs.IsNotFound(err) || cerrdefs.IsConflict(err) {
 					err = errors.Join(errOther, err)
 				}
@@ -204,9 +203,9 @@ func createLocalServer(ctx context.Context, cli *dockerclient.Client, opts Local
 		}
 		from = resolved
 	}
-	ports := dockerutil.NewPortAllocator(from)
+	ports := dockerutil.NewPortAllocator(from, cli.ContainerList)
 	for attempt := 0; ; attempt++ {
-		port, err := ports.Free()
+		port, err := ports.Free(ctx)
 		if err != nil {
 			return err
 		}
@@ -226,10 +225,11 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, name stri
 		return err
 	}
 	sqlPort := network.MustParsePort(strconv.Itoa(localServerPort) + "/tcp")
+	labels := dockerutil.Managed("mysql-server", "", time.Now())
 	resp, err := cli.ContainerCreate(ctx, dockerclient.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:  LocalServerImage,
-			Labels: dockerutil.Managed("mysql-server", "", time.Now()),
+			Labels: labels,
 			Env:    []string{"MYSQL_ROOT_PASSWORD=" + password},
 			// The server's own defaults, written down so that a later image
 			// whose defaults moved does not change what a golden is: utf8mb4
@@ -250,9 +250,7 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, name stri
 		HostConfig: &container.HostConfig{
 			// Loopback only, which keeps other machines out. It does not keep
 			// other containers out: the password does.
-			PortBindings: network.PortMap{sqlPort: []network.PortBinding{{
-				HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(port),
-			}}},
+			PortBindings:  dockerutil.LoopbackBinding(labels, sqlPort, port),
 			RestartPolicy: container.RestartPolicy{Name: "unless-stopped"},
 		},
 		Name: name,

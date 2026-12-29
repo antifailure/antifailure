@@ -131,7 +131,7 @@ func TestABranchWithItsOwnFilesystemKeepsItsDataAcrossAStopAndStart(t *testing.T
 	defer func() { _ = cli.Close() }()
 	_, err = cli.ContainerStop(ctx, "af-db-"+envID, client.ContainerStopOptions{})
 	require.NoError(t, err, "stopping the branch")
-	_, err = cli.ContainerStart(ctx, "af-db-"+envID, client.ContainerStartOptions{})
+	err = dockerutil.StartAgain(ctx, cli, "af-db-"+envID)
 	require.NoError(t, err, "starting the branch again")
 	requireBranchReady(t, ctx, envID)
 	after := e.open(ctx, b)
@@ -146,7 +146,7 @@ func TestABranchWithItsOwnFilesystemKeepsItsDataAcrossAStopAndStart(t *testing.T
 	require.NoError(t, err, "stopping the anchor")
 	_, err = cli.ContainerStop(ctx, "af-db-"+envID, client.ContainerStopOptions{})
 	require.NoError(t, err)
-	_, err = cli.ContainerStart(ctx, "af-db-"+envID, client.ContainerStartOptions{})
+	err = dockerutil.StartAgain(ctx, cli, "af-db-"+envID)
 	require.NoError(t, err)
 	requireBranchReady(t, ctx, envID)
 	// Asked of the SERVER, not of a directory listing. Without the anchor the
