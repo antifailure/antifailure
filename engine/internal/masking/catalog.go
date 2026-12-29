@@ -192,8 +192,8 @@ type ColumnInfo struct {
 	Domain bool
 	// DomainBase includes the length hidden by a domain's SQL name.
 	DomainBase string
-	// ShapeBlocked covers partition routing, exclusion constraints and
-	// comparisons for which a code permutation cannot preserve equality.
+	// ShapeBlocked marks columns whose format affects routing, comparisons
+	// or expressions the check probe cannot test.
 	ShapeBlocked bool
 	// InUnique reports that some unique index reads this column, together with
 	// others or inside an expression. A replacement that can repeat would
@@ -392,7 +392,7 @@ WITH restricted AS (
   SELECT idx.indrelid, a.attname
   FROM pg_index idx
   JOIN pg_attribute a ON a.attrelid = idx.indrelid AND a.attnum > 0 AND NOT a.attisdropped
-  WHERE (idx.indisexclusion OR EXISTS (
+  WHERE (idx.indexprs IS NOT NULL OR idx.indpred IS NOT NULL OR idx.indisexclusion OR EXISTS (
            SELECT 1 FROM pg_collation co
            WHERE co.oid = ANY(idx.indcollation) AND NOT co.collisdeterministic))
     AND (a.attnum = ANY(idx.indkey) OR EXISTS (
@@ -400,6 +400,28 @@ WITH restricted AS (
            WHERE d.classid = 'pg_class'::regclass AND d.objid = idx.indexrelid
              AND d.refclassid = 'pg_class'::regclass AND d.refobjid = idx.indrelid
              AND d.refobjsubid = a.attnum))
+  UNION
+  SELECT def.adrelid, a.attname
+  FROM pg_attrdef def
+  JOIN pg_attribute dest ON dest.attrelid = def.adrelid AND dest.attnum = def.adnum
+  JOIN pg_depend d ON d.classid = 'pg_attrdef'::regclass AND d.objid = def.oid
+                  AND d.refclassid = 'pg_class'::regclass AND d.refobjid = def.adrelid
+  JOIN pg_attribute a ON a.attrelid = def.adrelid AND a.attnum = d.refobjsubid
+  WHERE dest.attgenerated <> '' AND a.attnum > 0 AND a.attnum <> def.adnum
+  UNION
+  /* A check local to a partition is absent from the root's proof. */
+  SELECT con.conrelid, a.attname
+  FROM pg_constraint con
+  JOIN pg_class part ON part.oid = con.conrelid AND part.relispartition
+  JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)
+  WHERE con.contype = 'c' AND con.conislocal
+  UNION
+  /* A constraint trigger can read any column of the row. */
+  SELECT tg.tgrelid, a.attname
+  FROM pg_trigger tg
+  JOIN pg_constraint con ON con.oid = tg.tgconstraint AND con.contype = 't'
+  JOIN pg_attribute a ON a.attrelid = tg.tgrelid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE (tg.tgtype & 16) <> 0
 )
 SELECT DISTINCT ns.nspname, root.relname, r.attname
 FROM restricted r

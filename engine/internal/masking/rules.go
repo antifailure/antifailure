@@ -272,14 +272,42 @@ func NewRuleSet(rules []Rule) (*RuleSet, error) {
 		if err := r.compile(); err != nil {
 			return nil, err
 		}
-		// Postgres folds unquoted names such as phoneNumber to
-		// phonenumber. Only built-in masking patterns get this alias.
-		if r.column != nil && r.Transform != PreserveTransform && strings.Contains(r.Column, "_") {
-			r.column = regexp.MustCompile(strings.ReplaceAll(r.column.String(), "_", "_?"))
-		}
 		out = append(out, r)
 	}
 	return &RuleSet{rules: out}, nil
+}
+
+// Postgres folds unquoted phoneNumber to phonenumber. Accept only
+// complete personal field names. A suffix alone can be part of a word.
+func builtinName(name string) string {
+	normalized := snakeName(name)
+	switch normalized {
+	case "email", "username", "name", "phone", "address", "street", "city",
+		"first_name", "last_name", "full_name", "email_address", "phone_number",
+		"address_line1", "address_line2", "home_phone", "work_phone", "home_email", "work_email":
+		return normalized
+	case "user_name":
+		return "username"
+	case "firstname":
+		return "first_name"
+	case "lastname":
+		return "last_name"
+	case "fullname":
+		return "full_name"
+	case "emailaddress":
+		return "email_address"
+	case "phonenumber":
+		return "phone_number"
+	case "addressline1":
+		return "address_line1"
+	case "addressline2":
+		return "address_line2"
+	case "homephone", "workphone":
+		return "phone"
+	case "homeemail", "workemail":
+		return "email"
+	}
+	return name
 }
 
 // DefaultRules classify the columns that appear in almost every schema.
@@ -448,12 +476,12 @@ func adaptToArray(a Assignment, cc ColumnInfo, compiledDefaults []Rule, fromBuil
 
 	// Try the name as-is, then singularized.
 	candidates := []string{a.Column.Name}
-	if normalized := snakeName(a.Column.Name); normalized != a.Column.Name {
-		candidates = append(candidates, normalized)
+	if singular := singularize(a.Column.Name); singular != a.Column.Name {
+		candidates = append(candidates, singular)
 	}
 	for _, name := range candidates {
-		if singular := singularize(name); singular != name {
-			candidates = append(candidates, singular)
+		if alias := builtinName(name); alias != name {
+			candidates = append(candidates, alias)
 		}
 	}
 
@@ -554,7 +582,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// because a person reading it is looking at their own schema.
 			cc := canonical(t, c)
 			normalized := cc
-			normalized.Name = snakeName(c.Name)
+			normalized.Name = builtinName(c.Name)
 
 			// A table Supabase creates on every branch, whose rows the golden
 			// never copies from production, has nothing of production's in it
@@ -914,59 +942,25 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 		return a
 	}
 
-	// (c) Transform == "" means nothing matched and there's nothing to
-	// rewrite. The original handling: for unmatched, enumerated -> preserve,
-	// non-enumerated -> candidates tried against the check, or a Problem. For matched
-	// (fromBuiltin true), return unchanged - do NOT convert to nullify.
-	// But if a prober is available, try to prove the checks first.
-	if a.Transform == "" {
+	// A fixed list can identify a category only on an unmatched column.
+	// A private text field can have a short list of answers too.
+	if !fromBuiltin && !privateTextName(a.Column.Name) {
 		for _, c := range checks {
-			if c.Enumerates(a.Column.Name) && !privateTextName(a.Column.Name) {
-				if fromBuiltin {
-					// Matched column with empty transform: return unchanged.
-					return a
-				}
-				// Unmatched column: enumerated check makes it preserve.
-				a.Transform = PreserveTransform
-				a.Link = ""
-				a.Unmatched = false
-				a.FromDefault = true
+			if c.Enumerates(a.Column.Name) {
+				a.Transform, a.Link = PreserveTransform, ""
+				a.Unmatched, a.FromDefault = false, true
 				a.Why = fmt.Sprintf(
 					"A CHECK constraint (%s) limits this column to a fixed list of values, which is a category and not personal data, so it is kept.",
 					c.Name)
 				return a
 			}
 		}
-		// No enumerated check.
+	}
+	if a.Transform == "" {
 		if fromBuiltin {
-			// Matched column with empty transform: return unchanged.
 			return a
 		}
-		// Nothing recognised the column and nothing enumerates it, so it is not
-		// a category. It gets the treatment an unconstrained unmatched column
-		// would: the candidates are tested against the check, and only a column
-		// no candidate satisfies becomes a decision for the person.
 		return decideUnmatchedConstrained(a, cc, checks, prober, probeKey)
-	}
-
-	// Check for enumerated constraints first (for non-empty transform).
-	for _, c := range checks {
-		if c.Enumerates(a.Column.Name) && !privateTextName(a.Column.Name) {
-			if fromBuiltin {
-				// A matched column must NOT be turned into preserve.
-				// Fall through to the fromBuiltin handling below.
-			} else {
-				// Unmatched column: enumerated check makes it preserve.
-				a.Transform = PreserveTransform
-				a.Link = ""
-				a.Unmatched = false
-				a.FromDefault = true
-				a.Why = fmt.Sprintf(
-					"A CHECK constraint (%s) limits this column to a fixed list of values, which is a category and not personal data, so it is kept.",
-					c.Name)
-				return a
-			}
-		}
 	}
 
 	// If the transform is nullify, keep it unless a check explicitly mentions NULL.

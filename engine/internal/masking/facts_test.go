@@ -109,7 +109,7 @@ func TestKeptFactsDoNotPromiseHashUniqueness(t *testing.T) {
 }
 
 func TestKeptFactsDescribeTheProvenFallback(t *testing.T) {
-	table := tableOf("public", "items", textCol("serial"))
+	table := tableOf("public", "items", masking.ColumnInfo{Name: "serial", Type: "text"})
 	table.Checks = []masking.Check{{Name: "serial_format", Definition: "CHECK (length(serial)>0)", Columns: []string{"serial"}}}
 	p := variedSample()
 	p.decide = func(_ []*string, _ bool) (masking.CheckResult, error) {

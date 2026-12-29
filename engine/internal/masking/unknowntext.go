@@ -137,7 +137,7 @@ func hideShape(a *Assignment, c ColumnInfo, p CheckProber, probeKey *Key) string
 		return prose
 	}
 	if c.ShapeBlocked {
-		return " The partition key, exclusion constraint or collation rules out keeping the format."
+		return " A key, index, generated column, constraint or collation rules out keeping the format."
 	}
 	limit, limited := charLimit(c)
 	if limited && limit < remapShort {

@@ -1296,13 +1296,13 @@ func (ipTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	return str(fmt.Sprintf("192.0.2.%d", b[0])), nil
 }
 
-// urlTransform keeps a URL's structure and replaces its identifying parts.
+// Only a known scheme at the start can come from the input.
 type urlTransform struct{}
 
 func (urlTransform) Name() string { return "url" }
 
 func (urlTransform) Describe() string {
-	return "Keeps a URL's scheme and path shape, replacing its host with a synthetic one at example.test."
+	return "Uses a host under example.test with the original scheme if recognized, or https otherwise."
 }
 
 func (urlTransform) PreservesUniqueness() bool { return false }
@@ -1311,41 +1311,20 @@ func (urlTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if nullOK(in) {
 		return nil, nil
 	}
-	s := strings.TrimSpace(*in)
-	if s == "" {
+	if *in == "" {
 		return in, nil
 	}
-	scheme := "https://"
-	rest := s
-	if i := strings.Index(s, "://"); i >= 0 {
-		scheme, rest = s[:i+3], s[i+3:]
-	}
-	pathPart := ""
-	if i := strings.IndexByte(rest, '/'); i >= 0 {
-		pathPart = rest[i:]
-	}
-	stream := newPRFStream(k.Sub(c), s)
-	host := strings.ToLower(companyPrefixes[stream.intn(len(companyPrefixes))]) + "." + syntheticDomain
-	// The path is rewritten too, since a path routinely carries an identifier.
-	if pathPart != "" {
-		segments := strings.Split(pathPart, "/")
-		for i, seg := range segments {
-			if seg == "" {
-				continue
+	scheme := "https"
+	if prefix, _, ok := strings.Cut(*in, "://"); ok && len(prefix) <= len("postgresql") {
+		switch strings.ToLower(prefix) {
+		case "http", "https", "ftp", "sftp", "s3", "gs", "ws", "wss", "postgres", "postgresql", "mysql", "redis", "mongodb", "amqp":
+			if utf8.RuneCountInString(prefix) == len(prefix) {
+				scheme = prefix
 			}
-			b := prfBytes(k.Sub(c), s+"/"+strconv.Itoa(i), 4)
-			segments[i] = hex.EncodeToString(b)[:min(len(seg), 8)]
 		}
-		pathPart = strings.Join(segments, "/")
 	}
-	return str(scheme + host + pathPart), nil
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
+	host := base32Encode(prf(k.Sub(c), *in), 13) + "." + syntheticDomain
+	return str(scheme + "://" + host), nil
 }
 
 // creditCardTransform replaces a card number with a Luhn valid test number.

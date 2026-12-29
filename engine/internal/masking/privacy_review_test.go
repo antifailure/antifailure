@@ -162,7 +162,7 @@ func TestReviewANumberInAPrivateName(t *testing.T) {
 		t.Fatal(name)
 		return masking.Assignment{}
 	}
-	for _, name := range strings.Fields("gender gender2 race1 hiv1_status salary2024 q3_religion sex_1 medical1notes contact2_name") {
+	for _, name := range strings.Fields("gender gender2 race1 hiv1_status salary2024 q3_religion sex_1 medical1notes contact2_name bp cd4 weight bmi hba1c result results lgbt lgbtq refugee mental") {
 		require.NotEqual(t, masking.PreserveTransform, assign(name).Transform, name)
 		require.Equal(t, "nullify", reviewDecision(t, name, reviewCodes(40)).Transform, name)
 	}
@@ -401,8 +401,8 @@ func TestReviewUniqueCodesWithLateEmails(t *testing.T) {
 func TestReviewCompactBuiltins(t *testing.T) {
 	for _, tc := range []struct{ name, transform string }{
 		{"phonenumber", "phone"}, {"homephone", "phone"}, {"workemail", "email"},
-		{"cardnumber", "credit_card"}, {"apikey", "hash_hex"}, {"resettoken", "hash_hex"},
-		{"zipcode", "postcode"}, {"companyname", "company"}, {"phoneNumber", "phone"}, {"phone_number", "phone"},
+		{"emailaddress", "email"}, {"addressline1", "address"}, {"addressline2", "address"},
+		{"phoneNumber", "phone"}, {"phone_number", "phone"}, {"userName", "username"},
 	} {
 		a := reviewDecision(t, tc.name, reviewCodes(40))
 		require.Equal(t, tc.transform, a.Transform, tc.name)
@@ -415,13 +415,92 @@ func TestReviewCompactBuiltins(t *testing.T) {
 	require.Equal(t, "phone", a.Transform)
 }
 
+func TestBuiltinPatternsRequireTheirSeparators(t *testing.T) {
+	for _, tc := range []struct{ pattern, want, others string }{
+		{"tile_url", "url", "url tileurl tileUrl tileURL curl"},
+		{"tile_key", "hash_hex", "key tilekey tileKey monkey hockey whiskey"},
+		{"api_key", "hash_hex", "apikey apiKey"},
+		{"tile_token", "hash_hex", "token tiletoken tileToken resettoken"},
+		{"session_token", "nullify", "sessiontoken sessionToken"},
+		{"tile_secret", "hash_hex", "secret tilesecret tileSecret"},
+		{"password_hash", "hash_hex", "hash passwordhash passwordHash"},
+		{"card_number", "credit_card", "cardnumber cardNumber"},
+		{"tile_phone", "phone", "microphone"},
+		{"tile_email", "email", "voicemail"},
+		{"postal_code", "postcode", "postalcode postalCode"},
+		{"zip_code", "postcode", "zipcode zipCode"},
+		{"company_name", "company", "companyname companyName"},
+		{"ip_address", "ip", "ipaddress ipAddress"},
+		{"last_ip", "ip", "lastip lastIP"},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			values := []string{"ink", "ochre", "tile 702"}
+			a := reviewDecision(t, tc.pattern, values)
+			require.True(t, a.Matched)
+			require.Equal(t, tc.want, a.Transform)
+			for _, name := range strings.Fields(tc.others) {
+				for _, nullable := range []bool{true, false} {
+					c := textCol(name)
+					c.Nullable = nullable
+					got, plan := planWithSample(t, sampling(values...), nil, tableOf("public", "tiles", c))
+					require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+					a := got["tiles."+name]
+					require.False(t, a.Matched, name)
+					want := "free_text"
+					if nullable {
+						want = "nullify"
+					}
+					require.Equal(t, want, a.Transform, name)
+					tr, ok := masking.Lookup(a.Transform)
+					require.True(t, ok)
+					for _, v := range values {
+						out, err := tr.Apply(testKey(t), masking.Column{Link: a.Link}, &v)
+						require.NoError(t, err, name)
+						if nullable {
+							require.Nil(t, out, name)
+						} else {
+							require.NotNil(t, out, name)
+							require.NotEqual(t, v, *out, name)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestBuiltinArraySpellings(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"firstNames", "each:first_name"}, {"phonenumbers", "each:phone"}, {"emailAddress", "each:email"},
+		{"tile_urls", "each:url"}, {"tileUrls", "each:free_text"},
+		{"cardnumbers", "each:free_text"}, {"cardNumbers", "each:free_text"},
+		{"tileKeys", "each:free_text"}, {"microphones", "each:free_text"},
+	} {
+		c := masking.ColumnInfo{Name: tc.name, Type: "ARRAY", SQLType: "text[]", Nullable: true}
+		a := assignIn(t, nil, nil, []masking.Table{tableOf("public", "tiles", c)}, "public", "tiles", tc.name)
+		require.Empty(t, a.Problem, tc.name)
+		require.Equal(t, tc.want, a.Transform, tc.name)
+	}
+}
+
 func TestReviewPrivateWordBoundaries(t *testing.T) {
 	for _, word := range strings.Fields("pin passcode pay wage wages viral covid covid19 std orientation gay lesbian transgender abortion asylum felon felony smoker smoking suicidal suicide geschlecht konfession familienstand") {
 		for _, name := range []string{word, "record_" + word + "_code"} {
 			require.Equal(t, "nullify", reviewDecision(t, name, reviewCodes(40)).Transform, name)
 		}
 	}
-	for _, name := range strings.Fields("spinner payload payment_method payment pinned standard") {
+	for _, name := range strings.Fields("bp cd4 weight bmi hba1c result results lgbt lgbtq refugee mental CD4 HbA1c HBA1C") {
+		require.Equal(t, "nullify", reviewDecision(t, "tile_"+name+"_code", reviewCodes(40)).Transform, name)
+	}
+	for _, name := range strings.Fields("spinner payload payment_method payment pinned standard bps cd40 cd4x lightweight bmix hba1code resultant resultsheet lgbtree refugees instrumental") {
 		require.Equal(t, shapeMode, reviewDecision(t, name, reviewCodes(40)).Transform, name)
 	}
+}
+
+func TestPrivateWordsLeaveNumericCountsAlone(t *testing.T) {
+	table := tableOf("public", "tiles", masking.ColumnInfo{Name: "result_count", Type: "integer"})
+	table.Checks = []masking.Check{{Name: "counts", Definition: "CHECK ((result_count = ANY (ARRAY[1,2])))", Columns: []string{"result_count"}}}
+	a := assignIn(t, nil, nil, []masking.Table{table}, "public", "tiles", "result_count")
+	require.Empty(t, a.Problem)
+	require.False(t, a.Rewrites())
 }

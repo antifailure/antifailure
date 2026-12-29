@@ -73,7 +73,11 @@ func TestPlainTextMigrationParity(t *testing.T) {
 	first := rs.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables)
 	for _, a := range first {
 		if a.Column.Name == "v" {
-			require.Equal(t, shapeMode, a.Transform, a.Table.String())
+			want := shapeMode
+			if a.Table.Name == "check_now" {
+				want = "nullify"
+			}
+			require.Equal(t, want, a.Transform, a.Table.String())
 		}
 	}
 	plan := masking.BuildPlan(tables, first, "test")
@@ -83,8 +87,7 @@ func TestPlainTextMigrationParity(t *testing.T) {
 	result, err := exec.Apply(ctx, conn, plan)
 	require.NoError(t, err)
 	require.False(t, result.Refused)
-	require.Equal(t, int64(1), queryOne(t, conn, "SELECT count(*) FROM masked.check_now WHERE id=1 AND v IS NOT NULL AND v <> 'A07'"))
-	require.Equal(t, int64(48), queryOne(t, conn, "SELECT count(*) FROM masked.check_now m JOIN original.check_now o USING (id) WHERE m.v <> o.v"))
+	require.Equal(t, int64(49), queryOne(t, conn, "SELECT count(*) FROM masked.check_now WHERE v IS NULL"))
 	require.Equal(t, int64(10), queryOne(t, conn, "SELECT count(*) FROM masked.parent WHERE v ~ '^[0-9]$'"))
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,7 +128,7 @@ func TestPlainTextUniqueSwaps(t *testing.T) {
 	conn, done := openLiveDatabase(t, `
  CREATE TABLE keyed (id integer PRIMARY KEY, v char(16) UNIQUE);
  CREATE TABLE keyless (n integer NOT NULL, v varchar(16) UNIQUE);
- CREATE TABLE guarded (id integer PRIMARY KEY, v varchar(16) UNIQUE CHECK (v ~ '^[0-9]{1,3}$'));
+ CREATE TABLE guarded (id integer PRIMARY KEY, v varchar(16) UNIQUE);
  INSERT INTO keyed SELECT i,i::text FROM generate_series(1,260) i;
  INSERT INTO keyless SELECT id,v::text FROM keyed;
  INSERT INTO guarded SELECT id,v::text FROM keyed;
@@ -146,14 +149,27 @@ func TestPlainTextUniqueSwaps(t *testing.T) {
 		}
 		exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
 		require.NoError(t, err)
-		_, err = exec.Apply(ctx, conn, plan)
 		if name == "guarded" {
-			// All single digits except zero are occupied. No intermediate value is legal.
+			// A new check can invalidate an existing plan. A rejected
+			// swap must roll back, then a fresh plan must finish.
+			_, err = conn.Exec(ctx, "ALTER TABLE guarded ADD CHECK (v ~ '^[0-9]{1,3}$')")
+			require.NoError(t, err)
+			_, err = exec.Apply(ctx, conn, plan)
 			require.ErrorContains(t, err, "public.guarded.v")
 			require.NotContains(t, err.Error(), "violates check constraint")
 			require.Equal(t, int64(260), queryOne(t, conn, "SELECT count(*) FROM guarded WHERE v=id::text"))
+			fresh, err := masking.ReadCatalog(ctx, conn)
+			require.NoError(t, err)
+			tables = []masking.Table{findTable(fresh, name)}
+			plan = masking.BuildPlan(tables, rs.Assign(tables), "test")
+			require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+			require.Equal(t, "nullify", plan.Tables[0].Columns[0].Transform)
+			_, err = exec.Apply(ctx, conn, plan)
+			require.NoError(t, err)
+			require.Equal(t, int64(260), queryOne(t, conn, "SELECT count(*) FROM guarded WHERE v IS NULL"))
 			continue
 		}
+		_, err = exec.Apply(ctx, conn, plan)
 		require.NoError(t, err)
 		id := "id"
 		if name == "keyless" {
@@ -358,15 +374,29 @@ CREATE TABLE ranged_leaf PARTITION OF ranged DEFAULT;
 CREATE TABLE listed (serial text, batch text) PARTITION BY LIST(serial);
 CREATE TABLE listed_leaf PARTITION OF listed DEFAULT;
 CREATE TABLE excluded (serial text, batch text, EXCLUDE USING btree (serial WITH =));
+CREATE TABLE triggered (serial text);
+CREATE FUNCTION test_tile() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF length(NEW.serial) > 12 THEN RAISE EXCEPTION 'too long'; END IF;
+  RETURN NEW;
+END; $$;
+CREATE CONSTRAINT TRIGGER test_limit AFTER UPDATE ON triggered
+ FOR EACH ROW EXECUTE FUNCTION test_tile();
 CREATE DOMAIN short_code AS varchar(10);
 CREATE TABLE limited (serial short_code, batch text);
 INSERT INTO ranged SELECT 'INV-'||i,'ORD-'||i FROM generate_series(10,69) i;
 INSERT INTO listed SELECT * FROM ranged;
 INSERT INTO excluded SELECT * FROM ranged;
+INSERT INTO triggered SELECT serial FROM ranged;
 INSERT INTO limited SELECT * FROM ranged;`)
 	defer done()
 	catalog, err := masking.ReadCatalog(ctx, conn)
 	require.NoError(t, err)
+	triggered := findTable(catalog, "triggered")
+	require.True(t, triggered.ColumnNamed("serial").ShapeBlocked)
+	got, plan := planWithSample(t, masking.NewPostgresProber(conn), nil, triggered)
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	require.Equal(t, "nullify", got["triggered.serial"].Transform)
 	for _, name := range []string{"ranged", "listed", "excluded", "limited"} {
 		table := findTable(catalog, name)
 		for _, rules := range [][]masking.Rule{nil, {{Column: "serial", Transform: shapeMode}}} {
@@ -428,4 +458,89 @@ ANALYZE many_codes;`)
  WHERE id%2=0 AND batch ~ '^[0-9]+$' AND batch<>(id/2)::text AND serial<>(id/2)::text`))
 	require.Equal(t, int64(200), queryOne(t, conn, `SELECT count(*) FROM many_codes
  WHERE id%2=1 AND batch ~ '^[a-z]{16}$' AND serial ~ '^[a-z]{16}$'`))
+}
+
+func TestNumberedCodeChecksBeforeWriting(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+CREATE DOMAIN tile_label AS text CHECK (VALUE ~ '[0-9]');
+CREATE TABLE tiles (
+  id int PRIMARY KEY,
+  painted text CHECK (painted = upper(painted)),
+  stamped text CHECK (stamped ~ '^[A-Z0-9]+$'),
+  narrow text CHECK (length(narrow) <= 10),
+  counted text CHECK (counted ~ '[0-9]'),
+  paired text,
+  tagged tile_label,
+  flexible text CHECK (length(flexible) <= 16),
+  required_code text NOT NULL CHECK (length(required_code) <= 10),
+  CHECK (id < 0 OR length(paired) <= 10)
+);
+INSERT INTO tiles SELECT i, v, v, v, v, v, v, v, v
+FROM (SELECT i, 'BOX'||i AS v FROM generate_series(101,360) i) codes;`)
+	defer done()
+	catalog, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	got, plan := planWithSample(t, masking.NewPostgresProber(conn), nil, findTable(catalog, "tiles"))
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	for _, name := range []string{"painted", "stamped", "narrow", "counted", "paired", "tagged"} {
+		require.Equal(t, "nullify", got["tiles."+name].Transform, name)
+	}
+	require.Equal(t, shapeMode, got["tiles.flexible"].Transform)
+	require.Equal(t, "free_text", got["tiles.required_code"].Transform)
+
+	// All sampled rows were codes. Each original constraint allows this later row.
+	_, err = conn.Exec(ctx, `INSERT INTO tiles VALUES
+(361, 'TILE7X', 'TILE7X', 'TILE7X', 'TILE7X', 'TILE7X', 'TILE7X', 'TILE7X', 'TILE7X')`)
+	require.NoError(t, err)
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	result, err := exec.Apply(ctx, conn, plan)
+	require.NoError(t, err)
+	require.False(t, result.Refused)
+	require.Equal(t, int64(261), queryOne(t, conn, `SELECT count(*) FROM tiles
+ WHERE painted IS NULL AND stamped IS NULL AND narrow IS NULL
+ AND counted IS NULL AND paired IS NULL AND tagged IS NULL
+ AND length(required_code) = 6 AND required_code <> 'TILE7X'`))
+	require.Equal(t, int64(1), queryOne(t, conn, "SELECT count(*) FROM tiles WHERE id=361 AND flexible ~ '^[a-z]{16}$'"))
+}
+
+func TestNumberedCodeExpressionInputs(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE bins (
+  id int PRIMARY KEY, indexed_code text, filtered_code text, computed_code text,
+  slot bigint GENERATED ALWAYS AS (computed_code::bigint) STORED,
+  ordinary text, local_code text
+) PARTITION BY RANGE (id);
+CREATE TABLE bin_leaf PARTITION OF bins DEFAULT;
+ALTER TABLE bin_leaf ADD CHECK (length(local_code) <= 8);
+CREATE INDEX ON bin_leaf ((indexed_code::bigint));
+CREATE INDEX ON bin_leaf (id) WHERE filtered_code::bigint > 0;
+CREATE INDEX ON bin_leaf (ordinary);
+INSERT INTO bins (id, indexed_code, filtered_code, computed_code, ordinary, local_code)
+ SELECT i, i::text, i::text, i::text, i::text, i::text FROM generate_series(101,180) i;`)
+	defer done()
+	catalog, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	table := findTable(catalog, "bins")
+	require.False(t, table.ColumnNamed("ordinary").ShapeBlocked)
+	got, plan := planWithSample(t, masking.NewPostgresProber(conn), nil, table)
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	require.Equal(t, shapeMode, got["bins.ordinary"].Transform)
+	for _, name := range []string{"indexed_code", "filtered_code", "computed_code", "local_code"} {
+		require.True(t, table.ColumnNamed(name).ShapeBlocked, name)
+		require.Equal(t, "nullify", got["bins."+name].Transform, name)
+	}
+	_, err = conn.Exec(ctx, `INSERT INTO bins (id, indexed_code, filtered_code, computed_code, ordinary, local_code)
+ VALUES (181, '000000000000042', '000000000000042', '000000000000042', '181', 'TILE7X')`)
+	require.NoError(t, err)
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	result, err := exec.Apply(ctx, conn, plan)
+	require.NoError(t, err)
+	require.False(t, result.Refused)
+	require.Equal(t, int64(81), queryOne(t, conn, `SELECT count(*) FROM bins
+ WHERE indexed_code IS NULL AND filtered_code IS NULL AND computed_code IS NULL
+ AND slot IS NULL AND local_code IS NULL AND ordinary ~ '^[0-9]{3}$' AND ordinary <> id::text`))
 }

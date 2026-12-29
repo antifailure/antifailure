@@ -210,9 +210,13 @@ cannot get a sample, it uses the more cautious replacement. Run
 `af mask plan` to see why. A short list of status codes can stay when a
 `CHECK` limits the column to those codes. A name alone cannot prove that.
 
-The rule needs room for 16 letters. It also skips range and list partition
-keys, columns in exclusion constraints and columns or indexes with a
-nondeterministic collation.
+The rule needs room for 16 letters. Even if the sample contains only codes,
+the plan tests a 16-letter replacement against checks and domains.
+It skips range and list partition keys, exclusion constraints and columns
+or indexes with a nondeterministic collation. It also skips columns used
+by expression indexes, partial indexes, generated columns or checks local
+to a partition. A custom constraint trigger on updates rules out this
+format for the table.
 
 To hide even the length and repeats, empty a column that allows NULL. Add a
 rule like this to `masking.yaml` and run `af golden refresh`.
@@ -283,8 +287,8 @@ are never logged or shown.
 
 For a column with no rule of yours, Antifailure tries several transforms and keeps
 the first that passes. For a pattern such as `accent ~ '^#[0-9a-fA-F]{6}$'`, it can
-write a transform named `matches:<pattern>`. A column with a fixed list of allowed
-values is kept, unless a built in rule marks it as personal data.
+write a transform named `matches:<pattern>`. A fixed list can be kept unless
+a built in rule or a sensitive word in the column name marks it as private.
 
 ### Foreign keys
 

@@ -78,6 +78,7 @@ func fewValues(s shapeStats) bool {
 
 var privateWords = setOf(`health healthcare medical medicine diagnosis diagnoses diagnosed diagnostic religious religion religions faith
  pin passcode pay wage wages viral covid covid19 std orientation gay lesbian transgender abortion asylum felon felony
+ bp cd4 weight bmi hba1c result results lgbt lgbtq refugee mental
  smoker smoking suicidal suicide geschlecht konfession familienstand
  politics political politician sex sexual sexuality gender origin origins ethnic ethnicity ethnicities criminal conviction convictions
  union unions unionized unionised income salary race races racial disability disabilities disabled marital nationality nationalities citizen citizens
@@ -134,9 +135,19 @@ func snakeName(name string) string {
 }
 
 func privateTextName(name string) bool {
+	normalized := snakeName(name)
+	// A capital inside a numbered word can look like a word boundary.
+	// Check both spellings before treating numbers as separators.
+	for _, spelling := range []string{normalized, strings.ToLower(name)} {
+		for word := range strings.SplitSeq(spelling, "_") {
+			if privateWords[word] {
+				return true
+			}
+		}
+	}
 	prev := ""
-	// A number is part of no word here: gender2 and hiv1_status are private.
-	words := strings.FieldsFunc(snakeName(name), func(r rune) bool { return !unicode.IsLetter(r) })
+	// Repeated fields can have a number, as in gender2 and hiv1_status.
+	words := strings.FieldsFunc(normalized, func(r rune) bool { return !unicode.IsLetter(r) })
 	for _, word := range words {
 		if privateWords[word] || prev == "party" && word == "affiliation" || word == "name" && personNames[prev] {
 			return true
