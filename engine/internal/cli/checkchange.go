@@ -760,6 +760,13 @@ func runPhases(
 				base := env.BaselineTwinOptions{Golden: run.Golden, BaseRef: baseBranch(e), TTL: ttl}
 				migration, migrationLeft = out.checkFailedStart(ctx, o, m, up, base, gate, rec)
 			}
+			// Masking is not the reason when the version before the change
+			// started on the same masked copy.
+			if ctx.Err() == nil && !out.failedMigration {
+				if note := o.MaskedByDefaultNote(ctx); note != "" {
+					run.Notes = append(run.Notes, note)
+				}
+			}
 			finish()
 			return out
 		}

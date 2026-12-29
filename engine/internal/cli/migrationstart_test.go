@@ -25,6 +25,7 @@ func TestMigrationAtStart(t *testing.T) {
 	const nulls = `column "region" of relation "orders" contains null values`
 	const unique = `duplicate key value violates unique constraint "orders_region_key"`
 	const secret = "test-private-row"
+	const masked = "users.bio was replaced, because no rule names it"
 	exit := func(status, msg string) error {
 		return aferrors.Coded(aferrors.AFRUN005, "service", "web migration",
 			"code", status+"\npsql:"+file+": ERROR:  "+msg+"\nDETAIL: Key (region)=("+secret+") already exists.")
@@ -76,7 +77,7 @@ func TestMigrationAtStart(t *testing.T) {
 				f := newFakeCopy("migrations/0002.sql")
 				f.m.Services[0].Migrate = "sh migrate.sh"
 				f.failedStart = &env.Result{Golden: "gv_test", NewDatabase: true, Made: true}
-				f.upErr, f.migrationBase = tc.head, tc.base
+				f.upErr, f.migrationBase, f.maskedNote = tc.head, tc.base, masked
 				return f
 			}
 			f, local := fake(), fake()
@@ -128,6 +129,7 @@ func TestMigrationAtStart(t *testing.T) {
 				r := reportFor(out)
 				require.Equal(t, want, r.Answer().MayMerge)
 				require.Equal(t, proved, couldNotCheck(out) == nil)
+				require.Equal(t, !proved, slices.Contains(out.Run.Notes, masked), "masking can be the reason until the comparison says no")
 				i := slices.IndexFunc(r.Findings, func(f report.Finding) bool { return f.Rule == ruleMigrationFailed })
 				if !proved {
 					require.Equal(t, -1, i)
@@ -154,7 +156,6 @@ func TestMigrationAtStart(t *testing.T) {
 			}
 			for what, body := range files {
 				require.NotContains(t, body, secret, what)
-				require.NotContains(t, body, "because no rule names", what)
 				if !proved {
 					require.NotContains(t, body, ruleMigrationFailed, what)
 					require.NotContains(t, body, "Not ready to merge", what)
@@ -163,6 +164,7 @@ func TestMigrationAtStart(t *testing.T) {
 				require.Contains(t, body, "0002.sql", what)
 				require.NotContains(t, body, "Could not tell if this is ready", what)
 				require.NotContains(t, body, "af mask", what)
+				require.NotContains(t, body, "because no rule names", what)
 			}
 			if proved {
 				require.Contains(t, files["comment"], "Not ready to merge")
