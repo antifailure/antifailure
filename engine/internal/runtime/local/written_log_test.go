@@ -23,6 +23,8 @@ type lateDaemon struct {
 	arrives int64
 	running bool
 	failed  bool
+	gone    bool
+	lines   []string // Instead of two decisions.
 	reads   atomic.Int64
 	asked   atomic.Int64
 }
@@ -35,11 +37,17 @@ func (d *lateDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch path := r.URL.Path; {
 	case strings.HasSuffix(path, "/logs"):
-		log := `{"event":"decision","at":"2026-01-02T03:04:05Z","seq":1,"host":"first.example.test"}` + "\n"
-		if d.reads.Add(1) >= d.arrives {
-			log += `{"event":"decision","at":"2026-01-02T03:04:06Z","seq":2,"host":"last.example.test"}` + "\n"
+		lines := d.lines
+		if lines == nil {
+			lines = []string{
+				`{"event":"decision","at":"2026-01-02T03:04:05Z","seq":1,"host":"first.example.test"}`,
+				`{"event":"decision","at":"2026-01-02T03:04:06Z","seq":2,"host":"last.example.test"}`,
+			}
 		}
-		_, _ = io.WriteString(w, log)
+		if d.reads.Add(1) < d.arrives {
+			lines = lines[:len(lines)-1]
+		}
+		_, _ = io.WriteString(w, strings.Join(lines, "\n")+"\n")
 	case strings.HasSuffix(path, "/exec"):
 		d.asked.Add(1)
 		reply(http.StatusCreated, `{"Id":"status"}`)
@@ -55,6 +63,8 @@ func (d *lateDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			`{"version":1,"env":"e1","instance":"0123456789abcdef0123456789abcdef","sequence":2,"failed":%t,"active":0,"work":2}`+"\r\n", d.failed)
 	case strings.HasSuffix(path, "/exec/status/json"):
 		reply(http.StatusOK, `{"ID":"status","Running":false,"ExitCode":0}`)
+	case d.gone:
+		reply(http.StatusNotFound, `{"message":"no such container"}`)
 	default:
 		reply(http.StatusOK, fmt.Sprintf(`{"Id":"proxy","State":{"Running":%t}}`, d.running))
 	}
@@ -150,4 +160,45 @@ func TestTheLastNumberedLineOfASidecarLog(t *testing.T) {
 	} {
 		require.Equal(t, want, lastWritten(body), "%q", body)
 	}
+}
+
+func TestTheLastMessageIsNotMissing(t *testing.T) {
+	sent := []string{
+		`{"event":"message","at":"2026-01-02T03:04:05Z","seq":1,"subject":"first"}`,
+		`{"event":"message","at":"2026-01-02T03:04:06Z","seq":2,"subject":"last"}`,
+	}
+	read := func(d *lateDaemon, limit int) ([]string, error) {
+		got, err := d.runtime(t).Messages(t.Context(), "e1", limit)
+		var subjects []string
+		for _, m := range got {
+			subjects = append(subjects, m.Subject)
+		}
+		return subjects, err
+	}
+	got, err := read(&lateDaemon{arrives: 4, running: true, lines: sent}, -1)
+	require.NoError(t, err)
+	require.Equal(t, []string{"first", "last"}, got)
+
+	_, err = read(&lateDaemon{arrives: 1 << 40, running: true, lines: sent}, -1)
+	require.ErrorContains(t, err, "wrote 2 lines and its log ends at line 1")
+
+	// Somebody who waits for a mail looks again and again, and each look is quick.
+	quick := &lateDaemon{arrives: 1 << 40, running: true, lines: sent}
+	got, err = read(quick, 200)
+	require.NoError(t, err)
+	require.Equal(t, []string{"first"}, got)
+	require.Zero(t, quick.asked.Load())
+
+	for _, broken := range []string{`{"event":"message","seq":`, `{"event":"message","seq":1,"subject":7}`} {
+		_, err = read(&lateDaemon{arrives: 1, running: true, lines: append([]string{broken}, sent[1])}, -1)
+		require.ErrorContains(t, err, "message", broken)
+	}
+
+	none, err := (&lateDaemon{gone: true}).runtime(t).Messages(t.Context(), "e1", -1)
+	require.NoError(t, err)
+	require.Nil(t, none, "no sidecar is not the same as no message")
+	none, err = (&lateDaemon{arrives: 1, lines: []string{`{"event":"decision","seq":1}`}}).runtime(t).Messages(t.Context(), "e1", -1)
+	require.NoError(t, err)
+	require.NotNil(t, none)
+	require.Empty(t, none)
 }

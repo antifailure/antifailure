@@ -65,9 +65,6 @@ type BaselineTwinOptions struct {
 	Uncommitted bool
 	// Schema is that the change touches the schema of the database.
 	Schema bool
-	// Limit is how many messages to read back. Zero reads the default window.
-	// Decisions are always read whole.
-	Limit int
 }
 
 // BaselineTwin is what a base environment emitted, for the side_effect family to
@@ -127,12 +124,6 @@ type BaselineTwin struct {
 	TornDown     bool
 	HeldForPages bool
 }
-
-// baselineDefaultLimit is the decision and message window read back from the
-// base twin when the caller names none. It matches securityLogLimit on the CLI
-// side and the egress summary's own limit, so the base sees the same window of
-// its run the candidate's report summarises.
-const baselineDefaultLimit = 500
 
 // BaselineTwin brings a second environment up from the base revision, pinned to
 // the candidate's golden, drives it with the same exploration and workflows the
@@ -238,14 +229,10 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 
 	services.Look(ctx, servicehealth.Repeated)
 
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = baselineDefaultLimit
-	}
-	// Every decision, because the candidate's are all read too. Cutting only
+	// Every decision and message, because the candidate's are all read too. Cutting only
 	// this side short would count the rest as calls the change added.
 	decisions, dReadErr := baseline.Decisions(ctx, -1)
-	messages, mReadErr := baseline.Messages(ctx, limit)
+	messages, mReadErr := baseline.Messages(ctx, -1)
 	if measureErr := baselineMeasured(driveErr, dReadErr, mReadErr); measureErr != nil {
 		return result, measureErr
 	}

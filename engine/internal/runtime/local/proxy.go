@@ -536,29 +536,38 @@ func (r *Runtime) decisions(ctx context.Context, envID string, limit int, owner 
 	if limit > 0 {
 		tail = strconv.Itoa(limit + 50)
 	}
-	read := func() (string, error) {
-		return r.sidecarLog(ctx, id, tail, 64<<20, "egress decision log exceeds the 64 MiB inspection limit")
+	const tooLong = "egress decision log exceeds the 64 MiB inspection limit"
+	read := r.sidecarLog
+	if limit < 0 {
+		read = r.wholeSidecarLog
 	}
-	// A sidecar that has ended has nothing more on its way.
-	if state := insp.Container.State; limit > 0 || state == nil || !state.Running {
-		body, err := read()
-		if err != nil {
-			return nil, err
-		}
-		return parseDecisions([]byte(body), limit)
-	}
-	status, _, err := r.sidecarStatus(ctx, id)
-	if err != nil {
-		return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
-	}
-	if status.Failed {
-		return nil, fmt.Errorf("the network proxy could not write down everything this app copy tried to reach")
-	}
-	body, err := writtenLog(ctx, r.clock, status.Sequence, read)
+	body, err := read(ctx, id, tail, 64<<20, tooLong)
 	if err != nil {
 		return nil, err
 	}
 	return parseDecisions([]byte(body), limit)
+}
+
+// wholeSidecarLog is sidecarLog for a reader that judges by the whole log. It waits for
+// what the sidecar has written and Docker has not stored yet.
+func (r *Runtime) wholeSidecarLog(ctx context.Context, id, tail string, maxLog int64, tooLong string) (string, error) {
+	insp, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return "", aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+	}
+	read := func() (string, error) { return r.sidecarLog(ctx, id, tail, maxLog, tooLong) }
+	// A sidecar that has ended has nothing more on its way.
+	if state := insp.Container.State; state == nil || !state.Running {
+		return read()
+	}
+	status, _, err := r.sidecarStatus(ctx, id)
+	if err != nil {
+		return "", aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+	}
+	if status.Failed {
+		return "", fmt.Errorf("the network proxy could not write down everything this app copy tried to reach")
+	}
+	return writtenLog(ctx, r.clock, status.Sequence, read)
 }
 
 func (r *Runtime) sidecarLog(ctx context.Context, id, tail string, maxLog int64, tooLong string) (string, error) {
@@ -696,9 +705,13 @@ func (m Message) Link() string {
 	return m.Links[0]
 }
 
-// Messages reads what the sidecar captured for an environment.
+// Messages reads what the sidecar captured for an environment. As in Decisions, a
+// negative limit asks for every message, and one that cannot be read is an error.
 func (r *Runtime) Messages(ctx context.Context, envID string, limit int) ([]Message, error) {
-	if limit <= 0 {
+	if limit < 0 {
+		return r.allMessages(ctx, envID)
+	}
+	if limit == 0 {
 		limit = 100
 	}
 	lines, _, err := r.sidecarLines(ctx, envID, strconv.Itoa(limit*4), messageLogLimit)
@@ -706,6 +719,35 @@ func (r *Runtime) Messages(ctx context.Context, envID string, limit int) ([]Mess
 		return nil, err
 	}
 	return parseMessages(lines, limit), nil
+}
+
+func (r *Runtime) allMessages(ctx context.Context, envID string) ([]Message, error) {
+	id := proxyName(envID)
+	if _, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{}); cerrdefs.IsNotFound(err) {
+		return nil, nil
+	}
+	body, err := r.wholeSidecarLog(ctx, id, "all", 64<<20, "the log of captured messages exceeds the 64 MiB inspection limit")
+	if err != nil {
+		return nil, err
+	}
+	out := []Message{}
+	for _, line := range sidecarLinesFrom([]byte(body)) {
+		var kind struct {
+			Event string `json:"event"`
+		}
+		if err := json.Unmarshal([]byte(line), &kind); err != nil {
+			return nil, fmt.Errorf("the log of captured messages contains incomplete JSON: %w", err)
+		}
+		if kind.Event != "message" {
+			continue
+		}
+		var m Message
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			return nil, fmt.Errorf("a captured message cannot be read: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, nil
 }
 
 // messageLogLimit bounds how much sidecar log one message read takes.

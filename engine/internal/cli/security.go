@@ -139,7 +139,7 @@ func securityFindings(
 	// no baseline reader, which a reader reads as "not measured" and skips its
 	// comparison rather than diffing against a base of zero. Nil here is absent,
 	// never a misleading empty.
-	messages, messagesErr := o.Messages(ctx, securityLogLimit)
+	messages, messagesErr := o.Messages(ctx, -1)
 	compared := baselineArtifact(ctx, e, o, selections, run, m, runner, baseTTL)
 	if messagesErr != nil && compared.wanted {
 		compared.changeDidLess = append(compared.changeDidLess, "what the change sent could not be read: "+messagesErr.Error())
@@ -453,7 +453,7 @@ func unequalWorkflows(change []report.Workflow, base []env.WorkflowResult) (base
 // asked for early on a large machine and by baselineArtifact on a small one.
 func baselineOptions(run *report.Run, runner string, ttl time.Duration) env.BaselineTwinOptions {
 	return env.BaselineTwinOptions{
-		Golden: run.Golden, RunnerPath: runner, TTL: ttl, Limit: securityLogLimit,
+		Golden: run.Golden, RunnerPath: runner, TTL: ttl,
 	}
 }
 
@@ -511,11 +511,6 @@ func profileTouchesDependency(profile *change.Profile) bool {
 	}
 	return false
 }
-
-// securityLogLimit is how many captured messages a family reads. Egress
-// decisions use the complete sidecar log so high volume runs cannot hide
-// earlier decisions from containment analysis.
-const securityLogLimit = 500
 
 // resolveSecurityPolicy overlays the registered families' default levels under
 // the manifest's overrides, so a family reading in.Policy.Level(key) gets the
