@@ -8,6 +8,7 @@ import { population } from '../src/ui/population.ts';
 import { probe } from '../src/ui/probe.ts';
 import type { OpenOptions, UIKind, UIObservation } from '../src/ui/types.ts';
 import { Watch, wayTo } from '../src/ui/watch.ts';
+import { windowOf } from './fixtures/window.ts';
 
 // One line of the report can stand for several faults. Each test holds a page as it was
 // before a change against the page after it, both read by a real browser.
@@ -17,7 +18,7 @@ after(() => browser.close());
 
 const AT = 'http://app.test/board';
 async function open(body: string, files: Readonly<Record<string, string>> = {}, o?: Partial<OpenOptions>) {
-  const c = await browser.newContext({ viewport: { width: o?.viewport?.width ?? 800, height: 900 } }); const pw = await c.newPage(); limitCalls(pw);
+  const { c, pw } = await windowOf(browser, { viewport: { width: o?.viewport?.width ?? 800, height: 900 } }); limitCalls(pw);
   await pw.route('http://app.test/**', (r) => { const file = files[new URL(r.request().url()).pathname]; return r.fulfill(file === undefined ? { contentType: 'text/html', body: `<!doctype html><html lang="en"><title>Board</title><link rel="icon" href="data:,"><body>${body}</body></html>` } : { contentType: 'text/javascript', body: file }); });
   return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
 }

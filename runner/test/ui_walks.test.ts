@@ -6,6 +6,7 @@ import { Watch } from '../src/ui/watch.ts';
 import { mapFlows, type FlowMap, type FlowState, type Transition } from '../src/ui/map.ts';
 import { answerWithin, limitCalls } from '../src/ui/limit.ts';
 import { changedStates, endlessWalks, everyWalk, takeWalks, walkName } from '../src/ui/walks.ts';
+import { windowOf } from './fixtures/window.ts';
 
 const state = (id: string): FlowState => ({ id, place: `/${id}`, url: `http://x/${id}`, title: id, path: [], start: 'http://x/a' });
 const go = (from: string, to: string, more: Partial<Transition> = {}): Transition => ({ from, to, action: { kind: 'follow', name: to, nth: 0 }, result: 'moved', ...more });
@@ -50,7 +51,7 @@ test('a place that reads what the change writes is visited sooner', () => {
 let browser: Browser; let server: Server; let url = '';
 // Opened with the limits the inspection has. Without them a page that never answers
 // holds this file, and with it the whole job on Windows, until somebody cancels it.
-const open = async () => { const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); return { pw, watch: await Watch.attach(c, pw), close: () => answerWithin('closing', 30_000, c.close()) }; };
+const open = async () => { const { c, pw } = await windowOf(browser); limitCalls(pw); return { pw, watch: await Watch.attach(c, pw), close: () => answerWithin('closing', 30_000, c.close()) }; };
 const LONG = { timeout: 300_000 };
 before(async () => {
   const html = (b: string) => `<!doctype html><html lang="en"><body>${b}</body></html>`;

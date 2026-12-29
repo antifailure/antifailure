@@ -7,6 +7,7 @@ import { focusWalk, probe } from '../src/ui/probe.ts';
 import { stress } from '../src/ui/stress.ts';
 import { placeholderIn, rawErrorIn } from '../src/ui/leak.ts';
 import type { Reading } from '../src/ui/types.ts';
+import { tabOf } from './fixtures/window.ts';
 
 let browser: Browser;
 let broken: DefectApp;
@@ -16,7 +17,7 @@ after(async () => { await Promise.all([browser.close(), broken.close(), healthy.
 
 async function on(target: { url?: string; html?: string }, act: (pw: import('playwright').Page) => Promise<Reading>, width = 390): Promise<Reading> {
   const ctx = await browser.newContext({ viewport: { width, height: 844 } });
-  const pw = await ctx.newPage(); limitCalls(pw);
+  const pw = await tabOf(ctx); limitCalls(pw);
   try {
     if (target.url) await pw.goto(target.url, { waitUntil: 'load' });
     else await pw.setContent(`<!doctype html><html lang="en"><body style="font:16px/1.5 sans-serif;margin:16px">${target.html}</body></html>`);
@@ -126,7 +127,7 @@ describe('defects the fixture does not carry', { concurrency: 6 }, () => {
   // Read on a real phone, where the browser lays a page out wider than itself.
   const phone = async (meta: string, body: string) => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-    const pw = await ctx.newPage(); limitCalls(pw);
+    const pw = await tabOf(ctx); limitCalls(pw);
     try { await pw.setContent(`<!doctype html><html lang="en"><head>${meta}</head><body style="margin:16px">${body}</body></html>`); return kinds(await full(pw)); } finally { await ctx.close(); }
   };
   const wide = '<div style="width:1400px;background:#eee">A wide plan</div>'; const sized = '<meta name="viewport" content="width=device-width, initial-scale=1">';
