@@ -588,9 +588,11 @@ func (r Run) environmentSection() string {
 		fmt.Fprintf(&b, "App copy %s is at %s\n\n", codeSpan(r.Environment), codeSpan(r.URL))
 	}
 	if v := r.Verification; v != nil {
-		switch {
+		switch why := v.NothingToScan(); {
 		case v.Unavailable != "":
 			// Said above the fold, with the rest that could not be checked.
+		case why != "":
+			fmt.Fprintf(&b, "%s\n\n", why)
 		case v.Clean:
 			fmt.Fprintf(&b,
 				"The app copy's database passed the scan: %d columns read back, %d rows sampled, nothing that still looks like real data.\n\n",

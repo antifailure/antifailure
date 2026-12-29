@@ -242,6 +242,9 @@ func (o *Orchestrator) pickOthers(ctx context.Context, first schema.Persona) (ow
 // addAccounts gives the user of the test data that owns the most a password of ours,
 // and adds a second account when one is wanted. It empties no session table.
 func (o *Orchestrator) addAccounts(ctx context.Context, first schema.Persona, wantSecond bool) (data *personaDoc, second []personaDoc, err error) {
+	if !o.opts.Manifest.HasPostgres() {
+		return nil, nil, nil
+	}
 	if a := o.opts.Manifest.Auth; a != nil && !slices.Contains([]schema.AuthAdapter{"", schema.AuthAuto, schema.AuthDirect, schema.AuthSupabase, schema.AuthNextAuth}, a.Adapter) {
 		return nil, nil, nil
 	}

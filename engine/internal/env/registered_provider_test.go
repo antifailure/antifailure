@@ -213,9 +213,14 @@ runtime:
 
 func registeredOrchestrator(t *testing.T, reg *extension.Registry) *Orchestrator {
 	t.Helper()
+	return registeredApp(t, reg, registeredManifest)
+}
+
+func registeredApp(t *testing.T, reg *extension.Registry, body string) *Orchestrator {
+	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "antifailure.yaml"),
-		[]byte(strings.TrimSpace(registeredManifest)+"\n"), 0o644))
+		[]byte(strings.TrimSpace(body)+"\n"), 0o644))
 	m, err := manifest.Load(filepath.Join(dir, "antifailure.yaml"))
 	require.NoError(t, err)
 
@@ -283,4 +288,32 @@ func TestAnEnvironmentComesUpOnRegisteredProvidersAndGoesDownAgain(t *testing.T)
 	require.Contains(t, rt.down, o.EnvID())
 	require.Empty(t, db.branches, "the registered provider's branch outlived the environment")
 	require.True(t, db.closed)
+}
+
+func TestUpWithoutDatabase(t *testing.T) {
+	rt := &fakeRT{name: "acmert"}
+	reg := extension.NewRegistry()
+	reg.AddRuntimeProvider(&fakeRTProvider{name: "acmert", rt: rt})
+	body := strings.Replace(registeredManifest, "database:\n  provider: acmedb\n", "database: {provider: none}\npersonas:\n  - {name: visitor, login: none}\n", 1)
+	o := registeredApp(t, reg, body)
+	require.False(t, o.CountsRecords())
+	_, err := o.RefreshGolden(t.Context())
+	require.ErrorContains(t, err, "database.provider is none")
+	result, err := o.Up(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, result.Golden)
+	require.False(t, result.EmptySource)
+	require.Empty(t, result.Degraded)
+	require.Len(t, rt.ups, 1)
+	require.True(t, rt.ups[0].DatabaseURL.IsZero())
+	require.True(t, rt.ups[0].MigrationDatabaseURL.IsZero())
+	require.Empty(t, rt.ups[0].DatabaseRoutes)
+	require.Len(t, rt.ups[0].Services, 1)
+	_, err = o.ProvisionPersonas(t.Context())
+	require.NoError(t, err)
+	_, err = o.Fidelity(t.Context())
+	require.NoError(t, err)
+	_, err = o.Down(t.Context())
+	require.NoError(t, err)
+	require.Contains(t, rt.down, o.EnvID())
 }

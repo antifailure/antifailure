@@ -740,9 +740,14 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 
 func maskingVerifySummary(rep verify.Report, doc *maskingVerifyDoc) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Read up to %d rows of each of %d %s across %d %s, %d rows in all. ",
-		rep.SampleSize, rep.Columns, plural(rep.Columns, "column", "columns"),
-		rep.Tables, plural(rep.Tables, "table", "tables"), rep.RowsSampled)
+	empty := rep.NothingToScan()
+	if empty != "" {
+		b.WriteString(empty + " ")
+	} else {
+		fmt.Fprintf(&b, "Read up to %d rows of each of %d %s across %d %s, %d rows in all. ",
+			rep.SampleSize, rep.Columns, plural(rep.Columns, "column", "columns"),
+			rep.Tables, plural(rep.Tables, "table", "tables"), rep.RowsSampled)
+	}
 
 	if len(rep.Findings) > 0 {
 		var where []string
@@ -763,7 +768,7 @@ func maskingVerifySummary(rep verify.Report, doc *maskingVerifyDoc) string {
 			len(rep.Skipped), plural(len(rep.Skipped), "column was", "columns were"),
 			plural(len(rep.Skipped), "it", "they"))
 	}
-	if rep.Clean() {
+	if rep.Clean() && empty == "" {
 		b.WriteString("In the rows that were read, nothing still looks real, and every column " +
 			"could be read. ")
 	}

@@ -505,13 +505,19 @@ func verifyMasking(
 		// prevent.
 		return &report.Verification{Unavailable: err.Error()}
 	}
+	return reportScan(e, run, rep)
+}
+
+func reportScan(e *Env, run *report.Run, rep verify.Report) *report.Verification {
 	v, note := verificationOf(rep)
 	if note != "" {
 		// A column nobody could read is not a column that passed.
 		run.Notes = append(run.Notes, note)
 	}
-	if v.Clean {
-		e.Out.Status(e.Out.S(StyleGood, SymbolOK), "scan passed",
+	if why := v.NothingToScan(); why != "" {
+		e.Out.Println("  " + why)
+	} else if v.Clean {
+		e.Out.Status(SymbolOK, "scan passed",
 			fmt.Sprintf("%d columns, %d rows sampled", v.Columns, v.RowsSampled))
 	}
 	return v

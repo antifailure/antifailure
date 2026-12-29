@@ -22,6 +22,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/urlshape"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -434,6 +435,14 @@ type Verification struct {
 	// not. A verification that did not happen is not a verification that
 	// passed, and the report says which it was.
 	Unavailable string
+}
+
+// NothingToScan distinguishes an allowed empty copy from one we sampled.
+func (v Verification) NothingToScan() string {
+	if !v.Clean || v.Unavailable != "" {
+		return ""
+	}
+	return (verify.Report{Columns: v.Columns, RowsSampled: v.RowsSampled}).NothingToScan()
 }
 
 // Verdicts is every word a workflow result may carry, worst first.

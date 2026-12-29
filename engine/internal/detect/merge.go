@@ -64,22 +64,43 @@ func merge(findings []Finding, root string, files draftFiles) (*schema.Manifest,
 	// else still reads all of them: a host an example calls is worth a rule.
 	own, aside := setAsideExamples(findings)
 	byName := map[string]*candidate{}
+	// Numbered SQL alone is not a reason to run psql against a SQLite app.
+	postgres := hasPostgresFinding(findings)
+	if !postgres && slices.ContainsFunc(own, func(f Finding) bool {
+		return f.Kind == KindDatabase && f.Subject == "sqlite" && !isExamplePath(f.Evidence)
+	}) {
+		m.Database = &schema.Database{Provider: schema.DBNone}
+		own = slices.DeleteFunc(slices.Clone(own), func(f Finding) bool {
+			return f.Kind == KindMigration && f.Extra["tool"] == "sql"
+		})
+	} else {
+		m.Database = mergeDatabase(findings, &questions)
+	}
 	services, published, silent, unapplied := mergeServices(own, &questions, files, byName)
 	m.Services = services
 	proposals.Published = published
 	proposals.LeftOut = append(aside, silent...)
 	proposals.Unapplied = unapplied
 
-	m.Database = mergeDatabase(findings, services, &questions)
 	// A store beside the primary, with the stance detection proposes for it.
 	// Only the ones this build can bring up reach the draft; the rest are
 	// returned so af init can name them, because a manifest declaring an
 	// engine no provider serves is a manifest af up refuses, and af init
 	// promises the opposite.
-	proposals.Datastores, m.Datastores = mergeDatastores(findings, hasPostgresFinding(findings))
+	proposals.Datastores, m.Datastores = mergeDatastores(findings, postgres)
 	m.Egress, proposals.Emulators = mergeEgress(findings, policy.ManifestScopes(m), m.Database.Provider)
 	m.Personas = defaultPersonas(findings)
 	m.Auth = mergeAuth(findings)
+	if !m.HasPostgres() {
+		// The SQL account adapters and the empty schema check both need Postgres.
+		m.Auth = nil
+		for i := range m.Personas {
+			m.Personas[i].Login = schema.LoginNone
+		}
+		for i := range services {
+			services[i].CreateIfEmpty = ""
+		}
+	}
 	m.Workflows = suggestedWorkflows(findings)
 	m.Infrastructure = mergeInfrastructure(findings)
 
@@ -1374,7 +1395,7 @@ func firstWebWithoutMigrate(byName map[string]*candidate, order []string) *candi
 	return nil
 }
 
-func mergeDatabase(findings []Finding, services []schema.Service, questions *[]Question) *schema.Database {
+func mergeDatabase(findings []Finding, questions *[]Question) *schema.Database {
 	db := &schema.Database{Provider: schema.DBDocker, Version: 17}
 
 	foundPostgres := false
@@ -1435,13 +1456,6 @@ func mergeDatabase(findings []Finding, services []schema.Service, questions *[]Q
 		}
 	}
 
-	// Migration commands live on services, so the database section only needs
-	// to know a golden refresh is possible.
-	for _, s := range services {
-		if s.Migrate != "" {
-			break
-		}
-	}
 	return db
 }
 

@@ -1075,8 +1075,11 @@ func (o *Orchestrator) verifyDatabase(
 		return report, string(body), aferrors.Coded(aferrors.AFMSK011,
 			"table", table, "column", column, "detail", detail)
 	}
-	o.event(s, events.MaskVerified,
-		fmt.Sprintf("verified %d columns across %d tables", report.Columns, report.Tables),
+	msg := report.NothingToScan()
+	if msg == "" {
+		msg = fmt.Sprintf("verified %d columns across %d tables", report.Columns, report.Tables)
+	}
+	o.event(s, events.MaskVerified, msg,
 		events.F("tables", report.Tables), events.F("columns", report.Columns),
 		events.F("rows_sampled", report.RowsSampled), events.F("verified", true),
 		events.F("columns_unread", len(report.Unread)),
@@ -1212,6 +1215,9 @@ const maskedNoteColumns = 12
 //
 // Names only. A replaced value is made up, and it is still nobody's business.
 func (o *Orchestrator) MaskedByDefaultNote(ctx context.Context) string {
+	if !o.opts.Manifest.HasPostgres() {
+		return ""
+	}
 	conn, closeConn, err := o.connectBranch(ctx)
 	if err != nil {
 		return ""

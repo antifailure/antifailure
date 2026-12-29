@@ -240,8 +240,11 @@ func TestClearMailWiring_BranchFromIsReachedOnlyThroughTheClearingChain(t *testi
 func TestClearMailWiring_PrepareDatabasesClearsAfterDatabaseAndBeforeDatastores(t *testing.T) {
 	_, files := parsePackage(t)
 	runs := callsIn(files, "prepareDatabases", "Run", "rec")
-	if len(runs) != 3 {
-		t.Fatalf("prepareDatabases must run three phases with rec.Run, found %d", len(runs))
+	later := callsIn(files, "prepareStores", "Run", "rec")
+	stores := callsIn(files, "prepareDatabases", "prepareStores", "")
+	if len(runs) != 1 || len(later) != 2 || len(stores) != 2 {
+		t.Fatalf("prepareDatabases must run one phase and call prepareStores with its two once with and once without a database, found %d, %d and %d",
+			len(runs), len(later), len(stores))
 	}
 	phase := func(c *ast.CallExpr) string {
 		lit, ok := c.Args[0].(*ast.BasicLit)
@@ -250,9 +253,9 @@ func TestClearMailWiring_PrepareDatabasesClearsAfterDatabaseAndBeforeDatastores(
 		}
 		return strings.Trim(lit.Value, `"`)
 	}
-	if phase(runs[0]) != "database" || phase(runs[1]) != "datastores" || phase(runs[2]) != "platform-env" {
+	if phase(runs[0]) != "database" || phase(later[0]) != "datastores" || phase(later[1]) != "platform-env" {
 		t.Fatalf("prepareDatabases phases are %q, %q, %q; expected database, datastores, platform-env",
-			phase(runs[0]), phase(runs[1]), phase(runs[2]))
+			phase(runs[0]), phase(later[0]), phase(later[1]))
 	}
 
 	clears := callsIn(files, "prepareDatabases", "clearMailOnBranch", "")
@@ -263,7 +266,7 @@ func TestClearMailWiring_PrepareDatabasesClearsAfterDatabaseAndBeforeDatastores(
 	if clearCall.Pos() < runs[0].End() {
 		t.Error("prepareDatabases: clearMailOnBranch starts before the database phase has finished")
 	}
-	if clearCall.End() > runs[1].Pos() {
+	if clearCall.End() > stores[1].Pos() {
 		t.Error("prepareDatabases: clearMailOnBranch must finish before the datastores phase starts")
 	}
 }

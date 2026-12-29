@@ -42,7 +42,7 @@ func newQueryCheck(
 	ctx context.Context, o changeReader, opts env.ChangeOptions, m *schema.Manifest, gate report.Policy, file string,
 ) queryCheck {
 	cfg := insights.Configure(m.Insights)
-	q := queryCheck{compares: file == "" && m.Database != nil && cfg.Enabled && cfg.QueryRegression &&
+	q := queryCheck{compares: file == "" && m.HasPostgres() && cfg.Enabled && cfg.QueryRegression &&
 		gate.QueryRegression != report.LevelIgnore}
 	profile, err := o.Change(ctx, opts)
 	switch {

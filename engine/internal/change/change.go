@@ -767,6 +767,9 @@ func available(c Check, m *schema.Manifest) (bool, string) {
 	if m == nil {
 		return false, "no manifest was loaded, so nothing about this check is configured"
 	}
+	if (c == CheckMigration || c == CheckMasking) && !m.HasPostgres() {
+		return false, "this app runs without a Postgres copy"
+	}
 	switch c {
 	case CheckEnvironment:
 		if len(m.Services) == 0 {

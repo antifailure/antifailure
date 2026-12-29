@@ -1,5 +1,6 @@
 "use client";
 
+import { scanStatus } from "@/lib/masking";
 import { useState } from "react";
 import {
   Badge,
@@ -222,7 +223,7 @@ function GoldenVersions() {
   return (
     <Card
       title="Database copies"
-      note="The copies of customer databases that app copies start from. Passed means a scan found no personal data."
+      note="The provider can approve a copy for use even when there is nothing to scan."
     >
       <FilterBar
         search={{
@@ -237,8 +238,8 @@ function GoldenVersions() {
             value: scope,
             onChange: (next) => setScope(next as GoldenScope),
             options: [
-              { value: "unverified", label: "Scan not passed" },
-              { value: "verified", label: "Scan passed" },
+              { value: "unverified", label: "Not approved" },
+              { value: "verified", label: "Approved" },
               { value: "all", label: "Every version" },
             ],
           },
@@ -259,12 +260,12 @@ function GoldenVersions() {
                   Nothing matches that search with the filter above.
                 </EmptyList>
               ) : scope === "unverified" ? (
-                <EmptyList title="Every database copy passed its scan">
-                  No copy in this list is missing a passed scan.
+                <EmptyList title="No unapproved copies">
+                  No database copy matches this filter.
                 </EmptyList>
               ) : scope === "verified" ? (
-                <EmptyList title="No database copy passed a scan">
-                  No scan reported here found a copy free of personal data.
+                <EmptyList title="No approved copies">
+                  No database copy matches this filter.
                 </EmptyList>
               ) : (
                 <EmptyList title="No database copies yet">
@@ -316,8 +317,11 @@ const GOLDEN_COLUMNS: Column<GoldenVersion>[] = [
   },
   {
     key: "verified",
-    header: "Scan",
-    cell: (g) => (g.verified ? <Badge tone="pass">passed</Badge> : <Badge tone="warn">not passed</Badge>),
+    header: "Use in app copies",
+    cell: (g) => {
+      const scan = scanStatus(g.verified);
+      return <Badge tone={scan.tone}>{scan.label}</Badge>;
+    },
   },
   {
     key: "twins",
@@ -347,7 +351,7 @@ const GOLDEN_COLUMNS: Column<GoldenVersion>[] = [
   },
   {
     key: "created",
-    header: "Scanned",
+    header: "Built",
     cell: (g) => <When value={g.createdAt} />,
   },
 ];

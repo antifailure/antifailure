@@ -909,3 +909,21 @@ func TestSetupHelperCount(t *testing.T) {
 		})
 	}
 }
+
+func TestSetup_SQLite(t *testing.T) {
+	dir := setupTempDir(t)
+	f := newFakeSetup(t, dir, FormatText)
+	f.stages = setupStages(nil)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.py"), []byte("import sqlite3\nfrom flask import Flask\napp = Flask(__name__)\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "requirements.txt"), []byte("Flask\ngunicorn\n"), 0o600))
+	deps := f.deps()
+	deps.draft = realSetupDeps(f.env, "").draft
+	require.NoError(t, runSetup(t.Context(), f.env, setupOptions{yes: true}, deps))
+	require.Contains(t, f.outText(), "This app uses SQLite.")
+	require.NotContains(t, f.outText(), "from the schema")
+	require.NotContains(t, f.outText(), "to sign in as")
+	require.Zero(t, f.count("maskInit"))
+	require.Zero(t, f.count("golden"))
+	require.Equal(t, 1, f.count("up"))
+	require.Equal(t, 1, f.count("test"))
+}

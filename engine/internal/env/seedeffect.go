@@ -344,7 +344,7 @@ func (o *Orchestrator) personaCommand() string {
 // the command as it was at from, and once as it is now. An old account that may do less
 // would make an old page fail where only the change broke it.
 func (o *Orchestrator) comparePersonas(ctx context.Context, from string) (got insights.SameData, rerr error) {
-	if o.opts.Manifest.Database == nil {
+	if !o.opts.Manifest.HasPostgres() || o.opts.Manifest.Database == nil {
 		return got, whyNot("there is no database to compare them in")
 	}
 	golden, err := o.goldenOfRun(ctx)

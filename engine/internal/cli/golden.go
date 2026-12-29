@@ -144,9 +144,7 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 			env.Out.Status(SymbolOK, res.Version,
 				fmt.Sprintf("replaced personal details in %d rows across %d tables in %s",
 					res.Rows, res.Tables, res.Duration.Round(time.Second)))
-			env.Out.Printf("  Verified %d columns across %d tables, %d rows sampled.\n",
-				res.Report.Columns, res.Report.Tables, res.Report.RowsSampled)
-			printVerifyCoverage(env, res.Report)
+			printScan(env, res.Report, "verified")
 			renderPhases(env, res.Phases)
 			env.Out.Hint("Start an app copy from it with", "af up")
 			return nil
@@ -175,6 +173,16 @@ func refreshJSON(e *Env, res *envpkg.GoldenResult, err error) RefreshJSON {
 		doc.Error = errorIn(e, err)
 	}
 	return doc
+}
+
+func goldenScanState(env *Env, verified bool, rep verify.Report) string {
+	if !verified {
+		return env.Out.S(StyleBad, "unverified")
+	}
+	if rep.Scanner != "" && rep.NothingToScan() != "" {
+		return "nothing to scan"
+	}
+	return env.Out.S(StyleGood, "verified")
 }
 
 func newGoldenListCommand(env *Env) *cobra.Command {
@@ -221,16 +229,14 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 				return env.Out.JSON(docs)
 			}
 			if len(goldens) == 0 {
-				env.Out.Empty("No safe database copy yet. Every app copy makes its database from one.",
+				env.Out.Empty("No database copies yet.",
 					"Make one with", "af golden refresh")
 				return nil
 			}
 			rows := make([][]string, 0, len(goldens))
 			for _, g := range goldens {
-				state := env.Out.S(StyleBad, "unverified")
-				if g.Verified {
-					state = env.Out.S(StyleGood, "verified")
-				}
+				att, _ := verify.ParseAttestation(g.Attestation)
+				state := goldenScanState(env, g.Verified, att.Report)
 				// An empty rules hash is said rather than left blank. A blank
 				// cell under a heading reads as zero or as none, and this is
 				// neither: it is a golden made before the hash was recorded,
@@ -266,7 +272,7 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 				// different thing from one with none, and the listing said
 				// verified about both.
 				unruled := "not recorded"
-				if att, ok := verify.ParseAttestation(g.Attestation); ok && att.Report.CoverageRecorded() {
+				if att.Report.CoverageRecorded() {
 					unruled = fmt.Sprintf("%d", len(att.Report.Unruled))
 				}
 				rows = append(rows, []string{
@@ -757,10 +763,8 @@ cannot be used.
 			}
 			env.Out.Println("")
 			env.Out.Status(env.Out.S(StyleGood, SymbolOK), res.Version,
-				fmt.Sprintf("downloaded %s from the shared store and scanned it on this machine", res.From))
-			env.Out.Printf("  Verified %d columns across %d tables, %d rows sampled.\n",
-				res.Report.Columns, res.Report.Tables, res.Report.RowsSampled)
-			printVerifyCoverage(env, res.Report)
+				fmt.Sprintf("downloaded %s from the shared store", res.From))
+			printScan(env, res.Report, "verified")
 			env.Out.Println("  Start an app copy from it with: af up")
 			return nil
 		},
@@ -800,10 +804,7 @@ that replace personal details. Exits 7 when the scan finds personal data.
 				return nil
 			}
 			if report.Clean() {
-				env.Out.Status(env.Out.S(StyleGood, SymbolOK), "clean",
-					fmt.Sprintf("%d columns across %d tables, %d rows sampled",
-						report.Columns, report.Tables, report.RowsSampled))
-				printVerifyCoverage(env, report)
+				printScan(env, report, "clean")
 				return nil
 			}
 			printVerifyRefusal(env, report)

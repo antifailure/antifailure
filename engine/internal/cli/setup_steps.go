@@ -413,6 +413,9 @@ func draftFacts(out *initOutcome) []string {
 	}
 	blocked := 0
 	if out.Res != nil && out.Res.Draft != nil {
+		if !out.Res.Draft.HasPostgres() {
+			lines = append(lines, sqliteNote)
+		}
 		for _, rule := range out.Res.Draft.Egress.Rules {
 			if rule.Mode == schema.ModeBlock {
 				blocked++
@@ -438,8 +441,8 @@ func (r *setupRun) database(ctx context.Context) (setupOutcome, error) {
 	if m == nil {
 		return setupOutcome{}, errors.New("setup: antifailure.yaml could not be read after it was written")
 	}
-	if m.Database == nil {
-		return setupOutcome{state: stepDone, detail: "no database block, so there is no database to copy"}, nil
+	if !m.HasPostgres() {
+		return setupOutcome{state: stepSkipped, detail: "no Postgres database to copy"}, nil
 	}
 	if name := m.Database.SourceURLEnv; name != "" {
 		return r.sourceValue(ctx, name, stepDone, "source "+name+" is named in antifailure.yaml")
@@ -672,7 +675,7 @@ func sandboxProblem(name, value string) string {
 // the plan refuses. Nothing is decided for a column by default.
 func (r *setupRun) masking(ctx context.Context) (setupOutcome, error) {
 	m := r.loadManifest()
-	if m == nil || m.Database == nil || m.Database.SourceURLEnv == "" {
+	if !m.HasPostgres() || m.Database.SourceURLEnv == "" {
 		return setupOutcome{state: stepSkipped, detail: "no source is named, so there is no schema to write rules from"}, nil
 	}
 	out := setupOutcome{state: stepOK}
@@ -830,7 +833,10 @@ func mergeUndecided(open, more []maskingUndecided) []maskingUndecided {
 // source means there is nothing to copy, so af up builds the first golden itself.
 func (r *setupRun) golden(ctx context.Context) (setupOutcome, error) {
 	m := r.loadManifest()
-	if m == nil || m.Database == nil || m.Database.SourceURLEnv == "" {
+	if m != nil && !m.HasPostgres() {
+		return setupOutcome{state: stepSkipped, detail: "no database to copy"}, nil
+	}
+	if m == nil || m.Database.SourceURLEnv == "" {
 		return setupOutcome{state: stepSkipped, detail: "no source is named, so af up makes the first database copy from the schema"}, nil
 	}
 	if s := r.stage("a golden"); s.state == StageDone {

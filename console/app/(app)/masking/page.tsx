@@ -1,5 +1,6 @@
 "use client";
 
+import { scanStatus } from "@/lib/masking";
 import { Suspense } from "react";
 import { WithRepository } from "@/components/RepositoryPicker";
 import { bytes } from "@/lib/format";
@@ -32,7 +33,7 @@ interface Attestation {
   version: string;
   verified: boolean;
   attestation: {
-    report?: { tables?: number; columns?: number; masked?: number; rows?: number };
+    report?: { tables?: number; columns?: number; masked?: number; rows_sampled?: number };
     scanner?: string;
   } | null;
   created_at: string;
@@ -96,7 +97,7 @@ function Masking({ repository }: { repository: string }) {
 
       <Card
         title="Database copies"
-        note="Each copy is scanned for personal data. Passed means the scan found none, and only then can a test use the copy."
+        note="Passed means the scan found no personal data in the sample. Tests can also use an empty copy. Approved means the sample size was not reported."
       >
         <Loaded state={goldens} skeleton={<TableSkeleton rows={4} cols={5} />}>
           {(rows) =>
@@ -121,13 +122,12 @@ function Masking({ repository }: { repository: string }) {
                   <tbody>
                     {rows.map((g) => {
                       const report = g.attestation?.report;
+                      const scan = scanStatus(g.verified, report);
                       return (
                         <Row key={g.version}>
                           <Td mono>{g.version}</Td>
                           <Td label="Scan">
-                            <Badge tone={g.verified ? "pass" : "warn"}>
-                              {g.verified ? "passed" : "not passed"}
-                            </Badge>
+                            <Badge tone={scan.tone}>{scan.label}</Badge>
                           </Td>
                           <Td label="Tables" numeric>{report?.tables ?? "--"}</Td>
                           <Td label="Columns" numeric>{report?.columns ?? "--"}</Td>

@@ -275,7 +275,7 @@ func (o *Orchestrator) inspectionJob(
 // and started. The address is loopback and the token is new each time, so
 // nothing else on this machine can ask.
 func (o *Orchestrator) openOutageGate(ctx context.Context) (*outageDoc, func()) {
-	if runtimeProvider(o.opts.Manifest) != schema.RuntimeLocal {
+	if !o.opts.Manifest.HasPostgres() || runtimeProvider(o.opts.Manifest) != schema.RuntimeLocal {
 		return nil, nil
 	}
 	cli, err := dockerutil.Client()

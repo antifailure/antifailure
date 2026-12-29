@@ -770,7 +770,7 @@ func configurationSummary(p *Project, doc *configurationDoc, section string) str
 	m := p.Manifest
 	fmt.Fprintf(&b, "%s declares %d %s", aName(doc.Application),
 		len(m.Services), plural(len(m.Services), "service", "services"))
-	if m.Database != nil {
+	if m.HasPostgres() && m.Database != nil {
 		fmt.Fprintf(&b, " against %s Postgres %d", aName(string(m.Database.Provider)), m.Database.Version)
 	}
 	rules := 0

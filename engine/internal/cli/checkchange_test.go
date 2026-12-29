@@ -306,6 +306,9 @@ func (f *fakeCopy) Up(ctx context.Context) (*env.Result, error) {
 		f.starting()
 	}
 	res := f.result()
+	if !f.m.HasPostgres() {
+		res.Golden = ""
+	}
 	res.Services[0].ContainerID = f.after
 	if f.openDatabase != "" {
 		res.OpenDatabases = []string{f.openDatabase}
@@ -1964,4 +1967,25 @@ func TestAfTest_ARefusedHostWithNothingChangedStopsNobody(t *testing.T) {
 		}
 		require.Equal(t, []report.Level{want}, levels, "unchanged: %v", unchanged)
 	}
+}
+
+func TestAfCI_ServiceWithoutDatabase(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.m.Database, f.m.Invariants = &schema.Database{Provider: schema.DBNone}, nil
+	f.m.Load = &schema.Load{Enabled: true}
+	f.m.Checks = []schema.Check{{Name: "lint"}}
+	out, err := afCI(t, t.Context(), f)
+	require.NoError(t, err)
+	require.Equal(t, []string{"up", "workflows", "check lint", "load", "interface", "faults", "down"}, f.calls)
+	require.NotContains(t, f.reads, "query counts")
+	require.Nil(t, out.Run.Verification)
+	require.Nil(t, out.Run.Migration)
+	require.Empty(t, out.Run.Golden)
+	require.NotContains(t, out.Run.Markdown(), "passed the scan")
+	p := planForChange(f.m, nil, nil)
+	require.True(t, p.App)
+	require.False(t, p.Masking || p.Migration || p.NewDatabase)
+	profile := change.Analyze(change.Options{Manifest: f.m})
+	require.NotContains(t, profile.Runnable(), change.CheckMasking)
+	require.NotContains(t, profile.Runnable(), change.CheckMigration)
 }

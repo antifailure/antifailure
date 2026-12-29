@@ -235,6 +235,19 @@ func (r Report) CoverageRecorded() bool {
 // design of this package is that not knowing fails rather than passes.
 func (r Report) Clean() bool { return len(r.Findings) == 0 && len(r.Skipped) == 0 }
 
+// NothingToScan explains an empty sample. A refusal always takes precedence.
+func (r Report) NothingToScan() string {
+	switch {
+	case !r.Clean():
+		return ""
+	case r.Columns == 0:
+		return "Nothing to scan. The database copy has no text columns."
+	case r.RowsSampled == 0:
+		return "Nothing to scan. No rows were read from the text columns."
+	}
+	return ""
+}
+
 // DefaultSampleSize is how many rows per column are read.
 //
 // Large enough that a column of real data is found with near certainty, and

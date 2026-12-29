@@ -2,6 +2,7 @@ package insights_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,11 +63,19 @@ func TestReadRecordsOfATableThatNeverRests(t *testing.T) {
 			}
 		}
 	}()
-	after := insights.ReadRecords(ctx, db.conn, 0)
+	// A machine with no time left cannot count, and then the answer is "Not checked".
+	var r insights.Rehearsal
+	for range 3 {
+		after := insights.ReadRecords(ctx, db.conn, 0)
+		r = insights.CompareStarts([]*insights.Records{before, before, before}, after, nil, nil)
+		if len(r.Records) > 0 || !strings.Contains(strings.Join(r.RecordNotes, "\n"), "Not checked: ") {
+			break
+		}
+		t.Log("counting again: ", r.RecordNotes)
+	}
 	close(stop)
 	require.NoError(t, <-stopped)
-	r := insights.CompareStarts([]*insights.Records{before, before, before}, after, nil, nil)
-	require.Len(t, r.Records, 1)
+	require.Len(t, r.Records, 1, r.RecordNotes)
 	require.Equal(t, insights.RecordMoving, r.Records[0].Kind)
 
 	ended, cancel := context.WithCancel(ctx)
