@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
 
@@ -95,7 +96,7 @@ func (s *localStore) Put(ctx context.Context, name string, _ int64, body io.Read
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("golden: writing %s: %w", name, err)
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := privatefs.Replace(tmp.Name(), path); err != nil {
 		return fmt.Errorf("golden: writing %s: %w", name, err)
 	}
 	return ctx.Err()

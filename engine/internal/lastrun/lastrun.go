@@ -113,7 +113,7 @@ func write(root, file string, what any) error {
 	file = filepath.Join(dir, file)
 	tmp := fmt.Sprintf("%s.%d", file, os.Getpid())
 	if err = privatefs.WriteFile(tmp, append(body, '\n')); err == nil {
-		err = os.Rename(tmp, file)
+		err = privatefs.Replace(tmp, file)
 	}
 	if err != nil {
 		_, _ = os.Remove(tmp), os.Remove(file)

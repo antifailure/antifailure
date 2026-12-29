@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
 	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -425,7 +426,7 @@ func (s Store) write(kind, id string, body []byte, replace bool) error {
 		return closeErr
 	}
 	if replace {
-		err = os.Rename(f.Name(), path)
+		err = privatefs.Replace(f.Name(), path)
 	} else {
 		err = os.Link(f.Name(), path)
 		if os.IsExist(err) {
