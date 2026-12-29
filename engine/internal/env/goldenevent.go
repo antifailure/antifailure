@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/events"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
@@ -52,6 +53,9 @@ func (o *Orchestrator) goldenFields(gv provider.GoldenVersion) []events.Field {
 	}
 	if gv.Attestation != "" {
 		fields = append(fields, events.F("attestation", gv.Attestation))
+		if a, ok := verify.ParseAttestation(gv.Attestation); ok {
+			fields = append(fields, events.F("columns", a.Report.Columns), events.F("rows_sampled", a.Report.RowsSampled))
+		}
 	}
 	if !gv.CreatedAt.IsZero() {
 		// When the golden was made, which is not when this event fired. A

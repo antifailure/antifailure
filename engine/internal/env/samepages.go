@@ -143,7 +143,7 @@ func (o *Orchestrator) pageStarts(ctx context.Context, routes []coverage.Route) 
 
 // inDatabase looks into the database of this copy.
 func (o *Orchestrator) inDatabase(ctx context.Context, look func(context.Context, *pgx.Conn) error) error {
-	if o.opts.Manifest.Database == nil {
+	if !o.opts.Manifest.HasPostgres() {
 		return errors.New("the project has no database here")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)

@@ -17,6 +17,7 @@ package env
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -31,6 +32,8 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/verify"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
 // maskEventsURL is the standing server `just db` starts, the same address the
@@ -304,4 +307,65 @@ func TestRules_WithNoManifestAnswersWithTheBuiltInSet(t *testing.T) {
 	require.NotNil(t, rules)
 	require.Equal(t, rulesHash(nil), hash,
 		"nothing was declared, so the hash has to be the one an empty declaration produces")
+}
+
+func TestEmptyAttestation(t *testing.T) {
+	_, key, err := verify.GenerateKey()
+	require.NoError(t, err)
+	for _, c := range []struct {
+		columns int
+		rows    int64
+		want    string
+	}{
+		{0, 0, "Nothing to scan. The database copy has no text columns."},
+		{1, 0, "Nothing to scan. No rows were read from the text columns."},
+		{2, 3, "2 columns read back over 3 rows sampled"},
+	} {
+		rep := verify.Report{Scanner: "af-verify", Columns: c.columns, RowsSampled: c.rows}
+		a, err := verify.Sign(rep, "gv", "rules", "project", key)
+		require.NoError(t, err)
+		raw, err := json.Marshal(a)
+		require.NoError(t, err)
+		g := provider.GoldenVersion{ID: "gv", Verified: true, Attestation: string(raw)}
+		ok, detail := attestationOf([]provider.GoldenVersion{g}, "gv")
+		require.True(t, ok)
+		require.Contains(t, detail, c.want)
+		summary := storeScanSummary("events", "gv", maskedStore{}, rep)
+		if c.rows == 0 {
+			require.Contains(t, summary, c.want)
+			require.NotContains(t, summary, "passed")
+		} else {
+			require.Contains(t, summary, "passed the scan of 2 columns")
+		}
+		o := maskEventsOrchestrator(t)
+		bus := events.NewBus(o.opts.Clock)
+		sink := events.NewMemorySink(8)
+		bus.AddSink(sink)
+		o.announceGolden(&session{bus: bus}, []provider.GoldenVersion{g}, "gv", "ready")
+		require.NoError(t, bus.Close())
+		ready := sink.OfType(events.GoldenReady)
+		require.Len(t, ready, 1)
+		require.Equal(t, c.columns, toIntField(t, ready[0].Data["columns"]))
+		require.Equal(t, c.rows, toInt64Field(t, ready[0].Data["rows_sampled"]))
+	}
+}
+
+func TestVerifyDatabase_EmptyScanEvent(t *testing.T) {
+	for ddl, why := range map[string]string{
+		"CREATE TABLE orders (id int)":    "no text columns",
+		"CREATE TABLE orders (note text)": "No rows were read",
+	} {
+		url := maskEventsDatabase(t, ddl)
+		o := maskEventsOrchestrator(t)
+		bus := events.NewBus(o.opts.Clock)
+		sink := events.NewMemorySink(32)
+		bus.AddSink(sink)
+		_, _, err := o.verifyDatabase(t.Context(), &session{bus: bus}, url, "rules", "project")
+		require.NoError(t, err)
+		require.NoError(t, bus.Close())
+		verified := sink.OfType(events.MaskVerified)
+		require.Len(t, verified, 1)
+		require.Contains(t, verified[0].Msg, why)
+		require.NotContains(t, verified[0].Msg, "verified")
+	}
 }

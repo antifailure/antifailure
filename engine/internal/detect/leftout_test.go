@@ -186,3 +186,49 @@ func TestShortCommand(t *testing.T) {
 	require.Equal(t, "psql on 3 files, m/1.sql to m/3.sql",
 		detect.ShortCommand("psql $DATABASE_URL -v ON_ERROR_STOP=1 -f m/1.sql -f m/2.sql -f m/3.sql"))
 }
+
+func TestDatabaseDraft(t *testing.T) {
+	const sqlite = "import sqlite3\nsqlite3.connect('shop.db')"
+	for _, c := range []struct {
+		name    string
+		files   map[string]string
+		db, ask bool
+	}{
+		{"SQLite only", map[string]string{"store.py": sqlite}, false, false},
+		{"Django", map[string]string{"settings.py": "ENGINE = 'django.db.backends.sqlite3'"}, false, false},
+		{"SQLAlchemy", map[string]string{"app.py": "url = 'sqlite:///orders.db'"}, false, false},
+		{"file", map[string]string{"db.sqlite3": ""}, false, false},
+		{"example", map[string]string{".env.example": "DATABASE_URL=sqlite:///shop.db\n# DATABASE_URL=postgres://localhost/db"}, false, false},
+		{"both", map[string]string{"store.py": sqlite, "requirements.txt": "psycopg[binary]>=3"}, true, false},
+		{"compose wins", map[string]string{"store.py": sqlite, "compose.yaml": "services:\n  db:\n    image: postgres:17\n"}, true, false},
+		{"URL wins", map[string]string{"store.py": sqlite, ".env.sample": "export DATABASE_URL='postgresql+psycopg://localhost/db'"}, true, false},
+		{"Python dev only", map[string]string{"store.py": sqlite, "pyproject.toml": "[dependency-groups]\ndev=['psycopg']", "uv.lock": "name = \"psycopg\""}, false, false},
+		{"optional Postgres", map[string]string{"store.py": sqlite, "pyproject.toml": "[project.optional-dependencies]\npostgres=['psycopg']"}, true, false},
+		{"Python runtime", map[string]string{"store.py": sqlite, "pyproject.toml": "[project]\ndependencies=['psycopg[binary]']"}, true, false},
+		{"Go", map[string]string{"go.mod": "module shop\nrequire modernc.org/sqlite v1.1.1\n"}, false, false},
+		{"Postgres only", map[string]string{"requirements.txt": "asyncpg==0.30"}, true, false},
+		{"neither", map[string]string{}, true, true},
+		{"only tests", map[string]string{"tests/test_db.py": sqlite}, true, true},
+		{"dev driver", map[string]string{"store.py": sqlite, "package.json": "{\"devDependencies\":{\"pg\":\"8\"}}"}, false, false},
+		{"dev SQLite", map[string]string{"package.json": "{\"devDependencies\":{\"better-sqlite3\":\"1\"}}"}, true, true},
+		{"node", map[string]string{"package.json": "{\"dependencies\":{\"better-sqlite3\":\"1\"}}"}, false, false},
+		{"Prisma", map[string]string{"prisma/schema.prisma": "datasource db { provider = \"sqlite\" }"}, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.files["Dockerfile"] = "FROM python:3.12\nEXPOSE 8000\nCMD [\"python\", \"app.py\"]\n"
+			res := run(t, "shop", c.files)
+			require.NotNil(t, res.Draft.Database)
+			require.Equal(t, c.db, res.Draft.HasPostgres())
+			asked := false
+			for _, q := range res.Questions {
+				asked = asked || q.ID == "database.present"
+			}
+			require.Equal(t, c.ask, asked)
+			if !c.db {
+				for _, d := range res.Env {
+					require.NotEqual(t, detect.EnvClassProvided, d.Class)
+				}
+			}
+		})
+	}
+}

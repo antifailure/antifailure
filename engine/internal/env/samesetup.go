@@ -194,7 +194,7 @@ func setupChanged(root string, m *schema.Manifest, changed []string, was func(st
 		return named != "." && named != "/" && (p == named || strings.HasPrefix(p, named+"/"))
 	}
 	rules := ""
-	if m.Database != nil {
+	if m.HasPostgres() && m.Database != nil {
 		db, bare := *m.Database, *m
 		db.Seed, bare.Database = "", &db
 		m = &bare

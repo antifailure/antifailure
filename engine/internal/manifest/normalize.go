@@ -284,6 +284,9 @@ func normalizeService(s *schema.Service) {
 }
 
 func normalizeDatabase(m *schema.Manifest) {
+	if !m.HasPostgres() {
+		return
+	}
 	if m.Database == nil {
 		m.Database = &schema.Database{}
 	}
@@ -382,6 +385,9 @@ func normalizeDatastores(m *schema.Manifest) {
 		d.SourceURLEnv = strings.TrimSpace(d.SourceURLEnv)
 	}
 
+	if !m.HasPostgres() {
+		return
+	}
 	primary := -1
 	for i := range m.Datastores {
 		if m.Datastores[i].Name == schema.PrimaryDatastore {
@@ -639,7 +645,10 @@ func normalizeOracle(m *schema.Manifest) {
 	if o.Database == nil {
 		o.Database = &schema.OracleDatabase{}
 	}
-	setTrue(&o.Database.Enabled)
+	if o.Database.Enabled == nil {
+		enabled := m.HasPostgres()
+		o.Database.Enabled = &enabled
+	}
 	if o.Database.MaxRows == 0 {
 		o.Database.MaxRows = DefaultOracleMaxRows
 	}

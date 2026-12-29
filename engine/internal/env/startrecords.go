@@ -30,7 +30,7 @@ const recordsSuffix = " (records)"
 // CountsRecords is whether this project wants to hear about lost records.
 func (o *Orchestrator) CountsRecords() bool {
 	cfg := insights.Configure(o.opts.Manifest.Insights)
-	return o.opts.Manifest.Database != nil && cfg.Enabled && cfg.MigrationRehearsal
+	return o.opts.Manifest.HasPostgres() && cfg.Enabled && cfg.MigrationRehearsal
 }
 
 // CountRecords counts what is in the database of this environment, or returns nil. Schema

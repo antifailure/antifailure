@@ -121,7 +121,7 @@ func givenToBoth(m *schema.Manifest, file, rel string) bool {
 		}
 	}
 	var commands []string
-	if m.Database != nil {
+	if m.HasPostgres() && m.Database != nil {
 		rules := manifest.DefaultMaskingRules
 		if m.Database.MaskingRules != "" {
 			rules = m.Database.MaskingRules

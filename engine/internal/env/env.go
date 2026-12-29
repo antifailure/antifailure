@@ -655,9 +655,11 @@ func (s *session) close() {
 	}
 }
 
-// open acquires the lock and every provider, in the order that lets a failure
-// leave the least behind.
+// open is for commands that require the primary database.
 func (o *Orchestrator) open(ctx context.Context, command string) (*session, error) {
+	if !o.opts.Manifest.HasPostgres() {
+		return nil, fmt.Errorf("%s needs Postgres, but database.provider is none", command)
+	}
 	return o.openLocking(ctx, command, o.envID)
 }
 
@@ -754,11 +756,14 @@ func (o *Orchestrator) openLocking(ctx context.Context, command, lockName string
 	}
 	s.journal = journal.New(s.db, o.opts.Clock, s.bus)
 
-	if s.dbProv, err = o.newDatabaseProvider(ctx); err != nil {
-		s.close()
-		return nil, err
+	// A service-only run must not look up or destroy a branch by its environment name.
+	if m := o.opts.Manifest; m == nil || m.HasPostgres() {
+		if s.dbProv, err = o.newDatabaseProvider(ctx); err != nil {
+			s.close()
+			return nil, err
+		}
+		o.attachDatabaseProgress(s)
 	}
-	o.attachDatabaseProgress(s)
 	if s.runtime, err = o.newRuntime(ctx); err != nil {
 		s.close()
 		return nil, err
@@ -790,6 +795,19 @@ func (o *Orchestrator) openLocking(ctx context.Context, command, lockName string
 // cannot write. Anything that can, MaskApply, DestroyGolden, MaskPreview
 // through the masking key it may mint, stays on open.
 func (o *Orchestrator) openReading(ctx context.Context) (*session, error) {
+	s, err := o.openState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.dbProv, err = o.newDatabaseProvider(ctx); err != nil {
+		s.close()
+		return nil, err
+	}
+	o.attachDatabaseProgress(s)
+	return s, nil
+}
+
+func (o *Orchestrator) openState(ctx context.Context) (*session, error) {
 	if err := o.extensions().Validate(reservedProviderNames()); err != nil {
 		return nil, aferrors.Coded(aferrors.AFEXT001, "detail", err.Error())
 	}
@@ -802,11 +820,6 @@ func (o *Orchestrator) openReading(ctx context.Context) (*session, error) {
 	if s.db, err = state.Open(ctx, stateDir); err != nil {
 		return nil, err
 	}
-	if s.dbProv, err = o.newDatabaseProvider(ctx); err != nil {
-		s.close()
-		return nil, err
-	}
-	o.attachDatabaseProgress(s)
 	return s, nil
 }
 
@@ -1607,6 +1620,26 @@ func (o *Orchestrator) resolveProxyImage(ctx context.Context) (string, error) {
 	return builder.EnsureProxyImage(ctx, o.progress)
 }
 
+// dockerDatabases returns an explicit nil on failure, for the reason
+// newDatabaseProvider gives.
+func (o *Orchestrator) dockerDatabases() (provider.Database, error) {
+	m := o.opts.Manifest
+	p, err := dockerdb.New(dockerdb.Options{
+		Version: databaseVersion(m), Clock: o.opts.Clock, Getenv: o.opts.Getenv,
+		Image:            databaseImage(m),
+		BranchImage:      o.opts.BranchImage,
+		Extensions:       databaseExtensions(m),
+		PreloadLibraries: databasePreloadLibraries(m),
+		StorageBytes:     databaseStorageBytes(m),
+		Project:          dockerutil.ProjectScope(o.opts.Root),
+		Owner:            o.Owner(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 // newDatabaseProvider builds the provider the manifest asked for.
 //
 // The manifest names a provider and the engine builds it here. Without this
@@ -1616,6 +1649,9 @@ func (o *Orchestrator) resolveProxyImage(ctx context.Context) (string, error) {
 // data in it.
 func (o *Orchestrator) newDatabaseProvider(ctx context.Context) (provider.Database, error) {
 	m := o.opts.Manifest
+	if m != nil && !m.HasPostgres() {
+		return nil, errors.New("this operation needs Postgres, but database.provider is none")
+	}
 	kind := schema.DBDocker
 	if m != nil && m.Database != nil && m.Database.Provider != "" {
 		kind = m.Database.Provider
@@ -1638,20 +1674,7 @@ func (o *Orchestrator) newDatabaseProvider(ctx context.Context) (provider.Databa
 	// DOCKER_HOST at a socket that is not there found it.
 	switch kind {
 	case schema.DBDocker:
-		p, err := dockerdb.New(dockerdb.Options{
-			Version: databaseVersion(m), Clock: o.opts.Clock, Getenv: o.opts.Getenv,
-			Image:            databaseImage(m),
-			BranchImage:      o.opts.BranchImage,
-			Extensions:       databaseExtensions(m),
-			PreloadLibraries: databasePreloadLibraries(m),
-			StorageBytes:     databaseStorageBytes(m),
-			Project:          dockerutil.ProjectScope(o.opts.Root),
-			Owner:            o.Owner(),
-		})
-		if err != nil {
-			return nil, err
-		}
-		return p, nil
+		return o.dockerDatabases()
 
 	case schema.DBNeon:
 		db := m.Database
@@ -2130,7 +2153,7 @@ func (o *Orchestrator) Up(ctx context.Context) (*Result, error) { return o.up(ct
 // first runs under the lock before anything else, and its error ends the call.
 func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error) (result *Result, rerr error) {
 	started := o.opts.Clock.Now()
-	s, err := o.open(ctx, "af up")
+	s, err := o.openLocking(ctx, "af up", o.envID)
 	if err != nil {
 		return nil, err
 	}
@@ -2381,6 +2404,9 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error
 	insideURL, insideMigrateURL := dbURL, migrateURL
 	var databaseRoutes []provider.DatabaseRoute
 	err = rec.Run("network", func() error {
+		if !o.opts.Manifest.HasPostgres() {
+			return nil
+		}
 		attachable, isLocalBranch := s.dbProv.(local.Attachable)
 		switch {
 		case !isLocalBranch:
@@ -2773,6 +2799,15 @@ func (o *Orchestrator) prepare(ctx context.Context, s *session, rec *phasetime.R
 func (o *Orchestrator) prepareDatabases(
 	ctx context.Context, s *session, rec *phasetime.Recorder, p *prepared,
 ) error {
+	if !o.opts.Manifest.HasPostgres() {
+		// A fresh run still needs the ownership checks for independent stores.
+		if o.wantsFresh(s) && len(goldenDatastoreNames(o.opts.Manifest)) > 0 {
+			if err := o.mayReplace(ctx, s); err != nil {
+				return err
+			}
+		}
+		return o.prepareStores(ctx, s, rec, p)
+	}
 	o.noteStep("database")
 	err := rec.Run("database", func() error {
 		var dberr error
@@ -2791,7 +2826,10 @@ func (o *Orchestrator) prepareDatabases(
 	if merr := o.clearMailOnBranch(ctx, s, p.branch); merr != nil {
 		return &mailClearRefusal{err: merr}
 	}
+	return o.prepareStores(ctx, s, rec, p)
+}
 
+func (o *Orchestrator) prepareStores(ctx context.Context, s *session, rec *phasetime.Recorder, p *prepared) error {
 	// The second store, and every one after it, before the services are built.
 	//
 	// Before rather than after, because a store the environment PROVIDES is
@@ -2800,7 +2838,7 @@ func (o *Orchestrator) prepareDatabases(
 	// starting both would put two ClickHouses on one network under one name,
 	// with Docker answering half the application's queries with the empty one.
 	o.noteStep("datastores")
-	err = rec.Run("datastores", func() error {
+	err := rec.Run("datastores", func() error {
 		var derr error
 		p.storeVars, p.providedStores, derr = o.datastores(ctx, s)
 		return derr
@@ -3304,7 +3342,7 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 		// tell a verified golden from an unverified one by its absence, and
 		// calling a verified golden unverified on every ordinary run is worse
 		// than one extra event.
-		o.announceGolden(s, goldens, version, "database copy "+version+" passed the scan")
+		o.announceGolden(s, goldens, version, "database copy "+version+" is ready")
 	}
 	o.noteEmptySource(prov)
 	return withEmpty(prov.empty())(o.branchFrom(ctx, s, version, prov.describe()))
@@ -4138,7 +4176,7 @@ func (o *Orchestrator) sayWhatTheStoreWasNotAskedFor(s *session, td *Teardown) {
 // removed is returned, which is what makes the difference between exit 0 and
 // exit 10 meaningful.
 func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
-	s, err := o.open(ctx, removalCommand)
+	s, err := o.openLocking(ctx, removalCommand, o.envID)
 	if err != nil {
 		return nil, err
 	}
@@ -4589,7 +4627,7 @@ func (o *Orchestrator) unreadableService(service string) error {
 				"declared", names)
 		}
 	}
-	if m.Database != nil && databaseNames[strings.ToLower(service)] {
+	if m.HasPostgres() && databaseNames[strings.ToLower(service)] {
 		return aferrors.Coded(aferrors.AFRUN051, "service", service,
 			"what", "the manifest's database block", "declared", names)
 	}
@@ -4926,8 +4964,8 @@ func (o *Orchestrator) openBranchRecord(ctx context.Context, s *session, envID s
 		return journal.Record{}, false, fmt.Errorf("what this checkout made could not be read, so no database branch was looked for: %w", err)
 	}
 	for _, rec := range records {
-		if rec.Kind == journal.KindDatabaseBranch && rec.Provider == s.dbProv.Name() &&
-			rec.State != journal.StateCompensated {
+		if rec.Kind == journal.KindDatabaseBranch && rec.State != journal.StateCompensated &&
+			(s.dbProv == nil || rec.Provider == s.dbProv.Name()) {
 			return rec, true, nil
 		}
 	}
@@ -4978,6 +5016,25 @@ func (o *Orchestrator) leftAlone(ctx context.Context, s *session, envID string, 
 	return errNoBranchMadeHere
 }
 
+// findEarlierDatabase is for a manifest that says database.provider is none. The
+// environment can still hold a database from before somebody wrote that, and a
+// hosted one keeps costing money.
+func (o *Orchestrator) findEarlierDatabase(ctx context.Context, s *session, envID string) error {
+	rec, open, err := o.openBranchRecord(ctx, s, envID)
+	if err != nil {
+		return err
+	}
+	if !open || rec.Found() {
+		return errNoBranchMadeHere
+	}
+	if rec.Provider != string(schema.DBDocker) {
+		return fmt.Errorf("this app copy still has a database at %s from before database.provider was none. "+
+			"Put the old database settings back, run 'af down', and then change them again", rec.Provider)
+	}
+	s.dbProv, err = o.dockerDatabases()
+	return err
+}
+
 // destroyDatabase removes an environment's database branch by the provider's
 // own reference, from the journal, and checks afterwards where the provider can
 // that the branch is no longer listed. Destroy answers nil for "deleted" and
@@ -4985,6 +5042,11 @@ func (o *Orchestrator) leftAlone(ctx context.Context, s *session, envID string, 
 // which hid a paid branch that survived (P4-11): a branch that is still listed
 // after Destroy is an error, not a removal.
 func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID string) error {
+	if s.dbProv == nil {
+		if err := o.findEarlierDatabase(ctx, s, envID); err != nil {
+			return err
+		}
+	}
 	b := o.branchFor(ctx, s, envID)
 	// An environment's identifier is made from the project and the git branch, so
 	// a second run of one pull request has the same one. A run that stopped before

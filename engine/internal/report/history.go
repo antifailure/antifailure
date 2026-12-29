@@ -388,7 +388,7 @@ func (r Run) looked(opts HistoryOptions) []string {
 	on := func(l Level) bool { return l == LevelFail || l == LevelWarn }
 	p := opts.Policy
 	var out []string
-	if v := r.Verification; v != nil && v.Unavailable == "" && on(p.Masking) && len(v.Unread) <= maxUnread {
+	if v := r.Verification; v != nil && v.Columns > 0 && v.RowsSampled > 0 && v.Unavailable == "" && on(p.Masking) && len(v.Unread) <= maxUnread {
 		out = append(out, lookedMasking)
 	}
 	if r.Cleanup != nil && r.Cleanup.Error == "" && on(p.Cleanup) {

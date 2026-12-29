@@ -171,8 +171,12 @@ func (v *validator) services(m *schema.Manifest) {
 				"Check the spelling, or remove the key to use the repository root.")
 		}
 
-		if declaredAt(v.doc, base+".create_if_empty") && (strings.TrimSpace(s.CreateIfEmpty) == "" || strings.TrimSpace(s.Migrate) == "" || s.IsHTTPCron() || m.Database == nil) {
-			v.add(base+".create_if_empty", "Creating tables needs a database and a migration.", "Set create_if_empty and migrate on the service that owns the tables.")
+		if declaredAt(v.doc, base+".create_if_empty") {
+			if !m.HasPostgres() {
+				v.add(base+".create_if_empty", "Remove create_if_empty when database.provider is none.", "")
+			} else if strings.TrimSpace(s.CreateIfEmpty) == "" || strings.TrimSpace(s.Migrate) == "" || s.IsHTTPCron() {
+				v.add(base+".create_if_empty", "Creating tables needs a database and a migration.", "Set create_if_empty and migrate on the service that owns the tables.")
+			}
 		}
 		if s.CreateIfEmpty != "" && strings.TrimSpace(s.CreateIfEmpty) == strings.TrimSpace(s.Migrate) {
 			v.add(base+".create_if_empty", "The create command also runs as the migration.", "Keep the create command only in create_if_empty.")
@@ -634,6 +638,16 @@ func (v *validator) database(m *schema.Manifest) {
 	if d == nil {
 		return
 	}
+	if !m.HasPostgres() {
+		if db := nodeAt(v.doc, "database"); db != nil {
+			for _, key := range topLevelKeys(db) {
+				if key != "provider" {
+					v.add("database."+key, "Remove database."+key+" when database.provider is none.", "")
+				}
+			}
+		}
+		return
+	}
 	if d.SourceURLEnv != "" && d.Seed != "" {
 		v.add("database",
 			"The database declares both a source and a seed command.",
@@ -811,6 +825,10 @@ func (v *validator) datastores(m *schema.Manifest) {
 		d := m.Datastores[i]
 		p := fmt.Sprintf("datastores[%d]", i)
 
+		if !m.HasPostgres() && d.Name == schema.PrimaryDatastore {
+			v.add(p+".name", "There is no primary datastore when database.provider is none.", "")
+			continue
+		}
 		if d.Name == "" {
 			v.add(p+".name", "The datastore has no name.",
 				"Name it after what the store holds, for example events or cache. Other services reach it by that name.")
@@ -852,6 +870,10 @@ func (v *validator) datastores(m *schema.Manifest) {
 			continue
 		}
 		p := fmt.Sprintf("datastores[%d].from", i)
+		if !m.HasPostgres() && d.From == schema.PrimaryDatastore {
+			v.add(p, "A store cannot read from primary when database.provider is none.", "")
+			continue
+		}
 		if d.From == d.Name {
 			v.add(p, fmt.Sprintf("The datastore %q is derived from itself.", d.Name),
 				"A derived store is rebuilt from another one after that one is ready. Name the store it reads.")
@@ -1483,6 +1505,9 @@ func (v *validator) auth(m *schema.Manifest) {
 
 	switch a.Adapter {
 	case schema.AuthSeed:
+		if !m.HasPostgres() {
+			v.add("auth.adapter", "The seed adapter needs a database, but database.provider is none.", "")
+		}
 		if strings.TrimSpace(a.Seed) == "" {
 			v.add("auth.seed",
 				"The seed adapter is selected and no command is configured.",
@@ -2145,6 +2170,10 @@ func (v *validator) diversity(m *schema.Manifest) {
 }
 
 func (v *validator) invariants(m *schema.Manifest) {
+	if !m.HasPostgres() && len(m.Invariants) > 0 {
+		v.add("invariants", "SQL invariants need a database, but database.provider is none.", "")
+		return
+	}
 	names := map[string]bool{}
 	for i := range m.Invariants {
 		inv := &m.Invariants[i]
@@ -2328,6 +2357,9 @@ func (v *validator) oracle(m *schema.Manifest) {
 	}
 
 	if o.Database != nil {
+		if !m.HasPostgres() && deref(o.Database.Enabled) {
+			v.add("oracle.database.enabled", "The oracle cannot compare databases when database.provider is none.", "")
+		}
 		for i, t := range append(append([]string(nil), o.Database.Tables...), o.Database.Exclude...) {
 			if strings.Count(t, ".") > 1 {
 				key := "oracle.database.tables"
@@ -3986,6 +4018,9 @@ func (v *validator) chaos(m *schema.Manifest) {
 					"Name a service from the services block. A fault can only reach a container this app copy created.")
 			}
 		default:
+			if !m.HasPostgres() {
+				v.add(base+".target", "A fault cannot target the database when database.provider is none.", "")
+			}
 			if strings.TrimSpace(f.Service) != "" {
 				v.add(base+".service",
 					fmt.Sprintf("The fault names the service %q and its target is %s.", f.Service, f.Target),

@@ -100,11 +100,12 @@ type NetworkPane struct {
 
 // DatabasePane tracks the golden and masking progress.
 type DatabasePane struct {
-	Phase    string
-	Percent  int
-	Version  string
-	Verified bool
-	Findings int
+	Phase     string
+	Percent   int
+	Version   string
+	Verified  bool
+	EmptyScan string
+	Findings  int
 }
 
 // Agent is one row of the agents pane.
@@ -373,6 +374,14 @@ func (m *Model) applyDatabase(e events.Event) {
 	// unverified on every ordinary af up.
 	if v, ok := e.Data["verified"].(bool); ok {
 		m.database.Verified = v
+	}
+	if e.Type == events.MaskVerified || e.Type == events.GoldenReady {
+		m.database.EmptyScan = ""
+		if n, ok := e.Data["columns"]; ok && toInt(n) == 0 {
+			m.database.EmptyScan = "no text columns"
+		} else if n, ok := e.Data["rows_sampled"]; ok && toInt(n) == 0 {
+			m.database.EmptyScan = "no rows sampled"
+		}
 	}
 }
 

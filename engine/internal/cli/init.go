@@ -257,6 +257,9 @@ func cloudGaps(findings []detect.Finding) []string {
 	return out
 }
 
+const sqliteNote = "This app uses SQLite. Antifailure can copy and mask Postgres, MySQL and ClickHouse. " +
+	"The app starts with any SQLite file its image includes. Antifailure does not mask that file."
+
 func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	manifestPath := filepath.Join(env.WorkDir, manifest.FileName)
 
@@ -470,11 +473,12 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	// its production variable, and the variable has to hold something in
 	// this shell, so most first runs land on the second sentence and are
 	// told the two things that would change that.
-	// Masking rules are for the columns of a database, and a checks-only manifest
-	// has none, so the summary does not report a missing database source for it.
 	switch {
 	case res.Draft.ChecksOnly():
 		report.MaskingRules = "not needed, because antifailure.yaml lists no database"
+	case !res.Draft.HasPostgres():
+		report.MaskingRules = sqliteNote
+		extra = append(extra, initExtra{StylePlain, sqliteNote})
 	case opts.forAgent:
 		report.MaskingRules = "not written: run af mask init"
 	default:
@@ -596,7 +600,9 @@ func assumedByConstruction(draft *schema.Manifest) map[string]string {
 				}
 			}
 		}
-		if noPersonaSignsIn(draft.Personas) {
+		if noPersonaSignsIn(draft.Personas) && !draft.HasPostgres() {
+			how = "they start signed out because there is no Postgres copy for test accounts"
+		} else if noPersonaSignsIn(draft.Personas) {
 			how = "they never sign in (login: none), because nothing here declares a users table " +
 				"and nothing renders a page to sign in on"
 		}
@@ -972,7 +978,7 @@ func applyAnswer(m *schema.Manifest, id, answer string) bool {
 		}
 		return applied
 	case id == "database.present":
-		if strings.EqualFold(answer, "no") {
+		if strings.EqualFold(answer, "yes") && !m.HasPostgres() {
 			m.Database = &schema.Database{Provider: schema.DBDocker, Version: 17}
 		}
 		return true
@@ -1411,7 +1417,7 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 	}
 	b.WriteString(body)
 
-	if m.Database != nil && m.Database.SourceURLEnv == "" {
+	if m.HasPostgres() && m.Database != nil && m.Database.SourceURLEnv == "" {
 		b.WriteString("\n")
 		b.WriteString(strings.TrimSpace(`
 # Detection found no production database to build a golden from, so branches

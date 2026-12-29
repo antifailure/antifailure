@@ -61,8 +61,7 @@ type goldenOutcome struct {
 	// golden gets a NEW identifier on this machine, because an identifier
 	// carries the time it was made and the copy here was made now.
 	From string
-	// Verified reports whether the verification scan passed. A golden that
-	// fails it is never published and can never be branched.
+	// Verified records whether the provider allows this version.
 	Verified bool
 	Report   verify.Report
 	// Rows and Tables are what a refresh masked.
@@ -126,6 +125,8 @@ type goldensResult struct {
 }
 
 type goldenVersionDoc struct {
+	emptyScan string
+
 	Version   string  `json:"version"`
 	Verified  bool    `json:"verified"`
 	CreatedAt string  `json:"created_at,omitempty"`
@@ -183,12 +184,11 @@ func newInspectGoldensTool(
 ) *Tool {
 	return &Tool{
 		Name:     "inspect_goldens",
-		Title:    "See your database copies and which passed the scan",
+		Title:    "See which database copies you can use",
 		ReadOnly: true,
 		Description: "List the copies of your production database that this machine can see. " +
-			"A copy with personal details replaced that passed the scan for personal data " +
-			"is a safe database copy (golden). App copies are made from it. The list " +
-			"shows which copies exist, which passed the scan, how old the newest is, and " +
+			"App copies can use an approved database copy even if it had nothing to scan. " +
+			"The list shows which copies you can use, how old the newest is, and " +
 			"what is in the project's shared store. Call it when an app copy will not " +
 			"start, when a test is refused because there is no safe database copy, or " +
 			"before you refresh one. A copy that failed the scan, or that belongs to " +
@@ -299,11 +299,14 @@ func describeGoldens(
 			doc.CreatedAt = v.CreatedAt.UTC().Format(time.RFC3339)
 			doc.AgeHours = time.Since(v.CreatedAt).Hours()
 		}
-		if att, ok := verify.ParseAttestation(v.Attestation); ok && att.Report.CoverageRecorded() {
-			doc.Attested = true
-			doc.CopiedUnchanged = len(att.Report.Unruled)
-			doc.UnreadColumns = len(att.Report.Unread)
-			doc.UnruledColumns = boundIdentifiers(att.Report.Unruled, maxUnclassifiedColumns)
+		if att, ok := verify.ParseAttestation(v.Attestation); ok {
+			doc.emptyScan = att.Report.NothingToScan()
+			if att.Report.CoverageRecorded() {
+				doc.Attested = true
+				doc.CopiedUnchanged = len(att.Report.Unruled)
+				doc.UnreadColumns = len(att.Report.Unread)
+				doc.UnruledColumns = boundIdentifiers(att.Report.Unruled, maxUnclassifiedColumns)
+			}
 		}
 		if branchable == "" && isMine && v.Verified {
 			branchable = id
@@ -354,12 +357,16 @@ func describeGoldenPolicy(p env.GoldenPolicy, newest time.Time) goldenPolicyDoc 
 
 func goldensSummary(out goldensResult, total int) string {
 	if total == 0 {
-		return "There is no database copy, so no app copy can start and no migration can be " +
-			"tested. Make a safe database copy with prepare_golden, or use it to download " +
+		return "There is no database copy. If the app needs Postgres, make a database copy " +
+			"with prepare_golden, or use it to download " +
 			"one that this project already published."
 	}
 	mine, verified := 0, 0
+	var emptyScan string
 	for _, v := range out.Versions {
+		if v.Version == out.Branchable {
+			emptyScan = v.emptyScan
+		}
 		if v.Mine {
 			mine++
 			if v.Verified {
@@ -368,16 +375,17 @@ func goldensSummary(out goldensResult, total int) string {
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d %s here, %d made for this project and %d of those passed the scan for "+
-		"personal data. ",
+	fmt.Fprintf(&b, "%d %s here, %d made for this project and %d of those available to use. ",
 		total, plural(total, "database copy is", "database copies are"), mine, verified)
 	switch out.Branchable {
 	case "":
-		b.WriteString("NONE of them can be used by this project, so no app copy can start. A " +
-			"copy that another project made, or that did not pass the scan, is always " +
-			"refused. Make a safe database copy with prepare_golden. ")
+		b.WriteString("NONE of them can be used by this project. A " +
+			"copy must belong to this project and be approved for use. Make a database copy with prepare_golden. ")
 	default:
-		fmt.Fprintf(&b, "The newest safe database copy that this project can use is %s. ", out.Branchable)
+		fmt.Fprintf(&b, "The newest copy this project can use is %s. ", out.Branchable)
+		if emptyScan != "" {
+			b.WriteString(emptyScan + " ")
+		}
 	}
 	if out.Policy != nil && out.Policy.Stale {
 		fmt.Fprintf(&b, "It is older than the %.0f hours that this project allows, so an app "+
@@ -518,8 +526,7 @@ type goldenDoc struct {
 	Version  string `json:"version,omitempty"`
 	From     string `json:"pulled_from_version,omitempty"`
 	Verified bool   `json:"verified"`
-	// Branchable restates Verified in the words that matter: an unverified
-	// golden is not a golden with a warning on it, it is one nothing can use.
+	// An approved copy is branchable even when there was nothing to scan.
 	Branchable   bool    `json:"branchable"`
 	RowsMasked   int64   `json:"rows_masked,omitempty"`
 	TablesMasked int     `json:"tables_masked,omitempty"`
@@ -657,7 +664,7 @@ func goldenSummary(outcome goldenOutcome, doc goldenDoc) string {
 	var b strings.Builder
 	switch outcome.Action {
 	case "refresh":
-		fmt.Fprintf(&b, "Copied production and replaced personal details in %d rows across %d "+
+		fmt.Fprintf(&b, "Replaced personal details in %d rows across %d "+
 			"tables. ",
 			outcome.Rows, outcome.Tables)
 	case "pull":
@@ -667,9 +674,14 @@ func goldenSummary(outcome goldenOutcome, doc goldenDoc) string {
 		fmt.Fprintf(&b, "Scanned %s again in a temporary database. ",
 			orNotRecorded(doc.Version))
 	}
-	fmt.Fprintf(&b, "The scan for personal data read %d columns across %d tables, from a "+
-		"sample of %d rows. ",
-		outcome.Report.Columns, outcome.Report.Tables, outcome.Report.RowsSampled)
+	empty := outcome.Report.NothingToScan()
+	if outcome.Verified && empty != "" {
+		b.WriteString(empty + " App copies can still use this database copy. ")
+	} else {
+		fmt.Fprintf(&b, "The scan for personal data read %d columns across %d tables, from a "+
+			"sample of %d rows. ",
+			outcome.Report.Columns, outcome.Report.Tables, outcome.Report.RowsSampled)
+	}
 
 	switch {
 	case len(outcome.Report.Findings) > 0:
@@ -685,8 +697,10 @@ func goldenSummary(outcome goldenOutcome, doc goldenDoc) string {
 			len(outcome.Report.Skipped),
 			plural(len(outcome.Report.Skipped), "column", "columns"))
 	case outcome.Verified:
-		fmt.Fprintf(&b, "The scan found nothing that looks like real personal data, so %s "+
-			"passed and app copies of this project can be made from it. ", orNotRecorded(doc.Version))
+		if empty == "" {
+			fmt.Fprintf(&b, "The scan found nothing that looks like real personal data, so %s "+
+				"passed and app copies of this project can be made from it. ", orNotRecorded(doc.Version))
+		}
 		fmt.Fprintf(&b, "%d %s copied unchanged because no masking rule covers them, and the "+
 			"scan could not read the type of %d %s. ",
 			len(outcome.Report.Unruled), plural(len(outcome.Report.Unruled), "column", "columns"),
@@ -752,7 +766,7 @@ func newRemoveOldGoldensTool(
 			"and what it would keep, and changes nothing. To delete, call it again with " +
 			"confirm_versions naming every version it marked would-remove. If the list " +
 			"has changed since, the call is refused. It never deletes the newest copy " +
-			"that passed the scan for personal data, or one that an app copy is using. It " +
+			"approved for use, or one that an app copy is using. It " +
 			"never touches another project's copies. There is no wildcard.",
 		Input: &Schema{
 			Type:     "object",
@@ -859,7 +873,7 @@ func removeOldGoldens(
 		case 0:
 			out.Summary = fmt.Sprintf(
 				"Nothing would be removed. This project has %d %s and keeps %d, as %s says. "+
-					"The newest one that passed the scan for personal data is never "+
+					"The newest copy approved for use is never "+
 					"removed, whatever that number says.",
 				len(decisions), plural(len(decisions), "database copy", "database copies"), keep, keepFrom)
 		default:

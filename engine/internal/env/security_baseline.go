@@ -153,7 +153,7 @@ const baselineDefaultLimit = 500
 // undercounts the base, because that reads as effects the change added when it
 // did not.
 func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOptions) (result *BaselineTwin, rerr error) {
-	if opts.Golden == "" {
+	if opts.Golden == "" && o.opts.Manifest.HasPostgres() {
 		// Without the candidate's golden the two sides would branch different
 		// databases, so refuse rather than build a comparison of two unrelated
 		// row sets. A programming error in the caller, not a state a run reaches.

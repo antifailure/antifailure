@@ -168,7 +168,7 @@ func (o *Orchestrator) madeSince(ctx context.Context, s *session, locked time.Ti
 // databaseThere names what the provider holds of this environment, or nothing.
 // It asks the provider and not the journal, which knows only this machine.
 func (o *Orchestrator) databaseThere(ctx context.Context) (string, error) {
-	if o.opts.Manifest.Database == nil {
+	if !o.opts.Manifest.HasPostgres() {
 		return "", nil
 	}
 	s, err := o.openReading(ctx)

@@ -160,6 +160,17 @@ func verifyFailure(report verify.Report) error {
 	return nil
 }
 
+// printScan is shared by both verify commands, refresh and pull.
+func printScan(env *Env, rep verify.Report, label string) {
+	if why := rep.NothingToScan(); why != "" {
+		env.Out.Println("  " + why)
+	} else {
+		env.Out.Status(SymbolOK, label, fmt.Sprintf("%d columns across %d tables, %d rows sampled",
+			rep.Columns, rep.Tables, rep.RowsSampled))
+	}
+	printVerifyCoverage(env, rep)
+}
+
 // printVerifyCoverage says what the scan did not read and what masking left
 // alone, after the verdict line of every command that verifies.
 //
@@ -666,10 +677,7 @@ copied unchanged because no rule covered them.`),
 			}
 
 			if report.Clean() {
-				env.Out.Status(env.Out.S(StyleGood, SymbolOK), "clean",
-					fmt.Sprintf("%d columns across %d tables, %d rows sampled",
-						report.Columns, report.Tables, report.RowsSampled))
-				printVerifyCoverage(env, report)
+				printScan(env, report, "clean")
 				return nil
 			}
 

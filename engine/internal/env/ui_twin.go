@@ -125,7 +125,7 @@ func cacheReadOnly(getenv func(string) string) func(string) string {
 // caller can still do it in the candidate's environment. It answers nil when
 // there is nothing to inspect, and then nothing is built.
 func (o *Orchestrator) InterfaceTwin(ctx context.Context, opts InterfaceTwinOptions) (twin *InterfaceTwin, rerr error) {
-	if opts.Golden == "" {
+	if opts.Golden == "" && o.opts.Manifest.HasPostgres() {
 		return nil, errors.New("the interface needs the candidate's golden to branch from, and none was given")
 	}
 	if inspect, _ := o.inspects(TestOptions{}); !inspect {

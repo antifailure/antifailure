@@ -118,7 +118,7 @@ func (t *targetBranch) start(ctx context.Context) {
 		return
 	}
 	golden := t.of.opts.PinGolden
-	if golden == "" && t.of.opts.Manifest.Database != nil {
+	if golden == "" && t.of.opts.Manifest.HasPostgres() {
 		is, err := t.of.RunningCopy(ctx)
 		if err != nil || is.Golden == "" {
 			t.failed = "the copy of the database this ran on could not be told"

@@ -122,7 +122,7 @@ const idleWindow = 10 * time.Second
 // counts are of the same part of the run.
 func (o *Orchestrator) CountQueries(ctx context.Context, drive func()) (insights.Work, error) {
 	cfg := insights.Configure(o.opts.Manifest.Insights)
-	if o.opts.Manifest.Database == nil || !cfg.Enabled || !cfg.QueryRegression {
+	if !o.opts.Manifest.HasPostgres() || !cfg.Enabled || !cfg.QueryRegression {
 		drive()
 		return insights.Work{}, errors.New("this project does not compare queries")
 	}

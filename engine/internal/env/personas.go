@@ -43,7 +43,7 @@ func (o *Orchestrator) ProvisionPersonas(ctx context.Context) (*personas.Result,
 	if len(o.opts.Manifest.Personas) == 0 {
 		return nil, nil
 	}
-	s, err := o.open(ctx, "af personas")
+	s, err := o.openLocking(ctx, "af personas", o.envID)
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +160,10 @@ func (o *Orchestrator) personaAdapter(
 		return personas.NewAPIAdapter(hosted, personas.APIOptions{
 			Token: token, Sandbox: auth.Sandbox,
 		}), noop, nil
+	}
+
+	if !o.opts.Manifest.HasPostgres() {
+		return nil, noop, personas.ErrNoUsersTable
 	}
 
 	// Everything left writes rows, so it needs the branch. Connected through
