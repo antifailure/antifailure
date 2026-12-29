@@ -6,7 +6,7 @@ import { onPhones, setLooking } from '../src/ui/use.ts';
 import { Watch } from '../src/ui/watch.ts';
 
 let browser: Browser;
-before(async () => { browser = await chromium.launch(); });
+before(async () => { browser = await chromium.launch(); void keepAsking().catch(() => undefined); });
 after(() => answerWithin('closing', 30_000, browser.close()).catch(() => undefined));
 
 const LIMIT = { timeout: 240_000 };
@@ -16,14 +16,38 @@ const LINKS = '<a href="/boards">Boards</a> <a href="/links">Links</a> <a href="
 const page = (body: string, script = '') => `<style>.n{display:block}.m{display:none}@media(max-width:600px){.n{display:none}.m{display:block}}</style><h1>Websites</h1><nav class="n">${LINKS}</nav>${body}<script>${script}</script>`;
 const menu = (ms: number, links = LINKS) => page('<div class="m"><button id="b">Menu</button><div id="d"></div></div>', `b.onclick=()=>{setTimeout(()=>{d.innerHTML='${links}'},${ms})};addEventListener('keydown',(e)=>{if(e.key==='Escape')d.innerHTML=''})`);
 
-/** phones compares one page. html is told how many times the page was opened before. */
 /** counts is how often each of them was heard of at the server. */
 const counts = new WeakMap<object, Record<string, number>>();
 /** details is what the finding says. */
 const details = new WeakMap<object, string>();
 /** waits is how often the comparison looked again whether a menu had come. */
 const waits = new WeakMap<object, number>();
-async function phones(html: string | ((opened: number, phone: boolean) => string)) {
+/** STOOD is how long the browser may leave the plainest question unanswered. Here a menu
+ *  that opens three seconds late must still be to come when the next button is pressed. */
+const STOOD = 1_000;
+/** answers are the times an empty tab of the same browser took to say anything, by when
+ *  each came. It is asked all the time, and asked is when the open question was put. */
+const answers: { readonly at: number; readonly ms: number }[] = []; let asked = Date.now();
+async function keepAsking(): Promise<void> {
+  const tab = await openWindow(() => browser.newContext(), async (c, step) => step('opening a tab', c.newPage()));
+  for (; ; await new Promise((ok) => setTimeout(ok, 50))) { asked = Date.now(); await tab.evaluate(() => 1); answers.push({ at: Date.now(), ms: Date.now() - asked }); asked = Infinity; }
+}
+/** stoodStill is the longest that the browser gave no answer, since then. */
+const stoodStill = (since: number) => Math.max(Date.now() - asked, ...answers.filter((a) => a.at >= since).map((a) => a.ms));
+/** phones compares one page. html is told how many times the page was opened before.
+ *
+ *  A Windows machine that is busy stands still for many seconds. A menu that should still
+ *  be to come is open by then, and a button cannot be pressed in its time. What the
+ *  comparison says is true of that, and it is not what the test asked. So it is measured
+ *  again, for two minutes at most, and the last answer counts whatever the machine did. */
+async function phones(html: Parameters<typeof once>[0]): ReturnType<typeof once> {
+  for (const began = Date.now(); ;) {
+    const since = Date.now(); const got = await once(html).then((r) => ({ r }), (e: unknown) => ({ e })); const ms = stoodStill(since);
+    if (ms < STOOD || Date.now() - began > 120_000) { if ('e' in got) throw got.e; return got.r; }
+    process.stderr.write(`the browser stood still for ${ms} ms, so the comparison is made again\n`);
+  }
+}
+async function once(html: string | ((opened: number, phone: boolean) => string)) {
   let opened = 0; let looks = 0; let waited = 0; const pressed = new Set<string>(); const times: Record<string, number> = {};
   const open = async (o: { viewport?: typeof PHONE } = {}) => {
     const phone = o.viewport !== undefined; if (phone) looks++; const v = o.viewport ?? { width: 1280, height: 800, mobile: false };
@@ -42,7 +66,6 @@ const NOTHING = { found: [], missing: [], pressed: [] as string[] };
 const THREE = { ...NOTHING, found: ['gone_on_phone 3'] };
 const said = (r: Awaited<ReturnType<typeof phones>>, why: RegExp) => { assert.deepEqual(r.found, []); assert.equal(r.missing.length, 1); assert.match(r.missing[0]!, /^\/ could not be compared between a laptop and a phone: /); assert.match(r.missing[0]!, why); };
 
-afterEach((t) => { const l = (globalThis as { __looks?: string[] }).__looks ?? []; process.stdout.write(`LOOKS ${JSON.stringify((t as { name?: string }).name)} ${new Date().toISOString()}\n${l.map((x) => `LOOK ${x}`).join('\n')}\n`); l.length = 0; });
 describe('what a laptop has and a phone does not', { concurrency: 3 }, () => {
   // None of these is about the clock, and a slow machine needs longer than the 25 seconds.
   before(() => setLooking(120_000)); after(() => setLooking());
