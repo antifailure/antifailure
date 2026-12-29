@@ -324,7 +324,9 @@ knowing before you use it:
 
 A link expires after fourteen days. An invitation stays good after the person
 who sent it has left, because it was authorised when it was sent, and the record
-keeps their name as it was at the time. Accepting adds the account that is
+keeps their name as it was at the time. The exception is an invitation as owner:
+whoever sent it has to be an owner when it is accepted, and otherwise an owner
+has to send a new one. Accepting adds the account that is
 signed in, which is not necessarily the address the invitation was sent to: the
 token is the proof and the address is a label.
 
