@@ -485,7 +485,9 @@ type StoredObject struct {
 type ObjectStore interface {
 	// Name identifies the store in a message.
 	Name() string
-	// Put writes an object, replacing one of the same name.
+	// Put writes an object, replacing one of the same name. When body fails or does
+	// not hold size bytes, it returns an error and leaves the object as it was. A size
+	// below zero means that the caller does not know it, so nothing can be compared.
 	Put(ctx context.Context, name string, size int64, body io.Reader) error
 	// Get opens an object. A name that is not there returns
 	// ErrObjectNotFound, so that a caller can tell "no golden published yet"
