@@ -182,7 +182,7 @@ which rows held equal values. Letters keep their case and digits stay digits.
 Signs and leading zeros stay. A lone `0` stays `0`. NULL stays NULL and an empty string stays empty.
 Some values, such as punctuation alone, have no other possible spelling.
 
-The sample must contain at least 30 nonblank rows. At least 98% must look
+The sample must contain at least 30 non-empty rows. At least 98% must look
 like codes. A code has a digit and no spaces, like `ORD-10023`. One unusual
 value in 50 can still expose a bad cast.
 
