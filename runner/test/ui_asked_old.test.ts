@@ -6,7 +6,7 @@ import { question, type Ask, type Met, type Origin } from '../src/ui/asked.ts';
 import { standing } from '../src/ui/inspect.ts';
 import { Watch } from '../src/ui/watch.ts';
 import type { FlowState } from '../src/ui/map.ts';
-import { answers, ask, blocking, inspect, met, name, o, state } from './ui_asked_app.ts';
+import { answers, ask, between, blocking, inspect, met, name, o, only, state } from './ui_asked_app.ts';
 import { windowOf } from './fixtures/window.ts';
 
 const OLD = ['double_submit Star it', 'false_empty', 'low_contrast Words that are hard to read', 'server_error GET /api/totals', 'uncaught_error the old one broke'];
@@ -19,6 +19,11 @@ test('other rows in the same faint list are the same defect', { timeout: 400_000
   const found = (await blocking(listed)).filter((f) => f.kind === 'low_contrast'); assert.equal(found.length, 1);
   assert.deepEqual(Object.values(await ask({ rows: ['Carrots', 'Onions', 'Beans', 'Peas'] }, listed, found)), ['seen']);
   assert.deepEqual(Object.values(await ask({}, listed, found)), ['not seen'], 'a list that was not there is new');
+});
+test('a page that was never sized for phones is not new because one sentence changed', { timeout: 200_000 }, async () => {
+  const words = ['<p>Customers and invoices.</p>', '<p>All your customers and invoices in one place.</p>'] as const;
+  const said = await between(...words, ['not_sized_for_phones'], 90_000, false, false);
+  assert.deepEqual(only(said), { 'not_sized_for_phones body': 'seen' });
 });
 test('a button on the way that the target branch does not have is an answer, and a server that is down is none', { timeout: 120_000 }, async () => {
   const browser = await chromium.launch(); let body = ''; let status = 200;
