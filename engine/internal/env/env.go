@@ -57,6 +57,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/k8s"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/scheduler"
@@ -292,6 +293,10 @@ type Orchestrator struct {
 	// people are the accounts made last, for a pass that must not empty the session
 	// tables again: the page check still uses the sessions of the workflows.
 	people *personas.Result
+	// A rolling copy can have a temporary name when another checkout owns the usual one.
+	// This only points to it. scratchBranch wrote it into the journal before it was made,
+	// so af down removes it after a killed run, and both removals ask guardedDestroy.
+	rollingBranch *provider.Branch
 	// seen is shared with the copies made for a comparison and for the page checks.
 	seen *seenAddresses
 	// browser is what this run learned about the browsers and devices it drove.
@@ -2711,8 +2716,7 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error
 		//
 		// A failure here does not fail af up. The environment is running and can
 		// be browsed; what is missing is the accounts, and that is worth saying
-		// loudly rather than tearing down everything that did work. af test, where
-		// a missing persona genuinely blocks the agents, still treats it as fatal.
+		// loudly rather than tearing down everything that did work.
 		var provisioned *personas.Result
 		perr := phasetime.Stage(pctx, "provision", func() error {
 			var err error
@@ -2722,6 +2726,8 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error
 		if perr != nil {
 			o.recordPersonaFailure(s, result, perr)
 			return nil
+		} else if provisioned.VisitorOnly() {
+			result.Degraded = append(result.Degraded, report.NoUsersTable)
 		} else if provisioned != nil {
 			result.Personas = len(provisioned.Accounts)
 		}
@@ -4877,12 +4883,12 @@ func (o *Orchestrator) runSeed(
 		ctx, stop = context.WithTimeout(ctx, o.seedLimit)
 		defer stop()
 	}
-	cmd, err := hostshell.Command(ctx, seed)
+	dir := orDefault(o.opts.SeedRoot, o.opts.Root)
+	vars := append(o.seedEnviron(os.Environ()), "DATABASE_URL="+candidate.Reveal())
+	cmd, err := hostshell.CommandIn(ctx, seed, dir, vars)
 	if err != nil {
 		return aferrors.Coded(aferrors.AFDB013, "command", seed, "detail", err.Error())
 	}
-	cmd.Dir = orDefault(o.opts.SeedRoot, o.opts.Root)
-	cmd.Env = append(o.seedEnviron(os.Environ()), "DATABASE_URL="+candidate.Reveal())
 	if o.seedLimit > 0 {
 		kill := personas.KillWithChildren(cmd)
 		defer func() { _ = kill() }()

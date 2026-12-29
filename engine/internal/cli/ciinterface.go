@@ -153,6 +153,9 @@ func (r interfaceResult) apply(e *Env, run *report.Run, ui *schema.UI) []report.
 	}
 	// With several web services one can fail and the others still have an answer.
 	if r.report != nil {
+		if r.report.VisitorOnly {
+			run.VisitorsOnly()
+		}
 		run.InterfaceInspected = r.report.Verdict == "pass" || r.report.Verdict == "fail"
 		for _, s := range uiinspect.Summaries(r.report, ui) {
 			run.Notes = append(run.Notes, report.AsText(e.Redactor.String(s)))

@@ -112,6 +112,17 @@ func TestMissedExclusions(t *testing.T) {
 	}
 }
 
+func TestTouchesMigrationCode(t *testing.T) {
+	for p, want := range map[string]bool{
+		"internal/database/migrations.go": true, "src/migrations/001_users.ts": true, "db/Migrate.rb": true,
+		"internal/cart/total.go": false, "app/migrations/README.md": false, "src/immigration.ts": false,
+		"vendor/x/migrations/002.go": false, "node_modules/x/migrate.js": false, "": false,
+	} {
+		require.Equal(t, want, insights.TouchesMigrationCode([]string{"app.go", p}), p)
+	}
+	require.False(t, insights.TouchesMigrationCode(nil))
+}
+
 func TestMissedRestrictedLedger(t *testing.T) {
 	db, done := requireDatabase(t, "restrictedledger")
 	defer done()

@@ -516,10 +516,6 @@ func normalizeDesktop(m *schema.Manifest) {
 }
 
 func normalizeWorkflows(m *schema.Manifest) {
-	firstPersona := ""
-	if len(m.Personas) > 0 {
-		firstPersona = m.Personas[0].Name
-	}
 	for i := range m.Workflows {
 		w := &m.Workflows[i]
 		if len(w.Personas) > 0 {
@@ -533,8 +529,8 @@ func normalizeWorkflows(m *schema.Manifest) {
 			if w.Persona == "" {
 				w.Persona = w.Personas[len(w.Personas)-1]
 			}
-		} else if w.Persona == "" {
-			w.Persona = firstPersona
+		} else if w.Persona == "" && len(m.Personas) > 0 {
+			m.DefaultWorkflowPersona(w)
 		}
 		// Filled in rather than left empty, so that every reader downstream
 		// gets a value and none of them has to decide what an absence means.

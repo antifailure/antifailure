@@ -63,17 +63,18 @@ func (o *Orchestrator) provisionPersonas(
 
 	adapter, closeAdapter, err := o.personaAdapter(ctx, s)
 	if err != nil {
-		// Nowhere to write an account, and nothing that wanted one. Every
-		// persona here signs in with `none`, which means the runner goes
-		// straight to the workflow's start path and authenticates nothing, so
-		// the missing table is a fact about the application rather than a
-		// problem with it. Refusing here is what stopped examples/go-api, a
-		// JSON API with no sign in, from ever running its one workflow.
-		if personas.NoAccountNeeded(err, list) {
-			o.progress("no test user signs in, so no accounts were created")
-			return nil, nil
+		result, err := personas.WithoutTable(err, list)
+		if err != nil {
+			return nil, err
 		}
-		return nil, err
+		if result == nil {
+			o.progress("no test user signs in, so no accounts were created")
+		}
+		if err := o.emptyNamedSessions(ctx, s); err != nil {
+			return nil, err
+		}
+		o.people = result
+		return result, nil
 	}
 	defer closeAdapter()
 
@@ -96,16 +97,38 @@ func (o *Orchestrator) provisionPersonas(
 	// still authenticates as them, because a session token is not personal
 	// data by any rule the verification scanner applies.
 	if sql, ok := adapter.(*personas.SQLAdapter); ok {
-		emptied, err := sql.TruncateSessions(ctx)
-		if err != nil {
+		if err := o.emptySessions(ctx, sql); err != nil {
 			return nil, err
-		}
-		for _, table := range emptied {
-			o.progress(fmt.Sprintf("emptied %s so no real session reaches the branch", table))
 		}
 	}
 	o.people = result
 	return result, nil
+}
+
+func (o *Orchestrator) emptySessions(ctx context.Context, sql *personas.SQLAdapter) error {
+	emptied, err := sql.TruncateSessions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, table := range emptied {
+		o.progress(fmt.Sprintf("emptied %s so no real session reaches the branch", table))
+	}
+	return nil
+}
+
+// emptyNamedSessions empties what auth.sessions names when no users table was found.
+// The run goes on without test users, and a real session must not go on with it.
+func (o *Orchestrator) emptyNamedSessions(ctx context.Context, s *session) error {
+	auth := o.opts.Manifest.Auth
+	if auth == nil || len(auth.Sessions) == 0 {
+		return nil
+	}
+	conn, err := connectSession(ctx, o, s)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	return o.emptySessions(ctx, personas.NewSQLAdapter(conn, personas.Scheme{Sessions: auth.Sessions}, o.opts.Manifest.Name))
 }
 
 // personaPolicy is the manifest's shape for generated passwords, which both
@@ -325,6 +348,9 @@ func (o *Orchestrator) branchURL(ctx context.Context, s *session) (secrets.Value
 // With no record the branch carries no reference, and a provider that needs one
 // refuses with a coded error instead of guessing.
 func (o *Orchestrator) environmentBranch(ctx context.Context, s *session) provider.Branch {
+	if o.rollingBranch != nil {
+		return *o.rollingBranch
+	}
 	return o.branchFor(ctx, s, o.envID)
 }
 

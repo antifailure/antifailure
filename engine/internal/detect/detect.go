@@ -164,6 +164,8 @@ type Repo struct {
 	skipped     []string
 	totalRead   int64
 	truncated   bool
+	images      *imageIndex
+	goSource    *goSource
 }
 
 // NewRepo indexes a repository, applying the walk limits.
@@ -181,6 +183,20 @@ func NewRepo(fsys fs.FS, root string) (*Repo, error) {
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
 			}
+			return nil
+		}
+		// Under build only the packaging recipes are source files.
+		if p == "build" && d.IsDir() {
+			r.rootEntries[p] = true
+			return nil
+		}
+		if strings.HasPrefix(p, "build/") && p != "build/package" && !strings.HasPrefix(p, "build/package/") {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(p, "build/package/") && !d.IsDir() && !isDockerfile(path.Base(p)) {
 			return nil
 		}
 		if count > MaxFiles {
@@ -548,6 +564,7 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 		res.addCloud(ctx, repo)
 		res.MarkOptional()
 	}
+	suggestedWorkflows(res.Draft, res.Findings, repo)
 	assigned := map[string]bool{}
 	drafted := map[string]bool{}
 	for _, svc := range res.Draft.Services {
@@ -562,6 +579,9 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 		}
 		if f.Kind == KindNote && f.Subject == "compose.read" {
 			res.CloudNotes = appendUnique(res.CloudNotes, f.Detail)
+		}
+		if f.Kind == KindNote && f.Subject == "docker.unused" && !assigned[f.Evidence] {
+			res.UnassignedImages = appendUnique(res.UnassignedImages, f.Evidence)
 		}
 		if f.Kind == KindBuild && f.Value == "dockerfile" {
 			dockerfile := f.Extra["dockerfile"]

@@ -59,6 +59,7 @@ type Finding struct {
 
 // Report is the `ui` field of the runner's result document.
 type Report struct {
+	VisitorOnly bool `json:"visitor_only,omitempty"`
 	// Service is the web service that was inspected, and empty for the first one.
 	Service string `json:"service,omitempty"`
 	// NotOpened names each web service the inspection did not open, and why.
@@ -74,7 +75,10 @@ type Report struct {
 	Pages    []string  `json:"pages"`
 	// Inspected is the pages whose own checks all finished with nothing left
 	// out. An older runner sends none, and then nothing is called fixed.
-	Inspected  []string `json:"inspected"`
+	Inspected []string `json:"inspected"`
+	// Looked is the pages that were checked, also where a small limit left a gap. The
+	// inspection has a limit of pages, and Pages names those past it too.
+	Looked     []string `json:"looked,omitempty"`
 	Conditions []string `json:"conditions"`
 	Users      int      `json:"users"`
 	Map        struct {
@@ -163,6 +167,9 @@ func Decode(raw json.RawMessage) (*Report, error) {
 		// As scrubbed does to the address of a finding, so the two still match.
 		out.Inspected[i] = urlshape.Reduce(page)
 	}
+	for i, page := range out.Looked {
+		out.Looked[i] = urlshape.Reduce(page)
+	}
 	out.Map.Flows = wordsOf(out.Map.Flows)
 	out.Map.Unreached = wordsOf(out.Map.Unreached)
 	out.Map.Refused = wordsOf(out.Map.Refused)
@@ -219,6 +226,7 @@ func (r *Report) Redact(clean func(string) string) {
 	all(r.Missing)
 	all(r.Pages)
 	all(r.Inspected)
+	all(r.Looked)
 	all(r.Map.Flows)
 	all(r.Map.Unreached)
 	all(r.Map.Refused)

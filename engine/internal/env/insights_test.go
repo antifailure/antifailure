@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -304,12 +305,62 @@ func TestApplierFor_SaysWhyWhenNoServiceDeclaresAMigrateCommand(t *testing.T) {
 }
 
 func TestApplierFor_SaysWhyWhenNoToolIsRecognised(t *testing.T) {
-	root := repoWith(t, map[string]string{"README.md": "hello"})
-	o := orchestratorFor(t, root, migratingManifest("nginx:alpine", "true"))
+	for _, tc := range []struct{ name, file, why string }{
+		{"a list of functions in Go", "internal/database/migrations.go", "this change touches migration code"},
+		{"nothing about migrations", "internal/cart/total.go", insights.NoMigrations},
+		{"words about migrations", "app/migrations/README.md", insights.NoMigrations},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := repoWith(t, map[string]string{"app.go": "package main\n"})
+			git := func(args ...string) {
+				out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.test"}, args...)...).CombinedOutput()
+				require.NoError(t, err, string(out))
+			}
+			git("init", "-q", "-b", "main")
+			git("add", ".")
+			git("commit", "-qm", "base")
+			git("checkout", "-qb", "feature")
+			file := filepath.Join(root, filepath.FromSlash(tc.file))
+			require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o755))
+			require.NoError(t, os.WriteFile(file, []byte("package x\n"), 0o600))
+			git("add", ".")
+			git("commit", "-qm", "change")
+			o := orchestratorFor(t, root, migratingManifest("reader:built", ""))
 
-	applier, why, err := o.applierFor(t.Context(), &session{}, insights.Discover(os.DirFS(root)),
-		provider.Branch{})
+			applier, why, err := o.applierFor(t.Context(), &session{}, insights.Discover(os.DirFS(root)),
+				provider.Branch{})
+			require.NoError(t, err)
+			require.Nil(t, applier)
+			require.Contains(t, why, tc.why)
+		})
+	}
+}
+
+func TestApplierForGoMigration(t *testing.T) {
+	root := repoWith(t, map[string]string{"internal/database/migrations.go": "package database\nvar steps []func() error\n"})
+	m := migratingManifest("reader:built", "/reader -migrate")
+	o := orchestratorFor(t, root, m)
+	set := insights.Locate(os.DirFS(root), m)
+	applier, why, err := o.applierFor(t.Context(), &session{}, set, provider.Branch{})
 	require.NoError(t, err)
-	require.Nil(t, applier)
-	require.Contains(t, why, "no migration tool was recognised")
+	require.Empty(t, why)
+	require.IsType(t, &insights.ContainerApplier{}, applier)
+	command := applier.(*insights.ContainerApplier)
+	require.Equal(t, "/reader -migrate", command.Command)
+	require.Equal(t, "reader:built", command.Image)
+	require.Equal(t, "MY_DB_URL", command.URLVar)
+}
+
+func TestRollingWithNoMigrationHistory(t *testing.T) {
+	r := &insights.Rehearsal{Tool: insights.ToolCommand, External: true}
+	require.Equal(t, insights.RollingOff, decide(t, "risky", r).verdict)
+	require.True(t, decide(t, "always", r).run)
+	r.Statements = []insights.StatementTiming{{SQL: "ALTER TABLE users ADD COLUMN theme text"}}
+	require.Equal(t, insights.RollingOff, decide(t, "risky", r).verdict)
+	require.True(t, decide(t, "always", r).run)
+	r.Statements[0].SQL = "ALTER TABLE users DROP COLUMN theme"
+	require.True(t, decide(t, "risky", r).run)
+	require.False(t, decide(t, "never", r).run)
+	r.Unseen = true
+	require.Equal(t, insights.GapUnseen, decide(t, "always", r).gap)
 }

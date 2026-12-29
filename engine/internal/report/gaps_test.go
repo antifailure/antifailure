@@ -16,6 +16,29 @@ import (
 
 func good() Run { return Run{Workflows: []Workflow{{Name: "a", Verdict: VerdictPass}}} }
 
+func TestVisitorsOnlyIsALimitUntilATaskNeedsAUser(t *testing.T) {
+	r := good()
+	r.AccessNotTested = &AccessNotTested{Block: "security:"}
+	r.VisitorsOnly()
+	r.VisitorsOnly()
+	require.Equal(t, ready, r.readiness())
+	require.Contains(t, r.Answer().Because, "visitors only")
+	above, below, _ := strings.Cut(r.Markdown(), "**Normal limits of this run**")
+	require.NotContains(t, above, "AF-DB-022")
+	require.Contains(t, below, "auth.table")
+	require.Contains(t, below, "login: none")
+	require.NotContains(t, below, "security:")
+	require.Equal(t, 1, strings.Count(below, "AF-DB-022"))
+
+	for _, name := range []string{"orders", "settings"} {
+		r.Workflows = append(r.Workflows, Workflow{Name: name, Verdict: VerdictBlocked, Detail: NoUsersTable})
+	}
+	require.Equal(t, couldNotTell, r.readiness())
+	above, _, _ = strings.Cut(r.Markdown(), "<details>")
+	require.Contains(t, above, "Nothing behind sign-in was checked")
+	require.Equal(t, 1, strings.Count(r.Markdown(), "AF-DB-022"))
+}
+
 func with(change func(*Run)) Run {
 	r := good()
 	change(&r)
@@ -123,6 +146,8 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"pg_locks was not read for up to 420ms at a time, so a lock may have been held", "../insights/rehearsal.go", "pg_locks was not read for up to "},
 		{"no lock was seen in 7 reads of pg_locks while these migrations ran", "../insights/rehearsal.go", "no lock was seen in %d %s of pg_locks while "},
 		{"The number of pending files was unknown.", "../gate/migration.go", "The number of pending files was unknown."},
+		{"Without SQL migration files, we could not count pending files, check for edits to applied files or check the SQL before it ran.", "../insights/migrations.go", "Without SQL migration files, we could not count pending files"},
+		{"the previous release was not run on the migrated database: this change adds nothing that could break the previous release", "../env/insights.go", "this change adds nothing that could break the previous release"},
 		{"Rails migrations are Ruby and only", "../insights/migrations.go", "Rails migrations are Ruby"},
 		{"Django migrations are Python and only", "../insights/migrations.go", "Django migrations are Python"},
 		{"Alembic revisions are Python, so", "../insights/migrations.go", "Alembic revisions are Python"},
@@ -130,9 +155,12 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the previous release was not run on the migrated database: these migrations only add things", "../env/insights.go", "these migrations only add things"},
 		{"the previous release was not run on the migrated database: the previous release already has every migration", "../gate/migration.go", "the previous release was not run on the migrated database: "},
 		{"the previous release works on the migrated database, and these workflows gave no answer there: pay", "../gate/migration.go", "the previous release works on the migrated database, and these workflows gave no answer there: "},
+		{"The previous release passed the rolling deploy check.", "../gate/migration.go", "The previous release passed the rolling deploy check."},
+		{"Only pages without sign-in were checked on the previous release.", "../insights/rolling.go", "Only pages without sign-in were checked on the previous release."},
 		{"turned off in the manifest: the plan diff", "../gate/migration.go", "turned off in the manifest: "},
 		{"the database checks did not run, because insights.enabled is false", "../cli/ci.go", "the database checks did not run, because insights.enabled is false"},
 		{"the plan diff had nothing to compare: migration rehearsal is off, so", "../insights/run.go", "the plan diff had nothing to compare: migration rehearsal is off"},
+		{"No migrations were found and this change touches none, so the migration checks had nothing to test.", "../insights/paths.go", "No migrations were found and this change touches none, "},
 		{"the migrations were not rehearsed, because --no-rehearsal was given", "../env/insights.go", "the migrations were not rehearsed, because --no-rehearsal was given"},
 		{"not read by the code review, because the name says test: a_test.go", "../env/leftout.go", "not read by the code review, because the name says test"},
 		{"not read by the code review, because the change is large and source in a folder of tests or documents comes last: test/a.go", "../review/review.go", "not read by the code review, because the change is large and source in a folder of tests or documents comes last"},

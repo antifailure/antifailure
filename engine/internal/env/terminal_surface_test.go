@@ -195,7 +195,7 @@ func TestTest_SendsTheTerminalWorkflowsAndCountsThem(t *testing.T) {
 	for _, line := range []string{
 		"terminals := o.terminalDocs(opts.Only)",
 		"if len(workflows)+len(terminals) == 0 {",
-		`o.reportRunStarted(rs, id, "workflows", runStartedAt, len(workflows)+len(terminals))`,
+		`o.reportRunStarted(rs, id, "workflows", runStartedAt, len(workflows)+len(terminals)+len(blocked))`,
 		"Terminal: terminals, Surface: surfaceFor(workflows, terminals),",
 	} {
 		require.Containsf(t, src, line,

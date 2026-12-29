@@ -151,7 +151,7 @@ func TestPersonasSignInWithAPasswordOnlyWhenTheRepositoryCouldHaveOne(t *testing
 			res := run(t, "repo", tc.files)
 
 			require.NotEmpty(t, res.Draft.Personas, "no personas were drafted at all")
-			for _, p := range res.Draft.Personas {
+			for _, p := range ownerAndMember(t, res.Draft) {
 				require.Equal(t, tc.want, p.Login, "persona %q", p.Name)
 			}
 
@@ -189,10 +189,18 @@ func TestTheDraftedPersonaFormIsOneProvisioningAccepts(t *testing.T) {
 				"migrations/0002_people.sql": "CREATE TABLE " + table +
 					" (\n  id bigserial PRIMARY KEY,\n  email text NOT NULL\n);\n",
 			}))
-			for _, p := range res.Draft.Personas {
+			for _, p := range ownerAndMember(t, res.Draft) {
 				require.Equal(t, schema.LoginPassword, p.Login,
 					"%s is a users table provisioning accepts, so the persona should sign in", table)
 			}
 		})
 	}
+}
+
+func ownerAndMember(t *testing.T, m *schema.Manifest) []schema.Persona {
+	t.Helper()
+	require.GreaterOrEqual(t, len(m.Personas), 2)
+	require.Equal(t, "owner", m.Personas[0].Name)
+	require.Equal(t, "member", m.Personas[1].Name)
+	return m.Personas[:2]
 }

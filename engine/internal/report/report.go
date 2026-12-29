@@ -153,6 +153,7 @@ type Run struct {
 // Exploration preserves the actual browser observations separately from
 // declared workflow assertions. Missing goals are incomplete, never clean.
 type Exploration struct {
+	VisitorOnly bool `json:"visitor_only,omitempty"`
 	Declared    []string
 	Results     []explore.Exploration
 	Unavailable string
@@ -797,6 +798,9 @@ func (r Run) Headline() string {
 			return r.invariantsBlockedHeadline(counts[VerdictPass])
 		}
 		if len(r.Workflows) == 0 {
+			if r.Migration != nil && r.Migration.TotalMS > 0 {
+				return "No tasks ran."
+			}
 			return "Nothing ran."
 		}
 		return fmt.Sprintf("%s could not finish. Nothing here counts against the change.",
@@ -822,6 +826,9 @@ func (r Run) passHeadline() string {
 	var rest []string
 	if len(r.Workflows) > 0 {
 		lead = fmt.Sprintf("All %d tasks passed", len(r.Workflows))
+		if len(r.Workflows) == 1 && r.Workflows[0].Cause == "opens-as-before" {
+			lead = "The start page opens as before"
+		}
 		if passed > 0 {
 			rest = append(rest, fmt.Sprintf("%s passed%s", plural(passed, "check", "checks"), cachedClause(cached)))
 		}

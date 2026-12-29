@@ -1022,8 +1022,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -1088,7 +1088,7 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Title": "No tasks ran.",
      "Detail": "antifailure.yaml lists 2 tasks and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
      "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
@@ -1345,8 +1345,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -1407,8 +1407,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -1469,8 +1469,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -1887,8 +1887,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -2158,8 +2158,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -2215,8 +2215,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -2263,7 +2263,7 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Title": "No tasks ran.",
      "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
      "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
@@ -2325,7 +2325,7 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Title": "No tasks ran.",
      "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
      "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
@@ -3634,8 +3634,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -3700,7 +3700,7 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Title": "No tasks ran.",
      "Detail": "antifailure.yaml lists 2 tasks and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
      "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
@@ -3957,8 +3957,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -4019,8 +4019,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -4081,8 +4081,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -4500,8 +4500,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -4771,8 +4771,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -4828,8 +4828,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -4876,7 +4876,7 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Title": "No tasks ran.",
      "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
      "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
@@ -4938,7 +4938,7 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Title": "No tasks ran.",
      "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
      "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
@@ -6189,8 +6189,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -6255,7 +6255,7 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Title": "No tasks ran.",
      "Detail": "antifailure.yaml lists 2 tasks and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
      "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
@@ -6512,8 +6512,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -6574,8 +6574,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -6636,8 +6636,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -7036,8 +7036,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -7307,8 +7307,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -7364,8 +7364,8 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
-     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Title": "No tasks ran.",
+     "Detail": "antifailure.yaml lists no tasks.",
      "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
      "Where": "the tasks"
@@ -7412,7 +7412,7 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Title": "No tasks ran.",
      "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
      "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
@@ -7474,7 +7474,7 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Title": "No tasks ran.",
      "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
      "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,

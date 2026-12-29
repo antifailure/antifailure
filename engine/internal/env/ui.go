@@ -264,7 +264,11 @@ func (o *Orchestrator) runInspection(
 	if err != nil {
 		return nil, err
 	}
-	return o.inspectUI(ctx, opts.RunnerPath, doc, service, routes, services)
+	rep, err := o.inspectUI(ctx, opts.RunnerPath, doc, service, routes, services)
+	if rep != nil {
+		rep.VisitorOnly = o.people.VisitorOnly()
+	}
+	return rep, err
 }
 
 // inspectionJob is what the runner is told of one web service and who signs in.
@@ -287,8 +291,12 @@ func (o *Orchestrator) inspectionJob(
 	if err := os.MkdirAll(artifacts, 0o755); err != nil {
 		return doc, err
 	}
+	people := signIn(o.personaDocs(provisioned))
+	if provisioned.VisitorOnly() {
+		people = nil
+	}
 	return documentFor(runnerJob{
-		BaseURL: address, Artifacts: artifacts, Personas: signIn(o.personaDocs(provisioned)),
+		BaseURL: address, Artifacts: artifacts, Personas: people,
 		WorkDir: o.opts.Root, Headless: !opts.Headed,
 	}, selfPath()), nil
 }

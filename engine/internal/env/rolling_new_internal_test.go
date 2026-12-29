@@ -5,12 +5,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -71,6 +74,150 @@ func TestRolling_OnlyAMigrationThePreviousReleaseDidNotShipCounts(t *testing.T) 
 	require.Equal(t, insights.RollingOff, got.Verdict)
 	require.Contains(t, got.Reason, "the previous release already has every migration here")
 	require.Empty(t, off)
+}
+
+func TestRollingCommandOnlyCountsNewStatements(t *testing.T) {
+	c := checkout{t: t, root: t.TempDir()}
+	c.git("init", "-q", "-b", "main")
+	c.write("app/internal/database/migrations.go", `package database
+func migrate() {
+	tx.Exec("Alter   table feeds DROP COLUMN title;")
+	tx.Exec("ALTER TABLE users ADD CHECK (age > 18 AND state <> 'can''t')")
+	tx.Exec("ALTER TABLE users ADD CHECK (score > 1)")
+	tx.Exec("ALTER TABLE users ADD CHECK (score > 2)")
+	tx.Exec("ALTER TABLE credentials ADD CHECK (name <> '')")
+	tx.Exec("ALTER TABLE users ADD CHECK (height > 1)")
+	// The way back: ALTER TABLE users DROP COLUMN theme;
+}`)
+	c.write("app/other.bin", "\x00DROP TABLE feeds;")
+	c.write("other.sql", "DROP TABLE feeds;")
+	c.commit()
+	c.git("checkout", "-qb", "feature")
+	c.write("app/internal/database/migrations.go", `DROP TABLE feeds; ALTER TABLE users ADD CHECK (age > 18 AND state <> 'can''t');
+		ALTER TABLE credentials ADD CHECK (name <> ''); ALTER TABLE users ADD CHECK (height > 1); ALTER TABLE users ADD CHECK (height > 2);
+		Alter table feeds DROP COLUMN title; ALTER TABLE users DROP COLUMN theme; ALTER TABLE users DROP COLUMN theme;`)
+	c.commit()
+	c.root = filepath.Join(c.root, "app")
+	o := c.orchestrator()
+	s := &session{dbProv: newFakeDB("acmedb")}
+	roll := func(sql, against string) *insights.Rolling {
+		r := &insights.Rehearsal{Tool: insights.ToolCommand, External: true,
+			Statements: []insights.StatementTiming{{SQL: sql}}}
+		got, _ := o.rolling(t.Context(), s, insights.Configure(nil), insights.Full{Rehearsal: r}, InsightsOptions{Against: against})
+		return got
+	}
+	const old = "ALTER TABLE feeds\nDROP COLUMN title; ALTER TABLE users ADD CHECK (age > $1 AND state <> $2);" +
+		" ALTER TABLE credentials ADD CHECK (name <> '" + redact.Marker + "');"
+	got := roll(old+" CREATE TABLE notes (id int)", "")
+	require.Equal(t, insights.RollingOff, got.Verdict, got.Reason)
+	require.Contains(t, got.Reason, "this change adds nothing")
+	for _, sql := range []string{
+		"DROP TABLE feeds",
+		"ALTER TABLE feeds DROP COLUMN tit",
+		"ALTER TABLE users ADD CHECK (score > $1)",
+		"ALTER TABLE users ADD CHECK (height > $1)",
+		"ALTER TABLE users DROP COLUMN theme",
+	} {
+		got = roll(old+" "+sql, "")
+		require.Equal(t, insights.RollingBlocked, got.Verdict, sql)
+		require.Equal(t, insights.GapNoGolden, got.Gap)
+		require.Contains(t, got.Explain(), sql)
+	}
+	require.Equal(t, insights.RollingBlocked, roll(old, "missing-tag").Verdict)
+
+	// An empty copy replays every old migration. A copy of production has them already, so
+	// there the same statement is still to come.
+	const added = "ALTER TABLE users DROP COLUMN theme"
+	warned := func(source, against string, statements ...insights.StatementTiming) string {
+		o.opts.Manifest.Database = &schema.Database{SourceURLEnv: source}
+		r := &insights.Rehearsal{Tool: insights.ToolCommand, External: true, Statements: statements}
+		o.markReplayed(r, insights.Configure(nil).Rolling, InsightsOptions{Against: against})
+		findings, _ := gate.MigrationFindings(insights.Full{Rehearsal: r}, report.Configure(nil))
+		for _, f := range findings {
+			if f.Rule == gate.RuleMigrationRewrite {
+				return f.Where
+			}
+		}
+		return ""
+	}
+	first := insights.StatementTiming{SQL: old, Rewrote: []string{"feeds"}}
+	second := insights.StatementTiming{SQL: added, Rewrote: []string{"users"}}
+	require.Equal(t, "users", warned("", "", first, second))
+	require.Equal(t, "feeds, users", warned("PRODUCTION", "", first, second))
+	require.Equal(t, "feeds, users", warned("", "missing-tag", first, second))
+	first.RewriteUncertain = true
+	require.Empty(t, warned("", "", first))
+	first.RewriteGuessed = true
+	require.Equal(t, "feeds", warned("", "", first))
+	o.opts.Manifest.Database = nil
+
+	c.write("huge.sql", "DROP TABLE large;"+strings.Repeat(" ", 8<<20))
+	c.commit()
+	c.write("new.sql", "DROP TABLE smaller;")
+	c.commit()
+	got = roll("DROP TABLE large", "previous-commit")
+	require.Equal(t, insights.GapUnseen, got.Gap)
+	require.Contains(t, got.Reason, "DROP TABLE large")
+}
+
+func TestRollingVisitorsSeeOnlyPublicPages(t *testing.T) {
+	c := checkout{t: t, root: t.TempDir()}
+	c.git("init", "-q", "-b", "main")
+	c.write("app/a.go", "\nSELECT theme\nFROM users\nSELECT theme FROM users")
+	c.write("app/b.go", "UPDATE users SET theme = $1")
+	c.write("app/c.go", "SELECT THEME FROM USERS")
+	c.write("app/d.go", "SELECT theme FROM users")
+	c.write("app/README.md", strings.Repeat("The theme of users\n", 5))
+	c.write("app/a_test.go", strings.Repeat("SELECT theme FROM users\n", 5))
+	c.write("app/z.go", strings.Repeat("SELECT theme FROM users\n", 3))
+	c.write("app/e.go", "SELECT timezone_id FROM users")
+	c.write("app/f.go", "SELECT timezone FROM users_archive")
+	c.write("other.go", "SELECT timezone FROM users")
+	c.commit()
+	c.write("app/a.go", "SELECT timezone FROM users")
+	c.commit()
+	c.root = filepath.Join(c.root, "app")
+	o := c.orchestrator()
+	check := func(sql string) *insights.Rolling {
+		r := insights.GradeRolling([]insights.RunnerOutcome{{Name: "home", Verdict: "pass"}}, nil,
+			insights.NarrowingChanges(insights.Split("", sql)), nil, "")
+		r.Against = c.gitOut("rev-parse", "HEAD^")
+		r.Trigger = sql
+		o.visitorCoverage(t.Context(), &r)
+		return &r
+	}
+	full := insights.Full{Rehearsal: &insights.Rehearsal{Tool: insights.ToolCommand, External: true}}
+	full.Rolling = check("ALTER TABLE users DROP COLUMN timezone")
+	require.Equal(t, insights.RollingPass, full.Rolling.Verdict)
+	findings, m := gate.MigrationFindings(full, report.Configure(nil))
+	require.Empty(t, findings)
+	require.Contains(t, strings.Join(m.Notes, " "), "Only pages without sign-in")
+	for _, note := range m.Notes {
+		require.False(t, report.HoldsBack(note), note)
+	}
+	require.Contains(t, full.Rolling.Explain(), full.Rolling.Trigger)
+	for _, sql := range []string{"ALTER TABLE notes ALTER COLUMN body SET NOT NULL", "ALTER TABLE notes ALTER COLUMN body TYPE int"} {
+		r := check(sql)
+		require.Equal(t, insights.RollingBlocked, r.Verdict, sql)
+		require.Contains(t, r.Reason, "can still write to notes")
+	}
+	logged := insights.GradeRolling([]insights.RunnerOutcome{{Name: "home", Verdict: "pass"}}, nil, nil, nil, "")
+	logged.Findings = []insights.Incompatibility{{}}
+	o.visitorCoverage(t.Context(), &logged)
+	require.Equal(t, insights.RollingBlocked, logged.Verdict)
+	for _, sql := range []string{"ALTER TABLE users DROP COLUMN theme", "ALTER TABLE users RENAME COLUMN theme TO style"} {
+		full.Rolling = check(sql)
+		require.Equal(t, insights.GapSignIn, full.Rolling.WhyUnknown())
+		findings, m = gate.MigrationFindings(full, report.Configure(nil))
+		require.Len(t, findings, 1)
+		require.True(t, findings[0].NotChecked)
+		body := report.Run{Migration: m, Findings: findings,
+			Workflows: []report.Workflow{{Name: "home", Verdict: report.VerdictPass}}}.Markdown()
+		require.Contains(t, body, "Could not tell if this is ready to merge")
+		for _, text := range []string{sql, "users.theme", "in app/z.go:1, app/a.go:2, app/b.go:1. We"} {
+			require.Contains(t, findings[0].Detail, text)
+		}
+	}
 }
 
 func TestRolling_WhatReachesTheReportHoldsNoSecret(t *testing.T) {
@@ -147,4 +294,14 @@ func TestBaseMigrations_ComeFromTheBaseAndOnlyWithoutProduction(t *testing.T) {
 
 	lost := t.TempDir()
 	require.Contains(t, at(lost, nil).baseMigrations(ctx, set).Unreadable, "fetch-depth: 0")
+}
+
+func TestCountOpened(t *testing.T) {
+	got := []insights.RunnerOutcome{
+		{Verdict: "unverified", Detail: "The page opened. It still needs an inspection and a comparison with the version before this change."},
+		{Verdict: "unverified", Detail: "The page opened and shows an error."},
+		{Verdict: "fail", Detail: "The page opened. "},
+	}
+	countOpened(got)
+	require.Equal(t, []string{"pass", "unverified", "fail"}, []string{got[0].Verdict, got[1].Verdict, got[2].Verdict})
 }

@@ -252,6 +252,13 @@ func baselineArtifact(
 		return out
 	}
 	noteLeftUp(run, twin)
+	if twin.VisitorOnly != slices.Contains(run.Notes, report.VisitorLimit) {
+		if twin.VisitorOnly {
+			out.baseDidLess = append(out.baseDidLess, "only visitors could use the base branch")
+		} else {
+			out.changeDidLess = append(out.changeDidLess, "only visitors could use this change")
+		}
+	}
 	base, change := unequalWorkflows(run.Workflows, twin.Workflows)
 	out.baseDidLess = append(out.baseDidLess, base...)
 	out.changeDidLess = append(out.changeDidLess, change...)
@@ -338,6 +345,9 @@ func changeMissed(run *report.Run, m *schema.Manifest) []string {
 	if env.HasAccessProbes(m) {
 		var results []explore.Exploration
 		if run.AccessProbe != nil {
+			if run.AccessProbe.Unavailable == report.NoUsersTable {
+				return out
+			}
 			results = run.AccessProbe.Results
 		}
 		if err := env.PassRan(results); err != nil {
@@ -393,10 +403,16 @@ func unequalWorkflows(change []report.Workflow, base []env.WorkflowResult) (base
 		return sides[name]
 	}
 	for _, w := range change {
+		if w.Verdict == report.VerdictBlocked && w.Detail == report.NoUsersTable {
+			continue
+		}
 		p := of(w.Name)
 		p.change = append(p.change, driveOf(w.Verdict, w.Trace))
 	}
 	for _, w := range base {
+		if w.Outcome.Verdict == report.VerdictBlocked && w.Outcome.Detail == report.NoUsersTable {
+			continue
+		}
 		p := of(w.Workflow)
 		p.base = append(p.base, driveOf(w.Outcome.Verdict, w.Evidence.Trace))
 	}

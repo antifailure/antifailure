@@ -62,6 +62,9 @@ func (r Run) blockers() int {
 func (r Run) because(answer readiness) string {
 	switch answer {
 	case ready:
+		if slices.Contains(r.Notes, VisitorLimit) {
+			return r.Headline() + " The page checks covered visitors only."
+		}
 		return r.Headline()
 	case notReady:
 		var parts []string
@@ -179,6 +182,8 @@ func (r Run) tally() string {
 	line := "**Checked:** nothing."
 	if len(did) > 0 {
 		line = "**Checked:** " + strings.Join(did, ", ") + "."
+	} else if r.Migration != nil && r.Migration.TotalMS > 0 {
+		line = "**Checked:** the migration ran on the copy."
 	}
 	if len(not) > 0 {
 		line += " **Not checked:** " + strings.Join(not, "; ") + "."

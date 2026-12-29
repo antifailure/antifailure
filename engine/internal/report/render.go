@@ -358,8 +358,10 @@ func (r Run) workflowSection() string {
 	})
 	for _, w := range sorted {
 		detail := w.Detail
-		if w.Verdict == VerdictPass {
+		if w.Verdict == VerdictPass && w.Cause != "opens-as-before" {
 			detail = ""
+		} else if w.Verdict == VerdictBlocked && detail == NoUsersTable {
+			detail = "Needs a test user."
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(w.Name), symbol(w.Verdict), cell(detail))
 	}
@@ -525,7 +527,7 @@ func (r Run) migrationSection() string {
 	for _, note := range m.RecordNotes {
 		fmt.Fprintf(&b, "%s\n\n", prose(note))
 	}
-	if m.Pending <= 0 {
+	if m.Pending <= 0 && m.Tool != "command" {
 		// With notes, the notes say what happened, and it may be that nobody
 		// could look for one.
 		if m.Pending == 0 && len(m.Notes) == 0 && !m.Interrupted {
@@ -534,13 +536,18 @@ func (r Run) migrationSection() string {
 		return b.String()
 	}
 
-	if m.Interrupted {
+	switch {
+	case m.Interrupted && m.Pending > 0:
 		fmt.Fprintf(&b, "**%s pending when the test started.**\n\n", plural(m.Pending, "migration", "migrations"))
-	} else {
+	case m.Interrupted:
+		// The notes say that the command did not get to its end.
+	case m.Tool == "command":
+		fmt.Fprintf(&b, "**Migration command tried on a test copy in %s**\n\n", duration(m.TotalMS))
+	default:
 		fmt.Fprintf(&b, "**%s tried on a test copy, %s in total**\n\n",
 			plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
 	}
-	if m.Tool != "" {
+	if m.Tool != "" && m.Tool != "command" {
 		fmt.Fprintf(&b, "Tool: %s\n\n", codeSpan(m.Tool))
 	}
 	if len(m.Slowest) > 0 {

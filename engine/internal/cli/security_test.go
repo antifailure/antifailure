@@ -654,6 +654,7 @@ func TestSecurityFindings_StepsThatRanOnOneSideOnly(t *testing.T) {
 	}{
 		"nothing failed, one more":  {explored: ok, probed: ok, change: once, base: onceBase, sent: more, want: "increase"},
 		"nothing failed, the same":  {explored: ok, probed: ok, change: once, base: onceBase, sent: same},
+		"no tasks, one more":        {explored: ok, probed: ok, sent: more, want: "increase"},
 		"no traces, as a terminal":  {explored: ok, probed: ok, change: workflow("pass", ""), base: result("pass", ""), sent: more, want: "increase"},
 		"a model answered on both":  {explored: ok, probed: ok, change: workflow("unverified", trace("2")), base: result("unverified", trace("2")), sent: more, want: "increase"},
 		"change missed, one more":   {explored: ok, change: once, base: onceBase, sent: more, want: "both"},

@@ -95,6 +95,10 @@ func (q *queryCheck) findings(
 	if !q.compares {
 		return nil
 	}
+	// Query counts cover only the time spent running tasks.
+	if declaredWorkflows(m) == 0 && test != nil && len(test.Results) == 0 && held.twin != nil && len(held.twin.Workflows) == 0 {
+		return nil
+	}
 	if why := q.notComparable(run, m, held, test, load); why != "" {
 		run.Notes = append(run.Notes, noQueryBaseline+clean(why))
 		return nil

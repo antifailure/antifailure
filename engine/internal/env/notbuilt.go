@@ -77,6 +77,7 @@ func (o *Orchestrator) markNotBuilt(report *TestReport, running []provider.Runni
 	changed := 0
 	for i := range report.Results {
 		r := &report.Results[i]
+		r.cannotCompare = true
 		if r.Outcome.Verdict != "pass" || !browser[r.Workflow] {
 			continue
 		}

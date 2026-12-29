@@ -3,9 +3,16 @@ package detect
 import (
 	"context"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"path"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+
+	"golang.org/x/net/html"
 
 	"github.com/antifailure/antifailure/engine/internal/personas"
 )
@@ -13,7 +20,7 @@ import (
 // Whether the application has anywhere to sign in, answered from the
 // repository.
 //
-// This exists for one decision: the login strategy the drafted personas get.
+// The login strategy and the sign-up task need different evidence.
 // A persona that signs in with a password needs two things the repository can
 // be asked about before there is a database. Somewhere to create the account,
 // which is a users table or an authentication provider that owns one, and a
@@ -78,6 +85,12 @@ func (a *SignInAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 			Confidence: High, Evidence: file,
 			Detail:   fmt.Sprintf("%s declares a %s model with an email field.", file, model),
 			Analyzer: a.Name(),
+		})
+	}
+	if file, route := signupPage(r); file != "" {
+		out = append(out, Finding{
+			Kind: KindSignInSurface, Subject: "sign-up", Value: route,
+			Confidence: High, Evidence: file, Detail: "The app offers a sign-up page.",
 		})
 	}
 	if file, ok := uiSurface(r); ok {
@@ -193,4 +206,95 @@ func uiSurface(r *Repo) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+var signupPath = regexp.MustCompile(`(?i)^/(?:auth/|accounts?/)?(?:sign[-_]?up|register)/?$`)
+
+func signupPage(r *Repo) (file, route string) {
+	for _, p := range r.Files() {
+		if isExamplePath(p) || isTestPath(p) || strings.Contains("/"+p, "/api/") {
+			continue
+		}
+		ext := path.Ext(p)
+		switch ext {
+		case ".tsx", ".jsx", ".ts", ".js", ".svelte":
+			if route := pageRoute(p); signupPath.MatchString(route) {
+				return p, route
+			}
+		case ".go":
+			text, _ := r.ReadString(p)
+			if route := goSignupRoute(p, text); route != "" {
+				return p, route
+			}
+			continue
+		}
+		if !slices.Contains(uiExtensions, ext) {
+			continue
+		}
+		text, _ := r.ReadString(p)
+		if !mentionsSignup(text) {
+			continue
+		}
+		z := html.NewTokenizer(strings.NewReader(text))
+		for {
+			kind := z.Next()
+			if kind == html.ErrorToken {
+				break
+			}
+			if kind != html.StartTagToken && kind != html.SelfClosingTagToken {
+				continue
+			}
+			tag := z.Token()
+			for _, attr := range tag.Attr {
+				if !signupPath.MatchString(attr.Val) {
+					continue
+				}
+				if tag.Data == "a" && attr.Key == "href" {
+					return p, attr.Val
+				}
+				if tag.Data == "form" && attr.Key == "action" {
+					// A POST target need not serve a page.
+					return p, ""
+				}
+			}
+		}
+	}
+	return "", ""
+}
+
+func mentionsSignup(text string) bool {
+	text = strings.ToLower(text)
+	return strings.Contains(text, "register") || strings.Contains(text, "signup") ||
+		strings.Contains(text, "sign-up") || strings.Contains(text, "sign_up")
+}
+
+// A client reading a URL is not a handler for it. Require the handler argument.
+func goSignupRoute(name, text string) string {
+	if !mentionsSignup(text) || goNotCompiled(text) {
+		return ""
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), name, text, parser.SkipObjectResolution)
+	if err != nil {
+		return ""
+	}
+	for node := range ast.Preorder(file) {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || len(call.Args) < 2 {
+			continue
+		}
+		fn, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || !slices.Contains([]string{"Get", "GET", "Handle", "HandleFunc"}, fn.Sel.Name) {
+			continue
+		}
+		literal, ok := call.Args[0].(*ast.BasicLit)
+		if !ok || literal.Kind != token.STRING {
+			continue
+		}
+		route, err := strconv.Unquote(literal.Value)
+		route = strings.TrimPrefix(route, "GET ")
+		if err == nil && signupPath.MatchString(route) {
+			return route
+		}
+	}
+	return ""
 }

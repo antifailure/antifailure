@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
@@ -49,8 +50,13 @@ type StatementTiming struct {
 	SQL string `json:"sql"`
 	// MS is how long it took.
 	MS float64 `json:"ms"`
+	// Replayed means the previous release already had this statement, and it only ran here
+	// because the copy started empty.
+	Replayed bool `json:"-"`
 	// RewriteUncertain means a fallback attributed a rewrite to this line.
 	RewriteUncertain bool `json:"-"`
+	// RewriteGuessed means that no statement had the text Postgres reported.
+	RewriteGuessed bool `json:"-"`
 	// Rewrote names the tables Postgres rewrote while running it, reported by
 	// the database rather than inferred from the statement. A rewrite is the
 	// difference between a migration that returns instantly and one that
@@ -64,6 +70,49 @@ func (s StatementTiming) AdviceSQL() string {
 		return shown(s.raw)
 	}
 	return shown(s.SQL)
+}
+
+// A command can send several statements in one call. Read past the display limit.
+func (s StatementTiming) CommandStatements() []Statement {
+	if s.raw != "" {
+		return Split(s.Migration, redact.PostgresStatement(s.raw))
+	}
+	return Split(s.Migration, s.SQL)
+}
+
+// RepeatCommand checks the new statements on the rolling copy. A successful
+// exit alone could mean that the command ran against a different database.
+func RepeatCommand(ctx context.Context, url secrets.Value, applier Applier, want []Statement) error {
+	if len(want) == 0 {
+		_, err := applier.Apply(ctx, url, nil)
+		return err
+	}
+	conn, err := pgx.Connect(ctx, url.Reveal())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	watcher, stop, err := installCapture(ctx, conn)
+	if err != nil {
+		return fmt.Errorf("could not watch the migration command on the previous release's copy: %w", err)
+	}
+	defer stop()
+	if _, err := applier.Apply(ctx, url, nil); err != nil {
+		return err
+	}
+	waitForQuiet(ctx, conn, 5*time.Second)
+	seen := make(map[string]bool)
+	for _, timing := range watcher.timings(ctx) {
+		for _, st := range timing.CommandStatements() {
+			seen[st.SQL] = true
+		}
+	}
+	for _, st := range want {
+		if !seen[st.SQL] {
+			return fmt.Errorf("the previous release's copy did not record %s", shown(st.SQL))
+		}
+	}
+	return nil
 }
 
 // Rehearsal is what happened when the migrations ran against the branch.
@@ -339,7 +388,7 @@ func Rehearse(
 		// what the server recorded does.
 		ran = ran || (readable && !same)
 		if !readable {
-			ran = ran || len(r.Statements) > 0 || r.Unseen
+			ran = ran || len(r.Statements) > 0 || r.Unseen || set.Tool == ToolCommand
 		}
 	}
 	switch {
@@ -513,6 +562,7 @@ func attachRewrites(r *Rehearsal, rewrites []recordedRewrite) {
 		st := &r.Statements[index]
 		st.Rewrote = append(st.Rewrote, rw.Table)
 		st.RewriteUncertain = st.RewriteUncertain || matches != 1
+		st.RewriteGuessed = st.RewriteGuessed || matches == 0
 	}
 }
 

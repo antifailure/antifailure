@@ -342,6 +342,15 @@ and does not say that the change is ready to merge.
 
 A migration that the previous release already has does not count.
 
+An app can also run its own migrations with a command, and keep no migration files that
+Antifailure knows. Then the command runs first and the previous release starts afterwards.
+Antifailure looks for each statement in the code of both versions, to see which ones are
+new. If the previous release refuses to start on a newer database, the check is `blocked`.
+If nobody could sign in, a pass covers only the pages without sign-in. When the previous
+release still names a column or table that you dropped, the check is then `blocked` too, and
+the report shows the files. The same goes for a stricter rule, such as `NOT NULL`, because
+a visitor hardly writes anything.
+
 Risky means a dropped or renamed column or table, a dropped view, a type change, a new
 `NOT NULL` column with no default, a `SET NOT NULL`, a dropped default, or a new
 constraint. The check adds one image build and one environment, which can double the

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -280,4 +281,59 @@ func TestRecordCountAfterTheMigrationChangedWhoMayRead(t *testing.T) {
 			require.Contains(t, got, "set policy.unevaluated to warn for this change.")
 		})
 	}
+}
+
+func TestGoMigrationLocksAndData(t *testing.T) {
+	db, done := requireDatabase(t, "reader_command")
+	defer done()
+	fs := fstest.MapFS{"internal/database/migrations.go": file("package database\nvar steps []func() error\n")}
+	m := &schema.Manifest{Services: []schema.Service{{Name: "web", Migrate: "/reader -migrate"}}}
+	full, err := insights.Run(t.Context(), insights.Options{
+		Config: insights.Configure(nil), Branch: db.conn, Limit: 5,
+		Rehearsal: &insights.Target{
+			Conn: db.conn, Watch: db.watch, URL: db.url, Set: insights.Locate(fs, m),
+			Applier: &opaqueApplier{url: db.url, sql: []string{
+				"BEGIN", "LOCK TABLE orders IN ACCESS EXCLUSIVE MODE",
+				"DELETE FROM orders WHERE id=7", "SELECT pg_sleep(0.5)", "COMMIT",
+			}},
+		},
+	})
+	require.NoError(t, err)
+	r := full.Rehearsal
+	require.NotNil(t, r)
+	require.False(t, r.Failed, r.Error)
+	require.True(t, r.External)
+	require.NotEmpty(t, r.Locks)
+	require.Contains(t, r.RecordSummary(), "lost 1 record")
+	require.Contains(t, full.Missing, insights.NoMigrationFiles)
+	require.NotContains(t, full.Explain(), "nothing pending")
+	findings, migration := afgate.MigrationFindings(full, afreport.Configure(nil))
+	require.Nil(t, migration.PendingCount())
+	require.True(t, slices.ContainsFunc(findings, func(f afreport.Finding) bool { return f.Rule == afgate.RuleRecordLoss }))
+	run := afreport.Run{Migration: migration, Findings: findings, Workflows: []afreport.Workflow{{Name: "home", Verdict: afreport.VerdictPass}}}
+	require.Contains(t, run.Markdown(), "Migration command tried")
+	require.NotContains(t, run.Markdown(), "nothing pending")
+}
+
+func TestMissingMigrationCommandIsNotAPass(t *testing.T) {
+	const reason = "The migration checks did not run because no service declares a migrate command."
+	full := insights.Full{Blocked: []string{reason}, Missing: []string{reason}}
+	findings, migration := afgate.MigrationFindings(full, afreport.Configure(nil))
+	require.Len(t, findings, 1)
+	require.True(t, findings[0].NotChecked)
+	require.Equal(t, reason, findings[0].Title)
+	require.NotContains(t, migration.Notes, reason)
+	require.Nil(t, migration.PendingCount())
+
+	// An application without migrations has nothing to check, so it still gets a yes.
+	none := insights.Full{Blocked: []string{insights.NoMigrations}, Missing: []string{insights.NoMigrations}}
+	findings, migration = afgate.MigrationFindings(none, afreport.Configure(nil))
+	require.Empty(t, findings)
+	require.Contains(t, migration.Notes, insights.NoMigrations)
+
+	// It does not hide another reason beside it.
+	none.Blocked = append(none.Blocked, reason)
+	findings, _ = afgate.MigrationFindings(none, afreport.Configure(nil))
+	require.Len(t, findings, 1)
+	require.Equal(t, reason, findings[0].Title)
 }

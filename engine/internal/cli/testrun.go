@@ -447,6 +447,9 @@ func documentOf(rep *env.TestReport, out *checked, clean func(string) string) te
 		URL: out.Run.URL, Started: out.Started, Restarted: out.Replaced, LeftOut: out.LeftOut,
 		Degraded: out.Degraded,
 	}
+	if slices.Contains(out.Run.Notes, report.VisitorLimit) {
+		doc.Degraded = append(slices.Clone(doc.Degraded), report.VisitorLimit)
+	}
 	if doc.Skipped == nil {
 		doc.Skipped = []skippedPart{}
 	}
@@ -487,6 +490,8 @@ func printTest(e *Env, rep *env.TestReport, out *checked, warning string, stoppe
 	notes := rep.Notes
 	if out.Test == nil {
 		notes = out.Run.Notes
+	} else if slices.Contains(out.Run.Notes, report.VisitorLimit) && !slices.Contains(notes, report.VisitorLimit) {
+		notes = append(slices.Clone(notes), report.VisitorLimit)
 	}
 	for _, n := range notes {
 		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), e.Out.Wrap(n, 4))
@@ -539,7 +544,9 @@ func notChecked(a report.Answer, clean func(string) string) []string {
 		if g.Name != "" {
 			line += " " + clean(g.Name) + "."
 		}
-		if g.Reason != "" {
+		if g.Reason == report.NoUsersTable {
+			line += " Needs a test user."
+		} else if g.Reason != "" {
 			line += " " + clean(g.Reason)
 		}
 		out = append(out, line)
@@ -642,7 +649,9 @@ func printWorkflowResult(e *Env, r env.WorkflowResult) {
 		took += ", " + groupDigits(r.Usage.InputTokens+r.Usage.OutputTokens) + " tokens"
 	}
 	e.Out.Status(symbol, label, took)
-	if r.Outcome.Verdict != "pass" {
+	if r.Outcome.Verdict == "blocked" && r.Outcome.Detail == report.NoUsersTable {
+		e.Out.Println("      Needs a test user.")
+	} else if r.Outcome.Verdict != "pass" || r.Outcome.Cause == "opens-as-before" {
 		e.Out.Printf("      %s\n", e.Out.Wrap(r.Outcome.Detail, 6))
 	}
 	for _, line := range reproductionBelowDetail(r) {
