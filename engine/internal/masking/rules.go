@@ -583,6 +583,17 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			cc := canonical(t, c)
 			normalized := cc
 			normalized.Name = builtinName(c.Name)
+			if normalized.Name == c.Name && knownStructural(cc) {
+				// Unmatched text is emptied. An unmatched number or uuid is
+				// kept, so resetToken has to count as reset_token here.
+				normalized.Name = snakeName(c.Name)
+				switch normalized.Name {
+				case "cardnumber":
+					normalized.Name = "card_number"
+				case "apikey":
+					normalized.Name = "api_key"
+				}
+			}
 
 			// A table Supabase creates on every branch, whose rows the golden
 			// never copies from production, has nothing of production's in it

@@ -162,7 +162,7 @@ func TestReviewANumberInAPrivateName(t *testing.T) {
 		t.Fatal(name)
 		return masking.Assignment{}
 	}
-	for _, name := range strings.Fields("gender gender2 race1 hiv1_status salary2024 q3_religion sex_1 medical1notes contact2_name bp cd4 weight bmi hba1c result results lgbt lgbtq refugee mental") {
+	for _, name := range strings.Fields("gender gender2 race1 hiv1_status salary2024 q3_religion sex_1 medical1notes contact2_name bp cd4 weight bmi hba1c HbA1c patientHbA1c HbA1cLevel result results lgbt lgbtq refugee mental") {
 		require.NotEqual(t, masking.PreserveTransform, assign(name).Transform, name)
 		require.Equal(t, "nullify", reviewDecision(t, name, reviewCodes(40)).Transform, name)
 	}
@@ -413,6 +413,31 @@ func TestReviewCompactBuiltins(t *testing.T) {
 	}
 	a := reviewDecision(t, "phonenumber", reviewCodes(40), masking.Rule{Column: "phone_number", Transform: "preserve"})
 	require.Equal(t, "phone", a.Transform)
+}
+
+// An unmatched number or uuid is kept as it is, so the spelling of a
+// secret must not decide whether anything looks at it.
+func TestStructuralColumnsMatchInEverySpelling(t *testing.T) {
+	for _, tc := range []struct{ snake, other, kind string }{
+		{"reset_token", "resetToken", "uuid"}, {"client_secret", "clientSecret", "uuid"},
+		{"api_key", "apiKey", "uuid"}, {"api_key", "apikey", "uuid"}, {"session_token", "sessionToken", "uuid"},
+		{"card_number", "cardNumber", "bigint"}, {"card_number", "cardnumber", "bigint"}, {"zip_code", "zipCode", "integer"},
+	} {
+		for _, nullable := range []bool{true, false} {
+			c := masking.ColumnInfo{Name: tc.snake, Type: tc.kind, SQLType: tc.kind, Nullable: nullable}
+			d := c
+			d.Name = tc.other
+			got, _ := planWithSample(t, variedSample(), nil, tableOf("public", "tiles", c), tableOf("public", "bricks", d))
+			want, a := got["tiles."+tc.snake], got["bricks."+tc.other]
+			require.NotEqual(t, masking.PreserveTransform, want.Transform, tc.snake)
+			require.True(t, a.Matched, tc.other)
+			require.Equal(t, want.Transform, a.Transform, tc.other)
+			require.Equal(t, want.Problem == "", a.Problem == "", tc.other)
+		}
+	}
+	c := masking.ColumnInfo{Name: "tokenCount", Type: "bigint", SQLType: "bigint"}
+	got, _ := planWithSample(t, variedSample(), nil, tableOf("public", "tiles", c))
+	require.False(t, got["tiles.tokenCount"].Matched)
 }
 
 func TestBuiltinPatternsRequireTheirSeparators(t *testing.T) {
