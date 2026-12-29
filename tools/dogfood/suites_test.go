@@ -23,6 +23,8 @@ func TestTheSuitesRunWhatCIRuns(t *testing.T) {
 	ci, manifest := read("../../.github/workflows/ci.yml"), read("suites/antifailure.yaml")
 	lint, enterprise, edition := read("suites/lint.sh"), read("suites/enterprise.sh"), read("suites/edition.sh")
 
+	web := read("suites/enterprise-web.sh")
+
 	want := regexp.MustCompile(`(?m)^version=(v[0-9.]+)$`).FindStringSubmatch(lint)
 	require.NotNil(t, want, "lint.sh names the linter's version")
 	versions := regexp.MustCompile(`(?s)golangci/golangci-lint-action@[^\n]*\n\s+with:\n\s+version: (v[0-9.]+)`).FindAllStringSubmatch(ci, -1)
@@ -40,12 +42,17 @@ func TestTheSuitesRunWhatCIRuns(t *testing.T) {
 		{"grep -rn --include='*.go' '" + paid + "' engine tools", edition},
 		{"grep -E 'antifailure/(antifailure/)?ee/'", edition},
 		{"gofmt -l engine tools", lint},
+		{"npm --prefix ee/web run typecheck\n", web},
+		{"npm --prefix ee/web test\n", web},
+		{"-e 'antifailure-ee' -e 'ee/web' web/apps web/packages", web},
 	} {
 		require.Contains(t, ci, both.line)
 		require.Contains(t, both.script, both.line)
 	}
 	require.Contains(t, read("suites/postgres.sh"), "-c fsync=off", "with syncs these tests wait for whatever else uses the disk")
 	require.Contains(t, enterprise, "start_postgres enterprise")
+	require.Contains(t, web, "start_postgres enterprise-web")
+	require.Contains(t, web, "export AF_REQUIRE_DATABASE=1\n")
 	require.Contains(t, ci, "cd tools && go test ./... -count=1 -timeout 5m")
 	require.Contains(t, read("suites/gates.sh"), "go test ./... -count=1 -timeout 5m")
 	require.Contains(t, read("suites/runner.sh"), "own-network.sh env AF_SKIP_DESKTOP=1 npm test")
@@ -69,7 +76,7 @@ func TestARunThatLeftOutASuiteIsNotAPass(t *testing.T) {
 	for _, m := range regexp.MustCompile(`(?m)^  - name: (.+)$`).FindAllStringSubmatch(string(manifest), -1) {
 		all = append(all, `{"Name":"`+m[1]+`","Verdict":"pass"}`)
 	}
-	require.Len(t, all, 8)
+	require.Len(t, all, 9)
 	for name, tc := range map[string]struct {
 		checks string
 		green  bool

@@ -382,3 +382,28 @@ func TestTheJobLeavesTimeForTheTestLimit(t *testing.T) {
 		t.Fatalf("the parts are %s and each says it is one of %s", job[2], job[3])
 	}
 }
+
+func TestFindNamesThePartThatRunsThePackage(t *testing.T) {
+	list := func(string, ...string) (string, error) { return "one\ntwo\nthree\nfour\n" + storage, nil }
+	for _, pkg := range []string{"one", "two", "three", "four", storage} {
+		got, err := find("repo", list, 5, pkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		spec := shard.ShardSpec{Spec: shard.Spec{Index: got, Total: 5}, Ok: true, ReportDir: dir}
+		if err := run("repo", list, spec); err != nil {
+			t.Fatal(err)
+		}
+		report, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("shard-%d.txt", got)))
+		if err != nil || !strings.Contains(string(report), pkg) {
+			t.Fatalf("%s is said to be in part %d, which ran: %s (%v)", pkg, got, report, err)
+		}
+	}
+	if _, err := find("repo", list, 5, "nowhere"); err == nil {
+		t.Fatal("a package that no part runs was found")
+	}
+	if _, err := find("repo", list, 0, "one"); err == nil {
+		t.Fatal("no number of parts was accepted")
+	}
+}

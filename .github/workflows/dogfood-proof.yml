@@ -19,6 +19,7 @@ on:
       - tools/dogfood/**
       - .github/workflows/dogfood.yml
       - .github/workflows/dogfood-suites.yml
+      - .github/workflows/dogfood-engine.yml
       - .github/workflows/dogfood-proof.yml
 
 concurrency:
@@ -64,6 +65,7 @@ jobs:
           - engine-golden-is-cut-short
           - engine-audit-reaches-no-sink
           - enterprise-one-masked-column-is-enough
+          - enterprise-old-approval-still-counts
           - edition-community-binary-has-paid-code
           - edition-tools-need-the-paid-folder
           - plane-member-approves-own-network-rule
@@ -71,5 +73,18 @@ jobs:
           - www-marketplaces-page-is-gone
           - www-opt-out-is-forgotten
     uses: ./.github/workflows/dogfood-suites.yml
+    with:
+      plant: ${{ matrix.plant }}
+
+  # The bugs the engine's own tests catch. Only the part with that test runs.
+  planted-in-the-engine:
+    name: ${{ matrix.plant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        plant:
+          - engine-shared-host-is-reached
+          - engine-dead-run-passes
+    uses: ./.github/workflows/dogfood-engine.yml
     with:
       plant: ${{ matrix.plant }}
