@@ -151,6 +151,28 @@ describe('GitHub events that arrive late', {
   // An old event after a newer one: pull requests
   // -------------------------------------------------------------------------
 
+  for (const late of [false, true]) {
+    test(`author and merge survive missing fields after a ${late ? 'late' : 'fresh'} delivery`, async () => {
+      const pr = opened()
+      const lost = late ? await missed('pull_request', event('opened', pr)) : null
+      const stamp = h.clock.now().toISOString()
+      Object.assign(pr, { state: 'closed', merged: true, merged_at: stamp,
+        user: { login: 'test-author' }, merged_by: { login: 'test-merger' } })
+      if (lost) await returns(lost)
+      else await heard('pull_request', event('closed', pr))
+      delete pr.user
+      delete pr.merged_by
+      delete pr.merged_at
+      await heard('pull_request', event('edited', pr))
+      const [row] = await h.admin`
+        SELECT author_login, merged_by, merged_at = ${stamp}::timestamptz AS same_time
+        FROM pull_requests WHERE org_id = ${orgId} AND number = ${pr.number}`
+      assert.equal(row?.author_login, 'test-author')
+      assert.equal(row?.merged_by, 'test-merger')
+      assert.equal(row?.same_time, true)
+    })
+  }
+
   test('order: opened comes back after closed, and the pull request stays closed', async () => {
     const pr = opened()
     const lost = await missed('pull_request', event('opened', pr))

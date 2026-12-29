@@ -7588,6 +7588,10 @@
                     },
                     "commit": {
                       "type": "string"
+                    },
+                    "repository": {
+                      "type": "string",
+                      "maxLength": 300
                     }
                   },
                   "required": [

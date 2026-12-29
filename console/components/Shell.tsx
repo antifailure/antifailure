@@ -15,6 +15,7 @@ import {
   IconMembers,
   IconNetwork,
   IconPlan,
+  IconPullRequest,
   IconRuns,
   IconSettings,
   IconSignOut,
@@ -54,6 +55,7 @@ function returnTo(): string | null {
 }
 
 const NAV = [
+  { href: "/changes", label: "Changes", Icon: IconPullRequest },
   { href: "/environments", label: "App copies", Icon: IconEnvironments },
   { href: "/runs", label: "Runs", Icon: IconRuns },
   { href: "/load", label: "Saved tests", Icon: IconLoad },
@@ -458,7 +460,7 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <ul className="space-y-0.5">
       {items.map(({ href, label, Icon }) => {
-        const active = pathname === href;
+        const active = pathname === href || (href === "/changes" && pathname === "/changes/record");
         return (
           <li key={href}>
             <NavLink

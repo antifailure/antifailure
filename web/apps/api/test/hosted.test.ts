@@ -11,6 +11,8 @@ import {
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { hashEngineToken } from '../src/ingest.ts'
+import { clearExtensions, registerExtension, type RouteCaller } from '../src/extensions.ts'
+import { CSRF_HEADER } from '../src/auth/session.ts'
 import { fileURLToPath } from 'node:url'
 import {
   adminUrl,
@@ -20,6 +22,7 @@ import {
   errorCode,
   seedOrg,
   signInAs,
+  signInWithNoOrganization,
   startApi,
   stripeAgainstMockPack,
   type ApiHarness,
@@ -759,5 +762,92 @@ describe('the writers of organizations.plan', () => {
     const hits = [...text.matchAll(/(?:UPDATE|INSERT INTO)\s+organizations\b[\s\S]*?`/gi)]
       .filter((m) => /\bplan\b/i.test(m[0]))
     assert.equal(hits.length, 1, 'the scan no longer finds the write it was written against')
+  })
+})
+
+describe('a page another edition adds', { skip: hasDatabase ? false : 'no Postgres at AF_TEST_DATABASE_URL' }, () => {
+  let open: ApiHarness
+  let gated: ApiHarness
+  let org: Org
+  let owner: SignedIn
+  let viewer: SignedIn
+  const users: string[] = []
+  const reached: RouteCaller[] = []
+
+  before(async () => {
+    const limit = { rate: 100, burst: 100, key: 'ip' as const, reason: 'A test route.' }
+    const handler = (c: { json: (body: unknown) => Response }, caller: RouteCaller) => {
+      reached.push(caller)
+      return c.json({ ok: true })
+    }
+    registerExtension({ name: 'test-pages', routes: [
+      { method: 'GET', path: '/ext/view', limit, permission: 'environments.view', handler },
+      { method: 'POST', path: '/ext/settings', limit, permission: 'organization.settings', handler },
+      { method: 'GET', path: '/ext/export', limit, permission: 'data.export', handler },
+    ] })
+    open = await startApi()
+    gated = await startApi({ hostedRequiredPlan: 'enterprise' })
+    org = await seedOrg(open.admin, 'test-extension-gate')
+    owner = await signInAs(open, org, 'owner')
+    viewer = await signInAs(open, org, 'viewer')
+    users.push(owner.userId, viewer.userId)
+  })
+
+  after(async () => {
+    clearExtensions()
+    if (org) await dropOrg(open.admin, org.orgId)
+    for (const id of users) await open.admin`DELETE FROM users WHERE id = ${id}`
+    await gated?.close()
+    await open?.close()
+  })
+
+  function ask(h: ApiHarness, path: string, who?: SignedIn, headers: Record<string, string> = {}) {
+    return h.fetch('/ext/' + path, {
+      method: path === 'settings' ? 'POST' : 'GET',
+      headers: { ...(who && { cookie: who.cookie }), ...headers },
+    })
+  }
+
+  it('is reached only by a member whose role allows it', async () => {
+    const nobody = await signInWithNoOrganization(open)
+    users.push(nobody.userId)
+    assert.equal((await ask(open, 'view')).status, 401)
+    assert.equal((await ask(open, 'view', nobody)).status, 403)
+    assert.equal((await ask(open, 'export', viewer)).status, 403)
+    assert.equal(reached.length, 0)
+    const res = await ask(open, 'view', viewer)
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('cache-control') ?? '', /no-store/)
+    assert.equal(reached.at(-1)?.userId, viewer.userId)
+    assert.equal(reached.at(-1)?.orgId, org.orgId)
+    assert.equal(reached.at(-1)?.role, 'viewer')
+  })
+
+  it('refuses a change that did not come from the console', async () => {
+    const before = reached.length
+    assert.equal((await ask(open, 'settings', owner)).status, 403)
+    assert.equal((await ask(open, 'settings', owner, { [CSRF_HEADER]: viewer.csrfToken })).status, 403)
+    assert.equal(reached.length, before)
+    assert.equal((await ask(open, 'settings', owner, { [CSRF_HEADER]: owner.csrfToken })).status, 200)
+  })
+
+  it('answers to the hosted plan, and never closes an exit', async () => {
+    const csrf = { [CSRF_HEADER]: owner.csrfToken }
+    try {
+      for (const plan of ['free', 'team', 'enterprise']) {
+        await open.admin`UPDATE organizations SET plan = ${plan} WHERE id = ${org.orgId}`
+        const paid = plan === 'enterprise' ? 200 : 402
+        assert.equal((await ask(open, 'view', owner)).status, 200, plan)
+        assert.equal((await ask(gated, 'view', owner)).status, paid, plan)
+        assert.equal((await ask(gated, 'settings', owner, csrf)).status, paid, plan)
+        assert.equal((await ask(gated, 'export', owner)).status, 200, plan)
+      }
+      await open.admin`UPDATE organizations SET plan = 'free' WHERE id = ${org.orgId}`
+      const body = await (await ask(gated, 'view', owner)).json() as { error: string; detail: string }
+      assert.match(body.error, /requires the enterprise plan/)
+      assert.equal(body.detail, body.error)
+    } finally {
+      await open.admin`UPDATE organizations SET plan = 'free' WHERE id = ${org.orgId}`
+    }
   })
 })

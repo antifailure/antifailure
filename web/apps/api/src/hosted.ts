@@ -5,6 +5,8 @@
 // which leaves authentication and billing reachable while every operational
 // capability is refused until Stripe grants that plan.
 
+import { permits, type PermissionRequest } from './permissions.ts'
+
 export type HostedRequiredPlan = 'enterprise'
 
 export const HOSTED_ACCESS_MESSAGE =
@@ -120,6 +122,23 @@ export const HOSTED_GATE_EXEMPT: ReadonlySet<string> = new Set([
   'account.close',
   'sessions.manage',
 ])
+
+/**
+ * Why this person may not use this permission here, or null when they may.
+ *
+ * One answer for every tRPC procedure and every extension route. The exits stay
+ * reachable: HOSTED_GATE_EXEMPT carries the line that decides which side a
+ * permission falls on, and why shortening it is a legal problem.
+ */
+export async function refusedFor(
+  request: PermissionRequest,
+  plan: string | null | undefined,
+  required: HostedRequiredPlan | null,
+): Promise<'permission' | 'plan' | null> {
+  if (!await permits(request)) return 'permission'
+  if (!HOSTED_GATE_EXEMPT.has(request.permission) && !hasHostedAccess(plan, required)) return 'plan'
+  return null
+}
 
 /**
  * A permission being exempt is NOT the same as the exit being reachable, and

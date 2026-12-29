@@ -599,26 +599,42 @@ const runsRouter = router({
    * rather than the newest. RLS on pr_generations scopes this to the tenant.
    */
   report: orgProcedure('environments.view')
-    .input(z.object({ pr: z.number().int().positive(), commit: z.string().optional() }))
+    .input(z.object({
+      pr: z.number().int().positive(),
+      commit: z.string().optional(),
+      /** owner/name. A pull request number is only unique inside one repository. */
+      repository: z.string().max(300).optional(),
+    }))
     .query(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
         const rows = await db.execute<{
+          several: boolean
           head_sha: string
           state: string
           finished_at: string | Date | null
           env_id: string | null
           verdict: unknown
         }>(sql`
-          SELECT g.head_sha, g.state::text AS state, g.finished_at, g.env_id, g.verdict
+          SELECT g.head_sha, g.state::text AS state, g.finished_at, g.env_id, g.verdict,
+            min(r.full_name) OVER () <> max(r.full_name) OVER () AS several
           FROM pr_generations g
           JOIN pull_requests p ON p.id = g.pull_request_id
+          JOIN repositories r ON r.id = p.repository_id
           WHERE p.number = ${input.pr}
+            AND (${input.repository ?? null}::text IS NULL OR lower(r.full_name) = lower(${input.repository ?? null}))
             AND (${input.commit ?? null}::text IS NULL OR g.head_sha = ${input.commit ?? null})
           ORDER BY g.queued_at DESC
           LIMIT 1`)
         const g = rows[0]
         if (!g) return null
+        // Guessing here showed the report of another repository.
+        if (g.several) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: `More than one repository has a pull request #${input.pr}. Name the repository, for example owner/name.`,
+          })
+        }
         const verdict = (g.verdict ?? {}) as Record<string, unknown>
         return {
           headSha: g.head_sha,

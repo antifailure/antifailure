@@ -15,7 +15,7 @@ import type { Db, Pool, Tenant, AdminPool } from '@antifailure/db'
 import type { AdminActor } from './admin/trpc.ts'
 import { appendAudit, type AuditInput } from '@antifailure/db'
 import type { Permission, Role } from './permissions.ts'
-import { hasPermissionResolver, permits } from './permissions.ts'
+import { hasPermissionResolver } from './permissions.ts'
 import { providerCodeOf } from './failures.ts'
 import type { Clock } from './clock.ts'
 import type { GitHubClient } from './auth/github.ts'
@@ -26,8 +26,7 @@ import type { Message as MailMessage } from './auth/mail.ts'
 import type { Keyring } from './providers/seal.ts'
 import {
   HOSTED_ACCESS_MESSAGE,
-  HOSTED_GATE_EXEMPT,
-  hasHostedAccess,
+  refusedFor,
   type HostedRequiredPlan,
 } from './hosted.ts'
 
@@ -396,15 +395,18 @@ export function orgProcedure(permission: Permission) {
       // permits, not roleHas. The built-in table decides unless a resolver has
       // been installed, and the community edition installs none, so this is the
       // same answer with a socket in it.
-      const allowed = await permits({
+      //
+      // The hosted plan is asked in the same place, for every procedure and for
+      // every extension route. See refusedFor.
+      const refused = await refusedFor({
         orgId: octx.actor.orgId,
         userId: octx.actor.userId,
         role: octx.actor.role,
         permission,
         repository: scope.repository,
         envId: scope.envId,
-      })
-      if (!allowed) {
+      }, octx.actor.plan, octx.hostedRequiredPlan)
+      if (refused === 'permission') {
         throw new TRPCError({
           code: 'FORBIDDEN',
           // Naming the permission rather than the role, because the useful
@@ -413,14 +415,7 @@ export function orgProcedure(permission: Permission) {
           message: `This needs the ${permission} permission, which your role does not have.`,
         })
       }
-      // The exits stay reachable. Everything else is enforced here, where every
-      // tRPC procedure passes, rather than repeated on whichever pages happen to
-      // be visible. HOSTED_GATE_EXEMPT carries the line that decides which side
-      // a permission falls on, and why shortening it is a legal problem.
-      if (
-        !HOSTED_GATE_EXEMPT.has(permission) &&
-        !hasHostedAccess(octx.actor.plan, octx.hostedRequiredPlan)
-      ) {
+      if (refused === 'plan') {
         throw new TRPCError({ code: 'FORBIDDEN', message: HOSTED_ACCESS_MESSAGE })
       }
       return next({ ctx: octx })

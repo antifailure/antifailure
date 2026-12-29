@@ -82,6 +82,13 @@ describe('the entitlement catalogue', () => {
     }
   })
 
+  it('change history starts on Team', () => {
+    for (const plan of ['free', 'team', 'enterprise']) {
+      assert.equal(applyOverrides(plan, []).boolean('change_record'), plan !== 'free')
+    }
+    assert.equal(ENTITLEMENTS.change_record?.enforcedInTheEditionThatHasIt, true)
+  })
+
   it('an entitlement whose capability is in another edition says so and says why', () => {
     // The flag is not decoration. Without it a licensed feature enforced in the
     // enterprise edition is indistinguishable in this catalogue from one

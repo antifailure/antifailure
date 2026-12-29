@@ -34,7 +34,7 @@
 // parsing is what fails loudly and what costs anything. Evaluating is done on
 // every request, against the clock, because that is the part that changes.
 
-import type { Extension, ExtensionRoute } from '@antifailure/api'
+import type { Context, Extension, ExtensionRoute } from '@antifailure/api'
 import { evaluate, none, type Claims, type Feature, type Status } from './license.ts'
 
 /** The status code for "this installation is not licensed for that".
@@ -92,6 +92,19 @@ export function refusalBody(feature: Feature, status: Status): Record<string, un
   }
 }
 
+/** Puts one refusal in front of every route, and hands on the caller the server checked. */
+function refusing(
+  extension: Extension,
+  refuse: (c: Context, route: ExtensionRoute) => Response | undefined,
+): Extension {
+  return {
+    name: extension.name,
+    routes: extension.routes.map((route): ExtensionRoute => route.permission === null
+      ? { ...route, handler: (c: Context) => refuse(c, route) ?? route.handler(c) }
+      : { ...route, handler: (c, caller) => refuse(c, route) ?? route.handler(c, caller) }),
+  }
+}
+
 /**
  * Wraps an extension so every one of its routes answers the gate.
  *
@@ -103,19 +116,23 @@ export function refusalBody(feature: Feature, status: Status): Record<string, un
  */
 export function gated(extension: Extension, feature: Feature, options: GateOptions): Extension {
   const log = options.log ?? ((line: string) => console.error(line))
-  const routes: ExtensionRoute[] = extension.routes.map((route) => ({
-    ...route,
-    handler: (c) => {
-      const status = statusNow(options)
-      if (!status.enabled(feature)) {
-        log(
-          `${extension.name}: refused ${route.method} ${route.path}: the license does not permit ` +
-            `${feature} (${status.state})`,
-        )
-        return c.json(refusalBody(feature, status), NOT_LICENSED)
-      }
-      return route.handler(c)
-    },
-  }))
-  return { name: extension.name, routes }
+  return refusing(extension, (c, route) => {
+    const status = statusNow(options)
+    if (status.enabled(feature)) return
+    log(
+      `${extension.name}: refused ${route.method} ${route.path}: the license does not permit ` +
+        `${feature} (${status.state})`,
+    )
+    return c.json(refusalBody(feature, status), NOT_LICENSED)
+  })
+}
+
+// Records come with every licence, including keys issued before records existed.
+export function gatedByLicence(extension: Extension, options: GateOptions): Extension {
+  return refusing(extension, (c) => {
+    const status = statusNow(options)
+    if (status.honoured()) return
+    const detail = 'Change records need an active enterprise licence or one in its grace period.'
+    return c.json({ error: detail, detail, licenseState: status.state }, NOT_LICENSED)
+  })
 }
