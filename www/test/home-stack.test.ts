@@ -168,9 +168,29 @@ describe('the home page', () => {
     const filled = (path: string) =>
       [...source(path).matchAll(/<Go to=\{([^}]+)\}[^>]*>\s*([^<]+?)\s*<\/Go>/g)].map((m) => `${m[1]} ${m[2]}`)
     const demo = 'LINKS.requestDemo Book a demo'
-    assert.deepEqual(filled(`${STACK}sections.tsx`), [demo, demo, demo, demo], 'the first screen, the end of the film, the paid plan and the end of the home page')
+    assert.deepEqual(filled(`${STACK}sections.tsx`), [demo, demo, demo, demo], 'the first screen, the end of the film, Team and the end of the home page')
     for (const page of ['product/product-page.jsx', 'solutions/vertical.jsx', 'solutions/solutions-page.jsx'])
       assert.deepEqual(filled(`components/pages/${page}`), [demo], page)
+  })
+
+  it('keeps the quickstart on Free and sends both paid plans to the demo', () => {
+    const sections = source(`${STACK}sections.tsx`)
+    const cost = sections.slice(sections.indexOf('export function Cost()'), sections.indexOf('export function NextStep()'))
+    const plans = [...cost.matchAll(/<h3>([^<]+)<\/h3>([\s\S]*?)<Go (?:line )?to=\{LINKS\.(\w+)\}>\s*([^<]+?)\s*<\/Go>/g)]
+    assert.deepEqual(plans.map(([, name, , link, label]) => [name, link, label]), [
+      ['Free', 'quickstart', 'Start free'],
+      ['Team', 'requestDemo', 'Book a demo'],
+      ['Enterprise', 'requestDemo', 'Book a demo'],
+    ])
+    const team = plans[1]![2]!
+    const enterprise = plans[2]![2]!
+    assert.match(team, /We host the dashboard/)
+    assert.match(team, /Up to 50 members/)
+    assert.doesNotMatch(team, /recordings/)
+    assert.doesNotMatch(team, /Proof for your auditors/)
+    assert.match(enterprise, /Proof for your auditors/)
+    assert.doesNotMatch(enterprise, /\$|We host the dashboard/)
+    assert.doesNotMatch(cost, /signup/)
   })
 
   it('calls the demo by one name', () => {
