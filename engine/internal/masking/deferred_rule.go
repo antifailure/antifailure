@@ -255,7 +255,8 @@ func alignDefaultChildLinks(out []Assignment) []Assignment {
 		p := &out[i]
 		// A parent refused only for its keys still takes its link: the refusal is
 		// cleared later, and the child must already match it then.
-		if !candidate(*p) || p.Link == "" {
+		// Shape links were settled over the whole group, including chains.
+		if !candidate(*p) || p.Link == "" || p.Transform == shapeRemap {
 			continue
 		}
 		for _, ref := range p.Table.ReferencedBy {
@@ -311,7 +312,7 @@ func adoptParentTransforms(out []Assignment) []Assignment {
 			}
 			// A generic text key cannot overrule a more private decision
 			// on the child. Leave the mismatch for the plan to refuse.
-			if p.Transform == shapeRemap {
+			if p.Transform == shapeRemap || p.shapeRestricted && !c.unknown {
 				continue
 			}
 			adopt(c, p)

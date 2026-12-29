@@ -57,7 +57,7 @@ func TestPreservedOrUnrewrittenParentChangesNothing(t *testing.T) {
 		child := dpFind(t, on, "public.kids.parent_ref")
 		if len(rules) == 0 {
 			require.Equal(t, shapeRemap, child.Transform, name)
-			require.Equal(t, shapeRemap, child.Link, name)
+			require.Equal(t, "shape/parent_ref", child.Link, name)
 			require.True(t, child.Rewrites())
 			require.Empty(t, dpRefused(on), name)
 			continue
@@ -81,7 +81,8 @@ func TestChildReferencedByAnotherKeyKeepsItsDefault(t *testing.T) {
 	rules := []Rule{dpRule("parents", "ref", "hash_hex", "customer"), dpRule("grandkids", "kid_ref", "preserve", "")}
 	on := dpAssign(t, tables, rules, true)
 	child := dpFind(t, on, "public.kids.parent_ref")
-	require.Equal(t, shapeRemap, child.Transform, "referenced by another key: keeps its default")
+	require.Equal(t, "string_remap", child.Transform, "the preserved grandchild has no sample proving shape is safe")
+	require.Contains(t, child.Why, "referencing column")
 	require.Contains(t, dpRefused(on), "public.parents.ref")
 }
 

@@ -2,6 +2,7 @@ package masking
 
 import (
 	"encoding/binary"
+	"math/bits"
 	"regexp"
 	"slices"
 	"strconv"
@@ -198,11 +199,13 @@ func remapShape(key []byte, text string) string {
 	return string(out)
 }
 
-// Sattolo's shuffle makes one cycle, even for a single digit. Avoid
-// building a table of every letter of a large alphabet for one character.
+// Sattolo's shuffle makes one cycle. For large alphabets, shuffle the
+// ranks, take a full cycle step and undo the shuffle.
 func singleRank(s *prfStream, rank, size int) int {
 	if size > 256 {
-		return (rank + 1 + s.intn(size-1)) % size
+		x := shuffleRank(s, rank, size, false)
+		step := coprimeStep(prf(s.subkey, s.input+"/step"), uint64(size))
+		return shuffleRank(s, (x+int(step))%size, size, true)
 	}
 	for i := size - 1; i > 0; i -= 1 {
 		j := s.intn(i)
@@ -300,34 +303,98 @@ func fitsLimit(places []remapPlace, limit string) bool {
 	return true
 }
 
+// Walk a balanced Feistel permutation on the next even number of bits
+// until the result lies in the alphabet. Reverse the rounds to undo it.
+func shuffleRank(s *prfStream, rank, size int, undo bool) int {
+	half := (bits.Len(uint(size-1)) + 1) / 2
+	mask := (1 << half) - 1
+	const rounds = 8
+	for {
+		left, right := rank>>half, rank&mask
+		if undo {
+			left, right = right, left
+		}
+		for i := range rounds {
+			round := i
+			if undo {
+				round = rounds - 1 - i
+			}
+			f := prf(s.subkey, s.input+"/rank/"+strconv.Itoa(round)+"/"+strconv.Itoa(right))
+			left, right = right, left^(int(f)&mask)
+		}
+		if undo {
+			left, right = right, left
+		}
+		rank = left<<half | right
+		if rank < size {
+			return rank
+		}
+	}
+}
+
+func coprime(a, b uint64) bool {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a == 1
+}
+
+func coprimeStep(draw, size uint64) uint64 {
+	step := draw % size
+	for !coprime(step, size) {
+		step++
+	}
+	return step
+}
+
+// A step coprime to each radix is coprime to their product. Add it
+// with carry so the product itself never has to fit in an integer.
 func turnShape(key []byte, tweak string, places []remapPlace, limit string) {
-	last := len(places) - 1
-	if limit == "" {
-		p := &places[last]
-		// Visit every possible last digit before returning to the input.
-		p.rank = singleRank(newPRFStream(key, tweak+"/turn"), p.rank, len(p.set))
+	draw := prf(key, tweak+"/turn")
+	if limit != "" {
+		turnInteger(draw, places, limit)
 		return
 	}
-	// The last digit alone can have just one choice at a boundary.
-	a, b := &places[last-1], &places[last]
-	lo, hi := 0, 100
-	n := 10*a.rank + b.rank
+	for i := 0; i < len(places); {
+		if coprime(draw, uint64(len(places[i].set))) {
+			i++
+			continue
+		}
+		draw++
+		i = 0
+	}
+	for i := len(places) - 1; i >= 0 && draw != 0; i -= 1 {
+		p := &places[i]
+		n := uint64(len(p.set))
+		sum := uint64(p.rank) + draw%n
+		p.rank = int(sum % n)
+		draw = draw/n + sum/n
+	}
+}
 
-	equal := true
-	for i, p := range places[:last-1] {
-		if p.set[p.rank] != rune(limit[i]) {
-			equal = false
-			break
+// The widest boundary has 19 digits. Each side has fewer than
+// nine quintillion values, so even the addition fits in uint64.
+func turnInteger(draw uint64, places []remapPlace, limit string) {
+	var value uint64
+	first := uint64(1)
+	for i, p := range places {
+		value = value*10 + uint64(p.set[p.rank]-'0')
+		if i > 0 {
+			first *= 10
 		}
 	}
-	if equal {
-		cut := 10*int(limit[last-1]-'0') + int(limit[last]-'0') + 1
-		if n < cut {
-			hi = cut
-		} else {
-			lo = cut
-		}
+	bound, _ := strconv.ParseUint(limit, 10, 64)
+	lo, hi := first, first*10
+	if value <= bound {
+		hi = bound + 1
+	} else {
+		lo = bound + 1
 	}
-	n = lo + singleRank(newPRFStream(key, tweak+"/turn"), n-lo, hi-lo)
-	a.rank, b.rank = n/10, n%10
+	size := hi - lo
+	value = lo + (value-lo+coprimeStep(draw, size))%size
+	for i := len(places) - 1; i >= 0; i -= 1 {
+		p := &places[i]
+		p.rank = int(value%10) - int(p.set[0]-'0')
+		value /= 10
+	}
 }

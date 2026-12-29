@@ -588,3 +588,14 @@ func TestApplyMasking_AResumedRunSaysItsCountsAreNotTheWholeTable(t *testing.T) 
 
 	require.Contains(t, body.Summary, "went on where an earlier one stopped")
 }
+
+func TestApplyMasking_RefusesAlreadyMaskedBranch(t *testing.T) {
+	tool := newApplyMaskingTool(nil, nil, nil)
+	_, _, fault := runMaskApplyFor(t, masking.Result{Refused: true}, env.ErrAlreadyMasked)
+	require.NotNil(t, fault)
+	require.False(t, fault.Retryable)
+	for _, command := range []string{"af mask plan", "af mask preview", "af golden refresh"} {
+		require.Contains(t, tool.Description, command)
+		require.Contains(t, fault.Detail, command)
+	}
+}

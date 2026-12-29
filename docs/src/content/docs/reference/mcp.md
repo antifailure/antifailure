@@ -757,7 +757,9 @@ found.
 ### `apply_data_masking`
 
 **This cannot be undone.** It overwrites the data in this environment with masked
-values. It does not change production.
+values. It does not change production. It refuses a branch made from an
+already masked copy. Use `inspect_data_masking` to try rules and
+`af golden refresh` to make a fresh copy.
 
 It needs `acknowledge_irreversible`, which has exactly one accepted value. If the
 plan has unresolved problems, the call is refused and nothing is written. It

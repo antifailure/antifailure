@@ -161,7 +161,10 @@ that happened and says how many keys it was. If they are names of fields, add
 `keep_keys: true` to the rule of that column. If it has no rule yet, the message holds one:
 add it as the first rule in your masking rules. The values are still masked.
 
-`string_remap` can turn short values into 16 letters. It can also change
+`string_remap` keeps the shape of many longer values. Their length, spaces
+and punctuation can make a typical name or address recognizable. Use a
+specific rule for personal data. Short values can become 16 letters.
+The transform can also change
 the format of a value that looks like an address or card number. Use
 `af mask plan` to see which replacement the copy will use.
 

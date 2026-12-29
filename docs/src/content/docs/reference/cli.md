@@ -1499,16 +1499,17 @@ Subcommands:
 
 Mask the data in this app copy's database.
 
-Overwrites the data in this app copy's database with fake values. This cannot
-be undone. It only changes the app copy's database, so it is a good place to try
-your rules. Use 'af mask preview' to see the result without writing.
+Overwrites an unmasked branch with fake values. This cannot be undone.
+A branch made from a masked copy is refused. Masking twice can bring back
+original values. Use 'af mask plan' and 'af mask preview' to try rules.
+Run 'af golden refresh' to use them on a fresh copy.
 
 ```
 af mask apply [flags]
 ```
 
 ```
-# Overwrite this app copy's data. This cannot be undone.
+# Mask an unmasked branch. This cannot be undone.
 af mask apply
 ```
 

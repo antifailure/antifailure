@@ -595,9 +595,10 @@ func newMaskApplyCommand(env *Env) *cobra.Command {
 		Use:   "apply",
 		Short: "Mask the data in this app copy's database",
 		Long: strings.TrimSpace(`
-Overwrites the data in this app copy's database with fake values. This cannot
-be undone. It only changes the app copy's database, so it is a good place to try
-your rules. Use 'af mask preview' to see the result without writing.
+Overwrites an unmasked branch with fake values. This cannot be undone.
+A branch made from a masked copy is refused. Masking twice can bring back
+original values. Use 'af mask plan' and 'af mask preview' to try rules.
+Run 'af golden refresh' to use them on a fresh copy.
 `),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

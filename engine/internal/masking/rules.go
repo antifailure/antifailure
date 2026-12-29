@@ -375,7 +375,10 @@ type Assignment struct {
 	ProbeFailure string
 	// unknown says that no rule named the column and the default for its type
 	// decided it. It stays set whatever a later step makes of the decision.
-	unknown bool
+	unknown         bool
+	savedShape      bool
+	shapeRestricted bool
+	shapeLink       string
 	// cascaded records the replacement Postgres writes through a parent key.
 	cascaded string
 	// tight says that Problem is only that the type has no room for a unique
@@ -654,10 +657,12 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				}
 			}
 
+			a.savedShape = savedShape
 			if savedShape && !a.Matched {
 				if !plainText(t, c, cc) || c.Generated {
 					a.Problem = "This saved text rule no longer fits the column. Choose a new masking rule."
 				} else if a.Transform == shapeRemap {
+					a.shapeLink = savedLink
 					a.Link = savedLink
 					a.Unmatched = false
 					a.Matched, a.FromDefault = true, true
@@ -733,17 +738,8 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				a = probeUserRule(rs.prober, a, t, c, rs.probeKey)
 			}
 
-			// Columns holding the same kind of thing mask identically unless
-			// somebody says otherwise, and the default link is the transform's
-			// own name.
-			//
-			// Without this each column derives its own subkey, so
-			// customers.email and orders.customer_email would map one address
-			// to two different fake addresses and the join between them would
-			// stop working. A foreign key is the same case: the key column and
-			// the column it references share a transform, so they share a
-			// link, and the join survives without anybody writing it out.
-			if a.Transform != "" && a.Link == "" {
+			// Shape links depend on the whole catalog.
+			if a.Transform != "" && a.Transform != shapeRemap && a.Link == "" {
 				a.Link = a.Transform
 			}
 			if a.ChecksProven {
@@ -768,12 +764,14 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 	// (always). With WithDeferredKeys a default child also takes its parent's
 	// transform, and a referenced column the executor can mask with its keys is let
 	// through. All of these need the whole set.
+	planShapeKeys(out)
 	out = settleTextKeys(out)
 	out = alignDefaultChildLinks(out)
 	if rs.deferKeys {
 		out = adoptParentTransforms(out)
 		out = deferReferenceProblems(out)
 	}
+	requireSavedShape(out)
 	return out
 }
 

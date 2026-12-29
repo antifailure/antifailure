@@ -50,6 +50,9 @@ func DraftRules(tables []Table, assignments []Assignment) []Rule {
 		if leftToPlanner[a.Table.String()+"."+a.Column.Name] {
 			continue
 		}
+		if a.savedShape && a.Problem != "" {
+			continue
+		}
 		if a.Column.Generated {
 			// The database computes this column, so it cannot be written to.
 			// A preserve rule records that it was reviewed and is safe, and
@@ -146,6 +149,9 @@ func Automatic(assignments []Assignment) []Assignment {
 // is what Assign fills in anyway. Writing the implicit link out would make
 // every rule two lines longer and say nothing.
 func linkFor(a Assignment) string {
+	if a.Transform == shapeRemap {
+		return a.shapeLink
+	}
 	if a.Link == a.Transform {
 		return ""
 	}

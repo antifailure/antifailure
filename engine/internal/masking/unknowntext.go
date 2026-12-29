@@ -165,6 +165,14 @@ func hideShape(t Table, c ColumnInfo, p CheckProber) string {
 	if rows < shapeSampleMinimum {
 		return tooSmall
 	}
+	// Even one repeated child key discloses how often its parent occurs.
+	if rows != distinct {
+		for _, ref := range keysOf(Assignment{Table: t, Column: c}) {
+			if hasColumn(ref.ChildColumns, c.Name) {
+				return " A repeated foreign key would reveal how often a record is used."
+			}
+		}
+	}
 	if fewValues(rows, distinct) {
 		return " Length or frequency could reveal an answer from a short list."
 	}

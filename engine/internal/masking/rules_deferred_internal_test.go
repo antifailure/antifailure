@@ -191,7 +191,7 @@ func TestDefaultChildKeepsItsLinkWhenTheTransformDiffers(t *testing.T) {
 	as := dpAssign(t, tables, []Rule{dpRule("parents", "ref", "hash_hex", "customer")}, false)
 	child := dpFind(t, as, "public.kids.parent_ref")
 	require.Equal(t, shapeRemap, child.Transform)
-	require.Equal(t, shapeRemap, child.Link, "no link is copied across a different transform")
+	require.Equal(t, "shape/parent_ref", child.Link, "no link is copied across a different transform")
 }
 
 // Clearing a refusal changes nothing else about the column: the transform, the link,

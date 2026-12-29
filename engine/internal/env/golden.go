@@ -1350,6 +1350,12 @@ func (o *Orchestrator) MaskApply(ctx context.Context) (masking.Result, error) {
 	}
 	defer s.close()
 
+	return withUnmaskedBranch(ctx, s.dbProv, o.environmentBranch(ctx, s), func() (masking.Result, error) {
+		return o.applyUnmasked(ctx, s)
+	})
+}
+
+func (o *Orchestrator) applyUnmasked(ctx context.Context, s *session) (masking.Result, error) {
 	key, err := o.MaskingKey(ctx, s)
 	if err != nil {
 		return masking.Result{}, err

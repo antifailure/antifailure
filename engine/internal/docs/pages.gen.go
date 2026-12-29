@@ -3490,8 +3490,10 @@ It does not overwrite an existing ` + "`" + `masking.yaml` + "`" + `. ` + "`" + 
 you lose any rule you edited by hand. ` + "`" + `af init` + "`" + ` writes the same draft when it can
 reach your source database.
 
-To try rules on an environment that is already running, use ` + "`" + `af mask apply` + "`" + ` and
-then ` + "`" + `af mask verify` + "`" + `. ` + "`" + `apply` + "`" + ` permanently overwrites that environment's data.
+Try rules with ` + "`" + `af mask plan` + "`" + ` and ` + "`" + `af mask preview` + "`" + `. Run ` + "`" + `af golden refresh` + "`" + `
+to use them on a fresh copy. Masking twice can bring back original values.
+That is why ` + "`" + `af mask apply` + "`" + ` refuses a branch made from a masked copy.
+On an unmasked branch it permanently overwrites the data.
 
 ## Write a rule
 
@@ -3538,9 +3540,19 @@ such as ` + "`" + `emial` + "`" + ` leaves the real column without your rule.
 
 ### Keep joins working
 
-Two columns joined by a foreign key must mask to the same value. Columns that use
-the same transform are linked by default, so this works with no ` + "`" + `link` + "`" + `. If you set
-` + "`" + `link` + "`" + `, set the same one on both sides:
+With ` + "`" + `string_remap:shape` + "`" + `, each column starts with its own mapping. Equal
+values match within a group. A foreign key joins the columns on both sides,
+including along a chain. Columns with the same name in different tables
+also share a mapping. So do common pairs such as ` + "`" + `customers.code` + "`" + ` and
+` + "`" + `orders.customer_code` + "`" + `.
+
+A key can be unique in one table and repeat in another. The repeats show
+how often each record is used. Every referencing column must pass the
+privacy checks and have no repeated nonblank keys in the sample.
+Sensitive names rule out shape masking.
+
+Other transforms share a mapping by default. To link columns explicitly,
+use the same transform and set the same ` + "`" + `link` + "`" + ` on both sides.
 
 ` + "`" + "`" + "`" + `yaml
   - table: users
@@ -3624,7 +3636,7 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 A scrambled value still shows its length, spaces and punctuation. You can tell
 which rows held equal values. Letters keep their case and digits stay digits.
-Signs and leading zeros stay. NULL stays NULL and an empty string stays empty.
+Signs and leading zeros stay. A lone ` + "`" + `0` + "`" + ` stays ` + "`" + `0` + "`" + `. NULL stays NULL and an empty string stays empty.
 Some values, such as punctuation alone, have no other possible spelling.
 
 The plan needs at least eight rows with text and six different answers.
@@ -22896,16 +22908,17 @@ Subcommands:
 
 Mask the data in this app copy's database.
 
-Overwrites the data in this app copy's database with fake values. This cannot
-be undone. It only changes the app copy's database, so it is a good place to try
-your rules. Use 'af mask preview' to see the result without writing.
+Overwrites an unmasked branch with fake values. This cannot be undone.
+A branch made from a masked copy is refused. Masking twice can bring back
+original values. Use 'af mask plan' and 'af mask preview' to try rules.
+Run 'af golden refresh' to use them on a fresh copy.
 
 ` + "`" + "`" + "`" + `
 af mask apply [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Overwrite this app copy's data. This cannot be undone.
+# Mask an unmasked branch. This cannot be undone.
 af mask apply
 ` + "`" + "`" + "`" + `
 
@@ -29806,7 +29819,9 @@ found.
 ### ` + "`" + `apply_data_masking` + "`" + `
 
 **This cannot be undone.** It overwrites the data in this environment with masked
-values. It does not change production.
+values. It does not change production. It refuses a branch made from an
+already masked copy. Use ` + "`" + `inspect_data_masking` + "`" + ` to try rules and
+` + "`" + `af golden refresh` + "`" + ` to make a fresh copy.
 
 It needs ` + "`" + `acknowledge_irreversible` + "`" + `, which has exactly one accepted value. If the
 plan has unresolved problems, the call is refused and nothing is written. It
@@ -31370,7 +31385,10 @@ that happened and says how many keys it was. If they are names of fields, add
 ` + "`" + `keep_keys: true` + "`" + ` to the rule of that column. If it has no rule yet, the message holds one:
 add it as the first rule in your masking rules. The values are still masked.
 
-` + "`" + `string_remap` + "`" + ` can turn short values into 16 letters. It can also change
+` + "`" + `string_remap` + "`" + ` keeps the shape of many longer values. Their length, spaces
+and punctuation can make a typical name or address recognizable. Use a
+specific rule for personal data. Short values can become 16 letters.
+The transform can also change
 the format of a value that looks like an address or card number. Use
 ` + "`" + `af mask plan` + "`" + ` to see which replacement the copy will use.
 

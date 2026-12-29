@@ -33,7 +33,7 @@ func TestPlainTextPlan(t *testing.T) {
 			a := assignIn(t, nil, variedSample(), tables, "public", "items", "serial")
 			require.Empty(t, a.Problem)
 			require.Equal(t, shapeMode, a.Transform)
-			require.Equal(t, shapeMode, a.Link)
+			require.Equal(t, "shape/serial", a.Link)
 			require.True(t, a.Rewrites())
 			for _, fact := range []string{"length", "punctuation", "repeat patterns"} {
 				require.Contains(t, a.Why, fact)
@@ -213,7 +213,7 @@ func TestPlainTextPermutation(t *testing.T) {
 }
 
 func TestPlainTextSharesKeysAcrossColumns(t *testing.T) {
-	as, plan := planWithSample(t, variedSample(), nil, tableOf("public", "items", textCol("sku")), tableOf("public", "orders", masking.ColumnInfo{Name: "item_ref", Type: "text", Nullable: true}))
+	as, plan := planWithSample(t, variedSample(), []masking.Rule{{Column: "sku", Transform: shapeMode, Link: "product"}, {Column: "item_ref", Transform: shapeMode, Link: "product"}}, tableOf("public", "items", textCol("sku")), tableOf("public", "orders", masking.ColumnInfo{Name: "item_ref", Type: "text", Nullable: true}))
 	require.True(t, plan.Runnable())
 	a, b := as["items.sku"], as["orders.item_ref"]
 	input := "Été-ЖCatalog-001235"
