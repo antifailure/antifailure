@@ -35186,6 +35186,35 @@ deploy is already on its way it waits for that one to finish and asks again. It
 leaves a commit that a person deployed by hand. It does not undo a migration.
 The next push deploys as usual.
 
+### A rollback that does not start
+
+A deploy and a rollback never run at the same time. A deploy that is still
+waiting for a GitHub machine counts as running, so a rollback waits behind it.
+Look for one:
+
+` + "`" + "`" + "`" + `sh
+gh run list --workflow cd.yml --status queued
+gh run view RUN_ID --json jobs --jq '.jobs[] | "\(.name) \(.status)"'
+` + "`" + "`" + "`" + `
+
+If ` + "`" + `production` + "`" + ` says ` + "`" + `queued` + "`" + `, that deploy has not changed anything yet. Cancel
+it, and the rollback can start:
+
+` + "`" + "`" + "`" + `sh
+gh run cancel RUN_ID
+gh run list --workflow cd-rollback.yml --limit 3
+` + "`" + "`" + "`" + `
+
+If ` + "`" + `production` + "`" + ` says ` + "`" + `in_progress` + "`" + `, let it finish. It is changing production, and
+it puts the previous revision back by itself when the public address fails.
+
+The rollback needs a GitHub machine too. When all of them are busy, cancel runs of
+pull requests, which can be started again later. If you cannot wait, move the
+traffic by hand with
+[Upgrade and rollback, the manual path](/docs/self-hosting/azure#upgrade-and-rollback-the-manual-path).
+The deploy you cancelled does not come back by itself. The next push to ` + "`" + `main` + "`" + `
+deploys its commit too, or run ` + "`" + `cd` + "`" + ` by hand.
+
 The ` + "`" + `production` + "`" + ` environment must have **no required reviewers rule**. With one,
 every deploy waits for a person to approve it. The rule is removed at the
 repository's environment settings.

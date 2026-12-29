@@ -2,8 +2,8 @@
 #
 # A manifest of its own beside the one at the root, because together they do not
 # fit on one machine: the suites took 27 minutes and the environment's checks were
-# cut off at 40. The job "dogfood, our own test suites" in dogfood.yml runs this
-# one, at the same time as the other:
+# cut off at 40. The job "dogfood, our own test suites" in dogfood-suites.yml runs this
+# one:
 #
 #   bin/af -C tools/dogfood/suites ci --report suites-report.md
 #
