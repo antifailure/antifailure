@@ -51,6 +51,6 @@ func (overWidthProbe) Sample(ctx context.Context, table Table, col ColumnInfo, n
 	return values, err
 }
 
-func TestOrdinaryWordsDefaultsVersion(t *testing.T) {
-	require.Equal(t, 6, DefaultsVersion)
+func TestNumberedCodeDefaultsVersion(t *testing.T) {
+	require.Equal(t, 7, DefaultsVersion)
 }

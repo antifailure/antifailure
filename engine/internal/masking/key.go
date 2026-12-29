@@ -100,7 +100,8 @@ type Column struct {
 	// Link, when set, replaces the identity for key derivation. Two columns
 	// with the same Link mask identically, which is what keeps an undeclared
 	// relationship joinable after masking.
-	Link string
+	Link       string
+	codePrefix string
 
 	// keepKeys leaves every key inside JSON as it is, and keys counts the replaced ones.
 	keepKeys bool

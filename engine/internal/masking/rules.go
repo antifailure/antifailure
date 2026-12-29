@@ -432,6 +432,8 @@ type Assignment struct {
 	shapeRestricted bool
 	shapeRepeated   bool
 	shapeLink       string
+	sampledPrefix   string
+	codePrefix      string
 	// cascaded records the replacement Postgres writes through a parent key.
 	cascaded string
 	// tight says that Problem is only that the type has no room for a unique
@@ -846,13 +848,14 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 	// transform, and a referenced column the executor can mask with its keys is let
 	// through. All of these need the whole set.
 	planShapeKeys(out)
+	rs.keepCodePrefixes(out)
 	out = settleTextKeys(out)
 	out = alignDefaultChildLinks(out)
 	if rs.deferKeys {
 		out = adoptParentTransforms(out)
 		out = deferReferenceProblems(out)
 	}
-	requireSavedShape(out)
+	finishShapes(out)
 	return out
 }
 

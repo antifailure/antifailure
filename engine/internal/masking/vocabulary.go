@@ -93,16 +93,16 @@ func ordinaryColumn(t Table, c, cc ColumnInfo) bool {
 		inUnique(c) || hasColumn(t.PrimaryKey, c.Name) || c.ForeignKey != "" {
 		return false
 	}
-	// A custom type can print something quite different from what it stores.
-	if c.Type == "USER-DEFINED" && bareTypeName(c.SQLType) != "citext" && bareTypeName(c.DomainBase) != "citext" {
-		return false
-	}
-	return !privateVocabulary(t, c)
+	return !privateVocabulary(t, c) && knownColumnName(c.Name)
 }
 
 func privateVocabulary(t Table, c ColumnInfo) bool {
+	// A custom type can print something quite different from what it stores.
+	if c.Type == "USER-DEFINED" && bareTypeName(c.SQLType) != "citext" && bareTypeName(c.DomainBase) != "citext" {
+		return true
+	}
 	return t.privateRelative || privateVocabularyName(t.Schema) || privateVocabularyName(t.Name) ||
-		privateVocabularyName(c.Name) || !knownColumnName(c.Name)
+		privateVocabularyName(c.Name)
 }
 
 func privateVocabularyName(name string) bool {
@@ -170,16 +170,31 @@ func vocabularyEvidence(p CheckProber, t Table, c ColumnInfo, kind string) (stri
 	return "Every non-null value is a standard " + kind + ".", true
 }
 
-// The batch runs in one implicit transaction, in one round trip. Keep
-// the settings local and never join a caller's transaction. No value or
-// database error leaves this function. A view might hide rows on its own.
-func ordinaryEvidence(p CheckProber, t Table, c, cc ColumnInfo) bool {
+// Run the proof in one read-only round trip. Never join a caller's
+// transaction or put a failed query or its values in a message.
+func columnEvidence(p CheckProber, query string, args ...[]byte) [][][]byte {
 	db, ok := p.(*postgresProber)
-	if !ok || db == nil || db.conn == nil || !ordinaryColumn(t, c, cc) {
-		return false
+	if !ok || db == nil || db.conn == nil || db.timeout.Milliseconds() < 1 {
+		return nil
 	}
 	conn := db.conn.PgConn()
 	if conn.TxStatus() != 'I' {
+		return nil
+	}
+	var batch pgconn.Batch
+	ms := []byte(fmt.Sprint(db.timeout.Milliseconds()))
+	batch.ExecParams(`SELECT pg_catalog.set_config('transaction_read_only', 'on', true),
+ pg_catalog.set_config('statement_timeout', $1, true)`, [][]byte{ms}, nil, nil, nil)
+	batch.ExecParams(query, args, nil, nil, nil)
+	results, err := conn.ExecBatch(context.Background(), &batch).ReadAll()
+	if err != nil || len(results) != 2 || results[0].Err != nil || results[1].Err != nil {
+		return nil
+	}
+	return results[1].Rows
+}
+
+func ordinaryEvidence(p CheckProber, t Table, c, cc ColumnInfo) bool {
+	if !ordinaryColumn(t, c, cc) {
 		return false
 	}
 	const limit = 60
@@ -188,16 +203,7 @@ func ordinaryEvidence(p CheckProber, t Table, c, cc ColumnInfo) bool {
    AND EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid = $1::text::regclass
                AND relkind IN ('r','p') AND NOT pg_catalog.row_security_active(oid))
  LIMIT %[3]d`, quoteIdent(c.Name), alone(t)+t.Qualified(), limit+1)
-	var batch pgconn.Batch
-	ms := []byte(fmt.Sprint(db.timeout.Milliseconds()))
-	batch.ExecParams(`SELECT pg_catalog.set_config('transaction_read_only', 'on', true),
- pg_catalog.set_config('statement_timeout', $1, true)`, [][]byte{ms}, nil, nil, nil)
-	batch.ExecParams(query, [][]byte{[]byte(t.Qualified())}, nil, nil, nil)
-	results, err := conn.ExecBatch(context.Background(), &batch).ReadAll()
-	if err != nil || len(results) != 2 || results[0].Err != nil || results[1].Err != nil {
-		return false
-	}
-	rows := results[1].Rows
+	rows := columnEvidence(p, query, []byte(t.Qualified()))
 	if len(rows) == 0 || len(rows) > limit {
 		return false
 	}

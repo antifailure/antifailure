@@ -17,13 +17,14 @@ import (
 // A golden masked by the old defaults holds text as production had it. The same
 // rules must not give it the identity a golden has now.
 func TestRulesHash_ChangesWithTheBuiltInDecisions(t *testing.T) {
-	require.Equal(t, 6, masking.DefaultsVersion)
+	require.Equal(t, 7, masking.DefaultsVersion)
 	for _, rules := range [][]masking.Rule{nil, {{Column: "email", Transform: "email"}}} {
 		require.NotEqual(t, rulesHashOf(rules, 1), rulesHash(rules))
 		require.NotEqual(t, rulesHashOf(rules, 2), rulesHash(rules))
 		require.NotEqual(t, rulesHashOf(rules, 3), rulesHash(rules))
 		require.NotEqual(t, rulesHashOf(rules, 4), rulesHash(rules))
 		require.NotEqual(t, rulesHashOf(rules, 5), rulesHash(rules))
+		require.NotEqual(t, rulesHashOf(rules, 6), rulesHash(rules))
 		require.NotEqual(t, rulesHashOf(rules, 1), rulesHashOf(rules, 2))
 		require.Len(t, rulesHash(rules), 16)
 	}

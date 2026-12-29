@@ -18,7 +18,9 @@ const (
 
 // The prefix and separator are independently optional. Check the original
 // spelling before trimming, folding case or normalizing Unicode.
-var numberedCode = regexp.MustCompile(`^([A-Z]{1,6}|[a-z]{1,6})?[-_/#]?[0-9]{1,12}([-/][0-9]{1,6})?$`)
+const codeTail = `[-_/#]?[0-9]{1,12}([-/][0-9]{1,6})?$`
+
+var numberedCode = regexp.MustCompile(`^([A-Z]{1,6}|[a-z]{1,6})?` + codeTail)
 
 // NonIntegerCode reports whether a shape output proves the original had
 // non-integer syntax. The fallback has no digits. Overflow is a separate fact.
@@ -26,7 +28,10 @@ func NonIntegerCode(value string) bool {
 	return numberedCode.MatchString(value) && strings.Trim(strings.TrimPrefix(value, "-"), "0123456789") != ""
 }
 
-type shapeStats struct{ rows, distinct, mostCommon, nonCodes, prefixes, rare int }
+type shapeStats struct {
+	rows, distinct, mostCommon, nonCodes, prefixes, rare int
+	prefix                                               string
+}
 
 // Count what a reader can see, including case, width and each separator.
 func codePattern(code string) string {
@@ -65,6 +70,7 @@ func shapeCounts(values []*string) shapeStats {
 			stats.nonCodes++
 			continue
 		}
+		stats.prefix = match[1]
 		prefixes[strings.ToLower(match[1])] = true
 		patterns[codePattern(*v)]++
 	}
@@ -196,13 +202,17 @@ func unsafeShape(s string) bool {
 // On each permutation cycle, delete unsafe entries as both sources and
 // destinations. Never give a skipped successor to two inputs. A missed
 // value or exhausted search uses the separate letter-only mapping.
-func safeShape(key []byte, in string) (string, bool) {
+func safeShape(key []byte, in, prefix string) (string, bool) {
 	if !numberedCode.MatchString(in) || unsafeShape(in) {
+		return "", false
+	}
+	// A different prefix arriving after planning cannot join the proven cycle.
+	if prefix != "" && numberedCode.FindStringSubmatch(in)[1] != prefix {
 		return "", false
 	}
 	out := in
 	for i := range remapTries {
-		out = remapShape(key, out)
+		out = remapShape(key, out, len(prefix))
 		if i > 0 && out == in {
 			return "", false
 		}

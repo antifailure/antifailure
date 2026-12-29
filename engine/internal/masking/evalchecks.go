@@ -51,10 +51,8 @@ func evaluateTransform(ctx context.Context, p CheckProber, a Assignment, t Table
 		if !ok {
 			return nil, fmt.Errorf("transform %q does not exist", transform)
 		}
-		col := Column{
-			Schema: a.Table.Schema, Table: a.Table.Name, Name: a.Column.Name,
-			Link: transform, keepKeys: a.KeepKeys, json: holdsJSON(a.Column),
-		}
+		col := (*Keys)(nil).Column(a.Table, a)
+		col.Link = transform
 		return tf.Apply(key, col, in)
 	}
 

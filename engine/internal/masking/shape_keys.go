@@ -7,9 +7,15 @@ import (
 
 // Check the effective decision after every rule and every foreign key.
 // A saved request to mask must never become permission to copy.
-func requireSavedShape(out []Assignment) {
+func finishShapes(out []Assignment) {
 	for i := range out {
 		a := &out[i]
+		if a.Transform != shapeRemap && a.cascaded != shapeRemap {
+			a.codePrefix = ""
+		}
+		if a.codePrefix != "" {
+			a.Why += prefixWhy
+		}
 		if !a.savedShape {
 			continue
 		}

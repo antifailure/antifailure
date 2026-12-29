@@ -77,9 +77,13 @@ action category event format frequency interval kind method mode priority role s
 `)
 
 func knownColumnName(name string) bool {
+	return knownName(name, nil)
+}
+
+func knownName(name string, extra map[string]bool) bool {
 	words := strings.FieldsFunc(snakeName(name), func(r rune) bool { return r == '_' || '0' <= r && r <= '9' })
 	for _, word := range words {
-		if !knownColumnWord(word) {
+		if !extra[word] && !knownColumnWord(word) {
 			return false
 		}
 	}

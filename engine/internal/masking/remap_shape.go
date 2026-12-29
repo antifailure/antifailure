@@ -31,12 +31,14 @@ func (p remapPlace) value() rune {
 
 // The caller has checked numberedCode. Preserve the leading zeros and
 // sign of an integer, including on either side of a signed cast limit.
-func remapShape(key []byte, text string) string {
+func remapShape(key []byte, text string, fixed int) string {
 	out := []byte(text)
 	shape := []byte(text)
 	places := make([]remapPlace, 0, len(out))
 	first := len(text) - len(strings.TrimLeft(strings.TrimPrefix(text, "-"), "0"))
-	for i := first; i < len(out); i++ {
+	// Leave the prefix out of the cycle. Every digit after it can
+	// change, including the zero in a code ending in a single zero.
+	for i := max(first, fixed); i < len(out); i++ {
 		r := rune(out[i])
 		upper := 'A' <= r && r <= 'Z'
 		if upper {

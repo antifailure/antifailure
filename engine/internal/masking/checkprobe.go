@@ -575,14 +575,8 @@ func sampleOutputsWithInputs(transform string, a Assignment, inputs []*string, p
 		return nil, fmt.Errorf("transform %q does not exist", transform)
 	}
 
-	col := Column{
-		Schema: a.Table.Schema,
-		Table:  a.Table.Name,
-		Name:   a.Column.Name,
-		Link:   transform,
-
-		keepKeys: a.KeepKeys, json: holdsJSON(a.Column),
-	}
+	col := (*Keys)(nil).Column(a.Table, a)
+	col.Link = transform
 
 	var outputs []*string
 	seen := map[string]bool{}

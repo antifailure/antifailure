@@ -262,7 +262,8 @@ const maxKeys = 1000
 
 // Column is what a transform is told about a column of a plan.
 func (k *Keys) Column(t Table, a Assignment) Column {
-	c := Column{Schema: t.Schema, Table: t.Name, Name: a.Column.Name, Link: a.Link, keepKeys: a.KeepKeys, json: holdsJSON(a.Column)}
+	c := Column{Schema: t.Schema, Table: t.Name, Name: a.Column.Name, Link: a.Link,
+		codePrefix: a.codePrefix, keepKeys: a.KeepKeys, json: holdsJSON(a.Column)}
 	if k == nil || a.KeepKeys || !inPlace(a.Transform) {
 		return c
 	}
