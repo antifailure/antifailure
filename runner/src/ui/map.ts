@@ -16,7 +16,7 @@
 
 import type { Page as PWPage } from 'playwright';
 import { destructive } from '../explore.ts';
-import { click, everyControl, find, reach, type Control } from './control.ts';
+import { click, everyControl, find, ranOut, reach, type Control } from './control.ts';
 import { fnv1a } from '../random.ts';
 import { fillForm, settle } from './conditions.ts';
 import { inBatches, type Watched } from './sweep.ts';
@@ -175,13 +175,13 @@ function brought({ action, here, seen }: { readonly action: Action; readonly her
 /** appear is a control once it is there. A page stands still for a moment before
  *  its script has drawn anything, and on a slow machine that moment is long. What is
  *  still missing after a second may be in the menu of a small screen, so that is
- *  opened once. */
+ *  opened once. A menu that did not open in time is no control that is missing. */
 async function appear(pw: PWPage, a: Action, patience: number): ReturnType<typeof find> {
   const want = { name: a.name, role: a.role ?? (a.kind === 'follow' ? 'link' as const : 'button' as const), nth: a.nth };
   let folded = Date.now() + Math.min(1_000, patience);
   for (const until = Date.now() + patience; ;) {
     const now = Date.now();
-    try { return await (now >= folded ? reach(pw, want) : find(pw, want)); } catch (e) { if (now > until) throw e; }
+    try { return await (now >= folded ? reach(pw, want) : find(pw, want)); } catch (e) { if (now > until || ranOut(e)) throw e; }
     if (now >= folded) folded = Infinity;
     await pw.waitForTimeout(150);
   }
