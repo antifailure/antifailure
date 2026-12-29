@@ -142,7 +142,7 @@ func TestDriveBaseline_OnlyMailTheChangeAddsIsReported(t *testing.T) {
 			got, err := sideeffect.New().Probe(context.Background(), security.Input{Policy: report.Policy{
 				Security: map[report.PolicyKey]report.Level{sideeffect.RuleExternalCall: report.LevelWarn},
 			}}.WithRunArtifacts(security.RunArtifacts{
-				Messages: sent(tc.change), Baseline: &security.Baseline{Messages: base},
+				Decisions: []local.Decision{}, Messages: sent(tc.change), Baseline: &security.Baseline{Messages: base},
 			}))
 			require.NoError(t, err)
 			if tc.extra == 0 {

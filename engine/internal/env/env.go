@@ -4539,14 +4539,22 @@ func evenLate[T any](ctx context.Context, read func(context.Context) (T, error))
 	return read(late)
 }
 
-// Messages returns what the environment captured instead of sending.
+// Messages returns what the environment captured instead of sending. Only a check, which
+// asks for all of them with a negative limit, reads once more when the run's time is up.
+// Somebody who waits for a mail has a time limit of their own.
 func (o *Orchestrator) Messages(ctx context.Context, limit int) ([]local.Message, error) {
-	rt, err := o.sidecarRuntime(ctx)
-	if err != nil {
-		return nil, err
+	read := func(ctx context.Context) ([]local.Message, error) {
+		rt, err := o.sidecarRuntime(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer rt.close()
+		return rt.Messages(ctx, o.envID, limit)
 	}
-	defer rt.close()
-	return rt.Messages(ctx, o.envID, limit)
+	if limit < 0 {
+		return evenLate(ctx, read)
+	}
+	return read(ctx)
 }
 
 // Recordings returns the responses the egress sidecar kept for rules that ask

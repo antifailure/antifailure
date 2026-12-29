@@ -42,6 +42,7 @@ type fakeReader struct {
 	depErr         error
 	changed        bool
 	messagesCalled bool
+	messagesLimit  int
 	depCalled      bool
 
 	// The base twin the collector asks for, and how the fake answers: a bundle,
@@ -65,8 +66,11 @@ func (f *fakeReader) Change(context.Context, env.ChangeOptions) (*change.Profile
 	return f.profile, f.changeErr
 }
 
-func (f *fakeReader) Messages(context.Context, int) ([]local.Message, error) {
-	f.messagesCalled = true
+func (f *fakeReader) Messages(_ context.Context, limit int) ([]local.Message, error) {
+	f.messagesCalled, f.messagesLimit = true, limit
+	if f.messages == nil && f.messagesErr == nil {
+		return []local.Message{}, nil // Read, and there was none.
+	}
 	return f.messages, f.messagesErr
 }
 
@@ -284,10 +288,11 @@ func TestSecurityFindings_EnrichesInputWithTheRunArtifacts(t *testing.T) {
 		Results: []explore.Exploration{ex},
 	}}
 
-	securityFindings(context.Background(), testEnv(),
-		&fakeReader{profile: codeProfile(), messages: messages},
+	reader := &fakeReader{profile: codeProfile(), messages: messages}
+	securityFindings(context.Background(), testEnv(), reader,
 		reg, report.Configure(nil), &run, nil, decisions, "", "", 0)
 	seen = fam.gotInput
+	require.Negative(t, reader.messagesLimit, "the checks judge by every message")
 
 	require.Equal(t, decisions, seen.Decisions(), "the egress log the run captured reaches the family")
 	require.Equal(t, messages, seen.Messages(), "the captured messages reach the family")
@@ -450,7 +455,7 @@ func TestSecurityFindings_BuildsABaseTwinAndSideEffectFiresTheIncrease(t *testin
 	}
 
 	got := securityFindings(context.Background(), testEnv(), reader,
-		reg, report.Configure(nil), &run, nil, nil, "", "runner.js", time.Hour)
+		reg, report.Configure(nil), &run, nil, []local.Decision{}, "", "runner.js", time.Hour)
 
 	require.True(t, reader.baselineCalled, "a selected baseline reader must make the collector build a base twin")
 	require.Equal(t, "golden-abc", reader.baselineOpts.Golden,
@@ -500,7 +505,7 @@ func TestSecurityFindings_SameCommitBaselineIsANoteNotAComparison(t *testing.T) 
 	}
 
 	got := securityFindings(context.Background(), testEnv(), reader,
-		reg, report.Configure(nil), &run, nil, nil, "", "runner.js", time.Hour)
+		reg, report.Configure(nil), &run, nil, []local.Decision{}, "", "runner.js", time.Hour)
 
 	require.True(t, reader.baselineCalled)
 	require.Empty(t, got, "with no measured base the increase comparison is not made, never against a base of zero")
@@ -556,7 +561,7 @@ func TestSecurityFindings_ABaseTwinLeftUpIsNamedForHandTeardown(t *testing.T) {
 	}
 
 	securityFindings(context.Background(), testEnv(), reader,
-		reg, report.Configure(nil), &run, nil, nil, "", "runner.js", time.Hour)
+		reg, report.Configure(nil), &run, nil, []local.Decision{}, "", "runner.js", time.Hour)
 
 	require.Len(t, run.Notes, 1)
 	require.Contains(t, run.Notes[0], "af down --branch")
@@ -723,23 +728,24 @@ func TestSecurityFindings_StepsThatRanOnOneSideOnly(t *testing.T) {
 
 // The first line of the report is what a person merges on.
 func TestSecurityFindings_AComparisonWithNoAnswerIsNotReadyToMerge(t *testing.T) {
-	answer := func(baseErr error) string {
+	answer := func(baseErr, messagesErr error) string {
 		reg := security.NewRegistry()
 		reg.Register(sideeffect.New())
 		run := report.Run{URL: "http://twin.local", Golden: "g", Declared: 1,
 			Workflows: []report.Workflow{{Name: "sign-in", Verdict: report.VerdictPass, Trace: "/art/sign-in-1.trace.zip"}}}
 		base := env.WorkflowResult{Workflow: "sign-in"}
 		base.Outcome.Verdict, base.Evidence.Trace = report.VerdictPass, "/art/sign-in-1.trace.zip"
-		reader := &fakeReader{profile: codeProfile(), baselineErr: baseErr,
+		reader := &fakeReader{profile: codeProfile(), baselineErr: baseErr, messagesErr: messagesErr,
 			baselineTwin: &env.BaselineTwin{Workflows: []env.WorkflowResult{base}, TornDown: true}}
 		run.Findings = securityFindings(context.Background(), testEnv(), reader,
 			reg, report.Configure(nil), &run, nil, []local.Decision{}, "", "runner.js", time.Hour)
 		first, _, _ := strings.Cut(run.Markdown(), "\n\n")
 		return first
 	}
-	require.Contains(t, answer(nil), "Ready to merge", "the control: nothing is missing")
-	require.NotContains(t, answer(errors.New("the daemon refused")), "Ready to merge")
-	require.Contains(t, answer(errors.New("the daemon refused")), "Could not tell")
+	require.Contains(t, answer(nil, nil), "Ready to merge", "the control: nothing is missing")
+	require.Contains(t, answer(nil, errors.New("the log is not complete")), "Could not tell")
+	require.NotContains(t, answer(errors.New("the daemon refused"), nil), "Ready to merge")
+	require.Contains(t, answer(errors.New("the daemon refused"), nil), "Could not tell")
 }
 
 // A project that set the comparison to fail does not get past it because the
