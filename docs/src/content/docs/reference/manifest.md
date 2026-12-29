@@ -431,7 +431,7 @@ report carries instead of video.
 
 | Key | Notes |
 | --- | --- |
-| `provider` | `docker` (default), `neon`, `supabase`, `dblab`, `pgurl`, `xata`, `aurora`, `cloudsql`, `azurepg`, or `rds`. The last four require the enterprise cloud provider entitlement; a community build names them and refuses them. For `xata`, `project` is `<organization>/<project>`. |
+| `provider` | `docker` (default), `neon`, `supabase`, `dblab`, `pgurl`, `xata`, `aurora`, `cloudsql`, `azurepg`, `rds`, or `none`. `aurora`, `cloudsql`, `azurepg` and `rds` require the enterprise cloud provider entitlement; a community build names them and refuses them. `none` is for an app without a Postgres database, such as one that keeps its data in SQLite: no database is started, and the database checks don't run. For `xata`, `project` is `<organization>/<project>`. |
 | `version` | Postgres major, 14 through 18, default 17. Match it to production: a golden on a different major is an environment running a Postgres your application does not. |
 | `url_env` | The variable services receive the connection string in. |
 | `source_url_env` | Names the variable holding production's read only URL. |
