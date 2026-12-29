@@ -1178,7 +1178,12 @@ function windowsBrowsersBelow(pid: number): number[] {
 }
 
 /** browsersLeftBelow is browsersBelow once the browsers below pid have had
- *  five seconds to go, measured on the clock.
+ *  thirty seconds to go, measured on the clock.
+ *
+ *  Five were too few. On 2026-12-29 a busy Windows machine took longer to end
+ *  closed browsers (run 52579251884): all five processes that one test called
+ *  a leak were gone when the next test looked. A browser that nobody closes is
+ *  still there after thirty.
  *
  *  It was fifty polls a tenth of a second apart, which is five seconds only
  *  where a poll costs nothing. On Windows each poll starts PowerShell to read
@@ -1186,7 +1191,7 @@ function windowsBrowsersBelow(pid: number): number[] {
  *  so the same loop gave a browser twenty five seconds or more, longer still
  *  on a loaded runner, and a leak could spend a test's whole timeout here and
  *  be reported as "timed out" instead of by the assertion that names it. */
-async function browsersLeftBelow(pid: number, withinMs = 5_000): Promise<number[]> {
+async function browsersLeftBelow(pid: number, withinMs = 30_000): Promise<number[]> {
   const until = Date.now() + withinMs;
   let left = browsersBelow(pid);
   while (left.length > 0 && Date.now() < until) {
