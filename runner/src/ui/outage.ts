@@ -126,21 +126,26 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
   try {
     try { await o.outage.begin(); } catch (e) { return { observations, missing: [...missing, `The database was not stopped, so nothing was watched during an outage: ${why(e)}`] }; }
     await Promise.all(pages.flatMap(({ s, healthy, forms }) => [
-      (async () => {
+      (async () => { for (const ms of [waitMs, Math.max(waitMs, 20_000)]) {
         const p = await o.open(); p.watch.injecting = true;
         try {
           const heard = listen(p.pw);
-          await p.pw.goto(s.url, { waitUntil: 'commit', timeout: waitMs }).catch(() => undefined);
-          let after = await waitFor(p.pw, heard, waitMs);
-          if (heard.failed.length === 0 && heard.open.size === 0) return;
+          await p.pw.goto(s.url, { waitUntil: 'commit', timeout: ms }).catch(() => undefined);
+          let after = await waitFor(p.pw, heard, ms);
+          if (heard.failed.length === 0 && heard.open.size === 0) {
+            // A page that has loaded and asked for nothing noticed nothing. One that has not
+            // loaded never came to asking, so it is looked at once more, with more time.
+            if (await p.pw.evaluate(() => location.href !== 'about:blank' && document.readyState === 'complete')) return;
+            continue;
+          }
           touched++;
           const hung = heard.failed.length === 0;
           if (!hung) after = await loaded(p.pw, after, healthy);
           const failed = hung ? [...heard.open].map((r) => ({ method: r.method(), path: new URL(r.url()).pathname })) : heard.failed;
           observations.push(...judgeUnderFailure(healthy, { before: healthy, after: { ...after, url: s.url }, failed, hung }, WHAT));
-          await leaks(p.pw);
+          await leaks(p.pw); return;
         } finally { await p.close(); }
-      })(),
+      } throw new PageSilent('loading the page', Math.max(waitMs, 20_000)); })(),
       ...forms.map(async ({ name, p }) => {
         p.watch.injecting = true;
         const before = await readState(p.pw); const heard = listen(p.pw);
@@ -159,7 +164,7 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
     await Promise.all(pages.flatMap((r) => r.forms.map((f) => f.p.close().catch(() => undefined))));
     await o.outage.end().catch((e: unknown) => { stillGone = why(e) || 'no reason was given'; });
   }
-  if (touched === 0) missing.push('No page noticed the database stopping. Either none of them reads it, or what they show was cached.');
+  if (touched === 0 && silent.length === 0) missing.push('No page noticed the database stopping. Either none of them reads it, or what they show was cached.');
 
   if (stillGone !== undefined) return { observations, missing, stillGone, unjudged: `the database that was stopped for the check could not be started again (${stillGone}), so whether the pages come back is not known.` };
 

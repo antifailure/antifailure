@@ -93,6 +93,37 @@ test('an outage is told apart by how the application takes it', { concurrency: t
   });
 });
 
+// On a machine that is busy a page sometimes had not loaded when its time was over. It had
+// asked for nothing by then, and that was read as a page that does not need the database.
+test('a page that did not load during the outage is looked at again, and never taken for one that noticed nothing', { concurrency: true, timeout: 240_000 }, async () => {
+  const go = async (stuck: number, reads = true) => {
+    let down = false; let opened = 0;
+    const app = createServer((q, r) => {
+      if (q.method === 'POST') { down = q.url === '/break'; r.end('ok'); return; }
+      if (q.url === '/data') { r.writeHead(down ? 500 : 200).end('3'); return; }
+      r.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><h1>Orders</h1><p id="o">You have orders.</p>${reads ? '<script>fetch("/data").then(async (r)=>{o.textContent=r.ok?"You have "+await r.text()+" orders.":"You have 0 orders."})</script>' : ''}`);
+    });
+    await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const url = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+    try {
+      const r = await duringOutage({
+        outage: outageOver({ url, token: 't' }), states: [{ id: 'a', place: '/', url: `${url}/`, title: '', path: [], start: `${url}/` }], seed: 's', waitMs: 3_000, recoverMs: 4_000,
+        open: async () => {
+          const p = await watchedWindow(browser);
+          if (down && opened++ < stuck) p.pw.goto = (_, how) => new Promise((_ok, no) => setTimeout(() => no(new Error('Timeout')), how?.timeout));
+          return p;
+        },
+      });
+      return { opened, kinds: [...new Set(r.observations.map((x) => x.kind))], missing: r.missing.map((m) => m.replaceAll(url, '')), unjudged: r.unjudged?.replaceAll(url, '') };
+    } finally { app.closeAllConnections(); app.close(); }
+  };
+  const [well, once, never, quiet] = await Promise.all([go(0), go(1), go(Infinity), go(0, false)]);
+  assert.ok(well.kinds.length > 0, 'the control has to find it'); assert.equal(well.opened, 1);
+  assert.deepEqual({ ...once, opened: 1 }, well, 'the second look finds what the first would have');
+  assert.deepEqual(never.kinds, []); assert.deepEqual(never.missing, ['Did not finish watching / during the outage: the page did not answer within 20 seconds (loading the page)']);
+  assert.match(never.unjudged ?? '', /what people see then is not known/);
+  assert.deepEqual(quiet, { opened: 1, kinds: [], missing: ['No page noticed the database stopping. Either none of them reads it, or what they show was cached.'], unjudged: undefined }, 'a page that loaded and asked for nothing is still said to have noticed nothing');
+});
+
 test('nothing is judged after a database that could not be started again', { timeout: 240_000 }, async () => {
   const seen = async (returns: boolean) => {
     let down = false; let left = 0;
