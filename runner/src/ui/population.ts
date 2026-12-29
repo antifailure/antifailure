@@ -79,6 +79,8 @@ export interface PopulationRun {
 export interface Crowd extends Reading {
   readonly rates: readonly { readonly observation: UIObservation; readonly users: UserRate; readonly devices: string }[];
   readonly users: number;
+  /** who are the people who met each of the rates, the first three of them. */
+  readonly who: readonly (readonly UserProfile[])[];
   readonly choices: readonly (readonly string[])[];
 }
 
@@ -93,20 +95,24 @@ export async function population(o: PopulationRun): Promise<Crowd> {
   missing.push(...new Set(went.flatMap((u) => [...u.missing])));
   const groups = new Map<string, { observation: UIObservation; who: Set<number> }>();
   for (const u of went) for (const f of u.found) {
-    const k = `${f.kind}|${template(f.url)}|${f.control ?? ''}`;
+    const k = `${f.kind}|${template(f.url)}|${f.control ?? ''}|${f.place ?? ''}`;
     const g = groups.get(k) ?? { observation: f, who: new Set<number>() };
+    // One person can be shown more of them than another. The most is what is asked about.
+    if ((f.many?.times ?? 0) > (g.observation.many?.times ?? 0)) g.observation = { ...g.observation, many: f.many! };
     g.who.add(u.user.index); groups.set(k, g);
   }
-  const rates = [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, g]) => {
+  const sorted = [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
+  const rates = sorted.map(([, g]) => {
     const at = template(g.observation.url);
     const met = went.filter((u) => u.places.has(at));
     const devices = [...new Set(met.map((u) => u.user.viewport.name))].sort().map((d) => { const of = met.filter((u) => u.user.viewport.name === d); return `${d} ${of.filter((u) => g.who.has(u.user.index)).length} of ${of.length}`; }).join(', ');
     return { observation: g.observation, users: rate([...g.who], Math.max(met.length, g.who.size)), devices };
   });
-  return { observations: rates.map((r) => r.observation), rates, missing, users: went.length, choices: all.map((u) => u?.choices ?? []) };
+  return { observations: rates.map((r) => r.observation), rates, who: sorted.map(([, g]) => went.filter((u) => g.who.has(u.user.index)).slice(0, 3).map((u) => u.user)), missing, users: went.length, choices: all.map((u) => u?.choices ?? []) };
 }
 
-async function walkAs(o: PopulationRun, user: UserProfile) {
+/** walkAs is the visit of one person, the same one each time for the same seed. */
+export async function walkAs(o: Omit<PopulationRun, 'users'>, user: UserProfile) {
   const rng = new Seeded(`${o.seed}|walk|${user.index}`);
   const found: UIObservation[] = []; const missing = new Set<string>(); const places = new Set<string>(); const choices: string[] = []; const looked = new Set<string>();
   const p = await o.open({ viewport: user.viewport, colorScheme: user.dark ? 'dark' : 'light', reducedMotion: user.reducedMotion ? 'reduce' : 'no-preference' });

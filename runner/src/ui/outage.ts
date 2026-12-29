@@ -87,13 +87,16 @@ export interface OutageRun {
  *  judged after it. */
 export interface OutageReading extends Reading { readonly unjudged?: string; readonly stillGone?: string }
 
+/** watched are the pages that are looked at while the database is gone. */
+export const watched = (states: readonly FlowState[]): FlowState[] => [...new Map(states.filter((s) => s.path.every((a) => a.kind === 'follow')).map((s) => [s.url, s])).values()].slice(0, 6);
+
 export async function duringOutage(o: OutageRun): Promise<OutageReading> {
   const observations: UIObservation[] = []; const missing: string[] = [];
   const waitMs = o.waitMs ?? 12_000; const recoverMs = o.recoverMs ?? 30_000;
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
   const silent: string[] = [];
   const unread = (e: unknown, url: string, when: string) => { if (e instanceof PageSilent) silent.push(url); missing.push(`Did not finish watching ${url} ${when}: ${why(e)}`); };
-  const urls = [...new Map(o.states.filter((s) => s.path.every((a) => a.kind === 'follow')).map((s) => [s.url, s])).values()].slice(0, 6);
+  const urls = watched(o.states);
   if (urls.length === 0) return { observations, missing: ['No page could be opened by its address, so none was watched while the database was stopped.'] };
 
   // Everything that needs a working application is done before it stops: the

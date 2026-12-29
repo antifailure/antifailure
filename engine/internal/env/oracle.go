@@ -250,6 +250,15 @@ func (o *Orchestrator) snapshotBranch(
 // application at once, and then no difference in the report could be attributed
 // to either.
 func (o *Orchestrator) baselineOrchestrator(tree, golden, suffix string) (*Orchestrator, error) {
+	base, err := New(o.baselineOptions(tree, golden, suffix))
+	if err != nil {
+		return nil, err
+	}
+	base.seen = o.seen
+	return base, nil
+}
+
+func (o *Orchestrator) baselineOptions(tree, golden, suffix string) Options {
 	opts := o.opts
 	opts.Branch = o.opts.Branch + suffix
 	opts.BuildRoot = tree
@@ -259,12 +268,7 @@ func (o *Orchestrator) baselineOrchestrator(tree, golden, suffix string) (*Orche
 		// streams of "web is starting" and a reader cannot tell which is which.
 		o.progress("baseline: " + line)
 	}
-	base, err := New(opts)
-	if err != nil {
-		return nil, err
-	}
-	base.seen = o.seen
-	return base, nil
+	return opts
 }
 
 // withBranchImage is this same environment, with its database branches opened by

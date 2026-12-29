@@ -8,6 +8,8 @@
 
 import type { Page as PWPage } from 'playwright';
 import type { Viewport } from '../explore.ts';
+import type { Answer, Ask, Twice } from './asked.ts';
+import type { Many } from './spots.ts';
 
 export type Severity = 'defect' | 'advice';
 
@@ -63,6 +65,14 @@ export interface UIObservation {
   readonly detail: string;
   readonly fix: string;
   readonly measured: Readonly<Record<string, number | string>>;
+  /** parts are all the things a finding stands for when it names only one of them.
+   *  They tell a new one from an old one and are not reported. */
+  readonly parts?: readonly string[];
+  /** place is where in the files of this build an error was thrown. It tells two of one
+   *  text apart, says nothing about another build, and is not reported. */
+  readonly place?: string;
+  /** many is how often the page shows this fault in the look that met it. It is not reported. */
+  readonly many?: Many;
 }
 
 /** What one part of the inspection produced. missing names what it could not
@@ -96,6 +106,9 @@ export interface UserRate {
 }
 
 export interface UIFinding extends UIObservation {
+  /** ask is the finding as a question to another build. The engine takes it out
+   *  before anything is written or shown. */
+  readonly ask?: Ask;
   readonly viewports: readonly string[];
   readonly condition?: Condition;
   readonly users?: UserRate;
@@ -128,6 +141,15 @@ export interface UIJobDoc {
   /** outage is where to ask the engine to stop the real database and to start
    *  it again. Absent when the runtime cannot, and the report says so. */
   readonly outage?: { readonly url: string; readonly token: string };
+  /** asks are findings to look for again, and then nothing else is inspected. */
+  readonly asks?: readonly { readonly key: string; readonly ask: Ask }[];
+  /** again is where to have this change looked at again, for a finding the target
+   *  branch did not show. The engine does it in a run of its own, under the rules
+   *  of the environment the change is in. */
+  readonly again?: { readonly url: string; readonly token: string };
+  /** twice makes this that run: each finding is looked for twice, and what was
+   *  there is the answer. */
+  readonly twice?: boolean;
 }
 
 /** The `ui` field of the result document. */
@@ -152,5 +174,11 @@ export interface UIReport {
   /** homeMissing is the status "/" answers with when it is missing and nothing says that a
    *  page belongs there. The engine knows whether there is a change that could have. */
   readonly homeMissing?: number;
+  /** stopped is why the inspection ended before its end, in one sentence. */
+  readonly stopped?: string;
+  /** answers are there when the job held questions. */
+  readonly answers?: readonly Answer[];
+  /** looks are there when the job asked for two looks, one for each sight. */
+  readonly looks?: readonly Twice[];
   readonly durationMs: number;
 }

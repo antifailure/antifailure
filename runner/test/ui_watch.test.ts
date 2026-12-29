@@ -88,7 +88,8 @@ test('nor is what a page did without an answer that this machine lost, and witho
     } finally { await c.close(); }
   };
   assert.deepEqual(await visit('internetdisconnected'), [[], ['The network of this machine changed while a page was loading, so what broke on that visit was not judged: /shop lost its request /api/cart.']]);
-  assert.deepEqual(await visit('connectionreset'), [['server_error', 'uncaught_error'], []]);
+  // Both requests are lost in one line of the page, at two places, and each is an error of its own.
+  assert.deepEqual(await visit('connectionreset'), [['server_error', 'uncaught_error', 'uncaught_error'], []]);
 });
 
 // A handler that dies takes its connection along. The page is told of no status, and nothing
@@ -127,6 +128,16 @@ test('a server that closes the connection without an answer is a server error', 
     assert.equal(await ask('/api/feed'), 'failed', 'an answer that was begun is another matter');
     assert.deepEqual(await said(), []);
   } finally { await c.close(); shop.closeAllConnections(); shop.close(); }
+});
+
+test('one message thrown in two places is two errors, and in one place it is one', async () => {
+  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw);
+  const script = 'function first(){throw new Error("no such row")}\nfunction second(){throw new Error("no such row")}\nfor (const f of [first, first, second]) setTimeout(f, 10);';
+  try {
+    await c.route('**/*', (r) => (r.request().url().endsWith('.js') ? r.fulfill({ contentType: 'text/javascript', body: script }) : r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Page</p><script src="/rows-BxYqWzKp.js"></script>' })));
+    await pw.goto(base); await pw.waitForTimeout(400); const got = (await w.take()).observations;
+    assert.deepEqual(got.map((o) => [o.kind, o.control, /at (\w+) /.exec(o.detail)?.[1]]), [['uncaught_error', 'no such row', 'first'], ['uncaught_error', 'no such row', 'second']]);
+  } finally { await c.close(); }
 });
 
 test('one page asking, then another, is not one page asking too much', async () => {

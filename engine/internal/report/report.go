@@ -360,6 +360,12 @@ type Egress struct {
 	// Surprises are refused hosts nothing in the manifest mentions, which is
 	// usually a dependency somebody added without noticing.
 	Surprises []string
+	// Unchanged is proven: nothing differs from the target branch, so whatever was
+	// refused is as old as that.
+	Unchanged bool `json:",omitempty"`
+	// SurprisesBefore are those of them that the target branch asked for as well,
+	// with the same manifest and the same data.
+	SurprisesBefore []string `json:",omitempty"`
 	// BrowserSurprises are the same for the browser that tests the application:
 	// hosts a page asked for and no rule mentions. No service asked for them.
 	BrowserSurprises []string

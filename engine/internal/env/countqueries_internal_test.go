@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +121,11 @@ func TestCountQueries_ReadsTheDatabaseOfTheCopy(t *testing.T) {
 	}
 	started := time.Now()
 	idle, err := o.IdleQueries(ctx)
+	for again := 0; again < 5 && err != nil && strings.Contains(err.Error(), "dropped some"); again++ {
+		// Other packages use this server too, and one of them reset the counts.
+		started = time.Now()
+		idle, err = o.IdleQueries(ctx)
+	}
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, idle.Took, idleWindow)
 	require.Less(t, time.Since(started), 3*idleWindow)

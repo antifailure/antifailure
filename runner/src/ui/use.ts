@@ -581,7 +581,7 @@ export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewpo
   return { missing: [], observations: [{
     kind: 'gone_on_phone', severity: 'defect', url: o.state.url, confidence: 'high', control: gone[0]!.replaceAll('"', ''),
     detail: `${gone.length} ${gone.length === 1 ? 'thing' : 'things'} on this page on a laptop cannot be reached from it on a phone${behind ? '' : ', even with everything opened'}: ${gone.slice(0, 5).join(', ')}.${behind}`,
-    fix: 'Give the phone layout another way to them, such as a menu.', measured: { missing: gone.length },
+    fix: 'Give the phone layout another way to them, such as a menu.', measured: { missing: gone.length }, parts: gone,
   }] };
 }
 

@@ -76,6 +76,11 @@ export interface FlowMap {
    *  else, because they end the session everything else is using. */
   readonly exits?: readonly { readonly name: string; readonly state: FlowState }[];
   readonly missing: readonly string[];
+  /** untaken is every state with known actions the time ran out for, and how many. */
+  readonly untaken?: readonly { readonly state: FlowState; readonly actions: number }[];
+  /** more is there when no further place fits on the map and known actions are left.
+   *  It takes them, for so many milliseconds at most, and gives the whole map. */
+  readonly more?: (maxMs: number) => Promise<FlowMap>;
 }
 
 /** template turns the parts of a path that name one record into a stand-in. */
@@ -198,9 +203,14 @@ function already(a: Action, here: Seen): boolean {
   return brings !== undefined && place(here) === brings.place && !is.has(`${a.kind}|${a.name}`) && brings.controls.every((c) => is.has(c));
 }
 
-/** alike is where the way failed and the address still showed the same page, by
- *  the kind of screen, because a phone folds a menu away that a laptop shows. */
+/** alike is where the address shows the same page as the way does, by the kind of
+ *  screen, because a phone folds a menu away that a laptop shows. On a phone it is known
+ *  from both having been seen, and anywhere from the way having failed where the address
+ *  did not. */
 const alike = new WeakMap<object, Set<string>>();
+/** unlike counts how often the two were seen to differ. After the second time the
+ *  address is asked only when the way fails. */
+const unlike = new WeakMap<object, Map<string, number>>();
 
 export type Reached = Pick<FlowState, 'start' | 'path' | 'place'> & Partial<Pick<FlowState, 'id' | 'url' | 'title' | 'base' | 'addressed'>>;
 
@@ -209,17 +219,21 @@ export type Reached = Pick<FlowState, 'start' | 'path' | 'place'> & Partial<Pick
  *  fields the map saw there. That is quicker, and what is offered only once, as
  *  "Skip for now" is, is not needed again. Otherwise it goes the way the map
  *  took, and where that cannot be gone any more the address is still good if it
- *  comes to show the same place under the same heading. */
-export async function wayTo(pw: PWPage, state: Reached, seed: string, patience = 3_000, leave = 0): Promise<void> {
+ *  comes to show the same place under the same heading. On foot it goes the way
+ *  first, whatever the address would show. */
+export async function wayTo(pw: PWPage, state: Reached, seed: string, patience = 3_000, leave = 0, onFoot = false): Promise<void> {
   const steps = state.path.slice(0, state.path.length - leave);
   const base = state.addressed && leave === 0 ? state : state.base;
   const screen = (pw.viewportSize()?.width ?? 1280) < 700 ? 'phone' : 'laptop';
   const rest = async (from: Reached) => { for (const a of steps.slice(from.path.length)) await step(pw, a, seed, patience); };
+  const same = (s: string | undefined) => (s ?? '').replace(/\d+/g, '#');
+  const note = () => { alike.set(base!, (alike.get(base!) ?? new Set<string>()).add(screen)); };
+  const differs = base && unlike.get(base)?.get(screen) || 0;
+  let shown: Seen | undefined;
   const byAddress = async (from: Reached, ms = 1_500): Promise<'the same' | 'alike' | 'other'> => {
     await pw.goto(from.url!, { waitUntil: 'load', timeout: 30_000 }); await settle(pw, 6_000, 350);
-    const same = (s: string | undefined) => (s ?? '').replace(/\d+/g, '#');
     for (const asked = Date.now(); ;) {
-      const here = await look(pw); const titled = same(here.title) === same(from.title);
+      const here = shown = await look(pw); const titled = same(here.title) === same(from.title);
       // A page that still loads has the menu of the finished one, so its controls
       // are the same. Only the heading tells them apart, and one that greets by
       // name or counts in words may change, so then the controls decide.
@@ -231,18 +245,28 @@ export async function wayTo(pw: PWPage, state: Reached, seed: string, patience =
     }
   };
   let shows: 'the same' | 'alike' | 'other' | undefined;
-  if (base?.url && base.path.length > 0 && base.path.length <= steps.length) {
+  const usable = base?.url !== undefined && base.path.length > 0 && base.path.length <= steps.length;
+  if (usable && !onFoot && differs < 2) {
     shows = await byAddress(base);
     if (shows === 'the same' || (shows === 'alike' && alike.get(base)?.has(screen))) return rest(base);
   }
   try {
     await pw.goto(state.start, { waitUntil: 'load', timeout: 30_000 }); await settle(pw, 6_000, 350);
-    for (const a of steps) await step(pw, a, seed, patience);
+    for (const [i, a] of steps.entries()) {
+      await step(pw, a, seed, patience);
+      // On a phone the way can lead to the very page its address had shown a moment
+      // before, under the heading the map saw. Then the next one opens the address. A
+      // page that still says "Loading" is not that page, however alike the two are.
+      if (!shown || i + 1 !== base!.path.length) continue;
+      const here = await look(pw);
+      if (screen === 'phone' && here.url === shown.url && idOf(here) === idOf(shown) && same(shown.title) === same(base!.title) && same(here.title) === same(base!.title)) note();
+      else unlike.set(base!, (unlike.get(base!) ?? new Map<string, number>()).set(screen, differs + 1));
+    }
   } catch (e) {
     // The address is the last way there is, and a busy application is slow to show
     // what it leads to, so it gets the time that a second try gets.
-    if (!shows || await byAddress(base!, PATIENT) === 'other') throw e;
-    alike.set(base!, (alike.get(base!) ?? new Set<string>()).add(screen));
+    if (!usable || await byAddress(base!, PATIENT) === 'other') throw e;
+    note();
     await rest(base!);
   }
 }
@@ -257,10 +281,11 @@ export async function goTo(pw: PWPage, state: Reached, seed: string, patience = 
 /** arrive is goTo for a check that has to stand there. On a busy computer the last page
  *  of the way can come after the step that leads to it is over, so it is waited for, and
  *  only for that very place. What stood there instead is said. */
-export async function arrive(pw: PWPage, state: Reached, seed: string, waitMs = 10_000): Promise<void> {
-  await wayTo(pw, state, seed);
+export async function arrive(pw: PWPage, state: Reached, seed: string, waitMs = 10_000, patience = 3_000, onFoot = false): Promise<void> {
+  await wayTo(pw, state, seed, patience, 0, onFoot);
   let here = place(await look(pw));
   for (const until = Date.now() + waitMs; here !== state.place && Date.now() < until;) { await pw.waitForTimeout(250); here = place(await look(pw)); }
+  if (here !== state.place && onFoot) return arrive(pw, state, seed, waitMs, patience);
   if (here !== state.place) throw new Error(`the way to ${state.place} did not lead there again, it ended at ${here}`);
 }
 
@@ -276,28 +301,50 @@ export function resourcesOf(pw: PWPage): { readonly reads: Set<string>; readonly
   return out;
 }
 
+/** plain is an action without what was only read off the page around it. */
+const plain = ({ kind, name, role, nth }: Action): Action => ({ kind, name, ...(role ? { role } : {}), nth });
+const doing = (a: Action): string => `${a.kind.replace('_', ' ')} "${a.name}"`;
+
+/** hear takes one step of the map again and says what went wrong meanwhile. */
+export async function hear(open: () => Promise<Watched>, state: FlowState, action: Action, seed: string): Promise<Reading> {
+  const p = await open();
+  try {
+    await arrive(p.pw, state, seed, 10_000, PATIENT);
+    p.watch.did(doing(action));
+    await take(p.pw, action, seed, PATIENT);
+    return await p.watch.take();
+  } finally { await p.close(); }
+}
+
 export interface MapRun {
   readonly open: () => Promise<Watched>;
   readonly starts: readonly string[];
   readonly seed: string;
   /** routes is what the code declares, to say what no walk reached. */
   readonly routes?: readonly string[];
+  /** wanted picks the states whose actions are all taken before anything is checked. */
+  readonly wanted?: (all: readonly FlowState[]) => readonly FlowState[];
   readonly maxStates?: number;
   readonly maxDepth?: number;
   readonly maxMs?: number;
   /** atOnce is how many pages are open at the same time. */
   readonly atOnce?: number;
   /** heard is given what went wrong while each transition was taken. */
-  readonly heard?: (r: Reading) => void;
+  readonly heard?: (r: Reading, from: FlowState, action: Action) => void;
 }
+
+/** fewer is how many second tries run beside each other when so many first ones did.
+ *  One at a time left a machine with eight processors idle for two of ten minutes. With
+ *  a quarter, five of the eight were idle and some second tries had no time. */
+export const fewer = (atOnce: number): number => Math.max(2, Math.round(atOnce * 0.4));
 
 export async function mapFlows(o: MapRun): Promise<FlowMap> {
   const maxStates = o.maxStates ?? 60; const maxDepth = o.maxDepth ?? 8;
-  const end = Date.now() + (o.maxMs ?? 240_000);
+  let end = Date.now() + (o.maxMs ?? 240_000);
   const states = new Map<string, FlowState>();
   const transitions: Transition[] = [];
-  const refused = new Set<string>(); const exits: { name: string; state: FlowState }[] = []; const missing: string[] = [];
-  let past = 0; let deep = 0; let untaken = 0;
+  const refused = new Set<string>(); const exits: { name: string; state: FlowState }[] = []; const gaps: string[] = [];
+  let past = 0; let deep = 0; const untaken = new Map<FlowState, number>();
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
 
   const learn = (s: Seen, path: readonly Action[], start: string, from?: FlowState): { state?: FlowState; fresh: boolean } => {
@@ -320,46 +367,53 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
       await p.pw.goto(start, { waitUntil: 'load', timeout: 30_000 }); await settle(p.pw, 6_000, 350);
       const s = await look(p.pw); const l = learn(s, [], start);
       if (l.fresh && l.state) frontier.push({ state: l.state, actions: s.actions });
-    } catch (e) { missing.push(`Could not open ${start}: ${why(e)}`); } finally { await p?.close(); }
+    } catch (e) { gaps.push(`Could not open ${start}: ${why(e)}`); } finally { await p?.close(); }
   }
 
-  while (frontier.length > 0) {
-    const jobs = frontier.flatMap(({ state, actions }) => actions.flatMap((action) => {
-      if (destructive(action.name) || action.alone) { refused.add(`"${action.name}" on ${state.place}${action.alone ? `, which is also called "${action.alone}"` : ''}`); if (/^(?:sign|log) ?(?:out|off)\b/i.test(action.name) && action.kind !== 'submit_empty') exits.push({ name: action.name, state }); return []; }
-      return [{ state, action }];
-    }));
+  interface Job { readonly state: FlowState; readonly action: Way }
+  let queue: Job[] = [];
+  /** known is every action of the places the last level found. */
+  const known = (): Job[] => { const all = frontier.flatMap(({ state, actions }) => actions.flatMap((action) => {
+    if (destructive(action.name) || action.alone) { refused.add(`"${action.name}" on ${state.place}${action.alone ? `, which is also called "${action.alone}"` : ''}`); if (/^(?:sign|log) ?(?:out|off)\b/i.test(action.name) && action.kind !== 'submit_empty') exits.push({ name: action.name, state }); return []; }
+    return [{ state, action }];
+  })); frontier = []; return all; };
+  /** some takes the next actions, a slice of a level at a time. */
+  const some = async (only?: ReadonlySet<string>) => {
+    if (queue.length === 0) queue = known();
+    // Never fewer than keep every window busy, and few enough to stop in time.
+    const jobs = (only ? queue.filter((j) => only.has(j.state.id)) : queue).slice(0, only ? undefined : 4 * (o.atOnce ?? 4)); const now = new Set(jobs); queue = queue.filter((j) => !now.has(j));
     // Every action starts from a fresh page walked to its state, so what one
     // action leaves behind in the page cannot change what the next one finds.
-    const attempt = async ({ state, action }: (typeof jobs)[number], patience?: number) => {
+    const attempt = async ({ state, action }: Job, patience?: number) => {
       if (Date.now() > end) return { state, action, late: true as const };
       let p: Watched | undefined;
       try {
         p = await o.open();
         await wayTo(p.pw, state, o.seed, patience); const here = await look(p.pw);
         if (place(here) !== state.place) return { state, action, error: 'the way there did not lead there a second time' };
-        p.watch.did(`${action.kind.replace('_', ' ')} "${action.name}"`);
+        p.watch.did(doing(action));
         const used = resourcesOf(p.pw);
         await take(p.pw, action, o.seed, patience);
         if (new URL(p.pw.url()).origin !== new URL(state.start).origin) return { state, action, left: p.pw.url() };
         const seen = await look(p.pw);
-        o.heard?.(await p.watch.take());
+        o.heard?.(await p.watch.take(), state, plain(action));
         return { state, action, here, seen, used };
       } catch (e) { return { state, action, error: why(e), covered: /intercepts pointer events/.test(String(e)) }; } finally { await p?.close(); }
     };
     const done = await inBatches(jobs, o.atOnce ?? 4, (j) => attempt(j));
     // One slow click would take everything behind it off the map, so what could
-    // not be done in company is tried again alone and with more time. A control
-    // with something on top of it has had its answer.
-    for (const [i, d] of done.entries()) if ('error' in d && !('covered' in d && d.covered) && Date.now() < end) done[i] = await attempt(jobs[i]!, PATIENT);
-    frontier = [];
+    // not be done in company is tried again in little of it and with more time. A
+    // control with something on top of it has had its answer.
+    const failed = done.flatMap((d, i) => ('error' in d && !('covered' in d && d.covered) ? [i] : []));
+    await inBatches(failed, fewer(o.atOnce ?? 4), async (i) => { if (Date.now() < end) done[i] = await attempt(jobs[i]!, PATIENT); });
     // Folded in the order they were asked, not the order they finished, so one
     // application gives one map.
     for (const d of done) {
-      const { kind, name, role, nth } = d.action; const action: Action = { kind, name, ...(role ? { role } : {}), nth };
+      const action = plain(d.action);
       const base = { from: d.state.id, action };
-      if ('late' in d) { untaken++; continue; }
+      if ('late' in d) { untaken.set(d.state, (untaken.get(d.state) ?? 0) + 1); continue; }
       if ('left' in d && d.left) { transitions.push({ ...base, result: 'left', detail: new URL(d.left).origin }); continue; }
-      if (!('seen' in d) || !d.seen) { transitions.push({ ...base, result: 'failed', detail: d.error ?? '' }); missing.push(`Could not take "${name}" on ${d.state.place}: ${d.error}`); continue; }
+      if (!('seen' in d) || !d.seen) { transitions.push({ ...base, result: 'failed', detail: d.error ?? '' }); gaps.push(`Could not take "${action.name}" on ${d.state.place}: ${d.error}`); continue; }
       const brings = brought(d);
       const path = [...d.state.path, { ...action, ...(closed(d) ? { closes: place(d.seen) } : {}), ...(brings ? { brings } : {}) }];
       const l = learn(d.seen, path, d.state.start, d.state);
@@ -368,15 +422,28 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
       if (path.length >= maxDepth) { deep++; continue; }
       frontier.push({ state: l.state, actions: d.seen.actions });
     }
-  }
+  };
+  const rest = () => queue.length > 0 || frontier.length > 0;
+  while (rest() && states.size < maxStates) await some();
+  if (!rest()) return whole();
+  // With every place taken, what is left to find is where the other actions lead. The
+  // pages are waiting to be checked, and that comes first. Only what leads on from a
+  // page of the change is still asked, because that says which pages are near it.
+  const wanted = new Set(o.wanted?.([...states.values()]).map((s) => s.id));
+  if (wanted.size > 0) { queue.push(...known()); await some(wanted); }
+  return { ...whole(), more: async (ms) => { end = ms > 0 ? Date.now() + ms : 0; while (rest()) await some(); return whole(); } };
+
+  function whole(): FlowMap {
+  const missing = [...gaps];
   if (past > 0) missing.push(`The map stopped at ${maxStates} states, and ${past} ways led to others.`);
   if (deep > 0) missing.push(`${deep} states are ${maxDepth} steps in, and nothing past them was tried.`);
-  if (untaken > 0) missing.push(`The time ran out with ${untaken} known actions never taken.`);
+  if (untaken.size > 0) missing.push(`The time ran out with ${[...untaken.values()].reduce((a, b) => a + b)} known actions never taken.`);
 
   const list = [...states.values()];
   const stood = new Set(list.map((s) => template(s.url)));
   const unreached = (o.routes ?? []).filter((r) => { const re = new RegExp(`^${r.replace(/[.*+?^${}()|\\]/g, '\\$&').replace(/\[[^\]]+\]|:[A-Za-z_]\w*/g, '[^/]+')}/?$`); return ![...stood].some((s) => re.test(s)); });
-  return { states: list, transitions, flows: flowsOf(list, transitions), unreached, refused: [...refused], exits, missing };
+  return { states: list, transitions, flows: flowsOf(list, transitions), unreached, refused: [...refused], exits, missing, untaken: [...untaken].map(([state, actions]) => ({ state, actions })) };
+  }
 }
 
 /** flowsOf is the walks that together take every transition. A walk that is the

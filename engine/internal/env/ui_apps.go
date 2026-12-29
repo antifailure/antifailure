@@ -26,6 +26,7 @@ import (
 // and what an inspection asks for is read after that comparison is made.
 func (o *Orchestrator) inspectApps(
 	ctx context.Context, inspect func(ctx context.Context, service string, routes []coverage.Route) (*uiinspect.Report, error),
+	askBefore func(ctx context.Context, service string, routes []coverage.Route, rep *uiinspect.Report, blocking []int),
 ) (*uiinspect.Report, []report.Finding, error) {
 	inv := coverage.Enumerate(o.opts.Root, o.opts.Manifest, coverage.DefaultDetectors()...)
 	files, read := o.changedPaths(ctx, len(o.opts.Manifest.Services) > 1)
@@ -65,6 +66,10 @@ func (o *Orchestrator) inspectApps(
 		// Once, here, so that a terminal, a pull request and an agent asking over
 		// MCP are all handed the same clean words.
 		rep.Redact(o.hide)
+		// Only what would fail the check is worth asking the target branch about.
+		if blocking := uiinspect.Blocking(rep, o.opts.Manifest.UI, policy); len(blocking) > 0 && askBefore != nil {
+			askBefore(ctx, service, inv.RoutesOf(app.Service), rep, blocking)
+		}
 		found := uiinspect.Findings(rep, o.opts.Manifest.UI, policy)
 		for i := range found {
 			found[i].Title = uiinspect.TitleIn(service, found[i].Title)

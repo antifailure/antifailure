@@ -5,6 +5,7 @@
 // "Saved". Neither can be found by reading, so this listens.
 
 import type { BrowserContext, Page as PWPage, Request } from 'playwright';
+import { same } from './asked.ts';
 import { equip, follow } from './control.ts';
 import type { Reading, UIObservation } from './types.ts';
 
@@ -61,6 +62,7 @@ export class Watch {
    *  this machine dropped one of the page's own files. */
   #load = 0;
   readonly #loadOf = new WeakMap<UIObservation, number>();
+  readonly #keyOf = new WeakMap<UIObservation, string>();
   readonly #dropped = new Set<number>();
   readonly #unsaid: string[] = [];
   #waited = -1;
@@ -160,7 +162,7 @@ export class Watch {
     const missing = this.#unsaid.splice(0).map((what) => `The network of this machine changed while a page was loading, so what broke on that visit was not judged: ${what}.`);
     const out = this.#found.filter((o) => {
       if (!this.#dropped.has(this.#loadOf.get(o) ?? -1) || !BROKEN_BY_IT.has(o.kind)) return true;
-      this.#seen.delete(`${o.kind}|${o.url}|${o.control}`);
+      this.#seen.delete(this.#keyOf.get(o)!);
       return false;
     });
     const whole = !this.#dropped.has(this.#load);
@@ -241,7 +243,8 @@ export class Watch {
 
   #error(message: string, stack: string | undefined): void {
     const first = message.split('\n')[0]!.slice(0, 200);
-    const line = stack?.split('\n').find((l) => /:\d+:\d+/.test(l))?.trim().slice(0, 200);
+    const thrown = stack?.split('\n').find((l) => /:\d+:\d+/.test(l))?.trim(); const line = thrown?.slice(0, 200);
+    const at = wayTo(stack ?? '');
     const hydration = HYDRATION.test(message);
     this.#add({
       kind: hydration ? 'hydration_mismatch' : 'uncaught_error', severity: 'defect', url: this.#pw.url(), control: first, confidence: 'high',
@@ -249,17 +252,41 @@ export class Watch {
         ? `What the server rendered is not what the browser rendered: ${first}`
         : `The page threw an error nothing caught while ${this.#action}: ${first}${line ? ` (${line})` : ''}`,
       fix: hydration ? 'Render the same thing in both places, and move what differs into an effect.' : 'Fix the error, or catch it and tell the person what happened.',
-      measured: { action: this.#action },
+      measured: { action: this.#action }, ...(at ? { place: at } : {}),
     });
   }
 
   #add(o: UIObservation): void {
-    const key = `${o.kind}|${o.url}|${o.control}`;
+    const key = `${o.kind}|${o.url}|${o.control}|${o.place ?? ''}`;
     if (this.#seen.has(key)) return;
-    this.#seen.add(key);
+    this.#seen.add(key); this.#keyOf.set(o, key);
     this.#loadOf.set(o, this.#load);
     this.#found.push(o);
   }
+}
+
+/** placeOf is the file, line and column a line of a stack ends with, and nothing when it
+ *  ends otherwise. The page writes that line and can make it as long as it likes, so only
+ *  its end is read. */
+export function placeOf(thrown: string): string | undefined {
+  const end = thrown.slice(-2_000); const spot = /:\d+:\d+\)*$/.exec(end); if (!spot) return undefined;
+  const before = end.slice(0, spot.index); const file = before.slice(Math.max(...[' ', '\t', '(', ')'].map((c) => before.lastIndexOf(c))) + 1);
+  return file ? `${same(file.split('?')[0]!)}${spot[0].replace(/\)+$/, '')}` : undefined;
+}
+
+/** wayTo is where an error was thrown and how the code came there: the last five places
+ *  of its stack. Two callers of one helper are two places. Further up is the framework's
+ *  own loop, which can differ between two times that one component is drawn. A function
+ *  that calls itself is one place, however deep it went. */
+export function wayTo(stack: string): string | undefined {
+  const places = new Set<string>();
+  for (const line of stack.split('\n')) {
+    // What the error says can end like a place as well, with the time of the day.
+    const place = /^\s*at\s/.test(line) ? placeOf(line.trimEnd()) : undefined;
+    if (place) places.add(place);
+    if (places.size === 5) break;
+  }
+  return places.size > 0 ? [...places].join(' < ') : undefined;
 }
 
 function path(url: string): string {

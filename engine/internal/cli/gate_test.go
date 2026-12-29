@@ -405,6 +405,22 @@ func TestGate_AVerificationThatCouldNotRunIsNotAFinding(t *testing.T) {
 	require.Contains(t, r.Markdown(), "The app copy's database was not scanned for personal data")
 }
 
+// A disk that stumbled once was reported as a change that leaks real data in 0 columns.
+func TestAColumnThatCouldNotBeReadIsNoRealDataAndNoPass(t *testing.T) {
+	v := &report.Verification{Columns: 84, Unread: []string{"public.entries.title"}}
+	f := maskingFinding(v, defaultGate())
+	require.NotNil(t, f)
+	require.True(t, f.NotChecked)
+	require.Equal(t, report.LevelFail, f.Level, "real data may be there")
+	require.Error(t, ciExit(report.Run{Findings: []report.Finding{*f}}))
+	require.Contains(t, f.Title, "1 column of the app copy's database could not be read")
+	require.Contains(t, f.Detail, "public.entries.title")
+	v.Findings = []string{"public.people.email looks like an address"}
+	f = maskingFinding(v, defaultGate())
+	require.False(t, f.NotChecked, "what was seen counts, whatever else could not be read")
+	require.Equal(t, report.LevelFail, f.Level)
+}
+
 func TestGate_ACleanVerificationSaysWhatItCovered(t *testing.T) {
 	t.Parallel()
 	r := report.Run{

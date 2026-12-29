@@ -121,6 +121,36 @@ test('a page that nobody could open is not one that passed', { timeout: 240_000 
   }));
 });
 
+test('a known defect that the target branch got no tab for is not called new, old or gone', { timeout: 240_000 }, async () => {
+  // Whoever tries the button in the check of the sum carries on without a word when
+  // there is no tab for it. The second check beside it opens its own.
+  const html = `<!doctype html><html lang="en"><head><title>Basket</title><link rel="icon" href="data:,"></head><body><h1>Basket</h1><ul><li><span>Tea</span> <span id="tea">$5.00</span></li><li><span>Total</span> <span>$5.00</span></li></ul>
+    <button onclick="tea.textContent = '$' + (parseFloat(tea.textContent.slice(1)) + 5).toFixed(2)">Add one</button></body></html>`;
+  // The change shows it both times that it is looked at again.
+  const again = createServer((q, r) => { let body = ''; q.on('data', (d) => { body += d; }).on('end', () => {
+    const { asks } = JSON.parse(body) as { asks: { ask: { sights: { parts: string[] }[] } }[] };
+    r.end(JSON.stringify(asks.map(({ ask }) => { const all = [...ask.sights[0]!.parts, '']; return { looks: [all, all], names: {} }; })));
+  }); });
+  const app = createServer((_, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(html); });
+  for (const s of [again, app]) await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
+  const at = (s: typeof app) => `http://127.0.0.1:${(s.address() as AddressInfo).port}/`;
+  try {
+    const found = (await inspected(at(app), 100_000)).findings.find((f) => f.kind === 'does_not_add_up'); assert.ok(found?.ask, 'the control: it is found');
+    const ask = (unanswered: (n: number) => boolean) => leaving(3_000, (what, n) => what === 'newContext' && unanswered(n), async (asked) => {
+      const r = await inspectUI({ baseURL: at(app), artifacts: '/tmp', personas: [], doc: { seed: 's', maxMs: 100_000, asks: [{ key: 'k', ask: found.ask! }], again: { url: at(again), token: 't' } } });
+      return { answer: r.answers?.[0], windows: asked.newContext };
+    });
+    const seen = await ask(() => false); assert.equal(seen.answer?.answer, 'seen', JSON.stringify(seen));
+    // One look opens four windows: to read the page, and for the sum, for going back
+    // and for what the button says. The second is not answered, nor is its second try,
+    // which is the fifth. After the first look one more sees whether the page is there.
+    const start = seen.windows - 4;
+    const none = await ask((n) => [2, 5, 8, 11, 13, 16].includes(n - start));
+    assert.equal(none.windows - start, 16, 'the control: three looks, and each lost the same window');
+    assert.deepEqual([none.answer?.answer, none.answer?.aside, none.answer?.why], ['no answer', undefined, 'the target branch or this change could not be looked at in the same way']);
+  } finally { for (const s of [again, app]) { s.closeAllConnections(); s.close(); } }
+});
+
 test('an address is not said to be silent when no tab opened for it', async () => {
   const page = (url: string, status: number) => ({ url, status, type: 'text/html', leads: false });
   const ask = (why: Error) => async (url: string) => { const p = new URL(url).pathname; if (p === '/') return page(url, 404); if (p === '/b') return page(url, 200); throw why; };

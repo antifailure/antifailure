@@ -23,6 +23,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/egress"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
@@ -80,6 +81,8 @@ type fakeCopy struct {
 	results   []env.WorkflowResult
 	migration []report.Finding
 	decisions []local.Decision
+	// unchanged is the answer to Unchanged.
+	unchanged bool
 	messages  []local.Message
 	copied    env.RunningCopy
 	// copies, when set, are the answers to RunningCopy in turn.
@@ -273,8 +276,9 @@ func (f *fakeCopy) OldRunnerNote(override string) string {
 	}
 	return f.oldRunner
 }
-func (f *fakeCopy) BrowserNotes() []string     { return f.browserNotes }
-func (f *fakeCopy) BrowserUnwatched() []string { return f.unwatched }
+func (f *fakeCopy) BrowserNotes() []string         { return f.browserNotes }
+func (f *fakeCopy) BrowserUnwatched() []string     { return f.unwatched }
+func (f *fakeCopy) Unchanged(context.Context) bool { return f.unchanged }
 
 func (f *fakeCopy) result() *env.Result {
 	if !f.up {
@@ -1937,4 +1941,27 @@ func TestCI_HoldsTheCopyAndSaysThatItsDatabaseIsNotNew(t *testing.T) {
 	f = newFakeCopy("app/main.go")
 	out, _ = afCI(t, t.Context(), f)
 	require.NotContains(t, out.Run.Markdown(), "was not new")
+}
+
+// A host refused in an application nobody changed was refused before, too.
+func TestAfTest_ARefusedHostWithNothingChangedStopsNobody(t *testing.T) {
+	for _, unchanged := range []bool{true, false} {
+		e := checkEnv(t, &bytes.Buffer{})
+		f := newFakeCopy("app/main.go")
+		f.unchanged = unchanged
+		f.decisions = []local.Decision{{Host: "feeds.corp", At: time.Now().Add(time.Minute), Mode: "block"}}
+		out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+		require.NoError(t, err)
+		var levels []report.Level
+		for _, found := range out.Run.Findings {
+			if found.Rule == egress.RuleSurprise {
+				levels = append(levels, found.Level)
+			}
+		}
+		want := report.LevelFail
+		if unchanged {
+			want = report.LevelWarn
+		}
+		require.Equal(t, []report.Level{want}, levels, "unchanged: %v", unchanged)
+	}
 }

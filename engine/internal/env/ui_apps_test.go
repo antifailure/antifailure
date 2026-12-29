@@ -229,7 +229,7 @@ func TestAFileNameStaysOnOneLineOfTheProgress(t *testing.T) {
 	gitIn(t, root, "commit", "-qm", "change")
 	_, _, err := env.o.inspectApps(context.Background(), func(context.Context, string, []coverage.Route) (*uiinspect.Report, error) {
 		return &uiinspect.Report{Verdict: "pass"}, nil
-	})
+	}, nil)
 	require.NoError(t, err)
 	said := strings.Join(lines, "|")
 	require.Contains(t, said, "because api/a ::error::b.tsx is part of it")
@@ -281,7 +281,7 @@ func TestAnAPIThatWasOpenedToBeSureIsNoGap(t *testing.T) {
 				return &uiinspect.Report{Verdict: "skipped", Detail: "/ answers with application/json rather than a page, so there is no interface to inspect."}, nil
 			}
 			return &uiinspect.Report{Verdict: "pass"}, nil
-		})
+		}, nil)
 		require.NoError(t, err)
 		return rep
 	}
@@ -308,7 +308,7 @@ func TestAShortKeyIsHiddenInWhatEveryAppShowed(t *testing.T) {
 			Kind: "uncaught_error", Severity: "blocking", Confidence: "high", URL: "/orders/" + pin, Control: "Pay " + pin,
 			Detail: "the page of " + service + " showed " + pin + " to everybody",
 		}}}, nil
-	})
+	}, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, findings)
 	said, err := json.Marshal([]any{rep, findings})

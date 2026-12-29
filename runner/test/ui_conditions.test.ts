@@ -5,7 +5,7 @@ import { startDefectApp, DEFECTS, type DefectApp } from './fixtures/uidefects/se
 import { limitCalls } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 import { find } from '../src/ui/control.ts';
-import { judgeUnderFailure, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
+import { judgeUnderFailure, readState, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
 import { newLines, saysEmpty, saysFailure, saysItBroke, saysLoading, saysSuccess } from '../src/ui/words.ts';
 import { probe } from '../src/ui/probe.ts';
 
@@ -83,6 +83,22 @@ test('the judge, on plain readings', () => {
   assert.deepEqual(judge(at(`${healthyPage.text}\nCould not save. Try again.`), { name: 'Save', failed: post }), []);
   assert.deepEqual(judge(healthyPage, { failed: [] }), [], 'nothing failed, so nothing is judged');
   assert.deepEqual(judge(at(healthyPage.text, { busy: true })), ['stuck_loading']);
+});
+
+test('each place that still loads is a part of the finding', async () => {
+  const c = await browser.newContext(); const pw = await c.newPage();
+  try {
+    const parts = async (html: string) => {
+      await pw.setContent(`<!doctype html><body>${html}`); const after = await readState(pw);
+      const [f] = judgeUnderFailure({ ...after, text: 'Orders and people, all of them', busy: false }, { before: after, after: { ...after, text: after.text.includes('Loading') ? after.text : 'Orders' }, failed: [{ method: 'GET', path: '/api' }], hung: false }, 'x');
+      assert.equal(f?.kind, 'stuck_loading'); return f.parts ?? [];
+    };
+    const spins = '<div class="spinner" style="width:20px;height:20px"></div>';
+    const one = await parts(`<main><section>${spins}</section><section>Rows</section></main>`); const other = await parts(`<main><section>People</section><section>${spins}</section></main>`); const both = await parts(`<main><section>${spins}</section><section>${spins}</section></main>`);
+    assert.equal(one.length, 1); assert.notDeepEqual(one, other); assert.deepEqual(both, [...one, ...other]);
+    assert.deepEqual(await parts('<p>Loading people</p><p>Loading rows</p>'), ['Loading people', 'Loading rows']);
+    assert.deepEqual(await parts('<p>Loading people</p><p>Please wait</p>'), ['Please wait', 'Loading people']);
+  } finally { await c.close(); }
 });
 
 test('words, on both sides', () => {
