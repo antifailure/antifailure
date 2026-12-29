@@ -1081,7 +1081,7 @@ CREATE TABLE organizations (
 	slug text NOT NULL CONSTRAINT organizations_slug_shape CHECK (slug ~ '^[a-z0-9][a-z0-9-]{0,62}$')
 );
 INSERT INTO organizations (id, slug) VALUES (1, 'my-org');
-INSERT INTO organizations SELECT i, 'item-'||i FROM generate_series(2,9) i;
+INSERT INTO organizations SELECT i, 'item-'||i FROM generate_series(2,60) i;
 `
 
 // A lowercase slug stays lowercase after the keyed replacement.

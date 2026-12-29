@@ -10,9 +10,9 @@ import (
 )
 
 // ErrAlreadyMasked is safe to show to both CLI and MCP callers.
-var ErrAlreadyMasked = errors.New("This branch came from an already masked copy. Masking it again can bring back the original data. Use 'af mask plan' and 'af mask preview' to try rules. Run 'af golden refresh' to use them on a fresh copy.")
+var ErrAlreadyMasked = errors.New("This branch came from an already masked copy. Masking it again can bring back the original data. Use 'af mask plan' and 'af mask preview' to try rules. Run 'af golden refresh' to use them on a fresh copy")
 
-var errMaskOrigin = errors.New("The database provider could not confirm where this branch came from. Nothing was changed. Use 'af mask plan' and 'af mask preview' to try rules, then 'af golden refresh' to use them.")
+var errMaskOrigin = errors.New("The database provider could not confirm where this branch came from. Nothing was changed. Use 'af mask plan' and 'af mask preview' to try rules, then 'af golden refresh' to use them")
 
 // The journal carries the provider reference but not the source. Check
 // the actual branch, even if its golden has since been deleted.

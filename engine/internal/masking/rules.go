@@ -378,6 +378,7 @@ type Assignment struct {
 	unknown         bool
 	savedShape      bool
 	shapeRestricted bool
+	shapeRepeated   bool
 	shapeLink       string
 	// cascaded records the replacement Postgres writes through a parent key.
 	cascaded string
@@ -438,9 +439,13 @@ func adaptToArray(a Assignment, cc ColumnInfo, compiledDefaults []Rule, fromBuil
 
 	// Try the name as-is, then singularized.
 	candidates := []string{a.Column.Name}
-	singular := singularize(a.Column.Name)
-	if singular != a.Column.Name {
-		candidates = append(candidates, singular)
+	if normalized := snakeName(a.Column.Name); normalized != a.Column.Name {
+		candidates = append(candidates, normalized)
+	}
+	for _, name := range candidates {
+		if singular := singularize(name); singular != name {
+			candidates = append(candidates, singular)
+		}
 	}
 
 	for _, name := range candidates {
@@ -539,6 +544,8 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// ClickHouse String. Every message below still names the RAW type,
 			// because a person reading it is looking at their own schema.
 			cc := canonical(t, c)
+			normalized := cc
+			normalized.Name = snakeName(c.Name)
 
 			// A table Supabase creates on every branch, whose rows the golden
 			// never copies from production, has nothing of production's in it
@@ -577,6 +584,10 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 					continue
 				}
 				score, ok := r.matches(t, cc)
+				// User patterns refer to the actual spelling. Never infer a keep.
+				if !ok && i >= numUser && !r.preset && normalized.Name != cc.Name && r.Transform != PreserveTransform {
+					score, ok = r.matches(t, normalized)
+				}
 				if !ok {
 					continue
 				}
@@ -658,11 +669,11 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			}
 
 			a.savedShape = savedShape
+			a.shapeLink = savedLink
 			if savedShape && !a.Matched {
 				if !plainText(t, c, cc) || c.Generated {
 					a.Problem = "This saved text rule no longer fits the column. Choose a new masking rule."
 				} else if a.Transform == shapeRemap {
-					a.shapeLink = savedLink
 					a.Link = savedLink
 					a.Unmatched = false
 					a.Matched, a.FromDefault = true, true

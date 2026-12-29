@@ -55,7 +55,7 @@ CREATE TABLE keys (
 	)
 );
 INSERT INTO keys (id, kind, hash) VALUES (1, 'key', '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'), (2, 'oauth', NULL);
-INSERT INTO keys SELECT i, 'key', repeat('a',63)||i FROM generate_series(3,9) i;
+INSERT INTO keys SELECT i, 'key', repeat('a',62)||lpad(i::text,2,'0') FROM generate_series(3,40) i;
 
 -- Table sess: unmatched text[] with cardinality check
 CREATE TABLE sess (
@@ -86,19 +86,19 @@ func TestUnmatchedCheckLive(t *testing.T) {
 		byTableCol[key] = &assignments[i]
 	}
 
-	// fb.message: unmatched NOT NULL free text with length check keeps its shape
+	// fb.message: unmatched NOT NULL prose with a length check uses synthetic text
 	fbMsg := byTableCol["public.fb.message"]
 	require.NotNil(t, fbMsg, "fb.message assignment not found")
-	require.Equal(t, "string_remap:shape", fbMsg.Transform, "fb.message should keep its shape")
+	require.Equal(t, "free_text", fbMsg.Transform, "fb.message must hide word shapes")
 	require.True(t, fbMsg.ChecksProven, "fb.message checks should be proven")
 	require.True(t, fbMsg.ChecksSatisfied, "fb.message checks should be satisfied")
 	require.Empty(t, fbMsg.Problem, "fb.message should have no Problem")
 	require.False(t, fbMsg.Unmatched, "fb.message should not be unmatched")
 
-	// fb2.message: unmatched nullable text with check allowing NULL or non-empty keeps its shape
+	// fb2.message: unmatched nullable prose with a check allowing NULL is emptied
 	fb2Msg := byTableCol["public.fb2.message"]
 	require.NotNil(t, fb2Msg, "fb2.message assignment not found")
-	require.Equal(t, "string_remap:shape", fb2Msg.Transform, "fb2.message should keep its shape")
+	require.Equal(t, "nullify", fb2Msg.Transform, "fb2.message must be emptied")
 	require.True(t, fb2Msg.ChecksSatisfied, "fb2.message checks should be satisfied")
 	require.Empty(t, fb2Msg.Problem, "fb2.message should have no Problem")
 
@@ -173,7 +173,7 @@ func TestUnmatchedCheckLive(t *testing.T) {
 		draftedByTableCol[r.Table+"."+r.Column] = r
 	}
 	// fb.message keeps its proven replacement
-	require.Equal(t, "string_remap:shape", draftedByTableCol["public.fb.message"].Transform)
+	require.Equal(t, "free_text", draftedByTableCol["public.fb.message"].Transform)
 	require.True(t, draftedByTableCol["public.fb.message"].SatisfiesChecks)
 	// slots.slot_val should NOT be in drafted rules
 	_, hasSlotsRule := draftedByTableCol["public.slots.slot_val"]

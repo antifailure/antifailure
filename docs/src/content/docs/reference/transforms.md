@@ -94,7 +94,7 @@ produces three paragraphs. A report that sums a column needs `numeric_noise`,
 which keeps totals the right order of magnitude, rather than `int_fpe`, which
 does not.
 
-For plain Postgres text without a rule, the usual default is
+For Postgres text that looks like codes, the plan can use
 `string_remap:shape`. It scrambles letters and digits. You can still see the
 length, the punctuation and which rows are equal. NULL and empty strings
 stay as they are. The [masking plan](/docs/concepts/masking#columns-with-no-rule)

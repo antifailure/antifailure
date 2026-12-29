@@ -27,7 +27,7 @@ func TestKeptFactsForEveryTransform(t *testing.T) {
 		"last_name": text, "name": text, "nullify": {}, "numeric_noise": text,
 		"phone": prose, "postcode": prose, "prefixed_id": text, "preserve": all,
 		"region": text, "repository": text, "string_fpe": prose, "string_remap": apart,
-		"url": text, "username": text, "uuid_remap": apart,
+		"url": text, "username": text, "uuid_remap": folded,
 	}
 	for _, name := range masking.Names() {
 		require.Contains(t, want, name, "classify every new transform")

@@ -39,7 +39,7 @@ func TestShapePlanMemoryLimit(t *testing.T) {
 			a := assignments[1]
 			require.Equal(t, tc.want, a.Transform)
 			if tc.want == shapeRemap {
-				require.Equal(t, "shape/sku", a.Link)
+				require.Equal(t, `shape/"public"."items"."sku"`, a.Link)
 			} else {
 				require.Equal(t, tc.want, a.Link)
 			}
@@ -104,8 +104,8 @@ type shapeTestProbe struct{ patternTestProber }
 
 func (shapeTestProbe) Sample(context.Context, Table, ColumnInfo, int) ([]*string, error) {
 	var values []*string
-	for _, v := range strings.Fields("A B C D E F G H") {
-		values = append(values, &v)
+	for i := range 32 {
+		values = append(values, str(fmt.Sprintf("A%d", i)))
 	}
 	return values, nil
 }

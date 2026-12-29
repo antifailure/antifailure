@@ -57,7 +57,7 @@ func TestPreservedOrUnrewrittenParentChangesNothing(t *testing.T) {
 		child := dpFind(t, on, "public.kids.parent_ref")
 		if len(rules) == 0 {
 			require.Equal(t, shapeRemap, child.Transform, name)
-			require.Equal(t, "shape/parent_ref", child.Link, name)
+			require.Equal(t, `shape/"public"."kids"."parent_ref"`, child.Link, name)
 			require.True(t, child.Rewrites())
 			require.Empty(t, dpRefused(on), name)
 			continue

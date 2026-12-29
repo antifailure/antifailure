@@ -14,6 +14,13 @@ func requireSavedShape(out []Assignment) {
 			continue
 		}
 		name := a.Table.String() + "." + a.Column.Name
+		if a.shapeLink != "" && a.Problem == "" {
+			if a.shapeRepeated {
+				a.Problem = repeatProblem(*a)
+			} else if a.Transform != shapeRemap {
+				a.Problem = fmt.Sprintf("%s cannot safely share the requested shape link. Remove the link or choose another rule.", name)
+			}
+		}
 		if a.Problem != "" {
 			if !strings.Contains(a.Problem, name) {
 				a.Problem = name + ": " + a.Problem
@@ -26,6 +33,10 @@ func requireSavedShape(out []Assignment) {
 		}
 		a.Problem = fmt.Sprintf("%s has a saved shape rule that cannot safely mask this column. Choose a masking rule that fits its type and constraints.", name)
 	}
+}
+
+func repeatProblem(a Assignment) string {
+	return fmt.Sprintf("%s.%s has repeated values. Linking it could reveal how often a record is used. Remove the link or choose a different rule.", a.Table, a.Column.Name)
 }
 
 type shapeEdge struct {
@@ -153,8 +164,12 @@ func fitsTextRemap(a Assignment) bool {
 	return (!limited || n >= remapShort) && !a.Column.Domain && len(a.Table.ChecksOn(a.Column.Name)) == 0
 }
 
-// A declared key shares one mapping, including through chains. Without
-// an explicit link, join matching names and conventional foreign keys.
+// Quote each identifier separately. A dot in a name is not a separator.
+func shapeIdentity(a Assignment) string {
+	return "shape/" + a.Table.Qualified() + "." + quoteIdent(a.Column.Name)
+}
+
+// Only declared keys and explicit links may share a mapping.
 func linkShapes(out []Assignment, edges []shapeEdge) {
 	root := make([]int, len(out))
 	for i := range root {
@@ -172,7 +187,7 @@ func linkShapes(out []Assignment, edges []shapeEdge) {
 		if i == j {
 			return
 		}
-		if out[i].Column.Name > out[j].Column.Name {
+		if shapeIdentity(out[i]) > shapeIdentity(out[j]) {
 			i, j = j, i
 		}
 		root[j] = i
@@ -187,29 +202,15 @@ func linkShapes(out []Assignment, edges []shapeEdge) {
 		if a.Transform != shapeRemap || a.shapeLink == "" {
 			continue
 		}
+		if strings.HasPrefix(a.shapeLink, "shape/") {
+			out[i].Problem = fmt.Sprintf("%s.%s uses a reserved link. Choose a link that does not start with shape/.", a.Table, a.Column.Name)
+			continue
+		}
 		r := find(i)
 		if link := explicit[r]; link != "" && link != a.shapeLink {
 			out[i].Problem = fmt.Sprintf("%s.%s has a different link from its foreign key. Use the same link on both sides.", a.Table, a.Column.Name)
 		}
 		explicit[r] = a.shapeLink
-	}
-	names := map[string]int{}
-	for i, a := range out {
-		if a.Transform != shapeRemap || explicit[find(i)] != "" {
-			continue
-		}
-		if j, ok := names[a.Column.Name]; ok {
-			join(i, j)
-		}
-		names[a.Column.Name] = i
-	}
-	for i, a := range out {
-		if a.Transform != shapeRemap || explicit[find(i)] != "" {
-			continue
-		}
-		if j, ok := names[singularize(a.Table.Name)+"_"+a.Column.Name]; ok && a.Table.String() != out[j].Table.String() {
-			join(i, j)
-		}
 	}
 	for i := range out {
 		a := &out[i]
@@ -219,7 +220,9 @@ func linkShapes(out []Assignment, edges []shapeEdge) {
 		r := find(i)
 		a.Link = explicit[r]
 		if a.Link == "" {
-			a.Link = "shape/" + out[r].Column.Name
+			a.Link = shapeIdentity(out[r])
+		} else if a.shapeRepeated {
+			a.Problem = repeatProblem(*a)
 		}
 	}
 }

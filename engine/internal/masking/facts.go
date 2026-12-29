@@ -4,8 +4,9 @@ import "strings"
 
 // KeptFacts describes what a migration can infer from a masked column.
 // Null and Empty mean exactly the same rows are NULL or empty. Equal
-// and Different compare non-null values within one mapping. Length counts
-// characters. Only text that holds JSON can get shorter, never longer.
+// and Different compare non-null values within one mapping. Length says
+// the character count cannot grow. For phone, postcode and string_fpe,
+// JSON escapes can disappear, so Length cannot prove a minimum length.
 // CharacterKinds includes signs, decimal points and digit
 // positions. Smallest and Biggest mean the actual extrema are unchanged.
 // CaseFolded qualifies Different: values that differ only in capital letters
@@ -65,13 +66,15 @@ func (a Assignment) KeptFacts() KeptFacts {
 			f.Length, f.CharacterKinds = true, true
 		}
 	case "uuid_remap":
-		f.Empty, f.Different, f.Length = true, true, a.Column.Type == "uuid"
+		native := strings.EqualFold(a.Column.Type, "uuid")
+		f.Empty, f.Different = true, true
+		f.Length, f.CaseFolded = native, !native
 	case "string_remap":
 		// It never draws from fewer than remapBits, so two values do not meet.
 		f.Empty, f.Different = true, true
 	case "email", "domain":
-		// 65 bits of a keyed hash: at 100 million different values the chance
-		// that any two meet is about 1 in 10,000.
+		// With a 64 bit keyed hash and 100 million different values, the chance
+		// that any two meet is about 1 in 3,700.
 		f.Empty, f.Different, f.CaseFolded = true, true, true
 	case "phone", "postcode", "string_fpe":
 		// Each character is replaced where it stands. Text that holds JSON can lose

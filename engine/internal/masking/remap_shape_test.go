@@ -33,7 +33,7 @@ func TestPlainTextPlan(t *testing.T) {
 			a := assignIn(t, nil, variedSample(), tables, "public", "items", "serial")
 			require.Empty(t, a.Problem)
 			require.Equal(t, shapeMode, a.Transform)
-			require.Equal(t, "shape/serial", a.Link)
+			require.Equal(t, `shape/"public"."items"."serial"`, a.Link)
 			require.True(t, a.Rewrites())
 			for _, fact := range []string{"length", "punctuation", "repeat patterns"} {
 				require.Contains(t, a.Why, fact)
@@ -257,7 +257,7 @@ func TestPlainTextKeyDoesNotOverridePersonalData(t *testing.T) {
 	require.Contains(t, masking.DescribeProblems(plan.Problems), "public.users.id")
 }
 
-func variedSample() *fakeProber { return sampling("A", "B", "C", "D", "E", "F", "G", "H") }
+func variedSample() *fakeProber { return sampling(reviewCodes(32)...) }
 
 func TestShapeNeedsEvidence(t *testing.T) {
 	table := tableOf("public", "items", textCol("answer"))
@@ -317,7 +317,8 @@ func TestShapeCodesNeedProof(t *testing.T) {
 		{"status", []string{"ok", "no", "ok", "no", "ok", "no", "ok", "no"}, false, "nullify"},
 		{"country_code", []string{"XY", "ZZ"}, false, "nullify"},
 		{"answer", []string{"AA", "BB", "CC", "DD", "EE", "AA", "BB", "CC"}, false, "nullify"},
-		{"answer", []string{"AA", "BB", "CC", "DD", "EE", "FF", "AA", "BB"}, false, shapeMode},
+		{"answer", []string{"AA", "BB", "CC", "DD", "EE", "FF", "AA", "BB"}, false, "nullify"},
+		{"answer", reviewCodes(30), false, shapeMode},
 		{"health_status", []string{"ok", "no"}, true, "nullify"},
 	} {
 		table := tableOf("public", "items", textCol(tc.column))

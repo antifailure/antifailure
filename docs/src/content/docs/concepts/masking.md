@@ -84,33 +84,32 @@ such as `emial` leaves the real column without your rule.
 
 ### Keep joins working
 
-With `string_remap:shape`, each column starts with its own mapping. Equal
-values match within a group. A foreign key joins the columns on both sides,
-including along a chain. Columns with the same name in different tables
-also share a mapping. So do common pairs such as `customers.code` and
-`orders.customer_code`.
+With `string_remap:shape`, each column gets its own mapping. A declared
+foreign key links both columns, including along a chain. Matching names
+alone do not link columns. This prevents someone who knows one list of
+codes from reading a different list.
 
-A key can be unique in one table and repeat in another. The repeats show
-how often each record is used. Every referencing column must pass the
-privacy checks and have no repeated nonblank keys in the sample.
-Sensitive names rule out shape masking.
-
-Other transforms share a mapping by default. To link columns explicitly,
-use the same transform and set the same `link` on both sides.
+If your app joins two columns without a foreign key, give both rules
+the same `link` in `masking.yaml`. For example, a customer and its billing
+profile can share a code.
 
 ```yaml
-  - table: users
-    column: id
-    transform: uuid_remap
-    link: user
-  - table: orders
-    column: user_id
-    transform: uuid_remap
-    link: user
+rules:
+  - table: public.customers
+    column: code
+    transform: string_remap:shape
+    link: billing
+  - table: public.billing_profiles
+    column: customer_code
+    transform: string_remap:shape
+    link: billing
 ```
 
-If the two sides differ, `af mask plan` refuses a foreign key that does not cascade. A
-join with no foreign key returns nothing, and no error tells you why.
+Equal values match within that group. A repeated key can reveal how often
+a record is used. The plan refuses an explicit shape link if either sample
+has repeats. For foreign keys it checks each referencing column and can
+choose a different replacement for the whole key. Run `af mask plan` to see
+the decision. Other transforms still share a mapping by default.
 
 ### Mask Stripe and other provider ids
 
@@ -164,7 +163,7 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 | Column | What happens |
 | --- | --- |
-| Plain Postgres text, including `varchar`, `char`, `citext` and domains over them | Usually scrambled with `string_remap:shape`. |
+| Plain Postgres text, including `varchar`, `char`, `citext` and domains over them | Scrambled with `string_remap:shape` only when the sample looks like codes and passes the privacy checks. |
 | Long prose, sensitive column names, or too few distinct answers | Usually set to NULL where allowed. Otherwise replaced with made up text of the same length. |
 | Text in a unique index | Scrambled in place only when Postgres estimates at most 200,000 rows. With a larger or unknown estimate, `string_remap` can change the length and turn digits into letters. |
 | JSON | Replaced with empty JSON. |
@@ -183,11 +182,19 @@ which rows held equal values. Letters keep their case and digits stay digits.
 Signs and leading zeros stay. A lone `0` stays `0`. NULL stays NULL and an empty string stays empty.
 Some values, such as punctuation alone, have no other possible spelling.
 
-The plan needs at least eight rows with text and six different answers.
-At least half the answers must be distinct. The comparison ignores case
-and spaces at either end. Even when every answer has the same length,
-how often it occurs can give it away. A sensitive name such as
-`blood_type` also rules out scrambling.
+The sample must contain at least 30 nonblank rows. At least 98% must look
+like codes. A code has a digit and no spaces, like `ORD-10023`. One unusual
+value in 50 can still expose a bad cast.
+
+At least half the answers must be distinct. No answer may occur in more
+than 10% of the rows. Counts ignore case and spaces at either end. Even
+answers of equal length can give away their meaning by how often they occur.
+
+The plan also checks column names against a fixed, mostly English list
+of sensitive words. It includes some German, French, Spanish, Italian,
+Portuguese and Dutch words. It cannot recognize every name. Built in rules
+also recognize spellings such as `firstName` for `first_name`. Use the actual
+column name in your own rules.
 
 The plan checks saved `string_remap:shape` rules again each time. If it
 cannot get a sample, it uses the more cautious replacement. Run

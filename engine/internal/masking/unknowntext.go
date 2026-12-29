@@ -51,7 +51,7 @@ func replaceUnknown(a *Assignment, c, cc ColumnInfo, prober CheckProber, keepChu
 			if keepChunks {
 				reason = " " + chunkedWhy
 			} else {
-				reason = hideShape(a.Table, c, prober)
+				reason = hideShape(a, c, prober)
 			}
 			if reason == "" {
 				why := "it is masked. " + shapeWhy
@@ -123,13 +123,14 @@ type shapeSampler interface {
 
 // Keep the old treatment for prose and shapes that can still look like
 // personal data after masking. No sample leaves the planner.
-func hideShape(t Table, c ColumnInfo, p CheckProber) string {
+func hideShape(a *Assignment, c ColumnInfo, p CheckProber) string {
+	t := a.Table
 	const prose = " This column looks like prose."
 	const private = " Keeping the format could make the replacement look like personal data."
 	if privateTextName(c.Name) {
 		return " The column name suggests sensitive personal information."
 	}
-	name := strings.ToLower(c.Name)
+	name := snakeName(c.Name)
 	proseName := strings.HasSuffix(name, "_notes") || name == "logs" || name == "blurb"
 	const tooSmall = " Too few rows contain text to check the format."
 	if proseName {
@@ -149,11 +150,14 @@ func hideShape(t Table, c ColumnInfo, p CheckProber) string {
 		return " The column could not be sampled, so its format is hidden."
 	}
 
+	stats := shapeCounts(values)
+	a.shapeRepeated = stats.rows != stats.distinct
 	for _, v := range values {
 		if v == nil {
 			continue
 		}
-		if n := utf8.RuneCountInString(*v); n >= 512 || n >= 160 && len(strings.Fields(*v)) >= 12 {
+		// Prose need not have spaces between its words.
+		if utf8.RuneCountInString(*v) >= 160 {
 			return prose
 		}
 		// Even a reserved address would look real after changing its domain.
@@ -161,19 +165,24 @@ func hideShape(t Table, c ColumnInfo, p CheckProber) string {
 			return private
 		}
 	}
-	rows, distinct := shapeCounts(values)
-	if rows < shapeSampleMinimum {
+	if stats.rows < shapeSampleMinimum {
 		return tooSmall
 	}
 	// Even one repeated child key discloses how often its parent occurs.
-	if rows != distinct {
+	if a.shapeRepeated {
 		for _, ref := range keysOf(Assignment{Table: t, Column: c}) {
 			if hasColumn(ref.ChildColumns, c.Name) {
 				return " A repeated foreign key would reveal how often a record is used."
 			}
 		}
 	}
-	if fewValues(rows, distinct) {
+	if stats.mostCommon*100 > maxAnswerPercent*stats.rows {
+		return " One answer occurs in more than 10 percent of the sample. Its frequency could reveal it on a short list."
+	}
+	if stats.nonCodes*100 > maxNonCodePercent*stats.rows {
+		return " Too many sampled values lack a digit or contain spaces. They could be names or prose."
+	}
+	if fewValues(stats) {
 		return " Length or frequency could reveal an answer from a short list."
 	}
 	return ""

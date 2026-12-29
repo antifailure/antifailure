@@ -5,14 +5,23 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
-// Require at least one page sample worth of usable rows. A list of five
-// choices was already too small. On larger samples also count repeats.
-const shapeSampleMinimum = 8
+const (
+	shapeSampleMinimum = 30
+	// Allow one malformed code in fifty so a cast can still expose it.
+	// At the minimum sample size every value must look like a code.
+	maxNonCodePercent = 2
+	maxAnswerPercent  = 10
+)
 
-func shapeCounts(values []*string) (rows, distinct int) {
-	seen := map[string]bool{}
+type shapeStats struct{ rows, distinct, mostCommon, nonCodes int }
+
+func shapeCounts(values []*string) shapeStats {
+	var stats shapeStats
+	counts := map[string]int{}
 	for _, v := range values {
 		if v == nil {
 			continue
@@ -21,46 +30,89 @@ func shapeCounts(values []*string) (rows, distinct int) {
 		if word == "" {
 			continue
 		}
-		rows++
-		seen[word] = true
+		stats.rows++
+		counts[word]++
+		stats.mostCommon = max(stats.mostCommon, counts[word])
+		if strings.IndexFunc(*v, unicode.IsSpace) >= 0 || strings.IndexFunc(*v, unicode.IsDigit) < 0 {
+			stats.nonCodes++
+		}
 	}
-	return rows, len(seen)
+	stats.distinct = len(counts)
+	return stats
 }
 
-func fewValues(rows, distinct int) bool {
-	return distinct <= 5 || 2*distinct < rows
+func fewValues(s shapeStats) bool {
+	return s.distinct <= 5 || 2*s.distinct < s.rows
 }
 
 var privateWords = setOf(`health healthcare medical medicine diagnosis diagnoses diagnosed diagnostic religious religion religions faith
  politics political politician sex sexual sexuality gender origin origins ethnic ethnicity ethnicities criminal conviction convictions
  union unions unionized unionised income salary race races racial disability disabilities disabled marital nationality nationalities citizen citizens
- citizenship pregnant pregnancy pregnancies medication medications allergy allergies allergic blood hiv genetic genetics
- biometric biometrics caste tribe tribal immigration immigrant veteran veterans`)
+ citizenship pregnant pregnancy pregnancies medication medications allergy allergies allergic blood bloodtype bloodgroup hiv genetic genetics
+ biometric biometrics caste tribe tribal immigration immigrant veteran veterans
+ surname firstname lastname fullname dob birth birthday birthplace street address
+ symptom symptoms prescription prescriptions disease diseases dx disorder disorders treatment treatments
+ condition conditions illness illnesses hivstatus hivpositive drug drugs therapy dosage vaccine vaccination
+ krankheit gesundheit gehalt rezept medikament behinderung schwangerschaft
+ sante maladie ordonnance medicament salaire grossesse symptome
+ salud enfermedad receta medicamento sueldo embarazo sintomas
+ salute malattia prescrizione farmaco stipendio gravidanza sintomi
+ saude doenca prescricao remedio salario gravidez sintomas
+ gezondheid ziekte recept medicijn zwangerschap symptomen`)
 
-// Match whole words, including the boundaries in patientHIVStatus.
-func privateTextName(name string) bool {
+var personNames = setOf(`patient customer contact user employee client member person resident
+ guest staff owner sender recipient student doctor nurse subscriber buyer seller
+ parent child spouse beneficiary applicant author participant`)
+
+// Long stems also cover names folded to one word by Postgres. Short
+// words such as race, sex and HIV must have boundaries.
+var sensitiveStems = strings.Fields(`medical health marital sexual religio ethnic diagnos disabilit pregnan
+ medicat allerg nationality surname firstname lastname fullname dateofbirth birthdate
+ street address hivstatus hivpositive patientname customername contactname symptom prescription disease krankheit gesundheit malattia enfermedad salari`)
+
+// Use the same spelling for built-in matching and the private word list.
+// Keep the catalog spelling for user rules and for every database query.
+func snakeName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return r
+	}, norm.NFD.String(name))
 	letters := []rune(name)
-	start := 0
+	var b strings.Builder
+	separator := false
+	for i, r := range letters {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			separator = b.Len() > 0
+			continue
+		}
+		if i > 0 && unicode.IsUpper(r) && (unicode.IsLower(letters[i-1]) || unicode.IsDigit(letters[i-1]) ||
+			unicode.IsUpper(letters[i-1]) && i+1 < len(letters) && unicode.IsLower(letters[i+1])) {
+			separator = true
+		}
+		if separator {
+			b.WriteByte('_')
+			separator = false
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
+}
+
+func privateTextName(name string) bool {
+	normalized := snakeName(name)
 	prev := ""
-	for i := 0; i <= len(letters); i++ {
-		end := i == len(letters) || !unicode.IsLetter(letters[i])
-		if !end {
-			startsWord := i > start && unicode.IsUpper(letters[i]) &&
-				(unicode.IsLower(letters[i-1]) || i+1 < len(letters) && unicode.IsLower(letters[i+1]))
-			if !startsWord {
-				continue
-			}
+	for _, word := range strings.Split(normalized, "_") {
+		if privateWords[word] || prev == "party" && word == "affiliation" || word == "name" && personNames[prev] {
+			return true
 		}
-		if i > start {
-			word := strings.ToLower(string(letters[start:i]))
-			if privateWords[word] || prev == "party" && word == "affiliation" {
-				return true
-			}
-			prev = word
-		}
-		start = i
-		if end {
-			start++
+		prev = word
+	}
+	compact := strings.ReplaceAll(normalized, "_", "")
+	for _, stem := range sensitiveStems {
+		if strings.Contains(compact, stem) {
+			return true
 		}
 	}
 	return false

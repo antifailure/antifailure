@@ -24,37 +24,33 @@ func TestPlainTextMigrationParity(t *testing.T) {
 	// Row 3 breaks just the migration under test. Vary the other values
 	// enough to avoid the privacy fallback for a short list of choices.
 	cases := []struct{ name, typ, rows, change, state string }{
-		{"required", "text", "(1,''),(2,'A'),(3,NULL),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v SET NOT NULL", "23502"},
+		{"required", "text", "(1,''),(2,'A1'),(3,NULL),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v SET NOT NULL", "23502"},
 		{"convert", "varchar(12)", "(1,'+0012'),(2,'-2147483648'),(3,'12a'),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v TYPE integer USING v::integer", "22P02"},
 		{"decimals", "text", "(1,'-0012.40'),(2,'+.9'),(3,'1Q2'),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v TYPE numeric USING v::numeric", "22P02"},
 		{"overflowing", "text", "(1,'2147483647'),(2,'-2147483648'),(3,'2147483648'),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v TYPE integer USING v::integer", "22003"},
-		{"shorten", "text NOT NULL", "(1,'世界'),(2,'a'),(3,'世界中'),(4,'b'),(5,'c'),(6,'d')", "ALTER COLUMN v TYPE varchar(2)", "22001"},
-		{"distinct_codes", "ticket", "(1,'AB'),(2,'AC'),(3,'AB')", "ADD UNIQUE (v)", "23505"},
-		{"case_fold", "label", "(1,'Aa'),(2,'Bb'),(3,'aA')", "ADD UNIQUE (v)", "23505"},
+		{"shorten", "text NOT NULL", "(1,'世1'),(2,'a1'),(3,'世1中'),(4,'b1'),(5,'c1'),(6,'d1')", "ALTER COLUMN v TYPE varchar(2)", "22001"},
+		{"distinct_codes", "ticket", "(1,'AB1'),(2,'AC2'),(3,'AB1')", "ADD UNIQUE (v)", "23505"},
+		{"case_fold", "label", "(1,'Aa1'),(2,'Bb2'),(3,'aA1')", "ADD UNIQUE (v)", "23505"},
 		{"pattern", "char(5)", "(1,'AB-12'),(2,'XY-00'),(3,'Aa-44')", `ADD CHECK (v ~ '^[A-Z]{2}-[0-9]{2}$')`, "23514"},
-		{"joined", "varchar(1)", "(1,'1'),(2,'7'),(3,'X')", "ADD FOREIGN KEY (v) REFERENCES %s.parent (v)", "23503"},
+		{"joined", "varchar(2)", "(1,'1'),(2,'7'),(3,'X9')", "ADD FOREIGN KEY (v) REFERENCES %s.parent (v)", "23503"},
 	}
 	for _, schema := range []string{"original", "masked"} {
 		// The entire digit domain is occupied, so some rows must move twice.
-		_, err := conn.Exec(ctx, fmt.Sprintf(`CREATE TABLE %s.parent (v varchar(1) PRIMARY KEY);
-    INSERT INTO %s.parent SELECT i::text FROM generate_series(0,9) i;
+		_, err := conn.Exec(ctx, fmt.Sprintf(`CREATE TABLE %s.parent (v varchar(2) PRIMARY KEY);
+    INSERT INTO %s.parent SELECT i::text FROM generate_series(0,99) i;
     CREATE TABLE %s.check_now (id integer PRIMARY KEY, v text CHECK (v ~ '^[A-Z][0-9]$'));
-    INSERT INTO %s.check_now VALUES (1,'A7'),(2,NULL),(3,'B1'),(4,'C2'),(5,'D3'),(6,'E4'),(7,'F5'),(8,'G6'),(9,'H7');`, schema, schema, schema, schema))
+    INSERT INTO %s.check_now VALUES (1,'A7'),(2,NULL),(3,'B1'),(4,'C2'),(5,'D3'),(6,'E4'),(7,'F5'),(8,'G6'),(9,'H7');
+    INSERT INTO %s.check_now SELECT 10+i,chr(75+i/10)||(i%%10)::text FROM generate_series(0,39) i;`, schema, schema, schema, schema, schema))
 		require.NoError(t, err)
 		for _, tc := range cases {
 			table := schema + "." + tc.name
 			// Keep row 3 as the single counterexample. Supply enough real
 			// rows to exercise the shape decision as well as the migration.
-			extra := "(8,'8'),(9,'9'),(10,'10'),(11,'11')"
-			switch tc.name {
-			case "pattern":
-				extra = "(8,'BC-01'),(9,'CD-02'),(10,'DE-03'),(11,'EF-04'),(12,'FG-05')"
-			case "joined":
-				extra = "(8,'2'),(9,'3'),(10,'4'),(11,'5'),(12,'6')"
-			case "distinct_codes", "case_fold":
-				extra = "(8,'CD'),(9,'DE'),(10,'EF'),(11,'FG'),(12,'GH'),(13,'HI')"
+			extra := "i::text"
+			if tc.name == "pattern" {
+				extra = "'CD-'||i::text"
 			}
-			_, err = conn.Exec(ctx, "CREATE TABLE "+table+" (id integer PRIMARY KEY, v "+tc.typ+"); INSERT INTO "+table+" VALUES "+tc.rows+","+extra)
+			_, err = conn.Exec(ctx, "CREATE TABLE "+table+" (id integer PRIMARY KEY, v "+tc.typ+"); INSERT INTO "+table+" VALUES "+tc.rows+"; INSERT INTO "+table+" SELECT i,"+extra+" FROM generate_series(10,79) i")
 			require.NoError(t, err)
 		}
 	}
@@ -69,7 +65,10 @@ func TestPlainTextMigrationParity(t *testing.T) {
 		}
 	}
 	require.Len(t, tables, len(cases)+2)
-	rs, err := masking.NewRuleSet(nil)
+	rs, err := masking.NewRuleSet([]masking.Rule{
+		{Table: "masked.parent", Column: "v", Transform: shapeMode, Link: "join_inputs"},
+		{Table: "masked.joined", Column: "v", Transform: shapeMode, Link: "join_inputs"},
+	})
 	require.NoError(t, err)
 	first := rs.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables)
 	for _, a := range first {
@@ -85,7 +84,7 @@ func TestPlainTextMigrationParity(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.Refused)
 	require.Equal(t, int64(1), queryOne(t, conn, "SELECT count(*) FROM masked.check_now WHERE id=1 AND v IS NOT NULL AND v <> 'A7'"))
-	require.Equal(t, int64(8), queryOne(t, conn, "SELECT count(*) FROM masked.check_now m JOIN original.check_now o USING (id) WHERE m.v <> o.v"))
+	require.Equal(t, int64(48), queryOne(t, conn, "SELECT count(*) FROM masked.check_now m JOIN original.check_now o USING (id) WHERE m.v <> o.v"))
 	require.Equal(t, int64(10), queryOne(t, conn, "SELECT count(*) FROM masked.parent WHERE v ~ '^[0-9]$'"))
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,10 +123,10 @@ func TestPlainTextMigrationParity(t *testing.T) {
 func TestPlainTextUniqueSwaps(t *testing.T) {
 	ctx := t.Context()
 	conn, done := openLiveDatabase(t, `
- CREATE TABLE keyed (id integer PRIMARY KEY, v char(1) UNIQUE);
- CREATE TABLE keyless (n integer NOT NULL, v varchar(1) UNIQUE);
- CREATE TABLE guarded (id integer PRIMARY KEY, v varchar(1) UNIQUE CHECK (v ~ '^[a-z]$'));
- INSERT INTO keyed SELECT i,chr(96+i) FROM generate_series(1,26) i;
+ CREATE TABLE keyed (id integer PRIMARY KEY, v char(2) UNIQUE);
+ CREATE TABLE keyless (n integer NOT NULL, v varchar(2) UNIQUE);
+ CREATE TABLE guarded (id integer PRIMARY KEY, v varchar(2) UNIQUE CHECK (v ~ '^[a-z][0-9]$'));
+ INSERT INTO keyed SELECT i,chr(97+i/10)||(i%10)::text FROM generate_series(0,259) i;
  INSERT INTO keyless SELECT * FROM keyed;
  INSERT INTO guarded SELECT * FROM keyed;
  ANALYZE keyed; ANALYZE keyless; ANALYZE guarded;`)
@@ -152,7 +151,7 @@ func TestPlainTextUniqueSwaps(t *testing.T) {
 			// All permitted values are occupied. No intermediate value is legal.
 			require.ErrorContains(t, err, "public.guarded.v")
 			require.NotContains(t, err.Error(), "violates check constraint")
-			require.Equal(t, int64(26), queryOne(t, conn, "SELECT count(*) FROM guarded WHERE v=chr(96+id)"))
+			require.Equal(t, int64(260), queryOne(t, conn, "SELECT count(*) FROM guarded WHERE v=(chr(97+id/10)||(id%10)::text)"))
 			continue
 		}
 		require.NoError(t, err)
@@ -160,7 +159,7 @@ func TestPlainTextUniqueSwaps(t *testing.T) {
 		if name == "keyless" {
 			id = "n"
 		}
-		require.Equal(t, int64(26), queryOne(t, conn, "SELECT count(DISTINCT v) FROM "+name+" WHERE v ~ '^[a-z]$' AND v<>chr(96+"+id+")"))
+		require.Equal(t, int64(260), queryOne(t, conn, "SELECT count(DISTINCT v) FROM "+name+" WHERE v ~ '^[a-z][0-9]$' AND v<>(chr(97+"+id+"/10)||("+id+"%10)::text)"))
 	}
 }
 
@@ -229,6 +228,11 @@ func TestPlainTextUnknownEstimateKeepsCheckpoints(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(19), findTable(catalog, "parts").Rows)
 	require.Equal(t, int64(9), findTable(catalog, "items").Rows)
+	require.Equal(t, "string_remap", assignIn(t, nil, masking.NewPostgresProber(conn), catalog, "public", "items", "sku").Transform)
+	_, err = conn.Exec(ctx, "UPDATE items SET sku=id::text; INSERT INTO items SELECT i,i::text FROM generate_series(10,40) i; ANALYZE items")
+	require.NoError(t, err)
+	catalog, err = masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
 	require.Equal(t, shapeMode, assignIn(t, nil, masking.NewPostgresProber(conn), catalog, "public", "items", "sku").Transform)
 }
 
@@ -238,7 +242,7 @@ func TestPlainTextStaleEstimateStopsBeforeWriting(t *testing.T) {
 	ctx := t.Context()
 	conn, done := openLiveDatabase(t, `
  CREATE TABLE expanding (id int PRIMARY KEY, sku text UNIQUE) WITH (autovacuum_enabled=false);
- INSERT INTO expanding SELECT i,i::text FROM generate_series(1,8) i;
+ INSERT INTO expanding SELECT i,i::text FROM generate_series(1,30) i;
  ANALYZE expanding;`)
 	defer done()
 	catalog, err := masking.ReadCatalog(ctx, conn)
@@ -249,7 +253,7 @@ func TestPlainTextStaleEstimateStopsBeforeWriting(t *testing.T) {
 	plan := masking.BuildPlan(tables, rs.Probing(masking.NewPostgresProber(conn)).Assign(tables), "test")
 	require.True(t, plan.Runnable())
 	require.Equal(t, shapeMode, plan.Tables[0].Columns[0].Transform)
-	_, err = conn.Exec(ctx, "INSERT INTO expanding SELECT n, n::text FROM generate_series(9,200001) n")
+	_, err = conn.Exec(ctx, "INSERT INTO expanding SELECT n, n::text FROM generate_series(31,200001) n")
 	require.NoError(t, err)
 	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
 	require.NoError(t, err)
@@ -266,8 +270,8 @@ func TestShapeSamplingPartitionsAndSparseEnds(t *testing.T) {
  CREATE TABLE samples_a PARTITION OF samples FOR VALUES FROM (1) TO (5001);
  CREATE TABLE samples_b PARTITION OF samples FOR VALUES FROM (5001) TO (10001);
  INSERT INTO samples SELECT i,
-   CASE WHEN i BETWEEN 100 AND 110 THEN 'head-'||i END,
-   CASE WHEN i BETWEEN 9900 AND 9910 THEN 'tail-'||i END,
+   CASE WHEN i BETWEEN 100 AND 131 THEN 'head-'||i END,
+   CASE WHEN i BETWEEN 9900 AND 9931 THEN 'tail-'||i END,
    CASE WHEN i BETWEEN 6800 AND 8200 THEN repeat('private words ',20) ELSE 'code-'||i END,
    CASE WHEN i BETWEEN 100 AND 106 THEN 'short-'||i END
  FROM generate_series(1,10000) i;
@@ -301,8 +305,8 @@ func TestShapeSamplingPartitionsAndSparseEnds(t *testing.T) {
 	require.NoError(t, err)
 	_, err = exec.Apply(ctx, conn, plan)
 	require.NoError(t, err)
-	require.Equal(t, int64(11), queryOne(t, conn, "SELECT count(head) FROM samples WHERE many IS NULL AND sparse IS NULL"))
-	require.Equal(t, int64(11), queryOne(t, conn, "SELECT count(tail) FROM samples WHERE many IS NULL AND sparse IS NULL"))
+	require.Equal(t, int64(32), queryOne(t, conn, "SELECT count(head) FROM samples WHERE many IS NULL AND sparse IS NULL"))
+	require.Equal(t, int64(32), queryOne(t, conn, "SELECT count(tail) FROM samples WHERE many IS NULL AND sparse IS NULL"))
 	_, err = conn.Exec(ctx, `CREATE TYPE ticket_state AS ENUM ('open','closed');
  ALTER TABLE codes ADD CHECK (country_code IN ('US','GB') AND currency IN ('USD','GBP'));
  SELECT status::ticket_state FROM codes;`)

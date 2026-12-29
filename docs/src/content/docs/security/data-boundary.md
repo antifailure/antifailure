@@ -492,16 +492,19 @@ that the boundary moved.
 
 ### Masking and its check are not equals
 
-When no rule names a plain Postgres text column, Antifailure usually
-scrambles its letters and digits. A reader can still see the length,
+Antifailure only scrambles plain Postgres text in place when a sample
+looks like codes. At least 30 rows must contain text. At least 98% of
+those values must contain a digit and no spaces. A reader can still see the length,
 punctuation and which rows are equal. Signs and leading zeros stay visible.
 Punctuation alone can stay unchanged.
 
 A reader who knows the possible answers can sometimes guess the original.
 For example, yes is longer than no. Even answers of equal length can be
-recognizable by how often they occur. The planner checks for short lists,
-long prose and sensitive names. A missing or small sample rules out
-scrambling. The check also applies to saved rules for this transform.
+recognizable by how often they occur. The planner checks for short lists
+and frequent answers. It also checks column names against a fixed list
+of sensitive words, mostly in English. A sample can miss a value and
+the list can miss a name. The checks also apply to saved shape rules.
+Only foreign keys and explicit links share a shape mapping.
 Even made up prose keeps the length. To empty a nullable column, set
 `transform: nullify` in its rule and refresh the copy.
 

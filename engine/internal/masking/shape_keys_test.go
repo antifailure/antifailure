@@ -75,7 +75,9 @@ func (p keyProbe) Sample(ctx context.Context, t Table, c ColumnInfo, n int) ([]*
 	case "currency":
 		return []*string{str("USD")}, nil
 	case "one_repeat":
-		return []*string{str("a"), str("b"), str("c"), str("d"), str("e"), str("f"), str("g"), str("a")}, nil
+		values, err := p.shapeTestProbe.Sample(ctx, t, c, n)
+		values[1] = values[0]
+		return values, err
 	case "repeats":
 		return []*string{str("x"), str("x"), str("x"), str("x"), str("x"), str("x"), str("x"), str("y")}, nil
 	case "sparse":
@@ -151,8 +153,8 @@ func TestShapeLinkGroups(t *testing.T) {
 		match             bool
 	}{
 		{"independent", "sku", "item_ref", false}, {"declared", "code", "p_ref", true},
-		{"chain", "code", "upstream", true}, {"same", "status", "status", true},
-		{"convention", "code", "customer_code", true}, {"near", "code", "customer_codes", false},
+		{"chain", "code", "upstream", true}, {"same", "status", "status", false},
+		{"convention", "code", "customer_code", false}, {"near", "code", "customer_codes", false},
 		{"explicit", "serial", "item_ref", true}, {"sensitive", "medication", "profile_text", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -197,16 +199,17 @@ func TestShapeLinkGroups(t *testing.T) {
 	}
 }
 
-func TestShapeNameBridgeAndDraft(t *testing.T) {
+func TestShapeNamesStaySeparateAfterDraft(t *testing.T) {
 	p, m, c := shapeTable("customers", "code"), shapeTable("orders", "customer_code"), shapeTable("archive", "customer_code")
 	for _, tables := range [][]Table{{p, m, c}, {c, m, p}} {
 		as := dpAssign(t, tables, nil, true)
 		require.NotEmpty(t, as[0].Link)
-		require.Equal(t, as[0].Link, as[1].Link)
-		require.Equal(t, as[0].Link, as[2].Link)
+		require.NotEqual(t, as[0].Link, as[1].Link)
+		require.NotEqual(t, as[0].Link, as[2].Link)
+		require.NotEqual(t, as[1].Link, as[2].Link)
 		rules := DraftRules(tables, as)
 		for _, r := range rules {
-			require.Empty(t, r.Link, "do not freeze inferred links")
+			require.Empty(t, r.Link, "do not write an implicit mapping as a shared link")
 		}
 		again := dpAssign(t, tables, rules, true)
 		for i := range as {
