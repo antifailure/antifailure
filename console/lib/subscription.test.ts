@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ENDED_STATUSES, currentSubscription, planPriceNote } from "./subscription.ts";
+import { ENDED_STATUSES, currentSubscription, planLimit, planPriceNote } from "./subscription.ts";
 
 const monthly = { amount: 50000, currency: "usd", interval: "month", intervalCount: 1 } as const;
 
@@ -68,4 +68,15 @@ test("the Plan page decides between managing and subscribing on the current subs
   // showed Manage and Cancel and hid every Subscribe button.
   assert.equal(/\{data\.billing\.subscription \? \(\s*<div className="grid/.test(page), false);
   assert.ok(/\{current \? \(\s*<div className="grid/.test(page));
+});
+
+test("a refusal by the plan offers the plans, and another refusal does not", () => {
+  // The sentences are the server's, from entitlements.ts, whose tests hold the words.
+  for (const said of [
+    "This organization is holding 3 of 3 app copies on the free plan. Delete one, or change the plan. Nothing that already exists was removed.",
+    "Lower runtime.ttl in antifailure.yaml, or ask an owner of this organization to change the plan. Nothing was created and nothing was removed.",
+    "Withdraw an invitation, remove a member, or change the plan. Nobody was removed.",
+  ]) assert.equal(planLimit(said), true, said);
+  assert.equal(planLimit("GitHub did not answer. Try again."), false);
+  assert.equal(planLimit(null), false);
 });

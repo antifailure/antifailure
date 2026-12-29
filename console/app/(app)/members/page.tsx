@@ -5,6 +5,7 @@ import { mutate, query, useApi } from "@/lib/api";
 import { manageableLogin, memberKey, memberLabel } from "@/lib/member-identity";
 import { withoutRemoved, type Removed } from "@/lib/members-view";
 import { useSessionContext } from "@/components/session";
+import { PlanLimit } from "@/components/PlanLimit";
 import { may } from "@/lib/roles";
 import {
   Badge,
@@ -164,7 +165,7 @@ function Invite({ csrf, onSent }: { csrf: string; onSent: () => void }) {
       }}
     >
       <div className="w-full max-w-[300px]">
-        <Field label="Email address" error={error}>
+        <Field label="Email address">
           <input
             type="email"
             value={email}
@@ -193,6 +194,12 @@ function Invite({ csrf, onSent }: { csrf: string; onSent: () => void }) {
       <Button type="submit" variant="primary" disabled={email.trim().length < 3} busy={busy}>
         Send invitation
       </Button>
+      {error ? (
+        <div className="w-full">
+          <p role="alert" className="max-w-[74ch] text-[12px] leading-5 text-fail">{error}</p>
+          <PlanLimit message={error} />
+        </div>
+      ) : null}
     </form>
   );
 }

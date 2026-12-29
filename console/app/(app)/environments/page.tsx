@@ -8,6 +8,7 @@ import { mutate, query, useApi, usePages } from "@/lib/api";
 import { may } from "@/lib/roles";
 import { describeSetup, stillConnecting, type RepositorySetup } from "@/lib/setup";
 import { useSessionContext } from "@/components/session";
+import { PlanLimit } from "@/components/PlanLimit";
 import { More } from "@/components/pagination";
 import {
   Badge,
@@ -458,9 +459,12 @@ function Create({ onRequested }: { onRequested: () => void }) {
                 </Button>
               </div>
               {error ? (
-                <p role="alert" className="mt-2.5 text-[12px] leading-5 text-fail">
-                  {error}
-                </p>
+                <>
+                  <p role="alert" className="mt-2.5 text-[12px] leading-5 text-fail">
+                    {error}
+                  </p>
+                  <PlanLimit message={error} />
+                </>
               ) : (
                 <>
                   <p role={asked ? "status" : undefined} className="mt-2.5 text-[12px] leading-5 text-dim">
