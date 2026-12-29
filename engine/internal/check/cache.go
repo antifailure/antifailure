@@ -705,7 +705,9 @@ func (r *Runner) envRefusal(s Spec) string {
 		for _, secret := range slices.Sorted(maps.Keys(r.RefusedBy)) {
 			if isRefusedName(name, []string{secret}) {
 				return fmt.Sprintf(
-					"the check names %s in env, which is a secret in %s on the base branch, so it was not run", name, r.RefusedBy[secret])
+					"the check names %s in env, which %s on the base branch uses as a secret or without a value, so it was not run; "+
+						"give the check a variable with a name of its own, or give this one a value in that file if it is no secret",
+					name, r.RefusedBy[secret])
 			}
 		}
 		if isRefusedName(name, r.Refused) || DeclaredEnvRefused(name) {

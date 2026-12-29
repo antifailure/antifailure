@@ -250,6 +250,20 @@ func ReadSecretEnvNames(data []byte, displayPath string) ([]string, error) {
 	return SecretEnvNames(m), nil
 }
 
+// ReadCheckEnvNames returns the names that the checks of a manifest list in env. The
+// bytes need not be a valid manifest, as for ReadSecretEnvNames.
+func ReadCheckEnvNames(data []byte, displayPath string) ([]string, error) {
+	m, _, err := decode(data, displayPath)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, c := range m.Checks {
+		names = append(names, c.Env...)
+	}
+	return names, nil
+}
+
 // decode reads manifest bytes and nothing else. The document comes with it for the
 // line numbers of what validate finds.
 func decode(data []byte, displayPath string) (*schema.Manifest, *yaml.Node, error) {
