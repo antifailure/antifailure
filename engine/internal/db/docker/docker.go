@@ -31,6 +31,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/lock"
@@ -1213,7 +1214,7 @@ func (p *Provider) freePort(ctx context.Context) (int, error) { return p.ports.F
 func (p *Provider) AttachToNetwork(ctx context.Context, ref, networkID, alias string) (int, error) {
 	insp, err := p.cli.ContainerInspect(ctx, ref, client.ContainerInspectOptions{})
 	if err != nil {
-		return 0, aferrors.Wrap(err, aferrors.AFDB004, "env", ref)
+		return 0, pgcopy.Unreachable("the app copy's database", fmt.Errorf("inspect the container with Docker: %w", err))
 	}
 	if insp.Container.Config == nil || !dockerutil.IsOurs(insp.Container.Config.Labels) {
 		return 0, fmt.Errorf("%w: container %s", dockerutil.ErrNotOurs, dockerutil.ShortID(ref))
@@ -1236,7 +1237,7 @@ func (p *Provider) AttachToNetwork(ctx context.Context, ref, networkID, alias st
 			},
 		})
 		if err != nil && !strings.Contains(err.Error(), "already exists") {
-			return 0, aferrors.Wrap(err, aferrors.AFDB004, "env", ref)
+			return 0, pgcopy.Unreachable("the app copy's database", fmt.Errorf("connect the container to the network with Docker: %w", err))
 		}
 	}
 	// The port inside the network, which is Postgres's own rather than the

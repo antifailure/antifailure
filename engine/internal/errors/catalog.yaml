@@ -552,6 +552,14 @@ errors:
     retryable: false
     exit_code: 1
 
+  - code: AF-DB-052
+    area: DB
+    message: "Antifailure could not reach {target} ({detail})."
+    next_step: "Run the command again. If it fails again, check that the database is running and that this machine can reach it."
+    docs: providers/databases
+    retryable: false
+    exit_code: 5
+
   # Masking
   - code: AF-MSK-001
     area: MSK
@@ -1642,6 +1650,14 @@ errors:
     docs: concepts/workloads
     retryable: true
     exit_code: 9
+
+  - code: AF-WLD-015
+    area: WLD
+    message: "Antifailure could not write the result file at {path} ({detail})."
+    next_step: "Choose an existing folder where you can create files."
+    docs: concepts/workloads
+    retryable: false
+    exit_code: 1
 
   # Extensions. A defect in the BUILD rather than in the repository being
   # worked on: something registered a provider, a store or an emulator through

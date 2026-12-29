@@ -164,7 +164,7 @@ func TestTeardownLooksThroughTheAccountOnlyForABranchThisCheckoutBegan(t *testin
 func TestOnlyACreateThatMadeNothingIsClosedWhenItFails(t *testing.T) {
 	for code, made := range map[aferrors.Code]bool{
 		aferrors.AFDB004: false, aferrors.AFDB006: false, aferrors.AFDB051: false, aferrors.AFMSK001: false,
-		aferrors.AFDB002: true,
+		aferrors.AFDB002: true, aferrors.AFDB052: true,
 	} {
 		require.Equal(t, !made, refusedBeforeMaking(aferrors.Coded(code, "test")), code)
 	}
