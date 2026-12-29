@@ -1,7 +1,6 @@
 package masking
 
 import (
-	"errors"
 	"regexp"
 	"strings"
 	"unicode"
@@ -17,11 +16,33 @@ const (
 	maxAnswerPercent  = 10
 )
 
-type shapeStats struct{ rows, distinct, mostCommon, nonCodes int }
+// The prefix and separator are independently optional. Check the original
+// spelling before trimming, folding case or normalizing Unicode.
+var numberedCode = regexp.MustCompile(`^([A-Z]{1,6}|[a-z]{1,6})?[-_/#]?[0-9]{1,12}([-/][0-9]{1,6})?$`)
+
+type shapeStats struct{ rows, distinct, mostCommon, nonCodes, prefixes, rare int }
+
+// Count what a reader can see, including case, width and each separator.
+func codePattern(code string) string {
+	pattern := []byte(code)
+	for i, b := range pattern {
+		switch {
+		case 'a' <= b && b <= 'z':
+			pattern[i] = 'a'
+		case 'A' <= b && b <= 'Z':
+			pattern[i] = 'A'
+		case '0' <= b && b <= '9':
+			pattern[i] = '0'
+		}
+	}
+	return string(pattern)
+}
 
 func shapeCounts(values []*string) shapeStats {
 	var stats shapeStats
 	counts := map[string]int{}
+	prefixes := map[string]bool{}
+	patterns := map[string]int{}
 	for _, v := range values {
 		if v == nil {
 			continue
@@ -33,10 +54,20 @@ func shapeCounts(values []*string) shapeStats {
 		stats.rows++
 		counts[word]++
 		stats.mostCommon = max(stats.mostCommon, counts[word])
-		if strings.IndexFunc(*v, unicode.IsSpace) >= 0 || strings.IndexFunc(*v, unicode.IsDigit) < 0 {
+		match := numberedCode.FindStringSubmatch(*v)
+		if match == nil {
 			stats.nonCodes++
+			continue
+		}
+		prefixes[strings.ToLower(match[1])] = true
+		patterns[codePattern(*v)]++
+	}
+	for _, count := range patterns {
+		if count < 5 {
+			stats.rare += count
 		}
 	}
+	stats.prefixes = len(prefixes)
 	stats.distinct = len(counts)
 	return stats
 }
@@ -46,6 +77,8 @@ func fewValues(s shapeStats) bool {
 }
 
 var privateWords = setOf(`health healthcare medical medicine diagnosis diagnoses diagnosed diagnostic religious religion religions faith
+ pin passcode pay wage wages viral covid covid19 std orientation gay lesbian transgender abortion asylum felon felony
+ smoker smoking suicidal suicide geschlecht konfession familienstand
  politics political politician sex sexual sexuality gender origin origins ethnic ethnicity ethnicities criminal conviction convictions
  union unions unionized unionised income salary race races racial disability disabilities disabled marital nationality nationalities citizen citizens
  citizenship pregnant pregnancy pregnancies medication medications allergy allergies allergic blood bloodtype bloodgroup hiv genetic genetics
@@ -123,7 +156,6 @@ var (
 	stripSeparators    = strings.NewReplacer(" ", "", "-", "")
 	internationalShape = regexp.MustCompile(`\+[1-9](?:[(). -]*[0-9]){7,14}\b`)
 	cardRun            = regexp.MustCompile(`[0-9](?:[ -]?[0-9]){12,}`)
-	errUnsafeShape     = errors.New("masking: no safe replacement with this shape. Empty the column or give it a rule that hides the format")
 )
 
 // The verifier exempts test card prefixes and needs a hint for a
@@ -142,21 +174,21 @@ func unsafeShape(s string) bool {
 }
 
 // On each permutation cycle, delete unsafe entries as both sources and
-// destinations. Each remaining entry has exactly one predecessor. A cap
-// can refuse a value but never gives its successor to a second input.
-func safeShape(key []byte, in string) (*string, error) {
-	if unsafeShape(in) {
-		return nil, errUnsafeShape
+// destinations. Never give a skipped successor to two inputs. A missed
+// value or exhausted search uses the separate letter-only mapping.
+func safeShape(key []byte, in string) (string, bool) {
+	if !numberedCode.MatchString(in) || unsafeShape(in) {
+		return "", false
 	}
 	out := in
 	for i := range remapTries {
 		out = remapShape(key, out)
 		if i > 0 && out == in {
-			return nil, errUnsafeShape
+			return "", false
 		}
 		if !unsafeShape(out) {
-			return str(out), nil
+			return out, true
 		}
 	}
-	return nil, errUnsafeShape
+	return "", false
 }

@@ -32,7 +32,7 @@ const chunkedWhy = "The indexed table is too large for a whole table swap or has
 // replaceUnknown gives a column nothing recognised the replacement its type
 // takes. It returns false for a type that holds no text, which is left to the
 // caller to report.
-func replaceUnknown(a *Assignment, c, cc ColumnInfo, prober CheckProber, keepChunks bool) bool {
+func replaceUnknown(a *Assignment, c, cc ColumnInfo, prober CheckProber, probeKey *Key, keepChunks bool) bool {
 	const because = "No rule names this column, so "
 	set := func(transform, why string) bool {
 		a.Transform, a.Link, a.Suggest = transform, "", ""
@@ -51,7 +51,7 @@ func replaceUnknown(a *Assignment, c, cc ColumnInfo, prober CheckProber, keepChu
 			if keepChunks {
 				reason = " " + chunkedWhy
 			} else {
-				reason = hideShape(a, c, prober)
+				reason = hideShape(a, c, prober, probeKey)
 			}
 			if reason == "" {
 				why := "it is masked. " + shapeWhy
@@ -123,7 +123,7 @@ type shapeSampler interface {
 
 // Keep the old treatment for prose and shapes that can still look like
 // personal data after masking. No sample leaves the planner.
-func hideShape(a *Assignment, c ColumnInfo, p CheckProber) string {
+func hideShape(a *Assignment, c ColumnInfo, p CheckProber, probeKey *Key) string {
 	t := a.Table
 	const prose = " This column looks like prose."
 	const private = " Keeping the format could make the replacement look like personal data."
@@ -136,7 +136,14 @@ func hideShape(a *Assignment, c ColumnInfo, p CheckProber) string {
 	if proseName {
 		return prose
 	}
-	if p == nil {
+	if c.ShapeBlocked {
+		return " The partition key, exclusion constraint or collation rules out keeping the format."
+	}
+	limit, limited := charLimit(c)
+	if limited && limit < remapShort {
+		return " The column is too short for a replacement that hides the format."
+	}
+	if p == nil || probeKey == nil {
 		return " No sample was available to check the format."
 	}
 	var values []*string
@@ -180,10 +187,37 @@ func hideShape(a *Assignment, c ColumnInfo, p CheckProber) string {
 		return " One answer occurs in more than 10 percent of the sample. Its frequency could reveal it on a short list."
 	}
 	if stats.nonCodes*100 > maxNonCodePercent*stats.rows {
-		return " Too many sampled values lack a digit or contain spaces. They could be names or prose."
+		return " Too few sampled values are plain numbered codes. They could be names or prose."
 	}
 	if fewValues(stats) {
 		return " Length or frequency could reveal an answer from a short list."
+	}
+	if stats.prefixes > 3 {
+		return " The codes have too many different prefixes."
+	}
+	maxRarePercent := 5
+	if stats.rows < 100 {
+		maxRarePercent = 20
+	}
+	if stats.rare*100 > maxRarePercent*(stats.rows-stats.nonCodes) {
+		return " Too many codes have a pattern shared by fewer than five rows."
+	}
+
+	// Exercise the same replacement as the writer, including the fallback
+	// for outliers. Do not include any input or output in a plan message.
+	tr := stringRemapTransform{shape: true}
+	col := Column{Link: shapeIdentity(*a)}
+	for _, v := range values {
+		if v == nil {
+			continue
+		}
+		out, err := tr.Apply(probeKey, col, v)
+		if err != nil || out == nil || limited && len(*out) > limit || unsafeShape(*out) {
+			return private
+		}
+		if numberedCode.MatchString(*v) && !numberedCode.MatchString(*out) {
+			return private
+		}
 	}
 	return ""
 }
@@ -192,7 +226,11 @@ var cardShape = regexp.MustCompile(`[0-9]{4}[ -][0-9]{4}[ -][0-9]{4}[ -][0-9]`)
 
 // charLimit is the most characters a column can hold, when its type says so.
 func charLimit(c ColumnInfo) (int, bool) {
-	t := strings.ToLower(strings.TrimSpace(c.SQLType))
+	sqlType := c.SQLType
+	if c.DomainBase != "" {
+		sqlType = c.DomainBase
+	}
+	t := strings.ToLower(strings.TrimSpace(sqlType))
 	for _, prefix := range []string{"character varying(", "character(", "varchar(", "char("} {
 		var n int
 		if strings.HasPrefix(t, prefix) {

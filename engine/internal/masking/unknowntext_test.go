@@ -39,7 +39,7 @@ func TestUnknownText_IsReplacedWhateverItsType(t *testing.T) {
 	}{
 		{masking.ColumnInfo{Type: "text"}, "string_remap:shape"},
 		{masking.ColumnInfo{Type: "character varying", SQLType: "character varying(20)"}, "string_remap:shape"},
-		{masking.ColumnInfo{Type: "character", SQLType: "character(3)"}, "string_remap:shape"},
+		{masking.ColumnInfo{Type: "character", SQLType: "character(3)"}, "free_text"},
 		{masking.ColumnInfo{Type: "USER-DEFINED", SQLType: "public.citext"}, "string_remap:shape"},
 		{masking.ColumnInfo{Type: "USER-DEFINED", SQLType: "handle", Category: "S"}, "string_remap:shape"},
 		{masking.ColumnInfo{Type: "xml"}, "free_text"},

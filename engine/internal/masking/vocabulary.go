@@ -2,10 +2,13 @@ package masking
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
 	_ "time/tzdata" // zone names must resolve on a machine with no zoneinfo, or no zone is ever a member
+
+	"golang.org/x/text/language"
 )
 
 // detectSupabase reports whether a catalog is a Supabase project's: it has
@@ -37,26 +40,73 @@ func vocabularyKind(column string) string {
 	return ""
 }
 
-// vocabularyEvidence is the proof a column is a vocabulary column: every
-// distinct value sampled from it is a member of the set its name stands for. A
-// column with no values, a sample that failed, or one value outside the set is
-// no proof, and the column is treated like any other text column nobody
-// classified. The reason it returns names the set and never a value.
-func vocabularyEvidence(p CheckProber, t Table, c ColumnInfo, kind string) (string, bool) {
-	values, err := p.Sample(context.Background(), t, c, 200)
-	if err != nil || len(values) == 0 {
-		return "", false
+// Older drafts wrote the sample verdict as a permanent preserve rule.
+// Recognize only the exact generated reason on a matching vocabulary.
+// A person's own decision, including a new reason, still wins.
+func sampledVocabularyRule(r Rule) bool {
+	if r.Transform != PreserveTransform || r.Table == "" || r.Type != "" || r.Link != "" {
+		return false
 	}
-	for _, v := range values {
-		if v == nil || !vocabularyMember(kind, *v) {
-			return "", false
-		}
-	}
-	return "Every sampled value is a " + kind + " from its standard set, which the application parses, " +
-		"so a generated value would not be a member; a " + kind + " names a convention, not a person.", true
+	kind := vocabularyKind(r.Column)
+	return kind != "" && r.Why == "Every sampled value is a "+kind+" from its standard set, which the application parses, "+
+		"so a generated value would not be a member; a "+kind+" names a convention, not a person."
 }
 
-var bcp47 = regexp.MustCompile(`^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$`)
+// A sample can disprove membership, but only the database can prove it.
+// Compare text byte for byte, even for citext and case-insensitive indexes.
+// A row policy that hides part of the table also invalidates the proof.
+func vocabularyEvidence(p CheckProber, t Table, c ColumnInfo, kind string) (string, bool) {
+	db, ok := p.(*postgresProber)
+	if !ok || db == nil || db.conn == nil {
+		return "", false
+	}
+	ctx := context.Background()
+	from, col := alone(t)+t.Qualified(), quoteIdent(c.Name)
+	switch kind {
+	case "country code", "currency":
+		codes := iso3166
+		if kind == "currency" {
+			codes = iso4217
+		}
+		allowed := make([]string, 0, 2*len(codes))
+		for code := range codes {
+			allowed = append(allowed, code, strings.ToLower(code))
+		}
+		// Return only a constant, never the value that failed the test.
+		query := fmt.Sprintf(`SELECT 'ok'::text
+ WHERE NOT pg_catalog.row_security_active($2::text::regclass)
+   AND EXISTS (SELECT FROM %[1]s WHERE %[2]s IS NOT NULL)
+   AND NOT EXISTS (SELECT FROM %[1]s WHERE %[2]s IS NOT NULL
+                   AND %[2]s::text COLLATE "C" <> ALL($1::text[]))`, from, col)
+		rows, err := db.sampleValues(ctx, query, 2, false, allowed, t.Qualified())
+		if err != nil || len(rows) != 1 {
+			return "", false
+		}
+	case "time zone", "locale":
+		// One extra distinct value distinguishes exactly 2,000 from a
+		// truncated result. Bound the size of each value read into Go too.
+		const limit = 2000
+		query := fmt.Sprintf(`SELECT DISTINCT left(%s::text, 256) COLLATE "C"
+ FROM %s WHERE %s IS NOT NULL AND NOT pg_catalog.row_security_active($1::text::regclass)
+ LIMIT %d`, col, from, col, limit+1)
+		values, err := db.sampleValues(ctx, query, limit+1, false, t.Qualified())
+		if err != nil || len(values) == 0 || len(values) > limit {
+			return "", false
+		}
+		for _, v := range values {
+			if v == nil || len(*v) >= 256 || !vocabularyMember(kind, *v) {
+				return "", false
+			}
+		}
+	default:
+		return "", false
+	}
+	return "Every non-null value is a standard " + kind + ".", true
+}
+
+// Accept the common language, script and region forms. A personal name
+// must not be accepted as a free-form variant after a language code.
+var localeForm = regexp.MustCompile(`^[A-Za-z]{2,3}([-_][A-Za-z]{4})?([-_]([A-Za-z]{2}|[0-9]{3}))?$`)
 
 func vocabularyMember(kind, v string) bool {
 	switch kind {
@@ -67,22 +117,24 @@ func vocabularyMember(kind, v string) bool {
 		_, err := time.LoadLocation(v)
 		return err == nil
 	case "locale":
-		return bcp47.MatchString(v)
-	case "currency":
-		return iso4217[oneCase(v)]
-	case "country code":
-		return iso3166[oneCase(v)]
+		if !localeForm.MatchString(v) {
+			return false
+		}
+		tag := strings.ReplaceAll(v, "_", "-")
+		base, _, _ := strings.Cut(strings.ToLower(tag), "-")
+		// Some registered three-letter codes are also sensitive words.
+		// Reserved, unknown and unspecified languages are not evidence.
+		if privateWords[base] || base >= "qaa" && base <= "qtz" && len(base) == 3 {
+			return false
+		}
+		switch base {
+		case "und", "mul", "mis", "zxx":
+			return false
+		}
+		_, err := language.Parse(tag)
+		return err == nil
 	}
 	return false
-}
-
-// oneCase is a code in the capitals its standard uses. Payment services write
-// usd and us. A mix such as Usd is no known way to write one and stays as it is.
-func oneCase(v string) string {
-	if v == strings.ToLower(v) {
-		return strings.ToUpper(v)
-	}
-	return v
 }
 
 var iso4217 = setOf(`AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD

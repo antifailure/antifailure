@@ -47,8 +47,6 @@ func (a Assignment) KeptFacts() KeptFacts {
 	switch name {
 	case PreserveTransform:
 		f.Smallest, f.Biggest = true, true
-		fallthrough
-	case shapeRemap:
 		f.Empty, f.Different = true, true
 		f.Length, f.CharacterKinds = true, true
 	case "empty_json", "empty_list", "empty_string":
@@ -69,8 +67,9 @@ func (a Assignment) KeptFacts() KeptFacts {
 		native := strings.EqualFold(a.Column.Type, "uuid")
 		f.Empty, f.Different = true, true
 		f.Length, f.CaseFolded = native, !native
-	case "string_remap":
-		// It never draws from fewer than remapBits, so two values do not meet.
+	case "string_remap", shapeRemap:
+		// A sample cannot rule out a later fallback. Its letters have
+		// no overlap with the code permutation and can change length.
 		f.Empty, f.Different = true, true
 	case "email", "domain":
 		// With a 64 bit keyed hash and 100 million different values, the chance

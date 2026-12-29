@@ -100,7 +100,7 @@ func TestReviewNameRules(t *testing.T) {
 		{"firstName", "first_name"}, {"lastName", "last_name"}, {"fullName", "name"},
 		{"phoneNumber", "phone"}, {"addressLine1", "address"}, {"emailAddress", "email"},
 		{"first_name", "first_name"}, {"last_name", "last_name"},
-		{"firstname", "nullify"}, {"lastname", "nullify"}, {"fullname", "nullify"}, {"surname", "nullify"},
+		{"firstname", "first_name"}, {"lastname", "last_name"}, {"fullname", "name"}, {"surname", "nullify"},
 		{"employee_name", "nullify"}, {"patient_name", "nullify"}, {"customerName", "nullify"}, {"contact_name", "nullify"},
 		{"dateOfBirth", "nullify"}, {"dob", "nullify"}, {"birth", "nullify"}, {"streetAddress", "nullify"},
 		{"project_name", shapeMode}, {"trace", shapeMode}, {"embrace_id", shapeMode}, {"sexagesimal", shapeMode},
@@ -226,9 +226,9 @@ func TestReviewCodesKeepTheirFacts(t *testing.T) {
 		for i := range values {
 			switch name {
 			case "sku":
-				values[i] = fmt.Sprintf("SKU-%04d-X", i+1)
+				values[i] = fmt.Sprintf("SKU-%04d-2", i+1)
 			case "integer_text":
-				values[i] = fmt.Sprintf("%+06d", i+1)
+				values[i] = fmt.Sprintf("%06d", i+1)
 			}
 		}
 		a := reviewDecision(t, name, values)
@@ -256,5 +256,172 @@ func TestReviewUUIDCase(t *testing.T) {
 		require.Equal(t, typ != "uuid", f.CaseFolded)
 		require.True(t, f.Different)
 		require.Equal(t, typ == "uuid", f.Length)
+	}
+}
+
+func TestReviewOnlyPlainNumberedCodes(t *testing.T) {
+	for _, tc := range []struct{ kind, value string }{
+		{"uuid", "abcdef01-1234-4567-89ab-cdef01234567"},
+		{"mac", "02:00:5e:10:00:01"},
+		{"ipv6", "2001:db8::17"},
+		{"ipv4", "192.0.2.17"},
+		{"vin", "1M8GDM9AXKP042788"},
+		{"version", "v1.2.3"},
+		{"file", "report17.pdf"},
+		{"username", "Jean.Sato15"},
+		{"surname", "fatima-garcia-30"},
+		{"long prefix", "ingridwu2006"},
+		{"json", `{"id":17}`},
+		{"prose", "患者高周吴，45岁"},
+		{"ssn", "123-45-6789"},
+		{"mixed", "Inv-0042"},
+		{"plus", "+1234"},
+		{"suffix", "SKU-0042-X"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			values := reviewCodes(40)
+			values[0] = tc.value
+			a := reviewDecision(t, "serial", values)
+			require.Equal(t, "nullify", a.Transform)
+			require.NotContains(t, a.Why+a.Problem, tc.value)
+			// The very same value can occur outside the sample.
+			checkHiddenShape(t, tc.value, apply(t, shapeMode, col("items", "serial"), tc.value))
+		})
+	}
+	for _, code := range []string{"100234", "INV-0042", "2024/0017", "ord_991-2"} {
+		values := reviewCodes(30)
+		values[0] = code
+		a := reviewDecision(t, "serial", values)
+		require.Equal(t, shapeMode, a.Transform)
+		checkPlainShape(t, code, apply(t, a.Transform, masking.Column{Link: a.Link}, code))
+	}
+}
+
+func TestReviewCodePrefixes(t *testing.T) {
+	values := reviewCodes(100)
+	for i := range values {
+		values[i] = []string{"", "ORD", "ord", "inv"}[i%4] + strconv.Itoa(1000+i)
+	}
+	require.Equal(t, shapeMode, reviewDecision(t, "serial", values).Transform)
+	// Same pattern, but the empty prefix already counts as one of three.
+	values[3] = "xyz1003"
+	require.Equal(t, "nullify", reviewDecision(t, "serial", values).Transform)
+	for i := range values {
+		values[i] = []string{"ann", "bob", "sam", "kim"}[i%4] + strconv.Itoa(1984+i)
+	}
+	require.Equal(t, "nullify", reviewDecision(t, "serial", values).Transform)
+}
+
+func TestReviewRareCodePatterns(t *testing.T) {
+	for _, tc := range []struct {
+		rows, rare, outliers int
+		want                 string
+	}{
+		{30, 0, 1, "nullify"}, {30, 6, 0, shapeMode}, {30, 7, 0, "nullify"},
+		{99, 8, 0, shapeMode}, {100, 5, 0, shapeMode}, {100, 6, 0, "nullify"},
+		{100, 5, 1, "nullify"}, // The denominator is 99 codes.
+		{100, 4, 2, shapeMode}, {100, 4, 3, "nullify"},
+	} {
+		values := reviewCodes(tc.rows)
+		for i := range tc.rare {
+			// Each separator pattern has fewer than five members.
+			values[i] = fmt.Sprintf("ORD%s%04d", []string{"-", "/", "_", "#"}[i%4], i)
+		}
+		for i := range tc.outliers {
+			values[len(values)-1-i] = "draft"
+		}
+		require.Equal(t, tc.want, reviewDecision(t, "serial", values).Transform, tc)
+	}
+	values := reviewCodes(100)
+	for i := range 10 {
+		values[i] = fmt.Sprintf("ORD%s%04d", []string{"#", "/"}[i%2], i)
+	}
+	require.Equal(t, shapeMode, reviewDecision(t, "serial", values).Transform, "five members suffice")
+	values[0] = "ORD-0000"
+	values[1] = "ORD-0001"
+	require.Equal(t, "nullify", reviewDecision(t, "serial", values).Transform, "four members do not")
+}
+
+func TestReviewNumberedCodeOutliers(t *testing.T) {
+	for _, value := range []string{"Ann Smith", "🦉", "PO-17-draft"} {
+		sample := reviewCodes(60)
+		sample[29] = value
+		a := reviewDecision(t, "serial", sample)
+		require.Equal(t, shapeMode, a.Transform)
+		require.False(t, a.KeptFacts().Length)
+		require.False(t, a.KeptFacts().CharacterKinds)
+		c := masking.Column{Link: a.Link}
+		got := apply(t, a.Transform, c, value)
+		checkHiddenShape(t, value, got)
+		require.Equal(t, apply(t, "string_remap", c, value), got)
+		require.NotEqual(t, len([]rune(value)), len([]rune(got)))
+		checkPlainShape(t, sample[0], apply(t, a.Transform, c, sample[0]))
+	}
+	for _, unsafe := range []string{"test@example.test", "411111111111-1111", "+14155550123"} {
+		sample := reviewCodes(60)
+		sample[29] = unsafe
+		require.Equal(t, "nullify", reviewDecision(t, "serial", sample).Transform)
+		checkHiddenShape(t, unsafe, apply(t, shapeMode, col("items", "serial"), unsafe))
+	}
+}
+
+func TestReviewUniqueCodesWithLateEmails(t *testing.T) {
+	table := tableOf("public", "items", masking.ColumnInfo{Name: "serial", Type: "text", Unique: true})
+	a := assignIn(t, nil, variedSample(), []masking.Table{table}, "public", "items", "serial")
+	require.Equal(t, shapeMode, a.Transform)
+	tr, ok := masking.Lookup(a.Transform)
+	require.True(t, ok)
+	key, c := testKey(t), masking.Column{Link: a.Link}
+	seen := make(map[string]bool, 200200)
+	// Exercise the transform directly, independent of the executor's
+	// 200,000-row memory guard. The live swap test covers the writer.
+	check := func(v string, code bool) {
+		out, err := tr.Apply(key, c, &v)
+		if err != nil || out == nil || *out == v || seen[*out] {
+			t.Fatal("missing, unchanged or duplicate replacement")
+		}
+		if code {
+			if _, err := strconv.Atoi(*out); err != nil || len(*out) != len(v) {
+				t.Fatal("lost numeric shape")
+			}
+		} else {
+			checkHiddenShape(t, v, *out)
+		}
+		seen[*out] = true
+	}
+	for i := 1; i <= 200000; i++ {
+		check(strconv.Itoa(i), true)
+		if i%1000 == 500 {
+			check(fmt.Sprintf("test-%d@example.test", i), false)
+		}
+	}
+	require.Len(t, seen, 200200)
+}
+
+func TestReviewCompactBuiltins(t *testing.T) {
+	for _, tc := range []struct{ name, transform string }{
+		{"phonenumber", "phone"}, {"homephone", "phone"}, {"workemail", "email"},
+		{"cardnumber", "credit_card"}, {"apikey", "hash_hex"}, {"resettoken", "hash_hex"},
+		{"zipcode", "postcode"}, {"companyname", "company"}, {"phoneNumber", "phone"}, {"phone_number", "phone"},
+	} {
+		a := reviewDecision(t, tc.name, reviewCodes(40))
+		require.Equal(t, tc.transform, a.Transform, tc.name)
+		require.True(t, a.FromDefault)
+		override := reviewDecision(t, tc.name, reviewCodes(40), masking.Rule{Column: tc.name, Transform: "nullify"})
+		require.Equal(t, "nullify", override.Transform, tc.name)
+		require.False(t, override.FromDefault)
+	}
+	a := reviewDecision(t, "phonenumber", reviewCodes(40), masking.Rule{Column: "phone_number", Transform: "preserve"})
+	require.Equal(t, "phone", a.Transform)
+}
+
+func TestReviewPrivateWordBoundaries(t *testing.T) {
+	for _, word := range strings.Fields("pin passcode pay wage wages viral covid covid19 std orientation gay lesbian transgender abortion asylum felon felony smoker smoking suicidal suicide geschlecht konfession familienstand") {
+		for _, name := range []string{word, "record_" + word + "_code"} {
+			require.Equal(t, "nullify", reviewDecision(t, name, reviewCodes(40)).Transform, name)
+		}
+	}
+	for _, name := range strings.Fields("spinner payload payment_method payment pinned standard") {
+		require.Equal(t, shapeMode, reviewDecision(t, name, reviewCodes(40)).Transform, name)
 	}
 }

@@ -10,8 +10,8 @@ import (
 // decided about a schema, so that the decision is in a file somebody can read
 // and edit rather than in this package's source.
 //
-// The draft repeats each replacement and its reason. Plain text keeps
-// its shape unless the plan needs a safer replacement.
+// The draft repeats each replacement and its reason. A vocabulary must
+// be proved afresh on every copy, so never freeze that decision as a rule.
 //
 // A generated column gets a preserve rule because the database computes it
 // from other columns, so it cannot be written to; it follows the columns it
@@ -41,7 +41,7 @@ func DraftRules(tables []Table, assignments []Assignment) []Rule {
 		// Skip drafted placeholders for platform tables. A user rule with
 		// this Why would outrank the preset and built in rules when production
 		// rows reach the table, so the placeholder must not be written.
-		if a.Why == platformTableWhy {
+		if a.Why == platformTableWhy || a.vocabulary {
 			continue
 		}
 		// A default child of a column this draft rewrites is left to the planner,

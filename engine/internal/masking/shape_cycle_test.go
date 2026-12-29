@@ -11,7 +11,7 @@ import (
 
 func TestShapeFullCycle(t *testing.T) {
 	key := []byte("cycle test material")
-	for start, size := range map[string]int{"11": 90, "aa": 676, "0b00": 4, "0b0": 2, "001": 9, "a-1": 260, "0": 1} {
+	for start, size := range map[string]int{"11": 90, "1/0": 90, "#0": 10, "001": 9, "a-1": 260, "0": 1} {
 		seen := map[string]bool{}
 		value := start
 		for range size {
@@ -53,38 +53,35 @@ func TestShapeIntegerCycles(t *testing.T) {
 
 func TestShapeTwice(t *testing.T) {
 	for i := range 128 {
-		key := []byte(fmt.Sprintf("cycle test key %05d", i))
+		key, err := NewKeyFromBytes([]byte(fmt.Sprintf("cycle test key %05d", i)))
+		require.NoError(t, err)
+		tr, _ := Lookup(shapeRemap)
 		for _, s := range []string{"4417 1234", "0012", "A", "XY", "王", "0b00", "32767", "-32769", "2147483648", "9223372036854775807", strings.Repeat("A-3b", 50)} {
 			v := s
-			steps := 12
-			if s == "0b00" {
-				steps = 3
-			}
-			for range steps {
-				next, err := safeShape(key, v)
+			for range 12 {
+				next, err := tr.Apply(key, Column{Link: shapeRemap}, &v)
 				require.NoError(t, err)
 				require.NotEqual(t, s, *next)
 				v = *next
-
 			}
 		}
 	}
 }
 
 func TestShapeLargeAlphabet(t *testing.T) {
-	set := shapeSet('王')
+	tr, _ := Lookup(shapeRemap)
 	for i := range 12 {
-		key := []byte(fmt.Sprintf("single rank key %02d", i))
-		seen := map[int]bool{}
-		offsets := map[int]bool{}
+		key, err := NewKeyFromBytes([]byte(fmt.Sprintf("single rank key %02d", i)))
+		require.NoError(t, err)
+		seen := map[string]bool{}
 		for rank := range 128 {
-			mapped := singleRank(newPRFStream(key, "single"), rank, len(set))
-			require.NotEqual(t, rank, mapped)
-			require.False(t, seen[mapped])
-			seen[mapped] = true
-			offsets[(mapped+len(set)-rank)%len(set)] = true
-			require.Equal(t, rank, shuffleRank(newPRFStream(key, "single"), shuffleRank(newPRFStream(key, "single"), rank, len(set), false), len(set), true))
+			v := string('王' + rune(rank))
+			mapped, err := tr.Apply(key, Column{Link: shapeRemap}, &v)
+			require.NoError(t, err)
+			require.NotEqual(t, v, *mapped)
+			require.Regexp(t, "^[a-z]{16}$", *mapped)
+			require.False(t, seen[*mapped])
+			seen[*mapped] = true
 		}
-		require.Greater(t, len(offsets), 100)
 	}
 }

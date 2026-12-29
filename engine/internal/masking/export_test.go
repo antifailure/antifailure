@@ -14,5 +14,8 @@ func CheckMentionsNull(def string) bool {
 
 // RawShapeForTest exposes the permutation before the privacy guard.
 func RawShapeForTest(k *Key, c Column, v string) (string, bool) {
+	if !numberedCode.MatchString(v) {
+		return "", true
+	}
 	return remapShape(k.Sub(c), v), unsafeShape(v)
 }

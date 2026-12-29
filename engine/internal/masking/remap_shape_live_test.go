@@ -16,7 +16,7 @@ func TestPlainTextMigrationParity(t *testing.T) {
 	ctx := t.Context()
 	conn, done := openLiveDatabase(t, `
  CREATE EXTENSION IF NOT EXISTS citext;
- CREATE DOMAIN ticket AS varchar(4) CHECK (char_length(VALUE) <= 4);
+ CREATE DOMAIN ticket AS varchar(16) CHECK (char_length(VALUE) <= 16);
  CREATE DOMAIN label AS citext;
  CREATE SCHEMA original;
  CREATE SCHEMA masked;`)
@@ -25,22 +25,22 @@ func TestPlainTextMigrationParity(t *testing.T) {
 	// enough to avoid the privacy fallback for a short list of choices.
 	cases := []struct{ name, typ, rows, change, state string }{
 		{"required", "text", "(1,''),(2,'A1'),(3,NULL),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v SET NOT NULL", "23502"},
-		{"convert", "varchar(12)", "(1,'+0012'),(2,'-2147483648'),(3,'12a'),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v TYPE integer USING v::integer", "22P02"},
-		{"decimals", "text", "(1,'-0012.40'),(2,'+.9'),(3,'1Q2'),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v TYPE numeric USING v::numeric", "22P02"},
+		{"convert", "varchar(16)", "(1,'0012'),(2,'-2147483648'),(3,'PO-17-draft'),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v TYPE integer USING v::integer", "22P02"},
+		{"decimals", "text", "(1,'-0012'),(2,'09'),(3,'PO-17'),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v TYPE numeric USING v::numeric", "22P02"},
 		{"overflowing", "text", "(1,'2147483647'),(2,'-2147483648'),(3,'2147483648'),(4,'4'),(5,'5'),(6,'6'),(7,'7')", "ALTER COLUMN v TYPE integer USING v::integer", "22003"},
-		{"shorten", "text NOT NULL", "(1,'世1'),(2,'a1'),(3,'世1中'),(4,'b1'),(5,'c1'),(6,'d1')", "ALTER COLUMN v TYPE varchar(2)", "22001"},
+		{"shorten", "text NOT NULL", "(1,'A1'),(2,'A2'),(3,'A12'),(4,'A4'),(5,'A5'),(6,'A6')", "ALTER COLUMN v TYPE varchar(2)", "22001"},
 		{"distinct_codes", "ticket", "(1,'AB1'),(2,'AC2'),(3,'AB1')", "ADD UNIQUE (v)", "23505"},
-		{"case_fold", "label", "(1,'Aa1'),(2,'Bb2'),(3,'aA1')", "ADD UNIQUE (v)", "23505"},
-		{"pattern", "char(5)", "(1,'AB-12'),(2,'XY-00'),(3,'Aa-44')", `ADD CHECK (v ~ '^[A-Z]{2}-[0-9]{2}$')`, "23514"},
-		{"joined", "varchar(2)", "(1,'1'),(2,'7'),(3,'X9')", "ADD FOREIGN KEY (v) REFERENCES %s.parent (v)", "23503"},
+		{"case_fold", "label", "(1,'AA1'),(2,'BB2'),(3,'aa1')", "ADD UNIQUE (v)", "23505"},
+		{"pattern", "varchar(16)", "(1,'AB-12'),(2,'XY-00'),(3,'Aa-44')", `ADD CHECK (v ~ '^[A-Z]{2}-[0-9]{2}$')`, "23514"},
+		{"joined", "varchar(16)", "(1,'1'),(2,'7'),(3,'X9')", "ADD FOREIGN KEY (v) REFERENCES %s.parent (v)", "23503"},
 	}
 	for _, schema := range []string{"original", "masked"} {
 		// The entire digit domain is occupied, so some rows must move twice.
-		_, err := conn.Exec(ctx, fmt.Sprintf(`CREATE TABLE %s.parent (v varchar(2) PRIMARY KEY);
+		_, err := conn.Exec(ctx, fmt.Sprintf(`CREATE TABLE %s.parent (v varchar(16) PRIMARY KEY);
     INSERT INTO %s.parent SELECT i::text FROM generate_series(0,99) i;
-    CREATE TABLE %s.check_now (id integer PRIMARY KEY, v text CHECK (v ~ '^[A-Z][0-9]$'));
-    INSERT INTO %s.check_now VALUES (1,'A7'),(2,NULL),(3,'B1'),(4,'C2'),(5,'D3'),(6,'E4'),(7,'F5'),(8,'G6'),(9,'H7');
-    INSERT INTO %s.check_now SELECT 10+i,chr(75+i/10)||(i%%10)::text FROM generate_series(0,39) i;`, schema, schema, schema, schema, schema))
+    CREATE TABLE %s.check_now (id integer PRIMARY KEY, v text CHECK (v ~ '^[A-Z][0-9]{2}$'));
+    INSERT INTO %s.check_now VALUES (1,'A07'),(2,NULL),(3,'A01'),(4,'A02'),(5,'A03'),(6,'A04'),(7,'A05'),(8,'A06'),(9,'A08');
+    INSERT INTO %s.check_now SELECT 10+i,'A'||i::text FROM generate_series(10,49) i;`, schema, schema, schema, schema, schema))
 		require.NoError(t, err)
 		for _, tc := range cases {
 			table := schema + "." + tc.name
@@ -83,7 +83,7 @@ func TestPlainTextMigrationParity(t *testing.T) {
 	result, err := exec.Apply(ctx, conn, plan)
 	require.NoError(t, err)
 	require.False(t, result.Refused)
-	require.Equal(t, int64(1), queryOne(t, conn, "SELECT count(*) FROM masked.check_now WHERE id=1 AND v IS NOT NULL AND v <> 'A7'"))
+	require.Equal(t, int64(1), queryOne(t, conn, "SELECT count(*) FROM masked.check_now WHERE id=1 AND v IS NOT NULL AND v <> 'A07'"))
 	require.Equal(t, int64(48), queryOne(t, conn, "SELECT count(*) FROM masked.check_now m JOIN original.check_now o USING (id) WHERE m.v <> o.v"))
 	require.Equal(t, int64(10), queryOne(t, conn, "SELECT count(*) FROM masked.parent WHERE v ~ '^[0-9]$'"))
 	for _, tc := range cases {
@@ -123,12 +123,12 @@ func TestPlainTextMigrationParity(t *testing.T) {
 func TestPlainTextUniqueSwaps(t *testing.T) {
 	ctx := t.Context()
 	conn, done := openLiveDatabase(t, `
- CREATE TABLE keyed (id integer PRIMARY KEY, v char(2) UNIQUE);
- CREATE TABLE keyless (n integer NOT NULL, v varchar(2) UNIQUE);
- CREATE TABLE guarded (id integer PRIMARY KEY, v varchar(2) UNIQUE CHECK (v ~ '^[a-z][0-9]$'));
- INSERT INTO keyed SELECT i,chr(97+i/10)||(i%10)::text FROM generate_series(0,259) i;
- INSERT INTO keyless SELECT * FROM keyed;
- INSERT INTO guarded SELECT * FROM keyed;
+ CREATE TABLE keyed (id integer PRIMARY KEY, v char(16) UNIQUE);
+ CREATE TABLE keyless (n integer NOT NULL, v varchar(16) UNIQUE);
+ CREATE TABLE guarded (id integer PRIMARY KEY, v varchar(16) UNIQUE CHECK (v ~ '^[0-9]{1,3}$'));
+ INSERT INTO keyed SELECT i,i::text FROM generate_series(1,260) i;
+ INSERT INTO keyless SELECT id,v::text FROM keyed;
+ INSERT INTO guarded SELECT id,v::text FROM keyed;
  ANALYZE keyed; ANALYZE keyless; ANALYZE guarded;`)
 	defer done()
 	catalog, err := masking.ReadCatalog(ctx, conn)
@@ -148,10 +148,10 @@ func TestPlainTextUniqueSwaps(t *testing.T) {
 		require.NoError(t, err)
 		_, err = exec.Apply(ctx, conn, plan)
 		if name == "guarded" {
-			// All permitted values are occupied. No intermediate value is legal.
+			// All single digits except zero are occupied. No intermediate value is legal.
 			require.ErrorContains(t, err, "public.guarded.v")
 			require.NotContains(t, err.Error(), "violates check constraint")
-			require.Equal(t, int64(260), queryOne(t, conn, "SELECT count(*) FROM guarded WHERE v=(chr(97+id/10)||(id%10)::text)"))
+			require.Equal(t, int64(260), queryOne(t, conn, "SELECT count(*) FROM guarded WHERE v=id::text"))
 			continue
 		}
 		require.NoError(t, err)
@@ -159,7 +159,7 @@ func TestPlainTextUniqueSwaps(t *testing.T) {
 		if name == "keyless" {
 			id = "n"
 		}
-		require.Equal(t, int64(260), queryOne(t, conn, "SELECT count(DISTINCT v) FROM "+name+" WHERE v ~ '^[a-z][0-9]$' AND v<>(chr(97+"+id+"/10)||("+id+"%10)::text)"))
+		require.Equal(t, int64(260), queryOne(t, conn, "SELECT count(DISTINCT v) FROM "+name+" WHERE v::text ~ '^[0-9]{1,3}$' AND v::text<>"+id+"::text"))
 	}
 }
 
@@ -169,7 +169,7 @@ func TestPlainTextSamplesBeyondTheFirstPage(t *testing.T) {
  CREATE TABLE choices (id integer PRIMARY KEY, answer text, material text, code text);
  INSERT INTO choices SELECT i, CASE WHEN i>9990 THEN 'no' ELSE 'yes' END,
     CASE WHEN i BETWEEN 4000 AND 6000 THEN repeat('private sentence ',14) ELSE 'short' END,
-    'Code-'||i FROM generate_series(1,10000) i;
+    'CODE-'||i FROM generate_series(1,10000) i;
  CREATE TABLE heap_choices AS TABLE choices;`)
 	defer done()
 	tables, err := masking.ReadCatalog(ctx, conn)
@@ -311,4 +311,121 @@ func TestShapeSamplingPartitionsAndSparseEnds(t *testing.T) {
  ALTER TABLE codes ADD CHECK (country_code IN ('US','GB') AND currency IN ('USD','GBP'));
  SELECT status::ticket_state FROM codes;`)
 	require.NoError(t, err)
+}
+
+func TestNumberedCodeOutliersInUniqueCopy(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE ordinals (id int PRIMARY KEY, serial varchar(16) UNIQUE, batch text);
+INSERT INTO ordinals SELECT i, CASE WHEN i=30 THEN 'Ann Smith' ELSE i::text END,
+  CASE WHEN i=30 THEN '🦉' ELSE 'INV-'||i END FROM generate_series(1,60) i;
+ANALYZE ordinals;`)
+	defer done()
+	catalog, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	table := findTable(catalog, "ordinals")
+	got, plan := planWithSample(t, masking.NewPostgresProber(conn), nil, table)
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	for _, name := range []string{"serial", "batch"} {
+		a := got["ordinals."+name]
+		require.Equal(t, shapeMode, a.Transform)
+		require.False(t, a.KeptFacts().Length)
+		require.False(t, a.KeptFacts().CharacterKinds)
+	}
+	// Values arriving after planning must also use the fallback. One old
+	// value occupies another's exact target, forcing a staging write.
+	target := apply(t, shapeMode, masking.Column{Link: got["ordinals.serial"].Link}, "Ann Smith")
+	_, err = conn.Exec(ctx, `INSERT INTO ordinals VALUES
+ (61, $1, 'PO-17-draft'), (62, 'a@example.test', '411111111111-1111')`, target)
+	require.NoError(t, err)
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	result, err := exec.Apply(ctx, conn, plan)
+	require.NoError(t, err)
+	require.False(t, result.Refused)
+	require.Equal(t, int64(62), queryOne(t, conn, "SELECT count(DISTINCT serial) FROM ordinals"))
+	require.Equal(t, int64(59), queryOne(t, conn, `SELECT count(*) FROM ordinals
+ WHERE serial ~ '^[0-9]+$' AND serial <> id::text AND batch ~ '^[A-Z]{3}-[0-9]+$' AND batch <> 'INV-'||id`))
+	require.Equal(t, int64(3), queryOne(t, conn, `SELECT count(*) FROM ordinals
+ WHERE id IN (30,61,62) AND serial ~ '^[a-z]{16}$' AND batch ~ '^[a-z]{16}$'`))
+}
+
+func TestNumberedCodeCatalogRestrictions(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE ranged (serial text, batch text) PARTITION BY RANGE(serial);
+CREATE TABLE ranged_leaf PARTITION OF ranged DEFAULT;
+CREATE TABLE listed (serial text, batch text) PARTITION BY LIST(serial);
+CREATE TABLE listed_leaf PARTITION OF listed DEFAULT;
+CREATE TABLE excluded (serial text, batch text, EXCLUDE USING btree (serial WITH =));
+CREATE DOMAIN short_code AS varchar(10);
+CREATE TABLE limited (serial short_code, batch text);
+INSERT INTO ranged SELECT 'INV-'||i,'ORD-'||i FROM generate_series(10,69) i;
+INSERT INTO listed SELECT * FROM ranged;
+INSERT INTO excluded SELECT * FROM ranged;
+INSERT INTO limited SELECT * FROM ranged;`)
+	defer done()
+	catalog, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	for _, name := range []string{"ranged", "listed", "excluded", "limited"} {
+		table := findTable(catalog, name)
+		for _, rules := range [][]masking.Rule{nil, {{Column: "serial", Transform: shapeMode}}} {
+			got, plan := planWithSample(t, masking.NewPostgresProber(conn), rules, table)
+			require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+			require.Equal(t, "nullify", got[name+".serial"].Transform, name)
+			require.Equal(t, shapeMode, got[name+".batch"].Transform, name)
+		}
+	}
+}
+
+func TestNumberedCodeNondeterministicCollation(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+CREATE COLLATION test_fold (provider=icu, locale='und-u-ks-level2', deterministic=false);
+CREATE TABLE folded (direct text COLLATE test_fold, indexed text, expression text, ordinary text);
+CREATE INDEX ON folded (indexed COLLATE test_fold);
+CREATE INDEX ON folded (lower(expression) COLLATE test_fold);
+INSERT INTO folded SELECT i::text,i::text,i::text,i::text FROM generate_series(10,69) i;`)
+	defer done()
+	catalog, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	got, plan := planWithSample(t, masking.NewPostgresProber(conn), nil, findTable(catalog, "folded"))
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	for _, name := range []string{"direct", "indexed", "expression"} {
+		require.Equal(t, "nullify", got["folded."+name].Transform, name)
+	}
+	require.Equal(t, shapeMode, got["folded.ordinary"].Transform)
+}
+
+// At 200,200 rows the real unique index takes the existing chunked path.
+// Exercise the shape writer on the same inputs beside it. Both mappings
+// must remain distinct, including across chunks and after late changes.
+func TestNumberedCodeLargeUniqueCopy(t *testing.T) {
+	ctx := t.Context()
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE many_codes (id int PRIMARY KEY, serial text UNIQUE, batch text);
+INSERT INTO many_codes SELECT i*2, i::text, i::text FROM generate_series(1,200000) i;
+INSERT INTO many_codes SELECT i*2000-1, (200000+i)::text, (200000+i)::text FROM generate_series(1,200) i;
+ANALYZE many_codes;`)
+	defer done()
+	catalog, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	got, plan := planWithSample(t, masking.NewPostgresProber(conn), nil, findTable(catalog, "many_codes"))
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	require.Equal(t, "string_remap", got["many_codes.serial"].Transform)
+	require.Equal(t, shapeMode, got["many_codes.batch"].Transform)
+	tag, err := conn.Exec(ctx, `UPDATE many_codes SET serial='t'||id||'@x.test',batch='t'||id||'@x.test' WHERE id%2=1`)
+	require.NoError(t, err)
+	require.Equal(t, int64(200), tag.RowsAffected())
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	result, err := exec.Apply(ctx, conn, plan)
+	require.NoError(t, err)
+	require.False(t, result.Refused)
+	require.Equal(t, int64(200200), queryOne(t, conn, "SELECT count(DISTINCT serial) FROM many_codes"))
+	require.Equal(t, int64(200200), queryOne(t, conn, "SELECT count(DISTINCT batch) FROM many_codes"))
+	require.Equal(t, int64(200000), queryOne(t, conn, `SELECT count(*) FROM many_codes
+ WHERE id%2=0 AND batch ~ '^[0-9]+$' AND batch<>(id/2)::text AND serial<>(id/2)::text`))
+	require.Equal(t, int64(200), queryOne(t, conn, `SELECT count(*) FROM many_codes
+ WHERE id%2=1 AND batch ~ '^[a-z]{16}$' AND serial ~ '^[a-z]{16}$'`))
 }

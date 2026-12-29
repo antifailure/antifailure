@@ -13,7 +13,6 @@ import (
 
 func TestKeptFactsForEveryTransform(t *testing.T) {
 	all := masking.KeptFacts{Null: true, Empty: true, Equal: true, Different: true, Length: true, CharacterKinds: true, Smallest: true, Biggest: true}
-	shape := masking.KeptFacts{Null: true, Empty: true, Equal: true, Different: true, Length: true, CharacterKinds: true}
 	text := masking.KeptFacts{Null: true, Empty: true, Equal: true}
 	apart := masking.KeptFacts{Null: true, Empty: true, Equal: true, Different: true}
 	folded := masking.KeptFacts{Null: true, Empty: true, Equal: true, Different: true, CaseFolded: true}
@@ -36,7 +35,7 @@ func TestKeptFactsForEveryTransform(t *testing.T) {
 	}
 	require.Empty(t, want, "the test names an unregistered transform")
 	for name, facts := range map[string]masking.KeptFacts{
-		shapeMode: shape, "each:email": constant, "matches:^[A-Z]{3}$": constant,
+		shapeMode: apart, "each:email": constant, "matches:^[A-Z]{3}$": constant,
 		"unrecognised": {}, "each:unknown": {}, "matches:[": {}, "": {},
 	} {
 		require.Equal(t, facts, masking.Assignment{Transform: name}.KeptFacts(), name)

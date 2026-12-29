@@ -481,14 +481,14 @@ func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo
 	for _, candidate := range candidates {
 		trial := inputs
 		if candidate == shapeRemap && len(realInputs) > 0 {
-			// Keep every real row. Synthetic addresses and cards cannot be
-			// inputs to this permutation, even when the column accepts them.
+			// Keep every real row, including outliers. Only use numbered
+			// codes to supplement a shape trial with synthetic inputs.
 			trial = append([]*string(nil), realInputs...)
 			for _, v := range inputs[len(realInputs):] {
 				if v == nil {
 					continue
 				}
-				if _, err := safeShape(probeKey.Sub(Column{Link: candidate}), *v); err == nil {
+				if numberedCode.MatchString(*v) && !unsafeShape(*v) {
 					trial = append(trial, v)
 				}
 			}

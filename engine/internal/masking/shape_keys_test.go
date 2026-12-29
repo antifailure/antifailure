@@ -57,6 +57,12 @@ func TestSavedShapeFinalDecision(t *testing.T) {
 			full := tb.String() + "." + c.Name
 			got := dpFind(t, as, full)
 			plan := BuildPlan(tables, as, "test")
+			if path == "vocabularyEvidence" {
+				// A sample alone no longer establishes a vocabulary.
+				require.True(t, plan.Runnable())
+				require.Equal(t, "nullify", got.Transform)
+				return
+			}
 			if path == "safe" {
 				require.True(t, plan.Runnable())
 				require.Equal(t, shapeRemap, got.Transform)
@@ -189,7 +195,7 @@ func TestShapeLinkGroups(t *testing.T) {
 				return
 			}
 			tr, _ := Lookup(shapeRemap)
-			value := "Sample-4428"
+			value := "SAMPLE-4428"
 			x, err := tr.Apply(k, Column{Link: a.Link}, &value)
 			require.NoError(t, err)
 			y, err := tr.Apply(k, Column{Link: b.Link}, &value)

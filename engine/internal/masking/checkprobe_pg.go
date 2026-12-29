@@ -110,6 +110,9 @@ func shapeQuery(t Table, c ColumnInfo) string {
 }
 
 func (p *postgresProber) sampleValues(ctx context.Context, query string, limit int, distinct bool, args ...any) ([]*string, error) {
+	if p == nil || p.conn == nil {
+		return nil, errors.New("masking: no database connection for the probe")
+	}
 	tx, err := p.conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, fmt.Errorf("masking: starting probe transaction: %w", err)

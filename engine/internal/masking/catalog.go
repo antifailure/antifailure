@@ -190,6 +190,11 @@ type ColumnInfo struct {
 	// Domain reports that the type is a domain, which can carry a constraint of
 	// its own that no table level CHECK shows.
 	Domain bool
+	// DomainBase includes the length hidden by a domain's SQL name.
+	DomainBase string
+	// ShapeBlocked covers partition routing, exclusion constraints and
+	// comparisons for which a code permutation cannot preserve equality.
+	ShapeBlocked bool
 	// InUnique reports that some unique index reads this column, together with
 	// others or inside an expression. A replacement that can repeat would
 	// collide there, and the run would stop partway.
@@ -269,6 +274,8 @@ SELECT ns.nspname, cl.relname, att.attname,
           EXISTS (SELECT 1 FROM pg_type e WHERE e.oid = ty.typelem AND e.typtype = 'e'))) AS is_enum,
        ty.typcategory::text AS category,
        ty.typtype = 'd' AS is_domain,
+       CASE WHEN ty.typtype = 'd' THEN format_type(ty.typbasetype, ty.typtypmod) ELSE '' END,
+       EXISTS (SELECT 1 FROM pg_collation co WHERE co.oid = att.attcollation AND NOT co.collisdeterministic),
        -- A partitioned parent holds no rows of its own and carries no access
        -- method, and masking addresses one through the parent, so reading
        -- relam off the parent alone would report "" for a tree whose leaves
@@ -310,11 +317,11 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 	byTable := map[string]*Table{}
 	var order []string
 	for rows.Next() {
-		var schema, table, column, dataType, sqlType, bareType, category, accessMethod string
-		var nullable, generated, isEnum, isDomain bool
+		var schema, table, column, dataType, sqlType, bareType, category, domainBase, accessMethod string
+		var nullable, generated, isEnum, isDomain, blocked bool
 		var position int
 		if err := rows.Scan(&schema, &table, &column, &dataType, &sqlType, &bareType, &nullable, &generated,
-			&position, &isEnum, &category, &isDomain, &accessMethod); err != nil {
+			&position, &isEnum, &category, &isDomain, &domainBase, &blocked, &accessMethod); err != nil {
 			return nil, fmt.Errorf("masking: reading the catalog: %w", err)
 		}
 		key := schema + "." + table
@@ -330,7 +337,7 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 		}
 		byTable[key].Columns = append(byTable[key].Columns, ColumnInfo{
 			Name: column, Type: dataType, SQLType: sqlType, BareType: bareType, Nullable: nullable, Generated: generated, Enum: isEnum,
-			Category: category, Domain: isDomain,
+			Category: category, Domain: isDomain, DomainBase: domainBase, ShapeBlocked: blocked,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -341,6 +348,9 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 		return nil, err
 	}
 	if err := readUnique(ctx, conn, byTable); err != nil {
+		return nil, err
+	}
+	if err := readShapeRestrictions(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
 	if err := readChecks(ctx, conn, byTable); err != nil {
@@ -364,6 +374,56 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 		out = append(out, *byTable[key])
 	}
 	return out, nil
+}
+
+// A leaf may have its own indexes or be partitioned on a different key.
+// Match by name on the root, since physical column numbers can differ.
+// An expression partition key has a zero slot. In that case avoid shape
+// on the entire relation rather than guessing which columns feed it.
+func readShapeRestrictions(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
+	rows, err := conn.Query(ctx, `
+WITH restricted AS (
+  SELECT pt.partrelid AS relid, a.attname
+  FROM pg_partitioned_table pt
+  JOIN pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE pt.partstrat IN ('r', 'l')
+    AND (a.attnum = ANY(pt.partattrs) OR 0 = ANY(pt.partattrs))
+  UNION
+  SELECT idx.indrelid, a.attname
+  FROM pg_index idx
+  JOIN pg_attribute a ON a.attrelid = idx.indrelid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE (idx.indisexclusion OR EXISTS (
+           SELECT 1 FROM pg_collation co
+           WHERE co.oid = ANY(idx.indcollation) AND NOT co.collisdeterministic))
+    AND (a.attnum = ANY(idx.indkey) OR EXISTS (
+           SELECT 1 FROM pg_depend d
+           WHERE d.classid = 'pg_class'::regclass AND d.objid = idx.indexrelid
+             AND d.refclassid = 'pg_class'::regclass AND d.refobjid = idx.indrelid
+             AND d.refobjsubid = a.attnum))
+)
+SELECT DISTINCT ns.nspname, root.relname, r.attname
+FROM restricted r
+JOIN pg_class cl ON cl.oid = r.relid
+JOIN pg_class root ON root.oid = CASE WHEN cl.relispartition THEN pg_partition_root(cl.oid)::oid ELSE cl.oid END
+JOIN pg_namespace ns ON ns.oid = root.relnamespace`)
+	if err != nil {
+		return fmt.Errorf("masking: reading code restrictions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var schema, table, name string
+		if err := rows.Scan(&schema, &table, &name); err != nil {
+			return fmt.Errorf("masking: reading code restrictions: %w", err)
+		}
+		if t := tables[schema+"."+table]; t != nil {
+			for i := range t.Columns {
+				if t.Columns[i].Name == name {
+					t.Columns[i].ShapeBlocked = true
+				}
+			}
+		}
+	}
+	return rows.Err()
 }
 
 // readKeys fills in primary keys and foreign key references.

@@ -21,8 +21,8 @@ const shapeMode = "string_remap:shape"
 func TestPlainTextPlan(t *testing.T) {
 	for _, c := range []masking.ColumnInfo{
 		{Type: "text"},
-		{Type: "character varying", SQLType: "character varying(2)", Unique: true},
-		{Type: "character", SQLType: "character(1)"},
+		{Type: "character varying", SQLType: "character varying(16)", Unique: true},
+		{Type: "character", SQLType: "character(16)"},
 		{Type: "USER-DEFINED", SQLType: "public.citext"},
 		{Type: "text", SQLType: "public.ticket", Domain: true},
 		{Type: "USER-DEFINED", SQLType: "public.label", Domain: true, Category: "S"},
@@ -52,9 +52,11 @@ func TestPlainTextPlan(t *testing.T) {
 				got, err = tr.Apply(key, col, &v)
 				require.NoError(t, err)
 				require.NotNil(t, got)
-				require.Equal(t, utf8.RuneCountInString(v), utf8.RuneCountInString(*got))
-				if v != "" {
+				if v == "" {
+					require.Empty(t, *got)
+				} else {
 					require.NotEqual(t, v, *got)
+					require.Regexp(t, "^[a-z]{16}$", *got)
 				}
 			}
 		}
@@ -91,17 +93,24 @@ func TestPlainTextNumbersAndKinds(t *testing.T) {
 	} {
 		c := col("items", "serial")
 		raw, blocked := masking.RawShapeForTest(testKey(t), c, v)
-		checkPlainShape(t, v, raw)
+		got := apply(t, shapeMode, c, v)
 		if blocked {
-			tr, _ := masking.Lookup(shapeMode)
-			got, err := tr.Apply(testKey(t), c, &v)
-			require.Error(t, err)
-			require.Nil(t, got)
+			checkHiddenShape(t, v, got)
 			continue
 		}
-		got := apply(t, shapeMode, c, v)
+		checkPlainShape(t, v, raw)
 		checkPlainShape(t, v, got)
 	}
+}
+
+func checkHiddenShape(t *testing.T, in, out string) {
+	t.Helper()
+	if in == "" {
+		require.Empty(t, out)
+		return
+	}
+	require.NotEqual(t, in, out)
+	require.Regexp(t, "^[a-z]{16}$", out)
 }
 
 var plainDecimal = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?$`)
@@ -129,13 +138,6 @@ func checkPlainShape(t *testing.T, in, out string) {
 	}
 	a, b := strings.TrimSpace(in), strings.TrimSpace(out)
 	require.Equal(t, plainDecimal.MatchString(a), plainDecimal.MatchString(b))
-	for _, base := range []string{"0b", "0o", "0x"} {
-		if strings.HasPrefix(strings.ToLower(a), base) {
-			_, errA := strconv.ParseInt(a, 0, 64)
-			_, errB := strconv.ParseInt(b, 0, 64)
-			require.Equal(t, errA == nil, errB == nil)
-		}
-	}
 	for _, bits := range []int{16, 32, 64} {
 		_, errA := strconv.ParseInt(a, 10, bits)
 		_, errB := strconv.ParseInt(b, 10, bits)
@@ -163,20 +165,19 @@ func TestPlainTextPermutation(t *testing.T) {
 	check := func(v string) {
 		t.Helper()
 		raw, blocked := masking.RawShapeForTest(k, c, v)
-		checkPlainShape(t, v, raw)
-		if prev, found := rawSeen[raw]; found {
-			require.Equal(t, prev, v, "raw collision")
-		}
-		rawSeen[raw] = v
 		got, err := tr.Apply(k, c, &v)
-		if blocked {
-			require.Error(t, err)
-			require.Nil(t, got)
-			return
-		}
 		require.NoError(t, err)
 		require.NotNil(t, got)
-		checkPlainShape(t, v, *got)
+		if blocked {
+			checkHiddenShape(t, v, *got)
+		} else {
+			checkPlainShape(t, v, raw)
+			if prev, found := rawSeen[raw]; found {
+				require.Equal(t, prev, v, "raw collision")
+			}
+			rawSeen[raw] = v
+			checkPlainShape(t, v, *got)
+		}
 		if prev, found := seen[*got]; found {
 			require.Equal(t, prev, v, "two inputs collided")
 		}
@@ -216,7 +217,7 @@ func TestPlainTextSharesKeysAcrossColumns(t *testing.T) {
 	as, plan := planWithSample(t, variedSample(), []masking.Rule{{Column: "sku", Transform: shapeMode, Link: "product"}, {Column: "item_ref", Transform: shapeMode, Link: "product"}}, tableOf("public", "items", textCol("sku")), tableOf("public", "orders", masking.ColumnInfo{Name: "item_ref", Type: "text", Nullable: true}))
 	require.True(t, plan.Runnable())
 	a, b := as["items.sku"], as["orders.item_ref"]
-	input := "Été-ЖCatalog-001235"
+	input := "CAT-001235"
 	mask := func(key *masking.Key, a masking.Assignment, v string) string {
 		tr, ok := masking.Lookup(a.Transform)
 		require.True(t, ok)
@@ -228,7 +229,11 @@ func TestPlainTextSharesKeysAcrossColumns(t *testing.T) {
 	k := testKey(t)
 	got := mask(k, a, input)
 	require.Equal(t, got, mask(k, b, input))
-	require.Equal(t, got+"  ", mask(k, b, input+"  "))
+	for _, outlier := range []string{input + "  ", "Été-ЖCatalog-001235"} {
+		fallback := mask(k, b, outlier)
+		checkHiddenShape(t, outlier, fallback)
+		require.Equal(t, fallback, mask(k, a, outlier))
+	}
 	require.Equal(t, strings.ToLower(got), mask(k, b, strings.ToLower(input)))
 	other, err := masking.NewKeyFromBytes([]byte("different-test-project-key"))
 	require.NoError(t, err)
@@ -311,8 +316,8 @@ func TestShapeCodesNeedProof(t *testing.T) {
 		check  bool
 		want   string
 	}{
-		{"currency", []string{"USD", "EUR"}, false, "preserve"},
-		{"country_code", []string{"GB", "US"}, false, "preserve"},
+		{"currency", []string{"USD", "EUR"}, false, "nullify"},
+		{"country_code", []string{"GB", "US"}, false, "nullify"},
 		{"status", []string{"ok", "no"}, true, "preserve"},
 		{"status", []string{"ok", "no", "ok", "no", "ok", "no", "ok", "no"}, false, "nullify"},
 		{"country_code", []string{"XY", "ZZ"}, false, "nullify"},

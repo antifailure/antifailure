@@ -126,7 +126,7 @@ func TestUnmatchedCheckLive(t *testing.T) {
 	// keys.hash: unmatched nullable text with compound check -> proven candidate with satisfies_checks
 	keysHash := byTableCol["public.keys.hash"]
 	require.NotNil(t, keysHash, "keys.hash assignment not found")
-	require.Equal(t, "string_remap:shape", keysHash.Transform, "keys.hash gets a candidate the row wise check passes")
+	require.Equal(t, "free_text", keysHash.Transform, "keys.hash gets a candidate the row wise check passes")
 	require.True(t, keysHash.ChecksProven, "keys.hash checks should be proven")
 	require.True(t, keysHash.ChecksSatisfied, "keys.hash checks should be satisfied")
 	require.Empty(t, keysHash.Problem, "keys.hash should have no Problem")

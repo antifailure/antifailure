@@ -245,6 +245,9 @@ func NewRuleSet(rules []Rule) (*RuleSet, error) {
 		if err := r.compile(); err != nil {
 			return nil, err
 		}
+		if sampledVocabularyRule(r) {
+			continue
+		}
 		// A user rule that is a drafted placeholder for a platform table
 		// (preserve with the platformTableWhy reason) must not win when the
 		// table is later found to have changed during the copy.
@@ -268,6 +271,11 @@ func NewRuleSet(rules []Rule) (*RuleSet, error) {
 	for _, r := range DefaultRules() {
 		if err := r.compile(); err != nil {
 			return nil, err
+		}
+		// Postgres folds unquoted names such as phoneNumber to
+		// phonenumber. Only built-in masking patterns get this alias.
+		if r.column != nil && r.Transform != PreserveTransform && strings.Contains(r.Column, "_") {
+			r.column = regexp.MustCompile(strings.ReplaceAll(r.column.String(), "_", "_?"))
 		}
 		out = append(out, r)
 	}
@@ -377,6 +385,7 @@ type Assignment struct {
 	// decided it. It stays set whatever a later step makes of the decision.
 	unknown         bool
 	savedShape      bool
+	vocabulary      bool
 	shapeRestricted bool
 	shapeRepeated   bool
 	shapeLink       string
@@ -632,6 +641,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				if kind := vocabularyKind(c.Name); kind != "" && looksSensitive(cc) && !isJSON(cc) {
 					if why, ok := vocabularyEvidence(rs.prober, t, c, kind); ok {
 						a.Transform, a.Link, a.Why = PreserveTransform, "", why
+						a.vocabulary = true
 						a.FromDefault, a.Matched = true, true
 					}
 				}
@@ -654,7 +664,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 					// are, and a bytea is emptied or hashed.
 					a.Unmatched = false
 					a.FromDefault, a.Matched = true, true
-				case replaceUnknown(&a, c, cc, rs.prober, keepChunks):
+				case replaceUnknown(&a, c, cc, rs.prober, rs.probeKey, keepChunks):
 					// Everything that holds text is replaced, NULL or not. It
 					// stays listed as a question, because nobody answered it.
 				default:

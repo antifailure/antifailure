@@ -43,8 +43,8 @@ func TestShapePlanMemoryLimit(t *testing.T) {
 			} else {
 				require.Equal(t, tc.want, a.Link)
 			}
-			require.Equal(t, tc.want == shapeRemap, a.KeptFacts().Length)
-			require.Equal(t, tc.want == shapeRemap, a.KeptFacts().CharacterKinds)
+			require.False(t, a.KeptFacts().Length)
+			require.False(t, a.KeptFacts().CharacterKinds)
 			tp := readWhole(plan.Tables[0])
 			if tc.unique && tc.want == shapeRemap {
 				require.Zero(t, tp.ChunkSize)
@@ -138,9 +138,11 @@ func TestShapeBlocksRealFormats(t *testing.T) {
 	c := Column{Link: shapeRemap}
 	for _, s := range []string{"test@example.test", "4111111111111111", "4242 4242 4242 4242", "+14155550123", "+1 (415) 555 0123", "415-555-0123"} {
 		result, err := tr.Apply(key, c, &s)
-		require.ErrorIs(t, err, errUnsafeShape)
-		require.Nil(t, result)
-		require.NotContains(t, err.Error(), s)
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.NotEqual(t, s, *result)
+		require.False(t, unsafeShape(*result))
+		require.Regexp(t, "^[a-z]{16}$", *result)
 	}
 	s := "ABC-234"
 	result, err := tr.Apply(key, c, &s)
@@ -158,15 +160,18 @@ func TestShapeRetryIsOneToOne(t *testing.T) {
 	sub := key.Sub(c)
 	retried := 0
 	for i := 0; i < 50; i++ {
-		start := fmt.Sprintf("41%014d", i)
+		start := fmt.Sprintf("410000000000-%04d", i)
 		seen := map[string]bool{}
 		v := start
 		for j := 0; j < 10; j++ {
 			next := remapShape(sub, v)
 			got, err := tr.Apply(key, c, &v)
 			if unsafeShape(v) {
-				require.ErrorIs(t, err, errUnsafeShape)
-				require.Nil(t, got)
+				require.NoError(t, err)
+				require.NotNil(t, got)
+				require.False(t, numberedCode.MatchString(*got))
+				require.False(t, unsafeShape(*got))
+				require.NotEqual(t, v, *got)
 			} else {
 				require.NoError(t, err)
 				require.False(t, unsafeShape(*got))

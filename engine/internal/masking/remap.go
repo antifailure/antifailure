@@ -85,8 +85,15 @@ func (t stringRemapTransform) Apply(k *Key, c Column, in *string) (*string, erro
 	if nullOK(in) || *in == "" {
 		return in, nil
 	}
+	sub := k.Sub(c)
 	if t.shape {
-		return safeShape(k.Sub(c), *in)
+		if out, ok := safeShape(sub, *in); ok {
+			return str(out), nil
+		}
+		// Always use string_remap's short replacement here, even for a long
+		// outlier. Its punctuation or script could identify the original.
+		// Every code has a digit. This alphabet has none.
+		return str(remapLetters(newPRFStream(sub, *in))), nil
 	}
 	runes := []rune(*in)
 	choice := 0.0
@@ -95,10 +102,10 @@ func (t stringRemapTransform) Apply(k *Key, c Column, in *string) (*string, erro
 			choice += math.Log2(float64(b.last-b.first) + 1)
 		}
 	}
+	stream := newPRFStream(sub, *in)
 	if choice < remapBits {
-		runes = []rune(strings.Repeat("a", remapShort))
+		return str(remapLetters(stream)), nil
 	}
-	stream := newPRFStream(k.Sub(c), *in)
 	draw := func(like []rune) string {
 		out := make([]rune, len(like))
 		for i, r := range like {
@@ -114,7 +121,19 @@ func (t stringRemapTransform) Apply(k *Key, c Column, in *string) (*string, erro
 			return str(out), nil
 		}
 	}
-	return str(draw([]rune(strings.Repeat("a", remapShort)))), nil
+	return str(remapLetters(stream)), nil
+}
+
+func remapLetters(stream *prfStream) string {
+	var out [remapShort]byte
+	for i := range out {
+		out[i] = 'a' + byte(stream.intn(26))
+	}
+	// A 16-letter outlier could otherwise draw its own spelling.
+	if string(out[:]) == stream.input {
+		out[0] = 'a' + (out[0]-'a'+1)%26
+	}
+	return string(out[:])
 }
 
 // looksReal reports a value the scan of the finished copy would take for real

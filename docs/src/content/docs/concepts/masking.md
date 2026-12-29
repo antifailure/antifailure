@@ -105,11 +105,12 @@ rules:
     link: billing
 ```
 
-Equal values match within that group. A repeated key can reveal how often
-a record is used. The plan refuses an explicit shape link if either sample
-has repeats. For foreign keys it checks each referencing column and can
-choose a different replacement for the whole key. Run `af mask plan` to see
-the decision. Other transforms still share a mapping by default.
+**A link lets anyone with one list of codes read matching values in the
+other column.** A repeated key can also reveal how often a record is used.
+The plan refuses an explicit shape link if either sample has repeats.
+For foreign keys it checks each referencing column and can choose a different
+replacement for the whole key. Run `af mask plan` to see the decision.
+Other transforms still share a mapping by default.
 
 ### Mask Stripe and other provider ids
 
@@ -163,7 +164,7 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 | Column | What happens |
 | --- | --- |
-| Plain Postgres text, including `varchar`, `char`, `citext` and domains over them | Scrambled with `string_remap:shape` only when the sample looks like codes and passes the privacy checks. |
+| Plain Postgres text, including `varchar`, `char`, `citext` and domains over them | Only plain numbered codes can keep their format with `string_remap:shape`. |
 | Long prose, sensitive column names, or too few distinct answers | Usually set to NULL where allowed. Otherwise replaced with made up text of the same length. |
 | Text in a unique index | Scrambled in place only when Postgres estimates at most 200,000 rows. With a larger or unknown estimate, `string_remap` can change the length and turn digits into letters. |
 | JSON | Replaced with empty JSON. |
@@ -177,14 +178,22 @@ This is what happens to a column that neither you nor a built in rule covers:
 | A migration tool's own table, such as `_prisma_migrations` | The migration names are kept. Your app needs them to start. |
 | Anything else, such as a list of numbers or a point on a map | Copied unchanged, and counted. |
 
-A scrambled value still shows its length, spaces and punctuation. You can tell
-which rows held equal values. Letters keep their case and digits stay digits.
-Signs and leading zeros stay. A lone `0` stays `0`. NULL stays NULL and an empty string stays empty.
-Some values, such as punctuation alone, have no other possible spelling.
+A code has 1 to 12 digits. Before them it can have up to six letters, all
+uppercase or all lowercase, and one of `-`, `_`, `/` or `#`. It can end with
+`-` or `/` and 1 to 6 more digits. Only ASCII counts. Codes like `100234`,
+`INV-0042`, `2024/0017` and `ord_991-2` keep their length and the positions
+of letters, digits and separators. A lone zero stays zero.
 
-The sample must contain at least 30 non-empty rows. At least 98% must look
-like codes. A code has a digit and no spaces, like `ORD-10023`. One unusual
-value in 50 can still expose a bad cast.
+In a column using this rule, other text and unsafe codes become 16 letters.
+File names and UUIDs written as text lose their format. A value like
+`PO-17-draft` still breaks a cast to an integer. NULL stays NULL and an
+empty string stays empty. A user name like `ann1984` can fit the pattern,
+so give personal columns a rule of your own.
+
+The sample needs at least 30 rows with text and at least 98% codes.
+At most three prefixes are allowed, ignoring case and counting a missing
+prefix as one. A pattern seen fewer than five times is rare. At most 5% of
+codes may have rare patterns, or 20% in samples under 100 rows.
 
 At least half the answers must be distinct. No answer may occur in more
 than 10% of the rows. Counts ignore case and spaces at either end. Even
@@ -193,17 +202,17 @@ answers of equal length can give away their meaning by how often they occur.
 The plan also checks column names against a fixed, mostly English list
 of sensitive words. It includes some German, French, Spanish, Italian,
 Portuguese and Dutch words. It cannot recognize every name. Built in rules
-also recognize spellings such as `firstName` for `first_name`. Use the actual
-column name in your own rules.
+also recognize `phoneNumber` and `phonenumber` for `phone_number`.
+Use the actual column name in your own rules.
 
 The plan checks saved `string_remap:shape` rules again each time. If it
 cannot get a sample, it uses the more cautious replacement. Run
 `af mask plan` to see why. A short list of status codes can stay when a
 `CHECK` limits the column to those codes. A name alone cannot prove that.
 
-A sample can miss a value. The copy also checks each scrambled result for
-signs of personal data. If the value has no safe replacement, masking stops.
-Give that column a rule that hides the format.
+The rule needs room for 16 letters. It also skips range and list partition
+keys, columns in exclusion constraints and columns or indexes with a
+nondeterministic collation.
 
 To hide even the length and repeats, empty a column that allows NULL. Add a
 rule like this to `masking.yaml` and run `af golden refresh`.
@@ -218,6 +227,17 @@ rules:
 
 Existing rules still apply. An old `nullify` rule keeps emptying the column
 until you change it.
+
+### Standard codes
+
+Antifailure checks the whole column before keeping `currency`,
+`currency_code` or `country_code`. Both `usd` and `USD` count. It checks up
+to 2,000 distinct values for `timezone`, `time_zone`, `tz` and `locale`.
+More values, a failed check or an unknown code mean the usual text rules apply.
+
+**A valid `country_code` is kept even when it reveals a person's nationality.**
+To empty it, use `transform: nullify` on that column in `masking.yaml` if
+it allows NULL, then run `af golden refresh`.
 
 ### If your app stops working on the masked copy
 
@@ -244,11 +264,6 @@ af golden gc --yes
 
 A running environment keeps its database. Replace it with `af down`, then
 `af up`. If you use a store, publish a new copy and delete the old one there too.
-
-A text column named `timezone`, `time_zone`, `tz`, `locale`, `currency`,
-`currency_code` or `country_code` is kept only if every sampled value is a real
-time zone, locale, currency or country code. A code such as `usd` counts in small
-letters too.
 
 ## Columns the plan refuses
 
