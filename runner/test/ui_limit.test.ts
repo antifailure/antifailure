@@ -16,7 +16,7 @@ import { answerWithin, limitCalls, PageSilent, setPatience, wentSilent, silences
 import { inspectUI } from '../src/ui/inspect.ts';
 import { population } from '../src/ui/population.ts';
 import { shop, type Temper } from './fixtures/uisilent/server.ts';
-import { tabOf, watchedWindow } from './fixtures/window.ts';
+import { emptyWindow, tabOf, watchedWindow } from './fixtures/window.ts';
 
 let browser: Browser; let server: Server; let base = '';
 /** The traps a page can spring, by number, so that an address holds no code. */
@@ -43,7 +43,7 @@ after(async () => { await browser.close(); server.closeAllConnections(); server.
 afterEach(() => setPatience());
 
 async function on<T>(path: string, act: (pw: Page) => Promise<T>): Promise<T> {
-  const context = await browser.newContext();
+  const context = await emptyWindow(browser);
   try { const pw = await tabOf(context); limitCalls(pw); await retryNetworkChange(() => pw.goto(`${base}${path}`)); return await act(pw); } finally { await context.close(); }
 }
 const bounded = <T>(p: Promise<T>, ms: number) => {
@@ -275,7 +275,7 @@ for (const [how, open, closes] of [
 ] as const) {
   test(`a tab that freezes is named itself, and not the healthy page beside it, opened by ${how}`, async () => {
     const heard: string[] = []; const s = await shop('frozen');
-    const context = await browser.newContext();
+    const context = await emptyWindow(browser);
     try {
       const pw = await tabOf(context); limitCalls(pw, (url) => { heard.push(new URL(url).pathname); });
       await pw.goto(`${s.url}/starred`);
@@ -290,7 +290,7 @@ for (const [how, open, closes] of [
 }
 
 test('the first request of a window that is answered when everything is closed ends nothing, and another error is passed on', async () => {
-  const s = await shop('frozen'); const context = await browser.newContext(); const page = await tabOf(context);
+  const s = await shop('frozen'); const context = await emptyWindow(browser); const page = await tabOf(context);
   try {
     await page.goto(`${s.url}/starred`);
     const late = new Promise<void>((ok, no) => {
@@ -304,7 +304,7 @@ test('the first request of a window that is answered when everything is closed e
 });
 
 test('nor is what was fetched for a window that closed before it could be handed over', async () => {
-  const s = await shop('frozen'); const context = await browser.newContext(); const page = await tabOf(context); let error = '';
+  const s = await shop('frozen'); const context = await emptyWindow(browser); const page = await tabOf(context); let error = '';
   try {
     await page.goto(`${s.url}/starred`);
     // Closing a window begins with this, and an answer can come right after it.
@@ -327,7 +327,7 @@ for (const [how, open] of [
     // The tab's page comes slowly, so it can be closed before it was read to its end.
     const s = createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); if (q.url === '/well') { r.write('<!doctype html><title>t</title><p>Hello there</p>'); setTimeout(() => r.end(), 400); return; } r.end(`<!doctype html><title>t</title><a id="tab" href="/well">Tab</a><button id="stop">Stop</button>${later}`); });
     await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
-    const context = await browser.newContext();
+    const context = await emptyWindow(browser);
     try {
       const pw = await tabOf(context); limitCalls(pw, (url) => { heard.push(new URL(url).pathname); });
       await pw.goto(`http://127.0.0.1:${(s.address() as { port: number }).port}/opener`);
@@ -344,7 +344,7 @@ test('a tab that comes slowly and then freezes is named, though the page beside 
   const heard: string[] = [];
   const s = createServer((q, r) => { setTimeout(() => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>t</title><p>Hello there</p>${q.url === '/slow' ? '<script>for (;;);</script>' : ''}`); }, q.url === '/slow' ? 600 : 0); });
   await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
-  const context = await browser.newContext();
+  const context = await emptyWindow(browser);
   try {
     const pw = await tabOf(context); limitCalls(pw, (url) => { heard.push(new URL(url).pathname); });
     await pw.goto(`http://127.0.0.1:${(s.address() as { port: number }).port}/opener`);
@@ -361,7 +361,7 @@ test('a page that asked to go somewhere and stayed is named by its own address',
   const heard: string[] = [];
   const s = createServer((q, r) => { if (q.url === '/nothing') { r.writeHead(204); r.end(); return; } r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>t</title><a href="/nothing">Go</a>'); });
   await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
-  const context = await browser.newContext();
+  const context = await emptyWindow(browser);
   try {
     const pw = await tabOf(context); limitCalls(pw, (url) => { heard.push(new URL(url).pathname); });
     await pw.goto(`http://127.0.0.1:${(s.address() as { port: number }).port}/`);

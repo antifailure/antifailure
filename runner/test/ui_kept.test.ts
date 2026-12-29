@@ -8,7 +8,7 @@ import { fail } from '../src/ui/conditions.ts';
 import { inspectUI } from '../src/ui/inspect.ts';
 import { Kept, keepsFor } from '../src/ui/kept.ts';
 import { Watch } from '../src/ui/watch.ts';
-import { tabOf, windowOf } from './fixtures/window.ts';
+import { emptyWindow, tabOf, windowOf } from './fixtures/window.ts';
 
 const h = (o: Record<string, string>) => Object.entries(o).map(([name, value]) => ({ name, value }));
 const FOREVER = 'public, max-age=31536000, immutable';
@@ -180,7 +180,7 @@ test('a cookie set by the answer to the inspection reaches no window and no othe
   try {
     for (const login of ['who=ada', '', 'who=bob']) {
       // With a route, as every window of an inspection has one, the browser leaves its own cache alone.
-      const c = await browser.newContext(); await c.route('**/*', (route) => route.fallback()); if (login) await c.addCookies([{ name: 'who', value: login.slice(4), url: at }]);
+      const c = await emptyWindow(browser); await c.route('**/*', (route) => route.fallback()); if (login) await c.addCookies([{ name: 'who', value: login.slice(4), url: at }]);
       for (const visit of ['first', 'second']) {
         heard.length = 0; const pw = await tabOf(c); const taken: Promise<void>[] = [];
         pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) taken.push(files.take(r)); });

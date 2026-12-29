@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
 import { limitCalls } from '../src/ui/limit.ts';
 import { looks, preview } from '../src/ui/looks.ts';
-import { tabOf, windowOf } from './fixtures/window.ts';
+import { emptyWindow, tabOf, windowOf } from './fixtures/window.ts';
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
 after(() => browser.close());
 const on = async (html: string, o: { touch?: boolean; head?: string; answers?: Record<string, string> } = {}): Promise<string[]> => {
-  const c = await browser.newContext(o.touch ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 800 } });
+  const c = await emptyWindow(browser, o.touch ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 800 } });
   try {
     const pw = await tabOf(c); limitCalls(pw);
     await c.route('http://app.test/**', (r) => { const type = o.answers?.[new URL(r.request().url()).pathname]; return type ? r.fulfill({ contentType: type, body: 'x' }) : new URL(r.request().url()).pathname === '/' ? r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><title>x</title><meta name="viewport" content="width=device-width">${o.head ?? ''}</head><body style="margin:0;font:16px sans-serif">${html}</body></html>` }) : r.fulfill({ status: 404, body: '' }); });

@@ -26,12 +26,22 @@ const serve = async (site: (p: string) => string | undefined): Promise<{ url: st
 };
 
 let browser: Browser; const servers: Server[] = [];
-const map = async (site: (p: string) => string | undefined): Promise<FlowMap> => {
+const once = async (site: (p: string) => string | undefined): Promise<FlowMap> => {
   const { url, server } = await serve(site); servers.push(server);
   return mapFlows({
     starts: [`${url}/`], seed: 's', routes: ['/', '/orders', '/orders/[id]', '/checkout', '/team', '/admin/audit'],
     open: () => watchedWindow(browser),
   });
+};
+/** map makes the map again when it says that the browser did not open a tab. The map is
+ *  honest then and shorter than the application, and that is not what is asked here. It is
+ *  made again for two minutes at most, and the last one counts whatever it says. */
+const map = async (site: (p: string) => string | undefined): Promise<FlowMap> => {
+  for (const began = Date.now(); ;) {
+    const m = await once(site); const unopened = m.missing.find((s) => s.includes('the browser did not finish'));
+    if (unopened === undefined || Date.now() - began > 120_000) return m;
+    process.stderr.write(`${unopened}, so the map is made again\n`);
+  }
 };
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser.close(); for (const s of servers) { s.closeAllConnections(); s.close(); } });
@@ -57,7 +67,7 @@ test('the map stands in every place, and says which it did not', async () => {
 
 // The name of the step used to be read from a variable that was not there, and the
 // whole inspection ended with the first step nobody could take.
-test('a step that cannot be taken is named, and the map goes on', { timeout: 60_000 }, async () => {
+test('a step that cannot be taken is named, and the map goes on', { timeout: 240_000 }, async () => {
   const page = (body: string) => `<!doctype html><title>x</title><body>${body}</body>`;
   const m = await map((path) => (path === '/' ? page('<h1>Home</h1><button id="b">Under a cover</button><a href="/orders">Orders</a><div style="position:fixed;left:0;top:300px;width:300px;height:200px"></div><style>#b{position:absolute;top:340px;left:20px}</style>') : path === '/orders' ? page('<h1>Orders</h1>') : undefined));
   assert.ok(m.missing.some((s) => s.startsWith('Could not take "Under a cover" on /: ')), m.missing.join('\n'));

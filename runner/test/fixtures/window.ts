@@ -19,6 +19,9 @@ export const watchedWindow = (browser: Browser): Promise<{ pw: Page; watch: Watc
     return { pw, watch: await step('listening to a tab', Watch.attach(c, pw)), close: () => c.close() };
   });
 
+/** emptyWindow opens a window without a tab, for a test that gets it ready first. */
+export const emptyWindow = (browser: Browser, options?: BrowserContextOptions): Promise<BrowserContext> => openWindow(() => browser.newContext(options), async (c) => c);
+
 /** tabOf opens a tab in a window that is there. It is not tried twice, because the
  *  window may have been made ready for the first one. */
 export const tabOf = (c: BrowserContext): Promise<Page> => ofTheBrowser('opening a tab', c.newPage());

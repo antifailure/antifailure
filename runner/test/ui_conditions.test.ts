@@ -8,7 +8,7 @@ import { find } from '../src/ui/control.ts';
 import { judgeUnderFailure, readState, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
 import { newLines, saysEmpty, saysFailure, saysItBroke, saysLoading, saysSuccess } from '../src/ui/words.ts';
 import { probe } from '../src/ui/probe.ts';
-import { tabOf, windowOf } from './fixtures/window.ts';
+import { emptyWindow, tabOf, windowOf } from './fixtures/window.ts';
 
 let browser: Browser;
 let broken: DefectApp;
@@ -17,7 +17,7 @@ before(async () => { [browser, broken, healthy] = await Promise.all([chromium.la
 after(async () => { await Promise.all([browser.close(), broken.close(), healthy.close()]); });
 
 const open = async () => {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const context = await emptyWindow(browser, { viewport: { width: 1280, height: 800 } });
   const pw = await tabOf(context); limitCalls(pw);
   const watch = await Watch.attach(context, pw);
   return { pw, watch, close: () => context.close() };
