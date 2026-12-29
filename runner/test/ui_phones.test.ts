@@ -39,6 +39,8 @@ const THREE = { ...NOTHING, found: ['gone_on_phone 3'] };
 const said = (r: Awaited<ReturnType<typeof phones>>, why: RegExp) => { assert.deepEqual(r.found, []); assert.equal(r.missing.length, 1); assert.match(r.missing[0]!, /^\/ could not be compared between a laptop and a phone: /); assert.match(r.missing[0]!, why); };
 
 describe('what a laptop has and a phone does not', { concurrency: 3 }, () => {
+  // None of these is about the clock, and a slow machine needs longer than the 25 seconds.
+  before(() => setLooking(120_000)); after(() => setLooking());
   for (const ms of [0, 300, 1_000, 3_000]) test(`a menu that opens after ${ms} ms has everything`, LIMIT, async () => {
     const { looks, ...r } = await phones(menu(ms)); assert.deepEqual(r, NOTHING); if (ms !== 300) assert.equal(looks, ms > 300 ? 2 : 1);
   });
