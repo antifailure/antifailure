@@ -152,6 +152,12 @@ that it exceeds a limit. It cannot prove that the number starts with a
 particular digit. A subquery or a function that may read other data leaves
 the result open.
 
+If the test copy runs out of space, loses its connection or hits a resource
+limit, the report says what stopped the test and how to retry. A lock seen
+before the interruption still counts. Antifailure skips record and plan
+comparisons on the unfinished copy. A timeout set by the migration itself
+counts as a failure when Postgres confirms that the limit fired.
+
 ## Use it from your coding agent
 
 Run one of these in your project:

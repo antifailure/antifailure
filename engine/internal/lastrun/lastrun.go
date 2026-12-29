@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/gate"
+	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/privatefs"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/userstate"
@@ -151,7 +153,47 @@ func Load(root, environment string) (Record, error) {
 		}
 		rec.Run.Findings[i].FromPage = true
 	}
+	rec.restoreRehearsal()
 	return rec, nil
+}
+
+// Older reports could blame a partial copy both for stopping and for
+// differences in its records and plans. Keep the earlier measurements.
+func (rec *Record) restoreRehearsal() {
+	run := &rec.Run
+	changed := false
+	for i, f := range run.Findings {
+		if f.Rule != gate.RuleMigrationFailed || strings.HasPrefix(f.Title, "The migration hit the ") {
+			continue
+		}
+		if stop := insights.SavedInterruption(f.Detail); stop != "" {
+			run.Findings[i] = gate.InterruptedFinding(stop, f.Level)
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	if m := run.Migration; m != nil {
+		m.Interrupted = true
+		m.RecordNotes, m.RecordsCompared = nil, false
+	}
+	run.Findings = slices.DeleteFunc(run.Findings, func(f report.Finding) bool {
+		switch f.Rule {
+		case gate.RuleRecordLoss, gate.RuleRecordRemoval, gate.RuleRecordRewrite, gate.RuleRecordNotChecked, gate.RulePlanRegression:
+			return true
+		}
+		return false
+	})
+	rec.FromPage = nil
+	for i, f := range run.Findings {
+		if f.FromPage {
+			rec.FromPage = append(rec.FromPage, i)
+		}
+	}
+	if c := run.Conclusion; c != nil {
+		run.Conclusion = run.Conclude(report.Policy{CheckFailed: c.CheckFailed, Unevaluated: c.Unevaluated})
+	}
 }
 
 // Current reports whether the code is still what the record is about. A record

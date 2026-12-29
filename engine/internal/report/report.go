@@ -476,6 +476,8 @@ func read(verdict string) string {
 // anything is in Findings, so a reader who only wants the answer does not have
 // to interpret a duration.
 type Migration struct {
+	// Interrupted says the test copy stopped before the migrations finished.
+	Interrupted bool `json:"interrupted,omitempty"`
 	// Skipped counts all files the migration check missed, including Edited.
 	Skipped int `json:",omitempty"`
 	// Edited counts migrations changed after the database recorded them.

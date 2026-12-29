@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -238,6 +239,16 @@ func describeChange(run report.Run, stopped error) (string, *ResultBody) {
 		answer.URL = localURL(run.URL)
 	}
 	answer.Next = nextAfterCheck(answer, findings)
+	if said.MayMerge == report.MayMergeUnknown {
+		for _, f := range run.Findings {
+			if stop := insights.InterruptionFor(f.Title); f.NotChecked && stop != "" {
+				cause, fix := stop.Advice()
+				answer.Why = cause
+				answer.Next = append([]string{fix}, answer.Next...)
+				break
+			}
+		}
+	}
 	switch {
 	case strings.HasPrefix(run.Skipped, report.NothingNeeded):
 		answer.Next = []string{"Tell the person that this change needed no check and that nothing was checked. Do not report this as a pass."}

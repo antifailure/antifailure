@@ -302,14 +302,16 @@ type Full struct {
 // Callers branch on this rather than on Clean, because a run with nothing to
 // report and a run that could not look are the same shape and different
 // facts.
-func (f Full) IsBlocked() bool { return len(f.Blocked) > 0 }
+func (f Full) IsBlocked() bool {
+	return len(f.Blocked) > 0 || f.Rehearsal != nil && (f.Rehearsal.Interrupted != "" || f.Rehearsal.Declined)
+}
 
 // Clean reports whether every check that ran found nothing.
 func (f Full) Clean() bool {
 	if len(f.Skipped) > 0 {
 		return false
 	}
-	if f.Rehearsal != nil && (f.Rehearsal.Failed || len(f.Rehearsal.Lint) > 0 || len(f.Rehearsal.Records) > 0 ||
+	if f.Rehearsal != nil && (f.Rehearsal.Interrupted != "" || f.Rehearsal.Failed || len(f.Rehearsal.Lint) > 0 || len(f.Rehearsal.Records) > 0 ||
 		len(f.Rehearsal.RecordsUnread) > 0) {
 		return false
 	}
@@ -387,6 +389,12 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 				f.Missing = append(f.Missing, note)
 			}
 		}
+		if shippedErr != nil {
+			f.Rehearsal = t.shippedFailure(shippedErr)
+			if f.Rehearsal.Interrupted != "" {
+				return f.Measured(), nil
+			}
+		}
 		var basePlans []Plan
 		if opts.Config.PlanDiff && len(toExplain) > 0 {
 			progress("explaining on the branch before the migrations")
@@ -396,12 +404,7 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 			}
 		}
 
-		if opts.Config.MigrationRehearsal && shippedErr != nil {
-			f.Rehearsal = &Rehearsal{
-				Tool: t.Set.Tool, Applier: t.Applier.Name(), Pending: t.Set.Pending(nil),
-				Failed: true, Error: short(shippedErr),
-			}
-		} else if opts.Config.MigrationRehearsal {
+		if opts.Config.MigrationRehearsal && shippedErr == nil {
 			progress("rehearsing the migrations")
 			r, err := Rehearse(ctx, t.Conn, t.Watch, t.URL, t.Set, t.Applier,
 				opts.Config.LargeTableRows)
@@ -411,6 +414,11 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 			r.SourceRows = t.sourceRows(&r, opts.Volume)
 			Extrapolate(&r, opts.Volume, opts.VolumeReason)
 			f.Rehearsal = &r
+			if r.Interrupted != "" {
+				f.Missing = append(f.Missing, f.Stats.Missing...)
+				f.Missing = append(f.Missing, r.Missing...)
+				return f.Measured(), nil
+			}
 			if r.Declined {
 				f.Blocked = append(f.Blocked, "the migrations were not checked: "+r.Error)
 			}
@@ -432,7 +440,7 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 				f.Missing = append(f.Missing, blocked)
 				f.Blocked = append(f.Blocked, blocked)
 			}
-		} else if opts.Config.PlanDiff {
+		} else if opts.Config.PlanDiff && !opts.Config.MigrationRehearsal {
 			// Plan diff without a rehearsal has nothing to change the plan,
 			// so say so rather than reporting no findings.
 			f.Missing = append(f.Missing,

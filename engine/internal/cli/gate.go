@@ -394,6 +394,11 @@ func loadFinding(l *report.Load, p report.Policy) *report.Finding {
 // behind really is AF-RUN-030, whichever command noticed.
 func gateError(f report.Finding) error {
 	switch f.Rule {
+	case gate.RuleMigrationNotChecked:
+		if insights.InterruptionFor(f.Title) != "" {
+			return aferrors.Coded(aferrors.AFDB033, "detail", f.Title+" "+f.Fix)
+		}
+		return aferrors.Coded(aferrors.AFDB031, "rule", f.Rule, "detail", coverage.Flatten(f.Title))
 	case ruleEgressSurprise:
 		return aferrors.Coded(aferrors.AFNET013, "hosts", f.Where)
 	case ruleMasking:

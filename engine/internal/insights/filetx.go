@@ -31,9 +31,10 @@ import (
 // file. The version and the setting are not in the migration, and a failure
 // invented here would cost more than one the tool reports by itself.
 type fileTx struct {
-	conn  *pgx.Conn
-	tx    pgx.Tx
-	whole bool
+	limits *migrationLimits
+	conn   *pgx.Conn
+	tx     pgx.Tx
+	whole  bool
 	// own is true between a BEGIN and a COMMIT the file wrote itself. A
 	// statement that needs to be alone fails in there in production too.
 	own bool
@@ -113,7 +114,11 @@ func (f *fileTx) exec(ctx context.Context, sql string) (bool, error) {
 // and the hidden half does not run.
 func (f *fileTx) one(ctx context.Context, sql string) error {
 	_, err := f.conn.PgConn().ExecParams(ctx, sql, nil, nil, nil, nil).Close()
-	return err
+	if err != nil {
+		return f.limits.failure(ctx, err)
+	}
+	f.limits.applied(sql)
+	return nil
 }
 
 // major is the server's major version, or 0 when it does not say.
@@ -137,7 +142,11 @@ func (f *fileTx) commit(ctx context.Context) error {
 	if f.beforeCommit != nil {
 		f.beforeCommit(ctx)
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return f.limits.failure(ctx, err)
+	}
+	f.limits.committed()
+	return nil
 }
 
 func (f *fileTx) rollback(ctx context.Context) {

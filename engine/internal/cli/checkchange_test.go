@@ -77,6 +77,7 @@ type fakeCopy struct {
 	// baseTried is a base twin that came with baseErr.
 	baseTried        *env.BaselineTwin
 	rehearsedRecords bool
+	rehearsal        *insights.Full
 
 	results   []env.WorkflowResult
 	migration []report.Finding
@@ -559,6 +560,11 @@ func (f *fakeCopy) readDatabase(
 	f.did("migrations")
 	if err := f.fails("migrations"); err != nil {
 		run.Notes = append(run.Notes, "the database checks did not run: "+err.Error())
+	}
+	if f.rehearsal != nil {
+		findings, m := migrationFindings(*f.rehearsal, report.Configure(f.m.Policy))
+		run.Migration = m
+		return findings
 	}
 	if f.rehearsedRecords {
 		run.Migration = &report.Migration{RecordsCompared: true}

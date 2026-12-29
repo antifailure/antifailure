@@ -410,7 +410,7 @@ func (r Run) looked(opts HistoryOptions) []string {
 	if r.Egress != nil && on(p.EgressSurprise) {
 		out = append(out, lookedEgress)
 	}
-	if m := r.Migration; m != nil && m.Tool != "" {
+	if m := r.Migration; m != nil && m.Tool != "" && !m.Interrupted {
 		for rule, on := range map[string]bool{
 			"migration_failed":  on(p.MigrationFailed),
 			"migration_rewrite": on(p.MigrationRewrite),

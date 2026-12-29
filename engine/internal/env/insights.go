@@ -106,6 +106,9 @@ func (o *Orchestrator) RunInsights(
 		}
 		insights.Place(os.DirFS(o.opts.Root), full.Rehearsal.Waits, files)
 	}
+	if full.Rehearsal != nil && full.Rehearsal.Interrupted != "" {
+		return full, nil
+	}
 	full.Rolling, full.Off = o.rolling(ctx, s, runOpts.Config, full, opts)
 	if !opts.SkipRehearsal && runOpts.Config.Enabled && runOpts.Config.MigrationRehearsal {
 		o.noteMissed(ctx, &full, runOpts.Rehearsal)

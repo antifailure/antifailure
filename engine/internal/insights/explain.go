@@ -14,6 +14,7 @@ import (
 // table this size, then the plans, then the query counts. Somebody who reads
 // only the first section should have read the most important one.
 func (f Full) Explain() string {
+	f = f.Measured()
 	var b strings.Builder
 
 	if r := f.Rehearsal; r != nil {
@@ -74,6 +75,9 @@ func (r Rehearsal) Explain() string {
 	var sb strings.Builder
 	b := &sb
 	switch {
+	case r.Interrupted != "":
+		r.incomplete()
+		fmt.Fprintf(b, "Could not tell whether the migration works. %s\n\n", r.Error)
 	case r.Broke():
 		fmt.Fprintf(b, "The migrations did not apply:\n  %s\n\n", coverage.Flatten(r.Error))
 	case r.Failed:
@@ -86,7 +90,7 @@ func (r Rehearsal) Explain() string {
 		} else if !r.Failed && r.Tool != "" && len(r.Records) == 0 {
 			fmt.Fprintf(b, "Migrations: %s, nothing pending on this branch.\n\n", r.Tool)
 		}
-	} else {
+	} else if r.Interrupted == "" {
 		fmt.Fprintf(b, "Migrations tested: %d pending, %s in total.\n",
 			len(r.Pending), duration(r.TotalMS))
 	}

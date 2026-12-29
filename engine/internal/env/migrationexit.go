@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -36,12 +36,6 @@ const (
 	checkConstraint = "the check constraint"
 )
 
-var (
-	startTrouble = regexp.MustCompile(`(?i)timeout|timed out|deadline exceeded|canceling statement|out of memory|killed|` +
-		`no space left|disk (?:is )?full|disk quota|starting up|shutting down|not accepting connections|` +
-		`connection (?:to |lost|reset|refused|closed|failed)|lost connection|server closed|broken pipe|fatal:|panic:|SQLSTATE (?:08|53|57|58)`)
-)
-
 // ReadMigrationExit accepts only the runtime's exit for a declared migrate command.
 // An application exiting after its migration carries the same error code.
 func ReadMigrationExit(m *schema.Manifest, err error) (MigrationExit, string) {
@@ -59,8 +53,12 @@ func ReadMigrationExit(m *schema.Manifest, err error) (MigrationExit, string) {
 	}
 	status, log, _ := strings.Cut(redact.PlainText(coded.Fields["code"]), "\n")
 	code, parseErr := strconv.Atoi(status)
+	if stop := insights.PrintedInterruption(report.MigrationLog(log)); stop != "" {
+		cause, fix := stop.Advice()
+		return MigrationExit{}, "The migration command stopped without a reliable database result. " + cause + " " + fix
+	}
 	// 124 and above include timeouts, shell launch failures and signals.
-	if parseErr != nil || code < 1 || code >= 124 || startTrouble.MatchString(redact.Log(log)) {
+	if parseErr != nil || code < 1 || code >= 124 {
 		return MigrationExit{}, "The migration command stopped without a reliable database result."
 	}
 	const unread = "The database error did not identify the affected columns. Check the failing statement against 'af mask plan'."

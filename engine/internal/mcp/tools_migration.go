@@ -121,6 +121,7 @@ func runMigrationRehearsal(
 	// The deterministic evaluator, with the project's own thresholds. This is
 	// the same call af ci makes, so a verdict here and a verdict in CI cannot
 	// disagree about the same migration.
+	full = full.Measured()
 	findings, migration := gate.MigrationFindings(full, p.Gate)
 	page, withheld := safeFindings(findings, migration)
 
@@ -245,6 +246,12 @@ func securityOfRehearsal(at codeState, full insights.Full, findings []report.Fin
 // rule Verdict itself applies to findings, so the ranking is shared even
 // though the shape of the run is not.
 func nativeVerdict(full insights.Full, findings []report.Finding) string {
+	if full.Rehearsal != nil && full.Rehearsal.Interrupted != "" {
+		if (report.Run{Findings: findings}).Answer().MayMerge == report.MayMergeNo {
+			return report.VerdictFail
+		}
+		return report.VerdictUnverified
+	}
 	if full.Rehearsal == nil || full.IsBlocked() {
 		// Nothing was rehearsed. Every other field may be populated and none
 		// of it is evidence about the migrations, so this is unverified
@@ -393,7 +400,15 @@ func migrationSummary(
 		return strings.TrimSpace(b.String())
 	}
 
-	if full.Rehearsal.External {
+	if stop := full.Rehearsal.Interrupted; stop != "" {
+		cause, fix := stop.Advice()
+		if native == report.VerdictFail {
+			b.WriteString("A measured problem stops the merge. ")
+		} else {
+			b.WriteString("Could not tell whether the migration works. ")
+		}
+		b.WriteString(cause + " " + fix + " ")
+	} else if full.Rehearsal.External {
 		b.WriteString("The number of pending files was unknown. ")
 	} else {
 		fmt.Fprintf(&b, "Tested %d pending %s on a temporary database made from your safe "+
@@ -422,6 +437,9 @@ func migrationSummary(
 			"nothing could watch these migrations run. The notes say why. ")
 	}
 
+	if full.Rehearsal.Interrupted != "" {
+		return strings.TrimSpace(b.String())
+	}
 	fail, warn := report.Run{Findings: findings}.Counts()
 	switch {
 	case fail > 0:

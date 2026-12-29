@@ -1058,7 +1058,7 @@ func runPhases(
 				Settings: cmp.Or(held.twin.Settings, held.twin.SameCode, sameImage(held.twin.Published))}
 		}
 		migration = append(migration, queries.findings(ctx, o, run, m, gate, held, out.Test, concurrentLoad, reasonCleaner(e))...)
-		if records.wanted {
+		if records.wanted && (run.Migration == nil || !run.Migration.Interrupted) {
 			_ = rec.Run("records", func() error {
 				migration = append(migration, records.findings(ctx, o, run, gate, held, ttl, migration, clean)...)
 				return nil

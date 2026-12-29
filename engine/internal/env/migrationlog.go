@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
@@ -84,11 +85,10 @@ func SafeMigrationStart(err error) error {
 		shared = strings.TrimSpace(shared[:at[0]])
 	}
 	where, message := migrationMessage(log)
-	switch {
-	case startTrouble.MatchString(shared):
-		if strings.Contains(shared, "syntax error") {
-			shared = startTrouble.FindString(shared)
-		}
+	switch stop := insights.PrintedInterruption(shared); {
+	case stop != "":
+		// Keep the cause even when another line contains a private SQL fragment.
+		shared, _ = stop.Advice()
 	case message != "":
 		shared = "ERROR: " + message
 		if where != "" {

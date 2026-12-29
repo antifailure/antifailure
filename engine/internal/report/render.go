@@ -528,14 +528,18 @@ func (r Run) migrationSection() string {
 	if m.Pending <= 0 {
 		// With notes, the notes say what happened, and it may be that nobody
 		// could look for one.
-		if m.Pending == 0 && len(m.Notes) == 0 {
+		if m.Pending == 0 && len(m.Notes) == 0 && !m.Interrupted {
 			b.WriteString("Migrations: nothing pending on this branch.\n\n")
 		}
 		return b.String()
 	}
 
-	fmt.Fprintf(&b, "**%s tried on a test copy, %s in total**\n\n",
-		plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
+	if m.Interrupted {
+		fmt.Fprintf(&b, "**%s pending when the test started.**\n\n", plural(m.Pending, "migration", "migrations"))
+	} else {
+		fmt.Fprintf(&b, "**%s tried on a test copy, %s in total**\n\n",
+			plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
+	}
 	if m.Tool != "" {
 		fmt.Fprintf(&b, "Tool: %s\n\n", codeSpan(m.Tool))
 	}
