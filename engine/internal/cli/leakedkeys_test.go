@@ -329,6 +329,52 @@ func TestCI_AnOldKeyInATestIsAWarningOnlyInAPullRequestIntoTheDefaultBranch(t *t
 	require.Equal(t, fails, rules(into("main", tip)), "it depends on which commit is counted from")
 }
 
+// A server that is there for tests often has a private key in its settings. Nothing in
+// that key says whether it is used, and it used to stop every change, a harmless one as well.
+func TestAfTest_APrivateKeyThatWasThereBeforeIsAWarning(t *testing.T) {
+	const manifest = "version: 1\nname: shop\nchecks:\n  - name: unit\n    command: \"true\"\n"
+	key := "-----BEGIN " + "PRIVATE KEY-----\n" + strings.Repeat(plantedSecret, 4) + "\n-----END " + "PRIVATE KEY-----\n"
+	base := map[string]string{"antifailure.yaml": manifest, "lib.js": "x\n", "oidc/settings.pem": key, "README.md": "# r\n"}
+	ci := map[string]string{"CI": "true"}
+	for name, c := range map[string]struct {
+		change map[string]*string
+		env    map[string]string
+		ready  bool
+		onMain bool
+	}{
+		"another file changed":      {map[string]*string{"lib.js": to("y\n")}, nil, true, false},
+		"the key's file changed":    {map[string]*string{"oidc/settings.pem": to(key + "\n")}, nil, false, false},
+		"the change brings a key":   {map[string]*string{"new.pem": to(key)}, nil, false, false},
+		"in CI, of no pull request": {map[string]*string{"lib.js": to("y\n")}, ci, false, false},
+		"committed to main itself":  {map[string]*string{"new.pem": to(key)}, nil, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := changedRepo(t, base, c.change)
+			if c.onMain {
+				out, err := exec.Command("git", "-C", dir, "checkout", "-q", "-B", "main").CombinedOutput()
+				require.NoError(t, err, string(out))
+			}
+			var out bytes.Buffer
+			Execute(context.Background(), []string{"test"}, Options{Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
+				Getenv: func(k string) string {
+					if k == "PATH" {
+						return os.Getenv(k)
+					}
+					return c.env[k]
+				}, Clock: clock.New(), WorkDir: dir})
+			printed := unwrapped(out.String())
+			require.NotContains(t, printed, plantedSecret)
+			if c.ready {
+				require.Contains(t, printed, "Ready to merge")
+				require.Contains(t, printed, "warn A private key is written in a file that this change does not touch.")
+				return
+			}
+			require.Contains(t, printed, "Not ready to merge")
+			require.Contains(t, printed, "fail A live key is written in a file in the repository.")
+		})
+	}
+}
+
 // Whoever opens a pull request can push a tag with the name of its branch. At the
 // base, it made the change look empty, and the mark on a real key was believed.
 func TestCI_ATagLikeTheBranchHidesNoMarkedKey(t *testing.T) {
