@@ -475,8 +475,11 @@ export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewpo
         for (const x of now) all.add(x);
         return now.join('\n');
       };
-      if (!await there()) return undefined;
-      let shown = await keep();
+      const began0 = Date.now(); const line = (globalThis as { __looks?: string[] }).__looks ??= [];
+      if (!await there()) { line.push(`${phone ? 'phone' : 'laptop'} NOT THERE`); return undefined; }
+      const how = () => pw.evaluate(() => `${innerWidth}x${innerHeight} ${document.readyState} n=${getComputedStyle(document.querySelector('.n') ?? document.body).display} m=${getComputedStyle(document.querySelector('.m') ?? document.body).display} links=${document.querySelectorAll('a').length} title=${document.title} d=${document.querySelector('#d')?.hasAttribute('hidden')} at=${Math.round(performance.now())}`).catch((e: unknown) => String(e).slice(0, 80));
+      const h1 = await how(); let shown = await keep(); const h2 = await how();
+      line.push(`${phone ? 'phone' : 'laptop'} wait=${wait} opened in ${Date.now() - began0} ms before: ${h1} | saw: ${shown.replaceAll('\n', ' ')} | after: ${h2}`);
       if (!laptop) return { all, called, unopened, left, unwaited, shared: [], cut: [], looks: await drawn(pw.locator(`${OPENS}, button, [role=button], a`).filter({ visible: true })) };
       const openers = pw.locator(OPENS).filter({ visible: true });
       const looks = await drawn(openers); const n = looks.length;
@@ -552,6 +555,7 @@ export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewpo
     const here = template(o.state.url);
     if (!desk || !hand) return undefined;
     const links = new Set(hand.called.values());
+    ((globalThis as { __looks?: string[] }).__looks ??= []).push(`compared: laptop ${[...desk.all].join(' ')} || phone ${[...hand.all].join(' ')}`);
     const there = (d: string) => hand.all.has(d) || (d.startsWith('"') ? links.has(d) : hand.all.has(desk.called.get(d) ?? ''));
     return { gone: [...desk.all].filter((d) => !there(d) && d !== here), unopened: hand.unopened, left: hand.left, unwaited: hand.unwaited, shared: hand.shared, cut: hand.cut };
   };
