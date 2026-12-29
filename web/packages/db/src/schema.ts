@@ -133,6 +133,7 @@ export const members = pgTable('members', {
   userId: uuid('user_id').notNull(),
   role: memberRole('role').notNull().default('member'),
   source: text('source').notNull().default('github'),
+  sessionsRevokedAt: timestamp('sessions_revoked_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex('members_org_user_key').on(t.orgId, t.userId), index('members_user_idx').on(t.userId)])
@@ -142,6 +143,7 @@ export const sessions = pgTable('sessions', {
   tokenHash: bytea('token_hash').notNull(),
   userId: uuid('user_id').notNull(),
   orgId: uuid('org_id'),
+  signInMethod: text('sign_in_method'),
   userAgent: text('user_agent'),
   ip: inet('ip'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

@@ -458,7 +458,7 @@ export async function signInAs(
     INSERT INTO members (org_id, user_id, role, source)
     VALUES (${org.orgId}, ${user!.id}, ${role}, 'manual')`
 
-  const issued = await issueSession(h.pool, h.clock, { userId: user!.id, orgId: org.orgId })
+  const issued = await issueSession(h.pool, h.clock, { method: 'github', userId: user!.id, orgId: org.orgId })
   return {
     userId: user!.id,
     token: issued.token,
@@ -556,7 +556,7 @@ export async function signInWithNoOrganization(
     INSERT INTO users (github_id, github_login, email, name)
     VALUES (${Math.floor(Math.random() * 1e12)}, ${login}, ${email}, ${label})
     RETURNING id`
-  const issued = await issueSession(h.pool, h.clock, { userId: user!.id, orgId: null })
+  const issued = await issueSession(h.pool, h.clock, { method: 'github', userId: user!.id, orgId: null })
   return {
     userId: user!.id,
     email,

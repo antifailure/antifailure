@@ -334,7 +334,10 @@ describe(
         assert.equal(first.status, 200)
         assert.equal(((await first.json()) as { alreadyMember: boolean }).alreadyMember, false)
 
-        const second = await accept(joiner)
+        const cookie = first.headers.get('set-cookie')!.split(';')[0]!
+        const refreshed = await h.fetch('/auth/session', { headers: { cookie } })
+        const { csrfToken } = await refreshed.json() as { csrfToken: string }
+        const second = await accept({ cookie, csrfToken })
         assert.equal(second.status, 200)
         assert.equal(((await second.json()) as { alreadyMember: boolean }).alreadyMember, true)
 

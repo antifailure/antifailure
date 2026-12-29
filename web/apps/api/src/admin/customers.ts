@@ -710,12 +710,12 @@ export function registerImpersonationRoutes(
             INSERT INTO sessions (token_hash, user_id, org_id, ip, user_agent,
                                   created_at, last_seen_at, expires_at,
                                   impersonated_by, impersonator_label,
-                                  impersonation_reason, impersonation_audit_seq)
+                                  impersonation_reason, impersonation_audit_seq, sign_in_method)
             VALUES (${hashToken(sessionToken)}, ${input.userId}::uuid,
                     ${orgId}::uuid, ${ip}, ${c.req.header('user-agent') ?? null},
                     ${now.toISOString()}, ${now.toISOString()}, ${endsAt.toISOString()},
                     ${operator.adminUserId}::uuid, ${operator.email},
-                    ${input.reason}, ${entry.seq})`)
+                    ${input.reason}, ${entry.seq}, 'impersonation')`)
 
           // The marker on the OPERATOR's own session, which is what the gate
           // reads to close the portal. Both rows or neither, in one

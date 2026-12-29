@@ -1210,6 +1210,16 @@ describe('cross-tenant isolation', { skip: hasDatabase ? false : 'no Postgres at
     )
   })
 
+  it('sign-in sees only organizations the authenticated user belongs to', async () => {
+    const visible = (signinUserId?: string) => h.pool.withoutTenant(async (db) => {
+      const rows = await db.execute<{ id: string }>(sql`SELECT id FROM organizations`)
+      return rows.map((row) => row.id)
+    }, { signinUserId })
+    assert.deepEqual(await visible(alice.userId), [alice.orgId])
+    assert.deepEqual(await visible(bob.userId), [bob.orgId])
+    assert.deepEqual(await visible(), [])
+  })
+
   it('a session is readable only by the user who owns it, or by presenting its token', async () => {
     const token = Buffer.from('a'.repeat(64), 'hex')
     await h.admin`
@@ -1231,11 +1241,14 @@ describe('cross-tenant isolation', { skip: hasDatabase ? false : 'no Postgres at
 
     // Presenting the hash returns exactly that row.
     const resolved = await h.pool.withoutTenant(
-      async (db) => db.execute<{ user_id: string }>(sql`SELECT user_id FROM sessions`),
+      async (db) => db.execute<{ user_id: string; sign_in_method: string | null }>(
+        sql`SELECT user_id, sign_in_method FROM sessions`,
+      ),
       { sessionHash: token },
     )
     assert.equal(resolved.length, 1)
     assert.equal(resolved[0]!.user_id, alice.userId)
+    assert.equal(resolved[0]!.sign_in_method, null)
 
     await h.admin`DELETE FROM sessions WHERE token_hash = ${token}`
   })

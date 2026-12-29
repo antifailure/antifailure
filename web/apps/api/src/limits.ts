@@ -159,6 +159,10 @@ export const ENDPOINT_LIMITS: Record<string, EndpointLimit> = {
     rate: 1, burst: 10, key: 'ip',
     reason: 'Opening an invitation link is a human action, once, from an email. Ten at once covers a person refreshing a page that looked slow.',
   },
+  'POST /auth/organization': {
+    rate: 1, burst: 10, key: 'ip',
+    reason: 'Each choice replaces a session and writes an audit entry. Ten covers quick changes between teams.',
+  },
   'POST /auth/invitation/accept': {
     rate: 1, burst: 10, key: 'ip',
     reason: 'Pressing accept, once, and possibly twice because the first press looked like it did nothing. Same shape as approving a terminal login and the same number.',

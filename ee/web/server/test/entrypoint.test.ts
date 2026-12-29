@@ -239,7 +239,7 @@ describe('the enterprise entry point', { skip: hasDatabase ? false : 'no Postgre
       await admin`INSERT INTO members (org_id, user_id, role) VALUES (${tenant.orgId}, ${ownerId}, 'owner')`
       const code = generateCode()
       await admin`INSERT INTO sso_break_glass_codes (org_id, code_hash) VALUES (${tenant.orgId}, ${hashCode(code)})`
-      const issued = await issueSession(pool, systemClock, { userId: ownerId, orgId: null })
+      const issued = await issueSession(pool, systemClock, { userId: ownerId, orgId: null, method: 'github' })
 
       const response = await behindTwo.get('/sso/break-glass', {
         method: 'POST',

@@ -8,10 +8,8 @@
 // identifier GitHub promises is stable, and matching on anything else is how an
 // account gets handed to the wrong person.
 //
-// Membership is derived from GitHub, not stored independently. Somebody removed
-// from the GitHub organization loses access on the next sync or the next
-// webhook, whichever is first, and nobody has to remember to remove them here
-// as well.
+// GitHub sync removes only memberships it manages. Invitations and personal
+// organizations also count when choosing where a session starts.
 
 import { randomBytes } from 'node:crypto'
 import { sql } from 'drizzle-orm'
@@ -575,9 +573,8 @@ export async function completeSignIn(
   return {
     provisioned: provisioned?.slug ?? null,
     userId,
-    // An organization is chosen only when there is exactly one. With several,
-    // the caller shows a picker: guessing puts somebody in the wrong tenant,
-    // where every page is empty for no visible reason.
+    // With several memberships the console asks which organization to open.
+    // The choice rotates this unscoped session after another policy check.
     //
     // The one just created counts as that one. It cannot appear in the list
     // above, which was read before it existed, and it is reachable only in the
