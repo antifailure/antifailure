@@ -1,0 +1,32 @@
+name: phone hang trial
+on:
+  push:
+    branches: [trial/phone-hang]
+permissions:
+  contents: read
+jobs:
+  look:
+    name: look ${{ matrix.n }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: runner/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: runner
+      - run: npx playwright install chromium
+        working-directory: runner
+      - run: npx tsc --noEmit
+        working-directory: runner
+      - run: npm test
+        working-directory: runner
+        env:
+          AF_RUNNER_PART: 2/3

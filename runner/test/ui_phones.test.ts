@@ -23,15 +23,18 @@ const counts = new WeakMap<object, Record<string, number>>();
 const details = new WeakMap<object, string>();
 /** waits is how often the comparison looked again whether a menu had come. */
 const waits = new WeakMap<object, number>();
+const pending = new Map<number, string>(); let marks = 0;
+const mark = <T>(what: string, p: Promise<T>): Promise<T> => { const n = marks++; pending.set(n, `${what} since ${new Date().toISOString()}`); p.then(() => pending.delete(n), () => pending.delete(n)); return p; };
 async function phones(html: string | ((opened: number, phone: boolean) => string)) {
   let opened = 0; let looks = 0; let waited = 0; const pressed = new Set<string>(); const times: Record<string, number> = {};
   const open = async (o: { viewport?: typeof PHONE } = {}) => {
     const phone = o.viewport !== undefined; if (phone) looks++; const v = o.viewport ?? { width: 1280, height: 800, mobile: false };
-    const c = await browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile }); const pw = await c.newPage(); limitCalls(pw); const wait = pw.waitForTimeout.bind(pw); pw.waitForTimeout = (ms) => { if (ms === 250) waited++; return wait(ms); };
-    await pw.route('http://app.test/**', (r) => { const { pathname } = new URL(r.request().url()); if (pathname.startsWith('/did/')) { const it = pathname.slice(5); pressed.add(it); times[it] = (times[it] ?? 0) + 1; } return r.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">${typeof html === 'string' ? html : html(opened++, phone)}` }); });
-    return { pw, watch: await Watch.attach(c, pw), close: async () => { await answerWithin('closing', 30_000, c.close()).catch(() => undefined); } };
+    const c = await mark('newContext', browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile })); const pw = await mark('newPage', c.newPage()); const go = pw.goto.bind(pw); pw.goto = (to, how) => mark('goto', go(to, how)); limitCalls(pw); const wait = pw.waitForTimeout.bind(pw); pw.waitForTimeout = (ms) => { if (ms === 250) waited++; return mark(`waitForTimeout ${ms}`, wait(ms)); };
+    await mark('route', pw.route('http://app.test/**', (r) => { const { pathname } = new URL(r.request().url()); if (pathname.startsWith('/did/')) { const it = pathname.slice(5); pressed.add(it); times[it] = (times[it] ?? 0) + 1; } return r.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">${typeof html === 'string' ? html : html(opened++, phone)}` }); }));
+    return { pw, watch: await mark('Watch.attach', Watch.attach(c, pw)), close: async () => { await answerWithin('closing', 30_000, mark('close', c.close())).catch(() => undefined); } };
   };
-  const r = await onPhones({ open, state: { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' }, seed: 's', phone: PHONE });
+  const began = Date.now(); const tell = setInterval(() => { process.stderr.write(`STUCK ${Math.round((Date.now() - began) / 1000)} s, now ${new Date().toISOString()}: ${[...pending.values()].join(' | ') || 'nothing marked'}\n`); }, 60_000); tell.unref();
+  const r = await onPhones({ open, state: { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' }, seed: 's', phone: PHONE }).finally(() => clearInterval(tell));
   const all = { looks, found: r.observations.map((x) => `${x.kind} ${x.measured?.missing}`), missing: r.missing, pressed: [...pressed] }; counts.set(all, times); waits.set(all, waited); details.set(all, r.observations.map((x) => x.detail).join('\n')); return all;
 }
 const NOTHING = { found: [], missing: [], pressed: [] as string[] };
