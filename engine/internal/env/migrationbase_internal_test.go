@@ -28,7 +28,7 @@ func TestMigrationNamesAppliedRule(t *testing.T) {
 	for _, rule := range []string{"string_remap:shape", "nullify", ""} {
 		report := verify.Report{Scanner: "test"}
 		if rule != "" {
-			report.Applied = masking.AppliedRules([]masking.Assignment{{Table: table, Column: c, Transform: rule}})
+			report.Applied = verify.PackApplied(masking.AppliedRules([]masking.Assignment{{Table: table, Column: c, Transform: rule}}))
 		}
 		att, err := verify.Sign(report, "", "rules", "project", key)
 		require.NoError(t, err)
@@ -154,4 +154,14 @@ func TestMigrationMaskingNeedsEveryColumn(t *testing.T) {
 	require.Contains(t, reason, "public.users.key")
 	require.NotContains(t, reason, "orders")
 	require.NotEmpty(t, MigrationExit{fact: "the check constraint"}.MaskingReason([]masking.Assignment{key}))
+}
+
+// Aurora keeps the record in 32 tags of 256 characters and refuses a longer one.
+func TestOnlyAProviderWithRoomGetsTheRules(t *testing.T) {
+	for _, name := range []string{"docker", "neon", "supabase", "dblab", "pgurl", "xata"} {
+		require.True(t, holdsLongRecord(name), name)
+	}
+	for _, name := range []string{"aurora", "rds", "cloudsql", "azurepg", "something new"} {
+		require.False(t, holdsLongRecord(name), name)
+	}
 }

@@ -967,7 +967,7 @@ func (o *Orchestrator) maskDatabase(
 	o.tellLeftovers(res.Left)
 	o.replacedKeys = exec.Replaced()
 	o.tellReplacedKeys(o.replacedKeys)
-	o.applied = masking.AppliedRules(assignments)
+	o.applied = verify.PackApplied(masking.AppliedRules(assignments))
 	return res.Rows, res.Tables, nil
 }
 
@@ -1024,7 +1024,9 @@ func (o *Orchestrator) verifyDatabase(
 	}
 
 	report.ReplacedKeys = o.replacedKeys
-	report.Applied = o.applied
+	if s != nil && s.dbProv != nil && holdsLongRecord(s.dbProv.Name()) {
+		report.Applied = o.applied
+	}
 	_, priv, err := verify.GenerateKey()
 	if err != nil {
 		return report, "", err

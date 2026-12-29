@@ -77,9 +77,8 @@ func fixedAttestation(t *testing.T) verify.Attestation {
 			Schema: "public", Table: "users", Column: "nick", Looks: verify.LooksPerson,
 			Rows: 3, Read: 4, All: true, Cut: true, Later: map[string]int{"email": 2}, Decided: true,
 		}},
-		Applied: map[string]verify.AppliedRule{
-			"public.users.email": {Transform: "email", Group: 1, Cascade: "public.accounts.email"},
-		},
+		// The signature covers the packed text, whatever it opens to.
+		Applied: "cGFja2Vk",
 	}
 	a, err := verify.Sign(report, "gv_20260913120000000000_c47a6bd6", "c47a6bd655fef26e",
 		"gp1-0123456789abcdef0123", key)
@@ -124,9 +123,6 @@ func TestTheFixtureSetsEveryFieldOfTheSignedShape(t *testing.T) {
 	require.NotEmpty(t, a.Report.Kept)
 	requireEveryField(t, "KeptColumn", reflect.ValueOf(a.Report.Kept[0]))
 	require.NotEmpty(t, a.Report.Applied)
-	for _, rule := range a.Report.Applied {
-		requireEveryField(t, "AppliedRule", reflect.ValueOf(rule))
-	}
 }
 
 func requireEveryField(t *testing.T, name string, v reflect.Value) {

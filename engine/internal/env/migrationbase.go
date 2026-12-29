@@ -292,7 +292,18 @@ func (s *session) originalColumns(ctx context.Context, version string, tables []
 	if !ok || !a.Verify() || a.Provenance != g.Provenance {
 		return nil
 	}
-	return matchingColumns(masking.RecordedColumns(tables, a.Report.Applied), names)
+	return matchingColumns(masking.RecordedColumns(tables, a.Report.AppliedRules()), names)
+}
+
+// holdsLongRecord names the providers that keep the signed record in a table, a comment or
+// several labels. A managed cloud keeps it in a few short tags and refuses a longer one, and
+// then there is no copy at all.
+func holdsLongRecord(provider string) bool {
+	switch provider {
+	case "docker", "neon", "supabase", "dblab", "pgurl", "xata":
+		return true
+	}
+	return false
 }
 
 func matchingColumns(all []masking.Assignment, names []migrationColumn) []masking.Assignment {

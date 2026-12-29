@@ -422,15 +422,8 @@ type AttestationReport struct {
 	ReplacedKeys []AttestationReplacedKeys `json:"replaced_keys,omitempty"`
 	Kept         []AttestationKept         `json:"kept,omitempty"`
 
-	Applied map[string]AttestationAppliedRule `json:"applied,omitempty"`
-}
-
-// AttestationAppliedRule is the masking rule one column got, mirroring
-// verify.AppliedRule.
-type AttestationAppliedRule struct {
-	Transform string `json:"transform"`
-	Group     int    `json:"group,omitempty"`
-	Cascade   string `json:"cascade,omitempty"`
+	// Applied is the rule of every column, packed by verify.PackApplied.
+	Applied string `json:"applied,omitempty"`
 }
 
 // AttestationReplacedKeys is one column with JSON in which keys were replaced. It mirrors

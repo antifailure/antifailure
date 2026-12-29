@@ -314,7 +314,7 @@ type Orchestrator struct {
 	predictStores func(*schema.Manifest) []string
 	// applied is the rule each column was masked with, for the report of the copy.
 	// Not in the session, because seeds that run beside each other share one.
-	applied map[string]verify.AppliedRule
+	applied string
 }
 
 // MarkEphemeral bounds the lifetime of the environment this orchestrator
