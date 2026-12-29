@@ -2,12 +2,11 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { chromium, type Browser } from 'playwright';
-import { limitCalls } from '../src/ui/limit.ts';
-import { Watch } from '../src/ui/watch.ts';
 import { duringOutage, outageOver } from '../src/ui/outage.ts';
 import { inspectUI } from '../src/ui/inspect.ts';
 import { probe } from '../src/ui/probe.ts';
 import type { FlowState } from '../src/ui/map.ts';
+import { watchedWindow } from './fixtures/window.ts';
 
 // A server that renders from its database, in three tempers: one that copes,
 // one that prints its insides, and one that never comes back.
@@ -66,7 +65,7 @@ const run = async (temper: Temper, token = 't') => {
     const state: FlowState = { id: 'a', place: '/', url: `${s.url}/`, title: '', path: [], start: `${s.url}/` };
     const r = await duringOutage({
       outage: outageOver({ url: s.url, token }), states: [state], seed: 's', waitMs: 3_000, recoverMs: 4_000, readText: (pw) => probe(pw, { touch: false }),
-      open: async () => { const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; },
+      open: () => watchedWindow(browser),
     });
     return { kinds: [...new Set(r.observations.map((o) => o.kind))].sort(), missing: r.missing.map((m) => m.replaceAll(s.url, '')), asked: s.asked, unjudged: r.unjudged, stillGone: r.stillGone };
   } finally { s.close(); }
