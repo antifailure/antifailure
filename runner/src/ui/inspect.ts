@@ -105,6 +105,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const browser = await chromium.launch({ headless: job.headless ?? true, args: [...gateArgs(), ...(job.browserArgs ?? [])], ...(fonts ? { env: { ...process.env, ...fonts } as Record<string, string> } : {}) });
   // What is still to be looked at, so that a run that is stopped can say so.
   const ahead = new Set(['the map of the application', 'the checks of each page', 'the crowd', 'the longer walks', 'what people see while the database is stopped', 'signing out']);
+  const kept = new Kept({ ignoreHTTPSErrors: true, ...throughGate() });
   /** silent are the pages that did not answer, wherever it happened. */
   const silent = silences();
   /** unopened is every tab that was never opened, whoever asked for it. */
@@ -153,7 +154,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // asked again after the wait the application names, so the page is judged
     // with the files it has for a person. A refusal that lasts is let through,
     // and the watch says what could not be judged.
-    const files = new Kept(); const sends = (r: Request) => !/^(?:GET|HEAD|OPTIONS)$/.test(r.method());
+    const files = kept; const sends = (r: Request) => !/^(?:GET|HEAD|OPTIONS)$/.test(r.method());
     const early = (e: Paused) => e.responseStatusCode === 429 && e.request.method === 'GET' && ours(new URL(e.request.url));
     const slower = async (pw: PWPage, cdp: CDPSession, e: Paused) => {
       const { requestId } = e; const until = Date.now() + 25_000;
@@ -176,8 +177,8 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       }
       await cdp.send('Fetch.continueRequest', { requestId });
     };
-    const kept = new WeakMap<PWPage, Promise<void>>();
-    const keepIn = (pw: PWPage): Promise<void> => { const had = kept.get(pw) ?? watchHops(pw); kept.set(pw, had); return had; };
+    const hops = new WeakMap<PWPage, Promise<void>>();
+    const keepIn = (pw: PWPage): Promise<void> => { const had = hops.get(pw) ?? watchHops(pw); hops.set(pw, had); return had; };
     const watchHops = async (pw: PWPage) => {
       const cdp = await pw.context().newCDPSession(pw);
       // Only when all of it has arrived. A file that was cut off begins like a whole one.
@@ -378,7 +379,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   try { await answerWithin('the whole inspection', most, inspect()); } catch (e) {
     blocked = e instanceof PageSilent && Date.now() >= end ? `it was still waiting after ${Math.round((Date.now() - began) / 1_000)} seconds.` : why(e);
     if (ahead.size > 0) missing.push(`Did not finish the inspection, which was stopped. Not looked at: ${[...ahead].join(', ')}.`);
-  } finally { if (signedInAs) tell(signedInAs, opened); await answerWithin('closing the browser', 15_000, browser.close()).catch(() => undefined); }
+  } finally { if (signedInAs) tell(signedInAs, opened); kept.close(); await answerWithin('closing the browser', 15_000, browser.close()).catch(() => undefined); }
   // The engine reads what begins like this as unfinished, so a page nobody could
   // look at is not one that passed.
   for (const url of silent.named()) missing.push(`Did not finish ${url}: the page did not answer.`);
@@ -390,6 +391,9 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const steady = new Set([...moves.judged].map(template)); const unsure = [...new Set([...moves.held].map(template))].filter((u) => !steady.has(u));
   if (unsure.length > 0) missing.push(`How far ${unsure.length === 1 ? 'a page moves' : `${unsure.length} pages move`} while loading was not judged, because the application refused requests for coming too fast (HTTP 429) every time and their answers came later than a person would get them: ${unsure.join(', ')}.`);
   if (tooFast > 0) missing.push(`The application refused ${tooFast} ${tooFast === 1 ? 'request' : 'requests'} for coming too fast (HTTP 429). They were this inspection's, which is many people from one address, so each was asked again after a wait.${stillTooFast > 0 ? ` ${stillTooFast} ${stillTooFast === 1 ? 'was' : 'were'} refused to the end, and what the page does with ${stillTooFast === 1 ? 'it' : 'them'} was not judged.` : ''} A higher limit where changes are tested leaves more time for checks.`);
+  // By its whole path, because the name of a built file looks like the number of a record.
+  const unkept = [...new Set(kept.unkept().map((url) => new URL(url).pathname))];
+  if (unkept.length > 0) missing.push(`${unkept.length === 1 ? 'A file' : `${unkept.length} files`} that the application says may be kept could not be kept, so the windows of this inspection fetched ${unkept.length === 1 ? 'it' : 'them'} again and again: ${unkept.slice(0, 3).join(', ')}${unkept.length > 3 ? ' and more' : ''}. That took time from the checks.`);
   return report();
 
   function report(): UIReport {

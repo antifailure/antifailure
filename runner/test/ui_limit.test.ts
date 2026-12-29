@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type CDPSession, type Page } from 'playwright';
 import { Session } from '../src/browser.ts';
+import { retryNetworkChange } from '../src/navigate.ts';
 import { readState, settle } from '../src/ui/conditions.ts';
 import { answerWithin, limitCalls, PageSilent, setPatience, wentSilent, silences, whileItLasts } from '../src/ui/limit.ts';
 import { inspectUI } from '../src/ui/inspect.ts';
@@ -43,7 +44,7 @@ afterEach(() => setPatience());
 
 async function on<T>(path: string, act: (pw: Page) => Promise<T>): Promise<T> {
   const context = await browser.newContext();
-  try { const pw = await context.newPage(); limitCalls(pw); await pw.goto(`${base}${path}`); return await act(pw); } finally { await context.close(); }
+  try { const pw = await context.newPage(); limitCalls(pw); await retryNetworkChange(() => pw.goto(`${base}${path}`)); return await act(pw); } finally { await context.close(); }
 }
 const bounded = <T>(p: Promise<T>, ms: number) => {
   let bell: NodeJS.Timeout | undefined;

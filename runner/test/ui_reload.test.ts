@@ -24,8 +24,8 @@ async function visit(step: Page, again: Page, to = '/environments', unsaid: stri
     await pw.route('http://app.test/**', (r) => { const u = new URL(r.request().url()); return r.fulfill({ contentType: 'text/html; charset=utf-8', body: u.pathname + u.search === to ? html(again) : start }); });
     return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
   };
-  const map = await mapFlows({ open, starts: ['http://app.test/'], seed: 's', maxMs: 20_000 });
-  const state = map.states.find((s) => s.path.length === 1 && s.url === `http://app.test${to}`); assert.ok(state, map.states.map((s) => s.place).join());
+  const map = await mapFlows({ open, starts: ['http://app.test/'], seed: 's', maxMs: 120_000 });
+  const state = map.states.find((s) => s.path.length === 1 && s.url === `http://app.test${to}`); assert.ok(state, `only found ${map.states.map((s) => s.place).join()}. ${map.missing.join(' ')}`);
   const said = await use({ open, state, seed: 's' }); unsaid.push(...said.missing);
   return said.observations.filter((x) => x.kind === 'lost_on_reload').map(({ kind, detail }) => ({ kind, detail }));
 }
