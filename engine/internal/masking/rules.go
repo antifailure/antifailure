@@ -313,13 +313,13 @@ func builtinName(name string) string {
 // structuralName separates the words of a secret or a code that Postgres
 // folded together, as in resettoken.
 func structuralName(name string) string {
-	name = snakeName(name)
-	if name == "postcode" || name == "post_code" {
+	snake := snakeName(name)
+	if snake == "postcode" || snake == "post_code" {
 		return "postcode"
 	}
 	for _, end := range []string{"token", "secret", "number", "key", "code", "hash"} {
-		if start, ok := strings.CutSuffix(name, end); ok && start != "" && !strings.HasSuffix(start, "_") {
-			return start + "_" + end
+		if start, ok := strings.CutSuffix(snake, end); ok && start != "" {
+			return strings.TrimSuffix(start, "_") + "_" + end
 		}
 	}
 	return name
@@ -597,11 +597,17 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// because a person reading it is looking at their own schema.
 			cc := canonical(t, c)
 			normalized := cc
-			normalized.Name = builtinName(c.Name)
-			if normalized.Name == c.Name && knownStructural(cc) {
+			switch strings.ToLower(cc.Type) {
+			case "smallint", "integer", "bigint", "uuid":
 				// Unmatched text is emptied. An unmatched number or uuid is
 				// kept, so resetToken has to count as reset_token here.
 				normalized.Name = structuralName(c.Name)
+			default:
+				// A flag or a date cannot hold the text an email rule writes,
+				// as in hideOrganizerEmail.
+				if !knownStructural(cc) {
+					normalized.Name = builtinName(c.Name)
+				}
 			}
 
 			// A table Supabase creates on every branch, whose rows the golden

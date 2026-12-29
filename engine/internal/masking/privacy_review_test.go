@@ -443,6 +443,21 @@ func TestStructuralColumnsMatchInEverySpelling(t *testing.T) {
 	require.False(t, got["tiles.tokenCount"].Matched)
 }
 
+// These names are from public schemas. A rule that writes text into such a
+// column stops the whole copy.
+func TestFlagsAndDatesNamedLikePersonalDataStay(t *testing.T) {
+	for _, tc := range [][2]string{
+		{"hideOrganizerEmail", "boolean"}, {"isSecret", "boolean"}, {"hasPhone", "boolean"}, {"phoneNumber", "boolean"},
+		{"emailAddress", "date"}, {"lastEmail", "timestamp with time zone"}, {"userName", "numeric"}, {"firstName", "integer"}, {"lastEmail", "bigint"},
+	} {
+		c := masking.ColumnInfo{Name: tc[0], Type: tc[1], SQLType: tc[1]}
+		got, plan := planWithSample(t, variedSample(), nil, tableOf("public", "tiles", c))
+		require.True(t, plan.Runnable(), tc[0])
+		require.False(t, got["tiles."+tc[0]].Matched, tc[0])
+		require.Empty(t, got["tiles."+tc[0]].Transform, tc[0])
+	}
+}
+
 func TestBuiltinPatternsRequireTheirSeparators(t *testing.T) {
 	for _, tc := range []struct{ pattern, want, others string }{
 		{"tile_url", "url", "url tileurl tileUrl tileURL curl"},
