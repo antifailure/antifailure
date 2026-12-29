@@ -74,3 +74,36 @@ func TestProjectTimeoutFinding(t *testing.T) {
 		require.Contains(t, found[0].Fix, "limit")
 	}
 }
+
+func TestInterruptedPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		reason                  insights.Interruption
+		skipped                 bool
+		failed, unchecked, want report.Level
+	}{
+		{"unconfirmed", insights.UnconfirmedResource, false, "fail", "warn", "fail"},
+		{"strict unanswered", insights.UnconfirmedResource, false, "warn", "fail", "fail"},
+		{"both warn", insights.UnconfirmedResource, false, "warn", "warn", "warn"},
+		{"confirmed", "disk_full", false, "fail", "warn", "warn"},
+		{"partial", "connection_lost", true, "fail", "ignore", "fail"},
+		{"partial warn", "connection_lost", true, "warn", "warn", "warn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := report.Configure(nil)
+			p.MigrationFailed, p.Unevaluated = tc.failed, tc.unchecked
+			full := insights.Full{Rehearsal: &insights.Rehearsal{Interrupted: tc.reason, RecordsSkipped: tc.skipped}}
+			found, m := gate.MigrationFindings(full, p)
+			require.Len(t, found, 1)
+			require.Equal(t, tc.want, found[0].Level)
+			run := report.Run{Findings: found, Migration: m}
+			require.Equal(t, report.MayMergeUnknown, run.Answer().MayMerge)
+			if tc.skipped {
+				require.Contains(t, run.Comment(), "Records were not compared")
+			}
+			if tc.skipped || tc.reason == insights.UnconfirmedResource {
+				require.Contains(t, run.Comment(), "stricter")
+			}
+		})
+	}
+}

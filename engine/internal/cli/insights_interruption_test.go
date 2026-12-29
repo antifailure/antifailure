@@ -11,6 +11,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/lastrun"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 func interruptedRun(lock bool) insights.Full {
@@ -100,5 +101,84 @@ func TestInterruptedChangeAndSavedAnswer(t *testing.T) {
 			}
 			require.Contains(t, files["comment"], ci.Run.Answer().Says)
 		})
+	}
+}
+
+func TestInterruptedPolicyExit(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		reason            insights.Interruption
+		failed, unchecked schema.PolicyLevel
+		skipped           bool
+		exit              aferrors.ExitCode
+	}{
+		{"unconfirmed", insights.UnconfirmedResource, "fail", "warn", false, 7},
+		{"both warn", insights.UnconfirmedResource, "warn", "warn", false, 7},
+		{"confirmed", "disk_full", "fail", "warn", false, 0},
+		{"partial", "connection_lost", "fail", "warn", true, 7},
+		{"separate", "connection_lost", "fail", "warn", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			makeCopy := func() *fakeCopy {
+				f := losing(migrationPath)
+				f.m.Policy = &schema.Policy{MigrationFailed: tc.failed, Unevaluated: tc.unchecked}
+				full := interruptedRun(false)
+				full.Rehearsal.Interrupted = tc.reason
+				full.Rehearsal.RecordsSkipped = tc.skipped
+				f.rehearsal = &full
+				return f
+			}
+			var printed bytes.Buffer
+			e := checkEnv(t, &printed)
+			ci, files, err := ciReport(t, e, makeCopy())
+			text, local, testErr := afTest(t, t.Context(), makeCopy(), CheckOptions{})
+			require.Equal(t, tc.exit, exitOf(err))
+			require.Equal(t, tc.exit, exitOf(testErr))
+			saved, err := lastrun.Load(e.WorkDir, ci.Run.Environment)
+			require.NoError(t, err)
+			for _, r := range []report.Run{ci.Run, reportFor(local), saved.Run} {
+				require.Equal(t, report.MayMergeUnknown, r.Answer().MayMerge)
+			}
+			if tc.skipped || tc.reason == insights.UnconfirmedResource {
+				for _, body := range []string{text, files["comment"], printed.String(), kept(t, e)} {
+					require.Contains(t, body, "stricter")
+					require.NotContains(t, body, "private-row")
+				}
+			}
+		})
+	}
+}
+
+func TestCommittedLossAfterInterruption(t *testing.T) {
+	full := interruptedRun(false)
+	r := full.Rehearsal
+	r.CommittedFiles = 1
+	r.RecordsCompared = 1
+	r.Records = []insights.RecordChange{{Kind: insights.RecordLoss, Table: "public.orders", Detail: "public.orders lost 1 record (3 before, 2 after)."}}
+	makeCopy := func() *fakeCopy {
+		f := losing(migrationPath)
+		f.rehearsal = &full
+		return f
+	}
+	var printed bytes.Buffer
+	e := checkEnv(t, &printed)
+	ci, files, err := ciReport(t, e, makeCopy())
+	text, local, testErr := afTest(t, t.Context(), makeCopy(), CheckOptions{})
+	require.Equal(t, aferrors.ExitCode(8), exitOf(err))
+	require.Equal(t, aferrors.ExitCode(8), exitOf(testErr))
+	saved, err := lastrun.Load(e.WorkDir, ci.Run.Environment)
+	require.NoError(t, err)
+	for _, run := range []report.Run{ci.Run, reportFor(local), saved.Run} {
+		require.Equal(t, report.MayMergeNo, run.Answer().MayMerge)
+		require.True(t, run.Migration.RecordsCompared)
+		require.Equal(t, "migration_record_loss", run.Findings[0].Rule)
+	}
+	require.Contains(t, files["comment"], "lost 1 record")
+	require.Contains(t, text, "Not ready to merge")
+	for _, format := range []Format{FormatText, FormatJSON} {
+		out, buf := jsonEnv()
+		out.Out.Format = format
+		require.Equal(t, aferrors.ExitCode(8), exitOf(showInsights(out, full, true, true)))
+		require.Contains(t, buf.String(), "lost 1 record")
 	}
 }

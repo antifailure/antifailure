@@ -36,6 +36,13 @@ const (
 	checkConstraint = "the check constraint"
 )
 
+// StoppedInMigration says that a start ended while a migrate command ran.
+func StoppedInMigration(err error) bool {
+	var coded *aferrors.Error
+	return errors.As(err, &coded) && !errors.Is(err, context.Canceled) &&
+		strings.HasSuffix(coded.Fields["service"], " migration")
+}
+
 // ReadMigrationExit accepts only the runtime's exit for a declared migrate command.
 // An application exiting after its migration carries the same error code.
 func ReadMigrationExit(m *schema.Manifest, err error) (MigrationExit, string) {
@@ -53,10 +60,6 @@ func ReadMigrationExit(m *schema.Manifest, err error) (MigrationExit, string) {
 	}
 	status, log, _ := strings.Cut(redact.PlainText(coded.Fields["code"]), "\n")
 	code, parseErr := strconv.Atoi(status)
-	if stop := insights.PrintedInterruption(report.MigrationLog(log)); stop != "" {
-		cause, fix := stop.Advice()
-		return MigrationExit{}, "The migration command stopped without a reliable database result. " + cause + " " + fix
-	}
 	// 124 and above include timeouts, shell launch failures and signals.
 	if parseErr != nil || code < 1 || code >= 124 {
 		return MigrationExit{}, "The migration command stopped without a reliable database result."
@@ -64,6 +67,13 @@ func ReadMigrationExit(m *schema.Manifest, err error) (MigrationExit, string) {
 	const unread = "The database error did not identify the affected columns. Check the failing statement against 'af mask plan'."
 	where, sentence := migrationMessage(log)
 	if sentence == "" {
+		cause, fix := insights.UnconfirmedResource.Advice()
+		if log == cause || insights.PrintedInterruption(report.MigrationLog(log)) != "" {
+			return MigrationExit{}, cause + " " + fix
+		}
+		if toolNoise.MatchString(log) {
+			return MigrationExit{}, "The migration command stopped without a reliable database result."
+		}
 		return MigrationExit{}, unread
 	}
 	f := MigrationExit{Service: name, Where: where, Message: "ERROR: " + sentence}

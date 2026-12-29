@@ -66,3 +66,40 @@ func TestMigrationInterruptionForAgents(t *testing.T) {
 		})
 	}
 }
+
+func TestInterruptionEvidenceForAgents(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		reason             insights.Interruption
+		skipped, committed bool
+		verdict            Verdict
+		words              string
+	}{
+		{"partial", "connection_lost", true, false, VerdictInconclusive, "Records were not compared"},
+		{"committed", "connection_lost", false, true, VerdictFail, "measured problem"},
+		{"unverified", insights.UnconfirmedResource, false, false, VerdictInconclusive, "stricter"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &insights.Rehearsal{Tool: insights.ToolSQLDir, Interrupted: tc.reason, RecordsSkipped: tc.skipped, Records: []insights.RecordChange{{Kind: insights.RecordLoss, Table: "orders", Detail: "private-row"}}}
+			if tc.committed {
+				r.CommittedFiles = 1
+			}
+			full := insights.Full{Rehearsal: r}
+			found, m := gate.MigrationFindings(full, report.Configure(nil))
+			native := nativeVerdict(full, found)
+			require.Equal(t, tc.verdict, verdictFor(native))
+			summary := migrationSummary(full, m, found, native, 0, nil, "")
+			require.Contains(t, summary, tc.words)
+			run := passingRun()
+			run.Migration, run.Findings = m, found
+			result, body := describeChange(run, nil)
+			require.Equal(t, tc.verdict, verdictFor(result))
+			data, err := json.Marshal(body)
+			require.NoError(t, err)
+			require.NotContains(t, string(data), "private-row")
+			if !tc.committed {
+				require.Contains(t, string(data), tc.words)
+			}
+		})
+	}
+}

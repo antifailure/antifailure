@@ -453,6 +453,12 @@ func shouldRunLoad(m *schema.Manifest, forced bool) bool {
 // this a pipeline keeps and "1" tells it nothing.
 func ciExit(run report.Run) error {
 	if run.Verdict() != report.VerdictFail {
+		// An unconfirmed resource code cannot turn a failure into exit zero.
+		for _, f := range run.Findings {
+			if f.NotChecked && insights.InterruptionFor(f.Title) == insights.UnconfirmedResource {
+				return silent(gateError(f))
+			}
+		}
 		return nil
 	}
 	if run.InvariantsViolated() > 0 {

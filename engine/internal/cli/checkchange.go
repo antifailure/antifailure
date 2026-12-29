@@ -1165,6 +1165,10 @@ func (out *checked) checkFailedStart(ctx context.Context, o copyTarget, m *schem
 		run.Notes = append(run.Notes, reason)
 		return nil, tried.Leftover
 	}
+	// A start that was stopped, or that failed elsewhere, says nothing about a migration.
+	if ctx.Err() != nil || !env.StoppedInMigration(out.UpErr) {
+		return nil, nil
+	}
 	failure, why := env.ReadMigrationExit(m, out.UpErr)
 	if why != "" {
 		return unknown(why)

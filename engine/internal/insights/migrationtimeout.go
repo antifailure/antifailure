@@ -57,7 +57,13 @@ func (m *migrationTimeout) Unwrap() error { return m.err }
 
 func (l *migrationLimits) failure(ctx context.Context, err error) error {
 	var pg *pgconn.PgError
-	if l == nil || ctx.Err() != nil || !errors.As(err, &pg) {
+	if l == nil || !errors.As(err, &pg) || raised(pg) {
+		return err
+	}
+	if ctx.Err() != nil && (pg.Code == "57014" || pg.Code == "55P03") {
+		return ctx.Err()
+	}
+	if ctx.Err() != nil {
 		return err
 	}
 	switch {

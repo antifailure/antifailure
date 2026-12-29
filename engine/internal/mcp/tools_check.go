@@ -242,8 +242,8 @@ func describeChange(run report.Run, stopped error) (string, *ResultBody) {
 	if said.MayMerge == report.MayMergeUnknown {
 		for _, f := range run.Findings {
 			if stop := insights.InterruptionFor(f.Title); f.NotChecked && stop != "" {
-				cause, fix := stop.Advice()
-				answer.Why = cause
+				_, fix := stop.Advice()
+				answer.Why = f.Title
 				answer.Next = append([]string{fix}, answer.Next...)
 				break
 			}

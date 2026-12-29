@@ -83,6 +83,11 @@ func place(dir func(string) (string, error), root string) (string, error) {
 	return at, nil
 }
 
+type savedRecord struct {
+	Record
+	Classified bool `json:"classified"`
+}
+
 // Save replaces the record of rec.Run.Environment. root is the directory that
 // holds antifailure.yaml. The caller has redacted rec.Run.
 func Save(root string, rec Record) error {
@@ -96,7 +101,7 @@ func Save(root string, rec Record) error {
 			rec.FromPage = append(rec.FromPage, i)
 		}
 	}
-	return write(root, file, rec)
+	return write(root, file, savedRecord{rec, true})
 }
 
 // write replaces one record. When it cannot, it removes the old one, which is no
@@ -140,10 +145,11 @@ func Load(root, environment string) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	var rec Record
-	if err := json.Unmarshal(body, &rec); err != nil {
+	var saved savedRecord
+	if err := json.Unmarshal(body, &saved); err != nil {
 		return Record{}, fmt.Errorf("the record of the last run is damaged: %w", err)
 	}
+	rec := saved.Record
 	if rec.Format != format || rec.Run.Environment != environment {
 		return Record{}, fmt.Errorf("the record of the last run was written by another version, or for another branch")
 	}
@@ -153,7 +159,9 @@ func Load(root, environment string) (Record, error) {
 		}
 		rec.Run.Findings[i].FromPage = true
 	}
-	rec.restoreRehearsal()
+	if !saved.Classified {
+		rec.restoreRehearsal()
+	}
 	return rec, nil
 }
 

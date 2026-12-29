@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -35,6 +37,7 @@ func TestMigrationAtStart(t *testing.T) {
 	plain := base("")
 	failed := exit("3", nulls)
 	const noExit = "did not show"
+	const elsewhere = "no word about a migration"
 	const unreliable = "without a reliable database result"
 	for _, tc := range []struct {
 		name   string
@@ -54,15 +57,19 @@ func TestMigrationAtStart(t *testing.T) {
 		{"unique lost", exit("1", unique), base("empty_string"), true, "may break uniqueness"},
 		{"constraint absent", exit("1", unique), env.MigrationBase{Golden: "gv_test"}, true, "Could not match orders_region_key"},
 		{"unknown error", exit("1", "migration refused"), plain, false, "did not identify"},
-		{"build", aferrors.Coded(aferrors.AFRUN040, "detail", "build failed: "+nulls), plain, false, noExit},
-		{"pull", aferrors.Coded(aferrors.AFRUN040, "detail", "could not pull"), plain, false, noExit},
-		{"service exited", aferrors.Coded(aferrors.AFRUN005, "service", "web", "code", "1\nERROR: "+nulls), plain, false, noExit},
+		{"build", aferrors.Coded(aferrors.AFRUN040, "detail", "build failed: "+nulls), plain, false, elsewhere},
+		{"pull", aferrors.Coded(aferrors.AFRUN040, "detail", "could not pull"), plain, false, elsewhere},
+		{"service exited", aferrors.Coded(aferrors.AFRUN005, "service", "web", "code", "1\nERROR: "+nulls), plain, false, elsewhere},
+		{"interrupted", fmt.Errorf("%w: %w", failed, context.Canceled), plain, false, elsewhere},
 		{"timeout", aferrors.Coded(aferrors.AFRUN004, "service", "web migration"), plain, false, noExit},
 		{"command timed out", exit("124", nulls), plain, false, unreliable},
 		{"killed", exit("137", nulls), plain, false, unreliable},
-		{"disk full", exit("1", nulls+"\nNo space left on device"), plain, false, unreliable},
+		{"disk full", exit("1", nulls+"\nNo space left on device"), plain, true, ""},
+		{"tool timeout", exit("1", nulls+"\nError: timeout"), plain, true, ""},
+		{"fatal after error", exit("1", nulls+" (SQLSTATE 23502)\nFATAL: connection closed"), plain, true, ""},
+		{"unconfirmed", exit("1", "SQLSTATE 53100"), plain, false, "stricter"},
 		{"starting", exit("1", "FATAL: database system is starting up"), plain, false, unreliable},
-		{"lost connection", exit("2", nulls+"\nconnection lost"), plain, false, unreliable},
+		{"lost connection", exit("2", nulls+"\nconnection lost"), plain, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := func() *fakeCopy {
@@ -100,7 +107,11 @@ func TestMigrationAtStart(t *testing.T) {
 				require.Equal(t, code, exitOf(got))
 			}
 			require.Equal(t, ci.Run.Answer().Says, doc.Answer)
-			require.Contains(t, text, doc.Answer)
+			if errors.Is(tc.head, context.Canceled) {
+				require.NotContains(t, text, doc.Answer, "nobody asked for an answer")
+			} else {
+				require.Contains(t, text, doc.Answer)
+			}
 			require.Equal(t, code, exitOf(ciEnd(e, ci)))
 			printed.Reset()
 			writeReport(e, ci.Run, "", "")
@@ -120,7 +131,11 @@ func TestMigrationAtStart(t *testing.T) {
 				i := slices.IndexFunc(r.Findings, func(f report.Finding) bool { return f.Rule == ruleMigrationFailed })
 				if !proved {
 					require.Equal(t, -1, i)
-					require.Contains(t, strings.Join(r.Notes, " "), tc.reason)
+					if tc.reason == elsewhere {
+						require.NotContains(t, strings.Join(r.Notes, " "), noExit)
+					} else {
+						require.Contains(t, strings.Join(r.Notes, " "), tc.reason)
+					}
 					require.NotEmpty(t, r.Stopped)
 					continue
 				}
@@ -157,6 +172,9 @@ func TestMigrationAtStart(t *testing.T) {
 				require.Contains(t, files["history of the checks"], `"name":"migration_failed"`)
 				require.Contains(t, files["history of the checks"], `"Complete":true`)
 				require.NotContains(t, files["comment"], "nothing about your app was checked")
+			} else if tc.reason == elsewhere {
+				require.NotContains(t, files["comment"], noExit)
+				require.NotContains(t, files["test.json"], noExit)
 			} else {
 				require.Contains(t, strings.ReplaceAll(files["comment"], `\_`, "_"), tc.reason)
 				require.Contains(t, files["test.json"], tc.reason)

@@ -18,6 +18,7 @@ var (
 	noticeLine     = regexp.MustCompile(`(?i)\b(?:NOTICE|WARNING|HINT|CONTEXT|STATEMENT|DEBUG):|, skipping\b`)
 	detailLine     = regexp.MustCompile(`(?i)\bDETAIL\s*:`)
 	prismaHeader   = regexp.MustCompile(`^Error: P3018\b`)
+	toolNoise      = regexp.MustCompile(`(?i)\b(?:timeout|timed out|connection (?:closed|lost)|fatal:)`)
 	errorLine      = regexp.MustCompile(`(?i)\b(?:error|PostgresError|QueryFailedError|IntegrityError|pq):\s*\S`)
 )
 
@@ -42,7 +43,7 @@ func migrationMessage(log string) (where, message string) {
 			line = line[:i+len("syntax error")]
 		}
 		found := report.MigrationSentences(line)
-		if len(found) == 0 && errorLine.MatchString(line) {
+		if len(found) == 0 && errorLine.MatchString(line) && !toolNoise.MatchString(line) {
 			return "", ""
 		}
 		for _, sentence := range found {
@@ -85,10 +86,7 @@ func SafeMigrationStart(err error) error {
 		shared = strings.TrimSpace(shared[:at[0]])
 	}
 	where, message := migrationMessage(log)
-	switch stop := insights.PrintedInterruption(shared); {
-	case stop != "":
-		// Keep the cause even when another line contains a private SQL fragment.
-		shared, _ = stop.Advice()
+	switch {
 	case message != "":
 		shared = "ERROR: " + message
 		if where != "" {
@@ -96,6 +94,8 @@ func SafeMigrationStart(err error) error {
 		}
 	case len(report.MigrationSentences(shared)) != 0:
 		shared = "The migration log did not identify a single database error."
+	case insights.PrintedInterruption(shared) == insights.UnconfirmedResource:
+		shared, _ = insights.UnconfirmedResource.Advice()
 	}
 	clean := *coded
 	clean.Fields = maps.Clone(coded.Fields)

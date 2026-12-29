@@ -53,6 +53,7 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 	if len(old.tables) == 0 {
 		return
 	}
+	partial := r.Failed && r.CommittedFiles == 0
 	declared := r.declaredRemovals()
 	names := map[string]int{}
 	for _, t := range old.tables {
@@ -116,7 +117,7 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 		// counted before or after does not.
 		always := b.always || b.slow && (a == nil || a.slow)
 		switch {
-		case a == nil && !r.Failed && (b.partition || b.gap != "") && !intended:
+		case a == nil && !partial && (b.partition || b.gap != "") && !intended:
 			missed("the migration removed it and nobody knows what it held")
 		case b.partition || a != nil && a.partition:
 			skip("it is or was a partition or a partitioned table")
@@ -127,7 +128,7 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 		case old.busy || now.busy:
 			whole, busy = false, true
 		case a == nil:
-			if r.Failed {
+			if partial {
 				skip("the migration run stopped before it finished")
 			} else if b.count > 0 {
 				loss(false, fmt.Sprintf("The migration removed the table %s, which had %s.", b.label, count(int(b.count), "row")))

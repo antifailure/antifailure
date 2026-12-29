@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -589,7 +590,8 @@ func printFindings(e *Env, findings []report.Finding) {
 // still running.
 func printAnswer(e *Env, out *checked, stopped bool) {
 	if out.UpErr != nil {
-		if answered(out) && out.Run.Stopped != "" {
+		// Somebody who stops the run did not ask for an answer.
+		if answered(out) && out.Run.Stopped != "" && !errors.Is(out.UpErr, context.Canceled) {
 			e.Out.Printf("  %s\n", e.Out.S(StyleBold, out.Run.Answer().Says))
 		}
 		return

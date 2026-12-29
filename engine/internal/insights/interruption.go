@@ -10,8 +10,13 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/antifailure/antifailure/engine/internal/migrationtext"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
 // Interruption names a failure of the test copy. Its messages leave out
@@ -19,27 +24,31 @@ import (
 type Interruption string
 
 const (
-	diskFull        Interruption = "disk_full"
-	memoryFull      Interruption = "out_of_memory"
-	connectionsFull Interruption = "too_many_connections"
-	disconnected    Interruption = "connection_lost"
-	copyTimeout     Interruption = "timeout"
-	copyStopped     Interruption = "stopped"
-	copyIO          Interruption = "io"
-	copyResources   Interruption = "resources"
-	unknownStop     Interruption = "unknown"
+	strictRule                       = "The stricter rule for a failed migration or an unanswered check applies."
+	recordsSkippedNote               = "Records were not compared because the finished migrations could not be checked separately."
+	diskFull            Interruption = "disk_full"
+	memoryFull          Interruption = "out_of_memory"
+	connectionsFull     Interruption = "too_many_connections"
+	disconnected        Interruption = "connection_lost"
+	copyTimeout         Interruption = "timeout"
+	copyStopped         Interruption = "stopped"
+	copyIO              Interruption = "io"
+	copyResources       Interruption = "resources"
+	UnconfirmedResource Interruption = "unconfirmed_resource"
+	unknownStop         Interruption = "unknown"
 )
 
 var interruptions = map[Interruption]struct{ cause, fix string }{
-	diskFull:        {"The test copy ran out of disk space before the migration finished.", "Free space on this machine, then run the check again."},
-	memoryFull:      {"The test copy ran out of memory before the migration finished.", "Give the test copy more memory and run the check again."},
-	connectionsFull: {"The test copy ran out of database connections.", "Free a connection on the test copy and run the check again."},
-	disconnected:    {"The migration test lost its database connection.", "Restore the connection to the test copy and run the check again."},
-	copyTimeout:     {"The migration test timed out without proof that the migration set the limit.", "Check the time limits on the test copy and run the check again."},
-	copyStopped:     {"The migration test stopped before it finished.", "Check that the test copy is running and run the check again."},
-	copyIO:          {"The test copy could not read or write its files.", "Check the storage on the test machine and run the check again."},
-	copyResources:   {"The test copy hit a resource limit before the migration finished.", "Check the resource limits on the test machine and run the check again."},
-	unknownStop:     {"The migration test stopped for a reason this version does not recognize.", "Check the test copy and run the check again."},
+	diskFull:            {"The test copy ran out of disk space before the migration finished.", "Free space on this machine, then run the check again."},
+	memoryFull:          {"The test copy ran out of memory before the migration finished.", "Give the test copy more memory and run the check again."},
+	connectionsFull:     {"The test copy ran out of database connections.", "Free a connection on the test copy and run the check again."},
+	disconnected:        {"The migration test lost its database connection.", "Restore the connection to the test copy and run the check again."},
+	copyTimeout:         {"The migration test timed out without proof that the migration set the limit.", "Check the time limits on the test copy and run the check again."},
+	copyStopped:         {"The migration test stopped before it finished.", "Check that the test copy is running and run the check again."},
+	copyIO:              {"The test copy could not read or write its files.", "Check the storage on the test machine and run the check again."},
+	copyResources:       {"The test copy hit a resource limit before the migration finished.", "Check the resource limits on the test machine and run the check again."},
+	UnconfirmedResource: {"Postgres reported a resource limit that the check could not confirm.", strictRule + " Check the test machine and run the check again."},
+	unknownStop:         {"The migration test stopped for a reason this version does not recognize.", "Check the test copy and run the check again."},
 }
 
 // Advice returns fixed text for the report and the agent.
@@ -53,6 +62,8 @@ func (i Interruption) Advice() (cause, fix string) {
 
 // InterruptionFor accepts only our own sentences when reading a saved finding.
 func InterruptionFor(title string) Interruption {
+	title = strings.TrimSuffix(title, " "+recordsSkippedNote+" "+strictRule)
+	title = strings.TrimSuffix(title, " "+recordsSkippedNote)
 	for i, a := range interruptions {
 		if a.cause == title {
 			return i
@@ -62,12 +73,9 @@ func InterruptionFor(title string) Interruption {
 }
 
 var (
-	printedState      = regexp.MustCompile(`(?i)\b(?:SQL\s*STATE|database error code)\s*[:=]?\s*[\["']?([A-Z0-9]{5})\b`)
-	diskTrouble       = regexp.MustCompile(`(?i)no space left|disk (?:is )?full|disk quota|ENOSPC`)
-	connectionTrouble = regexp.MustCompile(`(?i)connection (?:to |lost|reset|refused|closed|failed|terminated)|lost connection|server closed|broken pipe|could not connect|unexpected EOF|no route to host|network is unreachable`)
-	timeTrouble       = regexp.MustCompile(`(?i)timeout|timed out|deadline exceeded|canceling statement`)
-	stoppedCommand    = regexp.MustCompile(`the migration command exited (?:12[4-9]|1[3-9][0-9]|2[0-5][0-9]):`)
-	stopTrouble       = regexp.MustCompile(`(?i)killed|starting up|shutting down|not accepting connections|fatal:|panic:|context canceled|signal: terminated`)
+	printedState = regexp.MustCompile(`(?i)\b(?:SQL\s*STATE|database error code)\s*[:=]?\s*[\["']?([A-Z0-9]{5})\b`)
+	savedState   = regexp.MustCompile(`\(SQLSTATE ([0-9A-Z]{5})\)$`)
+	sharedState  = regexp.MustCompile(`^[^:"'\n]+ statement [0-9]+ failed with SQLSTATE ([0-9A-Z]{5})\. ` + regexp.QuoteMeta(migrationtext.SeeError) + `$`)
 )
 
 func stateInterruption(state string) Interruption {
@@ -97,42 +105,138 @@ func stateInterruption(state string) Interruption {
 	return ""
 }
 
-// PrintedInterruption is for tools that print an error instead of returning it.
+// A tool can print any message. Even a resource code needs confirmation.
 func PrintedInterruption(log string) Interruption {
-	if stop := InterruptionFor(strings.TrimSpace(log)); stop != "" {
-		return stop
-	}
-	if states := printedState.FindAllStringSubmatch(log, -1); len(states) > 0 {
-		return stateInterruption(strings.ToUpper(states[len(states)-1][1]))
-	}
-	switch {
-	case diskTrouble.MatchString(log):
-		return diskFull
-	case strings.Contains(strings.ToLower(log), "out of memory"):
-		return memoryFull
-	case strings.Contains(strings.ToLower(log), "too many connections"):
-		return connectionsFull
-	case timeTrouble.MatchString(log):
-		return copyTimeout
-	case connectionTrouble.MatchString(log):
-		return disconnected
-	case stopTrouble.MatchString(log), stoppedCommand.MatchString(log):
-		return copyStopped
+	if printedResource(log) != "" {
+		return UnconfirmedResource
 	}
 	return ""
 }
 
-func interruption(err error) Interruption {
-	var state interface{ SQLState() string }
-	var conn *pgconn.ConnectError
-	var network *net.OpError
-	switch {
-	case errors.As(err, &state):
-		reason := stateInterruption(state.SQLState())
-		if reason == "" && errors.As(err, &conn) {
+func printedResource(log string) string {
+	if len(migrationtext.Sentences(log)) != 0 || raisedAt(log) {
+		return ""
+	}
+	var code string
+	for _, m := range printedState.FindAllStringSubmatch(log, -1) {
+		state := strings.ToUpper(m[1])
+		if strings.HasPrefix(state, "53") {
+			code = state
+		} else if stateInterruption(state) == "" {
+			return ""
+		}
+	}
+	return code
+}
+
+func raisedAt(context string) bool {
+	where := strings.ToLower(context)
+	return strings.Contains(where, "pl/pgsql") && strings.Contains(where, "at raise")
+}
+
+func raised(pg *pgconn.PgError) bool {
+	return pg.Routine == "exec_stmt_raise" || raisedAt(pg.Where)
+}
+
+// The connection state is read before rollback or close can change it.
+type applyFailure struct {
+	error
+	closed, isolated bool
+}
+
+func (e *applyFailure) Unwrap() error { return e.error }
+
+func serverInterruption(err error, pg *pgconn.PgError) Interruption {
+	if raised(pg) {
+		return ""
+	}
+	reason := stateInterruption(pg.Code)
+	var connect *pgconn.ConnectError
+	if errors.As(err, &connect) {
+		if reason == "" {
 			return disconnected
 		}
 		return reason
+	}
+	if reason == "" {
+		return ""
+	}
+	var failure *applyFailure
+	if errors.As(err, &failure) && failure.closed || pg.SeverityUnlocalized == "FATAL" {
+		return reason
+	}
+	if strings.HasPrefix(pg.Code, "53") {
+		return UnconfirmedResource
+	}
+	if reason == copyTimeout && pg.Routine == "ProcessInterrupts" && strings.Contains(pg.Message, "timeout") {
+		return copyTimeout
+	}
+	return ""
+}
+
+// Ask a fresh session to allocate a page. Only a matching server error
+// confirms the cause. Never run the failed statement again.
+func probeResource(ctx context.Context, url secrets.Value, code string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, url.Reveal())
+	if err == nil {
+		defer func() { _ = conn.Close(ctx) }()
+		if code == "53300" {
+			return false
+		}
+		// Roll back any writes by event triggers too.
+		_, err = conn.Exec(ctx, "BEGIN; CREATE TEMP TABLE af_resource_probe AS SELECT 1; ROLLBACK")
+	}
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == code && !raised(pg)
+}
+
+type resourceProbe func(context.Context, secrets.Value, string) bool
+
+func verifyResource(ctx context.Context, url secrets.Value, err error, probe resourceProbe) error {
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) || serverInterruption(err, pg) != UnconfirmedResource {
+		return err
+	}
+	return resourceResult(ctx, url, err, pg.Code, probe)
+}
+
+func resourceResult(ctx context.Context, url secrets.Value, err error, code string, probe resourceProbe) error {
+	var reason Interruption
+	if code != "" {
+		reason = UnconfirmedResource
+		if probe(ctx, url, code) {
+			reason = stateInterruption(code)
+		}
+	}
+	return &classifiedFailure{err, reason}
+}
+
+type classifiedFailure struct {
+	error
+	reason Interruption
+}
+
+func (e *classifiedFailure) Unwrap() error { return e.error }
+
+func interruption(err error) Interruption {
+	var pg *pgconn.PgError
+	var failure *applyFailure
+	var classified *classifiedFailure
+	var conn *pgconn.ConnectError
+	var network *net.OpError
+	var state interface{ SQLState() string }
+	switch {
+	case errors.As(err, &classified):
+		return classified.reason
+	case errors.As(err, &pg):
+		return serverInterruption(err, pg)
+	case errors.As(err, &state):
+		if strings.HasPrefix(state.SQLState(), "53") {
+			return UnconfirmedResource
+		}
+		return ""
 	case errors.Is(err, context.DeadlineExceeded), pgconn.Timeout(err):
 		return copyTimeout
 	case errors.Is(err, context.Canceled):
@@ -141,7 +245,7 @@ func interruption(err error) Interruption {
 		return diskFull
 	case errors.Is(err, syscall.ENOMEM):
 		return memoryFull
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed),
+	case errors.As(err, &failure) && failure.closed, errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed),
 		errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE),
 		errors.As(err, &conn), errors.As(err, &network):
 		return disconnected
@@ -169,13 +273,44 @@ func (r *Rehearsal) stop(err error) {
 	}
 }
 
+// An aborted transaction leaves earlier files visible on the observer connection.
+func (r *Rehearsal) compareCommitted(ctx context.Context, before *recordSnapshot, read func() *recordSnapshot) {
+	defer r.incomplete()
+	if r.RecordsSkipped || r.completed == 0 {
+		return
+	}
+	now := read()
+	if before == nil || now == nil || before.busy || now.busy {
+		r.RecordsSkipped = true
+		return
+	}
+	r.CommittedFiles = r.completed
+	r.values.Compare(ctx, &Records{snap: now})
+	r.compareRecords(before, now)
+	r.RecordNotes = append(r.RecordNotes, "Only records from completed migration files were compared.")
+}
+
+// InterruptionAdvice includes gaps in the record comparison.
+func (r Rehearsal) InterruptionAdvice() (string, string) {
+	cause, fix := r.Interrupted.Advice()
+	if r.RecordsSkipped {
+		cause += " " + recordsSkippedNote
+		if r.Interrupted != UnconfirmedResource {
+			cause += " " + strictRule
+		}
+	}
+	return cause, fix
+}
+
 func (r *Rehearsal) incomplete() {
 	if _, known := interruptions[r.Interrupted]; !known {
 		r.Interrupted = unknownStop
 	}
-	cause, fix := r.Interrupted.Advice()
+	cause, fix := r.InterruptionAdvice()
 	r.Failed, r.Declined, r.Error = true, true, cause+" "+fix
-	r.Records, r.RecordsUnread, r.RecordNotes, r.RecordsCompared = nil, nil, nil, 0
+	if r.CommittedFiles == 0 || r.RecordsSkipped {
+		r.Records, r.RecordsUnread, r.RecordNotes, r.RecordsCompared = nil, nil, nil, 0
+	}
 }
 
 // Measured keeps observations from before the interruption. Never compare
@@ -194,29 +329,39 @@ func (f Full) Measured() Full {
 	return f
 }
 
-// SavedInterruption limits text matching to old tool output. A statement
-// can contain the words of an error without raising that error.
+// SavedInterruption reads only the final code written by pgx or the shared report.
 func SavedInterruption(message string) Interruption {
-	if printedState.MatchString(message) || strings.HasPrefix(message, "the migration command exited ") {
-		return PrintedInterruption(message)
+	if strings.ContainsAny(message, "…\r\n") || strings.Contains(message, "...") {
+		return ""
+	}
+	for _, re := range []*regexp.Regexp{savedState, sharedState} {
+		if m := re.FindStringSubmatch(message); m != nil {
+			return stateInterruption(m[1])
+		}
 	}
 	return ""
+}
+
+type rehearsalWire Rehearsal
+type savedRehearsal struct {
+	rehearsalWire
+	Classified bool `json:"classified"`
+}
+
+func (r Rehearsal) MarshalJSON() ([]byte, error) {
+	return json.Marshal(savedRehearsal{rehearsalWire(r), true})
 }
 
 // UnmarshalJSON reads the original failed/declined pair as well as interrupted.
 // Older rehearsal errors can still have the server code in their text.
 func (r *Rehearsal) UnmarshalJSON(data []byte) error {
-	type wire Rehearsal
-	var v wire
+	var v savedRehearsal
 	if err := json.Unmarshal(data, &v); err != nil {
 		return err
 	}
-	*r = Rehearsal(v)
-	if r.Interrupted == "" && r.Failed && !r.Declined && r.OwnTimeout == "" {
+	*r = Rehearsal(v.rehearsalWire)
+	if !v.Classified && r.Interrupted == "" && r.Failed && !r.Declined && r.OwnTimeout == "" {
 		r.Interrupted = SavedInterruption(r.Error)
-		if r.External {
-			r.Interrupted = PrintedInterruption(r.Error)
-		}
 	}
 	if r.Interrupted != "" {
 		r.incomplete()

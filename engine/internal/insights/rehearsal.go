@@ -86,7 +86,10 @@ type Rehearsal struct {
 	moving map[string]bool
 	// RecordsCompared is how many tables with records were compared as a whole, after
 	// something was done to the database. It is zero when a loss was excused.
-	RecordsCompared int `json:"-"`
+	RecordsCompared int `json:"records_compared,omitempty"`
+	// Only records from this many finished files survived an interruption.
+	CommittedFiles int  `json:"committed_files,omitempty"`
+	RecordsSkipped bool `json:"records_skipped,omitempty"`
 	// Tool is the migration tool that was recognised.
 	Tool Tool `json:"tool,omitempty"`
 	// Applier says how the migrations were run.
@@ -304,8 +307,12 @@ func Rehearse(
 	}
 	r.Waits = waits.result(r.Statements)
 
-	// The locks above were observed. A comparison with a partial copy proves nothing.
 	if r.Interrupted != "" {
+		if checkRecords {
+			r.compareCommitted(ctx, original, func() *recordSnapshot {
+				return settledRecords(ctx, conn, helpers, 3*recordTime)
+			})
+		}
 		return r, nil
 	}
 	// A tool's history that reads the same before and after says that the command
@@ -396,6 +403,15 @@ func (r *Rehearsal) apply(ctx context.Context, url secrets.Value, applier Applie
 	}
 	if err != nil {
 		r.stop(err)
+		if r.Interrupted != "" {
+			var failure *applyFailure
+			if errors.As(err, &failure) {
+				r.RecordsSkipped = !failure.isolated
+			} else {
+				// A connection failure before the first file leaves nothing to compare.
+				r.RecordsSkipped = !transactions || r.completed > 0
+			}
+		}
 	}
 	return transactions
 }
@@ -615,16 +631,18 @@ func (a *SQLApplier) applyWatched(
 				})
 			}
 			if err != nil {
+				failure := &applyFailure{err, conn.IsClosed(), !tx.partial}
 				tx.rollback(ctx)
 				var pgErr *pgconn.PgError
 				if url.Source() == "pgurl" && errors.As(err, &pgErr) && pgErr.Code == "42501" && strings.HasPrefix(pgErr.Message, "must be owner of extension ") {
 					return out, i, declined("Not checked: this migration changes an extension, and the login of a copy may not do that")
 				}
-				return out, i, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, err)
+				return out, i, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, verifyResource(ctx, url, failure, probeResource))
 			}
 		}
 		if err := tx.commit(ctx); err != nil {
-			return out, i, fmt.Errorf("%s: %w", m.Name, err)
+			failure := &applyFailure{err, conn.IsClosed(), false}
+			return out, i, fmt.Errorf("%s: %w", m.Name, verifyResource(ctx, url, failure, probeResource))
 		}
 		if len(out) > start {
 			out[start].removals = notes

@@ -258,7 +258,14 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 	}
 	// Last so a measured failure still decides the exit.
 	if m.Interrupted {
-		out = append(out, InterruptedFinding(full.Rehearsal.Interrupted, p.Unevaluated))
+		r := full.Rehearsal
+		level := p.Unevaluated
+		if (r.Interrupted == insights.UnconfirmedResource || r.RecordsSkipped) && p.MigrationFailed == report.LevelFail {
+			level = report.LevelFail
+		}
+		gap := InterruptedFinding(r.Interrupted, level)
+		gap.Title, gap.Fix = r.InterruptionAdvice()
+		out = append(out, gap)
 	}
 	return out, m
 }

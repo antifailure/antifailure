@@ -19,6 +19,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/migrationtext"
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/urlshape"
@@ -1258,7 +1259,7 @@ const seeQuoted = "Run af ci locally on this commit to see what it wrote or answ
 
 // SeeError and SeeRows stand where the words of the database and its rows were.
 const (
-	SeeError = "Run af ci locally on this commit to see the database message."
+	SeeError = migrationtext.SeeError
 	SeeRows  = "Run af ci locally on this commit to see the rows."
 )
 

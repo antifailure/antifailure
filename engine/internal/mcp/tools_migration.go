@@ -401,7 +401,7 @@ func migrationSummary(
 	}
 
 	if stop := full.Rehearsal.Interrupted; stop != "" {
-		cause, fix := stop.Advice()
+		cause, fix := full.Rehearsal.InterruptionAdvice()
 		if native == report.VerdictFail {
 			b.WriteString("A measured problem stops the merge. ")
 		} else {

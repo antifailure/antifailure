@@ -177,8 +177,8 @@ var migrationTitles = map[string]*regexp.Regexp{
 func findingMigrationWords(f report.Finding) ruleWords {
 	if f.Rule == gate.RuleMigrationNotChecked && f.NotChecked {
 		if stop := insights.InterruptionFor(f.Title); stop != "" {
-			cause, fix := stop.Advice()
-			return ruleWords{cause, fix}
+			_, fix := stop.Advice()
+			return ruleWords{f.Title, fix}
 		}
 	}
 	if f.Rule == gate.RuleMigrationNotChecked && f.Where != "" {
