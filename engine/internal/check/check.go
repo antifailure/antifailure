@@ -172,6 +172,9 @@ type Runner struct {
 	// of them in its env list is blocked, and the name is never inherited through
 	// the allowlist.
 	Refused []string
+	// RefusedBy says for a refused name which file of the base branch uses it as a
+	// secret. A name that is not in it comes from the manifest under test.
+	RefusedBy map[string]string
 	// EnvBlocked, when set, blocks every host check that declares env with this
 	// reason. It is used when the set of secret names cannot be established, so a
 	// check that asks for the environment is never run on a guess.

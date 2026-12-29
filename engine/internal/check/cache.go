@@ -12,9 +12,11 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -700,6 +702,12 @@ func (r *Runner) envRefusal(s Spec) string {
 		return r.EnvBlocked
 	}
 	for _, name := range s.Env {
+		for _, secret := range slices.Sorted(maps.Keys(r.RefusedBy)) {
+			if isRefusedName(name, []string{secret}) {
+				return fmt.Sprintf(
+					"the check names %s in env, which is a secret in %s on the base branch, so it was not run", name, r.RefusedBy[secret])
+			}
+		}
 		if isRefusedName(name, r.Refused) || DeclaredEnvRefused(name) {
 			return fmt.Sprintf(
 				"the check names %s in env, which is one of the engine's own credentials, so it was not run", name)

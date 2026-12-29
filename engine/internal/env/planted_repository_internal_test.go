@@ -46,8 +46,9 @@ func TestOrchestrator_APlantedRepositoryNeitherRunsNorAnswers(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found, "it is above the project's folder")
 	require.Equal(t, "new\n", body)
-	_, err = manifestListedAtRef(context.Background(), r.App, r.Commit, "app/")
+	absent, err := absentAtRef(context.Background(), r.App, r.Commit, "app/antifailure.yaml")
 	require.NoError(t, err, "the planted repository does not have the commit")
+	require.False(t, absent)
 	listed, _, err := checkoutFiles(context.Background(), r.App, false)
 	require.NoError(t, err)
 	require.Contains(t, listed, "antifailure.yaml")
@@ -80,7 +81,7 @@ func TestOrchestrator_AFolderTypedInAnotherCaseIsTheSameProject(t *testing.T) {
 		"database:\n  provider: docker\n  version: 17\n  url_env: SHOP_DATABASE_URL\n")
 	plantedrepo.Git(t, top, "add", "-A")
 	plantedrepo.Git(t, top, "commit", "-qm", "first")
-	names := func(root string) []string {
+	names := func(root string) map[string]string {
 		c := checkout{t: t, root: root, env: map[string]string{"GITHUB_BASE_REF": "main"}}
 		names, why := c.orchestrator().baseSecretNames(context.Background())
 		require.Empty(t, why)

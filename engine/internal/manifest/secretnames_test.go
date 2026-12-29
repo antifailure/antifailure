@@ -90,3 +90,20 @@ func TestSecretEnvNames_IsDeduplicatedAndSorted(t *testing.T) {
 	names := manifest.SecretEnvNames(m)
 	require.Equal(t, []string{"NEON_API_KEY", "ZED_NAME"}, names)
 }
+
+// What a manifest of another commit says does not depend on the files on this disk,
+// on a folder to take its name from or on a fault that has nothing to do with names.
+func TestReadSecretEnvNames_OnlyTheBytesCount(t *testing.T) {
+	const body = "services:\n  - name: web\n    build:\n      dockerfile: no/such/Dockerfile\n    port: 99999999\n" +
+		"database:\n  provider: neon\n  api_key_env: MY_KEY\n"
+	_, err := manifest.Parse([]byte(body), "antifailure.yaml", t.TempDir())
+	require.Error(t, err, "Parse refuses it")
+	names, err := manifest.ReadSecretEnvNames([]byte(body), "antifailure.yaml")
+	require.NoError(t, err)
+	require.Contains(t, names, "MY_KEY")
+
+	_, err = manifest.ReadSecretEnvNames([]byte("version: [unclosed\n"), "antifailure.yaml")
+	require.Error(t, err)
+	_, err = manifest.ReadSecretEnvNames([]byte("no_such_field: 1\n"), "antifailure.yaml")
+	require.Error(t, err)
+}
