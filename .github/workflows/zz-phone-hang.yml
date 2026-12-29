@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6]
+        n: [new 1, new 2, new 3, new 4, new 5, new 6, new 7, new 8, old 1, old 2, old 3, old 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -26,7 +26,12 @@ jobs:
         working-directory: runner
       - run: npx tsc --noEmit
         working-directory: runner
-      - run: npm test
+      - if: startsWith(matrix.n, 'old')
+        shell: bash
+        run: cp trial-old-phones.txt runner/test/ui_phones.test.ts
+      - run: node scripts/alive.mjs test/*.test.ts
+        shell: bash
         working-directory: runner
         env:
+          ALIVE: ${{ runner.temp }}/alive
           AF_RUNNER_PART: 2/3
