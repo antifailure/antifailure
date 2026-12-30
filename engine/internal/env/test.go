@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -242,6 +243,89 @@ type WorkflowResult struct {
 	Requests []ObservedRequest `json:"requests,omitempty"`
 	// Refused is what the egress rules kept the page the workflow ended on from.
 	Refused []RefusedRequest `json:"refused,omitempty"`
+	// ServerErrors is the pages that answered with an error of the server, also when
+	// the workflow went on and passed. Absent from an older runner.
+	ServerErrors []ServerError `json:"serverErrors,omitempty"`
+}
+
+// ServerError is a page that answered with HTTP 500 or above.
+type ServerError struct {
+	Page   string `json:"page"`
+	Status int    `json:"status"`
+}
+
+// RuleServerError is a page that answered with an error of the server while a workflow
+// passed.
+const RuleServerError = "workflow.server_error"
+
+// ServerErrorFindings asks about the pages that failed on the way of a workflow that
+// passed. The workflow may have been written to meet one, which only its author knows,
+// so it never fails a run. The report does not repeat the detail of a workflow that
+// passed, and without this it said ready to merge with no word about them. One page is
+// one finding, whoever met it and for however many records.
+func ServerErrorFindings(results []WorkflowResult) []reportpkg.Finding {
+	type met struct {
+		statuses        []string
+		passed, retried []string
+	}
+	var order []string
+	pages := map[string]*met{}
+	add := func(to *[]string, s string) {
+		if !slices.Contains(*to, s) {
+			*to = append(*to, s)
+		}
+	}
+	for _, r := range results {
+		if r.Outcome.Verdict != "pass" && r.Outcome.Verdict != "flaky" {
+			continue
+		}
+		for _, e := range r.ServerErrors {
+			page := urlshape.Page(e.Page)
+			m := pages[page]
+			if m == nil {
+				m = &met{}
+				pages[page], order = m, append(order, page)
+			}
+			add(&m.statuses, strconv.Itoa(e.Status))
+			if r.Outcome.Verdict == "pass" {
+				add(&m.passed, r.Workflow)
+			} else {
+				add(&m.retried, r.Workflow)
+			}
+		}
+	}
+	var out []reportpkg.Finding
+	for _, page := range order {
+		m := pages[page]
+		var says []string
+		if len(m.passed) > 0 {
+			says = append(says, named(m.passed)+" met it on the way and passed.")
+		}
+		if len(m.retried) > 0 {
+			says = append(says, named(m.retried)+" met it and passed only sometimes, so it can be why a try failed.")
+		}
+		slices.Sort(m.statuses)
+		out = append(out, reportpkg.Finding{
+			FromPage: true, Uncompared: true, Ask: true, Rule: RuleServerError, Level: reportpkg.LevelWarn, Where: page, Count: 1,
+			Title:  "A page answered with HTTP " + strings.Join(m.statuses, " and "),
+			Detail: strings.Join(says, " ") + " This run did not look whether the target branch does the same.",
+			Fix:    "Read af logs for the cause. If the task is meant to meet this error, nothing has to change.",
+		})
+	}
+	return out
+}
+
+// named is up to three tasks by name, and how many more there are.
+func named(tasks []string) string {
+	const most = 3
+	switch n := len(tasks); {
+	case n == 1:
+		return "Task " + tasks[0]
+	case n <= most:
+		return "Tasks " + strings.Join(tasks[:n-1], ", ") + " and " + tasks[n-1]
+	default:
+		return fmt.Sprintf("Tasks %s and %d more", strings.Join(tasks[:most], ", "), n-most)
+	}
 }
 
 // ObservedRequest is one request the application received while a workflow
@@ -1125,6 +1209,7 @@ func decodeTestReport(stdout []byte) (*TestReport, error) {
 		r.Visited = urlshape.ReduceAll(r.Visited)
 		r.Requests = reduceObservedRequests(r.Requests)
 		r.Refused = readRefused(r.Refused)
+		r.ServerErrors = reduceServerErrors(r.ServerErrors)
 		// The free text a runner wrote can hold an address a sign in left in a
 		// sentence: a step, the outcome's detail and reproduction, and a failed
 		// request. Each is scrubbed here, so one side of the boundary missing an
@@ -1136,6 +1221,17 @@ func decodeTestReport(stdout []byte) (*TestReport, error) {
 		r.Evidence.Console = urlshape.ScrubAll(r.Evidence.Console)
 	}
 	return &report, nil
+}
+
+// reduceServerErrors reduces the address of each page that failed. One whose address
+// cannot be read keeps its entry, because the page failed all the same.
+func reduceServerErrors(in []ServerError) []ServerError {
+	for i := range in {
+		if in[i].Page = urlshape.Reduce(in[i].Page); in[i].Page == "" {
+			in[i].Page = "/" + urlshape.TokenSegment
+		}
+	}
+	return in
 }
 
 // reduceObservedRequests reduces the path of each request the application

@@ -11,6 +11,7 @@
 // way past it. A proxy is asked every time, by the browser's network code.
 
 import { writeSync } from 'node:fs';
+import { connect } from 'node:net';
 import type { BrowserContext, Page, Request, Response } from 'playwright';
 
 /** What the engine sends. */
@@ -83,6 +84,31 @@ export function gateArgs(): string[] {
 export async function introduce(page: Page): Promise<void> {
   if (current?.username === undefined) return;
   await page.evaluate((at) => fetch(at, { mode: 'no-cors' }).then(() => undefined, () => undefined), GATE_ITSELF).catch(() => undefined);
+}
+
+/** askSidecar is what the sidecar answers to one request that names no host. Its server
+ *  refuses that before any rule is asked, so nothing is written into the log of what the
+ *  application tried to reach. */
+function askSidecar(gate: GateDoc): Promise<string> {
+  const { hostname, port } = new URL(gate.proxy);
+  const said = Buffer.from(`${gate.username ?? ''}:${gate.password ?? ''}`).toString('base64');
+  return new Promise((resolve) => {
+    let answer = '';
+    const socket = connect({ host: hostname, port: Number(port), timeout: 5_000 });
+    socket.on('data', (d) => { answer += String(d); }).on('timeout', () => socket.destroy())
+      .on('error', () => undefined).on('close', () => resolve(answer));
+    socket.write(`GET http://sidecar.antifailure.invalid/ HTTP/1.1\r\nProxy-Authorization: Basic ${said}\r\nConnection: close\r\n\r\n`);
+  });
+}
+
+/** environmentGone is whether the containers beside the application are gone as well:
+ *  Docker stopped, or the environment was taken down. The engine's gate reaches the
+ *  sidecar in its container, and says "unavailable" when it cannot. Asked twice,
+ *  because a busy machine can lose one. Without a gate nobody can tell. */
+export async function environmentGone(): Promise<boolean> {
+  if (!current) return false;
+  const gone = (answer: string) => /^HTTP\/1\.1 502 /.test(answer) && /^X-Antifailure-Decision: unavailable\r$/im.test(answer);
+  return gone(await askSidecar(current)) && gone(await askSidecar(current));
 }
 
 /** ownAddress is whether an address is the application's own, host and port. With no

@@ -1487,6 +1487,11 @@ An exploration that could not open the application, or whose persona could not
 sign in, reports ` + "`" + `blocked` + "`" + `, the same as a workflow would. Blocked is not a
 clean run: it means nobody looked.
 
+An exploration that came to a page the server answered with an error, HTTP 500 or
+above, reports ` + "`" + `blocked` + "`" + ` too and names the page, because nobody could look at what
+is behind it. A 502, 503 or 504 counts only when the page answers with an error again
+two seconds later. What it found on the other pages is kept.
+
 ## Reproducible from the seed
 
 Every choice an exploration makes comes from its seed. The same seed against an
@@ -1601,6 +1606,7 @@ see a person's patience.
 | ` + "`" + `unnamed_control` + "`" + ` | The page carries interactive elements with no accessible name, so neither a screen reader nor an agent can say what they do. |
 | ` + "`" + `slow_response` + "`" + ` | One step took longer than ` + "`" + `slow_ms` + "`" + ` allows. The reading and the threshold are both on the finding. |
 | ` + "`" + `unpressable_control` + "`" + ` | A control could not be pressed because another element covered it or the page would not let it be reached. It names the control and, when Playwright says so, what covers it. |
+| ` + "`" + `server_error` + "`" + ` | A page was answered with an error of the server, HTTP 500 or above, whatever the page shows. It names the control that led there. |
 | ` + "`" + `goal_unreached` + "`" + ` | The goal could not be reached: the control it names is broken, or everything was explored and no page mentions it. When neither is true, the goal is listed as not judged, with its missing words. |
 
 Each finding carries the page, the control where one element is responsible,
@@ -5178,6 +5184,11 @@ somebody can see it, rather than being a silence nobody chose.
 ` + "`" + `warn` + "`" + ` is the middle level: something is worth a look, and not worth blocking a
 merge over. A migration that rewrites a table of four hundred rows
 is worth a line in the comment and is not worth stopping a release for.
+
+A task can pass although a page on its way answered with HTTP 500 or above. The report
+then names the page and asks you to look, because only you know whether the task was
+meant to meet that error. A page a task ends on is different: with such an answer the
+task fails.
 
 The report lists a page problem under **Older problems** when the same check
 finds it on that page on the target branch too. It does not count as a warning
