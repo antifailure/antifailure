@@ -85,6 +85,9 @@ jobs:
           - engine-shared-host-is-reached
           - engine-dead-run-passes
           - engine-golden-is-cut-short
+          - engine-copy-opens-a-closed-function
+          - engine-events-read-while-written
+          - engine-half-built-copy-stays
     uses: ./.github/workflows/dogfood-engine.yml
     with:
       plant: ${{ matrix.plant }}

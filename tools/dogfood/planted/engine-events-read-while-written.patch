@@ -1,0 +1,15 @@
+The list of what happened in a run is read while it is still being written, so a report can now and then miss lines.
+
+diff --git a/engine/internal/events/sinks.go b/engine/internal/events/sinks.go
+index 6867627f9..00937cc5b 100644
+--- a/engine/internal/events/sinks.go
++++ b/engine/internal/events/sinks.go
+@@ -329,8 +329,6 @@ func (s *MemorySink) Close() error { return nil }
+ 
+ // Events returns a copy of the retained events.
+ func (s *MemorySink) Events() []Event {
+-	s.mu.Lock()
+-	defer s.mu.Unlock()
+ 	return append([]Event(nil), s.events...)
+ }
+ 
