@@ -169,6 +169,8 @@ func TestReview_OrdinaryCodeAboutSecretsHoldsNothing(t *testing.T) {
 		{"a.py", `password = env("DB_PASSWORD", None)`, `password = env("#", None)`},
 		{"a.js", `const token = req.get('X-CSRF-Token')`, `const token = req.get('#')`},
 		{"a.js", `const token = req.header("Cookie")`, `const token = req.header("#")`},
+		{"a.ts", `const token = readCookie(c.req.header('cookie'), SESSION)`, `const token = readCookie(c.req.header('#'), SESSION)`},
+		{"a.ts", `const token = ctx.header("X-Auth-Token")`, `const token = ctx.header("#")`},
 		{"a.go", `token := r.Header.Get("X-Auth-Token")`, `token := r.Header.Get("#")`},
 		{"a.go", `token := strings.TrimPrefix(h, "Bearer ")`, ""},
 		{"a.py", `password = os.environ.get("DB_PASSWORD")`, `password = os.environ.get("#")`},
@@ -569,7 +571,7 @@ func TestReview_AVeryLongLineTakesNoMoreThanItsLength(t *testing.T) {
 					hide := newHider(nil)
 					hide.real = c.file
 					_, ok := hide.file(t.Context(), c.file, text, nil)
-					hide.hold(t.Context(), 0, change.File{Path: c.file, AddedLines: lines(text, eachLine(text)...)})
+					hide.hold(t.Context(), 0, change.File{Path: c.file, AddedLines: lines(text, eachLine(text)...)}, nil)
 					require.True(t, ok)
 				}
 			}
