@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,6 +23,8 @@ type portDocker struct {
 	at     string
 	ln     net.Listener
 	starts int
+	// late is how long after its answer the daemon lets go of the port.
+	late time.Duration
 }
 
 func (d *portDocker) ContainerInspect(context.Context, string, client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
@@ -30,8 +33,13 @@ func (d *portDocker) ContainerInspect(context.Context, string, client.ContainerI
 }
 
 func (d *portDocker) down() {
-	require.NoError(d.t, d.ln.Close())
+	ln := d.ln
 	d.ln = nil
+	if d.late > 0 {
+		time.AfterFunc(d.late, func() { _ = ln.Close() })
+		return
+	}
+	require.NoError(d.t, ln.Close())
 }
 
 func (d *portDocker) ContainerStop(context.Context, string, client.ContainerStopOptions) (client.ContainerStopResult, error) {
@@ -115,4 +123,25 @@ func TestTheHoldEndsWhenTheContainerAlreadyRuns(t *testing.T) {
 	d.down()
 	time.Sleep(50 * time.Millisecond)
 	require.True(t, isFree(d.at), "nothing is waiting for the port any more")
+}
+
+func TestThePortIsHeldWhenDockerAnswersBeforeItIsFree(t *testing.T) {
+	for name, inject := range map[string]func(*Injector, context.Context, Container, Fault) (string, func(context.Context) error, error){
+		"stop": (*Injector).containerStop, "kill": (*Injector).containerKill,
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := running(t, "no", "127.0.0.1")
+			d.late = 200 * time.Millisecond
+			_, undo, err := inject(&Injector{cli: d}, t.Context(), Container{ID: "db"}, Fault{Signal: "KILL"})
+			require.NoError(t, err)
+			c, err := net.Dial("tcp", d.at)
+			if err == nil {
+				_ = c.Close()
+			}
+			require.ErrorIs(t, err, syscall.ECONNREFUSED, "Docker has let go")
+			require.False(t, isFree(d.at))
+			require.NoError(t, undo(t.Context()))
+			require.Equal(t, 1, d.starts)
+		})
+	}
 }

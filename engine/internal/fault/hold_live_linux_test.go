@@ -2,6 +2,8 @@ package fault_test
 
 import (
 	"context"
+	"io"
+	"net"
 	"net/netip"
 	"strconv"
 	"testing"
@@ -58,6 +60,14 @@ func TestAStoppedDatabaseKeepsItsPort_LiveDocker(t *testing.T) {
 		require.NoError(t, dockerutil.RemoveContainer(t.Context(), cli, first))
 	}
 	require.NoError(t, err)
+	// Like every client of a database that is stopped: its connection is closed by
+	// the other side, and the kernel remembers it.
+	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	require.NoError(t, err)
+	require.NoError(t, c.SetReadDeadline(time.Now().Add(10*time.Second)))
+	_, err = c.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
+	require.NoError(t, c.Close())
 	inj, err := fault.New(cli, envID)
 	require.NoError(t, err)
 	in, err := inj.Inject(t.Context(), fault.Fault{
