@@ -486,7 +486,7 @@ Where the project's own SQL migrations live, for a project whose migrate command
 | --- | --- | --- | --- |
 | `dir` | string | **yes** | Directory of .sql files, relative to the repository root, applied in filename order. A directory of numbered files such as 0042_add_index.sql is also recognised without this key when no tool is; declaring it removes the guess. Max length 512. |
 | `format` | `sql` | no | How the files are read. Only sql exists. Defaults to `sql`. |
-| `table` | string | no | The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename or migration column. Unset, schema_migrations and migrations are tried. Max length 128, matches `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$`. |
+| `table` | string | no | The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename, migration, version_id or id column. Unset, schema_migrations, migrations and the tables of goose, sqlx, sql-migrate and node-pg-migrate are tried. Max length 128, matches `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$`. |
 
 ## Mobile application
 

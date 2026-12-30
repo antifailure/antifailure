@@ -357,7 +357,7 @@ func (o *Orchestrator) rolling(
 	} else {
 		set := insights.MigrationSet{Tool: r.Tool}
 		if r.Tool != insights.ToolCommand {
-			set = insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest)
+			set = r.Files(os.DirFS(o.opts.Root), o.opts.Manifest)
 		}
 		result = o.rollingCheck(ctx, s, rollingInputs{
 			Config: rc, Golden: golden, Statements: d.statements,

@@ -498,8 +498,9 @@ replayed in filename order, each statement timed, and nothing is inferred.
 `table` names the ledger the script records applied files in, so the pending
 set against a branch is computed the way the script computes it. A file counts
 as applied when its name, its stem or its leading number appears in the
-table's `name`, `version`, `filename`, `migration` or `id` column. Left unset,
-`schema_migrations` and `migrations` are tried, and a branch with neither is
+table's `name`, `version`, `filename`, `migration`, `version_id` or `id` column.
+Left unset, `schema_migrations`, `migrations` and the tables of goose, sqlx,
+sql-migrate and node-pg-migrate are tried, and a branch with none of them is
 reported as one where every file is pending. `format` has one value, `sql`,
 and it is the default.
 

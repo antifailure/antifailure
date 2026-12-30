@@ -195,7 +195,7 @@ func explainDatabase(m *schema.Manifest, width int) string {
 	fmt.Fprintf(&b, "  masking      %s\n", value(d.MaskingRules+
 		" if present, else the built in rules", 15, width))
 	if d.Migrations != nil {
-		ledger := "the ledger probed at schema_migrations or migrations"
+		ledger := "pending read from the migration tool's own table"
 		if d.Migrations.Table != "" {
 			ledger = "pending read from " + d.Migrations.Table
 		}

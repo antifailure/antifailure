@@ -54,12 +54,17 @@ func (s MigrationSet) Missed(changed []string, r *Rehearsal) []SkippedMigration 
 		return nil
 	}
 	reasons := s.fileReasons(r)
+	// The numbered files in a directory with any other name are migrations when there is a
+	// history of them.
+	history := r != nil && hasHistory(r.applied)
+	leavesOut := r != nil && !s.runsUndo(r.applied)
 	var missed []SkippedMigration
 	for _, p := range changed {
-		if !s.migrationPath(p) || s.shipped[p] {
+		why, known := reasons[p]
+		mine := s.migrationPath(p) || history && path.Dir(p) == s.Dir && path.Ext(p) == ".sql" && leadingDigits(path.Base(p)) != ""
+		if !mine || s.shipped[p] || !known && leavesOut && s.undoes(p) {
 			continue
 		}
-		why, known := reasons[p]
 		if !known {
 			why = UncheckedFile
 		}

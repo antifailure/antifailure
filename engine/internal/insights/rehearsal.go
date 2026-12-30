@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // Applier runs a project's pending migrations against one database.
@@ -125,6 +127,11 @@ type Rehearsal struct {
 	Records       []RecordChange `json:"records,omitempty"`
 	digests       map[string]string
 	completed     int // Files committed, including ones without statements.
+	// applied is what the history held before, and base what the base branch has.
+	applied map[string]bool
+	base    *Base
+	// startedEmpty says that nobody has deployed to the copy.
+	startedEmpty bool
 	// started says that the start of the app is compared, and not a list of
 	// migrations. usual is what the version before the change loses at every start.
 	started bool
@@ -207,6 +214,16 @@ type Rehearsal struct {
 	Missing []string `json:"missing,omitempty"`
 }
 
+// Files reads the migrations of a release for another copy of the same database. It knows
+// what the rehearsal knew of the base branch, so it picks the same files.
+func (r *Rehearsal) Files(fsys fs.FS, m *schema.Manifest) MigrationSet {
+	set := Locate(fsys, m)
+	if r != nil {
+		set.base, set.startedEmpty = r.base, r.startedEmpty
+	}
+	return set
+}
+
 // Broke reports a migration that was run and did not apply, which is what would have
 // happened in production.
 func (r *Rehearsal) Broke() bool { return r != nil && r.Failed && !r.Declined && r.Interrupted == "" }
@@ -255,13 +272,16 @@ func Rehearse(
 		// applied months ago would fail on the first CREATE TABLE and read
 		// as a broken migration rather than as a ledger nobody named.
 		r.Missing = append(r.Missing,
-			"no ledger table was found on the branch under "+strings.Join(ledgerTables, " or ")+
+			"no ledger table was found on the branch under "+strings.Join(ledgerTables, ", ")+
 				", so every file in "+set.Dir+" is treated as pending. Name the table the "+
 				"project's runner writes under database.migrations.table")
 	}
+	r.applied, r.base, r.startedEmpty = applied, set.base, set.startedEmpty
 	r.Pending = set.Pending(applied)
-	if clash := set.clashNote(applied); clash != "" {
-		r.Missing = append(r.Missing, clash)
+	for _, note := range []string{set.clashNote(applied), set.undoNote(r.Pending, applied)} {
+		if note != "" {
+			r.Missing = append(r.Missing, note)
+		}
 	}
 
 	// The schema is captured before anything runs, because that is the state
@@ -284,7 +304,7 @@ func Rehearse(
 
 	var stmts []Statement
 	for _, m := range r.Pending {
-		stmts = append(stmts, Split(m.Name, m.SQL)...)
+		stmts = append(stmts, m.Statements()...)
 	}
 	if len(stmts) > 0 {
 		r.Lint = Lint(stmts, schema, largeRows)
@@ -668,7 +688,7 @@ func (a *SQLApplier) applyWatched(
 		if locks != nil {
 			tx.beforeCommit = locks.beforeCommit
 		}
-		for _, st := range splitStatements(m.Name, m.SQL, func(line string) {
+		for _, st := range splitStatements(m.Name, m.body(), func(line string) {
 			if n, ok := parseRemoval(line); ok {
 				notes = append(notes, n)
 			}

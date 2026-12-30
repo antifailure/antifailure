@@ -166,7 +166,7 @@ func (o *Orchestrator) rollingCheck(
 	if in.Set.Tool == insights.ToolCommand {
 		measurement.command = &in
 	} else {
-		measurement.set = insights.Locate(os.DirFS(tree), prevManifest)
+		measurement.set = in.Rehearsal.Files(os.DirFS(tree), prevManifest)
 	}
 	migrated, release, err := o.bringUpPreviousRelease(ctx, s, measurement)
 	if release == nil {
@@ -218,7 +218,7 @@ func (o *Orchestrator) rollingCheck(
 	controlFailed := ""
 	if failed := insights.NeedsControl(outcomes); len(failed) > 0 {
 		control, controlFailed = o.rollingControl(ctx, s, failed, controlInputs{
-			tree: tree, manifest: prevManifest, golden: in.Golden,
+			tree: tree, manifest: prevManifest, golden: in.Golden, rehearsal: in.Rehearsal,
 			specs: specs, runner: runner, visitorOnly: migrated.visitorOnly,
 		})
 	}
@@ -238,6 +238,7 @@ type controlInputs struct {
 	tree        string
 	manifest    *schema.Manifest
 	golden      string
+	rehearsal   *insights.Rehearsal
 	specs       []provider.ServiceSpec
 	runner      string
 	visitorOnly bool
@@ -285,7 +286,7 @@ func (o *Orchestrator) rollingControl(
 	base, release, err := o.bringUpPreviousRelease(ctx, s, previousRelease{
 		envID: o.envID + rollingControlSuffix, tree: in.tree, manifest: in.manifest,
 		golden: in.golden, specs: in.specs, only: only,
-		set: insights.Locate(os.DirFS(in.tree), in.manifest),
+		set: in.rehearsal.Files(os.DirFS(in.tree), in.manifest),
 	})
 	if release != nil {
 		defer release()
@@ -946,7 +947,7 @@ func rollingStatements(r *insights.Rehearsal) []insights.Statement {
 	}
 	var out []insights.Statement
 	for _, m := range r.Pending {
-		out = append(out, insights.Split(m.Name, m.SQL)...)
+		out = append(out, m.Statements()...)
 	}
 	if len(out) > 0 {
 		return out

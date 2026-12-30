@@ -146,6 +146,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"27 old migrations were left out: the base branch", "../insights/shipped.go", "%d old %s left out: "},
 		{"every migration counts as new on this empty copy, because the base branch could not be read: git", "../insights/shipped.go", "every migration counts as new on this empty copy, because the base branch could not be read: "},
 		{"no ledger table was found on the branch under a or b, so", "../insights/rehearsal.go", "no ledger table was found on the branch under "},
+		{"what undoes a migration was not run, because a deploy does not run it either", "../insights/plaindir.go", "what undoes a migration was not run, because a deploy does not run it either"},
 		{"pg_locks was not read for up to 420ms at a time, so a lock may have been held", "../insights/rehearsal.go", "pg_locks was not read for up to "},
 		{"no lock was seen in 7 reads of pg_locks while these migrations ran", "../insights/rehearsal.go", "no lock was seen in %d %s of pg_locks while "},
 		{"The number of pending files was unknown.", "../gate/migration.go", "The number of pending files was unknown."},
