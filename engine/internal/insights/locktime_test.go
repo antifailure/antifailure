@@ -210,7 +210,7 @@ func TestLockTime_ARefusedLookLosesNothing(t *testing.T) {
 	require.True(t, looks.Look(ctx))
 	catalogue, err := db.conn.Begin(ctx)
 	require.NoError(t, err)
-	_, err = catalogue.Exec(ctx, "LOCK TABLE pg_catalog.pg_authid IN ACCESS EXCLUSIVE MODE")
+	_, err = catalogue.Exec(ctx, lockLogins)
 	require.NoError(t, err)
 	require.False(t, looks.Look(ctx), "the look was not refused, so this shows nothing")
 	require.NoError(t, catalogue.Rollback(ctx))
