@@ -1,13 +1,13 @@
 {
   "counted_through": {
-    "console": "2026-12-30T11:16:00Z",
-    "control-plane-api": "2026-12-30T11:16:00Z",
-    "docs": "2026-12-30T11:16:02Z",
-    "installer": "2026-12-30T11:16:02Z",
-    "site-api": "2026-12-30T11:16:03Z",
-    "staging": "2026-12-30T11:16:03Z",
-    "website": "2026-12-30T11:16:01Z",
-    "installer-windows": "2026-12-30T11:16:02Z"
+    "console": "2026-12-30T11:38:47Z",
+    "control-plane-api": "2026-12-30T11:38:46Z",
+    "docs": "2026-12-30T11:38:47Z",
+    "installer": "2026-12-30T11:38:47Z",
+    "site-api": "2026-12-30T11:38:48Z",
+    "staging": "2026-12-30T11:38:48Z",
+    "website": "2026-12-30T11:38:47Z",
+    "installer-windows": "2026-12-30T11:38:48Z"
   },
   "days": [
     {
@@ -727,8 +727,8 @@
     {
       "id": "console",
       "day": "2026-12-30",
-      "checks": 24,
-      "ok": 24
+      "checks": 25,
+      "ok": 25
     },
     {
       "id": "control-plane-api",
@@ -1447,8 +1447,8 @@
     {
       "id": "control-plane-api",
       "day": "2026-12-30",
-      "checks": 24,
-      "ok": 24
+      "checks": 25,
+      "ok": 25
     },
     {
       "id": "docs",
@@ -2167,8 +2167,8 @@
     {
       "id": "docs",
       "day": "2026-12-30",
-      "checks": 24,
-      "ok": 24
+      "checks": 25,
+      "ok": 25
     },
     {
       "id": "installer",
@@ -2887,8 +2887,8 @@
     {
       "id": "installer",
       "day": "2026-12-30",
-      "checks": 24,
-      "ok": 24
+      "checks": 25,
+      "ok": 25
     },
     {
       "id": "installer-windows",
@@ -3409,8 +3409,8 @@
     {
       "id": "installer-windows",
       "day": "2026-12-30",
-      "checks": 24,
-      "ok": 24
+      "checks": 25,
+      "ok": 25
     },
     {
       "id": "site-api",
@@ -4129,8 +4129,8 @@
     {
       "id": "site-api",
       "day": "2026-12-30",
-      "checks": 24,
-      "ok": 24
+      "checks": 25,
+      "ok": 25
     },
     {
       "id": "staging",
@@ -4861,7 +4861,7 @@
     {
       "id": "staging",
       "day": "2026-12-30",
-      "checks": 24,
+      "checks": 25,
       "ok": 0
     },
     {
@@ -5581,8 +5581,8 @@
     {
       "id": "website",
       "day": "2026-12-30",
-      "checks": 24,
-      "ok": 24
+      "checks": 25,
+      "ok": 25
     }
   ]
 }
