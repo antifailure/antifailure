@@ -768,6 +768,7 @@ func TestShowsEveryAddedLine_CountsTheLinesAroundIt(t *testing.T) {
 	require.False(t, showsEveryAddedLine("  2: line 2\n+ 3: line 3\n", f, 9, 1))
 	require.False(t, showsEveryAddedLine("+ 3: line 3\n  4: line 4\n", f, 9, 1))
 	require.False(t, showsEveryAddedLine("  2: line 2\n  3: line 3\n  4: line 4\n", f, 9, 1), "a line that is not marked as added")
+	require.False(t, showsEveryAddedLine("  2: line 2\n+ 3: line 3\n- 4: line 4\n", f, 9, 1), "the text of a removed line is no number")
 }
 
 // Nothing says that a file was read when the model gave no answer, or was not

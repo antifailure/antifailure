@@ -96,7 +96,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/replay` owns local incident evidence and immutable replay experiments.
 - `engine/internal/report/reporttest` fills a report.Run for tests that have to reach every text in it, including a field that is added later.
 - `engine/internal/report` renders what a run found, for a person reading a pull request.
-- `engine/internal/review` is the static, model-backed code reviewer: it reads the lines a change ADDS and reports the concrete correctness defects a diff introduces.
+- `engine/internal/review` is the static, model-backed code reviewer: it reads the lines a change adds and takes away, and reports the concrete correctness defects that the diff introduces.
 - `engine/internal/runnerpath` answers one question in one place: where the agent runner might be.
 - `engine/internal/runtime/k8s` runs an environment as a namespace on a Kubernetes cluster.
 - `engine/internal/runtime/local` runs an environment as a set of Docker containers.

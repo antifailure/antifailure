@@ -106,17 +106,11 @@ func (o *Orchestrator) ChangedFiles(ctx context.Context, opts ChangeOptions) ([]
 // filesFor are the files that r reads. ReadChange names the ones that it should
 // have read and could not, from the same list.
 func (o *Orchestrator) filesFor(ctx context.Context, r change.Reader, opts ChangeOptions) ([]change.File, error) {
-	files, err := o.ChangedFiles(ctx, opts)
+	files, _, _, _, err := change.Read(ctx, o.changeSource(opts))
 	if err != nil {
 		return nil, err
 	}
-	var out []change.File
-	for _, f := range files {
-		if f.ReadBy(r) {
-			out = append(out, f)
-		}
-	}
-	return out, nil
+	return change.For(files, r), nil
 }
 
 // FileContent returns the head side contents of a changed path, so the static

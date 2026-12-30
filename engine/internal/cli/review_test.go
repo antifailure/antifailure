@@ -392,12 +392,14 @@ func TestReviewFindings_ANameCannotTakeAnotherOutOfTheLine(t *testing.T) {
 }
 
 // The checks are started by the same list that they are given. A source file can
-// come behind more files than are classified, and a list of packages too.
+// come behind more files than are classified, and a list of packages too. A script that
+// only loses its first line is read by nobody afterwards.
 func TestReviewFindings_TheModelIsAskedAboutEverythingTheReviewIsGiven(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(write func(name, text string))
 		want   string
 	}{
+		"a script without its first line": {func(write func(name, text string)) { write("tools/deploy", "check\n") }, "- #!/bin/sh"},
 		"behind many other files": {func(write func(name, text string)) {
 			for i := range change.MaxFiles {
 				write(fmt.Sprintf("a/%04d.md", i), "1\n")
@@ -435,7 +437,7 @@ func TestReviewFindings_TheModelIsAskedAboutEverythingTheReviewIsGiven(t *testin
 			require.Contains(t, client.gotUser, tc.want)
 			profile, err := o.Change(context.Background(), env.ChangeOptions{Getenv: e.Getenv})
 			require.NoError(t, err)
-			require.Equal(t, tc.want != "", profileTouchesDependency(profile))
+			require.Equal(t, name == "behind many other files", profileTouchesDependency(profile))
 			require.Equal(t, tc.want != "", profile.Everything, "a list that was cut narrows nothing")
 		})
 	}

@@ -126,6 +126,7 @@ func read(ctx context.Context, s Source) (files []File, rules *schema.Change, ba
 	readBytes(ctx, s.Root, files, rules, MaxFileBytes, MaxDiffBytes)
 	assignReaders(files, rules)
 	settleLinks(ctx, s.Root, commit, files, rules)
+	readTakenAway(ctx, s.Root, files, rules, MaxFileBytes, MaxDiffBytes)
 	return files, rules, base, head, truncated, nil
 }
 

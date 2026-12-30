@@ -748,8 +748,11 @@ func (h *hider) again(text string, added map[string]map[int]bool) string {
 		m := oneLine.FindStringSubmatch(line)
 		if m == nil {
 			clean := h.without(line, values)
+			if strings.HasPrefix(line, "- ") {
+				clean = h.againLost(name, line, values)
+			}
 			if strings.HasPrefix(line, "FILE: ") {
-				name = strings.TrimPrefix(line[:max(strings.LastIndex(line, " ("), 6)], "FILE: ")
+				name = fileOf(line, added)
 				if to := h.without(name, values); to != name {
 					added[to] = added[name]
 					delete(added, name)
@@ -774,6 +777,45 @@ func (h *hider) again(text string, added map[string]map[int]bool) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// againLost does it for a line that the change takes away. It is named as such, and it
+// holds the change only when nothing is left of it.
+func (h *hider) againLost(name, line string, values []string) string {
+	at := 0
+	if of := h.lost[name]; len(of) > 0 {
+		at, h.lost[name] = of[0], of[1:]
+	}
+	clean := "- " + h.without(line[2:], values)
+	if clean == line {
+		return line
+	}
+	p := place{at: fmt.Sprintf("%s:%d (removed)", h.without(name, values), at), marks: marks.FindAllString(clean, -1), held: hidesAll(line[2:], clean[2:])}
+	if !slices.ContainsFunc(h.places, func(q place) bool { return h.without(q.at, values) == p.at && (q.held || !p.held) }) {
+		h.places = append(h.places, p)
+	}
+	return clean
+}
+
+// loses keeps where the lines stood that the change takes away from a file that is sent.
+func (h *hider) loses(f change.File) {
+	for _, l := range removedAt(f).lines {
+		h.lost[f.Path] = append(h.lost[f.Path], l.At)
+	}
+}
+
+// fileOf is the name of the file that a line begins. What stands behind it in brackets can
+// have the old name of the file in it, with brackets of its own.
+func fileOf(line string, files map[string]map[int]bool) string {
+	line = strings.TrimPrefix(line, "FILE: ")
+	name := line[:max(strings.LastIndex(line, " ("), 0)]
+	found := ""
+	for file := range files {
+		if len(file) > len(found) && strings.HasPrefix(line, file+" (") {
+			found = file
+		}
+	}
+	return cmp.Or(found, name)
 }
 
 // isTerraform says that a file is one of Terraform, in which a value without quotes is code.

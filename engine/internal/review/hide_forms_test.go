@@ -364,7 +364,7 @@ func TestReview_WhatOnlyLooksLikeOrdinaryCodeHolds(t *testing.T) {
 	} {
 		sent, res := lineReview(t, nil, change.File{Path: c.file}, c.text)
 		if c.hidden != "" {
-			assert.NotContains(t, sent, c.hidden, "%s: %s", c.file, c.text)
+			assert.NotContains(t, strings.TrimPrefix(sent, contextLegend), c.hidden, "%s: %s", c.file, c.text)
 		}
 		assert.True(t, slices.ContainsFunc(res.Notes, report.HoldsBack), "%s: %s: %v", c.file, c.text, res.Notes)
 	}

@@ -51,24 +51,45 @@ func assignReaders(files []File, rules *schema.Change) {
 	for i := range files {
 		f := &files[i]
 		f.For, f.NotRead, f.Hides, f.LeftOut = f.readers(rules), "", false, false
-		f.LinksTo = ""
-		f.was = nil
-		if f.Status == StatusRenamed {
-			f.was = readersOf(f.before(), f.WasScript, rules)
+		f.LinksTo, f.Accepted = "", false
+		was := readersOf(f.before(), f.WasScript, rules)
+		if f.was = nil; f.Status == StatusRenamed {
+			f.was = was
 		}
-		f.Aside = len(f.For) > 0 && len(readersByRule(f.Path, rules)) == 0
-		f.MayWait = f.Aside && mayWait(f.Path)
+		// What the review never read is no loss to it. A file can come to another
+		// check with this change, and the review has read it all along.
+		if !slices.Contains(was, CodeReview) && f.Status != StatusDeleted {
+			f.RemovedLines, f.RemovedCut = nil, false
+		}
+		// Moved to a folder of tests, it is still the application that loses it.
+		f.Aside = len(f.For) > 0 && len(readersByRule(f.Path, rules)) == 0 && len(readersByRule(f.before(), rules)) == 0
+		f.MayWait = f.Aside && mayWait(f.Path) && (!slices.Contains(f.was, CodeReview) || mayWait(f.before()))
 		why, anyFile := f.unreadable()
 		switch {
 		case f.Kind == KindSubmodule && f.Status != StatusDeleted && !f.unseen:
 			// One sent to another address is not the one that was accepted.
-			f.Accepted = !modules && !f.edited && accepts(rules, f.Path)
-			f.NotRead, f.Hides = WhyASubmodule(f.Path, modules), !f.Accepted
+			f.NotRead = WhyASubmodule(f.Path, modules)
+			if named := accepts(rules, f.Path); named && f.wasKind != "" && f.wasKind != KindSubmodule {
+				f.NotRead = "it is a submodule, and its files are in another repository" + f.acceptedAnother()
+			} else {
+				f.Accepted = named && !modules && !f.edited
+			}
+			f.Hides = !f.Accepted
 			if f.edited {
 				f.NotRead = "it is a submodule with edits that are not committed, and no check looks into it"
 			}
 		case why != "" && (anyFile || len(f.For) > 0):
 			f.NotRead, f.Hides = why, true
+			if f.mayBeAccepted() {
+				named := accepts(rules, f.Path)
+				same := f.wasKind == f.Kind && (f.Kind != KindFile || f.wasUnreadable)
+				f.Accepted, f.Hides = named && same, !named || !same
+				if named && !same {
+					f.NotRead += f.acceptedAnother()
+				} else {
+					f.NotRead += HowToAccept(f.Path)
+				}
+			}
 		case len(f.For) == 0:
 			f.NotRead = "no check reads a file of this kind"
 			f.LeftOut = f.Status != StatusDeleted && (f.Script || isSource(f.Path))
@@ -96,11 +117,41 @@ func WhyASubmodule(p string, modules bool) string {
 	if modules {
 		return why + ". .gitmodules changed too, so it may come from another address now"
 	}
-	return why + ". To take it as it comes, add this under change.rules to the antifailure.yaml of the base branch: - {path: " +
+	return why + HowToAccept(p)
+}
+
+// HowToAccept is the line with which a project takes p without reading it.
+func HowToAccept(p string) string {
+	return ". To take it as it comes, add this under change.rules to the antifailure.yaml of the base branch: - {path: " +
 		strconv.Quote(p) + ", surface: dependency}"
 }
 
-// accepts reports that the project takes this submodule without reading it. A
+// mayBeAccepted reports a file that a project can keep in git though nobody can
+// read it, such as a library that is built elsewhere. Its name does not say what
+// it is. Source and a migration say so by their endings, a list of packages by its
+// whole name, such as Gemfile or go.sum, and a script by its first line. Those are
+// for a check whatever a rule says.
+func (f File) mayBeAccepted() bool {
+	return !f.unseen && (f.Kind == KindFile || f.Kind == KindLink || f.Kind == KindPointer) &&
+		!f.Script && !f.WasScript && !saysWhatItIs(f.Path) && !isPackageList(f.Path)
+}
+
+// acceptedAnother says why an accepted path is held all the same. Whoever
+// accepted it looked at what was there, and a change can put anything in its place.
+func (f File) acceptedAnother() string {
+	was, known := map[Kind]string{
+		"": "nothing yet", KindFile: "a file", KindLink: "a link", KindPointer: "a pointer of Git LFS", KindSubmodule: "a submodule",
+	}[f.wasKind]
+	switch {
+	case !known:
+		was = "something that git could not show"
+	case f.wasKind == KindFile && !f.wasUnreadable:
+		was = "text that can be read"
+	}
+	return ". change.rules on the base branch accepts this path only for what is there, and that is " + was
+}
+
+// accepts reports that the project takes this path without reading it. A
 // pattern is no answer, since whoever wrote it may never have thought of one.
 func accepts(rules *schema.Change, p string) bool {
 	return rules != nil && slices.ContainsFunc(rules.Rules, func(r schema.ChangeRule) bool {
@@ -231,6 +282,7 @@ var dataEndings = []string{
 	".csv", ".tsv", ".parquet", ".npy", ".npz", ".h5", ".onnx", ".safetensors",
 	".psd", ".ai", ".sketch", ".fig", ".bmp", ".tif", ".tiff", ".heic", ".tga", ".exr", ".hdr",
 	".mov", ".avi", ".mkv", ".m4a", ".m4v", ".ogg", ".flac", ".aac", ".aif", ".aiff",
+	".sqlite", ".sqlite3", ".db",
 	".fbx", ".blend", ".glb", ".gltf", ".stl", ".zip", ".gz", ".tgz", ".tar", ".bz2", ".xz", ".7z", ".zst",
 }
 
@@ -350,9 +402,9 @@ func join(entries []entry, shown []File) []File {
 		if pieces == len(shown) {
 			f = shown[next]
 			if piecesOf(e) == 2 {
-				removed := f.Removed
+				was := f
 				f = shown[next+1]
-				f.Removed += removed
+				f.Removed, f.RemovedLines, f.RemovedCut, f.wasBinary = f.Removed+was.Removed, was.RemovedLines, was.RemovedCut, was.wasBinary
 			}
 			next += piecesOf(e)
 		}
@@ -368,6 +420,11 @@ func join(entries []entry, shown []File) []File {
 		default:
 			f.Status = StatusModified
 		}
+		// A renamed file comes to a path that had none, whatever it was elsewhere.
+		f.wasKind = ""
+		if f.Status == StatusModified {
+			f.wasKind = kindOf(e.oldMode)
+		}
 		if f.Status != StatusDeleted {
 			if f.Kind = kindOf(e.mode); f.Kind == KindFile {
 				// Not before git was asked for the file itself.
@@ -376,9 +433,9 @@ func join(entries []entry, shown []File) []File {
 				// The one line of a link is where it leads, and that is no text.
 				f.link, f.AddedLines = e.blob, nil
 			}
-			if e.status != "A" && e.status != "C" && kindOf(e.oldMode) == KindFile {
-				f.oldBlob = e.oldBlob
-			}
+		}
+		if e.status != "A" && e.status != "C" && kindOf(e.oldMode) == KindFile {
+			f.oldBlob = e.oldBlob
 		}
 		files = append(files, f)
 	}
@@ -423,9 +480,7 @@ func askKinds(ctx context.Context, dir string, files []File) {
 	}
 	for _, f := range files {
 		add(f.blob, !isSource(f.Path))
-		if f.Status != StatusDeleted {
-			add(f.oldBlob, !isSource(f.before()))
-		}
+		add(f.oldBlob, !isSource(f.before()))
 	}
 	size := map[string]int{}
 	catFile(ctx, dir, "--batch-check", blobs, func(blob string, n int, _ *bufio.Reader) error {
@@ -438,7 +493,7 @@ func askKinds(ctx context.Context, dir string, files []File) {
 			ask = append(ask, blob)
 		}
 	}
-	pointer, script := map[string]bool{}, map[string]bool{}
+	pointer, script, notText := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	catFile(ctx, dir, "--batch", ask, func(blob string, n int, in *bufio.Reader) error {
 		text := make([]byte, min(n, 2))
 		if n <= pointerLimit {
@@ -447,25 +502,49 @@ func askKinds(ctx context.Context, dir string, files []File) {
 		if _, err := io.ReadFull(in, text); err != nil {
 			return err
 		}
-		if _, err := in.Discard(n - len(text)); err != nil {
+		zero := findsZero(bytes.IndexByte(text, 0) >= 0)
+		if _, err := io.CopyN(&zero, in, int64(n-len(text))); err != nil {
 			return err
 		}
+		notText[blob] = bool(zero)
 		pointer[blob], script[blob] = startsAPointer(string(text)), bytes.HasPrefix(text, []byte("#!"))
 		return nil
 	})
+	kind := func(blob string) (Kind, bool) {
+		n, sized := size[blob]
+		_, asked := pointer[blob]
+		switch {
+		case blob == "" || !sized:
+		case pointer[blob]:
+			return KindPointer, true
+		case asked || n > pointerLimit && !first[blob]:
+			return KindFile, true
+		}
+		return "", false
+	}
 	for i := range files {
 		f := &files[i]
 		f.Script, f.WasScript = script[f.blob], script[f.oldBlob]
-		n, sized := size[f.blob]
-		_, asked := pointer[f.blob]
-		switch {
-		case f.blob == "" || !sized:
-		case pointer[f.blob]:
-			f.Kind = KindPointer
-		case asked || n > pointerLimit && !first[f.blob]:
-			f.Kind = KindFile
+		if k, known := kind(f.blob); known {
+			f.Kind = k
+		}
+		f.wasUnreadable = notText[f.oldBlob] || size[f.oldBlob] > MaxFileBytes
+		if f.wasKind == KindFile {
+			if k, known := kind(f.oldBlob); known {
+				f.wasKind = k
+			} else {
+				f.wasKind = "not known"
+			}
 		}
 	}
+}
+
+// findsZero is true once a zero was written to it, which no text holds.
+type findsZero bool
+
+func (z *findsZero) Write(p []byte) (int, error) {
+	*z = *z || bytes.IndexByte(p, 0) >= 0
+	return len(p), nil
 }
 
 // pointerLimit is the size above which Git LFS takes no file for a pointer.

@@ -2049,7 +2049,7 @@ type Policy struct {
 	// is a broken invariant instead and does not come here.
 	InvariantHealed PolicyLevel `json:"invariant_healed,omitempty" yaml:"invariant_healed,omitempty"`
 	// Review is a finding from the static code reviewer, the LLM-backed lane
-	// that reads the change's added lines for correctness defects. It defaults
+	// that reads the lines the change adds and removes for correctness defects. It defaults
 	// to warn rather than fail, because the reviewer is probabilistic and must
 	// not block a merge on a model's say-so; raise it to fail once the project
 	// trusts it.
