@@ -17,7 +17,7 @@ import { PRESSABLE, withNames } from './names.ts';
 import type { SessionBundle } from './inbox.ts';
 import { applySessionBundle } from './sessionstore.ts';
 import { FramePump, type LiveSink } from './live.ts';
-import { retryNetworkChange } from './navigate.ts';
+import { MACHINE, PageLost, isNetworkChanged, retryNetworkChange } from './navigate.ts';
 import { ReachedLog, reduceURL } from './observe.ts';
 import { sameHouse } from './house.ts';
 import { cleanTrace } from './tracezip.ts';
@@ -474,6 +474,9 @@ export class Session {
   #inFlight = 0;
   /** The main frame's navigation that has not answered yet, if any. See click. */
   #navigating: PWRequest | undefined;
+  /** The error of a page this machine lost when its network changed, until the next
+   *  page is asked for. */
+  #lost: string | undefined;
   /** lastStatus is the HTTP status of the last document navigated to,
    *  undefined until the first goto. See snapshot's own field for why this
    *  exists at all. */
@@ -728,6 +731,7 @@ export class Session {
       session.#inFlight++;
       if (r.isNavigationRequest() && r.frame() === page.mainFrame()) {
         session.#navigating = r;
+        session.#lost = undefined;
         // The first document the page navigated to fixes the origin every later
         // capture is measured against, so a third party the page pulls in is
         // never mistaken for the application's own surface.
@@ -749,7 +753,11 @@ export class Session {
     });
     page.on('requestfailed', (r) => {
       session.#inFlight--;
-      if (r === session.#navigating) session.#navigating = undefined;
+      if (r === session.#navigating) {
+        session.#navigating = undefined;
+        const why = r.failure()?.errorText ?? '';
+        if (MACHINE.test(why)) session.#lost = why;
+      }
       // The egress policy is the usual cause, and naming the request is the
       // difference between a mystery and a one line fix.
       if (!keepLine(session.#failed, `${r.method()} ${r.url()}: ${r.failure()?.errorText ?? 'failed'}`)) {
@@ -1032,7 +1040,8 @@ export class Session {
     const self = this;
     return {
       async goto(url: string) {
-        const response = await retryNetworkChange(() => pw.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }));
+        const response = await retryNetworkChange(() => pw.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }))
+          .catch((err: unknown) => { throw isNetworkChanged(err) ? new PageLost(String(err)) : err; });
         // The status of the document itself, not of every request the page
         // goes on to make. This is what tells a health check answering
         // SELECT 1 apart from the page it fronts answering with a stack
@@ -1148,6 +1157,8 @@ export class Session {
       async waitForAny(patterns: readonly RegExp[], timeoutMs: number) {
         const deadline = Date.now() + timeoutMs;
         for (;;) {
+          // The error page in its place never shows what is waited for.
+          if (self.#lost !== undefined) return null;
           const text = await pw.locator('body').innerText().catch(() => '');
           const found = patterns.find((p) => p.test(text));
           if (found) return found;
@@ -1160,6 +1171,9 @@ export class Session {
       },
       url() {
         return pw.url();
+      },
+      lost() {
+        return self.#lost;
       },
       async installSession(bundle: SessionBundle, baseURL: string) {
         await applySessionBundle(self.#context, bundle, baseURL);
@@ -1189,6 +1203,8 @@ export class Session {
     // Again here and not only after a navigation, because a press that starts
     // a client side transition changes the page without one.
     await settled(pw);
+    // Nothing on the browser's own error page may be judged as the application.
+    if (this.#lost !== undefined) throw new PageLost(this.#lost);
     const fields = await pw.evaluate(() => {
       // Read in the page rather than through many round trips, because a form
       // with thirty fields would otherwise cost thirty messages.

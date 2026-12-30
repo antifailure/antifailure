@@ -8,6 +8,8 @@ import type { BrowserContext, Page as PWPage, Request } from 'playwright';
 import { same } from './asked.ts';
 import { equip, follow } from './control.ts';
 import type { Reading, UIObservation } from './types.ts';
+import { MACHINE } from '../navigate.ts';
+export { MACHINE };
 
 const HYDRATION = /hydrat(?:ion|ing|ed)[^\n]{0,80}(?:fail|mismatch|error|did ?n[o']t match|text content)|(?:fail|mismatch|error)[^\n]{0,60}hydrat|text content does not match server|Minified React error #(?:418|419|421|422|423|425)\b/i;
 
@@ -16,10 +18,6 @@ const HYDRATION = /hydrat(?:ion|ing|ed)[^\n]{0,80}(?:fail|mismatch|error|did ?n[
  *  changed all the same, so nobody using it is missing anything. */
 const UNANIMATED = /^(?:Uncaught (?:\(in promise\) )?)?(?:(?:AbortError|InvalidStateError): )?Transition was (?:skipped|aborted because of invalid state)\b/;
 
-/** MACHINE is a file or an answer the browser dropped because the network of the machine it
- *  runs on changed, as it does whenever another job starts or stops a container.
- *  The application did nothing, and its next visitor gets it. */
-export const MACHINE = /ERR_(?:NETWORK_CHANGED|INTERNET_DISCONNECTED)/;
 /** CUT is a connection that the other side closed. The browser asks again by itself when
  *  it had only kept an old connection for too long, so one that is heard of here was new. */
 const CUT = /ERR_(?:EMPTY_RESPONSE|CONNECTION_(?:RESET|CLOSED))/;

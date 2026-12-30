@@ -33,6 +33,7 @@
     "test/login.test.ts": 0.8,
     "test/login_issue.test.ts": 0,
     "test/login_session.test.ts": 0,
+    "test/lost_page.test.ts": 88.6,
     "test/macax_close.test.ts": 0,
     "test/macax_failure.test.ts": 0.1,
     "test/main.test.ts": 5,

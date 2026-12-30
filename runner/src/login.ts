@@ -7,6 +7,7 @@
 // somebody changes a class name and stops working when somebody removes the
 // label a screen reader depends on. That second case is a bug worth failing on.
 
+import { isNetworkChanged, pageLost } from './navigate.ts';
 import { sessionSecrets } from './sessionsecrets.ts';
 import type { Message, InboxSource, Match, SessionBundle } from './inbox.ts';
 import { waitFor, EngineOutputError, InboxTimeout } from './inbox.ts';
@@ -93,6 +94,9 @@ export interface Page {
   /** text returns the page's visible text, for the assertions. */
   text(): Promise<string>;
   url(): string;
+  /** lost is the browser's error when the network of its machine changed and the last
+   *  page did not load. Undefined when the page did load, or failed for another reason. */
+  lost?(): string | undefined;
   /** Puts a signed in session into the browser's own storage, the way the
    *  application's auth library would have, without using the sign in page. */
   installSession?(bundle: SessionBundle, baseURL: string): Promise<void>;
@@ -105,6 +109,9 @@ export interface LoginResult {
    *  a code that never arrived, a persona with no password. Charging those to
    *  the application is how people learn to ignore the results. */
   readonly blocked: boolean;
+  /** lost marks a sign in whose page this machine lost. What was sent may have arrived,
+   *  so it is not sent again: the whole attempt begins again. */
+  readonly lost?: boolean;
   readonly detail: string;
   /** The one-time values the sign in minted or was given: a code, a magic
    *  link and what it carries, a session's stored values. The caller keeps them
@@ -420,6 +427,8 @@ async function signInWithLink(
   const floor = await watermark(inbox, after);
   await page.fill(FIELD.email, persona.email);
   await page.click(CONTROL.sendLink);
+  const lost = lostAt(page, persona);
+  if (lost) return lost;
 
   const want: Match = { to: persona.email, hasLink: true };
   let message: Message;
@@ -455,6 +464,13 @@ async function signInWithLink(
     // cannot load says where the application was told to send people, which is
     // usually its real hostname rather than this environment's, and that is
     // not evidence about the change.
+    if (isNetworkChanged(err)) {
+      return {
+        ok: false, blocked: true, lost: true,
+        detail: `Signing in as ${persona.name} was not finished. ${pageLost(String(err))}`,
+        secrets: linkSecrets(message.link),
+      };
+    }
     return {
       ok: false, blocked: true,
       detail:
@@ -510,6 +526,8 @@ async function signInWithCode(
   const floor = await watermark(inbox, after);
   await page.fill(persona.login === 'sms_code' ? FIELD.phone : FIELD.email, recipient);
   await page.click(CONTROL.sendLink);
+  const lost = lostAt(page, persona);
+  if (lost) return lost;
 
   let message: Message;
   try {
@@ -545,6 +563,9 @@ async function signInWithCode(
   return { ...(await settle(page, timeoutMs, persona)), secrets: minted };
 }
 
+/** lostCodes is, by secret, the window of the last code whose answer was lost. */
+const lostCodes = new Map<string, number>();
+
 async function signInWithTOTP(
   page: Page, persona: Persona, timeoutMs: number, now?: () => number,
 ): Promise<LoginResult> {
@@ -574,6 +595,8 @@ async function signInWithTOTP(
   // either it or a refusal distinguishes "wrong password" from "no second
   // factor was asked for", which are different bugs.
   const asked = await page.waitForAny([...CHALLENGED, ...STILL_OUT, ...SIGNED_IN], timeoutMs);
+  const lost = lostAt(page, persona);
+  if (lost) return lost;
   if (asked === null) {
     return {
       ok: false, blocked: false,
@@ -602,6 +625,12 @@ async function signInWithTOTP(
   }
 
   const clock = now ?? Date.now;
+  // The code of a sign in that was lost may have arrived, and an application takes each
+  // code once. The next window has a new one.
+  const spent = lostCodes.get(persona.totpSecret);
+  if (spent !== undefined && Math.floor(clock() / 1000 / PERIOD) === spent) {
+    await new Promise((resolve) => setTimeout(resolve, (PERIOD - secondsIntoWindow(clock())) * 1000));
+  }
   // A code produced at the very end of a window is one the application may
   // reject by the time it is typed. Waiting out the last two seconds is much
   // cheaper than a failed sign in that reads as a real bug.
@@ -610,9 +639,10 @@ async function signInWithTOTP(
     await new Promise((resolve) => setTimeout(resolve, (remaining + 1) * 1000));
   }
 
+  const at = clock();
   let code: string;
   try {
-    code = totpCode(persona.totpSecret, clock());
+    code = totpCode(persona.totpSecret, at);
   } catch (err) {
     return {
       ok: false, blocked: true,
@@ -637,7 +667,17 @@ async function signInWithTOTP(
     };
   }
   await page.click(CONTROL.signIn);
-  return { ...(await settle(page, timeoutMs, persona)), secrets: [code] };
+  const done = await settle(page, timeoutMs, persona);
+  if (done.lost) lostCodes.set(persona.totpSecret, Math.floor(at / 1000 / PERIOD));
+  return { ...done, secrets: [code] };
+}
+
+/** lostAt is the answer of a sign in whose last page this machine lost, and undefined
+ *  for every other page, a failed one included. */
+function lostAt(page: Page, persona: Persona): LoginResult | undefined {
+  const error = page.lost?.();
+  if (error === undefined) return undefined;
+  return { ok: false, blocked: true, lost: true, detail: `Signing in as ${persona.name} was not finished. ${pageLost(error)}` };
 }
 
 /** settle waits for the page to say whether it worked.
@@ -649,6 +689,8 @@ async function signInWithTOTP(
  */
 async function settle(page: Page, timeoutMs: number, persona: Persona): Promise<LoginResult> {
   const found = await page.waitForAny([...SIGNED_IN, ...STILL_OUT], timeoutMs);
+  const lost = lostAt(page, persona);
+  if (lost) return lost;
   if (found === null) {
     return {
       ok: false, blocked: false,
