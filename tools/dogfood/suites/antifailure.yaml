@@ -61,3 +61,8 @@ checks:
     description: The console's own unit tests pass.
     command: ./console.sh
     timeout: 5m
+
+# A pull request from a fork runs too, for the reasons given at fork_policy in the
+# manifest at the root. The two change together.
+github:
+  fork_policy: always
