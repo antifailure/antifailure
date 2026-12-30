@@ -376,7 +376,8 @@ func (c *seedComparison) columns(ctx context.Context, t *seededTable) bool {
 
 // What stands in a text and is new in every run: times, ids and long random tokens. The
 // hash of a password begins behind a dollar sign. A long hash can be of digits alone.
-// Anything shorter can be a word, and another word is another meaning.
+// Anything shorter can be a word, and another word is another meaning. For a token of
+// letters alone see lettersMade.
 const (
 	aTime  = `\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?`
 	anID   = `[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}`
@@ -392,6 +393,13 @@ func (c *seedComparison) maskTexts(ctx context.Context, t *seededTable) bool {
 	for _, col := range t.columns {
 		if col.varies && col.kind == "text" {
 			col.masked = "regexp_replace(regexp_replace(regexp_replace(" + quoted(col.name) + "::text,'" + aTime + "','<time>','g'),'" + anID + "','<id>','g'),'" + aToken + "','<new>','g')"
+			made, ok := c.lettersMade(ctx, t, col)
+			if !ok {
+				return false
+			}
+			if len(made) > 0 {
+				col.masked = withoutLetters(col.masked, made)
+			}
 			cols, sums = append(cols, col), append(sums, "concat(sum(hashtextextended("+col.masked+",0)))")
 		}
 	}
@@ -405,6 +413,133 @@ func (c *seedComparison) maskTexts(ctx context.Context, t *seededTable) bool {
 		}
 	}
 	return ok
+}
+
+// A random token can be of letters alone, as 3 in 100 ids of 21 signs are. What tells it
+// from a word is that both old runs made it anew, that its letters do not follow each other
+// as they do in words, and how many capitals it has. A word that both runs wrote is always
+// compared.
+//
+// spelled has the 170 most common pairs of letters in the dictionaries of eight European
+// languages. They are 7 to 10 in 10 pairs of a long word, and 1 in 4 of a random token, or
+// fewer when it mixes upper and lower case.
+const spelled = "a:bcdfgiklmnprstu b:aeiloru c:aehiko d:aeiou e:abcdegiklmnprst f:aeio g:aeior h:aeio i:acdefgklmnorstvz k:aeio l:aeilotu m:aeiopu " +
+	"n:acdegiost o:cdglmnoprstuw p:aeilor q:u r:adegimnorstu s:acehimopstu t:aehiortu u:ilmnrst v:aei w:aei z:aei"
+
+// spelledPair finds the first letter of such a pair. A capital behind a small letter
+// begins another word, so the two are no pair of one.
+var spelledPair = func() string {
+	var out []string
+	for _, of := range strings.Fields(spelled) {
+		first, then, _ := strings.Cut(of, ":")
+		out = append(out, first+"(?=["+then+"])", strings.ToUpper(first)+"(?=["+then+strings.ToUpper(then)+"])")
+	}
+	return strings.Join(out, "|")
+}()
+
+// letters is a token by its signs: how many there are, how many are letters, and capitals,
+// how many pairs of letters stand side by side, and how many of these are such as words have.
+type letters struct {
+	long, letters, capitals, pairs, spelled int
+	digit                                   bool
+}
+
+// like says how much a token looks like words: the share of its pairs that words have, less
+// the share of its letters that are capitals. In a name of several words, as programs have
+// them, few letters are. A random token has about 19 and 50 in a hundred of them.
+func (l letters) like() int {
+	if l.pairs < 12 {
+		return 100
+	}
+	if l.capitals == l.letters {
+		return 100 * l.spelled / l.pairs
+	}
+	return 100*l.spelled/l.pairs - 100*l.capitals/l.letters
+}
+
+func (l letters) mixed() bool { return l.capitals > 0 && l.capitals < l.letters }
+
+// random is whether hardly any word looks like it.
+func (l letters) random() bool { return l.like() <= 45 && !l.mixed() || l.like() <= 0 }
+
+// maybe is whether a few words look like it, and some random tokens as well.
+func (l letters) maybe() bool { return l.like() <= 55 && !l.mixed() || l.like() <= 20 }
+
+func readLetters(rows pgx.Rows) (map[int64]letters, error) {
+	out := map[int64]letters{}
+	for rows.Next() {
+		var hash int64
+		var l letters
+		if err := rows.Scan(&hash, &l.long, &l.letters, &l.capitals, &l.pairs, &l.spelled, &l.digit); err != nil {
+			return nil, err
+		}
+		out[hash] = l
+	}
+	return out, nil
+}
+
+// lettersMade are the hashes of the tokens in a column that have no digit and are new in
+// every run.
+func (c *seedComparison) lettersMade(ctx context.Context, t *seededTable, col *seededColumn) ([]int64, bool) {
+	got, ok := ask(ctx, c, t.name, fmt.Sprintf(`WITH af_x AS MATERIALIZED (SELECT DISTINCT af_m[1] af_v FROM ONLY %s,regexp_matches(%s::text,'([\w+=-]{16,})','g') af_m),
+ af_w AS (SELECT af_v w FROM af_x WHERE af_v ~ '^[A-Za-z0-9_+=-]{20,}$' AND af_v ~ '[a-z]' AND af_v ~ '[A-Z]'
+  UNION SELECT af_m[1] FROM af_x,regexp_matches(af_v,'([[:alnum:]]{16,})','g') af_m WHERE af_m[1] ~ '^[A-Za-z0-9]+$' AND af_m[1] ~ '[A-Za-z]' LIMIT %d)
+ SELECT hashtextextended(w,0),length(w),length(regexp_replace(w,'[^A-Za-z]','','g')),length(regexp_replace(w,'[^A-Z]','','g')),
+ length(w)-length(regexp_replace(w,'[A-Za-z](?=[A-Za-z])','','g')),length(w)-length(regexp_replace(w,'%s','','g')),w ~ '[0-9]' FROM af_w`,
+		t.name, quoted(col.name), listed, spelledPair), readLetters)
+	if !ok || max(len(got[0]), len(got[1]), len(got[2])) >= listed {
+		return nil, ok
+	}
+	return madeAnew(got), true
+}
+
+// madeAnew picks the tokens without a digit that a run made by chance. One that may as well
+// be a word is among them only where both old runs made others of its length, and nearly all
+// of those are surely random. A digit makes one sure.
+func madeAnew(got [3]map[int64]letters) []int64 {
+	shared := func(hash int64) bool {
+		_, inA := got[0][hash]
+		_, inB := got[1][hash]
+		return inA && inB
+	}
+	var sure, unsure [2]map[int]int
+	for i := range sure {
+		sure[i], unsure[i] = map[int]int{}, map[int]int{}
+		for hash, l := range got[i] {
+			switch {
+			case shared(hash):
+			case l.digit || l.random():
+				sure[i][l.long]++
+			default:
+				unsure[i][l.long]++
+			}
+		}
+	}
+	ids := func(long int) bool {
+		return sure[0][long] > 4*unsure[0][long] && sure[1][long] > 4*unsure[1][long]
+	}
+	var out []int64
+	for _, side := range got {
+		for hash, l := range side {
+			if !l.digit && !shared(hash) && (l.random() || l.maybe() && ids(l.long)) {
+				out = append(out, hash)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// withoutLetters reads a masked text without those tokens as well. Like aToken it looks at
+// whole runs first, and then at what stands between other signs.
+func withoutLetters(masked string, made []int64) string {
+	list := strings.ReplaceAll(strings.Trim(fmt.Sprint(made), "[]"), " ", ",")
+	text := "af_v"
+	for _, signs := range []string{`\w+=-`, `[:alnum:]`} {
+		text = fmt.Sprintf(`(SELECT string_agg(CASE WHEN length(af_m[1])>=16 AND hashtextextended(af_m[1],0)=ANY('{%s}'::bigint[]) THEN '<new>' ELSE af_m[1] END,'' ORDER BY af_n)
+ FROM regexp_matches(%s,'([%[3]s]+|[^%[3]s]+)','g') WITH ORDINALITY af_t(af_m,af_n))`, list, text, signs)
+	}
+	return "(SELECT CASE WHEN af_v ~ '[A-Za-z_+=-]{16,}' THEN " + text + " ELSE af_v END FROM (SELECT " + masked + " af_v OFFSET 0) af_s)"
 }
 
 // rows adds up the hashes of whole rows, so their order does not matter.

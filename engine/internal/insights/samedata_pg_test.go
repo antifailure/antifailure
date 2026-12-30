@@ -358,3 +358,94 @@ func TestCompareSeeds_WhatStandsBesideSomethingNew(t *testing.T) {
 		})
 	}
 }
+
+// Random tokens often have no digit. These are fixed, so that no run of this test is lucky.
+func TestCompareSeeds_ATokenOfLettersAlone(t *testing.T) {
+	const (
+		ids     = `CREATE TABLE t AS SELECT v FROM (VALUES ('%s'),('%s'),('%s')) l(v)`
+		beside  = `CREATE TABLE t AS SELECT '{"job":"%s","id":"%s"}' v`
+		named   = `CREATE TABLE t AS SELECT * FROM (VALUES ('one','%s'),('two','%s')) l(n,v)`
+		login   = `CREATE TABLE t AS SELECT '{"hash":"$2b$12$%s","api":"%s"}' v`
+		many    = `CREATE TABLE t AS SELECT translate(md5(i||'%s'),'0123456789abcdef','bqxjvwkzfcgyhpmd') v FROM generate_series(1,%s) i`
+		manyIDs = `CREATE TABLE t AS SELECT left(translate(md5(i||'%s'),'0123456789abcdef','bqxjvwkzfcgyhpmd'),21) v FROM generate_series(1,20) i UNION ALL SELECT '%s'`
+		mixedA  = "NqVwYS-VPHb-DXpPdkhxE"
+		mixedB  = "pyIgKpaUnArlXykWZeiNN"
+		mixedC  = "tbxAkjqevt_MLaMRTvetw"
+		digits  = "V1StGXR8_Z5jdHi6B-myT"
+		digitsB = "x7Kq_2mPzR9sLw4nTb-Vc"
+		lowerA  = "tixjpinakjpjepadvtohj"
+		lowerB  = "bzemaprrihpzbhpiexjjp"
+		lowerC  = "tpqutxdayejjrwktjxqao"
+		lowerD  = "llvxsebairovdvrganyzn"
+		// Fewer capitals than chance gives most ids.
+		fewer = "tarbKtzwPesRfgkdhalxt"
+		// Half of its pairs are such as words have.
+		like  = "prsohseiaraxmehpvwbaa"
+		hash  = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY"
+		keyA  = "DgLVXZxscBfnvGNxjvrSIftRutlZfOjUStEkUdfMIzc"
+		keyB  = "ErsEzjhy_IlOFvlfFrGYJGxeYYXwSLQcWtxJTQr-FqX"
+		key9  = "9gLVXZxscBfnvGNxjvrSIftRutlZfOjUStEkUdfMIz4"
+		camel = "sendWelcomeMessageToNewUser"
+	)
+	old, now := seededCopies(t, [3]string{"SELECT 1", "SELECT 1", "SELECT 1"}, 0)
+	set := func(of string, with ...any) string { return fmt.Sprintf(of, with...) }
+	for name, c := range map[string]struct {
+		a, b, now string
+		same      bool
+		unread    string
+	}{
+		"in the first old run":       {a: set(ids, mixedA, digits, "x"), b: set(ids, digitsB, digits, "x"), now: set(ids, digitsB, digits, "x"), same: true},
+		"in the second old run":      {a: set(ids, digits, digitsB, "x"), b: set(ids, digits, mixedA, "x"), now: set(ids, digitsB, digits, "x"), same: true},
+		"after the change":           {a: set(ids, digits, "", ""), b: set(ids, digitsB, "", ""), now: set(ids, mixedC, "", ""), same: true},
+		"in every run":               {a: set(ids, mixedA, "", ""), b: set(ids, mixedB, "", ""), now: set(ids, mixedC, "", ""), same: true},
+		"a key in the first run":     {a: set(login, hash, keyA), b: set(login, "c"+hash[1:], key9), now: set(login, "d"+hash[1:], key9), same: true},
+		"a key after the change":     {a: set(login, hash, key9), b: set(login, "c"+hash[1:], "8"+key9[1:]), now: set(login, "d"+hash[1:], keyB), same: true},
+		"small letters":              {a: set(ids, lowerA, "", ""), b: set(ids, lowerB, "", ""), now: set(ids, lowerC, "", ""), same: true},
+		"capitals":                   {a: set(ids, strings.ToUpper(lowerA), "", ""), b: set(ids, strings.ToUpper(lowerB), "", ""), now: set(ids, strings.ToUpper(lowerC), "", ""), same: true},
+		"sixteen letters":            {a: set(ids, "u_dkstrkvsmnnhpjpw", "", ""), b: set(ids, "u_zbhpqxjjpbzmfprr", "", ""), now: set(ids, "u_tpqxtxdjyjjrwktj", "", ""), same: true},
+		"like a word":                {a: set(ids, like, "", ""), b: set(ids, lowerB, "", ""), now: set(ids, lowerC, "", ""), unread: "different words into public.t.v"},
+		"like a word, among others":  {a: set(manyIDs, "a", like), b: set(manyIDs, "b", lowerA), now: set(manyIDs, "c", lowerB), same: true},
+		"like a name, among others":  {a: set(ids, digits, "", ""), b: set(ids, digitsB, "", ""), now: set(ids, fewer, "", ""), same: true},
+		"like a name, alone":         {a: set(ids, fewer, "", ""), b: set(ids, digits, "", ""), now: set(ids, digitsB, "", ""), unread: "different words into public.t.v"},
+		"a name for a token":         {a: set(ids, digits+"abcdef", "", ""), b: set(ids, digitsB+"abcdef", "", ""), now: set(ids, camel, "", "")},
+		"names that chance chose":    {a: set(ids, "SubjectPublicKeyInfo", "", ""), b: set(ids, "analyticsSubjectDays", "", ""), now: set(ids, "invoiceSubscriptionOf", "", ""), unread: "different words into public.t.v"},
+		"more like words than not":   {a: set(ids, "qzxvbnmkwrtpsdfghjklz", like, "ktgocelcunotqumfgepfv"), b: set(ids, lowerA, lowerB, lowerC), now: set(ids, lowerA, lowerB, lowerC), unread: "different words into public.t.v"},
+		"single letters":             {a: set(ids, "QX-W-e-R-T-Y-U-I-O-PQ", "", ""), b: set(ids, "ZX-c-V-B-N-M-L-K-J-HQ", "", ""), now: set(ids, "AQ-d-F-G-H-J-K-L-Q-WQ", "", ""), unread: "different words into public.t.v"},
+		"like one, of other length":  {a: set(manyIDs, "a", like+"q"), b: set(manyIDs, "b", lowerA+"q"), now: set(manyIDs, "c", lowerB+"q"), unread: "different words into public.t.v"},
+		"no more than are looked at": {a: set(many, "a", "500"), b: set(many, "b", "500"), now: set(many, "c", "500"), same: true},
+		"more than are looked at":    {a: set(many, "a", "100000"), b: set(many, "b", "100000"), now: set(many, "c", "100000"), unread: "different words into public.t.v"},
+
+		// A word counts, also beside a token and where a token stood.
+		"a name of words":            {a: set(beside, camel, mixedA), b: set(beside, camel, mixedB), now: set(beside, camel, mixedC), same: true},
+		"another name of words":      {a: set(beside, camel, mixedA), b: set(beside, camel, mixedB), now: set(beside, "sendGoodbyeMessageToOldUser", mixedC)},
+		"another name in capitals":   {a: set(beside, "SCREAMING_WORDS_WITH_LINES", mixedA), b: set(beside, "SCREAMING_WORDS_WITH_LINES", mixedB), now: set(beside, "WHISPERED_WORDS_WITH_LINES", mixedC)},
+		"another long word":          {a: set(beside, "Krankenversicherungskarte", mixedA), b: set(beside, "Krankenversicherungskarte", mixedB), now: set(beside, "Rentenversicherungsnummer", mixedC)},
+		"another role":               {a: set(beside, "admin", mixedA), b: set(beside, "admin", mixedB), now: set(beside, "owner", mixedC)},
+		"a word for a token":         {a: set(ids, mixedA, "", ""), b: set(ids, mixedB, "", ""), now: set(ids, "administratorAccounts", "", "")},
+		"a word among small letters": {a: set(manyIDs, "a", lowerA), b: set(manyIDs, "b", lowerB), now: set(manyIDs, "c", "krankenversicherungen")},
+		"no token":                   {a: set(beside, camel, mixedA), b: set(beside, camel, mixedB), now: set(beside, camel, "")},
+		"capitals that chance chose": {a: set(ids, "ADMINISTRATORACCOUNTS", "", ""), b: set(ids, "INTERNATIONALISATIONS", "", ""), now: set(ids, "CONFIGURATIONCHANGES", "", ""), unread: "different words into public.t.v"},
+		"words that chance chose":    {a: set(ids, camel, "", ""), b: set(ids, "sendGoodbyeMessageToOldUser", "", ""), now: set(ids, "deleteEveryAccountOfTheUser", "", ""), unread: "different words into public.t.v"},
+
+		// Such a token that both old runs wrote is not random.
+		"a fixed key":       {a: set(beside, mixedA, mixedB), b: set(beside, mixedA, mixedC), now: set(beside, mixedA, digits), same: true},
+		"another fixed key": {a: set(beside, mixedA, mixedB), b: set(beside, mixedA, mixedC), now: set(beside, "yL-aCcTlNmhWp_DwGwHqX", digits)},
+		"fixed keys that changed places": {
+			a: set(named, mixedA+" "+digits, mixedB+" "+digits), b: set(named, mixedA+" "+digitsB, mixedB+" "+digitsB), now: set(named, mixedB+" "+digits, mixedA+" "+digits)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for i, side := range []*insights.SeededCopy{&old[0], &old[1], &now} {
+				_, err := side.Conn.Exec(t.Context(), "DROP TABLE IF EXISTS t;"+[]string{c.a, c.b, c.now}[i])
+				require.NoError(t, err)
+				side.Seeded = time.Now()
+			}
+			got := insights.CompareSeeds(t.Context(), old, now)
+			if c.unread != "" {
+				require.Contains(t, got.Unread, c.unread)
+			} else {
+				require.Empty(t, got.Unread)
+			}
+			require.Equal(t, c.same, got.Same(), "%+v", got)
+		})
+	}
+}
