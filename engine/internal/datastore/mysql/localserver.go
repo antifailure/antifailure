@@ -162,8 +162,9 @@ func findOrCreate(
 				"datastore.mysql: a container called %s exists and Antifailure did not create "+
 					"it, so this will not use it; rename it or remove it", opts.Name)
 		}
-		if insp.Container.State == nil || !insp.Container.State.Running {
-			if err := dockerutil.StartAgain(ctx, cli, insp.Container.ID); err != nil {
+		if insp.Container.State == nil || !insp.Container.State.Running ||
+			dockerutil.LostItsNetwork(insp.Container) {
+			if err := dockerutil.StartShared(ctx, cli, insp.Container); err != nil {
 				if cerrdefs.IsNotFound(err) || cerrdefs.IsConflict(err) {
 					err = errors.Join(errOther, err)
 				}
@@ -213,7 +214,7 @@ func createLocalServer(ctx context.Context, cli *dockerclient.Client, opts Local
 		if err == nil {
 			return nil
 		}
-		if !dockerutil.IsPortTaken(err) || attempt >= dockerutil.PortRetries {
+		if errors.Is(err, errOther) || !dockerutil.IsPortTaken(err) || attempt >= dockerutil.PortRetries {
 			return err
 		}
 	}
@@ -265,12 +266,14 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, name stri
 		// that a dead daemon does not make an interrupt wait forever.
 		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
 		defer cancel()
-		_, rmErr := cli.ContainerRemove(cleanupCtx, resp.ID,
-			dockerclient.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
-		if rmErr != nil && !cerrdefs.IsNotFound(rmErr) {
+		other, rmErr := datastore.RemoveUnstarted(cleanupCtx, cli, resp.ID)
+		if rmErr != nil {
 			return errors.Join(startErr, fmt.Errorf(
-				"datastore.mysql: removing the %s container that did not start, so its name is "+
-					"still taken: %w", name, rmErr))
+				"datastore.mysql: removing the %s container that did not start, "+
+					"so its name is still taken: %w", name, rmErr))
+		}
+		if other {
+			return errors.Join(errOther, startErr)
 		}
 		return startErr
 	}
