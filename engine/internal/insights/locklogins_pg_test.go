@@ -45,7 +45,12 @@ func TestLockLoginsLetsOthersInWhileItWaits(t *testing.T) {
 		locked <- err
 	}()
 	// The change is not finished, so once it is asked for, the lock has to be waited for.
+	// In a transaction Postgres goes on giving its first answer about who does what, so a
+	// first look that came too early would never see it.
 	require.Eventually(t, func() bool {
+		if _, err := changing.Exec(ctx, "SELECT pg_catalog.pg_stat_clear_snapshot()"); err != nil {
+			return false
+		}
 		var n int
 		err := changing.QueryRow(ctx, `SELECT count(*) FROM pg_catalog.pg_stat_activity
 			WHERE pid = $1 AND state = 'active' AND query LIKE '%pg_authid%'`, db.conn.PgConn().PID()).Scan(&n)
