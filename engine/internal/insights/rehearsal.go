@@ -43,6 +43,8 @@ type StatementTiming struct {
 	removals   []removal
 	// raw is SQL as it was sent.
 	raw string
+	// limit is whose statement_timeout it ran with.
+	limit ownLimit
 	// Migration and Index locate the statement in the repository.
 	Migration string `json:"migration,omitempty"`
 	Index     int    `json:"index,omitempty"`
@@ -177,6 +179,8 @@ type Rehearsal struct {
 	// rather than recomputed because a timing without the size it was taken
 	// at is a number nobody can put anywhere.
 	BranchRows map[string]int64 `json:"branch_rows,omitempty"`
+	// Slow is every statement that production would stop, or nearly. See compareLimits.
+	Slow []SlowStatement `json:"slow_for_production,omitempty"`
 	// Extrapolations state what each lock would cost at production's row
 	// counts, and ProfileCollectedAt dates the profile they came from. Empty
 	// when there is no profile, which Missing then says.
@@ -679,7 +683,7 @@ func (a *SQLApplier) applyWatched(
 			if ran {
 				out = append(out, StatementTiming{
 					Migration: st.Migration, Index: st.Index,
-					SQL: normalise(st.SQL), raw: st.SQL, MS: ms,
+					SQL: normalise(st.SQL), raw: st.SQL, MS: ms, limit: limits.ran,
 				})
 			}
 			if err != nil {
