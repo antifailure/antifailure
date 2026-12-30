@@ -201,12 +201,13 @@ export function asking(pw: PWPage, endless: ReadonlySet<string>): string[] {
   return [...(pending.get(pw)?.keys() ?? [])].map(question).filter((q) => !endless.has(q));
 }
 /** answered waits until a page has had its answers, for a moment and not just between
- *  two questions. What is still out at the limit is a stream or a poll, and is added
+ *  two questions. The moment begins when the last answer came, not when it was last looked
+ *  for: on a machine that stood still in between, that was long before. What is still out at the limit is a stream or a poll, and is added
  *  to endless, so that nobody waits for it again. */
 export async function answered(pw: PWPage, limitMs: number, endless: Set<string>): Promise<void> {
   const end = Date.now() + limitMs;
   for (let since = Date.now(); Date.now() < end;) {
-    if (asking(pw, endless).length > 0) since = Date.now(); else if (Date.now() - since >= 400) return;
+    if (asking(pw, endless).length > 0) since = Date.now(); else if (Date.now() - Math.max(since, had.get(pw)?.last ?? 0) >= 400) return;
     await pw.waitForTimeout(100);
   }
   for (const q of asking(pw, endless)) endless.add(q);

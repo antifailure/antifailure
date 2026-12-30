@@ -250,7 +250,7 @@ describe('a press while the page waits for an answer', { concurrency: 4 }, () =>
   const LINK = '<a href="/next">Environments</a>'; const DEAD = '<button>Environments</button>';
   /** at is when /slow is answered: after a time, or the moment the control is pressed, which
    *  is where a slow machine puts it. */
-  const swept = async (control: string, asks: '/slow' | '/stream', at: { readonly ms?: number; readonly press?: boolean; readonly before?: boolean; readonly heard?: number; readonly load?: string; opened?: number } = { ms: 12_000 }) => {
+  const swept = async (control: string, asks: '/slow' | '/stream', at: { readonly ms?: number; readonly press?: boolean; readonly before?: boolean; readonly heard?: number; readonly load?: string; opened?: number; stalls?: boolean; stalled?: boolean } = { ms: 12_000 }) => {
     let pressed: () => void = () => undefined; let opened = 0;
     const s = createServer((q, r) => {
       // Longer than a page is given to settle and be pressed twice.
@@ -272,6 +272,11 @@ describe('a press while the page waits for an answer', { concurrency: 4 }, () =>
       } }); }
       // A busy machine draws the answer first and tells us of it afterwards.
       if (at.heard) { const { pw } = p; const on = pw.on.bind(pw) as (e: string, f: (x: unknown) => void) => unknown; Object.assign(pw, { on: (e: string, f: (x: unknown) => void) => on(e, /^(?:response|requestfinished)$/.test(e) ? (x) => { setTimeout(() => f(x), at.heard); } : f) }); }
+      // The machine stands still while the check waits for the answer, until it has come.
+      if (at.stalls && opened === 3) {
+        const { pw } = p; const over = pw.waitForEvent('requestfinished', { predicate: (q) => q.url().endsWith('/slow') }); const nap = pw.waitForTimeout.bind(pw);
+        Object.assign(pw, { waitForTimeout: async (ms: number) => { if (at.stalled || !/\banswered\b/.test(new Error().stack ?? '')) return nap(ms); at.stalled = true; await over; } });
+      }
       if (at.press) await p.pw.exposeFunction('pressed', () => pressed()); return p;
     };
     try { const r = await sweep({ open: told, url: `http://127.0.0.1:${(s.address() as AddressInfo).port}/`, seed: 's' }); return { found: kinds(r), missing: r.missing.join('\n') }; }
@@ -282,6 +287,12 @@ describe('a press while the page waits for an answer', { concurrency: 4 }, () =>
   test('a dead button beside a stream that never ends is found', async () => assert.deepEqual(await swept(DEAD, '/stream'), { found: ['dead_control'], missing: '' }));
   test('a dead button is found when the answer comes just as it is pressed', async () => assert.deepEqual(await swept(DEAD, '/slow', { ms: 8_000, press: true }), { found: ['dead_control'], missing: '' }));
   test('a button that works is not dead when the answer comes just as it is pressed', async () => assert.deepEqual(await swept(`<button onclick="document.title='Open'">Environments</button>`, '/slow', { ms: 8_000, press: true }), { found: [], missing: '' }));
+  test('a machine that stands still just before the answer comes leaves no doubt about a button', async () => {
+    for (const [control, found] of [[`<button onclick="document.title='Open'">Environments</button>`, []], [DEAD, ['dead_control']]] as const) {
+      const at = { ms: 8_000, press: true, stalls: true, stalled: false };
+      assert.deepEqual(await swept(control, '/slow', at), { found, missing: '' }, control); assert.ok(at.stalled, 'the machine did not stand still');
+    }
+  });
   test('a dead button is found when we hear of the answer only after it was drawn', async () => assert.deepEqual(await swept(DEAD, '/slow', { ms: 8_000, press: true, heard: 350 }), { found: ['dead_control'], missing: '' }));
   test('a dead button is found when the answer came just before it is pressed', async () => assert.deepEqual(await swept(DEAD, '/slow', { ms: 8_000, before: true }), { found: ['dead_control'], missing: '' }));
   // They go to one address, and are not one question asked twice. The second is asked when
