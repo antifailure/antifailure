@@ -41,11 +41,21 @@ func (l tokenList) name(i int) (string, int) {
 	for l.at(i, "IF") || l.at(i, "NOT") || l.at(i, "EXISTS") || l.at(i, "ONLY") || l.at(i, "CONCURRENTLY") {
 		i++
 	}
+	inside := l.at(i-1, "ONLY", "(")
+	if inside {
+		i++
+	}
 	for l.at(i+1, ".") {
 		i += 2
 	}
 	if i < 0 || i >= len(l) {
 		return "", i
+	}
+	if l.at(i, "U", "&") {
+		return "", i + 3 // it can spell any name
+	}
+	if inside {
+		return l[i].name, i + 2
 	}
 	return l[i].name, i + 1
 }
@@ -73,7 +83,8 @@ func (l tokenList) read() (form, string) {
 	if l.start("WITH") {
 		// The change stands behind the queries that it uses.
 		for i := range l {
-			if l.at(i, "UPDATE") || l.at(i, "DELETE", "FROM") {
+			// ON CONFLICT DO UPDATE and FOR UPDATE change no more than the statement around them.
+			if l.at(i, "UPDATE") && !l.at(i-1, "DO") && !l.at(i-1, "FOR") && !l.at(i-1, "KEY") && !l.at(i-1, "ON") || l.at(i, "DELETE", "FROM") {
 				l = l[i:]
 				break
 			}
@@ -123,12 +134,13 @@ func (l tokenList) actions() (out []tokenList) {
 
 // action reads one action of an ALTER TABLE.
 func (l tokenList) action() form {
+	a := l.alteration()
 	switch {
 	case l.start("VALIDATE"), l.start("ATTACH"), len(l) == 0:
 		return formHarmless
-	case l.start("ALTER") && l.has("SET", "NOT", "NULL"):
+	case a.kind == alterNotNull:
 		return formNotNull
-	case l.start("ALTER") && l.has("TYPE") && !l.has("STATISTICS"):
+	case a.kind == alterType:
 		return formType
 	case l.start("SET", "LOGGED"), l.start("SET", "UNLOGGED"), l.start("SET", "TABLESPACE"), l.start("SET", "ACCESS", "METHOD"):
 		return formRewrite
@@ -275,7 +287,7 @@ func safeForm(l tokenList, major int, partitioned bool, w Wait, own float64) str
 var aboutWaiting = map[Rule]bool{
 	RuleIndexNotConcurrent: true, RuleReindexNotConcurrent: true, RuleDropIndexNotConcurrent: true,
 	RuleForeignKeyNotValid: true, RuleCheckNotValid: true, RuleUniqueConstraint: true, RuleSetNotNull: true,
-	RuleAlterColumnType: true, RuleNoLockTimeout: true,
+	RuleAlterColumnType: true, RuleNoLockTimeout: true, RuleTableRewrite: true,
 }
 
 // Speaks reports whether the wait says all that the finding of the linter says: it is

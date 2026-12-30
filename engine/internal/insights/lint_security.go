@@ -186,10 +186,11 @@ func lintSecurity(st Statement, upper string) []LintFinding {
 	// the statement with nothing above; it is checked on its own rather than in
 	// the switch, and it fires alongside the DDL-safety DROP COLUMN rule when a
 	// view also reads the column, because the two say different things.
-	if strings.HasPrefix(upper, "ALTER TABLE") && strings.Contains(upper, "DROP COLUMN") {
-		if col := droppedColumn(st.SQL); tenantColumns[col] {
-			add(RuleTenantColumnRemoved, tableAfter(st.SQL, "ALTER TABLE"),
-				"The column "+col+" is what a multi tenant table is scoped by, and a row level "+
+	table, actions := tokens(masked(st.SQL)).altered()
+	for _, a := range actions {
+		if a.kind == alterDropColumn && tenantColumns[a.column] {
+			add(RuleTenantColumnRemoved, table,
+				"The column "+a.column+" is what a multi tenant table is scoped by, and a row level "+
 					"policy compares against it to keep one tenant out of another's rows. "+
 					"Dropping it removes the thing those policies read, so a policy that still "+
 					"names it fails and a policy rewritten around its absence stops isolating "+
@@ -197,6 +198,7 @@ func lintSecurity(st Statement, upper string) []LintFinding {
 				"If the column is genuinely unused, drop every policy that references it first, "+
 					"in its own migration, so the isolation it provided is removed deliberately "+
 					"rather than as a side effect of a column drop.")
+			break
 		}
 	}
 
