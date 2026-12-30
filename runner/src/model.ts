@@ -286,7 +286,10 @@ export function prompt(
     .map((a) => (a.kind === 'fill' || a.kind === 'click' ? `${a.kind}: ${a.why}` : a.kind))
     .join('\n');
 
-  const marker = markerFor('PAGE', JSON.stringify(snapshot));
+  // What else a control is called is not shown to the model, so it does not change the
+  // question either: an answer that was recorded is found again by it.
+  const { also: _, ...shown } = snapshot;
+  const marker = markerFor('PAGE', JSON.stringify(shown));
   return [
     // The personality preamble, when one drives this run, comes first, so it
     // frames the task before the page. It is part of the prompt, so the

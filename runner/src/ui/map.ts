@@ -15,7 +15,7 @@
 // else, because what is being driven is a copy made for this run.
 
 import type { Page as PWPage } from 'playwright';
-import { destructive } from '../explore.ts';
+import { destructive, otherwise } from '../explore.ts';
 import { click, everyControl, find, ranOut, reach, type Control } from './control.ts';
 import { fnv1a } from '../random.ts';
 import { fillForm, settle } from './conditions.ts';
@@ -380,7 +380,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
   let queue: Job[] = [];
   /** known is every action of the places the last level found. */
   const known = (): Job[] => { const all = frontier.flatMap(({ state, actions }) => actions.flatMap((action) => {
-    if (destructive(action.name) || action.alone) { refused.add(`"${action.name}" on ${state.place}${action.alone ? `, which is also called "${action.alone}"` : ''}`); if (/^(?:sign|log) ?(?:out|off)\b/i.test(action.name) && action.kind !== 'submit_empty') exits.push({ name: action.name, state }); return []; }
+    if (destructive(action.name) || action.alone) { refused.add(`"${action.name}" on ${state.place}${otherwise(action.name, action.alone ?? action.name)}`); if (/^(?:sign|log) ?(?:out|off)\b/i.test(action.name) && action.kind !== 'submit_empty') exits.push({ name: action.name, state }); return []; }
     return [{ state, action }];
   })); frontier = []; return all; };
   /** some takes the next actions, a slice of a level at a time. */

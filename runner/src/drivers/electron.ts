@@ -20,6 +20,7 @@ import { _electron as electron, type ElectronApplication, type Page } from 'play
 import {
   locate, normalizeRole, snapshotFrom, chosen, isChosenRole, type AxNode,
 } from './ax.ts';
+import { submitters, withNames } from '../names.ts';
 import { limitCalls } from '../ui/limit.ts';
 import type { Snapshot } from '../workflow.ts';
 import type { AxSurface } from './surface.ts';
@@ -286,19 +287,7 @@ export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
    * press and never a wrong one.
    */
   const submitNames = async (): Promise<ReadonlySet<string>> => {
-    const names = await page.evaluate(() => {
-      const out: string[] = [];
-      for (const el of document.querySelectorAll(
-        'button[type="submit"], input[type="submit"], form button:not([type])')) {
-        const input = el as HTMLInputElement;
-        if (input.disabled) continue;
-        if (typeof input.checkVisibility === 'function' && !input.checkVisibility()) continue;
-        const name = (el.getAttribute('aria-label') ?? el.getAttribute('title')
-          ?? el.textContent ?? input.value ?? '').trim();
-        if (name && !out.includes(name)) out.push(name);
-      }
-      return out;
-    }).catch(() => [] as string[]);
+    const names = await page.evaluate<string[]>(withNames(submitters)).catch(() => [] as string[]);
     return new Set(names);
   };
 
