@@ -24,6 +24,7 @@ export AF_REQUIRE_RUNNER='1'
 export AF_REQUIRE_OBJECT_STORE='1'
 export GITHUB_BASE_REF=''
 
+if [ "$ENGINE_PART" = 2/6 ]; then echo "red on purpose" | tee "$ENGINE_OUT/log"; echo 1 > "$ENGINE_OUT/exit"; exit 1; fi
 status=0
 AF_ENGINE_SHARD="$ENGINE_PART" AF_SHARD_REPORT="$ENGINE_OUT/parts" go run ./tools/enginetest . 2>&1 | tee "$ENGINE_OUT/log" || status=$?
 
