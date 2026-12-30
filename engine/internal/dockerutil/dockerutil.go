@@ -514,9 +514,11 @@ func NewPortAllocator(from int, list listContainers) *PortAllocator {
 	return &PortAllocator{from: from, taken: map[int]bool{}, list: list}
 }
 
-// A container needs its port both before its first start and during an outage.
+// A container needs its port before its first start, while it runs and during an
+// outage. The ports of running ones are in here because one can stop between this
+// list and the listen probe. The value says that the container does not run.
 // A failed list leaves the usual listen probe and bind retries in place.
-func (a *PortAllocator) stoppedPorts(ctx context.Context) map[int]bool {
+func (a *PortAllocator) ourPorts(ctx context.Context) map[int]bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	list, err := a.list(ctx, client.ContainerListOptions{All: true, Filters: Filter()})
@@ -525,11 +527,11 @@ func (a *PortAllocator) stoppedPorts(ctx context.Context) map[int]bool {
 	}
 	held := make(map[int]bool)
 	for _, c := range list.Items {
-		if c.State == "running" || !IsOurs(c.Labels) {
+		if !IsOurs(c.Labels) {
 			continue
 		}
 		if p, err := strconv.Atoi(c.Labels[LabelHostPort]); err == nil && p > 0 && p <= maxPort {
-			held[p] = true
+			held[p] = held[p] || c.State != "running"
 		}
 	}
 	return held
@@ -540,11 +542,12 @@ func (a *PortAllocator) Free(ctx context.Context) (int, error) {
 	return a.Prefer(ctx, 0)
 }
 
-// Prefer tries a caller's reservation first unless another container needs it.
+// Prefer tries a caller's reservation first unless a stopped container needs it. A
+// running one may be the caller's own, which it is about to replace.
 func (a *PortAllocator) Prefer(ctx context.Context, preferred int) (int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	held := a.stoppedPorts(ctx)
+	held := a.ourPorts(ctx)
 	if preferred > 0 && preferred <= maxPort && !held[preferred] && !a.taken[preferred] {
 		a.taken[preferred] = true
 		return preferred, nil
@@ -562,7 +565,7 @@ func (a *PortAllocator) Prefer(ctx context.Context, preferred int) (int, error) 
 			"range", fmt.Sprintf("%d-%d", a.from, a.from+span))
 	}
 	for p := a.from; p < end; p++ {
-		if a.taken[p] || held[p] {
+		if _, ours := held[p]; ours || a.taken[p] {
 			continue
 		}
 		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
