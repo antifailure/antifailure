@@ -16,9 +16,9 @@ checks:
   - name: runner-tests
     description: The runner's own test suite passes.
     command: ./runner.sh
-    # ci.yml runs the same tests in three parts of up to 20 minutes each. Here they run
-    # in one piece, which takes about half an hour.
-    timeout: 40m
+    # ci.yml runs the same tests in parts. Here they run in one piece, which took between
+    # 36 and 39 minutes.
+    timeout: 50m
 
   - name: control-plane-tests
     description: The tests of the control plane and its packages pass, against a real Postgres.
