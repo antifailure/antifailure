@@ -84,6 +84,11 @@ test('a page that freezes on a wrong answer leaves no word in the report', { tim
   const { r, posts } = await look('refuses', { minus: 'freezes the page', fields: FIELDS + '<label>Seats <input name="seats" type="number"></label><label>Rooms <input name="rooms" type="number"></label>' });
   assert.ok(posts.length > 0); assert.equal(r.taken, undefined); assert.deepEqual(r.missing.filter((m) => m.includes('did not answer')), []);
 });
+test('a limit that is met while wrong answers are typed is not in the report', { timeout: 300_000 }, async () => {
+  const { r, posts } = await look('refuses', { fields: FOUR, dropped: ['seats'], minus: 'limits the next page' });
+  assert.ok(posts.includes('too fast'), 'it was met'); assert.deepEqual(r.taken?.map((t) => t.control), ['Seats']);
+  assert.deepEqual(r.missing.filter((m) => m.includes('too fast')), []);
+});
 test('at most six are asked, the first of each form before the second of any', { timeout: 300_000 }, async () => {
   const a = await app('takes', { fields: FOUR, dropped: ['email', 'seats', 'company', 'city'] });
   try {

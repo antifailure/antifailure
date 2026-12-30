@@ -9,7 +9,7 @@ import type { UIJobDoc, UIReport } from '../src/ui/types.ts';
  *  are checked unless their name is among the dropped ones. */
 export type Version = 'refuses' | 'takes' | 'error' | 'hangs' | 'limit' | 'signed out' | 'only broken' | 'refuses all' | 'says so with 200' | 'no field' | 'no form' | 'page is gone' | 'page refuses' | 'cleans it' | 'accepted, and says error' | 'accepted, and answers a failure' | 'leads elsewhere' | 'refuses once';
 export interface App { readonly url: string; readonly posts: string[]; readonly close: () => void }
-export interface Shape { readonly script?: boolean; readonly fields?: string; readonly dropped?: readonly string[]; readonly button?: string; /** send is the whole button. */ readonly send?: string; /** native leaves the browser's own checks on. */ readonly native?: boolean; readonly message?: string; /** refills has the page put a company where none is. */ readonly refills?: boolean; /** minus is what the server does with -1 seats. */ readonly minus?: 'takes once' | 'hangs' | 'freezes the page' }
+export interface Shape { readonly script?: boolean; readonly fields?: string; readonly dropped?: readonly string[]; readonly button?: string; /** send is the whole button. */ readonly send?: string; /** native leaves the browser's own checks on. */ readonly native?: boolean; readonly message?: string; /** refills has the page put a company where none is. */ readonly refills?: boolean; /** minus is what the server does with -1 seats. */ readonly minus?: 'takes once' | 'hangs' | 'freezes the page' | 'limits the next page' }
 
 const CHECKS: Readonly<Record<string, (v: string) => string>> = {
   email: (v) => (/^[^@\s]+@[^@\s]+$/.test(v) ? '' : 'Enter a valid email address'),
@@ -22,7 +22,7 @@ export const FIELDS = '<label>Email <input name="email"></label><label>City <inp
 
 export async function app(version: Version, s: Shape = {}): Promise<App> {
   const posts: string[] = [];
-  let refused = 0; let minus = 0;
+  let refused = 0; let minus = 0; let early = false;
   const page = (body: string) => `<!doctype html><html lang="en"><head><title>People</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"></head><body style="font:16px sans-serif">${body}</body></html>`;
   const fields = version === 'no field' ? '<label>Phone <input name="phone"></label><label>City <input name="city"></label>' : s.fields ?? FIELDS;
   const own = version === 'page refuses' ? "if (!new FormData(f).get('email').includes('@')) { e.preventDefault(); e.stopImmediatePropagation(); say('Enter a valid email address'); }" : version === 'cleans it' ? "f.email.value = f.email.value.replace('!', '');" : '';
@@ -34,6 +34,7 @@ export async function app(version: Version, s: Shape = {}): Promise<App> {
     const { pathname } = new URL(q.url!, 'http://x');
     const send = (code: number, body: string, type = 'text/html', more = {}) => { r.writeHead(code, { 'content-type': type, ...more }); r.end(body); };
     if (q.method !== 'POST') {
+      if (early && pathname === '/new') { early = false; posts.push('too fast'); return send(429, '', 'text/html', { 'retry-after': '1' }); }
       if (pathname === '/help') return send(200, page('<h1>Help</h1><p>Write to us about your address</p>'));
       if (pathname === '/done') return send(200, page('<h1>People</h1><p>Saved</p>'));
       return version === 'page is gone' ? send(404, page('<h1>Page not found</h1>')) : send(200, form());
@@ -41,6 +42,7 @@ export async function app(version: Version, s: Shape = {}): Promise<App> {
     let raw = ''; q.on('data', (d) => { raw += d; }).on('end', () => {
       posts.push(raw);
       const data = pathname === '/api/people' ? JSON.parse(raw) as Record<string, string> : Object.fromEntries(new URLSearchParams(raw));
+      if (data['seats'] === '-1' && s.minus === 'limits the next page') early = true;
       if (data['seats'] === '-1' && s.minus === 'hangs') return undefined;
       const answer = (code: number, said: string) => (s.script ? send(code, JSON.stringify(code < 400 ? {} : { message: said }), 'application/json') : code < 300 ? send(303, '', 'text/html', { location: '/done' }) : send(code, form(said)));
       const wrong = Object.keys(data).map((k) => [k, CHECKS[k]?.(data[k]!) ?? ''] as const).filter(([, m]) => m !== '');
