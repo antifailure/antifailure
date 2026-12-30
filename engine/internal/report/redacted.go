@@ -43,12 +43,12 @@ func (r Run) Redacted(clean func(string) string) Run {
 	for i, original := range r.Findings {
 		f := &out.Findings[i]
 		if f.FixLine != original.FixLine && strings.Contains(original.FixLine, "antifailure: ") {
-			page := "insights#records-before-and-after-the-migration"
+			page := "https://antifailure.dev/docs/concepts/insights#records-before-and-after-the-migration"
 			if strings.HasPrefix(original.FixLine, "#") {
-				page = "cloud-setup#when-it-is-meant-to-happen"
+				page = "https://antifailure.dev/docs/concepts/cloud-setup#when-it-is-meant-to-happen"
 			}
 			f.FixLine = ""
-			f.Fix = "The name was redacted. See https://antifailure.dev/docs/concepts/" + page
+			f.Fix = "The name was redacted. See " + page
 		}
 	}
 	return out
