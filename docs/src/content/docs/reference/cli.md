@@ -2337,6 +2337,11 @@ You can stop and run it again. It skips the steps that are already done. Secrets
 it makes for you are random and never printed. Secrets only you have, such as a
 provider key, are asked for without being shown.
 
+Without access to production, answer no and give a command that creates your
+tables and fills them with test data. It is saved as database.seed. Without a
+terminal, pass it with --answer. If production is named but has no value here,
+setup uses a masked copy that is already on this machine.
+
 --yes accepts the default for every question that has one. If a question has no
 default, or a column needs a decision about personal details, it stops and prints
 the --answer line to use. You can also put answers in a file with --answers.
