@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/db/triggers"
 )
 
 // Rules decide what happens to each column.
@@ -1663,12 +1665,12 @@ func adaptToTriggers(a Assignment) Assignment {
 			return a
 		}
 	}
-	inTheWay := make([]userTrigger, 0, len(t.UpdateTriggers)+len(t.UpdateRules))
+	inTheWay := make([]triggers.Trigger, 0, len(t.UpdateTriggers)+len(t.UpdateRules))
 	for _, name := range t.UpdateTriggers {
-		inTheWay = append(inTheWay, userTrigger{name: name})
+		inTheWay = append(inTheWay, triggers.Trigger{Name: name})
 	}
 	for _, name := range t.UpdateRules {
-		inTheWay = append(inTheWay, userTrigger{name: name, rule: true})
+		inTheWay = append(inTheWay, triggers.Trigger{Name: name, Rule: true})
 	}
 	what := "triggers"
 	if len(t.UpdateTriggers) == 0 {
@@ -1678,7 +1680,7 @@ func adaptToTriggers(a Assignment) Assignment {
 	}
 	why := fmt.Sprintf("%s has %s and belongs to the role %s, which this role cannot act as, "+
 		"so the run cannot switch the %s off to rewrite it",
-		t.Schema+"."+t.Name, describeLive(inTheWay), t.Owner, what)
+		t.Schema+"."+t.Name, triggers.Describe(inTheWay, "UPDATE"), t.Owner, what)
 	if keepableSurrogate(a) {
 		return keepAsListed(a, why+". It is a surrogate key and carries no personal data, so it is copied unchanged and listed as such.")
 	}

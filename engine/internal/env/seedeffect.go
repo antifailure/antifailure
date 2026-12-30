@@ -320,11 +320,15 @@ func (o *Orchestrator) scratchCopy(ctx context.Context, s *session, golden, id s
 		if conn != nil {
 			_ = conn.Close(c)
 		}
-		if err := o.guardedDestroy(c, s, id, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) }); err != nil {
+		if err := o.dropCopy(c, s, branch); err != nil {
 			o.progress("a copy of the test data was not removed: " + o.shareLog(err.Error()))
 		}
 	}
 	if err = o.clearMailOnBranch(ctx, s, branch); err == nil {
+		// The old command and that of the change run on this copy.
+		_, err = o.emptySessions(ctx, s, branch, nil)
+	}
+	if err == nil {
 		url, err = s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	}
 	if err == nil {
@@ -477,7 +481,7 @@ func (o *Orchestrator) runSeedAlone(ctx context.Context, s *session, from string
 		<-ctx.Done()
 		return "", errSeedRead
 	}
-	if _, err = s.dbProv.RefreshGolden(ctx, spec); err == nil {
+	if _, err = was.makeGolden(ctx, s, spec); err == nil {
 		err = errSeedRead
 	}
 	return err

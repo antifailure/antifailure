@@ -18,6 +18,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
 
@@ -130,11 +131,35 @@ func (d *orderDB) ClearAuthMail(_ context.Context, _ provider.Branch) error {
 type orderRuntime struct {
 	*fakeRT
 	log *orderLog
+	// look, when set, runs at the moment the application would start.
+	look func()
+	// done, when set, runs once everything is up.
+	done func()
+	// fail, when set, is what the runtime answers after it has done its work.
+	fail error
 }
 
 func (r *orderRuntime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, error) {
 	r.log.add("runtime.up")
-	return r.fakeRT.Up(ctx, spec)
+	if r.look != nil {
+		r.look()
+	}
+	env, err := r.fakeRT.Up(ctx, spec)
+	if r.done != nil {
+		r.done()
+	}
+	if r.fail != nil {
+		err = r.fail
+	}
+	return env, err
+}
+
+// Down does nothing for a run that was cancelled, as a real runtime does.
+func (r *orderRuntime) Down(ctx context.Context, envID string) (provider.Teardown, error) {
+	if err := ctx.Err(); err != nil {
+		return provider.Teardown{}, err
+	}
+	return r.fakeRT.Down(ctx, envID)
 }
 
 type orderRuntimeProvider struct {
@@ -151,6 +176,12 @@ func (p *orderRuntimeProvider) Open(
 }
 
 type orderEnv struct {
+	// migrate, when set, is what the migrations of the previous release's check do.
+	migrate func()
+	// previous, when set, is the previous release's manifest. Otherwise it is the same one.
+	previous *schema.Manifest
+	// s is the session of the previous release, once bringPreviousUp has opened it.
+	s   *session
 	o   *Orchestrator
 	log *orderLog
 	rt  *orderRuntime
@@ -302,15 +333,23 @@ func bringPreviousUp(t *testing.T, env *orderEnv) (*stagedRelease, func(), error
 	s, err := env.o.open(ctx, "test")
 	require.NoError(t, err)
 	t.Cleanup(s.close)
+	env.s = s
 
 	first, err := env.o.buildPreviousRelease(ctx, s, env.o.opts.Root, env.o.opts.Manifest, nil)
 	require.NoError(t, err)
+	before := env.previous
+	if before == nil {
+		before = env.o.opts.Manifest
+	}
 	in := previousRelease{
 		envID: env.o.envID + rollingControlSuffix, tree: env.o.opts.Root,
-		manifest: env.o.opts.Manifest, specs: first,
+		manifest: before, specs: first,
 		// The migrations are recorded, not run: see applyFn in rolling.go.
 		applyFn: func(context.Context, provider.Branch) error {
 			env.log.add("migrate")
+			if env.migrate != nil {
+				env.migrate()
+			}
 			return nil
 		},
 	}

@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -23,6 +24,8 @@ type settleDaemon struct {
 	deleteStatus int
 	deleteBody   string
 	inspectGone  int64 // inspect calls answered 200; -1 means never gone
+	id           string
+	broken       bool // every inspect call fails
 	inspects     atomic.Int64
 	deletes      atomic.Int64
 }
@@ -36,10 +39,14 @@ func (d *settleDaemon) handler(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(d.deleteBody))
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/"+settleRef+"/json"):
 		n := d.inspects.Add(1)
+		if d.broken {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if d.inspectGone < 0 || n <= d.inspectGone {
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"Id":    "abc123",
+				"Id":    cmp.Or(d.id, "abc123"),
 				"Name":  "/" + settleRef,
 				"State": map[string]any{"Status": "running", "Running": true},
 			})

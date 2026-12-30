@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/db/triggers"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 )
@@ -92,6 +93,10 @@ type Executor struct {
 	childSideRewrite map[string]bool
 	// allowDeferred is ExecutorOptions.AllowDeferredKeys.
 	allowDeferred bool
+	// cutOff is ExecutorOptions.CutOff.
+	cutOff []string
+	// emptied is ExecutorOptions.Emptied.
+	emptied bool
 	// deferredKeys are the foreign keys masked together with their tables, in one
 	// transaction (execute_deferred.go). deferredTables names those tables, which
 	// never take the replica role and are never checkpointed.
@@ -132,6 +137,12 @@ type ExecutorOptions struct {
 	// The executor closes every connection it opens. Without it, or with
 	// Checkpoints set, a run is serial whatever Parallel says.
 	Connect func(ctx context.Context) (*pgx.Conn, error)
+	// CutOff is what the function CutOff removed from this database before the run. A view may still
+	// show rows from there, so the run has to know. The result does not repeat it.
+	CutOff []string
+	// Emptied says that rows were removed from this database before the run. A materialized
+	// view can still hold them, so all are filled again.
+	Emptied bool
 }
 
 // NewExecutor returns an executor for a key.
@@ -146,7 +157,7 @@ func NewExecutor(opts ExecutorOptions) (*Executor, error) {
 		key: opts.Key, clock: opts.Clock,
 		checkpoints: opts.Checkpoints, report: opts.Progress,
 		allowDeferred: opts.AllowDeferredKeys,
-		parallel:      opts.Parallel, connect: opts.Connect,
+		parallel:      opts.Parallel, connect: opts.Connect, cutOff: opts.CutOff, emptied: opts.Emptied,
 	}, nil
 }
 
@@ -221,12 +232,12 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 	if err := refuseHiddenRows(ctx, conn, plan); err != nil {
 		return Result{Refused: true}, err
 	}
-	if err := refuseStoredStatistics(ctx, conn, plan); err != nil {
+	if err := refuseStoredStatistics(ctx, conn, plan, e.emptied); err != nil {
 		return Result{Refused: true}, interruption(ctx, err, "nothing yet", 0, false)
 	}
-	removed, err := cutOff(ctx, conn)
+	removed, err := CutOff(ctx, conn)
 	if err != nil {
-		return Result{Refused: true}, interruption(ctx, err, "nothing yet", 0, false)
+		return Result{Refused: true}, err
 	}
 	res.Left.Removed = removed
 	if err := e.prepareForeignKeys(ctx, conn, plan); err != nil {
@@ -524,7 +535,7 @@ type chunkWrite struct {
 	last []string
 	// triggers are the table's UPDATE triggers as they were before the chunk
 	// suspended them. verifyTriggers checks them once the caller has committed.
-	triggers []userTrigger
+	triggers []triggers.Trigger
 }
 
 // applyChunkOn reads a chunk and rewrites it on a transaction the caller owns.

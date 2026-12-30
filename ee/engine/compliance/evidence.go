@@ -423,7 +423,8 @@ type AttestationReport struct {
 	Kept         []AttestationKept         `json:"kept,omitempty"`
 
 	// Applied is the rule of every column, packed by verify.PackApplied.
-	Applied string `json:"applied,omitempty"`
+	Applied  string               `json:"applied,omitempty"`
+	Sessions *AttestationSessions `json:"sessions,omitempty"`
 }
 
 // AttestationReplacedKeys is one column with JSON in which keys were replaced. It mirrors
@@ -447,6 +448,26 @@ type AttestationKept struct {
 	Cut     bool           `json:"cut,omitempty"`
 	Later   map[string]int `json:"later,omitempty"`
 	Decided bool           `json:"decided"`
+}
+
+// AttestationSessions says what was done to the tables that hold sign ins,
+// mirroring the engine's personas.EmptiedSessions.
+type AttestationSessions struct {
+	Tables   []AttestationTableRows `json:"emptied,omitempty"`
+	Removed  []AttestationTableRows `json:"removed_with_them,omitempty"`
+	Unlinked []string               `json:"unlinked,omitempty"`
+	Cleared  []AttestationTableRows `json:"tokens_cleared,omitempty"`
+	Kept     []string               `json:"kept,omitempty"`
+	Unknown  []string               `json:"not_emptied,omitempty"`
+	Columns  []string               `json:"columns_not_cleared,omitempty"`
+	Unread   []string               `json:"not_read,omitempty"`
+	Missing  []string               `json:"missing,omitempty"`
+}
+
+// AttestationTableRows is a table and a number of its rows.
+type AttestationTableRows struct {
+	Table string `json:"table"`
+	Rows  int64  `json:"rows"`
 }
 
 // AttestationUnread is one column the scan could not read as text, mirroring

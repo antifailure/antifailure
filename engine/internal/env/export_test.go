@@ -92,7 +92,7 @@ func (o *Orchestrator) RulesDigestForTest() (string, error) {
 }
 
 // OldGoldenIdentitiesForTest exposes oldGoldenIdentities.
-func (o *Orchestrator) OldGoldenIdentitiesForTest() map[string]int {
+func (o *Orchestrator) OldGoldenIdentitiesForTest() map[string]madeBefore {
 	return o.oldGoldenIdentities()
 }
 

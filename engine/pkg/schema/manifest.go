@@ -811,6 +811,9 @@ type Auth struct {
 	// Sessions are extra tables holding sessions or tokens, emptied so that
 	// no real session survives into a branch.
 	Sessions []string `json:"sessions,omitempty" yaml:"sessions,omitempty"`
+	// KeepSessions are tables that look like they hold sessions and do not. They are
+	// never emptied.
+	KeepSessions []string `json:"keep_sessions,omitempty" yaml:"keep_sessions,omitempty"`
 	// Password shapes the generated password for an application whose rules
 	// are stricter than the generator's.
 	Password *PasswordRules `json:"password,omitempty" yaml:"password,omitempty"`
