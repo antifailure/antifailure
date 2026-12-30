@@ -52,6 +52,9 @@ type targetBranch struct {
 	last        *uiinspect.Report
 	// again is how long the second looks at the change took, for the progress line.
 	again time.Duration
+	// aside is when the questions about wrong answers began. Which hosts the target branch
+	// asks for after that is in no report.
+	aside time.Time
 }
 
 // ask writes into each of those findings what the target branch says of it.
@@ -288,7 +291,7 @@ func (t *targetBranch) close(ctx context.Context) {
 	defer cancel()
 	// Read before it goes. A log nobody could read lets nothing off.
 	if ds, err := t.env.Decisions(ctx, -1); err == nil && t.last != nil {
-		t.last.RefusedBefore = egress.Summarise(ds).Surprises
+		t.last.RefusedBefore = egress.Summarise(t.untilAside(ds)).Surprises
 	}
 	td, err := t.env.Down(c)
 	if left := leftBehind(td, err); len(left) > 0 && t.last != nil {

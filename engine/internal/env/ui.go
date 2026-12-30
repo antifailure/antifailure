@@ -52,6 +52,11 @@ type uiDoc struct {
 	// Twice makes a run that second look.
 	Again *outageDoc `json:"again,omitempty"`
 	Twice bool       `json:"twice,omitempty"`
+	// WrongAnswers has wrong answers typed into the forms and the taken ones returned.
+	WrongAnswers bool `json:"wrongAnswers,omitempty"`
+	// Refusals are such answers, for the version before the change. Then nothing else
+	// is looked at.
+	Refusals []uiinspect.Question `json:"refusals,omitempty"`
 }
 
 // outageDoc is a place on this machine where the runner asks for something.
@@ -125,6 +130,9 @@ func (o *Orchestrator) inspectUI(
 	var note string
 	doc.Changed, note = uiinspect.ChangedRoutes(o.opts.Root, extent.files, routes)
 
+	// A check can be dropped in the service that answers, so the routes are those of all.
+	doc.WrongAnswers = extent.unread == "" && !extent.same && uiinspect.TouchesServer(o.opts.Root, o.opts.Manifest, extent.files,
+		coverage.Enumerate(o.opts.Root, o.opts.Manifest, coverage.DefaultDetectors()...).Routes)
 	if service == "" {
 		// The workflows run at the first web service and say nothing of another.
 		doc.WorkflowStarts = webStarts(o.workflowDocs(nil))
@@ -253,7 +261,7 @@ func (o *Orchestrator) InspectInterface(ctx context.Context, opts TestOptions) (
 	defer was.close(ctx)
 	return o.inspectApps(ctx, func(ctx context.Context, service string, routes []coverage.Route, services int) (*uiinspect.Report, error) {
 		return o.runInspection(ctx, opts, service, routes, services)
-	}, was.ask)
+	}, was.ask, was.askRefused)
 }
 
 // runInspection inspects one web service, or the one a run opens when it has no name.

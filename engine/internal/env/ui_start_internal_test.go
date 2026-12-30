@@ -406,7 +406,7 @@ func TestALostHomePageIsSaidOfAnApplicationThatAnswersWithData(t *testing.T) {
 				got.HomeUnknown("this change deletes api/templates/home.html")
 			}
 			return got, nil
-		}, nil)
+		}, nil, nil)
 		require.NoError(t, err)
 		if !lost {
 			require.Empty(t, findings)

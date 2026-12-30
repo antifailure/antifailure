@@ -9,6 +9,7 @@
 import type { Page as PWPage } from 'playwright';
 import type { Viewport } from '../explore.ts';
 import type { Answer, Ask, Twice } from './asked.ts';
+import type { Taken } from './refused.ts';
 import type { Many } from './spots.ts';
 
 export type Severity = 'defect' | 'advice';
@@ -31,7 +32,7 @@ export const UI_KINDS = {
   enter_does_nothing: 'advice', never_enabled: 'defect', paste_blocked: 'advice', rejects_real_people: 'defect',
   date_shifts: 'defect', mixed_messages: 'defect', message_too_brief: 'defect', lost_on_reload: 'defect',
   scroll_stuck: 'defect', request_storm: 'defect', gone_on_phone: 'defect', hidden_until_hover: 'defect',
-  control_unreachable: 'defect', not_sized_for_phones: 'defect', zoom_locked: 'advice',
+  control_unreachable: 'defect', not_sized_for_phones: 'defect', zoom_locked: 'advice', no_longer_refused: 'defect',
   // Found by holding the page to what it says about itself.
   wrong_order: 'defect', picks_another: 'defect', copies_wrong: 'defect', hidden_under_header: 'defect',
   does_not_add_up: 'defect', enter_does_another: 'defect', back_ignored: 'defect', choice_ignored: 'defect',
@@ -152,6 +153,12 @@ export interface UIJobDoc {
   /** twice makes this that run: each finding is looked for twice, and what was
    *  there is the answer. */
   readonly twice?: boolean;
+  /** wrongAnswers says that the change touches code that runs on the server. Only then is
+   *  a wrong answer that is taken worth a question to the version before it. */
+  readonly wrongAnswers?: boolean;
+  /** refusals are wrong answers that this build may have refused, and then nothing else
+   *  is inspected. */
+  readonly refusals?: readonly { readonly key: string; readonly ask: Taken }[];
 }
 
 /** The `ui` field of the result document. */
@@ -163,6 +170,10 @@ export interface UIReport {
   readonly verdict: 'pass' | 'fail' | 'blocked' | 'skipped';
   readonly detail: string;
   readonly findings: readonly UIFinding[];
+  /** taken are wrong answers that the application took. Many forms rightly take anything,
+   *  so they are no findings and in no count. The engine asks the version before the change
+   *  about them, and says nothing of one that was not refused there. */
+  readonly taken?: readonly (Omit<UIFinding, 'ask'> & { readonly ask: Taken })[];
   readonly pages: readonly string[];
   /** The pages whose own checks all finished with nothing left out. A finding
    *  that is not on one of them any more is gone. */

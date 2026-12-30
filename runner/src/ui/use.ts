@@ -8,7 +8,7 @@
 
 import type { Page as PWPage, Request, Response } from 'playwright';
 import { destructive } from '../explore.ts';
-import { click, drawn, find, judged, mayHaveArrived, patiently, pressJudged, ranOut, OPENS as SAYS_MENU, type Drawn } from './control.ts';
+import { click, drawn, find, help, judged, mayHaveArrived, patiently, pressJudged, ranOut, OPENS as SAYS_MENU, type Drawn } from './control.ts';
 import { PageSilent } from './limit.ts';
 import { fillForm, readState, settle, turnedDown } from './conditions.ts';
 import { goTo, look, place, take, template, wayTo, type FlowState } from './map.ts';
@@ -27,7 +27,7 @@ export interface UseRun {
 interface Shown { readonly url: string; readonly title: string; readonly place: string }
 /** AWAY is a page that was not reached again. A check that needed it has not been made. */
 const AWAY = 'the way to it did not lead there again';
-const TEXT = 'input:not([type]), input[type=text], input[type=email], input[type=tel], input[type=search], input[type=url], input[type=password], input[type=number], textarea';
+export const TEXT = 'input:not([type]), input[type=text], input[type=email], input[type=tel], input[type=search], input[type=url], input[type=password], input[type=number], textarea';
 
 export async function use(o: UseRun): Promise<Reading> {
   const observations: UIObservation[] = []; const missing: string[] = [];
@@ -595,7 +595,7 @@ async function canScroll(pw: PWPage): Promise<boolean> {
   return moved;
 }
 
-interface Form {
+export interface Form {
   /** mark tells this form from the others on the page. */
   readonly mark: string;
   readonly submit: string; readonly fields: number; readonly date: boolean;
@@ -619,8 +619,11 @@ interface Form {
  *  worth looking at. */
 const HELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea';
 
-async function formsOf(pw: PWPage): Promise<Form[]> {
-  const found = await pw.evaluate(() => {
+/** formsOf are the forms of a page. named calls each button what the browser does, so that
+ *  one with only an icon or a title is found as well. */
+export async function formsOf(pw: PWPage, named = false): Promise<Form[]> {
+  if (named) await help(pw);
+  const found = await pw.evaluate((named) => {
     const vis = (e: Element) => e.checkVisibility({ visibilityProperty: true });
     const FIELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea';
     const out: { n: number; submit: string; fields: number; date: boolean; code: string; length: number; fixed: boolean }[] = [];
@@ -633,7 +636,7 @@ async function formsOf(pw: PWPage): Promise<Form[]> {
       done.add(group);
       const buttons = [...group.querySelectorAll<HTMLButtonElement>('button, input[type=submit]')].filter(vis);
       const send = buttons.find((b) => b.type === 'submit' && b.form) ?? buttons.at(-1);
-      const name = (send?.getAttribute('aria-label') ?? (send?.innerText || send?.value || '')).trim();
+      const name = named && send ? (window as unknown as { __af: { name(e: Element): string } }).__af.name(send) : (send?.getAttribute('aria-label') ?? (send?.innerText || send?.value || '')).trim();
       if (!send || !name) continue;
       const fields = [...group.querySelectorAll<HTMLInputElement>(FIELD)].filter(vis);
       const says = (f: HTMLInputElement) => `${f.name} ${f.id} ${f.placeholder} ${f.labels?.[0]?.textContent ?? ''} ${f.getAttribute('aria-label') ?? ''}`;
@@ -648,7 +651,7 @@ async function formsOf(pw: PWPage): Promise<Form[]> {
       out.push({ n: out.length, submit: name, fields: fields.length, date: fields.some((f) => f.type === 'date'), code: code ? (code.id ? `#${CSS.escape(code.id)}` : code.name ? `[name="${CSS.escape(code.name)}"]` : FIELD) : '', length: digits ?? room, fixed: max > 0 || !!digits });
     }
     return out;
-  });
+  }, named);
   return found.map((f): Form => {
     const inside = (pw: PWPage) => pw.locator(`[data-af-form="${f.n}"]`);
     const button = (pw: PWPage) => inside(pw).getByRole('button', { name: f.submit, exact: true }).filter({ visible: true }).first();

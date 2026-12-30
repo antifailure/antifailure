@@ -228,3 +228,76 @@ func TestWhatShowsNowAndThenIsAWarningWhenItOnlyLooksWrong(t *testing.T) {
 		})
 	}
 }
+
+// A wrong answer that the change takes is no problem as long as nobody saw the version
+// before it refuse the same one. So a run without a comparison ends as if none was taken.
+func TestATakenWrongAnswerNobodyComparedChangesNoResult(t *testing.T) {
+	taken := []uiinspect.Finding{{Kind: uiinspect.NoLongerRefused, URL: "/new", Severity: "defect", Detail: "Seen."}}
+	result := func(ui *uiinspect.Report, unknown bool) (string, string, aferrors.ExitCode) {
+		if unknown {
+			ui.WasRefused(0, uiinspect.Answer{Before: uiinspect.BeforeUnknown, Why: "it did not start"})
+		}
+		fs := uiinspect.Findings(ui, nil, report.Configure(nil))
+		run := report.Run{Declared: 1, Workflows: []report.Workflow{{Name: "buy", Verdict: report.VerdictPass}}}
+		run.Findings = interfaceResult{report: ui, findings: fs}.apply(withRedactor(), &run, nil)
+		raw, err := json.Marshal(run)
+		require.NoError(t, err)
+		return run.Comment(), string(raw), exitOf(ciExit(run))
+	}
+	for name, unknown := range map[string]bool{"not asked": false, "no answer": true} {
+		t.Run(name, func(t *testing.T) {
+			comment, raw, exit := result(&uiinspect.Report{Verdict: "pass", Taken: taken}, unknown)
+			plain, plainRaw, plainExit := result(&uiinspect.Report{Verdict: "pass"}, false)
+			require.Equal(t, plain, comment)
+			require.Equal(t, plainRaw, raw)
+			require.Equal(t, plainExit, exit)
+			require.Zero(t, exit)
+			require.Contains(t, comment, "### Antifailure: Ready to merge")
+			require.NotContains(t, comment, "Could not be checked")
+		})
+	}
+	refused := &uiinspect.Report{Verdict: "pass", Taken: taken}
+	refused.WasRefused(0, uiinspect.Answer{Before: uiinspect.BeforeNotSeen})
+	comment, _, exit := result(refused, false)
+	require.Contains(t, comment, "### Antifailure: Not ready to merge")
+	require.NotZero(t, exit)
+}
+
+// Something seen once is not new for a wrong answer, and a page that moves now and then
+// beside it takes nothing from one that was refused twice.
+func TestAWrongAnswerIsNewOnlyWhenItWasRefusedEachTime(t *testing.T) {
+	const once = "it showed in 1 of 2 more looks at this change and in 0 of 4 looks at the target branch"
+	const refused = `the version before this change refused it and said "Enter a valid email address"`
+	result := func(answer, why string) (map[string]report.Level, string, aferrors.ExitCode) {
+		raw, err := json.Marshal(map[string]any{"answers": []map[string]string{
+			{"key": "moves", "answer": "no answer", "why": once}, {"key": "0", "answer": answer, "why": why}}})
+		require.NoError(t, err)
+		answers := uiinspect.DecodeAnswers(raw)
+		moves := answers["moves"]
+		ui := &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{{Kind: "layout_shift", URL: "/a", Severity: "defect", Detail: "Seen.", Before: &moves}},
+			Taken: []uiinspect.Finding{{Kind: uiinspect.NoLongerRefused, URL: "/new", Severity: "defect", Detail: "It was taken."}}}
+		ui.WasRefused(0, answers["0"])
+		fs := uiinspect.Findings(ui, nil, report.Configure(nil))
+		levels := map[string]report.Level{}
+		for _, f := range fs {
+			levels[f.Rule] = f.Level
+			require.False(t, f.NotChecked, f.Rule)
+		}
+		run := report.Run{Declared: 1, Workflows: []report.Workflow{{Name: "buy", Verdict: report.VerdictPass}}}
+		run.Findings = interfaceResult{report: ui, findings: fs}.apply(withRedactor(), &run, nil)
+		return levels, run.Comment(), exitOf(ciExit(run))
+	}
+	for _, why := range []string{once, "it was not seen to refuse it or to take it"} {
+		levels, comment, exit := result("no answer", why)
+		require.Equal(t, map[string]report.Level{"ui.layout_shift": report.LevelWarn}, levels)
+		require.Contains(t, comment, "### Antifailure: Ready to merge\n")
+		require.NotContains(t, comment, "It was taken.")
+		require.Zero(t, exit)
+	}
+	levels, comment, exit := result("not seen", refused)
+	require.Equal(t, map[string]report.Level{"ui.layout_shift": report.LevelWarn, "ui.no_longer_refused": report.LevelFail}, levels)
+	require.Contains(t, comment, "### Antifailure: Not ready to merge\n")
+	require.Contains(t, comment, "It was taken. It is new: "+report.AsText(refused))
+	require.Contains(t, comment, "1 problem to fix.")
+	require.Equal(t, exitOf(gateError(report.Finding{Rule: "ui.x"})), exit)
+}

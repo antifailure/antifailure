@@ -122,6 +122,9 @@ type Report struct {
 	// RefusedBefore are the hosts the target branch asked for while it was asked
 	// about findings, and that no rule mentions.
 	RefusedBefore []string `json:"-"`
+	// Taken are wrong answers that the change took. They are no findings until the version
+	// before it is known to have refused them, so they are in no report. See WasRefused.
+	Taken []Finding `json:"-"`
 	// Leftover is what the environment of the target branch did not remove.
 	Leftover []Leftover `json:"-"`
 }
@@ -144,19 +147,14 @@ func Decode(raw json.RawMessage) (*Report, error) {
 	out.Findings, out.Also, out.NotOpened, out.Service = nil, nil, nil, ""
 	unread := 0
 	for _, r := range doc.Findings {
-		var f Finding
-		if err := json.Unmarshal(r, &f); err != nil || f.Kind == "" {
+		f, ok := decoded(r)
+		if !ok {
 			unread++
 			continue
 		}
-		var q struct {
-			Ask json.RawMessage `json:"ask"`
-		}
-		_ = json.Unmarshal(r, &q)
-		f = scrubbed(f)
-		f.Ask = q.Ask
 		out.Findings = append(out.Findings, f)
 	}
+	out.Taken = takenOf(raw)
 	// The runner scrubs all of this already. It is done again here because a
 	// report leaves the machine, and one side missing an address must not be
 	// enough to put it in a pull request comment.
@@ -234,8 +232,7 @@ func (r *Report) Redact(clean func(string) string) {
 	for i := range r.Refused {
 		r.Refused[i].Host = clean(r.Refused[i].Host)
 	}
-	for i := range r.Findings {
-		f := &r.Findings[i]
+	for _, f := range r.everyFinding() {
 		f.URL, f.Control, f.Condition = clean(f.URL), clean(f.Control), clean(f.Condition)
 		f.Detail, f.Fix = clean(f.Detail), clean(f.Fix)
 		all(f.Reproduction)
@@ -245,6 +242,18 @@ func (r *Report) Redact(clean func(string) string) {
 			}
 		}
 	}
+}
+
+// everyFinding is every finding a page could put words in, also those that are none yet.
+func (r *Report) everyFinding() []*Finding {
+	var out []*Finding
+	for i := range r.Findings {
+		out = append(out, &r.Findings[i])
+	}
+	for i := range r.Taken {
+		out = append(out, &r.Taken[i])
+	}
+	return out
 }
 
 // scrubbed is a finding with every address in its text reduced.
@@ -393,7 +402,7 @@ func (r *Report) HomeUnknown(why string) {
 // the target branch is asked.
 func judge(r *Report, f Finding, policy report.Policy) (level report.Level, detail string, notChecked bool) {
 	level = policy.UI
-	if level == report.LevelFail && (f.Severity != "defect" || r.NoChange || !reaches(r.Changed, f)) {
+	if level == report.LevelFail && (f.Severity != "defect" || r.NoChange || !reaches(r.Changed, f) && !provenNew(f)) {
 		level = report.LevelWarn
 	}
 	detail = f.Detail
@@ -420,6 +429,12 @@ func judge(r *Report, f Finding, policy report.Policy) (level report.Level, deta
 		}
 	}
 	return level, detail, why != ""
+}
+
+// provenNew is a wrong answer that the version before the change refused and the change
+// takes. Both were asked the same, so the change did it, on whichever page it is.
+func provenNew(f Finding) bool {
+	return f.Kind == NoLongerRefused && f.Before != nil && f.Before.Before == BeforeNotSeen
 }
 
 // Refusal is a call the application made to somebody else and this environment
@@ -475,6 +490,7 @@ var titles = map[string]string{
 	"hidden_under_header": "Heading hidden under the header",
 	"limit_only_on_page":  "Limit on guesses only on the screen",
 	"lost_on_reload":      "Address shows something else when opened again",
+	NoLongerRefused:       "Wrong answer no longer refused",
 	"picks_another":       "Keyboard picks the wrong option",
 	"rejects_real_people": "Real names or addresses refused",
 	"still_signed_in":     "Signing out does not sign out",
