@@ -1293,6 +1293,7 @@ var readWithoutPullRequestTrigger = map[string]string{
 	"dogfood.yml": "called by ci.yml on every pull request, so its gates run on one",
 
 	"dogfood-suites.yml": "called by ci.yml on every pull request, as dogfood.yml is",
+	"dogfood-engine.yml": "called by ci.yml on every pull request that changes more than the website",
 }
 
 func pullRequestWorkflows(dir string) (workflowSet, error) {

@@ -418,6 +418,13 @@ jobs:
             ~/go/pkg/mod
           key: gocache-engine-test-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ github.sha }}
 
+  # The same tests again, run and judged by Antifailure itself.
+  own-engine-tests:
+    name: dogfood
+    needs: changes
+    if: needs.changes.outputs.answer != 'website-only'
+    uses: ./.github/workflows/dogfood-engine.yml
+
   # The static stages are split over two jobs that run side by side, so neither
   # is the second longest job of the run. This one holds the generators, the
   # drift check and every small check script; `engine lint and gate tests` below
@@ -1222,6 +1229,7 @@ jobs:
     needs:
       - changes
       - engine-tests
+      - own-engine-tests
       - engine-static
       - engine-lint
       - engine-live
@@ -1235,8 +1243,8 @@ jobs:
 
       - name: Every job the engine check is made of passed
         # GitHub counts a skipped job as passed, so each result is read here. Only
-        # the two jobs named may be skipped, and only for a website change.
-        run: tools/ci/required.sh engine-tests engine-live
+        # the jobs named may be skipped, and only for a website change.
+        run: tools/ci/required.sh engine-tests own-engine-tests engine-live
         env:
           NEEDS: ${{ toJSON(needs) }}
 
