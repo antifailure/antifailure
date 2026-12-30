@@ -94,7 +94,7 @@ func (i *Injector) containerKill(ctx context.Context, c Container, f Fault) (str
 	if _, err := i.cli.ContainerKill(ctx, c.ID, client.ContainerKillOptions{Signal: sig}); err != nil {
 		return "", nil, codedExec(f, c, err.Error())
 	}
-	undo := i.startUndo(c, ports)
+	undo := i.startUndo(ctx, c, ports)
 	evidence := fmt.Sprintf("sent SIG%s to the main process of %s", strings.ToUpper(sig), name(c))
 	if state, err := i.inspect(ctx, c.ID); err == nil && state.State != nil {
 		evidence += fmt.Sprintf("; the container is %s with exit code %d",
@@ -110,7 +110,7 @@ func (i *Injector) containerStop(ctx context.Context, c Container, f Fault) (str
 	if _, err := i.cli.ContainerStop(ctx, c.ID, client.ContainerStopOptions{}); err != nil {
 		return "", nil, codedExec(f, c, err.Error())
 	}
-	undo := i.startUndo(c, ports)
+	undo := i.startUndo(ctx, c, ports)
 	evidence := fmt.Sprintf("stopped %s, which is SIGTERM and then SIGKILL", name(c))
 	if state, err := i.inspect(ctx, c.ID); err == nil && state.State != nil {
 		evidence += fmt.Sprintf("; the container is %s with exit code %d",
@@ -121,16 +121,11 @@ func (i *Injector) containerStop(ctx context.Context, c Container, f Fault) (str
 
 // startUndo starts a container again, and treats one that is already running
 // as done. Until then its ports are held, so that nobody else takes them.
-func (i *Injector) startUndo(c Container, ports []netip.AddrPort) func(context.Context) error {
-	held := make([]func(), 0, len(ports))
-	for _, p := range ports {
-		held = append(held, dockerutil.HoldPort(p))
-	}
+func (i *Injector) startUndo(ctx context.Context, c Container, ports []netip.AddrPort) func(context.Context) error {
+	release := dockerutil.HoldPorts(ctx, ports...)
 	return func(ctx context.Context) error {
 		// First, on every way out of here. Docker needs the ports itself.
-		for _, release := range held {
-			release()
-		}
+		release()
 		if i.running(ctx, c.ID) {
 			return nil
 		}
