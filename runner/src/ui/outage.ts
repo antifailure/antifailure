@@ -12,7 +12,7 @@ import type { Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { find } from './control.ts';
 import { PageSilent } from './limit.ts';
-import { fillForm, judgeUnderFailure, loaded, readState, settle, type PageState } from './conditions.ts';
+import { ready as woken, judgeUnderFailure, loaded, readState, settle, type PageState } from './conditions.ts';
 import type { FlowState } from './map.ts';
 import { inBatches, listControls, type Watched } from './sweep.ts';
 import type { Reading, UIObservation } from './types.ts';
@@ -111,10 +111,11 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
       // does. Only time tells them apart, and only a page that has one waits for it.
       for (const end = Date.now() + (o.heldMs ?? 15_000); heard.open.size > 0 && Date.now() < end;) await p.pw.waitForTimeout(250);
       const healthy = await readState(p.pw); const well: Well = { held: [...heard.open].map(exact), answered: heard.answered };
-      for (const c of (await listControls(p.pw)).filter((c) => c.form && !destructive(c.name)).slice(0, 2)) {
+      for (const c of (await listControls(p.pw, true)).filter((c) => (c.form || c.waits) && !destructive(c.name)).sort((a, b) => Number(a.waits ?? false) - Number(b.waits ?? false)).slice(0, 2)) {
         const f = await o.open();
-        await f.pw.goto(s.url, { waitUntil: 'load', timeout: 30_000 }); await settle(f.pw); await fillForm(f.pw, o.seed);
-        forms.push({ name: c.name, p: f });
+        await f.pw.goto(s.url, { waitUntil: 'load', timeout: 30_000 }); await settle(f.pw);
+        if ((await woken(f.pw, { name: c.name, role: c.as }, o.seed)).on) forms.push({ name: c.name, p: f });
+        else { missing.push(`The form with "${c.name}" on ${s.url} was not sent during the outage, because it stays disabled with what the agents type.`); await f.close(); }
       }
       return { s, healthy, well, forms };
     } catch (e) { missing.push(`Could not get ${s.url} ready for the outage: ${why(e)}`); await Promise.all(forms.map((f) => f.p.close())); return undefined; } finally { await p?.close(); }

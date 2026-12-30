@@ -2441,6 +2441,12 @@ used once, and forms are really submitted, both filled in and empty. Orders 17
 and 18 count as one place. It maps up to 60 states, eight steps deep, and inspects the
 20 nearest your change. The report says what was left out.
 
+A button that is disabled until its form is filled in is pressed when it can be. A
+"Save" that waits for something to be different gets one change: a name, a number, a
+box or a choice, and never a web address, a user name or the language. A form that has
+you type a name before it ends something is left alone. A button that nothing wakes up
+is named in the report.
+
 **Then it keeps going.** Something can work where you changed it and break
 something else, so it walks on from the change in every order: invite somebody,
 go back, open orders. There is no last flow, and it does not pretend there is.
