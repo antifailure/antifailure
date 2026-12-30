@@ -591,7 +591,7 @@ func TestRehearse_ALockTakenLateIsNotCountedFromTheStart(t *testing.T) {
 func TestRehearse_AMigrationThatLocksTheCatalogueStillEnds(t *testing.T) {
 	for name, sql := range map[string]string{
 		"insightsreindex": "REINDEX TABLE pg_catalog.pg_class;",
-		"insightsauthid":  "LOCK TABLE pg_catalog.pg_authid IN ACCESS EXCLUSIVE MODE;",
+		"insightsauthid":  lockLogins,
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, done := requireDatabase(t, name)

@@ -155,7 +155,7 @@ func TestRecordCountWhileTheLoginsAreLocked(t *testing.T) {
 	}{"in another database": {other.conn, false}, "in this database": {db.watch, true}} {
 		tx, err := c.conn.Begin(ctx)
 		require.NoError(t, err)
-		_, err = tx.Exec(ctx, "UPDATE orders SET note=note WHERE id=1; LOCK TABLE pg_catalog.pg_authid IN ACCESS EXCLUSIVE MODE")
+		_, err = tx.Exec(ctx, "UPDATE orders SET note=note WHERE id=1; "+lockLogins)
 		require.NoError(t, err)
 		counted, busy := insights.CountsRecords(ctx, db.conn, time.Second)
 		require.NoError(t, tx.Rollback(ctx))
