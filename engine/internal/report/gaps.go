@@ -180,6 +180,12 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^there is no more room for recordings of workflows that passed, so \d+ of \d+ stayed on the machine that ran this: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the storage for recordings is full, so \d+ of \d+ stayed on the machine that ran this: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the run's recordings were not uploaded: `), "a recording is not a check"},
+	{regexp.MustCompile(`^\d+ values? that looks? like (?:a secret|secrets) (?:was|were) hidden from the code reviewer's model, at `), "the review ran, and this says which lines it saw only in part"},
+	{regexp.MustCompile(`^\d+ lines? of .* (?:was|were) hidden as a key and (?:was|were) not reviewed$`), "only lines of a key were hidden, and there is no code in them to review"},
+	{regexp.MustCompile(`^the value of \S+ could not be looked up, so it was not known when secrets were hidden from the code reviewer's model$`), "the review ran, and whoever needs the value says that it is missing"},
+	{regexp.MustCompile(`^the value of \S+ is too short to be looked for, so it may not have been hidden from the code reviewer's model$`), "the review ran, and this says which value it may have seen"},
+	{regexp.MustCompile(`^of a very large changed file at most the new lines were searched for secrets, `), "this names the file, and the lines of it that were given to the model were searched"},
+	{regexp.MustCompile(`^files made to hold secrets are not shown to the code reviewer's model, `), "such a file has nothing to review, and the search for leaked keys reads it"},
 	{regexp.MustCompile(`^the names in .* were hidden from the model that made up answers, `), "it says what a made up answer was made without, and that answer proves nothing anyway"},
 	{regexp.MustCompile(`^Not looked at, which policy\.unevaluated accepts\. `), "the project has said that it accepts this"},
 	{regexp.MustCompile(`^Nothing watched the services for crashes after the security checks`), "what comes next stops services on purpose"},
@@ -198,7 +204,7 @@ var expectedNotes = []struct {
 // whole, because one that holds nothing back must show every name. change.NamesNote
 // says how many there can be.
 var namesFiles = regexp.MustCompile(`^(\d+ files are more than this report can name, so this is not a clean bill: )?` +
-	`(not read by the code review, because |not read, because change\.rules |links to files that the checks read )`)
+	`(not read by the code review, because |not read, because change\.rules |links to files that the checks read |of a very large changed file at most )`)
 
 // HoldsBack reports that a run with this note is not called ready to merge.
 func HoldsBack(note string) bool { return !gapRules[noteKind(note)].expected }

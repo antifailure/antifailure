@@ -170,7 +170,7 @@ func TestTextOfWindowsIsOnlyForLanguagesThatGoByTheMark(t *testing.T) {
 		"a.sql": true, "requirements.txt": true, "requirements/base.txt": true,
 		"a.sh": false, "start": false, "a.bash": false, "a.zsh": false, "a.py": false, "a.js": false, "a.rb": false, "a.cmd": false, "notes.txt": false,
 	} {
-		_, ok := textOf(file, raw)
+		_, ok := TextOf(file, raw)
 		require.Equal(t, want, ok, file)
 	}
 }

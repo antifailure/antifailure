@@ -13,7 +13,7 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
-// textOf is a file that Windows wrote in UTF-16 as the text it is. It answers no
+// TextOf is a file that Windows wrote in UTF-16 as the text it is. It answers no
 // for a file that holds no zero byte, which is read as it lies, and for one that
 // somebody else could read differently.
 //
@@ -23,7 +23,7 @@ import (
 // lists that no shell runs. Every other file stays as it is and is named. Of the
 // languages a long row of pairs that are two letters as well is refused, and of the
 // lists one pair.
-func textOf(p string, raw []byte) (string, bool) {
+func TextOf(p string, raw []byte) (string, bool) {
 	var order binary.ByteOrder
 	switch {
 	case bytes.HasPrefix(raw, []byte{0xff, 0xfe}):
@@ -112,13 +112,13 @@ func readBytes(ctx context.Context, dir string, files []File, rules *schema.Chan
 	})
 	for _, i := range wanted {
 		f := &files[i]
-		now, ok := textOf(f.Path, marked[f.blob])
+		now, ok := TextOf(f.Path, marked[f.blob])
 		if !ok {
 			continue
 		}
 		was := ""
 		if !f.movedIn(rules) {
-			was, _ = textOf(f.before(), marked[f.oldBlob])
+			was, _ = TextOf(f.before(), marked[f.oldBlob])
 		}
 		f.Binary, f.AddedLines = false, linesBetween(was, now)
 		f.Added = len(f.AddedLines)

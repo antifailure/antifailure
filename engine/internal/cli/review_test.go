@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +21,8 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/modelcall"
+	"github.com/antifailure/antifailure/engine/internal/modelcall/modelcalltest"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/review"
@@ -43,10 +46,21 @@ type fakeReviewReader struct {
 	changeErr  error
 	codeFiles  []change.File
 	codeErr    error
+	changedErr error
+	repoErr    error
 	content    map[string]string
 	changed    bool
 	codeCalled bool
-	gotHead    string
+	secret     string
+	unknown    []string
+}
+
+// RegisterSecrets stands in for the secrets that a manifest names.
+func (f *fakeReviewReader) RegisterSecrets(_ context.Context, known *redact.Redactor) []string {
+	if known != nil {
+		known.Register(f.secret)
+	}
+	return f.unknown
 }
 
 func (f *fakeReviewReader) Change(context.Context, env.ChangeOptions) (*change.Profile, error) {
@@ -59,14 +73,24 @@ func (f *fakeReviewReader) CodeFiles(context.Context, env.ChangeOptions) ([]chan
 	return f.codeFiles, f.codeErr
 }
 
+// ChangedFiles are the files to review and no others.
+func (f *fakeReviewReader) ChangedFiles(context.Context, env.ChangeOptions) ([]change.File, error) {
+	return f.codeFiles, f.changedErr
+}
+
 // FileContent stands in for git show, returning canned head side content per
 // path so the reviewer's whole file context can be exercised without a
 // checkout. A path with no canned content returns ok=false, the same absence a
-// deleted file produces, so the added lines fallback is testable too.
-func (f *fakeReviewReader) FileContent(_ context.Context, head, path string) (string, bool, error) {
-	f.gotHead = head
+// deleted file produces, so the added lines fallback is testable too. Several files are read
+// at the same time, so it writes nothing down.
+func (f *fakeReviewReader) FileContent(_ context.Context, _, path string) (string, bool, error) {
 	c, ok := f.content[path]
 	return c, ok, nil
+}
+
+// RepoReader reads a commit without files, so nothing was there before the change.
+func (f *fakeReviewReader) RepoReader(context.Context, env.ChangeOptions) (func(string, bool) (string, bool, error), error) {
+	return func(string, bool) (string, bool, error) { return "", false, nil }, f.repoErr
 }
 
 // fakeReviewClient is a model the collector can drive without a network.
@@ -75,11 +99,15 @@ type fakeReviewClient struct {
 	err     error
 	called  bool
 	gotUser string
+	// t is set by a test that reads what the model was asked.
+	t testing.TB
 }
 
-func (c *fakeReviewClient) Complete(_ context.Context, _, user string) (string, error) {
+func (c *fakeReviewClient) Complete(_ context.Context, prompt modelcall.Safe) (string, error) {
 	c.called = true
-	c.gotUser = user
+	if c.t != nil {
+		_, c.gotUser = modelcalltest.Read(c.t, prompt)
+	}
 	return c.reply, c.err
 }
 
@@ -401,7 +429,7 @@ func TestReviewFindings_TheModelIsAskedAboutEverythingTheReviewIsGiven(t *testin
 			e.Getenv = func(k string) string { return map[string]string{"GITHUB_BASE_REF": "main"}[k] }
 			o, err := env.New(env.Options{Root: root, Branch: "change", Clock: clock.New(), Redactor: e.Redactor, Getenv: e.Getenv, Manifest: &schema.Manifest{Name: "app"}})
 			require.NoError(t, err)
-			client, run := &fakeReviewClient{reply: "[]"}, report.Run{}
+			client, run := &fakeReviewClient{t: t, reply: "[]"}, report.Run{}
 			reviewFindings(context.Background(), e, o, client, report.Configure(nil), &run, "")
 			require.Equal(t, tc.want != "", client.called, "%v", run.Notes)
 			require.Contains(t, client.gotUser, tc.want)
@@ -411,4 +439,113 @@ func TestReviewFindings_TheModelIsAskedAboutEverythingTheReviewIsGiven(t *testin
 			require.Equal(t, tc.want != "", profile.Everything, "a list that was cut narrows nothing")
 		})
 	}
+}
+
+// A password that stands in a file which nobody reviews is hidden in the ones that somebody
+// does, or the report holds the change. This is the way of af ci, with a real repository.
+func TestReviewFindings_ASecretOfAFileThatIsNotReviewedIsHidden(t *testing.T) {
+	t.Parallel()
+	modelcalltest.MovedSecrets(t, func(t *testing.T, root string) (string, bool) {
+		e := testEnv()
+		e.Getenv = func(k string) string { return map[string]string{"GITHUB_BASE_REF": "main"}[k] }
+		o, err := env.New(env.Options{Root: root, Branch: "change", Clock: clock.New(), Redactor: e.Redactor, Getenv: e.Getenv, Manifest: &schema.Manifest{Name: "app"}})
+		require.NoError(t, err)
+		client, run := &fakeReviewClient{t: t, reply: "[]"}, report.Run{}
+		reviewFindings(context.Background(), e, o, client, report.Configure(nil), &run, "")
+		return client.gotUser, slices.ContainsFunc(run.Notes, report.HoldsBack)
+	})
+}
+
+// bothSides is the function of a RepoReader as the reader that the test asks for.
+type bothSides func(path string, base bool) (string, bool, error)
+
+func (r bothSides) FullFile(_ context.Context, path string) (string, bool, error) {
+	return r(path, false)
+}
+
+func (r bothSides) OldFile(_ context.Context, path string) (string, bool, error) {
+	return r(path, true)
+}
+
+// The reviewer reads several files at the same time. Every reader that af ci can have answers
+// each call with its own file, of a commit and of what is on disk.
+func TestReviewFindings_ItsReadersCanBeCalledSideBySide(t *testing.T) {
+	t.Parallel()
+	for name, disk := range map[string]bool{"a commit": false, "on disk": true} {
+		open := func(t *testing.T, root string) liveTarget {
+			o, err := env.New(env.Options{Root: root, Branch: "change", Clock: clock.New(), Manifest: &schema.Manifest{Name: "app"}})
+			require.NoError(t, err)
+			return liveTarget{Orchestrator: o, workingTree: disk}
+		}
+		opts := env.ChangeOptions{Base: "main"}
+		t.Run(name+", for the reviewer", func(t *testing.T) {
+			modelcalltest.ReadSideBySide(t, func(t *testing.T, root string) modelcalltest.Reader {
+				return newReviewContext(t.Context(), open(t, root), opts)
+			})
+		})
+		t.Run(name+", of the repository", func(t *testing.T) {
+			modelcalltest.ReadSideBySide(t, func(t *testing.T, root string) modelcalltest.Reader {
+				read, err := open(t, root).RepoReader(t.Context(), opts)
+				require.NoError(t, err)
+				return bothSides(read)
+			})
+		})
+	}
+}
+
+// Nobody knows which secrets a file had that could not be read, so the change is not ready.
+func TestReviewFindings_AFileThatCouldNotBeReadAsItWasHolds(t *testing.T) {
+	run := report.Run{}
+	reader := &fakeReviewReader{profile: codeProfile(), codeFiles: reviewCodeFiles(), content: reviewContent(), repoErr: errors.New("password=velvetOtter29")}
+	reviewFindings(context.Background(), testEnv(), reader, &fakeReviewClient{reply: "[]"}, report.Configure(nil), &run, "")
+	require.Len(t, run.Notes, 1)
+	require.Contains(t, run.Notes[0], "a changed file could not be searched for secrets")
+	require.NotContains(t, run.Notes[0], "velvetOtter29")
+	require.True(t, report.HoldsBack(run.Notes[0]))
+}
+
+// Without the list of all files nobody knows what to hide, so no model is asked.
+func TestReviewFindings_WithoutAllFilesNothingIsSent(t *testing.T) {
+	run, client := report.Run{}, &fakeReviewClient{reply: "[]"}
+	reader := &fakeReviewReader{profile: codeProfile(), codeFiles: reviewCodeFiles(), changedErr: errors.New("password=velvetOtter29")}
+	require.Empty(t, reviewFindings(context.Background(), testEnv(), reader, client, report.Configure(nil), &run, ""))
+	require.False(t, client.called)
+	require.Len(t, run.Notes, 1)
+	require.True(t, report.HoldsBack(run.Notes[0]))
+	require.NotContains(t, run.Notes[0], "velvetOtter29")
+}
+
+// A value that could not be looked up may stand in the code, and the report says so.
+func TestReviewFindings_SaysWhichValueWasNotKnown(t *testing.T) {
+	run := report.Run{}
+	reader := &fakeReviewReader{profile: codeProfile(), codeFiles: reviewCodeFiles(), unknown: []string{"the value of DB_URL could not be looked up"}}
+	reviewFindings(context.Background(), testEnv(), reader, &fakeReviewClient{reply: "[]"}, report.Configure(nil), &run, "")
+	require.Contains(t, run.Notes, "the value of DB_URL could not be looked up")
+}
+
+// What the run knows to be secret is known before the model is asked, whatever its
+// shape: the model's own key and the secrets that the manifest names.
+func TestReviewFindings_TheModelNeverGetsASecretThatTheRunKnows(t *testing.T) {
+	t.Parallel()
+	const key, named = "tulip-field-seventeen", "marigold-orchard-plum"
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got = string(raw)
+		_, _ = io.WriteString(w, `{"content":[{"type":"text","text":"[]"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	e := &Env{
+		Getenv: func(k string) string {
+			return map[string]string{"ANTHROPIC_API_KEY": key, "ANTHROPIC_BASE_URL": srv.URL}[k]
+		},
+		WorkDir: t.TempDir(), Ring: noRing{}, Clock: clock.New(), Redactor: redact.New(),
+	}
+	reader := &fakeReviewReader{profile: codeProfile(), codeFiles: reviewCodeFiles(), secret: named, content: map[string]string{
+		"app/pay.go": "package app\n\nvar a, b = \"" + key + "\", \"" + named + "\"\n",
+	}}
+	reviewFindings(context.Background(), e, reader, reviewClient(context.Background(), e), report.Configure(nil), &report.Run{}, "")
+	require.Contains(t, got, "var a, b = ", "the control: the file was sent")
+	require.NotContains(t, got, key)
+	require.NotContains(t, got, named)
 }

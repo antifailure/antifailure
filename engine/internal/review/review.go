@@ -33,11 +33,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/modelcall"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -48,10 +51,11 @@ import (
 // provider through the air gap guard, and a test hands the package a fake that
 // returns a canned review. Nothing here makes an HTTP call; the client does.
 type Client interface {
-	// Complete sends the system and user prompts and returns the model's text.
+	// Complete sends a prompt that went through the guard and returns the model's
+	// text. The type is the guard: nothing else can be handed to a client.
 	// An error is a fact about the call, not a verdict about the change, so the
 	// collector records it as a note and emits no finding.
-	Complete(ctx context.Context, system, user string) (string, error)
+	Complete(ctx context.Context, prompt modelcall.Safe) (string, error)
 }
 
 // FileReader returns the whole new side of a changed file, so the reviewer can
@@ -67,8 +71,17 @@ type Client interface {
 // back from, so a reader that cannot answer never blanks a review. A nil reader
 // is the honest no context mode: every file is shown as its added lines, exactly
 // as the reviewer behaved before whole file context existed.
+//
+// The reviewer reads several files at the same time, so a reader has to be safe for calls
+// from several goroutines. So has the OldFileReader below.
 type FileReader interface {
 	FullFile(ctx context.Context, path string) (content string, ok bool, err error)
+}
+
+// OldFileReader is a FileReader that also reads a file as it was before the change. A
+// secret that the change took out of a file made to hold it can stand in the others.
+type OldFileReader interface {
+	OldFile(ctx context.Context, path string) (content string, ok bool, err error)
 }
 
 // Caps bound how much of a change is sent to the model.
@@ -220,10 +233,30 @@ var knownCategories = map[string]bool{
 // ordinary. It returns an error only when the model call itself failed, so the
 // collector can tell "the reviewer ran and found nothing" from "the reviewer
 // could not run", which are the two outcomes that must never look alike.
+//
+// known holds the secrets that this run has read. They and everything that looks
+// like a secret are taken out of the files before the model sees them.
+//
+// changed are all files of the change, also those that nobody reviews. They are only read
+// to learn which secrets to take out of the files that the model sees.
 func Review(
-	ctx context.Context, client Client, reader FileReader,
-	files []change.File, level report.Level, caps Caps,
+	ctx context.Context, client Client, reader FileReader, known *redact.Redactor,
+	files, changed []change.File, level report.Level, caps Caps,
 ) (Result, error) {
+	hide := newHider(known)
+	res, err := review(ctx, client, reader, hide, files, changed, level, caps)
+	for i, note := range res.Notes {
+		// A note names files, and a value that was hidden can stand in the name of one.
+		res.Notes[i] = hide.repeated(note)
+	}
+	return res, err
+}
+
+func review(
+	ctx context.Context, client Client, reader FileReader, hide *hider,
+	files, changed []change.File, level report.Level, caps Caps,
+) (Result, error) {
+	caps.CleanName = func(name string) string { return hide.called(ctx, name) }
 	selected, notes := boundDiff(files, caps)
 	if len(selected) == 0 {
 		// Nothing with added lines to review. Not an error and not a finding:
@@ -232,11 +265,19 @@ func Review(
 		return Result{Notes: notes}, nil
 	}
 
-	system := systemPrompt
-	user, renderNotes, around, addedByFile := renderContext(ctx, reader, selected, caps)
+	user, renderNotes, around, addedByFile := renderContext(ctx, reader, hide, selected, changed, caps)
 	notes = append(notes, renderNotes...)
+	if len(addedByFile) == 0 {
+		// No file could be shown without a key in it.
+		return Result{Notes: notes}, nil
+	}
 
-	raw, err := client.Complete(ctx, system, user)
+	prompt := modelcall.Compose(systemPrompt, user, hide.known)
+	if prompt.Caught() {
+		notes = append(notes, "something that looks like a secret was still in the text for the code reviewer's model "+
+			"after each file was cleaned, so it was hidden there and code beside it may not have been reviewed")
+	}
+	raw, err := client.Complete(ctx, prompt)
 	if err != nil {
 		return Result{Notes: notes, Incomplete: true}, err
 	}
@@ -250,6 +291,15 @@ func Review(
 		notes = append(notes, "the code reviewer's model answered with something that was not the "+
 			"expected JSON, so no review finding was produced from it")
 		return Result{Notes: notes, Incomplete: true}, nil
+	}
+
+	// What a model writes is not taken on trust. It saw marks, and a value it wrote
+	// all the same must not come back through the report.
+	for i := range entries {
+		e := &entries[i]
+		for _, text := range []*string{&e.Title, &e.Explanation, &e.SuggestedFix} {
+			*text = hide.answer(*text)
+		}
 	}
 
 	// Only now, because until the model has answered nobody has read anything.
@@ -368,7 +418,7 @@ func leftOut(files []change.File, caps Caps, held string) string {
 // was spent before it, is absent from the set, so a finding the model somehow
 // returns for it is dropped too.
 func renderContext(
-	ctx context.Context, reader FileReader, files []change.File, caps Caps,
+	ctx context.Context, reader FileReader, hide *hider, files, changed []change.File, caps Caps,
 ) (string, []string, []string, map[string]map[int]bool) {
 	var b strings.Builder
 	b.WriteString(contextLegend)
@@ -376,15 +426,53 @@ func renderContext(
 	addedByFile := make(map[string]map[int]bool, len(files))
 	total := 0
 	sent := 0
+	var unread, withheld []string
+	shownFiles := map[string]bool{}
 	for i, f := range files {
 		added := addedSet(f)
-		text, windowed, note := renderFile(ctx, reader, f, added, caps)
+		// The path is shown as well, and it is text that somebody chose. From here on
+		// the file is called by its clean name, in the report too.
+		shown, ok := hide.path(ctx, f.Path)
+		if !ok {
+			withheld = append(withheld, caps.name(f))
+			continue
+		}
+		for _, l := range f.AddedLines {
+			if isBroken(l.Text) {
+				hide.places = append(hide.places, place{at: fmt.Sprintf("%s:%d", shown, l.N), broken: true})
+			}
+		}
+		if marks.MatchString(f.Path) {
+			hide.places = append(hide.places, place{at: shown, forged: true})
+		}
+		// A shell runs a script whatever it is called, so its name alone cannot keep it
+		// from the review.
+		if keepsSecrets(f.Path) && !f.Script && !f.WasScript {
+			if hide.onlySecrets(ctx, f) {
+				unread = append(unread, shown)
+				continue
+			}
+			if !isEnv(f.Path) {
+				// What the change wrote into it is more than secrets, or cannot be told from them.
+				withheld = append(withheld, shown)
+				continue
+			}
+		}
+		f.Path, hide.real = shown, f.Path
+		seen, places := len(hide.marks), len(hide.places)
+		text, windowed, note, err := renderFile(ctx, reader, hide, f, added, caps)
+		if err != nil {
+			withheld = append(withheld, shown)
+			hide.forget(seen, places)
+			continue
+		}
 
 		// The total context budget. The highest signal file is always sent, even
 		// alone over budget, so a review is never cut to nothing; each further
 		// file is sent only while the budget holds, and the rest are noted rather
 		// than dropped in silence.
 		if caps.MaxContextBytes > 0 && sent > 0 && total+len(text) > caps.MaxContextBytes {
+			hide.forget(seen, places)
 			remaining := len(files) - i
 			notes = append(notes, leftOut(files[i:], caps, fmt.Sprintf(
 				"the change's context did not fit the reviewer's budget, so it reviewed the %d "+
@@ -398,13 +486,38 @@ func renderContext(
 		total += len(text)
 		sent++
 		addedByFile[f.Path] = added
+		shownFiles[hide.real] = true
 		if note != "" {
 			notes = append(notes, note)
 		} else if windowed {
 			around = append(around, caps.name(f))
 		}
 	}
-	return b.String(), notes, around, addedByFile
+	if len(unread) > 0 {
+		notes = append(notes, fmt.Sprintf("files made to hold secrets are not shown to the code reviewer's model, "+
+			"so these were not reviewed: %s", strings.Join(unread, ", ")))
+	}
+	if len(withheld) > 0 {
+		notes = append(notes, fmt.Sprintf("a key in a changed file could not be taken out, so the code reviewer's model "+
+			"was not shown these and they were not reviewed: %s", strings.Join(withheld, ", ")))
+	}
+	if sent > 0 {
+		silent, unclean, cut := hide.learnFrom(ctx, reader, changed, shownFiles)
+		for _, of := range []struct {
+			said  string
+			files []change.File
+		}{{noneFound, silent}, {notRead, unclean}, {readInPart, cut}} {
+			if len(of.files) > 0 {
+				names := make([]string, len(of.files))
+				for i, f := range of.files {
+					names[i] = caps.name(f)
+				}
+				notes = append(notes, change.NamesNote(strings.TrimSuffix(of.said, ": "), names))
+			}
+		}
+	}
+	clean := hide.again(b.String(), addedByFile)
+	return clean, append(notes, hide.said()...), around, addedByFile
 }
 
 // contextLegend heads the model's input so it reads the markers the way the
@@ -412,29 +525,78 @@ func renderContext(
 // on: report only on the added lines.
 const contextLegend = "Each file below is shown with its line numbers. A line that begins with \"+ \" was ADDED by this change. A line that begins with two spaces is unchanged context, shown only so you can understand the added lines. Report defects ONLY on the added (\"+ \") lines; use the surrounding context to decide whether an added line is wrong.\n\n"
 
+// noneFound is said of files made to hold secrets that no rule can read, or whose secrets are
+// too short or too plain to be looked for in other files.
+const noneFound = "no secret that can be looked for elsewhere was found in a changed file made to hold secrets, so one of them can stand unhidden " +
+	"in what the code reviewer's model was shown: "
+
+// notRead is said of any other file whose secrets could not be told from the rest of it.
+const notRead = "a changed file could not be searched for secrets, so one that it has or had can stand unhidden " +
+	"in what the code reviewer's model was shown: "
+
+// readInPart is said of one that is so large that at most its new lines were searched. When
+// the change itself is cut, not even all of those were.
+const readInPart = "of a very large changed file at most the new lines were searched for secrets, so one that it has or had " +
+	"can stand unhidden in what the code reviewer's model was shown: "
+
+var errStillHasOne = errors.New("a secret in the file could not be taken out")
+
 // renderFile renders one file for the model. It shows the whole file when it fits
 // the per file byte cap, falls back to the added lines with a window of context
 // when the file is too large, which windowed reports, and falls back again to the
 // added lines alone when the file's content cannot be read at all. The note is
-// for a file of which the model does not get all that it should.
+// for a file of which the model does not get all that it should. An error says why
+// the file must not be shown.
 func renderFile(
-	ctx context.Context, reader FileReader, f change.File, added map[int]bool, caps Caps,
-) (text string, windowed bool, note string) {
-	content, ok, note := fetchContent(ctx, reader, f)
+	ctx context.Context, reader FileReader, hide *hider, f change.File, added map[int]bool, caps Caps,
+) (text string, windowed bool, note string, err error) {
+	// What was hidden on a line of the change is a part of it that nobody reviewed.
+	places := len(hide.places)
+	content, ok, note := fetchContent(ctx, reader, f, hide.real)
 	if !ok {
-		return renderAddedOnly(f), false, note
+		clean, ok := hide.added(ctx, f, addedText(f))
+		if !ok {
+			return "", false, "", errStillHasOne
+		}
+		hide.hold(ctx, places, f)
+		return renderAddedOnly(clean), false, note, nil
+	}
+	if isServiceAccount(content) {
+		return "", false, "", errStillHasOne
 	}
 	windowed = caps.MaxFileBytes > 0 && len(content) > caps.MaxFileBytes
+	before := splitLines(content)
+	// What is hidden goes by the whole file, so a key that begins above the lines that are
+	// sent is hidden in them too. What is said about it goes by the lines that are sent.
+	if content, ok = hide.file(ctx, f.Path, content, nil); !ok {
+		return "", false, "", errStillHasOne
+	}
+	hide.hold(ctx, places, f)
 	if windowed {
-		text = renderWindowed(f, content, added, caps.ContextWindow)
+		show := inWindow(len(splitLines(content)), added, caps.ContextWindow)
+		hide.onlyShown(places, show)
+		text = renderWindowed(f, content, added, show)
 	} else {
 		text = renderWhole(f, content, added)
 	}
-	if !showsEveryAddedLine(text, f, len(splitLines(content)), caps.ContextWindow) {
+	if !showsEveryAddedLine(text, asShown(f, before, splitLines(content)), len(before), caps.ContextWindow) {
 		note = fmt.Sprintf("the code reviewer was not shown every line that the change adds to %s, "+
 			"so a finding's absence there is not a clean bill", f.Path)
 	}
-	return text, windowed, note
+	return text, windowed, note, nil
+}
+
+// asShown is a file with each added line as it reads once its secrets are hidden. A line
+// that is not in the content where the change says it is stays as it was, so that it is
+// missed.
+func asShown(f change.File, before, after []string) change.File {
+	f.AddedLines = slices.Clone(f.AddedLines)
+	for i, al := range f.AddedLines {
+		if n := al.N - 1; n >= 0 && n < min(len(before), len(after)) && strings.TrimSuffix(before[n], "\r") == strings.TrimSuffix(al.Text, "\r") {
+			f.AddedLines[i].Text = strings.TrimSuffix(after[n], "\r")
+		}
+	}
+	return f
 }
 
 // showsEveryAddedLine looks in the text itself, as the model gets it, for each
@@ -471,15 +633,15 @@ func showsEveryAddedLine(text string, f change.File, length, window int) bool {
 // the no context mode and produces no note. A reader that returns not ok, or an
 // error, is a file whose context could not be read, which is noted so the
 // narrower review is visible.
-func fetchContent(ctx context.Context, reader FileReader, f change.File) (string, bool, string) {
+func fetchContent(ctx context.Context, reader FileReader, f change.File, real string) (string, bool, string) {
 	if reader == nil {
 		return "", false, ""
 	}
-	content, ok, err := reader.FullFile(ctx, f.Path)
+	content, ok, err := reader.FullFile(ctx, real)
 	if err != nil {
 		return "", false, fmt.Sprintf(
 			"the code reviewer could not read the full contents of %s, so it reviewed that file's "+
-				"added lines without surrounding context: %s", f.Path, err.Error())
+				"added lines without surrounding context, because reading it failed", f.Path)
 	}
 	if !ok {
 		return "", false, fmt.Sprintf(
@@ -504,13 +666,9 @@ func renderWhole(f change.File, content string, added map[int]bool) string {
 	return b.String()
 }
 
-// renderWindowed shows the added lines of a file too large to show whole, each
-// with window unchanged lines on either side, and a gap marker where lines were
-// left out. The added markers still come from the diff, so the model sees which
-// lines it may report on even in the trimmed view.
-func renderWindowed(f change.File, content string, added map[int]bool, window int) string {
-	lines := splitLines(content)
-	n := len(lines)
+// inWindow says of each line of a file of n lines, from 1, if it is shown: the added ones
+// and the lines around each.
+func inWindow(n int, added map[int]bool, window int) []bool {
 	show := make([]bool, n+1)
 	for a := range added {
 		if a < 1 || a > n {
@@ -527,6 +685,16 @@ func renderWindowed(f change.File, content string, added map[int]bool, window in
 			show[k] = true
 		}
 	}
+	return show
+}
+
+// renderWindowed shows the added lines of a file too large to show whole, each
+// with window unchanged lines on either side, and a gap marker where lines were
+// left out. The added markers still come from the diff, so the model sees which
+// lines it may report on even in the trimmed view.
+func renderWindowed(f change.File, content string, added map[int]bool, show []bool) string {
+	lines := splitLines(content)
+	n := len(lines)
 	var b strings.Builder
 	fmt.Fprintf(&b, "FILE: %s (%s)\n", f.Path, statusOf(f))
 	prev := false
@@ -724,4 +892,13 @@ func clip(s string, limit int) string {
 		return s
 	}
 	return strings.TrimSpace(string(r[:limit])) + "..."
+}
+
+// addedText is the lines that a change added to a file, one on each line.
+func addedText(f change.File) string {
+	all := make([]string, len(f.AddedLines))
+	for i, al := range f.AddedLines {
+		all[i] = strings.ReplaceAll(al.Text, "\n", " ")
+	}
+	return strings.Join(all, "\n")
 }

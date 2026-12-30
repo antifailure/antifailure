@@ -220,8 +220,9 @@ func reviewProjection(res review.Result, meta reviewMeta) any {
 		if !res.Incomplete {
 			summary = "No review ran, so this says nothing about the change: the code " +
 				"reviewer was given no added lines to read. That happens for a pure " +
-				"deletion, a rename or a binary file, and for a change larger than the " +
-				"reviewer reads. The notes say which."
+				"deletion, a rename or a binary file, for a change larger than the " +
+				"reviewer reads, and for files that were kept back because of the secrets " +
+				"in them. The notes say which."
 		}
 		return map[string]any{
 			"kind":           "review_findings",

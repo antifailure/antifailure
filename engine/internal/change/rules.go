@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -114,6 +115,23 @@ func segment(p string, names ...string) bool {
 		}
 	}
 	return false
+}
+
+// otherSource are the endings of files that hold source code as well, and that
+// a rule of their own, or none, gives a surface.
+var otherSource = []string{
+	".sql", ".prisma", ".html", ".htm", ".css", ".scss", ".gradle", ".erb",
+	".coffee", ".tf",
+}
+
+// SourceEndings are all the endings that this engine calls source code, with
+// the dot and in small letters. It is the one list for whoever has to tell code
+// from other files by the name alone.
+func SourceEndings() []string { return slices.Concat(sourceEndings, otherSource) }
+
+// IsSourceEnding says that an ending, with its dot, is one of source code.
+func IsSourceEnding(ending string) bool {
+	return slices.Contains(SourceEndings(), strings.ToLower(ending))
 }
 
 func hasExt(ext string, list ...string) bool {

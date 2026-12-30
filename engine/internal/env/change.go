@@ -6,10 +6,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 )
 
 // headCommit is the commit checked out now, which is what an environment is built
@@ -93,15 +96,22 @@ func (o *Orchestrator) CodeFiles(ctx context.Context, opts ChangeOptions) ([]cha
 	return o.filesFor(ctx, change.CodeReview, opts)
 }
 
+// ChangedFiles returns every file that a change touched, whoever reads it, with the old name
+// of a renamed one as removed. The code reviewer learns from them which secrets to hide.
+func (o *Orchestrator) ChangedFiles(ctx context.Context, opts ChangeOptions) ([]change.File, error) {
+	files, _, _, _, err := change.Read(ctx, o.changeSource(opts))
+	return change.WithRemoved(files), err
+}
+
 // filesFor are the files that r reads. ReadChange names the ones that it should
 // have read and could not, from the same list.
 func (o *Orchestrator) filesFor(ctx context.Context, r change.Reader, opts ChangeOptions) ([]change.File, error) {
-	files, _, _, _, err := change.Read(ctx, o.changeSource(opts))
+	files, err := o.ChangedFiles(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
 	var out []change.File
-	for _, f := range change.WithRemoved(files) {
+	for _, f := range files {
 		if f.ReadBy(r) {
 			out = append(out, f)
 		}
@@ -185,4 +195,46 @@ func diskDependency(root, name string) (string, bool, error) {
 		return "", true, errors.New("it is larger than 32 MB")
 	}
 	return string(body), true, err
+}
+
+// RegisterSecrets makes every secret that the manifest names known to a redactor. It
+// runs before the environment exists, so one that nobody has set is passed over:
+// whoever starts the environment says that. For one that could not be looked up, or that
+// is too short to be looked for, it returns a note with its name, because its value can
+// stand in the code unnoticed.
+func (o *Orchestrator) RegisterSecrets(ctx context.Context, known *redact.Redactor) (notes []string) {
+	m := o.opts.Manifest
+	if m == nil || known == nil {
+		return nil
+	}
+	names := manifest.SecretEnvNames(m)
+	for _, svc := range m.Services {
+		for _, v := range svc.Env {
+			if v.Name != "" && v.Value == "" {
+				names = append(names, v.StoredName(svc.Name))
+			}
+		}
+	}
+	chain := o.secretChain()
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
+		found, _, ok, err := chain.Lookup(ctx, name)
+		if err != nil {
+			notes = append(notes, "the value of "+name+" could not be looked up, so it was not known when secrets "+
+				"were hidden from the code reviewer's model")
+			continue
+		}
+		if !ok {
+			continue
+		}
+		all := true
+		for _, s := range storedForms(found.Reveal()) {
+			all = (s.register(known) || known.RegisterWord(s.text)) && all
+		}
+		if !all {
+			notes = append(notes, "the value of "+name+" is too short to be looked for, so it may not have been hidden "+
+				"from the code reviewer's model")
+		}
+	}
+	return notes
 }

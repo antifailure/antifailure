@@ -13,7 +13,7 @@ import (
 func TestTheReviewReadsOneCommit(t *testing.T) {
 	src, err := os.ReadFile("serve.go")
 	require.NoError(t, err)
-	for _, call := range []string{"head := o.CommitOf(ctx, branch)", "env.ChangeOptions{Head: head,", "o.NotReadNotes(ctx, head)", "mcpReviewReader{o: o, head: head}"} {
+	for _, call := range []string{"head := o.CommitOf(ctx, branch)", "env.ChangeOptions{Head: head,", "o.NotReadNotes(ctx, head)", "newMCPReviewReader(ctx, o, opts), known,"} {
 		require.Equalf(t, 1, strings.Count(string(src), call), "%s", call)
 	}
 }

@@ -34,6 +34,8 @@ DO look for, in the added lines:
 - dead_code: a new function, method, handler, or branch that nothing calls or can reach, which is usually a feature that was wired halfway.
 - security: a concrete security mistake the added lines introduce, such as a missing authorization check on a new endpoint, an injection from unsanitized input, or a secret written where it should not be.
 
+A text such as [hidden-1] stands for a value that was left out because it looks like a secret. The same mark is the same value. Read it as a text that is written into the code there, and do not report that it is missing or malformed.
+
 Answer with STRICT JSON and nothing else: a single JSON array. Each element is an object with exactly these keys:
 - "category": one of correctness, edge_case, error_handling, concurrency, data_shape, dead_code, security.
 - "severity": one of low, medium, high.

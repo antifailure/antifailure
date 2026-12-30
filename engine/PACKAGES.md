@@ -76,6 +76,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/migrationtext` reads what a migration tool printed and keeps only the sentences of the database that hold no value.
 - `engine/internal/mockpack` answers a third-party API offline.
 - `engine/internal/model` is the key that drives the agents, on this machine.
+- `engine/internal/modelcall/modelcalltest` reads a prompt in a test.
 - `engine/internal/modelcall` is the one way from the engine and the proxy to a model provider, and it takes only text that went through a guard.
 - `engine/internal/oracle` compares two versions of the same application running against the same starting data, and reports what they did differently.
 - `engine/internal/personality` decides how each agent behaves, from a fixed catalogue and a seed, so that a run can be repeated.

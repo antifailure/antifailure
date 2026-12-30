@@ -203,6 +203,10 @@ func (l liveTarget) CodeFiles(ctx context.Context, opts env.ChangeOptions) ([]ch
 	return l.Orchestrator.CodeFiles(ctx, l.options(opts))
 }
 
+func (l liveTarget) ChangedFiles(ctx context.Context, opts env.ChangeOptions) ([]change.File, error) {
+	return l.Orchestrator.ChangedFiles(ctx, l.options(opts))
+}
+
 func (l liveTarget) DependencyFiles(ctx context.Context, opts env.ChangeOptions) ([]change.File, error) {
 	return l.Orchestrator.DependencyFiles(ctx, l.options(opts))
 }

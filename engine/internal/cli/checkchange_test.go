@@ -239,6 +239,8 @@ func (f *fakeCopy) MarkEphemeral(ttl time.Duration) { f.ephemeral = ttl }
 func (f *fakeCopy) MarkNoCache()                    {}
 func (f *fakeCopy) MarkFreshDatabase()              { f.fresh = true }
 
+func (f *fakeCopy) RegisterSecrets(context.Context, *redact.Redactor) []string { return nil }
+
 // CommitOf names the commit after the branch, so that a test can tell the two
 // apart. commit is one that the project really has, for what asks git about it.
 func (f *fakeCopy) CommitOf(_ context.Context, name string) string {
@@ -473,6 +475,11 @@ func (f *fakeCopy) Change(_ context.Context, opts env.ChangeOptions) (*change.Pr
 }
 
 func (f *fakeCopy) CodeFiles(_ context.Context, opts env.ChangeOptions) ([]change.File, error) {
+	f.took(opts.Head)
+	return nil, nil
+}
+
+func (f *fakeCopy) ChangedFiles(_ context.Context, opts env.ChangeOptions) ([]change.File, error) {
 	f.took(opts.Head)
 	return nil, nil
 }
