@@ -217,6 +217,23 @@ export function engineInbox(
   });
 }
 
+/** noMessageCame reports whether `af inbox wait` ended because the time was over. It
+ *  prints its error as a document, and only the code is read, because the rest can quote
+ *  what the environment holds. */
+function noMessageCame(err: unknown): boolean {
+  const out = (err as { stdout?: unknown } | null)?.stdout;
+  if (typeof out !== 'string') return false;
+  try {
+    return (JSON.parse(out) as { code?: unknown } | null)?.code === 'AF-NET-011';
+  } catch {
+    return false;
+  }
+}
+
+function count(n: number, thing: string): string {
+  return `${n} ${thing}${n === 1 ? '' : 's'}`;
+}
+
 /** CommandInbox reads the inbox through the engine's own command.
  *
  * Going through af rather than talking to the sidecar directly means the
@@ -259,8 +276,9 @@ export class CommandInbox implements InboxSource {
     let out: string;
     try {
       out = await this.#run(args);
-    } catch {
-      throw new EngineOutputError('The engine could not be asked for a sign in code.');
+    } catch (err) {
+      if (!noMessageCame(err)) throw new EngineOutputError('The engine could not be asked for a sign in code.');
+      throw new EngineOutputError(await this.#whatCame(to, since, timeoutSec));
     }
     let parsed: unknown;
     try {
@@ -273,6 +291,27 @@ export class CommandInbox implements InboxSource {
     }
     if (isRedacted(parsed as Message)) throw new EngineOutputError(REDACTED_MESSAGE);
     return parsed as Message;
+  }
+
+  /** #whatCame says that the application sent nothing to sign in with, and how many other
+   *  messages it sent. Only counts: a subject often holds the code itself. */
+  async #whatCame(to: string, since: number, seconds: number): Promise<string> {
+    const nothing = `No message with a code or a link reached ${to} within ${count(seconds, 'second')} ` +
+      'after the page was asked to send one.';
+    let later: readonly Message[];
+    try {
+      later = (await this.list(200)).filter((m) => m.seq > since);
+    } catch {
+      return nothing;
+    }
+    if (later.length === 0) return `${nothing} The application sent no message at all in that time.`;
+    const same = later.filter((m) => matches(m, { to })).length;
+    const other = later.length - same;
+    const said = [
+      ...(same > 0 ? [`${count(same, 'message')} to this address without a code or a link`] : []),
+      ...(other > 0 ? [`${count(other, 'message')} to other addresses`] : []),
+    ];
+    return `${nothing} The application did send ${said.join(' and ')}.`;
   }
 
   async session(persona: string): Promise<SessionBundle> {
