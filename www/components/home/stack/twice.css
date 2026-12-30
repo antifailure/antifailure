@@ -1,0 +1,29 @@
+/* ---------- one line of SQL, tried twice ---------- */
+.twice { padding: 20px 18px 16px; border-bottom: 1px solid var(--pg-ink); }
+.hm .twice-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin: 0; font-size: 19px; letter-spacing: -0.02em; }
+.hm .twice-top b { font-weight: 500; }
+.hm .twice-top code { color: var(--pg-ink-2); font-size: 14px; letter-spacing: 0; overflow-wrap: anywhere; }
+.twice dl { margin: 14px 0 0; }
+.twice dl > div { padding: 14px 0; border-top: 1px solid var(--pg-line-2); }
+.hm .twice dt { font-size: 17px; font-weight: 500; letter-spacing: -0.02em; }
+.hm .twice dt span { margin-left: 6px; color: var(--pg-ink-2); font-weight: 400; }
+.hm .twice dd { margin: 8px 0 0; font-size: 17px; letter-spacing: -0.02em; }
+.twice-fine { display: flex; align-items: center; gap: 8px; }
+.twice-fine svg { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--pg-mark); }
+.twice-fine path { fill: none; stroke: var(--pg-ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* green for as long as a wait is allowed, deep green for as long as nobody gets through */
+.twice-bar { display: block; height: 28px; border: 1px solid var(--pg-ink); background: var(--pg-mint); }
+.twice-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--pg-mark) var(--limit), oklch(0.4 0.075 153) 0); }
+.twice-words { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; margin-top: 8px; }
+.hm .twice-words b { font-weight: 500; }
+.hm .twice-words span,
+.hm .twice-note { color: var(--pg-ink-2); }
+.hm .twice-note { margin: 0; padding-top: 14px; border-top: 1px solid var(--pg-line-2); font-size: 15px; }
+.twice[data-play="wait"] .twice-bar i { clip-path: inset(0 100% 0 0); }
+.twice[data-play="go"] .twice-bar i { clip-path: inset(0); transition: clip-path 1200ms linear; }
+@media (min-width: 861px) {
+  .twice dl > div { display: grid; grid-template-columns: minmax(0, 0.32fr) minmax(0, 1fr); align-items: start; gap: 24px; padding: 16px 0; }
+  .hm .twice dd { margin: 0; }
+  /* what is allowed stands under the green part, what happened under the end */
+  .twice-words b { order: 1; }
+}

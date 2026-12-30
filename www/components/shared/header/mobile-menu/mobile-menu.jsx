@@ -13,6 +13,7 @@ import { cn } from '@/utils/cn';
 import Burger from '@/components/shared/header/burger';
 import MenuBanner from '@/components/shared/header/menu-banner';
 import MenuFeatureCards from '@/components/shared/header/menu-feature-cards';
+import ToolMark from '@/components/shared/header/tool-mark';
 import { useHeaderActions, useHeaderMenus } from '@/components/shared/use-site-menus';
 
 const ANIMATION_DURATION = 0.2;
@@ -60,10 +61,13 @@ const MobileMenuItem = ({ id: menuId, text, href, sections }) => {
                   {sections.map(({ id: sectionId, title, items, variant }) => (
                     <li
                       key={sectionId}
-                      className={cn(variant === 'cards' && 'flex flex-col md:col-span-full')}
+                      className={cn(
+                        variant === 'cards' && 'flex flex-col md:col-span-full',
+                        variant === 'tools' && 'col-span-full'
+                      )}
                     >
                       {title && (
-                        <h3 className="mb-5 text-[10px] leading-none tracking-snug text-gray-new-50 uppercase">
+                        <h3 className="mb-5 text-[12px] leading-none tracking-snug text-gray-new-50 uppercase">
                           {title}
                         </h3>
                       )}
@@ -74,15 +78,19 @@ const MobileMenuItem = ({ id: menuId, text, href, sections }) => {
 
                         />
                       ) : (
-                        <ul className="flex flex-col gap-5">
-                          {items.map(({ id, title, description, href: to, isExternal }) => (
+                        <ul className={cn('flex flex-col gap-5', variant === 'tools' && 'grid grid-cols-[auto_auto] gap-x-4 gap-y-0')}>
+                          {items.map(({ id, title, description, href: to, icon, isExternal }) => (
                             <li key={id}>
                               <Link
-                                className="grid gap-y-2 text-[13px] leading-tight tracking-snug text-gray-new-40 dark:text-gray-new-60"
+                                className={cn(
+                                  'grid gap-y-2 text-[13px] leading-tight tracking-snug text-gray-new-40 dark:text-gray-new-60',
+                                  variant === 'tools' && 'h-11 content-center'
+                                )}
                                 to={to}
                                 isExternal={isExternal}
                               >
                                 <span className="flex items-center gap-x-2 text-lg leading-none font-medium tracking-extra-tight text-black-pure dark:text-white sm:text-base">
+                                  {icon && <ToolMark file={icon} />}
                                   {title}
                                 </span>
 
