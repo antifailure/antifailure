@@ -36,7 +36,7 @@ jobs:
     name: the engine's own tests ${{ matrix.part }}/6
     runs-on: ubuntu-latest
     # Above the 45 minutes `af ci` is given, so that it can still write its report.
-    timeout-minutes: ${{ matrix.part == '4' && 6 || 60 }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
