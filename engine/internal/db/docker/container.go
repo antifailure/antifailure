@@ -98,9 +98,18 @@ func (p *Provider) start(
 	return p.startWithRetry(ctx, name, img, labels, preload, binds, 0)
 }
 
+// anotherAttempt stands between the name of a candidate and the number of the attempt.
+const anotherAttempt = "-again-"
+
 func (p *Provider) startWithRetry(
 	ctx context.Context, name, img string, labels map[string]string, preload, binds []string, attempt int,
 ) (started, error) {
+	// A candidate is found by its id and not by its name, so another attempt gets a name
+	// that nothing holds: a container whose removal failed or has not ended keeps its own.
+	base, candidate := name, labels[LabelKind] == "candidate"
+	if candidate && attempt > 0 {
+		name = fmt.Sprintf("%s%s%d", base, anotherAttempt, attempt)
+	}
 	// A container left by a previous run under the same deterministic name is
 	// removed rather than adopted. Adopting one would mean starting an
 	// environment on data whose provenance nothing recorded.
@@ -135,7 +144,7 @@ func (p *Provider) startWithRetry(
 	}
 
 	cmd := append(serverCmd(preload), "-c", hbaSetting)
-	if labels[LabelKind] == "candidate" {
+	if candidate {
 		// A candidate that fails is removed and never repaired, and one that
 		// works is stopped cleanly before it is saved, so protection against a
 		// power cut only costs time here: masking a million rows wrote 92 GB.
@@ -200,6 +209,9 @@ func (p *Provider) startWithRetry(
 			defer cancel()
 			p.removeAbandonedCreate(cleanupCtx, name)
 		}
+		if candidate && cerrdefs.IsConflict(err) && ctx.Err() == nil && attempt < dockerutil.PortRetries {
+			return p.startWithRetry(ctx, base, img, labels, preload, binds, attempt+1)
+		}
 		return started{}, fmt.Errorf("db.docker: create the container %s: %w", name, err)
 	}
 
@@ -231,7 +243,7 @@ func (p *Provider) startWithRetry(
 		// bounded so that a machine with no free ports at all still reports
 		// that rather than looping.
 		if dockerutil.IsPortTaken(err) && attempt < dockerutil.PortRetries {
-			return p.startWithRetry(ctx, name, img, labels, preload, binds, attempt+1)
+			return p.startWithRetry(ctx, base, img, labels, preload, binds, attempt+1)
 		}
 		return started{}, fmt.Errorf("db.docker: start the container %s: %w", name, err)
 	}

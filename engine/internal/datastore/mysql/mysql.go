@@ -347,7 +347,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		}
 	}
 
-	candidate := candidatePrefix + shortHash(fmt.Sprint(p.clock.Now().UnixNano()))
+	candidate := candidatePrefix + shortHash(fmt.Sprint(clock.Stamp(p.clock)))
 	if err := p.createDatabase(ctx, candidate, meta{
 		Kind: "candidate", CreatedAt: p.clock.Now().UTC(), Charset: charset, Collation: collation,
 	}); err != nil {

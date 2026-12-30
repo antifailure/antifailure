@@ -54,6 +54,7 @@ import (
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/client"
 
+	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
@@ -319,7 +320,7 @@ func (p *Provider) CheckImage(ctx context.Context, image string) error {
 	if err := p.checkDataDirectory(ctx, image); err != nil {
 		return err
 	}
-	name := fmt.Sprintf("af-imagecheck-%d", p.clock.Now().UnixNano())
+	name := fmt.Sprintf("af-imagecheck-%d", clock.Stamp(p.clock))
 	// NO DECLARED FILESYSTEM, and that is a choice rather than an omission. This
 	// container exists to be asked its server version and its extension list and
 	// is then removed; a data directory volume would be created, filled from the

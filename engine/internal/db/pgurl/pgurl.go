@@ -356,7 +356,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		return provider.GoldenVersion{}, err
 	}
 
-	candidate := fmt.Sprintf("%s%d", candidatePrefix, p.clock.Now().UnixNano())
+	candidate := fmt.Sprintf("%s%d", candidatePrefix, clock.Stamp(p.clock))
 	if err := p.createDatabase(ctx, candidate, "", meta{Antifailure: marker, Kind: "candidate", CreatedAt: p.clock.Now().UTC()}); err != nil {
 		return provider.GoldenVersion{}, err
 	}

@@ -198,6 +198,19 @@ func TestSweep_ProjectScope(t *testing.T) {
 			},
 			setInflight: []string{"af-candidate-inflight1"},
 			wantDeleted: []string{},
+		}, {
+			name:    "another attempt of a candidate in inflight 2h old dead owner is kept",
+			project: "project-scope",
+			containers: []container.Summary{
+				makeContainerAt("id-inflight1", "af-candidate-inflight1-again-2", baseTime.Add(-2*time.Hour), map[string]string{
+					LabelKind:      "candidate",
+					LabelProject:   "project-scope",
+					LabelOwnerHost: mustHostname(),
+					LabelOwnerPID:  deadPID(t),
+				}, container.StateRunning),
+			},
+			setInflight: []string{"af-candidate-inflight1"},
+			wantDeleted: []string{},
 		},
 		{
 			name:    "unlabeled legacy candidate 2h old is kept",

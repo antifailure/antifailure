@@ -254,7 +254,7 @@ func (p *Provider) RefreshGolden(
 ) (provider.GoldenVersion, error) {
 	p.sweepCandidates(ctx)
 
-	candidate := candidatePrefix + shortHash(fmt.Sprint(p.clock.Now().UnixNano()))
+	candidate := candidatePrefix + shortHash(fmt.Sprint(clock.Stamp(p.clock)))
 	if err := p.createDatabase(ctx, candidate, meta{
 		Kind: "candidate", CreatedAt: p.clock.Now().UTC(),
 	}); err != nil {
