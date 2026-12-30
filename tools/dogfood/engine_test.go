@@ -27,7 +27,7 @@ func TestTheEnginesTestsRunAsInCI(t *testing.T) {
 
 	const run = "go run ./tools/enginetest ."
 	require.Contains(t, step, "        run: "+run+"\n")
-	require.Contains(t, script, run+" || status=$?")
+	require.Contains(t, script, run+` 2>&1 | tee "$ENGINE_OUT/log" || status=$?`)
 
 	want, got := map[string]string{}, map[string]string{}
 	for _, m := range regexp.MustCompile(`(?m)^          ([A-Z_]+): (.*)$`).FindAllStringSubmatch(step, -1) {
@@ -50,7 +50,12 @@ func TestTheEnginesTestsRunAsInCI(t *testing.T) {
 	// Both also run after a merge, and a run that has started there is not cut off.
 	onMain := regexp.MustCompile(`(?m)^on:\n(?:  #.*\n)*  push:\n    branches: \[main\]\n`)
 	require.Regexp(t, onMain, ci)
-	require.Regexp(t, onMain, workflow)
+	// The new ones have no start of their own: ci.yml calls them and its required check
+	// waits for them, for a draft too. tools/websiteonly holds when they may be left out.
+	require.Contains(t, ci, "\n    uses: ./.github/workflows/dogfood-engine.yml\n")
+	require.NotRegexp(t, `(?m)^  (push|pull_request|schedule):`, workflow)
+	require.NotContains(t, workflow, "pull_request.draft")
+	require.Contains(t, workflow, "        if: always()\n        run: cat \"$RUNNER_TEMP/engine-out/log\"")
 	const keep = "\n  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}\n"
 	require.Contains(t, ci, keep)
 	require.Contains(t, workflow, keep)
@@ -133,7 +138,7 @@ func TestAFailureOrALeftoverOfTheEnginesTestsIsRed(t *testing.T) {
 			program := func(name, body string) {
 				require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte("#!"+bash+"\n"+body+"\n"), 0o755))
 			}
-			program("go", `[ "$AF_ENGINE_SHARD" = 2/5 ] && [ -n "$AF_SHARD_REPORT" ] || exit 9`+"\n"+tc.tests)
+			program("go", `[ "$AF_ENGINE_SHARD" = 2/5 ] && [ -n "$AF_SHARD_REPORT" ] || exit 9; echo said; echo failed >&2`+"\n"+tc.tests)
 			program("docker", tc.docker+"\n"+`case "$1" in ps) printf '%s' "$CONTAINERS" ;; network) printf '%s' "$NETWORKS" ;; esac`)
 			cmd := exec.Command(bash, at)
 			cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "ENGINE_PART=2/5", "ENGINE_OUT=" + out, "CONTAINERS=" + tc.containers, "NETWORKS=" + tc.networks}
@@ -142,6 +147,10 @@ func TestAFailureOrALeftoverOfTheEnginesTestsIsRed(t *testing.T) {
 			require.Contains(t, string(said), tc.says)
 			came, _ := os.ReadFile(filepath.Join(out, "exit"))
 			require.Equal(t, tc.exit, strings.TrimSpace(string(came)), string(said))
+			log, _ := os.ReadFile(filepath.Join(out, "log"))
+			for _, line := range []string{"said", "failed", tc.says} {
+				require.Contains(t, string(log), line, "a line that is not in the log is lost")
+			}
 		})
 	}
 }

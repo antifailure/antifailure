@@ -17,7 +17,7 @@ import (
 // The generators, the lint job, the website, the control plane and the security
 // checks read files under www/ or were not approved, so they always run.
 var leftOut = map[string]map[string][]string{
-	"ci.yml":            {"engine": {"engine-live", "engine-tests"}},
+	"ci.yml":            {"engine": {"engine-live", "engine-tests", "own-engine-tests"}},
 	"windows-tests.yml": {"engine": {"engine-tests"}, "runner": {"runner-tests"}},
 }
 

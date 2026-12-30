@@ -4,14 +4,10 @@ name: Dogfood engine
 # the same part of ci.yml's "engine tests" runs, and tools/dogfood/engine_test.go
 # holds the two together for as long as both exist.
 #
-# A workflow of its own, because the customer's build waits for a CI run on main
-# that is green as a whole, and a check that is not required must not stop it.
+# ci.yml calls this on every pull request and on main, unless a pull request changes
+# only the website, and its required check `engine` waits for it. So a red test here
+# stops a merge, and on main the customer's build, which waits for a green CI run.
 on:
-  # Main too, so that a merge that breaks together with another one is seen.
-  push:
-    branches: [main]
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   # dogfood-proof.yml calls it with a planted bug.
   workflow_call:
@@ -36,27 +32,8 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: '30'
 
 jobs:
-  changes:
-    name: what this changes, for the engine
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      # A planted bug is not in the pull request, so the answer is not asked.
-      answer: ${{ inputs.plant != '' && 'everything' || steps.website.outputs.answer }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
-
-      - uses: ./.github/actions/website-only
-        id: website
-
   parts:
     name: the engine's own tests ${{ matrix.part }}/6
-    needs: changes
-    if: needs.changes.outputs.answer != 'website-only'
     runs-on: ubuntu-latest
     # Above the 45 minutes `af ci` is given, so that it can still write its report.
     timeout-minutes: 60
@@ -116,6 +93,11 @@ jobs:
             --report "$GITHUB_WORKSPACE/dogfood-report.md" \
             --report-json "$GITHUB_WORKSPACE/dogfood-report.json"
 
+      # The report has the end of it. A test that failed early is only in here.
+      - name: Everything the tests said
+        if: always()
+        run: cat "$RUNNER_TEMP/engine-out/log" || echo "The tests did not start."
+
       - name: The tests did run, and say the same
         # A run that skipped them is green too.
         if: always() && steps.check.outcome == 'success'
@@ -151,33 +133,30 @@ jobs:
   # left out a package.
   engine-suite:
     name: dogfood, the engine's own tests
-    needs: [changes, parts]
-    if: ${{ !cancelled() && inputs.plant == '' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    needs: parts
+    if: ${{ !cancelled() && inputs.plant == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Every part passed
-        run: tools/ci/required.sh parts
+        run: tools/ci/required.sh
         env:
           NEEDS: ${{ toJSON(needs) }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: needs.changes.outputs.answer != 'website-only'
         with:
           go-version-file: engine/go.mod
           cache: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.changes.outputs.answer != 'website-only'
         with:
           pattern: dogfood-engine-part-*
           path: ${{ runner.temp }}/parts
           merge-multiple: true
 
       - name: Every engine package ran in exactly one part
-        if: needs.changes.outputs.answer != 'website-only'
         run: go run ./tools/enginetest .
         env:
           AF_ENGINE_SHARD_VERIFY: ${{ runner.temp }}/parts
