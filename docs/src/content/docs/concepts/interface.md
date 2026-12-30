@@ -85,6 +85,7 @@ claim about your own visitors.
 | On the screen | Text cut off, text printed over text, a page that scrolls sideways, a control something is covering, contrast too low to read, a broken image, `undefined` where a value goes, a layout that breaks with longer or larger text |
 | In use | A control that does nothing, a link to a page that is not there, a form sent twice by a double press, a search showing the answer to an earlier question, keyboard focus that is trapped or cannot be seen |
 | Signing in | A second factor that shows its own code or accepts any code, a password anybody behind you can read, a refused sign in that says nothing |
+| Wrong answers | A wrong answer that the server refused before your change and takes now |
 | On a phone | Something a laptop can reach and a phone cannot, a button that waits for a mouse to hover, a page never sized for phones, zooming turned off, a dialog taller than the screen with its buttons past the edge |
 | For other people | A name with an apostrophe or an accent refused, an address with a plus sign refused, a day that moves by one in another time zone, dark mode that cannot be read, a label that leads to the wrong field, pasting blocked |
 | Over time | A message gone before it can be read, an old error left beside a new success, fields emptied by one mistake, a button that never becomes available, a page that will not scroll after a dialog closes, an address that shows something else when it is opened again, a request asked over and over |
@@ -168,7 +169,8 @@ be read, every page counts as reached.
 Before a defect fails the check, it is looked for once more on the target branch. That
 is a second app copy, built from the commit your change began at, with the same
 `antifailure.yaml`, settings and masked data. It is started only when something would fail the
-check, and it is removed afterwards.
+check, or when your change [takes a wrong answer](#a-wrong-answer-that-is-no-longer-refused).
+It is removed afterwards.
 
 | The target branch | The check |
 | --- | --- |
@@ -256,6 +258,29 @@ count as they do for any other change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
 
+### A wrong answer that is no longer refused
+
+When your change touches code that runs on the server, one wrong answer at a time is typed into
+up to four fields of a form and sent. It is `!` in a field for an email address or for text, `-1`
+in a field for a number, and nothing in a field that has to be filled in. It is sent even when the
+browser itself would refuse it, because the check on the server is the one that counts.
+
+Many forms rightly take anything. So up to six answers that were taken in each app are typed into
+the target branch too. The check fails only when the target branch refuses the same answer in the
+same field twice, and takes the right answer in between.
+
+In every other case the report says nothing about it. That is so when the target branch takes the
+answer too, when it has no such form or field, when it answers with an error, and when it could
+not be asked. The report also says nothing when it is not clear that a changed file runs on the
+server.
+
+When the target branch cannot say what it was like before, for example because your change touches
+`antifailure.yaml` or the test data is not the same, it is not asked about wrong answers either, and
+the report says nothing about them.
+
+Fields for passwords, codes and payments are left out, and so is a form that deletes something. If
+your change means to take such an answer, add `no_longer_refused` under `ui.ignore`.
+
 ## What it did not look at
 
 Every report says. It names the routes in your code that no flow reached, the
@@ -297,6 +322,7 @@ ui:
 
 The inspection aims to finish in three minutes and can take up to twelve minutes
 in all if page checks are still open. If you set `ui.duration`, that is the limit.
+Wrong answers add up to 45 seconds to it when your change touches code that runs on the server.
 
 An ignored finding still appears in the count. `enabled: false` turns the
 inspection off, and `policy.ui: warn` reports without failing. Naming workflows

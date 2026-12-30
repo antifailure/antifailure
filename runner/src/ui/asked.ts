@@ -194,14 +194,14 @@ function inWords(part: string): string {
 export const shows = (ask: Ask, sight: Sight, met: readonly Met[], seed: string): boolean => present(ask, sight, met, seed)?.size === partsOf(sight).length;
 
 /** moved is a question with every address on the server that is asked now. */
-export function moved(ask: Ask, to: string): Ask {
+export function moved<T extends { readonly at: string }>(ask: T, to: string): T {
   const [from, now] = [new URL(ask.at).origin, new URL(to).origin];
   const go = (v: unknown): unknown => {
     if (typeof v === 'string') return v === from || v.startsWith(`${from}/`) || v.startsWith(`${from}?`) || v.startsWith(`${from}#`) ? now + v.slice(from.length) : v;
     if (Array.isArray(v)) return v.map(go);
     return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x)])) : v;
   };
-  return go(ask) as Ask;
+  return go(ask) as T;
 }
 
 /** Standing is whether the place a check begins at is there on the target branch. */
