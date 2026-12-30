@@ -1,6 +1,9 @@
 package insights
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // Statement is one SQL statement from a migration file.
 type Statement struct {
@@ -191,6 +194,43 @@ func isIdentByte(c byte) bool {
 // no trailing semicolon. Only used for matching keywords, never for display.
 func fold(sql string) string {
 	return strings.ToUpper(strings.Join(strings.Fields(sql), " "))
+}
+
+// quotedName is one plain word in quotes. With anything else between them, the first quote
+// can be the end of a text and the second one the beginning of a name.
+var quotedName = regexp.MustCompile(`"[\pL\pN_-]+"`)
+
+// foldUnquoted is fold for a reader that wants the names too: Postgres keeps the case of a
+// name in quotes, and "Order" and "order" are two tables.
+func foldUnquoted(sql string) string {
+	sql = strings.Join(strings.Fields(sql), " ")
+	var out strings.Builder
+	rest := 0
+	for _, at := range quotedName.FindAllStringIndex(sql, -1) {
+		out.WriteString(strings.ToUpper(sql[rest:at[0]]))
+		out.WriteString(sql[at[0]:at[1]])
+		rest = at[1]
+	}
+	out.WriteString(strings.ToUpper(sql[rest:]))
+	return out.String()
+}
+
+// nameIn is the name that a folded word begins with, without its schema. What follows with no
+// space between, such as a list of columns, is not part of it.
+func nameIn(word string) string {
+	begin, quoted := 0, false
+	for i := range len(word) {
+		switch c := word[i]; {
+		case c == '"':
+			quoted = !quoted
+		case quoted:
+		case c == '.':
+			begin = i + 1
+		case c == '(', c == ')', c == ',':
+			return unquote(word[begin:i])
+		}
+	}
+	return unquote(word[begin:])
 }
 
 // unquote strips one layer of double quotes from an identifier and lower cases

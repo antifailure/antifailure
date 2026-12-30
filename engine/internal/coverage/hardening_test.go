@@ -31,6 +31,18 @@ func writeTestFile(t *testing.T, path, body string) {
 	}
 }
 
+func TestNamesKeepsTablesApart(t *testing.T) {
+	for want, names := range map[string][]string{
+		`orders, Order, Größe, v1.0-old, a$1`:                     {"orders", "Order", "Größe", "v1.0-old", "a$1"},
+		`"a, b", " orders", "two words", "", "...", "say \"hi\""`: {"a, b", " orders", "two words", "", "...", `say "hi"`},
+		"": nil,
+	} {
+		if got := Names(names); got != want {
+			t.Errorf("Names(%q) is %s, want %s", names, got, want)
+		}
+	}
+}
+
 // TestSanitizeControlCharactersAndCap covers item 1: every control and bidi
 // character becomes a space, runs collapse, and the value is capped.
 func TestSanitizeControlCharactersAndCap(t *testing.T) {

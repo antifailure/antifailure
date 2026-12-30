@@ -3,6 +3,7 @@ package insights
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -358,8 +359,14 @@ func lintStatement(
 		})
 
 	case strings.Contains(upper, "ALTER COLUMN") && strings.Contains(upper, " TYPE "):
-		column := wordAfter(st.SQL, "ALTER COLUMN")
-		from := schema.Columns[table+"."+column]
+		// rewritesTable calls some changes harmless that copy the table, such as char(10) to
+		// text. So a name in quotes is still looked up in capitals here, which finds no type and
+		// keeps the warning. The gate drops it when the rehearsal saw a short lock.
+		capitals := strings.ToUpper(st.SQL)
+		from := schema.Columns[tableAfter(capitals, "ALTER TABLE")+"."+wordAfter(capitals, "ALTER COLUMN")]
+		if before, _, _ := strings.Cut(upper, "ALTER COLUMN"); strings.Contains(before, `."`+strings.ToUpper(table)+`"`) {
+			from = ""
+		}
 		if to, safe := rewritesTable(from, upper); !safe {
 			out = append(out, LintFinding{
 				Rule: RuleAlterColumnType, Migration: st.Migration, Statement: st.SQL,
@@ -540,40 +547,45 @@ func tableAfter(sql, keyword string) string {
 	// ON inside envirONment_usage_org_idx, so every CREATE INDEX on this
 	// repository's own tables was reported as locking "ment_usage_org_idx",
 	// a table that does not exist, with the row count of one.
-	words := strings.Fields(fold(sql))
+	words := strings.Fields(foldUnquoted(sql))
 	kw := strings.Fields(fold(keyword))
 	if len(kw) == 0 {
 		return ""
 	}
-	start := -1
+	// An index can be called "sorted on day", so a match in a name counts only when there is
+	// no other. open is the quote that the words so far have left open.
+	start, open := 0, byte(0)
 	for i := 0; i+len(kw) <= len(words); i++ {
-		match := true
-		for j := range kw {
-			if words[i+j] != kw[j] {
-				match = false
+		if slices.Equal(words[i:i+len(kw)], kw) && (start == 0 || open != '"') {
+			start = i + len(kw)
+			if open != '"' {
 				break
 			}
 		}
-		if match {
-			start = i + len(kw)
-			break
+		for _, c := range []byte(words[i]) {
+			switch {
+			case c == open:
+				open = 0
+			case open == 0 && (c == '"' || c == '\''):
+				open = c
+			}
 		}
 	}
-	if start < 0 {
+	if start == 0 {
 		return ""
 	}
-	for _, word := range words[start:] {
+	for i, word := range words[start:] {
 		switch word {
-		case "IF", "NOT", "EXISTS", "ONLY", "CONCURRENTLY", "TABLE", "VERBOSE":
+		case "IF", "NOT", "EXISTS", "ONLY", "CONCURRENTLY", "TABLE", "VERBOSE", "(VERBOSE)", "(":
 			continue
+		}
+		if i > 0 && words[start+i-1] == "ONLY" {
+			word = strings.TrimPrefix(word, "(")
 		}
 		// ON environment_usage(org_id) has no space before the column list,
 		// which is how this repository writes it, so the identifier ends at
 		// the parenthesis rather than at the whitespace.
-		if j := strings.IndexByte(word, '('); j > 0 {
-			word = word[:j]
-		}
-		return bareTable(unquote(word))
+		return nameIn(word)
 	}
 	return ""
 }
@@ -617,7 +629,7 @@ func classify(sql, upper string, schema Schema) (blockingDDL, bool) {
 		}
 		return hit(tableAfter(sql, " ON "), "SHARE")
 	case strings.HasPrefix(upper, "REINDEX"):
-		kind, name := reindexTarget(upper)
+		kind, name := reindexTarget(foldUnquoted(sql))
 		if strings.Contains(upper, "CONCURRENTLY") {
 			return blockingDDL{}, false
 		}
@@ -632,7 +644,7 @@ func classify(sql, upper string, schema Schema) (blockingDDL, bool) {
 		// which table waits.
 		return blockingDDL{}, false
 	case strings.HasPrefix(upper, "VACUUM"):
-		table, full := vacuumTarget(upper)
+		table, full := vacuumTarget(foldUnquoted(sql))
 		if !full {
 			return blockingDDL{}, false
 		}
@@ -1121,7 +1133,7 @@ func lintMaintenance(st Statement, upper string, schema Schema) []LintFinding {
 		if strings.Contains(upper, "CONCURRENTLY") {
 			return nil
 		}
-		kind, name := reindexTarget(upper)
+		kind, name := reindexTarget(foldUnquoted(st.SQL))
 		table := name
 		if kind == "INDEX" {
 			table = tableOfIndex(schema, name)
@@ -1133,7 +1145,7 @@ func lintMaintenance(st Statement, upper string, schema Schema) []LintFinding {
 			schema.cure(formReindex, st, table))
 
 	case strings.HasPrefix(upper, "VACUUM"):
-		table, full := vacuumTarget(upper)
+		table, full := vacuumTarget(foldUnquoted(st.SQL))
 		if !full {
 			return nil
 		}
@@ -1212,7 +1224,7 @@ func reindexTarget(upper string) (kind, name string) {
 				if word == "CONCURRENTLY" {
 					continue
 				}
-				return f, bareTable(unquote(word))
+				return f, nameIn(word)
 			}
 			return f, ""
 		}
@@ -1244,14 +1256,14 @@ func vacuumTarget(upper string) (table string, full bool) {
 			full = true
 		case "FREEZE", "VERBOSE", "ANALYZE":
 		default:
-			return bareTable(unquote(word)), full
+			return nameIn(word), full
 		}
 	}
 	return "", full
 }
 
 func renamedColumn(sql string) string {
-	if column := bareRenamed(fold(sql)); column != "" {
+	if column := bareRenamed(foldUnquoted(sql)); column != "" {
 		return column
 	}
 	return wordAfter(sql, "RENAME COLUMN")
@@ -1265,14 +1277,14 @@ func bareRenamed(upper string) string {
 	}
 	for _, action := range splitActions(upper) {
 		if isBareRename(action) {
-			return identAfter(action, "RENAME")
+			return wordAfter(action, "RENAME")
 		}
 	}
 	return ""
 }
 
 func droppedColumn(sql string) string {
-	upper := fold(sql)
+	upper := foldUnquoted(sql)
 	i := strings.Index(upper, "DROP COLUMN")
 	if i < 0 {
 		return ""
@@ -1281,13 +1293,13 @@ func droppedColumn(sql string) string {
 		if word == "IF" || word == "EXISTS" {
 			continue
 		}
-		return unquote(word)
+		return nameIn(word)
 	}
 	return ""
 }
 
 func wordAfter(sql, keyword string) string {
-	upper := fold(sql)
+	upper := foldUnquoted(sql)
 	i := strings.Index(upper, keyword)
 	if i < 0 {
 		return ""

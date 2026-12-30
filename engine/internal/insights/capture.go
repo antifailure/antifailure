@@ -73,7 +73,7 @@ LANGUAGE plpgsql SET search_path FROM CURRENT AS $af$
 BEGIN
   INSERT INTO af_insights_rewrites (table_name, reason, statement)
   VALUES (
-    pg_event_trigger_table_rewrite_oid()::regclass::text,
+    (SELECT relname FROM pg_catalog.pg_class WHERE oid = pg_event_trigger_table_rewrite_oid()),
     pg_event_trigger_table_rewrite_reason(),
     current_query()
   );
@@ -158,7 +158,6 @@ func (c *capture) rewrites(ctx context.Context) []recordedRewrite {
 			return out
 		}
 		r.Reason = rewriteReason(reason)
-		r.Table = bareTable(r.Table)
 		out = append(out, r)
 	}
 	return out

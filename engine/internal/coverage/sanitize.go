@@ -1,6 +1,8 @@
 package coverage
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -17,6 +19,22 @@ import (
 // them can start a new line, a new block or a new workflow.
 func Sanitize(s string) string {
 	return capRunes(Flatten(s), sanitizeMaxRunes)
+}
+
+// plainName is a name that a reader takes for one without quotes around it.
+var plainName = regexp.MustCompile(`^[\pL\pN_][\pL\pN_.$-]*$`)
+
+// Names joins the names of tables. One that is not a plain word stands in quotes, so that a
+// table called "a, b" never reads as two.
+func Names(names []string) string {
+	shown := make([]string, len(names))
+	for i, name := range names {
+		shown[i] = name
+		if !plainName.MatchString(name) {
+			shown[i] = strconv.Quote(name)
+		}
+	}
+	return strings.Join(shown, ", ")
 }
 
 // Flatten is Sanitize without the length cap. It is for text that is wrapped over
