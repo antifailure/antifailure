@@ -153,18 +153,25 @@ func reviewFindings(
 	for _, n := range append(res.Notes, unknown...) {
 		run.Notes = append(run.Notes, e.Redactor.String(n))
 	}
+	for _, failed := range res.Failed {
+		logReviewFailure(e, failed)
+	}
 	if err != nil {
 		// The note goes into the report and the pull request comment, so it
 		// carries a fixed sentence and the HTTP status, never the provider's
 		// words. The whole error, redacted, goes to stderr for whoever reads
 		// the job's log.
-		if e.Out != nil && e.Out.Err != nil {
-			_, _ = fmt.Fprintf(e.Out.Err, "af: code review: %s\n", redact.New().String(err.Error()))
-		}
+		logReviewFailure(e, err)
 		run.Notes = append(run.Notes, review.FailureNote(err))
 		return nil
 	}
 	return res.Findings
+}
+
+func logReviewFailure(e *Env, err error) {
+	if e.Out != nil && e.Out.Err != nil {
+		_, _ = fmt.Fprintf(e.Out.Err, "af: code review: %s\n", redact.New().String(err.Error()))
+	}
 }
 
 // profileTouchesCode reports whether the classified change touched a code,

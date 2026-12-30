@@ -455,7 +455,7 @@ func TestReview_AFileThatCannotBeCleanedIsNotSent(t *testing.T) {
 func TestReview_AFileOverTheBudgetIsNotCountedAsHidden(t *testing.T) {
 	t.Parallel()
 	small := DefaultCaps
-	small.MaxContextBytes = 40
+	small.MaxContextBytes, small.MaxParts = 40, 1
 	one, two := "first()\nsecond()", `x := "`+registered+`"`
 	_, res, err := asked(t, "anthropic", fakeFileReader{content: map[string]string{"a.go": one, "b.go": two}}, small,
 		change.File{Path: "a.go", AddedLines: lines(one, 1, 2)}, change.File{Path: "b.go", AddedLines: lines(two, 1)})

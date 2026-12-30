@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -95,18 +96,24 @@ func (f *fakeReviewReader) RepoReader(context.Context, env.ChangeOptions) (func(
 
 // fakeReviewClient is a model the collector can drive without a network.
 type fakeReviewClient struct {
-	reply   string
-	err     error
-	called  bool
-	gotUser string
+	reply string
+	err   error
 	// t is set by a test that reads what the model was asked.
 	t testing.TB
+	// The parts of a large change are asked about at the same time. gotUser is what all
+	// of them were shown.
+	mu      sync.Mutex
+	called  bool
+	gotUser string
 }
 
 func (c *fakeReviewClient) Complete(_ context.Context, prompt modelcall.Safe) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.called = true
 	if c.t != nil {
-		_, c.gotUser = modelcalltest.Read(c.t, prompt)
+		_, user := modelcalltest.Read(c.t, prompt)
+		c.gotUser += user
 	}
 	return c.reply, c.err
 }
@@ -376,7 +383,7 @@ func TestReviewFindings_ANoteDoesNotShowASecretInAName(t *testing.T) {
 // between them out of the line.
 func TestReviewFindings_ANameCannotTakeAnotherOutOfTheLine(t *testing.T) {
 	var files []change.File
-	for i := range review.DefaultCaps.MaxFiles {
+	for i := range review.DefaultCaps.MaxFiles * review.DefaultCaps.MaxParts {
 		files = append(files, change.File{Path: fmt.Sprintf("app/%03d.go", i), AddedLines: []change.AddedLine{{N: 1, Text: "x"}}})
 	}
 	for _, name := range []string{"-----BEGIN PRIVATE KEY-----.go", "-----BZbetween.go", "-----END PRIVATE KEY-----.go"} {
@@ -410,27 +417,7 @@ func TestReviewFindings_TheModelIsAskedAboutEverythingTheReviewIsGiven(t *testin
 		"nothing for the review": {func(write func(name, text string)) { write("a/1.md", "1\n") }, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			git := func(args ...string) {
-				out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
-				require.NoError(t, err, string(out))
-			}
-			write := func(name, text string) {
-				require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o750))
-				require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0o600))
-			}
-			git("init", "-q", "-b", "change")
-			write("tools/deploy", "#!/bin/sh\ncheck\n")
-			git("add", "-A")
-			git("commit", "-qm", "base")
-			git("update-ref", "refs/remotes/origin/main", "HEAD")
-			tc.change(write)
-			git("add", "-A")
-			git("commit", "-qm", "change")
-			e := testEnv()
-			e.Getenv = func(k string) string { return map[string]string{"GITHUB_BASE_REF": "main"}[k] }
-			o, err := env.New(env.Options{Root: root, Branch: "change", Clock: clock.New(), Redactor: e.Redactor, Getenv: e.Getenv, Manifest: &schema.Manifest{Name: "app"}})
-			require.NoError(t, err)
+			e, o := inARepository(t, func(write func(name, text string)) { write("tools/deploy", "#!/bin/sh\ncheck\n") }, tc.change)
 			client, run := &fakeReviewClient{t: t, reply: "[]"}, report.Run{}
 			reviewFindings(context.Background(), e, o, client, report.Configure(nil), &run, "")
 			require.Equal(t, tc.want != "", client.called, "%v", run.Notes)
@@ -439,6 +426,66 @@ func TestReviewFindings_TheModelIsAskedAboutEverythingTheReviewIsGiven(t *testin
 			require.NoError(t, err)
 			require.Equal(t, name == "behind many other files", profileTouchesDependency(profile))
 			require.Equal(t, tc.want != "", profile.Everything, "a list that was cut narrows nothing")
+		})
+	}
+}
+
+// inARepository is a change in a real one, as af ci finds it in a pull request.
+func inARepository(t *testing.T, before, after func(write func(name, text string))) (*Env, *env.Orchestrator) {
+	t.Helper()
+	root := t.TempDir()
+	git := func(args ...string) {
+		out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	write := func(name, text string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0o600))
+	}
+	git("init", "-q", "-b", "change")
+	before(write)
+	git("add", "-A")
+	git("commit", "-qm", "base")
+	git("update-ref", "refs/remotes/origin/main", "HEAD")
+	after(write)
+	git("add", "-A")
+	git("commit", "-qm", "change")
+	e := testEnv()
+	e.Getenv = func(k string) string { return map[string]string{"GITHUB_BASE_REF": "main"}[k] }
+	o, err := env.New(env.Options{Root: root, Branch: "change", Clock: clock.New(), Redactor: e.Redactor, Getenv: e.Getenv, Manifest: &schema.Manifest{Name: "app"}})
+	require.NoError(t, err)
+	return e, o
+}
+
+// A change that only takes a guard away: the model says so on the line that is gone, and
+// what the project set for the review decides if the change can be merged.
+func TestReviewFindings_ARemovedGuardIsJudgedByThePolicy(t *testing.T) {
+	const guard = "  if (!user.isAdmin) return false;\n"
+	for name, tc := range map[string]struct {
+		policy          *schema.Policy
+		verdict, answer string
+	}{
+		"as it comes":  {nil, report.VerdictWarn, "Antifailure: Ready to merge"},
+		"review: fail": {&schema.Policy{Review: schema.PolicyFail}, report.VerdictFail, "Antifailure: Not ready to merge"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refund := func(guard string) func(func(name, text string)) {
+				return func(write func(name, text string)) {
+					write("server/refund.js", "function mayRefund(user) {\n"+guard+"  return true;\n}\n")
+				}
+			}
+			e, o := inARepository(t, refund(guard), refund(""))
+			client := &fakeReviewClient{t: t, reply: `[{"category":"security","severity":"high","file":"server/refund.js","line":2,` +
+				`"title":"anybody may refund an order","explanation":"x","suggested_fix":"y"}]`}
+			run := report.Run{Workflows: []report.Workflow{{Name: "x", Verdict: report.VerdictPass}}, Declared: 1}
+			run.Findings = reviewFindings(context.Background(), e, o, client, report.Configure(tc.policy), &run, "")
+			require.Contains(t, client.gotUser, "- "+guard+"  2:   return true;")
+			require.Len(t, run.Findings, 1, "%v", run.Notes)
+			require.Equal(t, "server/refund.js:2", run.Findings[0].Where)
+			require.Equal(t, tc.verdict, run.Verdict())
+			said := run.Markdown()
+			require.Contains(t, said, tc.answer)
+			require.Contains(t, said, "anybody may refund an order")
 		})
 	}
 }
@@ -550,4 +597,40 @@ func TestReviewFindings_TheModelNeverGetsASecretThatTheRunKnows(t *testing.T) {
 	require.Contains(t, got, "var a, b = ", "the control: the file was sent")
 	require.NotContains(t, got, key)
 	require.NotContains(t, got, named)
+}
+
+// firstPartOnly answers for the part with the first file and fails for the others.
+type firstPartOnly struct {
+	t     *testing.T
+	reply string
+}
+
+func (c firstPartOnly) Complete(_ context.Context, prompt modelcall.Safe) (string, error) {
+	if _, user := modelcalltest.Read(c.t, prompt); strings.Contains(user, "app/000.go") {
+		return c.reply, nil
+	}
+	return "", errors.New("words of the provider")
+}
+
+// A large change is asked about in parts. One that fails says so in the report,
+// keeps the change from being ready, and takes no finding of the others with it.
+func TestReviewFindings_APartThatFailsIsSaidAndTheFindingsStay(t *testing.T) {
+	var files []change.File
+	for i := range review.DefaultCaps.MaxFiles + 1 {
+		files = append(files, change.File{Path: fmt.Sprintf("app/%03d.go", i), AddedLines: []change.AddedLine{{N: 1, Text: "x"}}})
+	}
+	e, log := testEnv(), &bytes.Buffer{}
+	e.Out = NewOutput(log, log)
+	run := report.Run{Workflows: []report.Workflow{{Name: "x", Verdict: report.VerdictPass}}, Declared: 1}
+	got := reviewFindings(context.Background(), e, &fakeReviewReader{profile: codeProfile(), codeFiles: files},
+		firstPartOnly{t, `[{"file":"app/000.go","line":1,"title":"off by one"}]`}, report.Configure(nil), &run, "")
+	require.Len(t, got, 1)
+	require.Equal(t, "app/000.go:1", got[0].Where)
+	said := strings.Join(run.Notes, "\n")
+	require.Contains(t, said, "the code review asked the model in 2 parts")
+	require.Contains(t, said, "part 2 of 2 of the code review reached no verdict, because the model call failed")
+	require.Contains(t, said, "Not reviewed: app/040.go")
+	require.NotContains(t, said, "words of the provider")
+	require.Contains(t, log.String(), "words of the provider")
+	require.Contains(t, run.Markdown(), "Could not tell")
 }

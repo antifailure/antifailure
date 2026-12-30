@@ -64,6 +64,9 @@ func assignReaders(files []File, rules *schema.Change) {
 		// Moved to a folder of tests, it is still the application that loses it.
 		f.Aside = len(f.For) > 0 && len(readersByRule(f.Path, rules)) == 0 && len(readersByRule(f.before(), rules)) == 0
 		f.MayWait = f.Aside && mayWait(f.Path) && (!slices.Contains(f.was, CodeReview) || mayWait(f.before()))
+		// Whoever accepted the path looked at what the base has there, so neither a new
+		// file nor one that was moved to it is let go.
+		f.MayLack = accepts(rules, f.Path) && f.Status != StatusRenamed && f.Kind == KindFile && f.wasKind == KindFile
 		why, anyFile := f.unreadable()
 		switch {
 		case f.Kind == KindSubmodule && f.Status != StatusDeleted && !f.unseen:
@@ -572,10 +575,21 @@ func (f File) before() string {
 	return f.Path
 }
 
-// movedIn reports a file that a check reads now and did not before the change.
+// movedIn reports a file that a check reads now and did not before the change. The
+// review may have run out of room for one that waited by its old name, or that was
+// accepted there, so one that no longer is counts as well.
 func (f File) movedIn(rules *schema.Change) bool {
-	was := readersOf(f.before(), f.WasScript, rules)
-	return slices.ContainsFunc(f.readers(rules), func(r Reader) bool { return !slices.Contains(was, r) })
+	was, now := readersOf(f.before(), f.WasScript, rules), f.readers(rules)
+	if slices.Contains(now, CodeReview) && mayGoUnread(f.before(), rules) && !mayGoUnread(f.Path, rules) {
+		return true
+	}
+	return slices.ContainsFunc(now, func(r Reader) bool { return !slices.Contains(was, r) })
+}
+
+// mayGoUnread reports a name that the review may run out of room for: one that waits, or
+// one that the project accepts at that path.
+func mayGoUnread(p string, rules *schema.Change) bool {
+	return accepts(rules, p) || len(readersByRule(p, rules)) == 0 && mayWait(p)
 }
 
 // newEnding reports a file that a rename hands to another program. A name decides

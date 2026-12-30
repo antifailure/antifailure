@@ -35,7 +35,7 @@ func TestReviewChange_NamesWhatNobodyReadAndIsNoCleanBillThen(t *testing.T) {
 	// The review has no room for the last three, and a secret would begin in the
 	// name of the first and end in that of the last.
 	crowded := map[string]string{"test/-----BEGIN PRIVATE KEY-----.go": "x\n", "test/-----BZbetween.go": "x\n", "test/-----END PRIVATE KEY-----.go": "x\n"}
-	for i := range review.DefaultCaps.MaxFiles {
+	for i := range review.DefaultCaps.MaxFiles * review.DefaultCaps.MaxParts {
 		crowded[fmt.Sprintf("app/%03d.go", i)] = "x\n"
 	}
 	for name, tc := range map[string]struct {
@@ -114,4 +114,49 @@ func TestReviewChange_ALineOfTwoHundredNamesIsWhole(t *testing.T) {
 	doc, fault := callReview(t, fake.run, map[string]any{"project_id": "repo"})
 	require.Nil(t, fault)
 	require.Equal(t, []string{line}, doc["notes"])
+}
+
+// A part of a large change that gets no answer leaves the findings of the others,
+// and the review is no clean bill.
+func TestReviewChange_APartThatFailsIsNamedAndTheFindingsStay(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(asked), "app/000.go") {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"words of the provider"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"[{\"file\":\"app/000.go\",\"line\":1,\"title\":\"off by one\"}]"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	root := t.TempDir()
+	git := func(args ...string) {
+		out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "one")
+	git("checkout", "-q", "-b", "change")
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "app"), 0o750))
+	for i := range review.DefaultCaps.MaxFiles + 1 {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "app", fmt.Sprintf("%03d.go", i)), []byte("x\n"), 0o600))
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "two")
+	log := &strings.Builder{}
+	vars := map[string]string{"ANTHROPIC_API_KEY": "test-key", "ANTHROPIC_BASE_URL": srv.URL}
+	f := &orchestratorFactory{
+		project: &Project{ID: "repo", Root: root, Manifest: &schema.Manifest{Name: "app"}, Gate: report.Configure(nil)},
+		cfg:     Config{Getenv: func(k string) string { return vars[k] }, Log: log, Clock: clock.New(), RefuseFork: noFork},
+	}
+	doc, fault := callReview(t, f.reviewChange, map[string]any{"project_id": "repo"})
+	require.Nil(t, fault)
+	require.Equal(t, false, doc["reviewed"], "%v", doc)
+	require.Contains(t, doc["summary"], "not a clean bill")
+	require.Len(t, doc["findings"], 1)
+	said := strings.Join(doc["notes"].([]string), "\n")
+	require.Contains(t, said, "because the model call failed with HTTP 429")
+	require.Contains(t, said, "Not reviewed: app/040.go")
+	require.NotContains(t, said, "words of the provider")
+	require.Contains(t, log.String(), "words of the provider")
 }

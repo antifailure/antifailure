@@ -834,6 +834,7 @@ func TestReview_AHiddenValueOfAFileThatIsLeftOutIsHidden(t *testing.T) {
 			}
 			client := &fakeClient{t: t, reply: "[]"}
 			caps := DefaultCaps
+			caps.MaxParts = 1
 			c.caps(&caps)
 			res, err := reviewed(t.Context(), client, fakeFileReader{content: texts}, nil, files, report.LevelWarn, caps)
 			require.NoError(t, err, name)
@@ -872,6 +873,7 @@ func TestReview_AValueThatStandsAgainHasItsFirstMark(t *testing.T) {
 	text, other := "AUTH_DISABLED=true\nPASSWORD=\"velvetOtter29\"\n# velvetOtter29 is old", `password := "velvetOtter29"`
 	client := &fakeClient{t: t, reply: "[]"}
 	caps := DefaultCaps
+	caps.MaxParts = 1
 	caps.MaxFiles = 1
 	_, err := reviewed(t.Context(), client, fakeFileReader{content: map[string]string{".env": text, "b.go": other}}, nil,
 		[]change.File{{Path: ".env", AddedLines: lines(text, 1, 2, 3)}, {Path: "b.go", AddedLines: lines(other, 1)}}, report.LevelWarn, caps)
@@ -935,6 +937,7 @@ func TestReview_AFileThatIsLeftOutLeavesNoPlace(t *testing.T) {
 	t.Parallel()
 	client := &fakeClient{t: t, reply: "[]"}
 	caps := DefaultCaps
+	caps.MaxParts = 1
 	caps.MaxFiles = 1
 	res, err := reviewed(t.Context(), client, fakeFileReader{content: map[string]string{"a.go": "a\nb", "b.go": `password := "velvetOtter29"`}}, nil,
 		[]change.File{{Path: "a.go", AddedLines: lines("a\nb", 1, 2)}, {Path: "b.go", AddedLines: lines(`password := "velvetOtter29"`, 1)}}, report.LevelWarn, caps)
@@ -950,6 +953,7 @@ func TestReview_AVeryLongFileTeachesItsNewLines(t *testing.T) {
 	long := added + "\ntoken := \"tulipOrchard31\"\n" + strings.Repeat("a := b\n", 1<<18)
 	client := &fakeClient{t: t, reply: "[]"}
 	caps := DefaultCaps
+	caps.MaxParts = 1
 	caps.MaxFiles = 1
 	login := "login(\"velvetOtter29\")\nlogin(\"tulipOrchard31\")"
 	res, err := reviewed(t.Context(), client, fakeFileReader{content: map[string]string{"a.go": login, "b.go": long}}, nil,
@@ -1171,6 +1175,7 @@ func TestReview_AHiddenValueIsNotInANote(t *testing.T) {
 	t.Parallel()
 	text := `password := "velvetOtter29"`
 	caps := DefaultCaps
+	caps.MaxParts = 1
 	caps.MaxFiles = 1
 	res, err := reviewed(t.Context(), &fakeClient{t: t, reply: "[]"}, nil, nil,
 		[]change.File{{Path: "a.go", AddedLines: lines(text+"\nx", 1, 2)}, {Path: "b/velvetOtter29.go", AddedLines: lines("x", 1)}}, report.LevelWarn, caps)

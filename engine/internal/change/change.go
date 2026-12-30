@@ -116,6 +116,9 @@ type File struct {
 	// review has no room for one, the application's own code was still read. The
 	// build, the pipeline and a script without an ending are Aside and not this.
 	MayWait bool
+	// MayLack reports a file that the project accepts at this path when the review
+	// has no room for it. It is read like any other when there is room.
+	MayLack bool
 
 	// Script and WasScript report a first line that starts with #!, now and before
 	// the change.

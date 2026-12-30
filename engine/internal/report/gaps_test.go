@@ -167,6 +167,8 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the migrations were not rehearsed, because --no-rehearsal was given", "../env/insights.go", "the migrations were not rehearsed, because --no-rehearsal was given"},
 		{"not read by the code review, because the name says test: a_test.go", "../env/leftout.go", "not read by the code review, because the name says test"},
 		{"not read by the code review, because the change is large and source in a folder of tests or documents comes last: test/a.go", "../review/review.go", "not read by the code review, because the change is large and source in a folder of tests or documents comes last"},
+		{"not read by the code review; the project accepts that for this file: gen/a.go", "../review/review.go", "not read by the code review; the project accepts that for this file: "},
+		{"the code review asked the model in 3 parts, each a call of its own, because the change is large", "../review/review.go", "the code review asked the model in %d parts, each a call of its own, because the change is large"},
 		{"not read, because change.rules on the base branch accepts it as it comes: vendor/x", "../env/leftout.go", "not read, because change.rules on the base branch accepts it as it comes"},
 		{"of a very large changed file at most the new lines were searched for secrets, so one that it has: a.go", "../review/review.go", "of a very large changed file at most the new lines were searched for secrets, "},
 		{"links to files that the checks read when they change: bin/run.sh to server/app.py", "../env/leftout.go", "links to files that the checks read when they change"},

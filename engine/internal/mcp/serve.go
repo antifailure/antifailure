@@ -477,6 +477,9 @@ func (f *orchestratorFactory) reviewChange(
 	res.Notes = append(res.Notes, unknown...)
 	meta.FilesReviewed = len(files)
 	meta.Held = meta.Held || slices.ContainsFunc(res.Notes, report.HoldsBack)
+	for _, failed := range res.Failed {
+		logReviewFailure(f.cfg.Log, failed)
+	}
 	if err != nil {
 		return foldReviewFailure(res, err, f.cfg.Log), meta, nil
 	}
@@ -491,13 +494,17 @@ func (f *orchestratorFactory) reviewChange(
 // ours to render into a result, so it goes, redacted, to the log on standard
 // error and the note carries a fixed sentence instead.
 func foldReviewFailure(res review.Result, err error, log io.Writer) review.Result {
-	if log != nil {
-		_, _ = fmt.Fprintf(log, "af mcp: review_change: %s\n", redact.New().String(err.Error()))
-	}
+	logReviewFailure(log, err)
 	res.Incomplete = true
 	res.Answered = false
 	res.Notes = append(res.Notes, reviewFailureNote(err))
 	return res
+}
+
+func logReviewFailure(log io.Writer, err error) {
+	if log != nil {
+		_, _ = fmt.Fprintf(log, "af mcp: review_change: %s\n", redact.New().String(err.Error()))
+	}
 }
 
 // reviewFailureNote is the note a failed model call leaves on the result. It is

@@ -162,6 +162,8 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^read by the code review with the \d+ lines around each added line, because the file is large: `), "the model was shown every added line, and the line names the file"},
 	{regexp.MustCompile(`^not read by the code review, because the name says test: `), "a test is not what a customer runs, and the line names it"},
 	{regexp.MustCompile(`^not read by the code review, because the change is large and source in a folder of tests or documents comes last: `), "the application's own code was read, and the line names the rest"},
+	{regexp.MustCompile(`^not read by the code review; the project accepts that for this file: `), "change.rules on the base branch names the file by its exact path"},
+	{regexp.MustCompile(`^the code review asked the model in \d+ parts, each a call of its own, because the change is large$`), "it says what the review cost, and a part without an answer has its own line"},
 	{regexp.MustCompile(`^not read, because change\.rules on the base branch accepts it as it comes: `), "the project takes it as it comes"},
 	{regexp.MustCompile(`^links to files that the checks read when they change: `), "what each leads to is read by itself, and the line names both"},
 	{regexp.MustCompile(`^code review skipped: no model key configured`), "the project has not set the review up"},

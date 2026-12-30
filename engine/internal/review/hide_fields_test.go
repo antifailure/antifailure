@@ -123,6 +123,7 @@ func TestReview_AFileThatCouldNotBeSearchedHoldsAndIsNamed(t *testing.T) {
 	known := redact.NewWithRules([]redact.Rule{{Name: "broken", Require: []string{"explode"}}})
 	content := map[string]string{"a.go": "seen()", "b.go": "explode()"}
 	caps := DefaultCaps
+	caps.MaxParts = 1
 	caps.MaxFiles = 1
 	for name, reader := range map[string]FileReader{"read": fakeFileReader{content: content}, "its lines": nil} {
 		client := &fakeClient{t: t, reply: "[]"}
@@ -313,6 +314,7 @@ func TestReview_AFileThatCouldNotBeReadHoldsAndIsNamed(t *testing.T) {
 	// The report names a very large one, and it holds nothing.
 	client := &fakeClient{t: t, reply: "[]"}
 	caps := DefaultCaps
+	caps.MaxParts = 1
 	caps.MaxFiles = 1
 	res, err := reviewed(t.Context(), client, fakeFileReader{content: map[string]string{"a.go": "seen()", "b.go": large}}, nil, []change.File{
 		{Path: "a.go", AddedLines: lines("seen()", 1)}, {Path: "b.go", AddedLines: lines("seen()", 1)},
@@ -358,6 +360,7 @@ func TestReview_AFileIsNamedForTheWorseOfItsTwoSides(t *testing.T) {
 	// A large new side leaves the old one holding the change.
 	client := &fakeClient{t: t, reply: "[]"}
 	caps := DefaultCaps
+	caps.MaxParts = 1
 	caps.MaxFiles = 1
 	reader := failing{fakeFileReader{content: map[string]string{"a.go": plain, "b.go": large}}, nil, nil, map[string]string{".npmrc": none}}
 	res, err := reviewed(t.Context(), client, reader, nil, []change.File{
@@ -387,6 +390,7 @@ func TestReview_AHiddenValueWithoutADigitIsFoundInQuotes(t *testing.T) {
 	} {
 		content := map[string]string{"a.go": c.text, "b.go": `password := "` + c.value + `"`}
 		caps := DefaultCaps
+		caps.MaxParts = 1
 		caps.MaxFiles = 1
 		client := &fakeClient{t: t, reply: "[]"}
 		_, err := reviewed(t.Context(), client, fakeFileReader{content: content}, nil, []change.File{

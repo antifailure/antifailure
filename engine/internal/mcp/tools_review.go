@@ -94,7 +94,8 @@ func newReviewChangeTool(p *Project, run reviewRunner) *Tool {
 		Description: "Have an AI model review your current diff and return the bugs it found " +
 			"in the lines you added. Call it while you edit, because it needs no app copy " +
 			"and builds nothing. It uses your AI model key, so each call sends your " +
-			"changed files to that provider. It looks for mistakes such as an off-by-one, " +
+			"changed files to that provider, a large change in up to four requests. It " +
+			"looks for mistakes such as an off-by-one, " +
 			"a nil value, a dropped error, a missed edge case, or new code that nothing " +
 			"calls. Each finding has a rule, a category, a level, a description, a fix " +
 			"and a file:line. An empty review is normal for a small, correct change. A " +
