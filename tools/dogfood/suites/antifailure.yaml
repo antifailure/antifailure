@@ -49,6 +49,7 @@ checks:
   - name: gate-tests
     description: The gates' own tests pass.
     command: ./gates.sh
+    env: [PLANTED_BUG]
     timeout: 10m
 
   - name: edition-boundary
