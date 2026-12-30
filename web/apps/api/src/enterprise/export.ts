@@ -525,6 +525,12 @@ export async function buildExport(
         why: 'an address that alerts go to is a credential. The Alerts page shows everything else about them',
       },
       {
+        what: 'the users, groups and identifiers your directory sent',
+        why:
+          'your identity provider has them. Everybody who is a member is under people. Closing an ' +
+          'account removes its link to the directory, and deleting the organization deletes the rest',
+      },
+      {
         what: 'session tokens',
         why: 'the same reason, and they expire anyway',
       },

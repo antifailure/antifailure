@@ -188,7 +188,7 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
           className="rounded-lg border border-rule bg-card px-3.5 py-3 text-[13px] leading-6 text-muted"
         >
           Check your mail. If {email} has an account here, a sign-in link is on its way. It works
-          for fifteen minutes.
+          for fifteen minutes. If nothing arrives, ask an administrator of your organization.
         </p>
         <div className="mt-4">
           <Button

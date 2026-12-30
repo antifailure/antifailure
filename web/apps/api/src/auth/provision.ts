@@ -241,7 +241,7 @@ export const STAYS_WHERE_IT_IS = [
   'organization_deletions', 'pr_generations', 'provider_budgets', 'provider_keys',
   'pull_requests', 'repositories', 'repository_group_members', 'repository_groups',
   'repository_setups', 'runs', 'runtime_commands', 'runtimes', 'scheduled_check_runs',
-  'scim_group_members', 'scim_groups', 'scim_resources', 'scim_tokens', 'sso_assertions_seen',
+  'scim_accounts', 'scim_group_members', 'scim_groups', 'scim_resources', 'scim_tokens', 'sso_assertions_seen',
   'sso_break_glass_codes', 'sso_connection_secrets', 'sso_connections', 'sso_domains',
   'sso_login_states', 'teardown_requests', 'verdicts', 'workload_evidence',
   'workload_route_metrics', 'workload_run_results', 'workload_runs',

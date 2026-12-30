@@ -13,6 +13,8 @@
 
 import { after, before, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { sql } from '@antifailure/db'
+import { hashInvitationToken } from '../src/enterprise/invitations.ts'
 import {
   available,
   callProcedure,
@@ -436,6 +438,66 @@ describe(
         })
         assert.equal(accepted.status, 400)
         assert.match(((await accepted.json()) as { error: string }).error, /expired/)
+      })
+
+      describe('one that makes an owner', () => {
+        async function accept(token: string) {
+          const joiner = await signInWithNoOrganization(h)
+          const answer = await h.fetch('/auth/invitation/accept', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              cookie: joiner.cookie,
+              'x-antifailure-csrf': joiner.csrfToken,
+            },
+            body: JSON.stringify({ token }),
+          })
+          const members = await h.admin<{ role: string }[]>`
+            SELECT role::text AS role FROM members WHERE org_id = ${org.orgId} AND user_id = ${joiner.userId}`
+          return { status: answer.status, text: await answer.text(), role: members[0]?.role ?? null }
+        }
+
+        it('works while the sender is an owner', async () => {
+          const sender = await signInAs(h, org, 'owner', 'sender')
+          const { token } = await invite(sender, 'boss@example.test', 'owner')
+          const { status, role } = await accept(token)
+          assert.deepEqual([status, role], [200, 'owner'])
+        })
+
+        for (const [now, change] of [
+          ['has another role now', (id: string) => h.admin`
+            UPDATE members SET role = 'admin' WHERE org_id = ${org.orgId} AND user_id = ${id}`],
+          ['has left', (id: string) => h.admin`
+            DELETE FROM members WHERE org_id = ${org.orgId} AND user_id = ${id}`],
+          ['is no longer known', (id: string) => h.admin`
+            UPDATE invitations SET invited_by = NULL WHERE invited_by = ${id}`],
+        ] as const) {
+          it(`is refused when the sender ${now}, and stays open`, async () => {
+            const sender = await signInAs(h, org, 'owner', 'sender')
+            const { token, id } = await invite(sender, 'boss@example.test', 'owner')
+            await change(sender.userId)
+            const { status, text, role } = await accept(token)
+            assert.deepEqual([status, role], [400, null])
+            assert.match(text, /not an owner any more.*Ask an owner of the organization to send a new one/)
+            const [row] = await h.admin`SELECT accepted_at FROM invitations WHERE id = ${id}`
+            assert.equal(row!.accepted_at, null)
+          })
+        }
+
+        it('is refused by the database as well, and so is another role than the one invited', async () => {
+          const sender = await signInAs(h, org, 'owner', 'sender')
+          const person = await signInWithNoOrganization(h)
+          const boss = await invite(sender, 'boss@example.test', 'owner')
+          const plain = await invite(sender, 'plain@example.test', 'member')
+          await h.admin`UPDATE members SET role = 'admin' WHERE org_id = ${org.orgId} AND user_id = ${sender.userId}`
+          const join = (token: string, role: string) => h.pool.withoutTenant((db) => db.execute(sql`
+            INSERT INTO members (org_id, user_id, role, source)
+            VALUES (${org.orgId}::uuid, ${person.userId}::uuid, ${role}::member_role, 'invitation')
+            ON CONFLICT DO NOTHING`), { invitationTokenHash: hashInvitationToken(token) })
+          await assert.rejects(join(boss.token, 'owner'))
+          await assert.rejects(join(plain.token, 'admin'))
+          await join(plain.token, 'member')
+        })
       })
 
       it('a token nobody was given reaches nothing, and says the same thing as a used one', async () => {
@@ -937,6 +999,7 @@ describe(
           assert.ok(entry.what.length > 0 && entry.why.length > 0)
         }
         assert.ok(doc.notIncluded.some((e) => e.what === 'the history of each check'))
+        assert.ok(doc.notIncluded.some((e) => /directory sent/.test(e.what)))
 
         const [entry] = await h.admin<{ action: string }[]>`
           SELECT action FROM audit_entries WHERE org_id = ${org.orgId}
@@ -988,6 +1051,8 @@ describe(
         const [row] = await h.admin<{ name: string | null; github_login: string }[]>`
           SELECT name, github_login FROM users WHERE id = ${member.userId}`
 
+        await h.admin`INSERT INTO scim_resources (org_id, user_id, user_name, external_id)
+          VALUES (${org.orgId}, ${member.userId}, 'leaving@example.test', 'their-id')`
         // Something they did, so there is an audit entry pointing at the row.
         await callProcedure(h, member, 'environments.teardown', 'mutation', { envId: org.envId })
 
@@ -998,6 +1063,11 @@ describe(
         assert.equal(closed.closed, true)
         assert.equal(closed.sessionsRevoked, 1)
         assert.ok(closed.kept.some((k) => /audit log/.test(k)))
+        const [tied] = await h.admin`SELECT
+          (SELECT count(*)::int FROM scim_accounts WHERE user_id = ${member.userId}) AS rows,
+          (SELECT count(*)::int FROM scim_resources WHERE user_id = ${member.userId}) AS entries,
+          (SELECT count(*)::int FROM scim_resources WHERE org_id = ${org.orgId}) AS kept`
+        assert.deepEqual({ ...tied }, { rows: 0, entries: 0, kept: 1 })
 
         const [user] = await h.admin<{
           github_id: string | null

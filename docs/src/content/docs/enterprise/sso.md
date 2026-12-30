@@ -126,6 +126,11 @@ claims.
 A role set by hand here is not overwritten by the directory. Somebody promoted
 in this product stays promoted.
 
+Somebody your organization removed who signs in again gets a new account, because
+the assertion does not show that it is the same person. An address that your
+[directory](/docs/enterprise/scim#when-an-address-is-used-again) took from a user is
+refused with `AF-EE-SSO-004` until the directory has a user with it again.
+
 Just-in-time provisioning respects your seat count. When the seats are full the
 addition is refused with `AF-EE-004` and **nothing is removed**. A product that
 made room by evicting somebody would be turning a billing question into an

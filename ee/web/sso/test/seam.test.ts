@@ -22,8 +22,11 @@
 
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { acsPost, available, cookieFrom, dropOrg, seedOrg, start, type Harness, type Org } from './harness.ts'
+import { signInAs } from '../../../../web/apps/api/test/harness.ts'
+import { acceptInvitation } from '../../../../web/apps/api/src/enterprise/invitations.ts'
+import { issueSession } from '../../../../web/apps/api/src/auth/session.ts'
 import { buildResponse, cleanupIdps, sign } from './idp.ts'
 
 const hasDatabase = await available()
@@ -141,13 +144,15 @@ describe('the seam between single sign-on and SCIM', { skip: hasDatabase ? false
 
   it('reuses the same account when the directory brings them back', async () => {
     // The ordering that used to fork the row: deprovision, then a sign-in.
-    // Legitimate this time, because the directory has reactivated them.
+    // Legitimate this time, because the directory has reactivated them, and its
+    // identifier says that it is the same person.
     const email = `seam-two@${org.domain}`
     const created = await expect(await scim('/scim/v2/Users', {
       method: 'POST',
       body: JSON.stringify({
         schemas: ['urn:ietf:params:scim:schemas:core:2.0:User'],
         userName: email,
+        externalId: 'seam-two',
         emails: [{ value: email, primary: true }],
         active: true,
       }),
@@ -177,6 +182,276 @@ describe('the seam between single sign-on and SCIM', { skip: hasDatabase ? false
     const revoked = await rows(email)
     assert.equal(revoked.members, 0, 'the membership survived a deprovision')
     assert.equal(revoked.live, 0, 'the person still holds a live session after being deprovisioned')
+  })
+
+  it('signs in to the new account of an entry that never had an identifier and came back', async () => {
+    const email = `seam-three@${org.domain}`
+    const created = await expect(await scim('/scim/v2/Users', { method: 'POST', body: JSON.stringify({
+      schemas: ['urn:ietf:params:scim:schemas:core:2.0:User'], userName: email, active: true }) }), 201)
+    const { id } = (await created.json()) as { id: string }
+    const old = (await rows(email)).users[0]!.id
+    await expect(await deactivate(id), 200)
+    await expect(await setActive(id, true), 200)
+    const [entry] = await h.admin<{ user_id: string }[]>`SELECT user_id FROM scim_resources WHERE id = ${id}`
+    assert.notEqual(entry!.user_id, old)
+    await expect(await h.request(`/sso/saml/${org.handle}/acs`, acsPost(assertionFor(email))), 302)
+    const sessions = await h.admin<{ user_id: string }[]>`
+      SELECT user_id FROM sessions WHERE user_id IN (${old}, ${entry!.user_id}) AND revoked_at IS NULL`
+    assert.deepEqual(sessions.map((s) => s.user_id), [entry!.user_id])
+    const after = await rows(email)
+    assert.deepEqual([after.users.length, after.members], [2, 1])
+  })
+
+  it('gives somebody new with a used address their own account when they sign in before the directory names them', async () => {
+    const email = `seam-reused@${org.domain}`
+    const create = async (externalId: string) => {
+      const answer = await expect(await scim('/scim/v2/Users', { method: 'POST', body: JSON.stringify({
+        schemas: ['urn:ietf:params:scim:schemas:core:2.0:User'], userName: email, externalId, active: true }) }), 201)
+      const { id } = (await answer.json()) as { id: string }
+      const [entry] = await h.admin<{ user_id: string }[]>`SELECT user_id FROM scim_resources WHERE id = ${id}`
+      return { id, account: entry!.user_id }
+    }
+    const old = await create('one')
+    await expect(await scim(`/scim/v2/Users/${old.id}`, { method: 'DELETE' }), 204)
+    await expect(await h.request(`/sso/saml/${org.handle}/acs`, acsPost(assertionFor(email))), 302)
+    const [here] = await h.admin<{ user_id: string }[]>`
+      SELECT m.user_id FROM members m JOIN users u ON u.id = m.user_id WHERE m.org_id = ${org.orgId} AND u.email = ${email}`
+    assert.notEqual(here!.user_id, old.account)
+    // The directory comes second and finds the account that is in use.
+    assert.equal((await create('two')).account, here!.user_id)
+    assert.equal((await rows(email)).members, 1)
+  })
+
+  it('lets somebody work whose entry came back without its identifier, and get their GitHub account back', async () => {
+    const boss = await signInAs(h as never, org as never, 'owner')
+    const email = `seam-${randomUUID().slice(0, 8)}@${org.domain}`
+    const [person] = await h.admin<{ id: string }[]>`
+      INSERT INTO users (github_id, github_login, email, name)
+      VALUES (${randomInt(1e9, 2e9)}, ${email.split('@')[0]!}, ${email}, 'Person') RETURNING id`
+    await h.admin`INSERT INTO members (org_id, user_id, role, source) VALUES (${org.orgId}, ${person!.id}, 'member', 'manual')`
+    const seats = async () => Number((await h.admin<{ n: string }[]>`
+      SELECT count(*) AS n FROM members WHERE org_id = ${org.orgId}`)[0]!.n)
+    const here = async () => (await h.admin<{ id: string }[]>`
+      SELECT u.id FROM users u JOIN members m ON m.user_id = u.id
+      WHERE m.org_id = ${org.orgId} AND u.email = ${email} ORDER BY u.created_at`).map((r) => r.id)
+    const body = (extra: object) => JSON.stringify({
+      schemas: ['urn:ietf:params:scim:schemas:core:2.0:User'], userName: email, active: true, ...extra })
+    const before = await seats()
+    const created = await expect(await scim('/scim/v2/Users', { method: 'POST', body: body({ externalId: 'one' }) }), 201)
+    const { id } = (await created.json()) as { id: string }
+    assert.deepEqual(await here(), [person!.id])
+    await expect(await deactivate(id), 200)
+    await expect(await scim(`/scim/v2/Users/${id}`, { method: 'PUT', body: body({}) }), 200)
+    const [own, ...more] = await here()
+    assert.ok(own && own !== person!.id)
+    assert.deepEqual([more.length, await seats()], [0, before])
+
+    const acs = await expect(await h.request(`/sso/saml/${org.handle}/acs`, acsPost(assertionFor(email))), 302)
+    const [session] = await h.admin<{ user_id: string }[]>`
+      SELECT user_id FROM sessions WHERE user_id IN (${own}, ${person!.id}) AND revoked_at IS NULL`
+    assert.equal(session!.user_id, own)
+    assert.ok(cookieFrom(acs))
+    assert.deepEqual([await here(), await seats()], [[own], before], 'signing in adds nobody')
+
+    const ask = (route: string, input: object) => h.request(`/trpc/${route}`, { method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: boss.cookie, 'x-antifailure-csrf': boss.csrfToken },
+      body: JSON.stringify(input) })
+    const invite = async (address: string) => {
+      const answer = await ask('invitations.create', { email: address, role: 'member' })
+      return (await answer.json()) as { result?: { data: { link: string } }; error?: { message: string } }
+    }
+    const bringBack = async () => {
+      const sent = await invite(`other-${randomUUID().slice(0, 8)}@home.test`)
+      const link = new URL(sent.result!.data.link)
+      const token = link.searchParams.get('token')!
+      const accepted = await acceptInvitation(h.pool, h.clock, { token, userId: person!.id })
+      assert.equal(accepted.alreadyMember, false)
+      assert.deepEqual((await here()).sort(), [person!.id, own].sort())
+      assert.equal(await seats(), before + 1, 'two members take two seats')
+    }
+    const update = async () =>
+      expect(await scim(`/scim/v2/Users/${id}`, { method: 'PUT', body: body({ displayName: 'Person' }) }), 200)
+    assert.match((await invite(email)).error!.message, /already a member/)
+
+    // An administrator can take the GitHub account out again, and it stays out.
+    await bringBack()
+    await expect(await ask('members.remove', { githubLogin: email.split('@')[0]! }), 200)
+    await update()
+    assert.deepEqual([await here(), await seats()], [[own], before])
+
+    // The directory goes on without an error, and takes both away when they leave.
+    await bringBack()
+    await issueSession(h.pool, h.clock, { method: 'github', userId: person!.id, orgId: org.orgId })
+    await update()
+    assert.equal((await here()).length, 2)
+    await expect(await deactivate(id), 200)
+    assert.deepEqual([await here(), await seats()], [[], before - 1])
+    const [open] = await h.admin<{ n: string }[]>`SELECT count(*) AS n FROM sessions
+      WHERE user_id IN (${own}, ${person!.id}) AND org_id = ${org.orgId} AND revoked_at IS NULL`
+    assert.equal(Number(open!.n), 0)
+  })
+
+  for (const how of ['renamed', 'removed and let in again'] as const) {
+    it(`does not sign anybody in to the account of somebody who had the address before (${how})`, async () => {
+      const email = `seam-${randomUUID().slice(0, 8)}@${org.domain}`
+      const moved = `seam-${randomUUID().slice(0, 8)}@${org.domain}`
+      const [old] = await h.admin<{ id: string }[]>`
+        INSERT INTO users (github_id, github_login, email, name)
+        VALUES (${randomInt(1e9, 2e9)}, ${email.split('@')[0]!}, ${email}, 'Old') RETURNING id`
+      const join = () => h.admin`
+        INSERT INTO members (org_id, user_id, role, source) VALUES (${org.orgId}, ${old!.id}, 'member', 'manual')`
+      const signIn = (address: string) => h.request(`/sso/saml/${org.handle}/acs`, acsPost(assertionFor(address)))
+      const accounts = async (address: string) => (await h.admin<{ id: string }[]>`
+        SELECT u.id FROM users u JOIN members m ON m.user_id = u.id
+        WHERE m.org_id = ${org.orgId} AND u.email = ${address} ORDER BY u.created_at`).map((r) => r.id)
+      const sessions = async (id: string) => Number((await h.admin<{ n: string }[]>`
+        SELECT count(*) AS n FROM sessions WHERE user_id = ${id}`)[0]!.n)
+      const create = async () => {
+        const answer = await expect(await scim('/scim/v2/Users', { method: 'POST', body: JSON.stringify({
+          schemas: ['urn:ietf:params:scim:schemas:core:2.0:User'], userName: email, active: true }) }), 201)
+        return ((await answer.json()) as { id: string }).id
+      }
+      await join()
+      const entry = await create()
+      await expect(await signIn(email), 302)
+      assert.equal(await sessions(old!.id), 1, 'the entry points at the account')
+
+      if (how === 'renamed') {
+        await expect(await scim(`/scim/v2/Users/${entry}`, { method: 'PATCH', body: JSON.stringify({
+          schemas: ['urn:ietf:params:scim:api:messages:2.0:PatchOp'],
+          Operations: [{ op: 'replace', path: 'userName', value: moved }] }) }), 200)
+      } else {
+        await expect(await scim(`/scim/v2/Users/${entry}`, { method: 'DELETE' }), 204)
+        await join()
+      }
+      const refused = await signIn(email)
+      assert.equal(refused.status, 403)
+      const body = (await refused.json()) as { code: string; error: string }
+      assert.equal(body.code, 'AF-EE-SSO-004')
+      assert.match(body.error, /ask an administrator to add/)
+
+      if (how === 'renamed') {
+        // Somebody else gets the address, and their account keeps its own.
+        const from = `seam-${randomUUID().slice(0, 8)}@home.test`
+        const [other] = await h.admin<{ id: string }[]>`
+          INSERT INTO users (github_id, github_login, email, name)
+          VALUES (${randomInt(1e9, 2e9)}, ${from.split('@')[0]!}, ${from}, 'Other') RETURNING id`
+        const [theirs] = await h.admin<{ id: string }[]>`
+          INSERT INTO scim_resources (org_id, user_id, user_name) VALUES (${org.orgId}, ${other!.id}, ${email}) RETURNING id`
+        await expect(await signIn(email), 302)
+        assert.deepEqual([await sessions(old!.id), await sessions(other!.id)], [1, 0])
+        const [own] = (await accounts(email)).filter((id) => id !== old!.id)
+        await expect(await scim(`/scim/v2/Users/${theirs!.id}`, { method: 'DELETE' }), 204)
+        await h.admin`DELETE FROM users WHERE id IN (${own!}, ${other!.id})`
+      }
+
+      await create()
+      await expect(await signIn(email), 302)
+      const next = (await accounts(email)).filter((id) => id !== old!.id)
+      assert.equal(next.length, 1)
+      assert.deepEqual([await sessions(old!.id), await sessions(next[0]!)], [1, 1])
+
+      if (how !== 'renamed') return
+      // The renamed person gets in with their new address, and out with their entry.
+      await expect(await signIn(moved), 302)
+      const [own] = await accounts(moved)
+      assert.ok(own && own !== old!.id)
+      await expect(await deactivate(entry), 200)
+      assert.deepEqual([await accounts(moved), await accounts(email)], [[], next])
+    })
+  }
+
+  it('signs in to the account the directory names when another one has the address too', async () => {
+    const email = `seam-${randomUUID().slice(0, 8)}@${org.domain}`
+    const created = await expect(await scim('/scim/v2/Users', { method: 'POST', body: JSON.stringify({
+      schemas: ['urn:ietf:params:scim:schemas:core:2.0:User'], userName: email, active: true }) }), 201)
+    const { id } = (await created.json()) as { id: string }
+    const [stray] = await h.admin<{ id: string }[]>`
+      INSERT INTO users (github_id, github_login, email, name, created_at)
+      VALUES (${randomInt(1e9, 2e9)}, ${email.split('@')[0]!}, ${email}, 'Stray', '2020-01-01') RETURNING id`
+    await h.admin`INSERT INTO members (org_id, user_id, role, source) VALUES (${org.orgId}, ${stray!.id}, 'member', 'manual')`
+    await expect(await h.request(`/sso/saml/${org.handle}/acs`, acsPost(assertionFor(email))), 302)
+    const used = await h.admin<{ user_id: string }[]>`
+      SELECT user_id FROM sessions WHERE user_id IN (SELECT id FROM users WHERE email = ${email})`
+    const [entry] = await h.admin<{ user_id: string }[]>`SELECT user_id FROM scim_resources WHERE id = ${id}`
+    assert.deepEqual(used.map((r) => r.user_id), [entry!.user_id])
+  })
+
+  it('gives somebody who comes back without an entry an account of their own', async () => {
+    const email = `seam-${randomUUID().slice(0, 8)}@${org.domain}`
+    const signIn = () => h.request(`/sso/saml/${org.handle}/acs`, acsPost(assertionFor(email)))
+    await expect(await signIn(), 302)
+    const [first] = (await rows(email)).users
+    await h.admin`DELETE FROM members WHERE org_id = ${org.orgId} AND user_id = ${first!.id}`
+    await expect(await signIn(), 302)
+    const after = await rows(email)
+    assert.deepEqual([after.users.length, after.members], [2, 1])
+  })
+
+  it('leaves one owner when one steps down and the directory removes the other at the same moment', async () => {
+    const [made] = await h.admin<{ id: string }[]>`
+      INSERT INTO organizations (slug, name, plan) SELECT ${`owners-${randomUUID().slice(0, 8)}`}, 'Owners', plan
+      FROM organizations WHERE id = ${org.orgId} RETURNING id`
+    const team = { orgId: made!.id }
+    try {
+      const steps = await signInAs(h as never, team as never, 'owner')
+      const leaves = await signInAs(h as never, team as never, 'owner')
+      const bearer = `afs_${randomBytes(24).toString('base64url')}`
+      await h.admin`INSERT INTO scim_tokens (org_id, name, token_hash, prefix)
+        VALUES (${team.orgId}, 'owners', ${createHash('sha256').update(bearer, 'utf8').digest()}, ${bearer.slice(0, 10)})`
+      const [entry] = await h.admin<{ id: string }[]>`INSERT INTO scim_resources (org_id, user_id, user_name)
+        VALUES (${team.orgId}, ${leaves.userId}, 'leaves@home.test') RETURNING id`
+      const [self] = await h.admin`SELECT github_login FROM users WHERE id = ${steps.userId}`
+      let both!: Promise<Response[]>
+      await h.admin.begin(async (tx) => {
+        await tx`SELECT 1 FROM members WHERE org_id = ${team.orgId} FOR UPDATE`
+        both = Promise.all([
+          h.request('/trpc/members.setRole', { method: 'POST',
+            headers: { 'content-type': 'application/json', cookie: steps.cookie, 'x-antifailure-csrf': steps.csrfToken },
+            body: JSON.stringify({ githubLogin: self!.github_login, role: 'member' }) }),
+          h.request(`/scim/v2/Users/${entry!.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${bearer}` } }),
+        ])
+        for (let i = 0; ; i++) {
+          const [w] = await h.admin`SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`
+          if (w!.n >= 2) break
+          assert.ok(i < 200, 'the two never waited')
+          await new Promise((r) => setTimeout(r, 25))
+        }
+      })
+      const [stepped, removed] = (await both).map((r) => r.status)
+      assert.ok((stepped === 200 && removed === 403) || (stepped === 400 && removed === 204), `${stepped} ${removed}`)
+      const [left] = await h.admin`SELECT count(*)::int AS n FROM members WHERE org_id = ${team.orgId} AND role = 'owner'`
+      assert.equal(left!.n, 1)
+    } finally {
+      await dropOrg(h, team.orgId)
+    }
+  })
+
+  it('makes one account when a sign-in and the directory name somebody new at the same moment', async () => {
+    const email = `seam-both@${org.domain}`
+    let both!: Promise<Response[]>
+    // Neither can write an account before both have looked for one.
+    await h.admin.begin(async (tx) => {
+      await tx`LOCK TABLE users IN SHARE MODE`
+      both = Promise.all([
+        h.request(`/sso/saml/${org.handle}/acs`, acsPost(assertionFor(email))),
+        scim('/scim/v2/Users', { method: 'POST', body: JSON.stringify({
+          schemas: ['urn:ietf:params:scim:schemas:core:2.0:User'], userName: email, active: true }) }),
+      ])
+      for (let i = 0; ; i++) {
+        const [w] = await h.admin`SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`
+        if (w!.n >= 2) break
+        assert.ok(i < 200, 'the two never waited')
+        await new Promise((r) => setTimeout(r, 25))
+      }
+    })
+    const [signedIn, created] = await both
+    await expect(signedIn!, 302)
+    await expect(created!, 201)
+    const { users, members } = await rows(email)
+    assert.deepEqual([users.length, members], [1, 1])
   })
 
   it('does not adopt an account that belongs to another organisation', async () => {
