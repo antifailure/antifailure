@@ -200,6 +200,11 @@ the masking rules, and when a service runs a published image. Well known images 
 beside an application, such as `postgres`, `redis` or `axllent/mailpit`, do not count. For
 any other image that this project does not make, set `external: true` under its build.
 
+Such defects are listed under "Could not be checked", because nobody knows whether your
+change made them. The report gives the reason once. When nothing else is wrong, its first line
+is "Could not tell if this is ready to merge", and the check does not pass. Look at each one
+and decide. The next run compares again if the reason is gone.
+
 A seed can use any file of your change, so what it does is tried. The seed as it was
 before the change fills two databases of its own, and the seed as it is now fills a third.
 They are compared with each other. This happens only when something would fail the check,
@@ -240,7 +245,7 @@ starts, or one written in another language, is not noticed. Run it from its sour
 Migrations that your app runs by itself do not count as a change of the data. When the
 seed runs a new migration, they do.
 
-The report says which of them it was, and every defect counts as it did before.
+The report says which of them it was.
 
 When no file that git tracks differs from the base, and there is no new one, no
 page is reached. In a pipeline this needs the name of the branch the change goes

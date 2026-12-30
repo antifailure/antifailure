@@ -450,6 +450,10 @@ func gateError(f report.Finding) error {
 		// that reported that as a verification failure would be claiming to
 		// have found something it never looked at.
 		if strings.HasPrefix(f.Rule, uiinspect.RulePrefix) {
+			if f.NotChecked {
+				// Nobody knows whether the change made it, so it is no failed check.
+				return aferrors.Coded(aferrors.AFAGT007, "detail", f.Title+". "+f.Detail)
+			}
 			return aferrors.Coded(aferrors.AFAGT026, "check", "the interface", "detail", f.Title+". "+f.Detail)
 		}
 		if f.Rule == servicehealth.RuleNotChecked {

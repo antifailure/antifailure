@@ -59,6 +59,10 @@ type Question struct {
 // whether the target branch has one, it is a warning. Every other kind is something
 // that does not work, and then nobody can tell whether the change is ready. Neither is
 // held against the change, because that would blame it for what may be older.
+//
+// This is for a target branch that was asked. When it was not, because the change can
+// decide what it would show, a defect of any kind can be the change's own, and none is
+// only a warning.
 var looks = map[string]bool{
 	"page_overflow": true, "text_clipped": true, "text_truncated": true, "text_overlap": true,
 	"low_contrast": true, "small_target": true, "unnamed_control": true, "focus_invisible": true,
@@ -110,7 +114,10 @@ func ignoreRules(cfg *schema.UI) []schema.UIIgnore {
 // problems to fix.
 func weighed(r *Report, f Finding) (level report.Level, said string, open bool) {
 	level, said = weighedBy(r, f)
-	return level, said, f.Before != nil && f.Before.Before == BeforeUnknown && (!looks[f.Kind] || aside(r, f.Before))
+	if f.Before == nil {
+		return level, said, r.NotCompared != ""
+	}
+	return level, said, f.Before.Before == BeforeUnknown && (!looks[f.Kind] || aside(r, f.Before))
 }
 
 // aside is whether an answer has one of the two reasons. That another finding is new
@@ -126,13 +133,35 @@ func weighedBy(r *Report, f Finding) (report.Level, string) {
 	case f.Before == nil && r.NotCompared == "":
 		return report.LevelFail, ""
 	case f.Before == nil:
-		return report.LevelFail, " It may be older than this change. The target branch was not asked, because " + r.NotCompared + "."
+		return report.LevelFail, " Nobody knows whether this change made it, because the target branch was not asked."
 	case f.Before.Before == BeforeSeen:
 		return report.LevelWarn, " It was there before this change. The same check on the same page shows it on the target branch too."
 	case f.Before.Before == BeforeNotSeen:
 		return report.LevelFail, " It is new: " + f.Before.Why + "."
 	}
 	return report.LevelWarn, " Whether the target branch has it too is not known, because " + f.Before.Why + "."
+}
+
+// NotAsked says once why no finding could be looked for on the target branch, and what
+// to do about it. The findings themselves only say that it was so, because one reason
+// holds for all of them. It is empty when the target branch was asked, and when there
+// was nothing to ask about.
+func NotAsked(r *Report) []report.Unfinished {
+	if r == nil {
+		return nil
+	}
+	var out []report.Unfinished
+	for _, one := range append([]*Report{r}, r.Also...) {
+		if one.NotCompared == "" {
+			continue
+		}
+		said := report.Unfinished{Check: report.ComparisonNotMade, Reason: one.NotCompared +
+			". Look at each problem and decide whether this change made it. The next run compares again if this reason is gone."}
+		if !slices.Contains(out, said) {
+			out = append(out, said)
+		}
+	}
+	return out
 }
 
 // DecodeAnswers reads what the runner says of the questions it was given. A

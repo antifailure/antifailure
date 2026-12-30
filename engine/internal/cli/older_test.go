@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 )
@@ -101,4 +102,81 @@ func TestOlderProblemSurvivesAStoppedTask(t *testing.T) {
 	require.True(t, json.Valid(b.Bytes()))
 	require.Contains(t, b.String(), "Pay did nothing")
 	require.Contains(t, b.String(), context.Canceled.Error())
+}
+
+// One harmless change to the manifest got 29 problems to fix and "Not ready to merge".
+// Nobody had looked whether they were there before. It is no pass either.
+func TestAProblemNobodyComparedIsNeitherReadyNorTheChangesOwn(t *testing.T) {
+	const tell, not = "### Antifailure: Could not tell if this is ready to merge", "### Antifailure: Not ready to merge"
+	uncompared, taskFailed, checkFailed := gateError(report.Finding{Rule: "ui.x", NotChecked: true}),
+		aferrors.Coded(aferrors.AFAGT002, "workflow", "buy"), gateError(report.Finding{Rule: "ui.x"})
+	require.NotEqual(t, exitOf(uncompared), exitOf(checkFailed))
+	defect := func(kind, page string) uiinspect.Finding {
+		return uiinspect.Finding{Kind: kind, URL: page, Severity: "defect", Detail: "Seen."}
+	}
+	looks, broken := defect("low_contrast", "/a"), defect("dead_control", "/b")
+	many := []uiinspect.Finding{}
+	for i := range 29 {
+		many = append(many, defect([]string{"low_contrast", "dead_control"}[i%2], fmt.Sprintf("/page%d", i)))
+	}
+	for _, reason := range []string{
+		"the change touches the manifest, antifailure.yaml",
+		"the test data is not the same: the seed as it is now fills public.users differently than before the change",
+		"nobody can tell whether the test data is the same: the old seed did not run",
+	} {
+		for name, c := range map[string]struct {
+			found       []uiinspect.Finding
+			task        string
+			other       []report.Finding
+			first, says string
+			exit        error
+		}{
+			"looks wrong":            {found: []uiinspect.Finding{looks}, first: tell, says: "1 problem was found, and nobody knows whether this change made it. This is not a pass.", exit: uncompared},
+			"does not work":          {found: []uiinspect.Finding{broken}, first: tell, says: "1 problem was found, and nobody knows whether this change made it. This is not a pass.", exit: uncompared},
+			"many":                   {found: many, first: tell, says: "29 problems were found, and nobody knows whether this change made them. This is not a pass.", exit: uncompared},
+			"many and a failed task": {found: many, task: report.VerdictFail, first: not, says: "1 task failed.", exit: taskFailed},
+			"many and a known one": {found: many, other: []report.Finding{{Rule: "ui.page_lost", Level: report.LevelFail, Title: "Gone"}},
+				first: not, says: "1 problem to fix.", exit: checkFailed},
+		} {
+			t.Run(name+", "+reason, func(t *testing.T) {
+				ui := &uiinspect.Report{Verdict: "fail", NotCompared: reason, Findings: c.found}
+				run := report.Run{Declared: 1, Workflows: []report.Workflow{{Name: "buy", Verdict: report.VerdictPass}}}
+				if c.task != "" {
+					run.Workflows[0].Verdict = c.task
+				}
+				fs := uiinspect.Findings(ui, nil, report.Configure(nil))
+				run.Findings = append(interfaceResult{report: ui, findings: fs}.apply(withRedactor(), &run, nil), c.other...)
+				require.Equal(t, exitOf(c.exit), exitOf(ciExit(run)))
+				require.NotZero(t, exitOf(ciExit(run)))
+
+				comment := run.Comment()
+				lines := strings.Split(comment[strings.Index(comment, "### "):], "\n")
+				require.Equal(t, c.first, lines[0])
+				require.Equal(t, c.says, lines[2])
+				above, _, _ := strings.Cut(comment, "<details>")
+				require.Equal(t, 1, strings.Count(comment, report.AsText(reason)), "the reason is said once")
+				problems, open, ok := strings.Cut(above, "**Could not be checked")
+				require.True(t, ok, above)
+				require.NotContains(t, problems, "ui.low_contrast")
+				require.NotContains(t, problems, "ui.dead_control")
+				require.Contains(t, open, report.AsText(reason))
+				require.Equal(t, len(c.found), strings.Count(open, "Nobody knows whether this change made it"))
+				require.NotContains(t, comment, "Older problems")
+
+				var b bytes.Buffer
+				e := checkEnv(t, &b)
+				rep := &env.TestReport{UI: ui, UIFindings: fs}
+				if c.task != "" {
+					rep.Failed, rep.Results = 1, []env.WorkflowResult{{Workflow: "buy"}}
+					rep.Results[0].Outcome.Verdict = report.VerdictFail
+				}
+				err := finishTest(e, nil, &checked{Test: rep, Run: run})
+				require.Equal(t, exitOf(c.exit), exitOf(err), "af test ends as af ci does")
+				printed := unwrapped(b.String())
+				require.Equal(t, 1, strings.Count(printed, reason))
+				_, shown, _ := strings.Cut(printed, "Interface")
+				require.NotContains(t, shown, SymbolFail+" ", "none of them is known to be the change's")
+			})
+		}
+	}
 }

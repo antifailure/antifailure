@@ -415,14 +415,16 @@ func (r Run) Counts() (fail, warn int) {
 	return fail, warn
 }
 
-// Worst names the exit code, so it considers only findings that count.
+// Worst names the exit code, so it considers only findings that count. At one level,
+// what was found wrong comes before what nobody could tell.
 func (r Run) Worst() (Finding, bool) {
 	best, found := Finding{}, false
 	for _, f := range r.Findings {
 		if f.Level == LevelIgnore || f.Level == LevelWarn && f.Older {
 			continue
 		}
-		if !found || findingRank(f.Level) < findingRank(best.Level) {
+		if !found || findingRank(f.Level) < findingRank(best.Level) ||
+			f.Level == best.Level && couldNotLook(best) && !couldNotLook(f) {
 			best, found = f, true
 		}
 	}

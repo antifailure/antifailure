@@ -60,6 +60,9 @@ func TestEveryGapHasARow(t *testing.T) {
 		{gapUnfinished, couldNotTell, with(func(r *Run) {
 			r.Unfinished = []Unfinished{{Check: "Every page at phone width", Reason: "time ran out"}}
 		}), "1 check that did not finish"},
+		{gapNotCompared, couldNotTell, with(func(r *Run) {
+			r.Unfinished = []Unfinished{{Check: ComparisonNotMade, Reason: "the change touches the manifest"}}
+		}), "the comparison with the target branch"},
 		{gapNeverRan, couldNotTell, with(func(r *Run) { r.Declared = 3 }), "2 tasks that never ran"},
 		{gapNoWorkflow, couldNotTell, Run{}, "your app, because no task ran"},
 		{gapWorkflow, couldNotTell, with(func(r *Run) { r.Workflows = append(r.Workflows, Workflow{Name: "b", Verdict: "blocked"}) }), "1 task that did not reach an answer"},

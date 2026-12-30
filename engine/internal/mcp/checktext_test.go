@@ -25,7 +25,7 @@ func TestTextFor_EveryRuleInTheCodeHasWordsOfItsOwn(t *testing.T) {
 func TestGapTexts_CoverEveryKind(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{
-		report.GapSkipped, report.GapStopped, report.GapUnfinished, report.GapNeverRan, report.GapNoWorkflow,
+		report.GapSkipped, report.GapStopped, report.GapUnfinished, report.GapNotCompared, report.GapNeverRan, report.GapNoWorkflow,
 		report.GapWorkflow, report.GapFlaky, report.GapCheck, report.GapInvariant, report.GapLoad, report.GapExploration,
 		report.GapMasking, report.GapChaos, report.GapFault, report.GapFinding, report.GapNote,
 		report.GapOldRunner,
@@ -33,7 +33,7 @@ func TestGapTexts_CoverEveryKind(t *testing.T) {
 		require.NotEmpty(t, gapTexts[kind].says, kind)
 		require.NotEmpty(t, gapTexts[kind].do, kind)
 	}
-	require.Len(t, gapTexts, 17)
+	require.Len(t, gapTexts, 18)
 }
 
 func TestPlaceOf_KeepsTheUsefulPlaces(t *testing.T) {
