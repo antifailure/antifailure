@@ -298,7 +298,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	// any fixed age and an age-only sweep would kill it mid-build.
 	p.sweepCandidates(ctx)
 
-	candidate := fmt.Sprintf("af-candidate-%d", p.clock.Now().UnixNano())
+	candidate := fmt.Sprintf("af-candidate-%d", clock.Stamp(p.clock))
 	img := p.imageFor(spec.Version)
 	// Registered before the start, so that a sweep in this process cannot
 	// remove the candidate this refresh is about to create. Deferred so that
@@ -487,7 +487,7 @@ func (p *Provider) sweepCandidates(ctx context.Context) {
 // Each condition guards against a different way of killing a refresh that is
 // still running, so dropping any one of them reintroduces that failure.
 func (p *Provider) candidateAbandoned(c container.Summary, now time.Time) bool {
-	name := strings.TrimSpace(dockerutil.FirstName(c.Names))
+	name, _, _ := strings.Cut(strings.TrimSpace(dockerutil.FirstName(c.Names)), anotherAttempt)
 	if _, inflight := p.inflight.Load(name); inflight {
 		return false
 	}
