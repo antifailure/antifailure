@@ -34,6 +34,7 @@ type ExploreSession = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 
   & Partial<Pick<Session, 'sameAddressLink' | 'elsewhere' | 'refused' | 'startExploring'>>;
 import { signIn, credentialsOf, type Persona } from './login.ts';
 import type { InboxSource } from './inbox.ts';
+import { leadsOut, saysOf, SIGN_OUT } from './names.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { Seeded } from './random.ts';
 import {
@@ -283,7 +284,7 @@ export interface Observation {
  * were left alone.
  */
 export const DESTRUCTIVE: readonly RegExp[] = [
-  /^(sign out|log out|logout|sign off)$/i,
+  SIGN_OUT,
   /\b(delete|destroy|erase|wipe)\b/i,
   // What is ended may stand a few words further on: "Cancel your current plan". A
   // menu or a panel that is closed ends nothing.
@@ -369,6 +370,8 @@ export class Explorer {
   readonly #findings: Finding[] = [];
   readonly #missing: string[] = [];
   readonly #refused = new Set<string>();
+  /** alone is every control that something else than its name says to leave alone, by page. */
+  readonly #alone = new Set<string>();
 
   #reached = false;
 
@@ -464,6 +467,7 @@ export class Explorer {
     const seen = this.#controlsAt.get(url) ?? [];
     for (const control of snapshot.controls) {
       if (!seen.includes(control)) seen.push(control);
+      if (endsBy(snapshot, control) !== undefined) this.#alone.add(`${url}|${control}`);
     }
     this.#controlsAt.set(url, seen);
 
@@ -739,11 +743,11 @@ export class Explorer {
   }
 
   /** refuse records a control the exploration would not press. */
-  refuse(control: string, url: string): void {
+  refuse(control: string, url: string, by = control): void {
     if (this.#refused.has(control)) return;
     this.#refused.add(control);
     this.#missing.push(
-      `Did not press "${control}" on ${url}: it looks like it destroys state, and an exploration ` +
+      `Did not press "${control}" on ${url}${otherwise(control, by)}: it looks like it destroys state, and an exploration ` +
       `must not remove the thing the rest of the run would have looked at.`,
     );
   }
@@ -813,7 +817,7 @@ export class Explorer {
   /** offered is every control at a URL an exploration is willing to press,
    *  whether or not it has pressed it yet. */
   #offered(url: string): string[] {
-    return (this.#controlsAt.get(url) ?? []).filter((c) => !destructive(c));
+    return (this.#controlsAt.get(url) ?? []).filter((c) => !destructive(c) && !this.#alone.has(`${url}|${c}`));
   }
 
   #candidates(url: string): string[] {
@@ -856,6 +860,15 @@ export class Explorer {
 export function destructive(control: string): boolean {
   return DESTRUCTIVE.some((p) => p.test(control));
 }
+
+/** endsBy is what says that a control is to be left alone: its name, anything else it
+ *  is called, or the address it leads to. Undefined when nothing does. */
+export function endsBy(snapshot: Pick<Snapshot, 'also'>, control: string): string | undefined {
+  return saysOf(snapshot, control).find((said) => destructive(said) || leadsOut(said));
+}
+/** otherwise tells a reader what the name of a control that was left alone does not. */
+export const otherwise = (control: string, by: string): string =>
+  (by === control ? '' : by.startsWith('/') ? `, which leads to ${by.split('?')[0]}` : `, which is also called "${by}"`);
 
 /** signature is a page's shape, for deciding whether anything changed.
  *
@@ -1090,7 +1103,8 @@ export async function pursue(
     // chosen, so the report names every destructive control the exploration
     // walked past rather than only the ones it happened to reach for.
     for (const control of before.controls) {
-      if (destructive(control)) explorer.refuse(control, before.url);
+      const by = endsBy(before, control);
+      if (by !== undefined) explorer.refuse(control, before.url, by);
     }
     if (explorer.observe(before, step)) {
       record(`The page now says the goal is met: ${before.url}`, before.url);

@@ -10,6 +10,7 @@
 import { destructive } from '../explore.ts';
 import type { BrowserContext, Locator, Page as PWPage, Request } from 'playwright';
 import { DESTRUCTIVE } from '../explore.ts';
+import { naming, SIGNS_OUT, type Naming } from '../names.ts';
 import { answerWithin, PageSilent } from './limit.ts';
 
 export interface Control {
@@ -23,7 +24,8 @@ export interface Control {
   readonly away: boolean;
   readonly href: string;
   /** alone is another name it has, a title or an icon's, that says it destroys
-   *  something, so that it is left alone although the first name is harmless. */
+   *  something, or an address it leads to that signs out, so that it is left alone
+   *  although the first name is harmless. */
   readonly alone?: string;
 }
 
@@ -50,16 +52,9 @@ type WithHelper = typeof globalThis & { __af?: Helper };
 const HARM = DESTRUCTIVE.map((r) => ({ source: r.source, flags: r.flags }));
 
 /** helper runs in the page and stays self contained. */
-function helper(harm: readonly { readonly source: string; readonly flags: string }[]): void {
+function helper(harm: readonly { readonly source: string; readonly flags: string }[], out: { readonly source: string; readonly flags: string }, { name, names, leads }: Naming): void {
   const w = window as unknown as WithHelper;
   if (w.__af) return;
-  const tidy = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
-  const name = (e: Element): string => {
-    const by = tidy((e.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' '));
-    const own = e as HTMLInputElement;
-    return by || tidy(e.getAttribute('aria-label')) || tidy(own.labels?.[0]?.innerText) || tidy(own.innerText) || (/^(?:submit|button|reset)$/.test(own.type ?? '') ? tidy(own.value) : '')
-      || tidy([...e.querySelectorAll('img[alt], svg title')].map((i) => i.getAttribute('alt') ?? i.textContent).join(' ')) || tidy(e.getAttribute('title'));
-  };
   // The tab that is open often says so in its class alone. It counts when one of the
   // same kind stands beside it and does not have the word: a button that is always
   // "active" says nothing about what is chosen.
@@ -85,7 +80,7 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
       const role: Control['role'] = as === 'tab' ? 'tab' : as === 'switch' ? 'switch' : as?.startsWith('menuitem') ? 'item' : link && as !== 'button' ? 'link' : 'button';
       const key = `${role}|${says}`; const nth = counts.get(key) ?? 0; counts.set(key, nth + 1);
       const same = link && e.href.split('#')[0] === location.href.split('#')[0];
-      const alone = harms(says) ? undefined : names(e).find(harms);
+      const alone = harms(says) ? undefined : names(e).find(harms) ?? (signsOut(e) ? leads(e) : undefined);
       out.push({ e, c: {
         ...(alone ? { alone } : {}),
         name: says, role, nth, href: link ? e.href : '',
@@ -96,8 +91,8 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
     }
     return out;
   };
+  const signsOut = (e: Element) => new RegExp(out.source, out.flags).test(leads(e));
   const harms = (n: string) => harm.some((h) => new RegExp(h.source, h.flags).test(n));
-  const names = (e: Element) => [tidy(e.getAttribute('aria-label')), ...(e.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => tidy(id && document.getElementById(id)?.textContent)), tidy((e as HTMLElement).innerText), tidy(e.getAttribute('title')), ...[...e.querySelectorAll('img[alt], svg title')].map((i) => tidy(i.getAttribute('alt') ?? i.textContent)), name(e)].filter((n, i, all) => n && all.indexOf(n) === i);
   // What code and icons say, in the words the names are held to and in those of icons.
   // deleteRow, delete-row and DELETE_ROW are the same words.
   const ENDS = /delete|destroy|remove|revoke|trash|\b(?:bin|garbage|disable|power)\b|\b(?:erase|wipe|purge|discard|archive|cancel|deactivate|reset|logout|signout|logoff|signoff)|\b(?:log|sign) (?:out|off)\b/i;
@@ -132,6 +127,7 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
     e.setAttribute('data-af-held', own); if (!bad) held.set(own, { e, names: all.join('\n'), picture: looks.picture });
     return { mark: own, names: all, harms: bad, opens: e.matches('summary, [aria-expanded], [aria-haspopup]'), drawn: looks };
   };
+  const never = (e: Element) => names(e).some(harms) || signsOut(e);
   const af: Helper = { name, list, judge, drawn, may: false };
   // A page draws itself again whenever it likes, also between the moment a control
   // is judged and the moment it is pressed. So the press itself is looked at as it
@@ -145,7 +141,7 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
     const other = !!was && (was.e !== now || names(was.e).join('\n') !== was.names || (was.names === '' && drawn(was.e).picture !== was.picture));
     const bare = !!now && names(now).length === 0 && drawn(now).harms;
     const jump = c instanceof HTMLAnchorElement && c.hash !== '' && c.href.split('#')[0] === location.href.split('#')[0];
-    if (other || (!af.may && (bare || (!!c && !jump && names(c).some(harms))))) {
+    if (other || (!af.may && (bare || (!!c && !jump && never(c))))) {
       ev.preventDefault(); ev.stopImmediatePropagation();
       (w as unknown as { __afEffect?: boolean }).__afEffect = true; now?.setAttribute('data-af-refused', '');
       return;
@@ -156,6 +152,9 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
   for (const k of ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'click', 'keydown']) addEventListener(k, guard, { capture: true, passive: false });
   Object.defineProperty(w, '__af', { value: af, enumerable: false });
 }
+
+/** HELPER is the script that puts it on a page. */
+const HELPER = `(${helper})(${JSON.stringify(HARM)}, ${JSON.stringify({ source: SIGNS_OUT.source, flags: SIGNS_OUT.flags })}, (${naming})())`;
 
 const pending = new WeakMap<PWPage, Map<Request, number>>();
 /** Had is what a page was told: when the last answer came, and which questions it had
@@ -173,7 +172,7 @@ const whole = (r: Request) => `${r.method()} ${r.url()} ${r.postData() ?? ''}`.r
 /** equip prepares a context before its first page: the helper above, and a count
  *  of the requests each page is still waiting for. */
 export async function equip(context: BrowserContext): Promise<void> {
-  await context.addInitScript(helper, HARM);
+  await context.addInitScript({ content: HELPER });
 }
 export function follow(pw: PWPage): void {
   if (pending.has(pw)) return;
@@ -214,7 +213,7 @@ export async function answered(pw: PWPage, limitMs: number, endless: Set<string>
 }
 
 /** help puts the helper above on a page that was opened without it. */
-export const help = (pw: PWPage): Promise<void> => pw.evaluate(helper, HARM);
+export const help = (pw: PWPage): Promise<void> => pw.evaluate<undefined>(HELPER);
 
 /** controls is everything on the page that can be pressed, as listed once, without
  *  what another of its names says is not to be pressed. */
@@ -340,7 +339,7 @@ export async function mayEnd(pw: PWPage): Promise<void> { await help(pw); await 
 /** find is the control that was listed, on this page as it is now. It is marked
  *  rather than described, so there is no second description to disagree. */
 export async function find(pw: PWPage, want: { readonly name: string; readonly role?: Control['role']; readonly nth?: number }): Promise<Locator> {
-  await pw.evaluate(helper, HARM);
+  await help(pw);
   const mark = String(++marks);
   const ok = await pw.evaluate(({ want, mark }) => {
     const same = (window as unknown as WithHelper).__af!.list().filter((x) => x.c.name === want.name && (want.role ? x.c.role === want.role : x.c.role !== 'link'));

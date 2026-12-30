@@ -13,6 +13,7 @@ import type { Request as PWRequest, Response as PWResponse } from 'playwright';
 import * as nodePath from 'node:path';
 import type { Page } from './login.ts';
 import type { Snapshot } from './workflow.ts';
+import { PRESSABLE, withNames } from './names.ts';
 import type { SessionBundle } from './inbox.ts';
 import { applySessionBundle } from './sessionstore.ts';
 import { FramePump, type LiveSink } from './live.ts';
@@ -1107,6 +1108,16 @@ export class Session {
             await link.first().click({ timeout: 10_000, noWaitAfter: true });
             return;
           }
+          // An icon drawn by a font is a letter in the name the browser gives, so
+          // neither of them finds "Users" there. The snapshot called it that, so what
+          // the snapshot meant is pressed.
+          const meant = (await pw.evaluateHandle<Element>(withNames(({ name }, all: string, source: string, flags: string) =>
+            [...document.querySelectorAll(all)].find((e) => e.checkVisibility() && new RegExp(source, flags).test(name(e))) ?? null,
+          PRESSABLE, control.source, control.flags))).asElement();
+          if (meant) {
+            await meant.click({ timeout: 10_000, noWaitAfter: true });
+            return;
+          }
           // Falls back to anything with that accessible name, which covers the
           // div somebody made into a button. Failing here rather than guessing
           // at a selector keeps the failure honest.
@@ -1247,11 +1258,13 @@ export class Session {
       name: string; type: string; filled: boolean; required: boolean;
     }[]));
 
-    const interactive = await pw.evaluate(() => {
+    type Interactive = Required<Pick<Snapshot, 'controls' | 'unnamed' | 'submits' | 'also'>>;
+    const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads }, pressable: string) => {
       const out: string[] = [];
+      const also = new Map<string, string[]>();
       let unnamed = 0;
-      const add = (s: string | null | undefined) => {
-        const name = (s ?? '').trim();
+      const add = (el: Element) => {
+        const name = called(el);
         if (!name) {
           // An icon button with no label, a link whose only child is an image
           // with no alt text. A screen reader announces nothing here and
@@ -1260,10 +1273,14 @@ export class Session {
           unnamed++;
           return;
         }
-        if (name.length < 60 && !out.includes(name)) out.push(name);
+        if (name.length >= 60) return;
+        if (!out.includes(name)) out.push(name);
+        // Two controls with one name are one to whoever presses by name, so what
+        // either of them says counts.
+        const more = [...names(el), leads(el)].filter((n) => n && n !== name);
+        if (more.length > 0) also.set(name, [...new Set([...(also.get(name) ?? []), ...more])]);
       };
-      for (const el of document.querySelectorAll(
-        'button, a[href], [role="button"], [role="link"], input[type="submit"]')) {
+      for (const el of document.querySelectorAll(pressable)) {
         // Only what a person could press. A control that is not rendered, the
         // mobile menu button a desktop layout hides with display: none, was
         // offered here anyway, and pressing it could never work: the role
@@ -1275,8 +1292,7 @@ export class Session {
         // planner chooses from did not.
         if (typeof (el as HTMLElement).checkVisibility === 'function'
           && !(el as HTMLElement).checkVisibility()) continue;
-        add(el.getAttribute('aria-label') ?? el.getAttribute('title')
-          ?? el.textContent ?? (el as HTMLInputElement).value);
+        add(el);
       }
       // Which of those controls submits a form, by name.
       //
@@ -1293,12 +1309,12 @@ export class Session {
         const input = el as HTMLInputElement;
         if (input.disabled) continue;
         if (typeof input.checkVisibility === 'function' && !input.checkVisibility()) continue;
-        const name = (el.getAttribute('aria-label') ?? el.getAttribute('title')
-          ?? el.textContent ?? input.value ?? '').trim();
+        const name = called(el);
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
-      return { controls: out, unnamed, submits };
-    }).catch(unlessSilent({ controls: [] as string[], unnamed: 0, submits: [] as string[] }));
+      // From entries, because a control may be called "__proto__".
+      return { controls: out, unnamed, submits, also: Object.fromEntries(also) };
+    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], unnamed: 0, submits: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known
@@ -1314,6 +1330,7 @@ export class Session {
       fields,
       controls: interactive.controls,
       submits: interactive.submits,
+      also: interactive.also,
       unnamed: interactive.unnamed,
       text,
       status: this.#lastStatus,
