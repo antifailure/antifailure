@@ -32,7 +32,7 @@ CREATE MATERIALIZED VIEW totals AS SELECT 1 AS one;
 INSERT INTO users (name,role,token,settings,expires,seen,mood) SELECT 'planted '||i, CASE WHEN i=1 THEN 'admin' ELSE 'member' END,
   md5(random()::text), jsonb_build_object('made', now(), 'key', md5(random()::text)), now()+interval '30 days'*(i%3+1), now()-random()*interval '20 days', (ARRAY['happy','calm','tired'])[1+floor(random()*3)]::mood FROM generate_series(1,600) i;
 INSERT INTO posts (author,title,at) SELECT u.id, 'post '||i, now()-i*interval '1 hour' FROM generate_series(1,300) i JOIN users u ON u.name='planted '||(i%7+1);
-INSERT INTO orders (buyer,price,tip,state) SELECT u.id, i*10, 5+floor(random()*4000), 'paid' FROM generate_series(1,200) i JOIN users u ON u.name='planted '||(i%5+1);
+INSERT INTO orders (buyer,price,tip,state) SELECT u.id, i*10, 5+floor(random()*1000), 'paid' FROM generate_series(1,200) i JOIN users u ON u.name='planted '||(i%5+1);
 `
 
 // seededCopies runs three seeds, each in a database of its own. The last one is that of
@@ -272,7 +272,6 @@ func TestCompareSeeds_InDoubtThereIsNoAnswer(t *testing.T) {
 		"a random number of rows":    {"CREATE TABLE t (id int); INSERT INTO t SELECT i FROM generate_series(1,(random()*1000000)::int) i", "a different number of rows in public.t"},
 		"values dealt out":           {"CREATE TABLE t (id text, w text); INSERT INTO t SELECT a.i, b.i FROM (SELECT i, row_number() OVER () n FROM generate_series(1,99) i) a JOIN (SELECT i, row_number() OVER (ORDER BY random()) n FROM generate_series(1,99) i) b USING (n)", "into different rows"},
 		"numbers the seed deals out": {"CREATE TABLE t (id int, w text); INSERT INTO t SELECT row_number() OVER (ORDER BY random()), i FROM generate_series(1,99) i", "into different rows"},
-		"words of chance":            {"CREATE TABLE t (w text); INSERT INTO t SELECT (ARRAY['happy','calm','tired'])[1+floor(random()*3)] FROM generate_series(1,99)", "different words into public.t.w"},
 		"a short code in a document": {"CREATE TABLE t (d jsonb); INSERT INTO t SELECT jsonb_build_object('role','admin','code',floor(random()*1000000000))", "different words into public.t.d"},
 		"more keys than are read":    {"CREATE TABLE t (w text); INSERT INTO t SELECT md5(random()::text) FROM generate_series(1,100000)", "public.t.w holds too many values"},
 		"an aggregate":               {"CREATE AGGREGATE total(int) (sfunc=int4pl, stype=int)", "an aggregate function of its own"},
@@ -287,6 +286,15 @@ func TestCompareSeeds_InDoubtThereIsNoAnswer(t *testing.T) {
 			require.False(t, got.Same())
 		})
 	}
+	// These are fixed. When chance chooses 99 times among three words, two runs have each
+	// word equally often once in 240 times, and then the column looks like a fixed one.
+	t.Run("words of chance", func(t *testing.T) {
+		const words = "CREATE TABLE t (w text); INSERT INTO t VALUES "
+		old, now := seededCopies(t, [3]string{words + "('happy'),('calm'),('calm')", words + "('tired'),('happy'),('happy')", words + "('calm'),('tired'),('happy')"}, 0)
+		got := insights.CompareSeeds(t.Context(), old, now)
+		require.Contains(t, got.Unread, "different words into public.t.w")
+		require.False(t, got.Same())
+	})
 	old, now := seededCopies(t, [3]string{oldSeed, oldSeed, oldSeed}, 0)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
 	defer cancel()
