@@ -53,9 +53,8 @@ func TestOnlyWhatTheTargetBranchShowsTooIsLetOff(t *testing.T) {
 	}
 }
 
-// What only looks wrong is a warning. It is open only when another finding holds the change
-// or when it did not show again.
-func TestWhatLooksWrongAndWasNotComparedIsOpenForTwoReasons(t *testing.T) {
+// What only looks wrong is a warning. It is open only when another finding holds the change.
+func TestWhatLooksWrongAndWasNotComparedIsOpenForOneReason(t *testing.T) {
 	first := func(aside uiinspect.Aside, other uiinspect.Before) report.Finding {
 		r := answered("low_contrast", uiinspect.BeforeUnknown)
 		r.Findings[0].Before.Aside = aside
@@ -73,8 +72,6 @@ func TestWhatLooksWrongAndWasNotComparedIsOpenForTwoReasons(t *testing.T) {
 		open  bool
 	}{
 		{uiinspect.AsideOther, uiinspect.BeforeNotSeen, true},
-		{uiinspect.AsideNotAgain, uiinspect.BeforeNotSeen, true},
-		{uiinspect.AsideNotAgain, uiinspect.BeforeSeen, true},
 		// Nothing in this report is new, so nothing else holds the change.
 		{uiinspect.AsideOther, uiinspect.BeforeSeen, false},
 		{uiinspect.AsideOther, uiinspect.BeforeUnknown, false},
@@ -88,15 +85,25 @@ func TestWhatLooksWrongAndWasNotComparedIsOpenForTwoReasons(t *testing.T) {
 	}
 	// An answer is not set aside, whatever else it says.
 	r := answered("uncaught_error", uiinspect.BeforeNotSeen)
-	r.Findings[0].Before.Aside = uiinspect.AsideNotAgain
+	r.Findings[0].Before.Aside = uiinspect.AsideOther
 	got := uiinspect.Findings(r, nil, report.Configure(nil))
 	require.Equal(t, report.LevelFail, got[0].Level)
 	require.False(t, got[0].NotChecked)
 }
 
+// The runner is told which findings only look wrong, because those need more to be new.
+func TestTheQuestionSaysWhatOnlyLooksWrong(t *testing.T) {
+	r := &uiinspect.Report{Findings: []uiinspect.Finding{finding("dead_control", "defect", "/a"), finding("layout_shift", "defect", "/b")}}
+	for i, want := range []string{`{"key":"0","ask":{"kind":"x"}}`, `{"key":"1","ask":{"kind":"x"},"looks":true}`} {
+		r.Findings[i].Ask = json.RawMessage(`{"kind":"x"}`)
+		got, err := json.Marshal(uiinspect.Ask(r, i))
+		require.NoError(t, err)
+		require.Equal(t, want, string(got))
+	}
+}
+
 func TestTheReasonForSettingAsideIsRead(t *testing.T) {
-	got := uiinspect.DecodeAnswers([]byte(`{"answers":[{"key":"1","answer":"no answer","why":"x","aside":"did not show again"},{"key":"2","answer":"no answer","why":"x","aside":"another is new"},{"key":"3","answer":"no answer","why":"x"}]}`))
-	require.Equal(t, uiinspect.AsideNotAgain, got["1"].Aside)
+	got := uiinspect.DecodeAnswers([]byte(`{"answers":[{"key":"2","answer":"no answer","why":"x","aside":"another is new"},{"key":"3","answer":"no answer","why":"x"}]}`))
 	require.Equal(t, uiinspect.AsideOther, got["2"].Aside)
 	require.Empty(t, got["3"].Aside)
 }

@@ -11,7 +11,7 @@ check.
 | Verdict | Means | Exit code |
 | --- | --- | --- |
 | `pass` | Everything asked, nothing found. | 0 |
-| `warn` | A real finding about this change that does not stop the merge. | 0 |
+| `warn` | Something is worth a look and does not stop the merge. | 0 |
 | `flaky` | A workflow passed only sometimes. | 0 |
 | `blocked` | The runner or the environment could not evaluate something. | 0, unless every workflow was |
 | `unverified` | A workflow ran and proved nothing either way. | 0, unless every workflow was |
@@ -77,15 +77,19 @@ policy:
 That reports the fact and exits zero, and the choice is in the manifest where
 somebody can see it, rather than being a silence nobody chose.
 
-## Warn is a real finding
+## A warning does not stop the merge
 
-`warn` is the middle level: something true about this change that is not worth
-blocking a merge over. A migration that rewrites a table of four hundred rows
+`warn` is the middle level: something is worth a look, and not worth blocking a
+merge over. A migration that rewrites a table of four hundred rows
 is worth a line in the comment and is not worth stopping a release for.
 
 The report lists a page problem under **Older problems** when the same check
 finds it on that page on the target branch too. It does not count as a warning
 or affect the verdict.
+
+This change is not always the cause of a warning. A page can move only now and then, or
+the target branch could not be asked about it. The warning then says how often it showed
+on each side, or why nobody could compare it.
 
 Which findings warn and which fail is yours to set. Nothing about the split is
 hardcoded.

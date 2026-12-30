@@ -577,8 +577,8 @@ const (
 	VerdictFail = "fail"
 	// VerdictFlaky is a workflow that passed only sometimes.
 	VerdictFlaky = "flaky"
-	// VerdictWarn is a real finding about the change that does not stop the
-	// merge. It is the level "pass, warning, or block" always described and
+	// VerdictWarn is a finding that is worth a look and does not stop the merge.
+	// The change is not always its cause. It is the level "pass, warning, or block" always described and
 	// the engine could not produce.
 	VerdictWarn = "warn"
 	// VerdictBlocked is the runner or the environment failing to evaluate

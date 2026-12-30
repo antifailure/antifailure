@@ -3,6 +3,7 @@ package uiinspect
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -31,28 +32,32 @@ const (
 type Answer struct {
 	Before Before
 	Why    string
-	// Aside is one of the two reasons for which what only looks wrong, and has no
-	// answer, is said with what could not be checked.
+	// Aside is the reason for which what only looks wrong, and has no answer, is said
+	// with what could not be checked.
 	Aside Aside
 }
 
 // Aside is such a reason.
 type Aside string
 
-const (
-	// AsideOther is a finding nobody asked about, because another one was already
-	// known to be new. That one stops the change. When it is gone or ignored, this
-	// one is asked about in the next run.
-	AsideOther Aside = "another is new"
-	// AsideNotAgain is one that did not show in two more looks at this change.
-	AsideNotAgain Aside = "did not show again"
-)
+// AsideOther is a finding nobody asked about, because another one was already known to
+// be new. That one stops the change. When it is gone or ignored, this one is asked about
+// in the next run.
+const AsideOther Aside = "another is new"
 
 // Question is a finding of this report, to be looked for elsewhere. Ask holds raw
 // addresses and names from the page. It goes to the runner and nowhere else.
 type Question struct {
 	Key string          `json:"key"`
 	Ask json.RawMessage `json:"ask"`
+	// Looks is whether the finding only looks wrong. Then it is new only when it
+	// shows each time this change is looked at again.
+	Looks bool `json:"looks,omitempty"`
+}
+
+// Ask is the question about the finding at place i.
+func Ask(r *Report, i int) Question {
+	return Question{Key: strconv.Itoa(i), Ask: r.Findings[i].Ask, Looks: looks[r.Findings[i].Kind]}
 }
 
 // looks are the kinds a person sees and can work around. When nobody can say
@@ -117,13 +122,13 @@ func weighed(r *Report, f Finding) (level report.Level, said string, open bool) 
 	if f.Before == nil {
 		return level, said, r.NotCompared != ""
 	}
-	return level, said, f.Before.Before == BeforeUnknown && (!looks[f.Kind] || aside(r, f.Before))
+	return level, said, f.Before.Before == BeforeUnknown && (!looks[f.Kind] || otherIsNew(r, f.Before))
 }
 
-// aside is whether an answer has one of the two reasons. That another finding is new
-// has to be so in this very report.
-func aside(r *Report, a *Answer) bool {
-	return a.Aside == AsideNotAgain || a.Aside == AsideOther && slices.ContainsFunc(r.Findings, func(f Finding) bool {
+// otherIsNew is whether an answer is missing because another finding is new. That has to
+// be so in this very report.
+func otherIsNew(r *Report, a *Answer) bool {
+	return a.Aside == AsideOther && slices.ContainsFunc(r.Findings, func(f Finding) bool {
 		return f.Before != nil && f.Before.Before == BeforeNotSeen
 	})
 }

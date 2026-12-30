@@ -144,7 +144,7 @@ export interface UIJobDoc {
    *  it again. Absent when the runtime cannot, and the report says so. */
   readonly outage?: { readonly url: string; readonly token: string };
   /** asks are findings to look for again, and then nothing else is inspected. */
-  readonly asks?: readonly { readonly key: string; readonly ask: Ask }[];
+  readonly asks?: readonly { readonly key: string; readonly ask: Ask; readonly looks?: boolean }[];
   /** again is where to have this change looked at again, for a finding the target
    *  branch did not show. The engine does it in a run of its own, under the rules
    *  of the environment the change is in. */

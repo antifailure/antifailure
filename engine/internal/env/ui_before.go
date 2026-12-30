@@ -71,7 +71,7 @@ func (t *targetBranch) ask(
 	var asks []uiinspect.Question
 	for _, i := range blocking {
 		if len(rep.Findings[i].Ask) > 0 {
-			asks = append(asks, uiinspect.Question{Key: strconv.Itoa(i), Ask: rep.Findings[i].Ask})
+			asks = append(asks, uiinspect.Ask(rep, i))
 		}
 	}
 	answers, why := map[string]uiinspect.Answer{}, t.failed

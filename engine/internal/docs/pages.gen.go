@@ -2535,11 +2535,11 @@ check, and it is removed afterwards.
 
 | The target branch | The check |
 | --- | --- |
-| Shows the same defect, on the same page and screen, in the same situation | Listed under [Older problems](/docs/concepts/verdicts#warn-is-a-real-finding) |
+| Shows the same defect, on the same page and screen, in the same situation | Listed under [Older problems](/docs/concepts/verdicts#a-warning-does-not-stop-the-merge) |
 | Has no such page or control | Fails, and says that it is new |
 | Does not show it in two looks, and your change shows it in two more | Fails, and says that it is new |
-| Does not show it, and your change shows it in one of two more looks | Two more looks at the target branch decide |
-| Does not show it, and your change does not show it again either | Listed under "Could not be checked", with what was seen. It does not fail the check |
+| Does not show it, and your change shows it in one of two more looks | Two more looks at the target branch decide. If it is not there either, something that does not work fails the check. Something that only looks wrong is a warning that says how often it showed on each side |
+| Does not show it, and your change does not show it again either | Something that does not work is listed under "Could not be checked". Something that only looks wrong is a warning that says how often it showed on each side |
 | Shows the same defect, and your change makes it a good deal worse | Counts as new |
 | Shows some of the things a finding names | Only the others count, and the report names them |
 | Could not be asked, or not within two minutes | Something that does not work is listed under "Could not be checked", so the check does not pass. Something that only looks wrong is a warning. Both say why |
@@ -5064,7 +5064,7 @@ check.
 | Verdict | Means | Exit code |
 | --- | --- | --- |
 | ` + "`" + `pass` + "`" + ` | Everything asked, nothing found. | 0 |
-| ` + "`" + `warn` + "`" + ` | A real finding about this change that does not stop the merge. | 0 |
+| ` + "`" + `warn` + "`" + ` | Something is worth a look and does not stop the merge. | 0 |
 | ` + "`" + `flaky` + "`" + ` | A workflow passed only sometimes. | 0 |
 | ` + "`" + `blocked` + "`" + ` | The runner or the environment could not evaluate something. | 0, unless every workflow was |
 | ` + "`" + `unverified` + "`" + ` | A workflow ran and proved nothing either way. | 0, unless every workflow was |
@@ -5130,15 +5130,19 @@ policy:
 That reports the fact and exits zero, and the choice is in the manifest where
 somebody can see it, rather than being a silence nobody chose.
 
-## Warn is a real finding
+## A warning does not stop the merge
 
-` + "`" + `warn` + "`" + ` is the middle level: something true about this change that is not worth
-blocking a merge over. A migration that rewrites a table of four hundred rows
+` + "`" + `warn` + "`" + ` is the middle level: something is worth a look, and not worth blocking a
+merge over. A migration that rewrites a table of four hundred rows
 is worth a line in the comment and is not worth stopping a release for.
 
 The report lists a page problem under **Older problems** when the same check
 finds it on that page on the target branch too. It does not count as a warning
 or affect the verdict.
+
+This change is not always the cause of a warning. A page can move only now and then, or
+the target branch could not be asked about it. The warning then says how often it showed
+on each side, or why nobody could compare it.
 
 Which findings warn and which fail is yours to set. Nothing about the split is
 hardcoded.

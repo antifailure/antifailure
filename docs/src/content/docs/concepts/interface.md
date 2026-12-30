@@ -172,11 +172,11 @@ check, and it is removed afterwards.
 
 | The target branch | The check |
 | --- | --- |
-| Shows the same defect, on the same page and screen, in the same situation | Listed under [Older problems](/docs/concepts/verdicts#warn-is-a-real-finding) |
+| Shows the same defect, on the same page and screen, in the same situation | Listed under [Older problems](/docs/concepts/verdicts#a-warning-does-not-stop-the-merge) |
 | Has no such page or control | Fails, and says that it is new |
 | Does not show it in two looks, and your change shows it in two more | Fails, and says that it is new |
-| Does not show it, and your change shows it in one of two more looks | Two more looks at the target branch decide |
-| Does not show it, and your change does not show it again either | Listed under "Could not be checked", with what was seen. It does not fail the check |
+| Does not show it, and your change shows it in one of two more looks | Two more looks at the target branch decide. If it is not there either, something that does not work fails the check. Something that only looks wrong is a warning that says how often it showed on each side |
+| Does not show it, and your change does not show it again either | Something that does not work is listed under "Could not be checked". Something that only looks wrong is a warning that says how often it showed on each side |
 | Shows the same defect, and your change makes it a good deal worse | Counts as new |
 | Shows some of the things a finding names | Only the others count, and the report names them |
 | Could not be asked, or not within two minutes | Something that does not work is listed under "Could not be checked", so the check does not pass. Something that only looks wrong is a warning. Both say why |
