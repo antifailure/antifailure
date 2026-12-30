@@ -32209,7 +32209,9 @@ lines that were hidden and the files that the reviewer left out. When a value th
 a secret was hidden on a line that the change wrote, that line could not be reviewed, so
 the change is not called ready. In source code, a hidden value that is only the name
 under which the code looks up a secret, a message such as ` + "`" + `Password is required` + "`" + `, or the
-` + "`" + `...` + "`" + ` of an example is named and holds nothing. A plain secret in a file of settings
+` + "`" + `...` + "`" + ` of an example is named and holds nothing. Nor does the name of a kind of value in a
+list such as ` + "`" + `["password", "token", "secret"]` + "`" + `, or, in any file, a password of letters
+only in the address of a database on ` + "`" + `localhost` + "`" + `. A plain secret in a file of settings
 holds nothing either. A secret on a line that the change takes away is hidden and named
 as well, and it holds the change only when nothing else is left of the line. A secret
 that looks like ordinary text can still pass, so keep secrets out of the code.

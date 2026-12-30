@@ -808,7 +808,7 @@ func renderFile(
 		if !ok {
 			return "", false, "", errStillHasOne
 		}
-		hide.hold(ctx, places, f)
+		hide.hold(ctx, places, f, nil)
 		return renderAddedOnly(clean), false, note, nil
 	}
 	if isServiceAccount(content) {
@@ -821,7 +821,7 @@ func renderFile(
 	if content, ok = hide.file(ctx, f.Path, content, nil); !ok {
 		return "", false, "", errStillHasOne
 	}
-	hide.hold(ctx, places, f)
+	hide.hold(ctx, places, f, before)
 	if windowed {
 		show := inWindow(len(splitLines(content)), spots(f), caps.ContextWindow)
 		hide.onlyShown(places, show)

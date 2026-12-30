@@ -68,14 +68,14 @@ func allNamed(t *testing.T, h *hider, file, text, clean string, numbers []int) {
 		wrote.AddedLines = append(wrote.AddedLines, change.AddedLine{N: number(i), Text: l})
 	}
 	h.real = file
-	h.hold(context.Background(), 0, change.File{Path: file})
+	h.hold(context.Background(), 0, change.File{Path: file}, nil)
 	require.False(t, slices.ContainsFunc(h.places, func(p place) bool { return p.held }), text)
-	h.hold(context.Background(), 0, wrote)
+	h.hold(context.Background(), 0, wrote, nil)
 	for i := range was {
 		held := slices.ContainsFunc(h.places, func(p place) bool { return p.held && p.first <= number(i) && number(i) <= p.last })
 		excused := isSettings(file) && h.isSecret(context.Background(), was[i])
 		if !held && !isSettings(file) {
-			excused = slices.ContainsFunc(h.places, func(p place) bool { return p.first == number(i) && h.isHarmless(p, was[i]) })
+			excused = slices.ContainsFunc(h.places, func(p place) bool { return p.first == number(i) && h.isHarmless(p, was[i], true, was[i+1:]) })
 		}
 		if was[i] != is[i] && !excused && !held {
 			t.Fatalf("line %d of %q became %q, and nothing names it", i+1, text, clean)
@@ -728,9 +728,9 @@ func TestReview_AKeyOfTheChangeHoldsWhateverStandsInIt(t *testing.T) {
 		require.True(t, ok, name)
 		require.Len(t, h.places, 1, name)
 		require.Regexp(t, `hidden as a key and (?:was|were) not reviewed$`, h.said()[0], name)
-		h.hold(context.Background(), 0, change.File{AddedLines: []change.AddedLine{{N: h.places[0].last + 1, Text: "b()"}}})
+		h.hold(context.Background(), 0, change.File{AddedLines: []change.AddedLine{{N: h.places[0].last + 1, Text: "b()"}}}, nil)
 		require.False(t, h.places[0].held, name)
-		h.hold(context.Background(), 0, change.File{AddedLines: []change.AddedLine{{N: h.places[0].last, Text: "x"}}})
+		h.hold(context.Background(), 0, change.File{AddedLines: []change.AddedLine{{N: h.places[0].last, Text: "x"}}}, nil)
 		require.True(t, h.places[0].held, name)
 		require.Regexp(t, "^"+notReviewed+`\d+ lines? of a\.txt from line \d$`, h.said()[0], name)
 	}
@@ -1515,7 +1515,7 @@ func lineReview(t *testing.T, known *redact.Redactor, f change.File, text string
 	return client.gotUser, res
 }
 
-// Three values are no secret and no code, and each is hidden and named and holds nothing.
+// Some values are no secret and no code, and each is hidden and named and holds nothing.
 // Beside each stand values that look like it and can be a secret. They hold.
 func TestReview_AHiddenValueThatIsNoSecretHoldsNothing(t *testing.T) {
 	t.Parallel()
@@ -1551,6 +1551,44 @@ func TestReview_AHiddenValueThatIsNoSecretHoldsNothing(t *testing.T) {
 		// A word in a list can be a password.
 		{"a.go", `case "cache", "secret", "ssh", "tmpfs":`, true},
 		{"a.go", `f("user", "admin", "secret", "rosebud")`, true},
+		// In a list of words it is a name, when it names a kind of value.
+		{"a.go", `for _, end := range []string{"code", "secret", "digest", "pin"} {`, false},
+		{"a.py", `ends = ['code', 'secret', 'digest',]`, false},
+		{"a.go", `x := []string{"code", "secret", "refreshDigest"}`, false},
+		{"a.go", `x := []string{"code", "secret", "ClientNumber"}`, false},
+		{"a.go", `x := []string{"code", "secret", "rosebud"}`, true},
+		{"a.go", `x := []string{"code", "secret", "admin"}`, true},
+		{"a.go", `x := []string{"code", "secret", "rosebudToken"}`, true},
+		{"a.go", `x := []string{"code", "secret", "tokenRosebud"}`, true},
+		{"a.go", `x := []string{"code", "secret", "ROSEToken"}`, true},
+		{"a.go", `x := []string{"code", "secret", "public"}`, true},
+		{"a.go", `login([]string{"admin", "secret", "rosebud"})`, true},
+		{"a.go", `run("mysql", []string{"user", "secret", "rosebud"})`, true},
+		{"a.go", `	{"admin", "secret", "rosebud"},`, true},
+		// And nothing else is in the list or beside it.
+		{"a.go", `x := []string{"secret", "digest"}`, true},
+		{"a.go", `x := []string{"code", "secret", "rosebud9"}`, true},
+		{"a.go", `x := []string{"code2", "secret", "digest"}`, true},
+		{"a.go", `x := []string{"code", "secret", "digest", "a-b"}`, true},
+		{"a.go", `x := []string{"code", "secret", "digest", y}`, true},
+		{"a.go", `x := []string{"code", "secret", "digest"`, true},
+		{"a.go", `x := f("code", "secret", "digest"}`, true},
+		{"a.go", `passwords := []string{"code", "secret", "digest"}`, true},
+		{"a.go", `x := []string{"code", "secret", "digest"}; f("digest")`, true},
+		{"a.go", `f("secret", "digest", []string{"code", "salt", "pin"})`, true},
+		{"a.go", `x := []string{"code", "secret", "digest"}` + strings.Repeat(" ", 1000), true},
+		{"a.go", `f("postgres://app:rosebud@localhost")` + strings.Repeat(" ", 1000) + "\nx := 1", true},
+		{"a.go", `f("postgres://app:rosebud@localhost")` + strings.Repeat(" ", 900) + "\nx := 1", false},
+
+		// A header is looked up by its name, and by nothing else.
+		{"a.ts", `const token = f(c.req.header("Cookie"), NAME)`, false},
+		{"a.ts", `const token = c.header("Cookie", "rosebud")`, true},
+		{"a.ts", `const token = c.header("Cookie", rose)`, true},
+		{"a.ts", `const token = c.req.header("Rosebud")`, true},
+		{"a.ts", `const token = c.req.headers("Cookie")`, true},
+		{"a.ts", `const token = header("Cookie")`, true},
+		{"a.ts", `const token = c.req.header("Cookie") || "rosebud"`, true},
+
 		// A path can be one too, and a path that a change hides can be the wrong one.
 		{"a.go", `const passwordFile = "/rosebud/orchard"`, true},
 		{"a.go", `const passwordFile = "/etc/rosebud"`, true},
@@ -1568,10 +1606,180 @@ func TestReview_AHiddenValueThatIsNoSecretHoldsNothing(t *testing.T) {
 	}
 }
 
+// A list that opens on an earlier line can be one of passwords, and its own line does not say.
+func TestReview_ARowOfPasswordsHolds(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{
+		"passwords := [][]string{\n\t{\"secret\", \"rosebud\", \"orchard\"},\n}",
+		"passwords := []string{\n\t\"secret\", \"rosebud\", \"orchard\",\n}",
+		"logins := []login{\n\t{\"admin\", \"secret\", \"rosebud\"},\n}",
+	} {
+		sent, res := lineReview(t, nil, change.File{Path: "a.go"}, text)
+		require.NotContains(t, sent, "rosebud", text)
+		require.True(t, slices.ContainsFunc(res.Notes, func(n string) bool {
+			return report.HoldsBack(n) && strings.HasPrefix(n, notReviewed) && strings.Contains(n, "a.go:2")
+		}), "%s: %v", text, res.Notes)
+	}
+	for _, name := range []string{"apiKey", "accessToken", "AccessToken", "userId"} {
+		require.True(t, isKind(name), name)
+	}
+	for _, word := range []string{"", "api", "keyApi", "adminToken", "welcomeKey", "root", "test", "TOKEN", "tokensecret"} {
+		require.False(t, isKind(word), word)
+	}
+	require.True(t, isListed(`x := []string{"code", "digest", "pin"}`, "digest"))
+	require.False(t, isListed(`x_digest := []string{"code", "salt", "pin"}`, "digest"))
+}
+
+// What holds nothing is hidden all the same: no byte of it leaves.
+func TestReview_AHiddenValueThatHoldsNothingIsNotSent(t *testing.T) {
+	t.Parallel()
+	const text = `const token = f(c.req.header("X-Refresh-Token"), NAME)
+const ends = ["code", "secret", "refreshDigest", "pin"]
+open("postgres://app:orchard@localhost:5432/shop")
+const next = 1
+`
+	for _, provider := range []string{"anthropic", "openai"} {
+		sent, res, err := asked(t, provider, fakeFileReader{content: map[string]string{"a.ts": text}}, DefaultCaps,
+			codeFile("a.ts", lines(text, 1, 2, 3)...))
+		require.NoError(t, err)
+		require.Contains(t, sent, "app:[hidden-", "the control: the lines were sent")
+		for _, value := range []string{"X-Refresh-Token", "refreshDigest", "orchard"} {
+			require.NotContains(t, sent, value)
+		}
+		require.False(t, slices.ContainsFunc(res.Notes, report.HoldsBack), "%v", res.Notes)
+		require.Contains(t, strings.Join(res.Notes, "\n"), "3 values that look like secrets were hidden from the code reviewer's model, at a.ts:1, a.ts:2, a.ts:3. ")
+	}
+}
+
+// The password of letters in the address of a database on this machine opens nothing elsewhere.
+// It holds nothing in any file. The nearest addresses that can lead elsewhere hold.
+func TestReview_ThePasswordOfADatabaseOnThisMachineHoldsNothing(t *testing.T) {
+	t.Parallel()
+	for text, held := range map[string]bool{
+		`export DATABASE='postgres://app:rosebud@127.0.0.1:15432/shop'`:            false,
+		`db: postgresql://app:rosebud@localhost:5432/shop?sslmode=disable`:         false,
+		`open("mysql://app:rosebud@[::1]:3306/shop");`:                             false,
+		`open("postgresql+asyncpg://app:rosebud@localhost")`:                       false,
+		`db: redis://:rosebud@localhost`:                                           false,
+		`rosebud_db: postgres://rosebud:rosebud@localhost`:                         false,
+		`db: postgres://app:rosebud9@localhost/shop`:                               true,
+		`db: postgres://app:rose-bud@localhost/shop`:                               true,
+		`db: postgres://app:rosebud@localhost.example.com/shop`:                    true,
+		`db: postgres://app:rosebud@127.0.0.1.example.com/shop`:                    true,
+		`db: postgres://app:rosebud@127.0.0.11/shop`:                               true,
+		`db: postgres://app:rosebud@127a0.0.1/shop`:                                true,
+		`db: postgres://app:rosebud@127.0a0.1/shop`:                                true,
+		`db: postgres://app:rosebud@127.0.0a1/shop`:                                true,
+		`db: postgres://app:rosebud@db.example.com/shop`:                           true,
+		`db: postgres://app:rosebud@$HOST/shop`:                                    true,
+		`db: postgres://$WHO:rosebud@localhost/shop`:                               true,
+		`db: postgres://app:rosebud@localhost:$PORT/shop`:                          true,
+		`db: postgres://app:rosebud@localhost/$NAME`:                               true,
+		`db: postgres://app:rosebud@localhost,db.example.com/shop`:                 true,
+		`db: postgres://app:rosebud@localhost:5432,db.example.com:5432/shop`:       true,
+		`db: postgres://app:rosebud@db.example.com,localhost/shop`:                 true,
+		`db: postgres://app:rosebud@localhost/shop?host=db.example.com`:            true,
+		`db: postgres://app:rosebud@localhost/shop?sslmode=no&host=db.example.com`: true,
+		`open("postgres://app:rosebud@localhost" + rest)`:                          true,
+		`db: mongodb+srv://app:rosebud@localhost/shop`:                             true,
+		`db: https://app:rosebud@localhost/shop`:                                   true,
+		`f("rosebud", "postgres://app:rosebud@localhost/shop")`:                    true,
+		`f("postgres://b:orchard@x.test/y", "postgres://a:rosebud@localhost/y")`:   true,
+		`f("postgres://b:or-chard@x.test/y", "postgres://a:rosebud@localhost/y")`:  true,
+	} {
+		for _, f := range []change.File{{Path: "a.sh", Script: true}, {Path: "a.yaml"}, {Path: "a.go"}} {
+			sent, res := lineReview(t, nil, f, text+"\nnext = 1")
+			require.Contains(t, sent, ":[hidden-", text)
+			require.NotContains(t, sent, ":rosebud@", text)
+			require.Equal(t, held, slices.Contains(res.Notes, notReviewed+f.Path+":1"), "%s: %s: %v", f.Path, text, res.Notes)
+			require.Equal(t, held, slices.ContainsFunc(res.Notes, report.HoldsBack), "%s: %s: %v", f.Path, text, res.Notes)
+			if !held {
+				require.Contains(t, strings.Join(res.Notes, "\n"), " hidden from the code reviewer's model, at "+f.Path+":1. ", text)
+			}
+		}
+	}
+}
+
+// What stands behind localhost on the next line can make it the name of another machine.
+func TestReview_AnAddressThatCanGoOnHolds(t *testing.T) {
+	t.Parallel()
+	const js, yaml = "const db = 'postgres://app:rosebud@localhost'", "db: postgres://app:rosebud@localhost"
+	for _, c := range []struct {
+		file, text string
+		held       bool
+	}{
+		{"a.js", js + "\n  + '.prod.test'", true},
+		{"a.js", js + " +\n  '.prod.test'", true},
+		{"a.sh", "X='postgres://app:rosebud@localhost'\\\n.prod.test\nY=1", true},
+		{"a.py", "db = (\n  'postgres://app:rosebud@localhost'\n  '.prod.test'\n)\nx = 1", true},
+		{"a.py", "db = (\n  'postgres://app:rosebud@localhost'\n  f'.{prod}'\n)\nx = 1", true},
+		{"a.js", js + "\n  .replace('localhost', prod)", true},
+		{"a.js", js + "\n\n\n  .replace('localhost', prod)", true},
+		{"a.py", "db = 'postgres://app:rosebud@localhost'\n  % prod", true},
+		{"a.js", js + "\n  || prod", true},
+		{"a.js", js + "\n  ?? prod", true},
+		{"a.js", js + "\n  prod", true},
+		{"a.js", js + "\n  or(prod)", true},
+		{"a.js", js + "\n  x == prod", true},
+		{"a.js", js + "\n  // here\n  + '.prod.test'", true},
+		{"a.yaml", yaml + "\n  .prod.test", true},
+		{"a.js", "f(\n  'postgres://app:rosebud@localhost'\n)\n  .replace('localhost', prod)", true},
+		{"a.js", "f(\n  'postgres://app:rosebud@localhost'\n).replace('localhost', prod)\nx = 1", true},
+		{"a.js", "x = {\n  db: 'postgres://app:rosebud@localhost',\n  ...prod,\n}", true},
+		{"a.js", "x = [\n  'postgres://app:rosebud@localhost',\n  '.prod.test',\n].join('')", true},
+		{"a.js", "x = [\n  'postgres://app:rosebud@localhost',\n  prod,\n].join('')", true},
+		{"a.py", "x = connect('postgres://app:rosebud@localhost',\n  host='prod.test')", true},
+		{"a.rb", "x = connect('postgres://app:rosebud@localhost',\n  host: 'prod.test')", true},
+		{"a.py", "x = {\n  'postgres://app:rosebud@localhost'\n  '.prod.test': 1}", true},
+		{"a.js", js + strings.Repeat("\n", 21) + "x = 1", true},
+
+		{"a.js", js + "\nconst x = 1", false},
+		{"a.js", js + "\n\n\nx = 1", false},
+		{"a.go", "db := \"postgres://app:rosebud@localhost\"\nreturn db", false},
+		{"a.sh", "export A='postgres://app:rosebud@127.0.0.1:15432/shop'\nexport B='1'", false},
+		{"a.yaml", yaml + "\nname: shop", false},
+		{"a.js", "f(\n  'postgres://app:rosebud@localhost'\n)\nconst x = 1", false},
+		{"a.js", "x = {\n  db: 'postgres://app:rosebud@localhost',\n  name: 'shop',\n}", false},
+		{"a.js", "x = {\n  'db': 'postgres://app:rosebud@localhost',\n  'name': 'shop',\n}", false},
+	} {
+		sent, res := lineReview(t, nil, change.File{Path: c.file}, c.text)
+		require.Contains(t, sent, ":[hidden-", c.text)
+		require.Equal(t, c.held, slices.ContainsFunc(res.Notes, report.HoldsBack), "%s: %v", c.text, res.Notes)
+	}
+
+	// Of a file that cannot be read only the lines of the change are known, and at the end
+	// of a file nothing is.
+	for text, held := range map[string]bool{js + "\nx = 1": false, js + "\n\nx = 1": false, js: true, js + "\n": true} {
+		f := change.File{Path: "a.js", AddedLines: lines(text, eachLine(text)...)}
+		for _, reader := range []fakeFileReader{{}, {content: map[string]string{"a.js": text}}} {
+			res, err := reviewWith(&fakeClient{t: t, reply: "[]"}, reader, []change.File{f}, DefaultCaps)
+			require.NoError(t, err)
+			require.Equal(t, held, slices.Contains(res.Notes, notReviewed+"a.js:1"), "%q: %v", text, res.Notes)
+		}
+	}
+	// A line of the change that is not followed by the next one, and a file that has another
+	// line there now.
+	require.Empty(t, following(1, map[int]string{1: "a", 3: "c"}, nil))
+	require.Empty(t, following(1, map[int]string{1: "a"}, []string{"b", "c"}))
+	require.Equal(t, []string{"c"}, following(1, map[int]string{1: "a"}, []string{"a\r", "c"}))
+}
+
+// A password that has the shape of a key is one that opens something elsewhere.
+func TestReview_AKeyInTheAddressOfThisMachineHolds(t *testing.T) {
+	t.Parallel()
+	key := "AKIA" + strings.Repeat("ROSE", 4)
+	sent, res := lineReview(t, nil, change.File{Path: "a.go"}, `db := "postgres://app:`+key+`@localhost/shop"`+"\nx := 1")
+	require.NotContains(t, sent, key)
+	require.Contains(t, res.Notes, notReviewed+"a.go:1")
+	h, line := newHider(nil), `db := "postgres://app:`+key+`@localhost/shop"`
+	require.False(t, h.isHarmless(place{marks: []string{h.mark(key)}}, line, true, []string{"x := 1"}))
+	require.True(t, h.isHarmless(place{marks: []string{h.mark("rosebud")}}, strings.ReplaceAll(line, key, "rosebud"), true, []string{"x := 1"}))
+}
+
 // Where a line can run or steer something, the same values hold.
 func TestReview_NothingIsExcusedWhereALineSteersAProgram(t *testing.T) {
 	t.Parallel()
-	const variable, place = `passwordVariable = "SHOP_PASSWORD"`, "# postgresql://user:password@host/db"
+	const variable, place, words = `passwordVariable = "SHOP_PASSWORD"`, "# postgresql://user:password@host/db", `x = ["code", "secret", "digest"]`
 	for _, c := range []struct {
 		file change.File
 		text string
@@ -1582,6 +1790,8 @@ func TestReview_NothingIsExcusedWhereALineSteersAProgram(t *testing.T) {
 		{change.File{Path: "a.py", Script: true}, variable, true},
 		{change.File{Path: "a.py", WasScript: true}, place, true},
 		{change.File{Path: "a.sh"}, place, true},
+		{change.File{Path: "a.py"}, words, false},
+		{change.File{Path: "a.py", Script: true}, words, true},
 		{change.File{Path: "a.yaml"}, place, true},
 		{change.File{Path: "a.yml"}, `passwordVariable: "SHOP_PASSWORD"`, true},
 		{change.File{Path: "a.conf"}, variable, true},
@@ -1604,6 +1814,8 @@ func TestReview_AKnownSecretHoldsWhateverItLooksLike(t *testing.T) {
 	for value, text := range map[string]string{
 		"ROSE_BUD_PASSWORD": `const passwordVariable = "ROSE_BUD_PASSWORD"`,
 		"/etc/shadow":       `f("password", "/etc/shadow")`,
+		"refreshDigest":     `x := []string{"code", "secret", "refreshDigest"}`,
+		"rosebudorchard":    "f(\"postgres://app:rosebudorchard@localhost/shop\")\nx := 1",
 	} {
 		known := redact.New()
 		require.True(t, known.Register(value) || known.RegisterWord(value))

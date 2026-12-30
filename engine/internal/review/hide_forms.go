@@ -42,6 +42,9 @@ const (
 // aPath is a place that a command reads: words of letters with a / between them.
 const aPath = `(?:[A-Za-z._-]{0,20}/)+[A-Za-z._-]{1,20}`
 
+// plainWord is a quoted text of letters only.
+const plainWord = "(?:\"[A-Za-z]+\"|'[A-Za-z]+'|`[A-Za-z]+`)"
+
 // nothingElse is the end of a call that is given a name and at most an empty default.
 const nothingElse = "\\s*(?:,\\s*(?:\"\"|''|None|nil|null|undefined)\\s*)?\\)"
 
@@ -111,7 +114,7 @@ var (
 	lookup = regexp.MustCompile("(^|[^\\w.$])(?:" +
 		"(?:(?:os\\.(?:Getenv|LookupEnv|getenv|environ\\.get)|ENV\\.fetch|Deno\\.env\\.get|System\\.getenv|env|config)\\(\\s*[\"']([^\"'\\n]*)[\"']" + nothingElse +
 		"|(?:os\\.environ|process\\.env|ENV)\\[\\s*[\"']([^\"'\\n]*)[\"']\\s*\\])" +
-		"|(?:r\\.Header\\.Get|req\\.get|req\\.header|(?:\\w+\\.){0,3}(?:headers\\.get|getHeader))\\(\\s*[\"']([^\"'\\n]*)[\"']" + nothingElse + ")")
+		"|(?:r\\.Header\\.Get|req\\.get|(?:\\w+\\.){1,3}header|(?:\\w+\\.){0,3}(?:headers\\.get|getHeader))\\(\\s*[\"']([^\"'\\n]*)[\"']" + nothingElse + ")")
 	// ofEnvironment and ofHeader are what such a name looks like: words of capitals with an
 	// underscore between them, and a header that programs know.
 	ofEnvironment = regexp.MustCompile(`^[A-Z]{1,20}(?:_(?:[A-Z]{1,20}|\d{1,4}))+$`)
@@ -141,8 +144,25 @@ var (
 	// oneWord is a message of one word.
 	oneWord = regexp.MustCompile(`^(?:Required|Invalid|Missing|Incorrect|Wrong)[.!]?$`)
 	// sends is what a browser takes for the word credentials, and nothing else.
-	sends       = regexp.MustCompile("(?i)\\bcredentials[\"']?\\s*(?::|=)\\s*[\"'`](include|omit|same-origin)[\"'`]|(?i)[\"'`](include|omit|same-origin)[\"'`]\\s*===?\\s*[\\w.]*credentials\\b|(?i)credentials\\s*===?\\s*[\"'`](include|omit|same-origin)[\"'`]")
-	isName      = regexp.MustCompile(`^[\w./:-]*$`)
+	sends  = regexp.MustCompile("(?i)\\bcredentials[\"']?\\s*(?::|=)\\s*[\"'`](include|omit|same-origin)[\"'`]|(?i)[\"'`](include|omit|same-origin)[\"'`]\\s*===?\\s*[\\w.]*credentials\\b|(?i)credentials\\s*===?\\s*[\"'`](include|omit|same-origin)[\"'`]")
+	isName = regexp.MustCompile(`^[\w./:-]*$`)
+	// wordList is a list of three texts or more on one line, each of letters only.
+	wordList = regexp.MustCompile("[\\[{]\\s*" + plainWord + "(?:\\s*,\\s*" + plainWord + "){2,}\\s*,?\\s*[\\]}]")
+	// camelWord is one word of a name such as accessToken.
+	camelWord = regexp.MustCompile(`[A-Z]?[a-z]+`)
+	// ofThisMachine is the address of a database on the machine that asks for it, with a
+	// password of letters only and at the end of its line. No other host can be in it: none
+	// behind a comma, in a setting, or from a variable or a text that is put behind it.
+	ofThisMachine = regexp.MustCompile(`\b(?:(?:postgres(?:ql)?|mysql|mariadb)(?:\+\w+)?|mongodb|rediss?|sqlserver)://[\w.-]*:([A-Za-z]+)@` +
+		`(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?:/[\w./-]*)?(?:\?sslmode=[\w-]+)?["'\x60]?[\s,;)\]}]*$`)
+	// onlyCloses, nextKey and nextStatement are what may stand behind such an address, and
+	// givesKey is a line that gives a key its value.
+	onlyCloses    = regexp.MustCompile(`^[)\]}]+[,;]?$`)
+	givesKey      = regexp.MustCompile(`^\s*["']?[\w.-]+["']?\s*:\s*["'\x60]?\w+(?:\+\w+)?://`)
+	nextKey       = regexp.MustCompile(`^(?:[A-Za-z_][\w.-]*|"[\w./-]+"|'[\w./-]+')\s*:(?:\s|$)`)
+	nextStatement = regexp.MustCompile(`^(?:(?:export|const|let|var|func|function|def|class|import|return)\s+[\w({*]|` +
+		`[A-Za-z_][\w.]*\s*:?=(?:[^=~>]|$)|[A-Za-z_][\w.-]*\s*:(?:\s|$))`)
+	notOfWord   = regexp.MustCompile(`\W+`)
 	ofSubmodule = regexp.MustCompile(`^Subproject commit [0-9a-f]{40,64}$`)
 	statement   = regexp.MustCompile(`(?i)\b(?:delete +from|insert +into|truncate|drop +(?:table|database|schema|role|user|index|view|owned)|` +
 		`alter +(?:table|role|user|system|database|default)|update +\w+ +set|(?:grant|revoke) +\w+(?:,? +\w+)* +(?:to|from) +\w+;?$)(?:\W|$)`)
@@ -227,6 +247,69 @@ func isLetter(c byte) bool {
 // isSending says that a value on a line tells a browser when to send its credentials.
 func isSending(line, value string) bool {
 	return (value == "include" || value == "omit" || value == "same-origin") && slices.ContainsFunc(sends.FindAllStringSubmatch(line, -1), func(m []string) bool { return slices.Contains(m[1:], value) })
+}
+
+// isListed says that a value names a kind of value in a list of words, and is nothing else on
+// its line. Any other word can be a password: one line does not say what its list is for.
+func isListed(line, value string) bool {
+	rest := wordList.ReplaceAllString(line, " ")
+	return isKind(value) && isWordIn(strings.Join(wordList.FindAllString(line, -1), " "), value) && !isWordIn(rest, value) && !secretWord.MatchString(ofPass(rest))
+}
+
+// kinds are the words that name a kind of value, and whose are the ones that only say which
+// one it is. Those can be a password by themselves, as "public" is one of many a device.
+var (
+	kinds = strings.Fields("token secret password passwd key number code hash digest salt pin id name email phone session cookie card address")
+	whose = strings.Fields("api access refresh private public client user")
+)
+
+// isKind says that a value is such a name, alone or of several words as in accessToken.
+func isKind(value string) bool {
+	words := camelWord.FindAllString(value, -1)
+	for i, w := range words {
+		w = strings.ToLower(w)
+		if !slices.Contains(kinds, w) && (i == len(words)-1 || !slices.Contains(whose, w)) {
+			return false
+		}
+	}
+	return len(words) > 0 && strings.Join(words, "") == value
+}
+
+// isOfThisMachine says that a value is the password in the address of a database on this
+// machine, and stands nowhere else on the line.
+func isOfThisMachine(line, value string) bool {
+	m := ofThisMachine.FindStringSubmatchIndex(line)
+	return m != nil && line[m[2]:m[3]] == value && !isWordIn(line[:m[0]], value)
+}
+
+// mayFollow is how many lines behind an address are read to see that it ends.
+const mayFollow = 20
+
+// endsThere says that a text at the end of a line does not go on in the next ones: ".prod.test"
+// can be put behind localhost there. It goes by what may follow, which is brackets that only
+// close, a new key and a new statement. Whatever else follows, or nothing that is known, can
+// go on with it.
+func endsThere(line string, behind []string) bool {
+	listed := strings.HasSuffix(strings.TrimSpace(line), ",")
+	for _, l := range behind {
+		l = strings.TrimSpace(l)
+		switch {
+		case l == "":
+		case onlyCloses.MatchString(l):
+			listed = strings.HasSuffix(l, ",")
+		case listed:
+			// Behind a comma "b" can be joined to it, and host="b" can be asked instead of it.
+			return givesKey.MatchString(line) && nextKey.MatchString(l)
+		default:
+			return nextStatement.MatchString(l)
+		}
+	}
+	return false
+}
+
+// isWordIn says that a word stands in a text, and not only as a part of another one.
+func isWordIn(text, word string) bool {
+	return slices.Contains(notOfWord.Split(text, -1), word)
 }
 
 // isLookup says that a value on a line is only the name under which the code looks for the

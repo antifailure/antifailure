@@ -671,8 +671,9 @@ func (h *hider) added(ctx context.Context, f change.File, text string) (change.F
 // a line that it added, unless nothing that was hidden there can be a secret or code. A
 // plain secret in a file of settings is a value and nothing else, so it holds nothing
 // either. A line with a mark that the change wrote itself holds it too, because it
-// looks like one in which something was hidden.
-func (h *hider) hold(ctx context.Context, places int, f change.File) {
+// looks like one in which something was hidden. all are the lines of the file as they were
+// before anything was hidden, or nothing when only the lines of the change are known.
+func (h *hider) hold(ctx context.Context, places int, f change.File, all []string) {
 	lines := map[int]string{}
 	for _, l := range f.AddedLines {
 		lines[l.N] = l.Text
@@ -680,13 +681,13 @@ func (h *hider) hold(ctx context.Context, places int, f change.File) {
 	script := f.Script || f.WasScript
 	settings := isSettings(h.real) && !script
 	// What stands in a script or in any file that steers a program can do something, so
-	// nothing is excused there.
+	// nothing is excused there but a password of letters that opens nothing elsewhere.
 	code := isRead(h.real) && !script
 	for i := range h.places[places:] {
 		p := &h.places[places+i]
 		for n := p.first; n <= p.last && !p.held; n++ {
 			line, added := lines[n]
-			excused := (settings && h.isSecret(ctx, line)) || (code && h.isHarmless(*p, line))
+			excused := (settings && h.isSecret(ctx, line)) || h.isHarmless(*p, line, code, following(n, lines, all))
 			p.held = added && (p.key || !excused)
 		}
 	}
@@ -697,25 +698,47 @@ func (h *hider) hold(ctx context.Context, places int, f change.File) {
 	}
 }
 
-// isHarmless says that every value hidden on a line is one of five that are no secret: the
-// name of a variable, given to a name that says that it is one or looked up, what tells a
-// browser when to send its credentials, the empty place of an example, and the password in
-// user:password@host. Whatever is not one of these can be a secret. It is asked only about source code.
-func (h *hider) isHarmless(p place, line string) bool {
+// following are the next lines of a file, as far as they are known. A line that does not stand
+// in the file where the change says it is has none.
+func following(n int, added map[int]string, all []string) (out []string) {
+	if all != nil {
+		if n < 1 || n > len(all) || strings.TrimSuffix(all[n-1], "\r") != strings.TrimSuffix(added[n], "\r") {
+			return nil
+		}
+		return all[n:min(n+mayFollow, len(all))]
+	}
+	for i := n + 1; i <= n+mayFollow; i++ {
+		l, ok := added[i]
+		if !ok {
+			break
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// isHarmless says that no value hidden on a line has to hold the change. In any file that is
+// the password of a database on this machine. In source code it is also the name of a
+// variable, given to a name that says that it is one or looked up, what tells a browser when
+// to send its credentials, the empty place of an example, the password in user:password@host,
+// and the name of a kind of value in a list of words. Whatever is not one of these can be a secret.
+func (h *hider) isHarmless(p place, line string, code bool, behind []string) bool {
 	if p.known || len(p.marks) == 0 {
 		return false
 	}
-	// One value can stand on a long line many times, and each question reads the line.
-	asked := map[string]bool{}
+	// One value can stand on a long line many times, and each question reads the line. Of a
+	// very long one nobody asks about its words.
+	asked, short := map[string]bool{}, len(line) <= 1000
 	return !slices.ContainsFunc(p.marks, func(m string) bool {
 		if asked[m] {
 			return false
 		}
 		asked[m] = true
 		value := h.valueOf(m)
+		harmless := short && isOfThisMachine(line, value) && !h.isShaped(value) && endsThere(line, behind) || code && (isVariable(line, value) || isEmptyPlace.MatchString(value) ||
+			isExample(line, value) || h.isLookup(line, value) || isSending(line, value) || short && isListed(line, value))
 		// Nothing of this hider stands behind the mark, or what goes on over several lines.
-		return value == "" || strings.Contains(value, "\n") || !isVariable(line, value) && !isEmptyPlace.MatchString(value) && !isExample(line, value) &&
-			!h.isLookup(line, value) && !isSending(line, value)
+		return value == "" || strings.Contains(value, "\n") || !harmless
 	})
 }
 
