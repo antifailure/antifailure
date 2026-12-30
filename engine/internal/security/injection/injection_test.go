@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -1010,6 +1011,45 @@ func TestProbe_AFirewallThatRefusesEveryAttackIsNamed(t *testing.T) {
 	})
 }
 
+// pageTransport answers with a page, without a network. In a synctest bubble time moves
+// only while everything waits, so an answer takes exactly as long as the page sleeps.
+type pageTransport struct {
+	page    http.HandlerFunc
+	running sync.WaitGroup
+}
+
+func (p *pageTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	p.running.Go(func() {
+		defer close(done)
+		p.page(w, r)
+	})
+	select {
+	case <-done:
+		answer := w.Result()
+		answer.Request = r
+		return answer, nil
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+}
+
+// probeOnItsOwnClock is probeOnce for a test that counts what a slow page is asked. On
+// the clock of the machine one answer that is held up for a moment changes the count.
+func probeOnItsOwnClock(t *testing.T, f *family, pol report.Policy, page http.HandlerFunc) (err error) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		transport := &pageTransport{page: page}
+		// A page nobody waits for any more still runs to its end.
+		defer transport.running.Wait()
+		f.client.Transport = transport
+		_, err = f.Probe(t.Context(),
+			inputWithRoutes("http://page.test", []security.Route{{Method: http.MethodGet, Path: "/", Params: []string{"q"}}}, pol))
+	})
+	return err
+}
+
 // The run has a deadline, and one slow page must not use it up.
 func TestProbe_ASlowPageIsLeftEarlyAndNamed(t *testing.T) {
 	// again is how many more a second look may send.
@@ -1028,7 +1068,7 @@ func TestProbe_ASlowPageIsLeftEarlyAndNamed(t *testing.T) {
 			if !strings.Contains(name, "again") {
 				f.lookAgainFor = 0
 			}
-			_, err := probeOnce(t, f, http.MethodGet, allFail(), func(http.ResponseWriter, *http.Request) {
+			err := probeOnItsOwnClock(t, f, allFail(), func(http.ResponseWriter, *http.Request) {
 				asked.Add(1)
 				time.Sleep(tc.wait)
 			})
@@ -1041,7 +1081,7 @@ func TestProbe_ASlowPageIsLeftEarlyAndNamed(t *testing.T) {
 		var asked atomic.Int32
 		f := hastyFamily()
 		f.client = &http.Client{Timeout: 200 * time.Millisecond}
-		_, err := probeOnce(t, f, http.MethodGet, allFail(), func(http.ResponseWriter, *http.Request) {
+		err := probeOnItsOwnClock(t, f, allFail(), func(http.ResponseWriter, *http.Request) {
 			asked.Add(1)
 			time.Sleep(300 * time.Millisecond)
 		})
@@ -1050,7 +1090,7 @@ func TestProbe_ASlowPageIsLeftEarlyAndNamed(t *testing.T) {
 	})
 	t.Run("a page slow three times in all", func(t *testing.T) {
 		var asked atomic.Int32
-		_, err := probeOnce(t, newTestFamily(), http.MethodGet, only(RulePathTraversal), func(http.ResponseWriter, *http.Request) {
+		err := probeOnItsOwnClock(t, newTestFamily(), only(RulePathTraversal), func(http.ResponseWriter, *http.Request) {
 			if asked.Add(1)%2 == 1 {
 				time.Sleep(200 * time.Millisecond)
 			}
