@@ -1288,6 +1288,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       // application's, and either way the exploration has nothing to explore.
       // Reporting it as an exploration that found no friction would be the
       // worst of both answers.
+      if (login.lost) throw new Error(login.detail);
       if (!login.ok) throw new Environment(login.detail);
     }
 

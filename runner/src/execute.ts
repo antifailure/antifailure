@@ -560,7 +560,7 @@ async function attemptOnce(
       session.markSignedIn();
       marks.signedIn = true;
       return {
-        cause: login.blocked ? 'environment-incomplete' : 'application-error',
+        cause: login.lost ? 'runner-failure' : login.blocked ? 'environment-incomplete' : 'application-error',
         detail: login.detail,
         taken,
       };
