@@ -359,7 +359,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         return { met, whole: whole && !unmoved && unopened.length === tabs && !undone(gaps, about) };
       };
       const run = {
-        asks: asks.map((a) => ({ key: a.key, ask: moved(a.ask, job.baseURL) })), seed: doc.seed, atOnce, until, look,
+        asks: asks.map((a) => ({ ...a, ask: moved(a.ask, job.baseURL) })), seed: doc.seed, atOnce, until, look,
         standing: (o: Origin): Promise<Standing> => (gone ? Promise.resolve('unknown') : o.by === 'user' ? Promise.resolve('there') : o.by === 'walk' ? stands(o.from) : o.by === 'outage' ? stands(o.states[0]!) : stands(o.state)),
       };
       if (doc.twice) { twice = await lookTwice(run); return; }

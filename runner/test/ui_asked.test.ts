@@ -136,9 +136,9 @@ test('addresses go to the server that is asked, and no other address does', () =
 // and what is then said of the finding.
 type Shown = 'it' | 'nothing' | 'part' | 'throws';
 const twice = (...looks: (boolean | null)[]) => async (wants: readonly { readonly parts: readonly string[] }[]): Promise<Twice[]> => wants.map(() => ({ looks: looks.map((l) => (l === null ? null : l ? [''] : [])), names: {} }));
-const run = (tries: readonly Shown[], back: AskRun['again'] = twice(true, true), standing: 'there' | 'absent' | 'unknown' = 'there', ms = 25_000, kind: UIKind = 'dead_control') => {
+const run = (tries: readonly Shown[], back: AskRun['again'] = twice(true, true), standing: 'there' | 'absent' | 'unknown' = 'there', ms = 25_000, kind: UIKind = 'dead_control', looks = false) => {
   const old = met(o(kind, 'boom', 'boom')); let n = 0; let asks = 0;
-  return askAll({ asks: [{ key: 'k', ask: asked(old) }], seed: 's', atOnce: 2, until: Date.now() + ms, standing: async () => standing, again: (w, left) => { asks++; return back(w, left); },
+  return askAll({ asks: [{ key: 'k', ask: asked(old), looks }], seed: 's', atOnce: 2, until: Date.now() + ms, standing: async () => standing, again: (w, left) => { asks++; return back(w, left); },
     look: async () => { const t = tries[n++] ?? 'throws'; if (t === 'throws') throw new Error('no'); return { met: t === 'it' ? [old] : [], whole: t !== 'part' }; } }).then(([a]) => ({ ...a!, said: `${a!.answer} after ${n} and ${asks}` }));
 };
 test('not there takes two whole looks on a page that is there, and two more at this change', async () => {
@@ -161,9 +161,25 @@ test('a check that finds a thing only now and then never calls it new by one mis
     const want = early || (shown === 1 && late) ? 'seen' : shown === 0 ? 'no answer' : 'not seen';
     const got = await run(target, twice(...change)); const which = `${target.join()} / ${change.join()}`;
     assert.equal(got.answer, want, which);
-    assert.equal(got.aside, want === 'no answer' ? 'did not show again' : undefined, which);
+    assert.equal(got.aside, undefined, which);
     if (want !== 'seen') assert.match(got.why, shown === 2 ? /twice on the target branch and was not there. It showed both times/ : shown === 1 ? /four times on the target branch and was not there. It showed one of the two times/ : /^it did not show again when this change was looked at twice more$/, which);
   }
+});
+
+// A page that moves now and then does so on both sides. A change of one comment was "not
+// ready" for that, because the change showed it one time more.
+test('what only looks wrong is new only when this change shows it both times, and the numbers are said', async () => {
+  const [yes, no] = ['it', 'nothing'] as const;
+  for (let t = 0; t < 16; t++) for (let c = 0; c < 4; c++) {
+    const target = [8, 4, 2, 1].map((b) => (t & b ? yes : no)); const change = [2, 1].map((b) => (c & b) > 0);
+    const shown = change.filter(Boolean).length; const which = `${target.join()} / ${change.join()}`;
+    const want = target.slice(0, 2).includes(yes) || (shown === 1 && target.slice(2).includes(yes)) ? 'seen' : shown === 2 ? 'not seen' : 'no answer';
+    const got = await run(target, twice(...change), 'there', 25_000, 'layout_shift', true);
+    assert.equal(got.answer, want, which); assert.equal(got.aside, undefined, which);
+    if (want === 'no answer') assert.equal(got.why, `it showed in ${shown} of 2 more looks at this change and in 0 of ${shown ? 4 : 2} looks at the target branch`, which);
+  }
+  assert.equal((await run([], twice(false, false), 'absent', 25_000, 'layout_shift', true)).answer, 'not seen', 'a page that is not there needs no second look');
+  assert.match((await run([no, no], twice(null, true), 'there', 25_000, 'layout_shift', true)).why, /same way/);
 });
 
 // Load alone can make these once. One time on the target branch was enough to call the
@@ -208,7 +224,7 @@ test('a finding with some of its parts there is asked again for the others, and 
   const fresh = await say((p) => p); assert.equal(fresh.answer, 'not seen');
   assert.match(fresh.why, /^the target branch shows some of it, and not (?:(?:"Links"|\/teams|"Pixels")(?:, )?){3}\. It showed both times/);
   assert.deepEqual(wanted[0], left);
-  const none = await say(() => []); assert.equal(none.answer, 'no answer'); assert.equal(none.aside, 'did not show again'); assert.match(none.why, /^the target branch shows some of it, and the rest did not show again/);
+  const none = await say(() => []); assert.equal(none.answer, 'no answer'); assert.equal(none.aside, undefined); assert.match(none.why, /^the target branch shows some of it, and the rest did not show again/);
   assert.equal((await say((p) => p.slice(0, 1))).answer, 'not seen', 'one new part is enough');
 });
 
@@ -233,7 +249,7 @@ test('one confirmed new defect ends the questions, and what is left was not comp
   // One that did not show again ends nothing, and the other is asked to its end.
   const one = await all('there', twice(false, false));
   assert.deepEqual(looked, ['on laptop', 'on phone', 'on laptop', 'on phone', 'on phone']);
-  assert.deepEqual(one.map((x) => [x.answer, x.aside]), [['no answer', 'did not show again'], ['no answer', undefined]]);
+  assert.deepEqual(one.map((x) => [x.answer, x.aside]), [['no answer', undefined], ['no answer', undefined]]);
   assert.match(one[1]!.why, /same way/);
 });
 

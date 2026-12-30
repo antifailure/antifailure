@@ -271,7 +271,7 @@ func (r Run) warningSection(docs string) string {
 		fmt.Fprintf(&b, "This is about the setup, and says nothing about this change. [What the results mean](%s/concepts/verdicts)\n\n", docs)
 	default:
 		fmt.Fprintf(&b,
-			"A warning is a real finding about this change that does not fail the check. "+
+			"A warning is worth a look and does not fail the check. This change is not always its cause. "+
 				"The `policy` block in antifailure.yaml sets which findings fail it. "+
 				"[What the results mean](%s/concepts/verdicts)\n\n",
 			docs)

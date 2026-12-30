@@ -180,3 +180,51 @@ func TestAProblemNobodyComparedIsNeitherReadyNorTheChangesOwn(t *testing.T) {
 		}
 	}
 }
+
+// Each thing the two sides can show, from the runner's answer to the first line and the exit
+// code. A page that moves now and then made a changed comment "not ready".
+func TestWhatShowsNowAndThenIsAWarningWhenItOnlyLooksWrong(t *testing.T) {
+	const (
+		ready, tell, not = "Ready to merge", "Could not tell if this is ready to merge", "Not ready to merge"
+		once             = "it showed in 1 of 2 more looks at this change and in 0 of 4 looks at the target branch"
+		never            = "it showed in 0 of 2 more looks at this change and in 0 of 2 looks at the target branch"
+	)
+	fails := gateError(report.Finding{Rule: "ui.x"})
+	for name, c := range map[string]struct {
+		kind, answer, why, first string
+		level                    report.Level
+		exit                     error
+	}{
+		"looks wrong, once here":           {"layout_shift", "no answer", once, ready, report.LevelWarn, nil},
+		"looks wrong, not again":           {"layout_shift", "no answer", never, ready, report.LevelWarn, nil},
+		"looks wrong, both times here":     {"layout_shift", "not seen", "it was looked for twice", not, report.LevelFail, fails},
+		"looks wrong, on the target too":   {"layout_shift", "seen", "", ready, report.LevelWarn, nil},
+		"does not work, once here":         {"dead_control", "not seen", "it was looked for four times", not, report.LevelFail, fails},
+		"does not work, not again":         {"dead_control", "no answer", "it did not show again", tell, report.LevelWarn, nil},
+		"does not work, both times here":   {"dead_control", "not seen", "it was looked for twice", not, report.LevelFail, fails},
+		"does not work, on the target too": {"dead_control", "seen", "", ready, report.LevelWarn, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]any{"answers": []map[string]string{{"key": "0", "answer": c.answer, "why": c.why}}})
+			require.NoError(t, err)
+			answer := uiinspect.DecodeAnswers(raw)["0"]
+			ui := &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{{Kind: c.kind, URL: "/a", Severity: "defect", Detail: "Seen.", Before: &answer}}}
+			fs := uiinspect.Findings(ui, nil, report.Configure(nil))
+			require.Len(t, fs, 1)
+			require.Equal(t, c.level, fs[0].Level)
+			require.Equal(t, c.answer == "seen", fs[0].Older)
+			run := report.Run{Declared: 1, Workflows: []report.Workflow{{Name: "buy", Verdict: report.VerdictPass}}}
+			run.Findings = interfaceResult{report: ui, findings: fs}.apply(withRedactor(), &run, nil)
+			comment := run.Comment()
+			require.Contains(t, comment, "### Antifailure: "+c.first+"\n")
+			require.Contains(t, comment, c.why)
+			require.Equal(t, c.level == report.LevelFail, strings.Contains(comment, "It is new"))
+			require.Equal(t, c.why == once || c.why == never, strings.Contains(comment, "A warning is worth a look and does not fail the check. This change is not always its cause."))
+			require.NotContains(t, comment, "real finding about this change")
+			require.Equal(t, exitOf(c.exit), exitOf(ciExit(run)))
+			var b bytes.Buffer
+			require.Equal(t, exitOf(c.exit), exitOf(finishTest(checkEnv(t, &b), nil, &checked{Test: &env.TestReport{UI: ui, UIFindings: fs}, Run: run})))
+			require.Contains(t, unwrapped(b.String()), c.why)
+		})
+	}
+}

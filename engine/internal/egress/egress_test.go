@@ -207,9 +207,9 @@ func TestTheBrowsersHostsAreCountedAndOnlyWarn(t *testing.T) {
 	require.Contains(t, run.Markdown(), "Outbound: 2 allowed, 2 refused")
 	require.Contains(t, run.Markdown(), "```yaml\n    - host: fonts.shop.corp\n      mode: allow\n```")
 
-	require.NotContains(t, run.Markdown(), "real finding about this change")
+	require.NotContains(t, run.Markdown(), "This change is not always its cause")
 	run.Findings = append(run.Findings, report.Finding{Rule: "x", Level: report.LevelWarn, Title: "another"})
-	require.Contains(t, run.Markdown(), "real finding about this change")
+	require.Contains(t, run.Markdown(), "This change is not always its cause")
 
 	// A service that asks for the same host is the failure it always was.
 	e = egress.Summarise(append(decisions, local.Decision{Host: "fonts.shop.corp", Mode: "block"}))
