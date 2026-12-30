@@ -198,3 +198,46 @@ test('CommandInbox.list run throwing with canary yields EngineOutputError with f
     },
   );
 });
+
+/** An engine whose wait runs out, as `af inbox wait -o json` ends then, and which lists these. */
+function waitedInVain(arrived: unknown[] | Error, code = 'AF-NET-011'): CommandInbox {
+  return new CommandInbox(async (args) => {
+    if (args[1] === 'wait') {
+      throw Object.assign(new Error('Command failed: SECRET-CANARY'), {
+        stdout: JSON.stringify({ code, message: 'SECRET-CANARY', exitCode: 8 }),
+      });
+    }
+    if (arrived instanceof Error) throw arrived;
+    return JSON.stringify(arrived);
+  });
+}
+
+const nothingCame = 'No message with a code or a link reached owner@example.test within 30 seconds after the page was asked to send one.';
+const mail = (seq: number, to: string) => ({ seq, at: '', provider: 'smtp', kind: 'email', to: [to], subject: `Your code is 90210${seq}` });
+
+for (const [name, arrived, want] of [
+  ['nothing at all', [], ' The application sent no message at all in that time.'],
+  ['only what was there before', [mail(3, 'owner@example.test')], ' The application sent no message at all in that time.'],
+  ['one without a code', [mail(4, 'Owner@example.test')], ' The application did send 1 message to this address without a code or a link.'],
+  ['two to somebody else', [mail(4, 'a@example.test'), mail(5, 'b@example.test')], ' The application did send 2 messages to other addresses.'],
+  ['both', [mail(4, 'a@example.test'), mail(5, 'owner@example.test')], ' The application did send 1 message to this address without a code or a link and 1 message to other addresses.'],
+  ['a list nobody can read', new Error('SECRET-CANARY'), ''],
+] as const) {
+  test(`CommandInbox.issue says that no code came: ${name}`, async () => {
+    await assert.rejects(
+      () => waitedInVain(arrived as unknown[] | Error).issue('owner@example.test', 3, 30_000),
+      (err: Error) => {
+        assert.ok(err instanceof EngineOutputError);
+        assert.equal(err.message, nothingCame + want);
+        return true;
+      },
+    );
+  });
+}
+
+test('CommandInbox.issue does not call another failure of the wait a missing message', async () => {
+  await assert.rejects(
+    () => waitedInVain([], 'AF-RUN-020').issue('owner@example.test', 3, 30_000),
+    { message: 'The engine could not be asked for a sign in code.' },
+  );
+});
