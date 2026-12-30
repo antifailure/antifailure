@@ -75,3 +75,7 @@ export const inspect = (url: string, doc: Partial<UIJobDoc> = {}) => inspectUI({
 export const look = async (v: Version, s: Shape = {}, doc: Partial<UIJobDoc> = {}): Promise<{ readonly r: UIReport; readonly posts: string[] }> => { const a = await app(v, s); try { return { r: await inspect(a.url, doc), posts: a.posts }; } finally { a.close(); } };
 export type Taken = NonNullable<UIReport['taken']>[number];
 export const asked = async (v: Version, s: Shape, taken: readonly Taken[]) => { const a = await app(v, s); try { const r = await inspect(a.url, { refusals: taken.map((t) => ({ key: t.control ?? '', ask: t.ask })), wrongAnswers: false, maxMs: 40_000 }); assert.deepEqual(r.findings, []); return r.answers ?? []; } finally { a.close(); } };
+/** FOUR has a field of each sort. */
+export const FOUR = '<label>Email <input name="email" type="email" required></label><label>Seats <input name="seats" type="number" min="0"></label><label>Company * <input name="company" required></label><label>City <input name="city"></label><label>Notes <textarea name="notes"></textarea></label>';
+/** wrong are the wrong answers that were sent. The check of what a refused form loses sends some too. */
+export const wrong = (posts: readonly string[]) => posts.filter((b) => /=(?:%21|-1)(?:&|$)/.test(b)).sort();
