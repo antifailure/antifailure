@@ -1273,6 +1273,61 @@
   }
  },
  {
+  "name": "fail, interface has a defect nobody compared",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "not_checked": true,
+     "Rule": "ui.blank_page",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": true,
+   "Notes": null,
+   "unfinished": [
+    {
+     "check": "The problems were not looked for on the target branch",
+     "reason": "the change touches the manifest"
+    }
+   ],
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
   "name": "fail, interface inspected",
   "heading": "Ready to merge",
   "fails": false,
@@ -3885,6 +3940,61 @@
   }
  },
  {
+  "name": "warn, interface has a defect nobody compared",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "not_checked": true,
+     "Rule": "ui.blank_page",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": true,
+   "Notes": null,
+   "unfinished": [
+    {
+     "check": "The problems were not looked for on the target branch",
+     "reason": "the change touches the manifest"
+    }
+   ],
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
   "name": "warn, interface inspected",
   "heading": "Ready to merge",
   "fails": false,
@@ -6429,6 +6539,61 @@
    "Notes": null,
    "conclusion": {
     "answer": "not_ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, interface has a defect nobody compared",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "not_checked": true,
+     "Rule": "ui.blank_page",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": true,
+   "Notes": null,
+   "unfinished": [
+    {
+     "check": "The problems were not looked for on the target branch",
+     "reason": "the change touches the manifest"
+    }
+   ],
+   "conclusion": {
+    "answer": "could_not_tell",
     "check_failed": "ignore",
     "unevaluated": "ignore"
    },

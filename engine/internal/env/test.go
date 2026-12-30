@@ -265,14 +265,21 @@ func (r TestReport) AnyFailed() bool {
 	return r.Failed > 0 || r.InvariantsViolated() > 0 || r.InvariantsFailed() != nil || r.UIFailed() != nil
 }
 
-// UIFailed is the first finding about the interface that fails the run.
+// UIFailed is the first finding about the interface that fails the run. One that this
+// change is known to have comes before one that nobody could compare.
 func (r TestReport) UIFailed() *reportpkg.Finding {
+	var open *reportpkg.Finding
 	for i := range r.UIFindings {
-		if r.UIFindings[i].Level == reportpkg.LevelFail {
-			return &r.UIFindings[i]
+		f := &r.UIFindings[i]
+		switch {
+		case f.Level != reportpkg.LevelFail:
+		case !f.NotChecked:
+			return f
+		case open == nil:
+			open = f
 		}
 	}
-	return nil
+	return open
 }
 
 // UIInspected reports that the interface was looked at and an answer reached.

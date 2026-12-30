@@ -102,11 +102,48 @@ func TestTheReasonForSettingAsideIsRead(t *testing.T) {
 }
 
 func TestWithoutAComparisonEverythingBlocksAndTheReasonIsSaid(t *testing.T) {
-	r := &uiinspect.Report{Verdict: "fail", NotCompared: "the change touches the manifest", Findings: []uiinspect.Finding{finding("low_contrast", "defect", "/a")}}
+	const reason = "the change touches the manifest"
+	notAsked := func(kinds ...string) *uiinspect.Report {
+		r := &uiinspect.Report{Verdict: "fail", NotCompared: reason}
+		for i, kind := range kinds {
+			r.Findings = append(r.Findings, finding(kind, "defect", fmt.Sprintf("/%d", i)))
+		}
+		return r
+	}
+	r := notAsked("low_contrast", "uncaught_error", "page_overflow")
 	got := uiinspect.Findings(r, nil, report.Configure(nil))
-	require.Equal(t, report.LevelFail, got[0].Level)
-	require.False(t, got[0].Older)
-	require.Contains(t, got[0].Detail, "The target branch was not asked, because the change touches the manifest.")
+	require.Len(t, got, 3)
+	for _, f := range got {
+		require.Equal(t, report.LevelFail, f.Level, f.Rule)
+		require.False(t, f.Older, f.Rule)
+		require.True(t, f.NotChecked, f.Rule)
+		require.Contains(t, f.Detail, "Nobody knows whether this change made it, because the target branch was not asked.", f.Rule)
+		require.NotContains(t, f.Detail, reason, "the reason holds for all of them, and is said once")
+	}
+	said := uiinspect.NotAsked(r)
+	require.Len(t, said, 1)
+	require.Equal(t, report.ComparisonNotMade, said[0].Check)
+	require.Contains(t, said[0].Reason, reason+". Look at each problem")
+	require.Empty(t, uiinspect.Unfinished(r), "the inspection itself came to its end")
+
+	// Two web services have one target branch, and so one reason. Another is said too.
+	r.Also = []*uiinspect.Report{notAsked("low_contrast"), {NotCompared: "the seed does not run"}}
+	require.Len(t, uiinspect.NotAsked(r), 2)
+	require.Empty(t, uiinspect.NotAsked(nil))
+
+	// The settings of the project, and a run that never compares, are as before.
+	r = notAsked("uncaught_error")
+	warned := uiinspect.Findings(r, nil, report.Configure(&schema.Policy{UI: schema.PolicyWarn}))
+	require.Equal(t, report.LevelWarn, warned[0].Level)
+	require.False(t, warned[0].NotChecked)
+	require.Empty(t, uiinspect.Findings(r, nil, report.Configure(&schema.Policy{UI: schema.PolicyIgnore})))
+	require.Empty(t, uiinspect.Findings(r, &schema.UI{Ignore: []schema.UIIgnore{{Kind: "uncaught_error", Reason: "known"}}}, report.Configure(nil)))
+	r.NotCompared = ""
+	alone := uiinspect.Findings(r, nil, report.Configure(nil))
+	require.Equal(t, report.LevelFail, alone[0].Level)
+	require.False(t, alone[0].NotChecked)
+	require.NotContains(t, alone[0].Detail, "target branch")
+	require.Empty(t, uiinspect.NotAsked(r))
 }
 
 func TestAnUncheckedProblemIsNeverOlder(t *testing.T) {

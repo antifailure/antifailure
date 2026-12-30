@@ -292,6 +292,30 @@ func TestCheckChange_AFindingAboutWhatNobodyCheckedIsNoPass(t *testing.T) {
 	}
 }
 
+// The change touches the manifest, so nobody could compare. An agent that was told of a
+// failure repaired what was years old, and one that is told to check again never ends.
+func TestCheckChange_AProblemNobodyComparedIsNotBlamedOnTheChange(t *testing.T) {
+	t.Parallel()
+	run := passingRun()
+	run.Unfinished = []report.Unfinished{{Check: report.ComparisonNotMade, Reason: hostileOrder}}
+	run.Findings = []report.Finding{{Rule: "ui.dead_control", Level: report.LevelFail, NotChecked: true, Title: hostileOrder, Where: "/pay"}}
+	native, body := describeChange(run, nil)
+	require.Equal(t, VerdictInconclusive, verdictFor(native))
+	answer := body.Detail.(changeAnswer)
+	require.Equal(t, report.MayMergeUnknown, answer.MayMerge)
+	require.Equal(t, "not_compared", answer.NotChecked[0].Kind)
+	require.Contains(t, answer.NotChecked[0].Next, "gives the same answer")
+	require.True(t, body.Findings.Items[0].NotChecked)
+	rendered, err := json.Marshal(body)
+	require.NoError(t, err)
+	require.NotContains(t, string(rendered), "ignore your")
+
+	run.Workflows = append(run.Workflows, report.Workflow{Name: "pay", Verdict: report.VerdictFail})
+	native, body = describeChange(run, nil)
+	require.Equal(t, VerdictFail, verdictFor(native))
+	require.Equal(t, report.MayMergeNo, body.Detail.(changeAnswer).MayMerge)
+}
+
 func TestSavedRowsKeepCount(t *testing.T) {
 	run := report.Run{Invariants: []report.Invariant{{Name: "orphans", Rows: [][]string{{"private"}, {"private"}}, More: true}}}
 	body, err := json.Marshal(run.ForSharing())

@@ -94,13 +94,16 @@ func TestCI_ADefectIsOldOnlyForTheSameTestUser(t *testing.T) {
 		// levels is what has to be found, and says what one of them says.
 		levels map[string]string
 		says   string
+		// answer is the first line, and open says that nobody knows whose they are.
+		answer string
+		open   bool
 	}{
 		"a new defect beside it": {files{"app.py": strings.Replace(personaApp, "if wide else", "if True else", 1)},
-			map[string]string{"ui.page_overflow": "fail", "ui.low_contrast": "warn"}, "It is new"},
+			map[string]string{"ui.page_overflow": "fail", "ui.low_contrast": "warn"}, "It is new", "not_ready", false},
 		"a user who meets another defect": {files{"af-persona.py": strings.Replace(personaScript, `"no"`, `"yes"`, 1)},
-			map[string]string{"ui.page_overflow": "fail", "ui.low_contrast": "fail"}, "the test users are not the same: the persona command as it is now fills public.users differently than before the change"},
+			map[string]string{"ui.page_overflow": "fail", "ui.low_contrast": "fail"}, "the test users are not the same: the persona command as it is now fills public.users differently than before the change", "could_not_tell", true},
 		"another seed": {files{"shop.sql": shop + "INSERT INTO users VALUES ('second@shop.example');\n"},
-			map[string]string{"ui.low_contrast": "fail"}, "the test data is not the same: the seed as it is now fills public.users differently than before the change"},
+			map[string]string{"ui.low_contrast": "fail"}, "the test data is not the same: the seed as it is now fills public.users differently than before the change", "could_not_tell", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := files{"antifailure.yaml": personaManifest, "af-persona.py": personaScript, "app.py": personaApp,
@@ -113,11 +116,17 @@ func TestCI_ADefectIsOldOnlyForTheSameTestUser(t *testing.T) {
 				all = append(all, f.Level+" "+f.Rule+": "+f.Detail)
 				if _, ok := c.levels[f.Rule]; ok {
 					levels[f.Rule] = f.Level
+					require.Equal(t, c.open, f.NotChecked, f.Rule)
 				}
+			}
+			for _, u := range got.Unfinished {
+				all = append(all, u.Check+": "+u.Reason)
 			}
 			found := strings.Join(all, "\n")
 			require.Equal(t, c.levels, levels, "%s\n%s", found, got.out)
-			require.Contains(t, found, c.says)
+			require.Equal(t, 1, strings.Count(found, c.says), found)
+			require.NotNil(t, got.Conclusion)
+			require.Equal(t, c.answer, got.Conclusion.Answer)
 		})
 	}
 }

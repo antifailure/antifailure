@@ -163,6 +163,10 @@ func (r interfaceResult) apply(e *Env, run *report.Run, ui *schema.UI) []report.
 		for _, u := range uiinspect.Unfinished(r.report) {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{Check: e.Redactor.String(u)})
 		}
+		for _, u := range uiinspect.NotAsked(r.report) {
+			u.Reason = e.Redactor.String(u.Reason)
+			run.Unfinished = append(run.Unfinished, u)
+		}
 		// A note of its own, because a long note loses its end in the comment.
 		for _, n := range r.report.NotOpened {
 			run.Notes = append(run.Notes, e.Redactor.String(n))

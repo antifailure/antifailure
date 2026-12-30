@@ -340,7 +340,9 @@ func TestAfCI_ADeadPageIsSaidOnce(t *testing.T) {
 	require.Len(t, pageFindings(onMachine(t, f, true, nil).Run), 1, "the inspection said it already")
 	f.inspected[0].Where = "/stock"
 	require.Len(t, pageFindings(onMachine(t, f, true, nil).Run), 2, "that was another page")
-	f.inspected[0].Where, f.inspected[0].Level = "/orders", report.LevelWarn
+	f.inspected[0].Where, f.inspected[0].NotChecked = "/orders", true
+	require.Len(t, pageFindings(onMachine(t, f, true, nil).Run), 2, "nobody knows whose that one is, and this one is new")
+	f.inspected[0].NotChecked, f.inspected[0].Level = false, report.LevelWarn
 	require.Len(t, pageFindings(onMachine(t, f, true, nil).Run), 2, "a warning does not stand for a problem")
 }
 

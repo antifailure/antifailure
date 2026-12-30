@@ -18,6 +18,8 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	reportpkg "github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -601,4 +603,75 @@ func TestAnOldSeedReachesNoContainer(t *testing.T) {
 		require.NotContains(t, string(out), "reached")
 	}
 	require.Contains(t, o.seedEnviron(nil), "DOCKER_HOST="+noDaemon)
+}
+
+// openAfterAsking asks the target branch about a defect of this change, and returns what
+// the report says when the comparison of the test data has no answer.
+func openAfterAsking(t *testing.T, ctx context.Context, o *Orchestrator, reason string) {
+	t.Helper()
+	ui := &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{
+		{Kind: "low_contrast", URL: "/a", Severity: "defect", Detail: "Seen."},
+		{Kind: "dead_control", URL: "/b", Severity: "defect", Detail: "Seen."},
+	}}
+	(&targetBranch{of: o}).ask(ctx, "", nil, ui, []int{0, 1})
+	require.Contains(t, ui.NotCompared, reason)
+	run := reportpkg.Run{InterfaceInspected: true, Findings: uiinspect.Findings(ui, nil, reportpkg.Configure(nil)), Unfinished: uiinspect.NotAsked(ui)}
+	require.Len(t, run.Findings, 2)
+	for _, f := range run.Findings {
+		require.Equal(t, reportpkg.LevelFail, f.Level, f.Rule)
+		require.True(t, f.NotChecked, f.Rule)
+	}
+	require.Equal(t, reportpkg.VerdictFail, run.Verdict(), "it is no pass")
+	comment := run.Comment()
+	require.Contains(t, comment, "### Antifailure: Could not tell if this is ready to merge\n\n2 problems were found, and nobody knows whether this change made them.")
+	require.Equal(t, 1, strings.Count(comment, reportpkg.AsText(reason)), comment)
+}
+
+// changedShop is a project with a change that the seed may or may not read.
+func changedShop(t *testing.T, seed string, said func(string)) *Orchestrator {
+	t.Helper()
+	c := seededShop(t)
+	c.write("server/app.py", "two # a comment\n")
+	c.commit()
+	o, err := New(Options{Root: c.root, Branch: "work", Getenv: func(k string) string { return c.env[k] }, Progress: said,
+		Manifest: &schema.Manifest{Name: "shop" + dockerutil.ProjectScope(c.root)[:8], Database: &schema.Database{Version: 17, Seed: seed}}})
+	require.NoError(t, err)
+	return o
+}
+
+// One changed comment got 29 problems to fix on a machine that was too busy to compare.
+func TestLiveSeedEffect_TheTimeRunsOut(t *testing.T) {
+	if os.Getenv("AF_SKIP_DOCKER") != "" {
+		t.Skip("skipped: AF_SKIP_DOCKER is set and this starts databases")
+	}
+	cli, err := client.New(client.FromEnv)
+	require.NoError(t, err)
+	defer func() { _ = cli.Close() }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var began sync.Once
+	o := changedShop(t, "sleep 120", func(line string) {
+		if strings.Contains(line, "to see whether the test data would be the same") {
+			began.Do(func() { time.AfterFunc(2*time.Second, cancel) })
+		}
+	})
+	openAfterAsking(t, ctx, o, "it is not known whether the change also changed the test data: the time ran out")
+	require.Empty(t, leftOver(t, cli, o.opts.Manifest.Name, o.opts.Root), "a database was left")
+}
+
+// Nothing answers at that address, so no copy starts.
+func TestSeedEffect_ACopyThatDoesNotStart(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:1")
+	var mu sync.Mutex
+	var lines strings.Builder
+	o := changedShop(t, "sh db/seed.sh", func(line string) { mu.Lock(); defer mu.Unlock(); lines.WriteString(line + "\n") })
+	openAfterAsking(t, t.Context(), o, "it is not known whether the change also changed the test data: ")
+	require.Contains(t, lines.String(), "to see whether the test data would be the same")
+	if runtime.GOOS == "windows" {
+		// The old command cannot be kept away from containers there, so it stops before the copy.
+		require.Contains(t, lines.String(), "old seed 1: the old command could not be kept away from containers")
+	} else {
+		require.Contains(t, strings.ToLower(lines.String()), "docker", "the copy is what did not start")
+	}
+	t.Log(lines.String())
 }

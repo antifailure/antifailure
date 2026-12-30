@@ -338,10 +338,15 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 		failure = unevalFailure
 	}
 	verdict := testVerdict(rep, failure, noWorkflows)
-	if verdict == nil {
+	open := rep.UIFailed()
+	if verdict == nil || rep.Failed == 0 && open != nil && open.NotChecked {
 		// What af test did not look at before: the migrations, the masking, the
-		// security checks, load and faults. The exit is the one af ci gives.
-		verdict = ciExit(out.Run)
+		// security checks, load and faults. The exit is the one af ci gives. It also
+		// decides over a problem that nobody compared, because one of those can have
+		// failed.
+		if other := ciExit(out.Run); other != nil {
+			verdict = other
+		}
 	}
 
 	// Decided above from what came back, and printed from here on without secrets.

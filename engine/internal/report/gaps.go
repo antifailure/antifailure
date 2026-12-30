@@ -31,6 +31,11 @@ type Unfinished struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// ComparisonNotMade is the Check of the problems on the pages that nobody looked for on
+// the target branch. It has a kind of its own, because running the check again gives
+// the same answer.
+const ComparisonNotMade = "The problems were not looked for on the target branch"
+
 // gap is one thing this run did not check. The first line of the report, the
 // list of what could not be checked and the count of what was not are all read
 // from gaps(), so they cannot disagree.
@@ -57,6 +62,7 @@ const (
 	gapSkipped        gapKind = "skipped"
 	gapStopped        gapKind = "stopped"
 	gapUnfinished     gapKind = "unfinished"
+	gapNotCompared    gapKind = "not compared"
 	gapNeverRan       gapKind = "workflows never ran"
 	gapNoWorkflow     gapKind = "no workflow"
 	gapWorkflow       gapKind = "workflow"
@@ -91,6 +97,7 @@ var gapRules = map[gapKind]gapRule{
 	gapSkipped:     {why: "the whole run was refused, so nothing was checked"},
 	gapStopped:     {why: "nothing that needs a running application was checked"},
 	gapUnfinished:  {why: "the part that sent it says the check was meant to run"},
+	gapNotCompared: {why: "nobody knows whether the change made the problems it names"},
 	gapNeverRan:    {why: "the manifest asks for more workflows than came back"},
 	gapNoWorkflow:  {why: "nothing used the application"},
 	gapWorkflow:    {why: "the workflow started and never reached an answer"},
@@ -325,6 +332,10 @@ func (r Run) gaps() []gap {
 		line := prose(u.Check)
 		if u.Reason != "" {
 			line += ": " + prose(u.Reason)
+		}
+		if u.Check == ComparisonNotMade {
+			add(gapNotCompared, 1, "the comparison with the target branch", "", line, subject{reason: u.Reason})
+			continue
 		}
 		add(gapUnfinished, 1, "check that did not finish", "checks that did not finish", line, subject{u.Check, u.Reason})
 	}

@@ -755,6 +755,10 @@ func (r Run) Headline() string {
 			// Neither a workflow nor an invariant. Something the database or
 			// the network said, and naming it beats reporting a count.
 			if worst, ok := r.Worst(); ok {
+				if n := r.notCompared(); n > 0 && couldNotLook(worst) {
+					return plural(n, "problem was found, and nobody knows whether this change made it.",
+						"problems were found, and nobody knows whether this change made them.")
+				}
 				return prose(worst.Title)
 			}
 		}

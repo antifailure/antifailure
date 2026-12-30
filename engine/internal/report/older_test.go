@@ -116,3 +116,30 @@ func TestOlderProblemsKeepTheSameSharingRules(t *testing.T) {
 		require.NotContains(t, body, live)
 	}
 }
+
+// Nobody knows whether the change made these, so they stop the merge without being its
+// problems. One that somebody did look at gives the sentence and the exit code.
+func TestAProblemNobodyComparedDoesNotSpeakForOneThatIsKnown(t *testing.T) {
+	open := func(title string) Finding {
+		return Finding{Rule: "ui.dead_control", Level: LevelFail, NotChecked: true, Title: title}
+	}
+	r := Run{InterfaceInspected: true, Findings: []Finding{open("Pay did nothing")}}
+	require.Equal(t, "1 problem was found, and nobody knows whether this change made it.", r.Headline())
+	r.Findings = append(r.Findings, open("Search did nothing"))
+	require.Equal(t, "2 problems were found, and nobody knows whether this change made them.", r.Headline())
+	require.Equal(t, VerdictFail, r.Verdict(), "it is never a pass")
+	require.Equal(t, MayMergeUnknown, r.Answer().MayMerge)
+
+	r.Findings = append(r.Findings, Finding{Rule: "migration_lock", Level: LevelFail, Title: "A slow lock"}, Finding{Rule: "leaked_key", Level: LevelFail, Title: "A key"})
+	worst, ok := r.Worst()
+	require.True(t, ok)
+	require.Equal(t, "A slow lock", worst.Title)
+	require.Equal(t, "A slow lock", r.Headline())
+	require.Equal(t, MayMergeNo, r.Answer().MayMerge)
+	require.Contains(t, r.Comment(), "2 problems to fix.")
+
+	// The level still comes first.
+	r.Findings = []Finding{{Rule: "migration_lock", Level: LevelWarn, Title: "A slow lock"}, open("Pay did nothing"), {Rule: "migration_lint", Level: LevelWarn, Title: "A warning"}}
+	worst, _ = r.Worst()
+	require.Equal(t, "Pay did nothing", worst.Title)
+}

@@ -118,6 +118,18 @@ func (r Run) findingsAt(level Level, unlooked bool) []Finding {
 	return out
 }
 
+// notCompared counts the problems on the pages that would stop the merge and that
+// nobody looked for on the target branch.
+func (r Run) notCompared() int {
+	n := 0
+	for _, f := range r.findingsAt(LevelFail, true) {
+		if f.NotChecked && strings.HasPrefix(f.Rule, "ui.") {
+			n++
+		}
+	}
+	return n
+}
+
 // tally is the one line of counts: what was checked and how it came out, what was
 // meant to run and did not, and what a healthy run leaves out as well. The last
 // two are kept apart. A run where every check finished used to say that five

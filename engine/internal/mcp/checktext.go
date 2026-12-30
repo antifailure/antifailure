@@ -272,6 +272,10 @@ var gapTexts = map[string]ruleText{
 		"tasks, data rules, pages and the security checks.",
 		"Open read_service_logs or check_prerequisites with find_tools, fix the start, then check again."},
 	report.GapUnfinished: {"A check started and did not finish.", "Check again. " + readInTerminal},
+	report.GapNotCompared: {"Nobody knows whether this change made the problems on the pages, because they " +
+		"were not looked for on the target branch.",
+		"Look at each problem and decide whether this change made it. Checking again without a new " +
+			"change gives the same answer. " + readInTerminal},
 	report.GapNeverRan: {"A task listed under workflows in antifailure.yaml never ran.",
 		"Look at the other entries for what stopped the run, then check again."},
 	report.GapNoWorkflow: {"Nothing used the application, because antifailure.yaml lists no " +
