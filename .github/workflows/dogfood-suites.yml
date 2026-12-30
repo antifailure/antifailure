@@ -95,6 +95,8 @@ jobs:
         continue-on-error: ${{ inputs.plant != '' }}
         # A pull request that changes only prose runs them too, because a check that
         # names no inputs is taken to read everything. The website has tests of prose.
+        env:
+          PLANTED_BUG: ${{ inputs.plant }}
         run: |
           bin/af -C tools/dogfood/suites ci --timeout 70m \
             --report "$GITHUB_WORKSPACE/dogfood-report.md" \
