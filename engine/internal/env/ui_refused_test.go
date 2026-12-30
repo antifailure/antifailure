@@ -13,6 +13,8 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
+	"github.com/antifailure/antifailure/engine/pkg/extension"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
 // The questions about wrong answers come after those of every service, only where one was
@@ -137,4 +139,38 @@ func TestWrongAnswersNameNoHostOfTheOldVersion(t *testing.T) {
 	calls := []local.Decision{{Host: "before.test", At: now.Add(-time.Second)}, {Host: "after.test", At: now}}
 	require.Equal(t, calls, (&targetBranch{}).untilAside(calls))
 	require.Equal(t, calls[:1], (&targetBranch{aside: now}).untilAside(calls))
+}
+
+// refusingRT is a runtime that can say which hosts were asked for.
+type refusingRT struct {
+	*fakeRT
+	sidecarObserver
+	calls []local.Decision
+}
+
+func (r refusingRT) Decisions(context.Context, string, int) ([]local.Decision, error) {
+	return r.calls, nil
+}
+
+type refusingRTProvider struct{ rt refusingRT }
+
+func (refusingRTProvider) Name() string { return "acmert" }
+
+func (p refusingRTProvider) Open(context.Context, extension.RuntimeConfig) (provider.Runtime, error) {
+	return p.rt, nil
+}
+
+func TestTheReportKeepsTheHostsAskedForBeforeTheWrongAnswers(t *testing.T) {
+	now := time.Now()
+	reg := &extension.Registry{}
+	reg.AddRuntimeProvider(refusingRTProvider{refusingRT{fakeRT: &fakeRT{name: "acmert"}, calls: []local.Decision{
+		{Host: "before.acme.com", At: now.Add(-time.Second)}, {Host: "after.acme.com", At: now.Add(time.Second)},
+	}}})
+	hosts := func(aside time.Time) []string {
+		o, rep := registeredOrchestrator(t, reg), &uiinspect.Report{}
+		(&targetBranch{of: o, env: o, remove: func() {}, last: rep, aside: aside}).close(context.Background())
+		return rep.RefusedBefore
+	}
+	require.Equal(t, []string{"after.acme.com", "before.acme.com"}, hosts(time.Time{}))
+	require.Equal(t, []string{"before.acme.com"}, hosts(now))
 }
