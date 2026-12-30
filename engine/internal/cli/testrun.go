@@ -161,7 +161,7 @@ func proseOnly(ctx context.Context, e *Env, why string) (*checked, *schema.Manif
 	if err != nil {
 		return nil, nil, cleanError(err, clean)
 	}
-	branch, err := currentBranch(repoRoot(path))
+	branch, err := environmentBranch(e, repoRoot(path))
 	if err != nil {
 		return nil, nil, cleanError(err, clean)
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
@@ -176,8 +177,8 @@ func (o *Orchestrator) noDifference(ctx context.Context, head string) (same bool
 // from main into a release would then look like no change at all. A pipeline that
 // does not name the target leaves only a guess, which is no proof.
 func (o *Orchestrator) isTheTarget(base string) bool {
-	if target := o.getenv("GITHUB_BASE_REF"); target != "" {
-		return base == change.FullBranch(target) || base == change.FullBranch("origin/"+target)
+	if job := codehost.Read(o.getenv); job.Base != "" && !job.BaseAssumed {
+		return base == change.FullBranch(job.Base) || base == change.FullBranch("origin/"+job.Base)
 	}
 	return !InCI(o.getenv)
 }

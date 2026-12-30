@@ -1380,7 +1380,7 @@ errors:
   - code: AF-GH-003
     area: GH
     message: "Nothing ran, because of the fork policy on the base branch. {detail}"
-    next_step: "Add the antifailure:allow label to the pull request, or change github.fork_policy on the base branch."
+    next_step: "On GitHub, add the antifailure:allow label to the pull request. On another host, push its commits to a branch of your own repository. You can also change github.fork_policy on the base branch."
     docs: getting-started/pull-requests
     retryable: false
     exit_code: 6

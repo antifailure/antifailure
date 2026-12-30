@@ -59,6 +59,10 @@ const maxIdentifierBytes = 63
 // to err on, because af insights still shows the name and nothing here can.
 var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,63}$`)
 
+// pullRequestCopy is the name of the app copy of a pull request in a CI job, and of
+// the copy it is compared with. A colon is in no other name.
+var pullRequestCopy = regexp.MustCompile(`^pr:[0-9]{1,19}(-baseline)?$`)
+
 // withheldName replaces a value that does not look like a name.
 //
 // It says what happened rather than showing nothing, because a field that
@@ -75,7 +79,7 @@ const withheldName = "(withheld: not a plain identifier)"
 // an injection does not remove the injection. So the value has to be checked
 // against what a name can be, and replaced when it is not one.
 func safeIdentifier(s string) (string, bool) {
-	if identifierPattern.MatchString(s) {
+	if identifierPattern.MatchString(s) || pullRequestCopy.MatchString(s) {
 		return s, true
 	}
 	return withheldName, false

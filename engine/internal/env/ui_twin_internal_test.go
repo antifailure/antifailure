@@ -60,6 +60,8 @@ func TestFinishTeardown_OnlyAPlainBranchNameIsWrittenIntoACommand(t *testing.T) 
 	t.Parallel()
 	for branch, want := range map[string]string{
 		"feature/checkout-2": "af down --branch 'feature/checkout-2 (interface)'",
+		"pr:42":              "af down --branch 'pr:42 (interface)'",
+		"https://evil.test":  "",
 		"x$(curl evil)`id`":  "",
 		"it's":               "",
 		"a|b":                "",

@@ -2630,10 +2630,12 @@ The report says which of them it was.
 
 When no file that git tracks differs from the base, and there is no new one, no
 page is reached. In a pipeline this needs the name of the branch the change goes
-to. GitHub gives it for a pull request, in ` + "`" + `GITHUB_BASE_REF` + "`" + `. Elsewhere, set that
-variable to the target branch in the pipeline of the merge request, and only
-there, and fetch the branch. Without it the base would be a guess, and defects
-count as they do for any other change.
+to. It is known for a pull request on GitHub Actions, GitLab CI, Bitbucket
+Pipelines, Azure Pipelines and Jenkins. On another system, set ` + "`" + `AF_BASE_BRANCH` + "`" + ` to
+the target branch in the pipeline of the pull request, and only there.
+` + "`" + `GITHUB_BASE_REF` + "`" + ` still works for that too. The branch has to be fetched. Without
+the name the base would be a guess, and defects count as they do for any other
+change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
 
@@ -3104,7 +3106,11 @@ cannot see there that a state file came with the archive, so it believes that fi
 
 ## When two checkouts share a name
 
-An environment's name comes from the project name and the branch. Two clones of one
+An environment's name comes from the project name and the branch. A CI job for a pull
+request on GitLab, Bitbucket, Azure Pipelines or Jenkins uses ` + "`" + `pr:` + "`" + ` and the number, such
+as ` + "`" + `pr:42` + "`" + `, in place of the branch. No branch can have that name, because git allows no
+colon in one. On GitHub Actions, and in a GitLab job for a branch, the name stays that of
+the branch. ` + "`" + `AF_BRANCH` + "`" + ` sets another name for every command. Two clones of one
 project, or two projects with the same name, get the same name on the same branch.
 
 Each container, network and volume, each namespace on Kubernetes, and each branch in a
@@ -6706,7 +6712,8 @@ producer did not say when it happened carries no ` + "`" + `occurred_at` + "`" +
 borrowing the sink's clock.
 
 ` + "`" + `org` + "`" + ` and ` + "`" + `actor` + "`" + ` come from ` + "`" + `AF_ORG` + "`" + ` and from ` + "`" + `AF_ACTOR` + "`" + `, falling back to
-` + "`" + `GITHUB_ACTOR` + "`" + ` on a GitHub Actions runner. Neither is invented when it is
+` + "`" + `GITHUB_ACTOR` + "`" + ` on a GitHub Actions runner and to ` + "`" + `GITLAB_USER_LOGIN` + "`" + ` in a GitLab
+job. Neither is invented when it is
 absent. The operating system user is never consulted: on a CI runner it is
 ` + "`" + `runner` + "`" + ` for everybody, which reads as an attribution and is not one.
 
@@ -11526,8 +11533,8 @@ A result answered from a record is always shown as cached with when it ran.
 
 Reads are on by default on your own machine. They are off in CI, and when the run
 judges a pull request. CI is any of the usual markers, such as ` + "`" + `CI` + "`" + `, ` + "`" + `GITHUB_ACTIONS` + "`" + `
-or ` + "`" + `GITLAB_CI` + "`" + `, and a pull request is a run with ` + "`" + `GITHUB_BASE_REF` + "`" + ` set or a
-` + "`" + `pull_request` + "`" + ` event. Writes happen everywhere, so the next run on a branch can use
+or ` + "`" + `GITLAB_CI` + "`" + `, and a pull request is a run whose CI system names the branch it
+goes to, or a ` + "`" + `pull_request` + "`" + ` event. Writes happen everywhere, so the next run on a branch can use
 them. Set ` + "`" + `AF_CHECK_CACHE=1` + "`" + ` to turn reads on explicitly, including in CI. Only do
 that where the checks run code you trust. A check that runs as the same user can read
 the signing key, and then it can forge a pass. Set ` + "`" + `AF_CHECK_CACHE=0` + "`" + ` to turn reads
@@ -13090,6 +13097,43 @@ This is the gate that works on a self-hosted runner, where GitHub's own rule
 buys you nothing: the Docker daemon, the registry login and the network are
 already on the machine, and self-hosted is the ordinary shape here because an
 environment needs a daemon and a golden.
+
+### On another CI system
+
+The policy also applies on GitLab CI, Bitbucket Pipelines, Azure Pipelines and
+Jenkins. They do not all tell a job the same about forks:
+
+| System | What the job is told | What counts as a fork |
+| --- | --- | --- |
+| GitLab CI | A merge request pipeline names the project the code comes from | Another project than the one the merge request goes to, or none named |
+| Bitbucket Pipelines | Nothing. Bitbucket starts no pipeline for a pull request from a fork | Nothing, because no such job runs |
+| Azure Pipelines | A pull request run says whether it is from a fork | A run that says yes or says nothing. A run that somebody starts by hand for ` + "`" + `refs/pull/<number>/merge` + "`" + ` says nothing |
+| Jenkins | A multibranch project names the fork in ` + "`" + `CHANGE_FORK` + "`" + `, when its branch source reports one | A pull request with ` + "`" + `CHANGE_FORK` + "`" + `. One without it counts as your own |
+
+On Jenkins, two things are yours to set up:
+
+- **Look at whether your branch source reports forks.** Open a pull request from a
+  fork and print ` + "`" + `CHANGE_FORK` + "`" + ` in the job. If it is empty, remove the behaviour that
+  discovers pull requests from forks from the branch source, or set ` + "`" + `CHANGE_FORK` + "`" + `
+  to the name of the fork yourself.
+- **Do not build forks in a job that is not part of a multibranch project.** Such a
+  job has no ` + "`" + `CHANGE_ID` + "`" + `, so Antifailure sees no pull request there and the policy
+  does not apply.
+
+The label cannot approve a pull request there, because none of these systems tells
+a job which commit the label was given to. With ` + "`" + `label` + "`" + `, the check stays red. To
+have the code checked, look at it and push its commits to a branch of your own
+repository.
+
+The policy is read from the target branch that the job fetched from the repository
+the pull request goes to. When that branch is not in the checkout, the policy is
+` + "`" + `label` + "`" + `. It is also ` + "`" + `label` + "`" + ` when a GitLab pipeline runs in the fork's project, because
+` + "`" + `origin` + "`" + ` is the fork there.
+
+On Jenkins, Antifailure compares the address of ` + "`" + `origin` + "`" + ` with the address of the pull
+request. When it cannot tell that both are the same repository, the policy is ` + "`" + `label` + "`" + `
+too. That is always so for Azure Repos, and for a GitLab that is served below a path
+and cloned over ssh.
 
 ### The policy is read from the base branch
 
@@ -27147,7 +27191,7 @@ antifailure.yaml requires {dimension} to match production, but it could not be m
 
 Nothing ran, because of the fork policy on the base branch. {detail}
 
-**What to do.** Add the antifailure:allow label to the pull request, or change github.fork_policy on the base branch.
+**What to do.** On GitHub, add the antifailure:allow label to the pull request. On another host, push its commits to a branch of your own repository. You can also change github.fork_policy on the base branch.
 
 | | |
 | --- | --- |
@@ -29429,8 +29473,9 @@ fork's pull request carries its own copy of it: reading the setting from there
 would let anybody lift their own restriction. With ` + "`" + `label` + "`" + `, ` + "`" + `af ci` + "`" + ` exits ` + "`" + `9` + "`" + `
 until the label is there. With ` + "`" + `never` + "`" + ` it exits ` + "`" + `0` + "`" + ` having tested nothing, so a
 fork's pull request is not protected by the check. A checkout that does not carry
-the base branch falls back to ` + "`" + `label` + "`" + ` and says so. See
-[Forks](/docs/guides/github#forks).
+the base branch falls back to ` + "`" + `label` + "`" + ` and says so. The policy also applies on
+GitLab CI, Bitbucket Pipelines, Azure Pipelines and Jenkins, where the label cannot
+approve a pull request. See [Forks](/docs/guides/github#forks).
 
 The control plane applies ` + "`" + `label` + "`" + ` behaviour to every repository regardless of
 what this says, and cannot do otherwise, for the reason two paragraphs down. Its
@@ -29735,7 +29780,8 @@ No tool has an argument that can:
 - choose which runner program to start
 
 Unknown arguments are refused. Every tool works on the branch checked out where
-the server started. ` + "`" + `teardown_environment` + "`" + ` takes a ` + "`" + `branch` + "`" + `, but only to confirm
+the server started. In a CI job that can be
+[the name of a pull request](/docs/concepts/journal#when-two-checkouts-share-a-name). ` + "`" + `teardown_environment` + "`" + ` takes a ` + "`" + `branch` + "`" + `, but only to confirm
 that one, and any other name is refused.
 
 In a pull request job for a fork that ` + "`" + `github.fork_policy` + "`" + ` does not allow, every
