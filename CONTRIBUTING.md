@@ -207,8 +207,9 @@ part of the diff, ask about the rest before approving.
 Merge with `just merge <number>` and not with `gh pr merge` by hand.
 
 ```
-just merge 231
-just merge 231 -dry-run       # check everything and merge nothing
+gh pr view 231 --json body --jq .body > /tmp/merge-231.md
+just merge 231 -body-file /tmp/merge-231.md -dry-run  # check everything and merge nothing
+just merge 231 -body-file /tmp/merge-231.md
 just merge 231 -check-fields  # ask the API whether its field names still exist
 just merge 231 -confirm-only  # prove a merge landed, and name its commit
 ```
@@ -227,8 +228,10 @@ what landed. `just merge` checks first and reads back afterwards:
 * it says which red checks it is ignoring, because `Antifailure` and `dogfood /
   dogfood, our own test suites` are not required and reading a red mark on
   either as a block has cost this project hours;
-* it always passes the squash body it was given, even an empty one, so nothing
-  writes one nobody chose, and it refuses an attribution trailer in it;
+* it always passes the squash body it was given, so nothing writes one nobody
+  chose, and it refuses an attribution trailer in it. It also refuses an empty
+  body when the pull request has a text, because the changelog is made from the
+  commit and would show only the headline;
 * it never passes `--delete-branch`, which deletes the branch even when the
   merge is refused and so closes the pull request. It prints the deletion
   command for you to run afterwards;
