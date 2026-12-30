@@ -43,6 +43,8 @@ type StatementTiming struct {
 	removals   []removal
 	// raw is SQL as it was sent.
 	raw string
+	// session is the name of the session that sent it, when the server told it.
+	session string
 	// Migration and Index locate the statement in the repository.
 	Migration string `json:"migration,omitempty"`
 	Index     int    `json:"index,omitempty"`
@@ -641,7 +643,12 @@ func (a *SQLApplier) Apply(
 func (a *SQLApplier) applyWatched(
 	ctx context.Context, url secrets.Value, pending []Migration, locks *sampler,
 ) ([]StatementTiming, int, error) {
-	conn, err := pgx.Connect(ctx, url.Reveal())
+	config, err := pgx.ParseConfig(url.Reveal())
+	if err != nil {
+		return nil, 0, err
+	}
+	config.RuntimeParams["application_name"] = MigrationSession
+	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
 		return nil, 0, err
 	}

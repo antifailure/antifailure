@@ -2263,6 +2263,82 @@ time of a run.
 
 ` + "`" + `--against` + "`" + ` changes it for one run.
 
+## What users notice during a migration
+
+A lock is hard to picture. This command shows what your users would notice:
+
+` + "`" + "`" + "`" + `sh
+af up
+af insights live
+` + "`" + "`" + "`" + `
+
+It starts the release that runs today on a copy of the database of its own. It opens the
+pages of that release about three times a second, runs your new migrations in the middle, and
+goes on for a few seconds afterwards. The first line is the answer, and the last line repeats
+it with the exit status:
+
+` + "`" + "`" + "`" + `
+FAILED: Visitors have to wait. /orders stood still for 2.3 seconds while orders was closed.
+The limit is 2.0 seconds.
+` + "`" + "`" + "`" + `
+
+Below it are the pages that stood still, the ones that failed, the ones that still answered, and the
+tables that were closed, with the line of your migration that closed them when it can be found.
+
+| Exit status | What it means |
+| --- | --- |
+| ` + "`" + `0` + "`" + ` | No page waited and no table was closed for longer than the limit, or your change has no new migration. |
+| ` + "`" + `8` + "`" + ` | A page or a table was closed for too long, or a page failed that worked before. |
+| ` + "`" + `5` + "`" + ` | The migration failed. |
+| ` + "`" + `7` + "`" + ` | Nobody can tell. The report names the reason. |
+
+The limit is ` + "`" + `policy.migration_lock.fail_ms` + "`" + `, which is 2 seconds unless you change it. The whole
+time that a visitor waits longer than usual counts, also the queue after the table is open again.
+When a lock was so close to the limit that it could have been longer, the answer is ` + "`" + `7` + "`" + `.
+Antifailure looks at the locks about 20 times a second. So with a limit under 150 milliseconds every
+lock that it sees gives ` + "`" + `7` + "`" + `, and a limit of 50 milliseconds or less never passes.
+
+The command opens the start pages of your workflows and the ` + "`" + `GET` + "`" + ` routes of your ` + "`" + `load` + "`" + ` block, 10
+pages at most. Choose others with ` + "`" + `--route` + "`" + `:
+
+` + "`" + "`" + "`" + `sh
+af insights live --route /orders --route /products
+` + "`" + "`" + "`" + `
+
+It does not open a start page that is in ` + "`" + `load.unsafe_routes` + "`" + `.
+
+Each page is compared with itself from before the migration. A page that was already slow or
+broken then is not judged, and neither is one that nobody opened while a table was closed.
+
+The locks of your app are not blamed on the migration. Antifailure runs SQL files itself, and
+gives your own migration command the variable ` + "`" + `PGAPPNAME` + "`" + `, so that the database shows which
+connections are the migration's. Some tools ignore it and use a name of their own, and a SQL file can
+open another connection, with ` + "`" + `dblink` + "`" + ` for example. When a table is then closed for too long, nobody
+can tell who did it, and the answer is ` + "`" + `7` + "`" + `. A command that ignores the name never passes when its
+tool also keeps no list of its migrations that Antifailure can read, because nobody can tell that
+the command changed anything.
+
+The outgoing calls of that release follow the same [egress rules](/docs/concepts/egress) as in
+every other run. The copy and everything else is removed at the end.
+
+What it does not show:
+
+- It is one run on one computer. The times differ from run to run, so a time close to the limit
+  can be over it the next time.
+- Your database copy can be smaller than production, and then a migration is quicker here than
+  it will be there. A copy made from a seed or from a part of your data can show a problem, but
+  it never passes.
+- It only opens pages, as a visitor who is not signed in. It does not save anything, and it does not see
+  pages that need a login. A table that cannot be written to is still reported.
+- A page can answer ` + "`" + `200` + "`" + ` and show an error. Antifailure only compares the size and the type of the
+  answers. When one of them is very different from the answers before the migration, the answer is ` + "`" + `7` + "`" + `,
+  also when it was only different for a moment. A smaller difference is not seen.
+- A page that comes from a cache still answers when the query behind it is broken.
+- It does not count how many people use your app, and production can have slow queries of its own
+  that the migration has to wait for.
+
+It is not part of ` + "`" + `af ci` + "`" + `.
+
 ## Slower queries
 
 Antifailure reads the queries your app ran from ` + "`" + `pg_stat_statements` + "`" + `, so you do not
@@ -23003,6 +23079,10 @@ af insights --save baseline.json
 af insights --baseline baseline.json
 ` + "`" + "`" + "`" + `
 
+Subcommands:
+
+- [` + "`" + `af insights live` + "`" + `](#af-insights-live) See what your users would notice while a migration runs.
+
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--against` + "`" + ` | - | Commit of the previous release, overriding antifailure.yaml. |
@@ -23012,6 +23092,42 @@ af insights --baseline baseline.json
 | ` + "`" + `--no-rehearsal` + "`" + ` | ` + "`" + `false` + "`" + ` | Skip running the migrations. No temporary database is made. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
 | ` + "`" + `--save` + "`" + ` | - | Save this report to compare with later. |
+
+### ` + "`" + `af insights live` + "`" + `
+
+See what your users would notice while a migration runs.
+
+Starts the release that runs today on a copy of your safe database copy, opens
+its pages all the time, and runs your new migrations meanwhile. Then it says
+which pages stood still or failed, for how long, and which tables were closed.
+
+It opens the start pages of your workflows and the GET routes of your load block,
+as a visitor who is not signed in. Name other pages with --route. Your app copy
+has to be up: run af up first.
+
+A page or a table that stops for longer than policy.migration_lock.fail_ms in
+antifailure.yaml fails, which is 2 seconds unless you change it.
+
+This is one run on one computer, and the times differ from run to run. On a copy
+with fewer rows than production a migration is quicker than it will be there.
+
+Exits 8 when people would wait too long or get errors, 5 when the migration
+fails, and 7 when nobody can tell.
+
+` + "`" + "`" + "`" + `
+af insights live [flags]
+` + "`" + "`" + "`" + `
+
+` + "`" + "`" + "`" + `
+# Open the pages of today's release while your migrations run.
+af insights live
+af insights live --route /orders --route /products
+` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--against` + "`" + ` | - | Commit of the release that runs today, overriding antifailure.yaml. |
+| ` + "`" + `--route` + "`" + ` | - | Page to open, such as /orders. Give it more than once for more pages. |
 
 ### ` + "`" + `af invariants` + "`" + `
 
@@ -27031,6 +27147,42 @@ The sessions of real people could not be removed from the copy of the database, 
 | Exit code | ` + "`" + `1` + "`" + ` |
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [guides/personas](/docs/guides/personas) |
+
+### AF-DB-054
+
+People would have to wait while this migration runs: {detail}
+
+**What to do.** The report names the statement and, when there is one, the safe way to write it. A long wait is fine if you stop the app for the deploy: policy.migration_lock.fail_ms in antifailure.yaml sets how long is too long.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `8` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/insights](/docs/concepts/insights) |
+
+### AF-DB-055
+
+Nobody can say what people would notice while this migration runs: {detail}
+
+**What to do.** Fix what the report names and run af insights live again. If it could not judge a page, name another one with --route.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `7` + "`" + ` |
+| Retryable | Yes. The engine retries automatically where it can. |
+| More | [concepts/insights](/docs/concepts/insights) |
+
+### AF-DB-056
+
+The version of your app that runs today gives errors when this migration runs: {detail}
+
+**What to do.** Start that version on a copy that has the new migration, open the page and look for the first error in its log. Then change the migration so that both versions work with it, because both run at once during a deploy.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `8` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/insights](/docs/concepts/insights) |
 
 ## Detection
 

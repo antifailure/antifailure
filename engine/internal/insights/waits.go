@@ -70,6 +70,14 @@ type Wait struct {
 
 	// raw is Statement as it was sent.
 	raw string
+	// txn is the transaction that had the lock.
+	txn string
+	// since and until are the first and the last look that saw it: see Between.
+	since, until time.Time
+	// UnreadFrom and UnreadTo are the same for the part of a wait that stops writes in
+	// which nobody could read either.
+	UnreadFrom time.Time `json:"-"`
+	UnreadTo   time.Time `json:"-"`
 }
 
 // span is the time between the first and the last look that saw something.
@@ -108,6 +116,8 @@ type tableHeld struct {
 	all, writes, rows span
 	queued, held      span
 	behind            string
+	// other says that the session does not have the name in waitLog.only.
+	other bool
 	// took is what ran when the table was first seen under each strength.
 	took    map[Stops]string
 	running map[string]*span
@@ -125,6 +135,11 @@ type waitLog struct {
 	// there is the same by the number of the table, which stays when somebody renames it.
 	there map[uint32]tableBefore
 	major int
+	// only is the name of the sessions that count. Empty counts every session.
+	only string
+	// apart keeps what two transactions did with the same statement as two waits, because a
+	// page can wait for both. For a finding they are one statement to change.
+	apart bool
 	// looked says that one look worked, so that no waits means that nobody waited.
 	looked bool
 	held   map[[2]string]*tableHeld
@@ -180,7 +195,7 @@ SELECT t.oid, COALESCE(l.virtualtransaction, ''), t.relkind = 'm', t.relname, CO
        CASE WHEN l.granted THEN '' ELSE COALESCE((
          SELECT b.query FROM pg_stat_activity b WHERE b.pid = ANY(pg_blocking_pids(l.pid)) AND b.backend_type IS NOT NULL
          ORDER BY b.xact_start LIMIT 1), '') END,
-       statement_timestamp(), clock_timestamp()
+       COALESCE(a.application_name, ''), statement_timestamp(), clock_timestamp()
 FROM pg_locks l
 LEFT JOIN pg_stat_activity a ON a.pid = l.pid
 JOIN pg_class c ON c.oid = l.relation
@@ -215,9 +230,9 @@ func (w *waitLog) look(ctx context.Context, conn *pgx.Conn, exclude []int32, sto
 	defer rows.Close()
 	for rows.Next() {
 		var oid uint32
-		var txn, table, root, mode, query, behind string
+		var txn, table, root, mode, query, behind, name string
 		var granted, view bool
-		if err := rows.Scan(&oid, &txn, &view, &table, &root, &mode, &granted, &query, &behind, &at.began, &at.read); err != nil {
+		if err := rows.Scan(&oid, &txn, &view, &table, &root, &mode, &granted, &query, &behind, &name, &at.began, &at.read); err != nil {
 			return err
 		}
 		if slices.Contains(ledger, table) {
@@ -248,7 +263,7 @@ func (w *waitLog) look(ctx context.Context, conn *pgx.Conn, exclude []int32, sto
 		}
 		h := w.held[key]
 		if h == nil {
-			h = &tableHeld{txn: txn, table: table, root: root,
+			h = &tableHeld{txn: txn, table: table, root: root, other: w.only != "" && name != w.only,
 				took: map[Stops]string{}, running: map[string]*span{}}
 			w.held[key] = h
 		}
@@ -278,14 +293,19 @@ func (w *waitLog) look(ctx context.Context, conn *pgx.Conn, exclude []int32, sto
 
 // result turns the looks into waits, longest first. ran is what is known about the
 // statements that ran, in their order. It is nil when nobody can say.
-func (w *waitLog) result(ran []StatementTiming) []Wait {
+func (w *waitLog) result(ran []StatementTiming) []Wait { return w.list(false, ran) }
+
+// others are the waits for the sessions that have another name.
+func (w *waitLog) others() []Wait { return w.list(true, nil) }
+
+func (w *waitLog) list(other bool, ran []StatementTiming) []Wait {
 	if w == nil || !w.looked {
 		return nil
 	}
 	out := []Wait{}
 	for _, h := range w.held {
 		was, there := w.before[h.table]
-		if !there {
+		if !there || h.other != other {
 			continue
 		}
 		stops := h.worst()
@@ -293,14 +313,15 @@ func (w *waitLog) result(ran []StatementTiming) []Wait {
 			up.worst().strength() >= stops.strength() && about(up.held.ms(), h.held.ms()) && about(up.time(stops).ms(), h.time(stops).ms()) {
 			continue // the same lock, which the partitioned table has already
 		}
-		one := Wait{Table: h.table, Stops: stops, MS: h.time(stops).ms(), HeldMS: h.held.ms(), Rows: was.rows}
+		one := Wait{Table: h.table, Stops: stops, MS: h.time(stops).ms(), HeldMS: h.held.ms(), Rows: was.rows, txn: h.txn}
+		one = one.Seen(h.time(stops).since, h.time(stops).until)
 		if stops != StopsRows {
 			one.QueuedMS = min(h.queued.ms(), one.MS)
 		} else {
 			one.HeldMS = one.MS
 		}
 		if stops == StopsWrites {
-			one.AllMS = h.all.ms()
+			one.AllMS, one.UnreadFrom, one.UnreadTo = h.all.ms(), h.all.since, h.all.until
 		}
 		if one.QueuedMS > 0 {
 			one.Behind = shown(h.behind)
@@ -313,15 +334,15 @@ func (w *waitLog) result(ran []StatementTiming) []Wait {
 	})
 	// A foreign key has two tables, and it is still one statement to change.
 	one := []Wait{}
-	for _, w := range out {
+	for _, next := range out {
 		i := slices.IndexFunc(one, func(o Wait) bool {
-			return o.raw != "" && o.raw == w.raw && o.Migration == w.Migration && o.Stops == w.Stops && about(w.MS, o.MS)
+			return o.raw != "" && o.raw == next.raw && (!w.apart || o.txn == next.txn) && o.Migration == next.Migration && o.Stops == next.Stops && about(next.MS, o.MS)
 		})
 		if i < 0 {
-			one = append(one, w)
+			one = append(one, next)
 			continue
 		}
-		one[i].Also = append(one[i].Also, w.Table)
+		one[i].Also = append(one[i].Also, next.Table)
 	}
 	return one
 }

@@ -334,3 +334,13 @@ func TestPrintedResourceProbe(t *testing.T) {
 		require.Equal(t, tc.want, interruption(err))
 	}
 }
+
+// A network that another run may be using is no failure of the migration.
+func TestANetworkInUseIsNoFailedMigration(t *testing.T) {
+	var r Rehearsal
+	r.stop(fmt.Errorf("applying: %w", networkInUse{name: "af-rehearse-shop"}))
+	require.False(t, r.Broke())
+	cause, fix := r.InterruptionAdvice()
+	require.Contains(t, cause, "did not start, because another run may be using its Docker network")
+	require.Contains(t, fix, "docker network rm")
+}
