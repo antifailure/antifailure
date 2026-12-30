@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/lastrun"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -253,4 +255,27 @@ func TestAlreadySaid(t *testing.T) {
 	other := of(loss)
 	other.Where = "public.users"
 	require.False(t, alreadySaid([]report.Finding{of(loss)}, other))
+}
+
+func TestRecordCopySurvivesTheSameLossAtStartup(t *testing.T) {
+	const line = "-- antifailure: removes records from public.orders because <reason>"
+	f := losing(migrationPath)
+	c := &f.lost.Rehearsal.Records[0]
+	c.Fix, c.FixLine = "If this is intended, add this line to the migration (in a code file, behind its comment sign).", line
+	f.migration = []report.Finding{{Rule: gate.RuleRecordLoss, Level: report.LevelFail, Title: c.Detail, Where: c.Table}}
+	var terminal bytes.Buffer
+	e := checkEnv(t, &terminal)
+	ci, files, _ := ciReport(t, e, f)
+	saved, err := lastrun.Load(e.WorkDir, ci.Run.Environment)
+	require.NoError(t, err)
+	var decoded report.Run
+	require.NoError(t, json.Unmarshal([]byte(files["report.json"]), &decoded))
+	for where, body := range map[string]string{
+		"terminal": terminal.String(), "comment": files["comment"], "summary": files["job summary"],
+		"JSON": decoded.Markdown(), "last run": saved.Run.Markdown(),
+	} {
+		t.Run(where, func(t *testing.T) {
+			require.Equal(t, 1, strings.Count(body, "`"+line+"`"))
+		})
+	}
 }
