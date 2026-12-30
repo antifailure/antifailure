@@ -17,8 +17,8 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/cli"
 	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
-	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/testutil/owncomputer"
 )
 
 // The two crashes that every other check walks past, each planted in a small
@@ -65,9 +65,7 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil && os.Getenv("AF_REQUIRE_RUNNER") == "" {
 		t.Skip("skipped: node is not on PATH; set AF_REQUIRE_RUNNER to make this a failure")
 	}
-	// These runs are on somebody's own computer, also when a CI job runs the test.
-	markers := map[string]bool{}
-	env.InCI(func(k string) string { markers[k] = true; return "" })
+	owncomputer.Use(t)
 	run := func(dir string, args ...string) (int, string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 		defer cancel()
@@ -78,9 +76,6 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 			Getenv: func(name string) string {
 				if name == "QUEUE_PIN" {
 					return pinKey
-				}
-				if markers[name] {
-					return ""
 				}
 				return os.Getenv(name)
 			}, Clock: clock.New(), WorkDir: dir,
@@ -216,7 +211,6 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 // af test leaves its copy up. The worker that died in the first run is started
 // again by the second, and dies again in it, so both say the same.
 func TestLive_AfTestFindsAWorkerThatDiedAndFindsItAgain(t *testing.T) {
-	env.InCI(func(k string) string { t.Setenv(k, ""); return "" })
 	s := newShop(t)
 	s.git("checkout", "-q", "main")
 	name := fmt.Sprintf("af-crash-live-%d", time.Now().UnixNano()%1_000_000_000)
