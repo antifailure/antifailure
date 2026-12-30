@@ -231,8 +231,15 @@ func (v *Values) within(ctx context.Context, limit time.Duration, keep bool, fn 
 	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL statement_timeout=%d; SET LOCAL lock_timeout='1s'; SET LOCAL row_security=off", left.Milliseconds())); err != nil {
 		return err
 	}
-	if err := fn(tx); err != nil || !keep {
+	err = fn(tx)
+	// The end of the transaction must not run out of time. pgx closes the connection when a
+	// COMMIT or a ROLLBACK fails, and every copy is lost with it.
+	_, unlimited := tx.Exec(ctx, "SET LOCAL statement_timeout=0")
+	if err != nil || !keep {
 		return err
+	}
+	if unlimited != nil {
+		return unlimited
 	}
 	return tx.Commit(ctx)
 }
