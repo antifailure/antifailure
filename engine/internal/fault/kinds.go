@@ -127,13 +127,26 @@ func (i *Injector) startUndo(ctx context.Context, c Container, ports []netip.Add
 		// First, on every way out of here. Docker needs the ports itself.
 		release()
 		if i.running(ctx, c.ID) {
-			return nil
+			return i.startAgain(ctx, c, dockerutil.BackOnNetworks)
 		}
-		if err := dockerutil.StartAgain(ctx, i.cli, c.ID); err != nil {
+		if err := i.startAgain(ctx, c, dockerutil.StartAgain); err != nil {
 			return fmt.Errorf("fault: starting %s again: %w", name(c), err)
 		}
 		return nil
 	}
+}
+
+// startAgain makes one try, and remembers the networks for the next one if it fails. A
+// container that runs already can be the work of a try that did not put it back on them.
+func (i *Injector) startAgain(ctx context.Context, c Container,
+	try func(context.Context, dockerutil.ContainerStarter, string, dockerutil.Networks) error,
+) error {
+	had, _ := i.networks.LoadOrStore(c.ID, dockerutil.Networks{})
+	if err := try(ctx, i.cli, c.ID, had.(dockerutil.Networks)); err != nil {
+		return err
+	}
+	i.networks.Delete(c.ID)
+	return nil
 }
 
 // loopbackPorts are the ports a container needs when it starts again. It is asked

@@ -134,6 +134,15 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		d.started = append(d.started, id)
 		w.WriteHeader(http.StatusNoContent)
 
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/json"):
+		// Asked before a removal. None of these ever ran.
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/json")
+		if _, there := d.live[id]; !there {
+			d.refuse(w, http.StatusNotFound, "No such container: "+id)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"Id": id, "State": map[string]string{"StartedAt": "0001-01-01T00:00:00Z"}})
+
 	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/containers/"):
 		id := strings.TrimPrefix(path, "/containers/")
 		delete(d.live, id)
