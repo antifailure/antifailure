@@ -260,7 +260,7 @@ func chaosFindings(in []report.Finding) []report.Finding {
 		if !known {
 			words = ruleWords{unlistedRule, readChaos}
 		}
-		where, _ := safeIdentifierList(f.Where)
+		where, _ := safeWhere(f.Rule, f.Where)
 		out = append(out, report.Finding{
 			Rule: checkedRule(f.Rule), Level: f.Level, Count: f.Count,
 			Title: words.says, Detail: faultDetail(f, chaosHeld), Fix: words.do, Where: where,

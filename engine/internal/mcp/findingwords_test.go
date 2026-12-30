@@ -14,7 +14,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
+	"github.com/antifailure/antifailure/engine/internal/egress"
 	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/load"
@@ -22,6 +24,8 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/security"
+	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
 	"github.com/antifailure/antifailure/engine/internal/sqlload"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -158,6 +162,137 @@ func TestSafeFindings_KeepsTheNumbersAndNamesOfARealFinding(t *testing.T) {
 		Detail: "It scans. The branch holds about 5200000 rows in orders."}}, nil)
 	require.Contains(t, page.Items[0].Detail, "The branch holds about 5200000 rows in this table.")
 	require.Equal(t, "orders", page.Items[0].Where)
+}
+
+// One table can have commas in its name. Only a rule that joins several places is read as
+// a list, so a rule that is added tomorrow is not.
+func TestSafeWhere_ReadsOneNameAsOneName(t *testing.T) {
+	t.Parallel()
+	rules := []string{"service.crashed", "security.authz.idor", "chaos.fault.refused", "made_up_tomorrow"}
+	for _, r := range insights.AllRules() {
+		rules = append(rules, string(r))
+	}
+	for _, r := range insights.SecurityRules() {
+		rules = append(rules, string(dbsecurity.KeyFor(r)))
+	}
+	for _, rule := range append(rules, rulesOf(t, "gate")...) {
+		if joinedPlaces[rule] || rule == gate.RuleMigrationFailed || rule == gate.RuleMigrationNotChecked {
+			continue
+		}
+		// The second one is how a list is written, and it is still one name.
+		for _, oneTable := range []string{"orders,and,every,line", "orders, and, every, line"} {
+			where, named := safeWhere(rule, oneTable)
+			require.Equal(t, withheldName, where, rule)
+			require.False(t, named, rule)
+			require.Equal(t, withheldName, placeOf(rule, oneTable), rule)
+			require.Equal(t, withheldName, securityPlace(rule, oneTable), rule)
+			require.Equal(t, withheldName, chaosFindings([]report.Finding{{Rule: rule, Where: oneTable}})[0].Where, rule)
+			page, withheld := safeFindings([]report.Finding{{Rule: rule, Where: oneTable}}, nil)
+			require.Contains(t, []string{withheldName, ""}, page.Items[0].Where, rule)
+			require.Equal(t, 1, withheld, rule)
+		}
+	}
+	for _, name := range []string{"orders", "public.orders"} {
+		where, named := safeWhere(gate.RuleMigrationLock, name)
+		require.Equal(t, name, where)
+		require.True(t, named)
+	}
+	where, named := safeWhere(gate.RuleMigrationLock, "")
+	require.Empty(t, where)
+	require.True(t, named, "no place is not a name that was held back")
+}
+
+func TestSafeWhere_ReadsAListAtTheRulesThatJoinOne(t *testing.T) {
+	t.Parallel()
+	listed := map[string]bool{}
+	for _, c := range []struct{ rule, where, want string }{
+		{gate.RuleMigrationRewrite, "orders, public.lines", "orders, public.lines"},
+		{egress.RuleSurprise, "api.stripe.com, example.com", "api.stripe.com, example.com"},
+		{egress.RuleUnsubstituted, "api.stripe.com, example.com", "api.stripe.com, example.com"},
+		{ruleLoadRegression, "checkout, search", "checkout, search"},
+		{string(ssrf.RuleInternalHost), "hooks.py, main.go", "hooks.py, main.go"},
+		{string(ssrf.RuleCallbackDrift), "hooks.py, main.go", "hooks.py, main.go"},
+		{string(ssrf.RuleCallbackDrift), "hooks.py, one of these", "hooks.py, " + withheldName},
+		{gate.RuleMigrationRewrite, "orders, and,every,line", "orders, " + withheldName},
+		{string(ssrf.RuleInternalHost), " hooks.py, main.go", withheldName + ", main.go"},
+		// Nothing is shown of a list that has a name in quotes.
+		{gate.RuleMigrationRewrite, `orders, "and, every, line"`, ""},
+		{gate.RuleMigrationRewrite, `" orders"`, ""},
+		{string(ssrf.RuleInternalHost), `main.go, "and, every, line.go"`, ""},
+		{gate.RuleMigrationLock, `public."and, every, line"`, ""},
+	} {
+		where, _ := safeWhere(c.rule, c.where)
+		require.Equal(t, c.want, where, c.rule)
+		require.Equal(t, c.want, placeOf(c.rule, c.where), c.rule)
+		if strings.HasPrefix(c.rule, security.Prefix()) {
+			require.Equal(t, c.want, securityPlace(c.rule, c.where), c.rule)
+		}
+		listed[c.rule] = listed[c.rule] || !strings.Contains(c.want, withheldName) && strings.Contains(c.want, ", ")
+	}
+	for rule := range joinedPlaces {
+		require.True(t, listed[rule], "%s joins several places, and no case here shows that they are still listed", rule)
+	}
+}
+
+// A table is not a route and not a file, also when its name has a slash in it. The rules
+// about who may read a table are security rules, and the other security rules are about
+// routes and files.
+func TestSecurityPlaces_ATableIsNotTakenForARoute(t *testing.T) {
+	t.Parallel()
+	for _, r := range insights.SecurityRules() {
+		rule := string(dbsecurity.KeyFor(r))
+		for _, table := range []string{"/orders/lines", "orders/lines", "GET /orders", "orders:lines"} {
+			require.Equal(t, withheldName, placeOf(rule, table), "%s: %s", rule, table)
+			require.Equal(t, withheldName, securityPlace(rule, table), "%s: %s", rule, table)
+		}
+		require.Equal(t, "orders", placeOf(rule, "orders"), rule)
+		require.Equal(t, "orders", securityPlace(rule, "orders"), rule)
+	}
+	require.Equal(t, "GET /orders/{id}", placeOf("security.authz.idor", "GET /orders/{id}"))
+	require.Equal(t, "GET /orders/{id}", securityPlace("security.authz.idor", "GET /orders/{id}"))
+}
+
+// The files of the change stand beside a request to an internal address. One file with
+// commas in its name is not several.
+func TestSecurityPlaces_AChangedFileIsOneFile(t *testing.T) {
+	t.Parallel()
+	refused := []local.Decision{{Host: "localhost", Path: "/feed"}, {Host: "localhost", Path: "/webhook"}}
+	for want, files := range map[string][]string{
+		"import.go, main.go": {"main.go", "import.go"},
+		"":                   {"main.go", "orders, and, every, line.go"},
+	} {
+		var targets []change.Target
+		for _, f := range files {
+			targets = append(targets, change.Target{Kind: change.TargetEndpoint, Ref: f})
+		}
+		found := ssrf.Detect(refused, targets, report.Policy{Security: map[report.PolicyKey]report.Level{
+			ssrf.RuleInternalHost: report.LevelFail, ssrf.RuleCallbackDrift: report.LevelFail}})
+		require.Len(t, found, 2)
+		for _, f := range found {
+			require.Equal(t, want, placeOf(f.Rule, f.Where))
+			require.Equal(t, want, securityPlace(f.Rule, f.Where))
+		}
+	}
+}
+
+// From what the rehearsal hands over to the answer: a table that was locked, or that a
+// statement names, is one table.
+func TestSafeFindings_ATableWithCommasIsNotReadAsSeveral(t *testing.T) {
+	t.Parallel()
+	lint := insights.Lint([]insights.Statement{{Migration: "0002_tidy.sql",
+		SQL: `ALTER TABLE "orders,and,every,line" ALTER COLUMN note SET NOT NULL`}}, insights.Schema{}, 1000)
+	require.NotEmpty(t, lint)
+	findings, migration := gate.MigrationFindings(insights.Full{Rehearsal: &insights.Rehearsal{
+		Tool: insights.ToolPrisma, Pending: []insights.Migration{{}}, Lint: lint,
+		Locks: []insights.LockHold{{Table: "orders, and, every, line", Mode: "AccessExclusiveLock", HeldMS: 4000}},
+	}}, report.Configure(nil))
+	require.GreaterOrEqual(t, len(findings), 2)
+	page, withheld := safeFindings(findings, migration)
+	require.GreaterOrEqual(t, withheld, 1)
+	for _, item := range page.Items {
+		require.Equal(t, withheldName, item.Where, item.Rule)
+		require.NotContains(t, strings.ToLower(item.Title+item.Detail+item.Fix), "every", item.Rule)
+	}
 }
 
 // The other tools that make findings out of names somebody else chose.
