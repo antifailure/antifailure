@@ -324,7 +324,7 @@ export async function use(o: UseRun): Promise<Reading> {
   // Everything that can be pressed, for what it says and how long it says it.
   for (const c of about.controls.filter((c) => c.role === 'button' && !c.form && !destructive(c.name)).slice(0, 8)) {
     jobs.push(attempt(`"${c.name}"`, async () => {
-      const r = await at(async ({ pw }) => {
+      const press = () => at(async ({ pw }) => {
         const before = await pw.evaluate(() => document.body.innerText); const was = pw.url(); const wasOpen = (await look(pw)).open;
         await pw.evaluate((start) => {
           const w = window as unknown as { __afSaid: { text: string; at: number; gone?: number }[] }; w.__afSaid = [];
@@ -344,6 +344,7 @@ export async function use(o: UseRun): Promise<Reading> {
         const opened = await look(pw);
         return { brief, opens: opened.open !== '' && opened.open !== wasOpen, wasOpen };
       });
+      const r = await press();
       // Every way out of it, because each is its own piece of code.
       const stuck: string[] = [];
       // One that could not be tried is said, and takes nothing from the others.
@@ -364,7 +365,19 @@ export async function use(o: UseRun): Promise<Reading> {
       // About a fifth of a second a word, and nobody reads anything in under one.
       // Gone within a few frames is a page drawing itself again, and nobody was
       // being told anything.
-      const quick = r?.brief.find((b) => b.ms >= 100 && b.ms < Math.max(1_000, b.text.split(/\s+/).length * 200));
+      const tooShort = (b: { readonly text: string; readonly ms: number }) => b.ms >= 100 && b.ms < Math.max(1_000, b.text.split(/\s+/).length * 200);
+      // A busy computer keeps a few frames on the screen for longer, and nothing for less.
+      // So it is pressed again, and for each text the shortest time counts. One that does
+      // not come again keeps the time it had, and one that was a few frames is no message.
+      let brief = r?.brief.filter(tooShort) ?? [];
+      for (let n = 0; brief.length > 0 && n < 2; n++) {
+        const again = (await press().catch(() => undefined))?.brief ?? [];
+        brief = brief.flatMap((b) => {
+          const same = again.filter((a) => a.text === b.text); const read = same.filter((a) => a.ms >= 100);
+          return same.length === 0 ? [b] : read.length === 0 ? [] : [{ text: b.text, ms: Math.min(b.ms, ...read.map((a) => a.ms)) }];
+        });
+      }
+      const quick = brief[0];
       if (quick) add('message_too_brief', c.name, `"${quick.text.slice(0, 80)}" was on the screen for ${quick.ms}ms, which is not long enough to read.`, 'Leave it until it is dismissed, or for long enough to read twice.', { shownMs: quick.ms });
       if (stuck.length > 0) add('scroll_stuck', c.name, `After what "${c.name}" opens is closed with ${stuck.join(' or ')}, the page can no longer be scrolled.`, 'Undo the scroll lock when it closes, whichever way it closes.');
     }));
