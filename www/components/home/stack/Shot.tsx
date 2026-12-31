@@ -1,5 +1,3 @@
-import type { CSSProperties } from "react";
-
 /* The drawings of the app, drawn once and kept as images. They used to be drawn by three.js in every visitor's
    browser, which took seconds on a slow computer and downloaded more than the rest of the page. */
 const SIZE = {
@@ -9,17 +7,11 @@ const SIZE = {
   maze: 924,
   crowd: 1054,
   cheaper: 829,
-  whyCode: 1078,
-  whyCodeFront: 1078,
-  whySteps: 894,
-  whySpeed: 1022,
-  whySpeedFront: 1022,
-  whyCopy: 1091,
-  whyCopyFront: 1091,
-  whyCopyLid: 1091,
-  whyCopyLidB: 1091,
-  whyUs: 879,
-  whyUsFront: 879,
+  partsAll: 524,
+  partsPages: 524,
+  partsCode: 524,
+  partsTraffic: 524,
+  partsNone: 524,
   closed: 1040,
   tried: 706,
   copied: 708,
@@ -82,28 +74,22 @@ const SIZE = {
 
 export type ShotName = keyof typeof SIZE;
 
-/** How many times as wide as high a drawing is. */
-export const wide = (name: ShotName) => Math.round((1400 / SIZE[name]) * 1000) / 1000;
-
 export function Shot({
   name,
   alt = "",
   sizes = "(max-width: 860px) 92vw, 640px",
   first = false,
   className,
-  style,
 }: {
   name: ShotName;
   alt?: string;
   sizes?: string;
   first?: boolean;
   className?: string;
-  style?: CSSProperties;
 }) {
   return (
     <img
       className={className ? `shot ${className}` : "shot"}
-      style={style}
       src={`/home/drawings/${name}-1400.webp`}
       srcSet={`/home/drawings/${name}-720.webp 720w, /home/drawings/${name}-1400.webp 1400w`}
       sizes={sizes}

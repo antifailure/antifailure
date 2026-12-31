@@ -45,30 +45,12 @@ export const Top = ({ title, lead, actions = /** @type {import('react').ReactNod
   </section>
 );
 
-/** What a visitor asks at this point. It sits on the band between two sections, and the heading below it answers. */
-export const Asked = ({ children }) => (
-  <p className="asked" data-cms-skip>
-    {children}
-  </p>
-);
-
-/** `loud`: the question is as wide as the page, with the heading as its answer under it. */
-export const Section = ({ id, ask = '', loud = false, title, lead = /** @type {import('react').ReactNode} */ (null), tint = false, className = '', children, ...props }) => (
-  <section className={`sec part ${tint ? 'tint ' : ''}${loud ? 'has-loud ' : ''}${className}`} id={id} {...props}>
-    {loud ? (
-      <div className="loud">
-        <p data-cms-skip>{ask}</p>
-        <h2>{title}</h2>
-      </div>
-    ) : (
-      <>
-        {ask && <Asked>{ask}</Asked>}
-        <div className="part-head">
-          <h2>{title}</h2>
-          {lead && <p>{lead}</p>}
-        </div>
-      </>
-    )}
+export const Section = ({ id, title, lead = /** @type {import('react').ReactNode} */ (null), tint = false, className = '', children, ...props }) => (
+  <section className={`sec part ${tint ? 'tint ' : ''}${className}`} id={id} {...props}>
+    <div className="part-head">
+      <h2>{title}</h2>
+      {lead && <p>{lead}</p>}
+    </div>
     {children}
   </section>
 );

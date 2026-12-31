@@ -219,23 +219,6 @@ export const FOOTER_MENUS: { id: string; heading: string; items: FooterItem[] }[
     ],
   },
   {
-    // The tools people weigh us against most, closest first. The Compare menu in the header has all of them, and
-    // test/home-stack.test.ts checks that each page exists.
-    id: "compare",
-    heading: "Compare",
-    items: [
-      { id: "coderabbit", text: "vs CodeRabbit", href: "/docs/compare/coderabbit" },
-      { id: "momentic", text: "vs Momentic", href: "/docs/compare/momentic" },
-      { id: "greptile", text: "vs Greptile", href: "/docs/compare/greptile" },
-      { id: "neon", text: "vs Neon", href: "/docs/compare/neon" },
-      { id: "qa-wolf", text: "vs QA Wolf", href: "/docs/compare/qa-wolf" },
-      { id: "meticulous", text: "vs Meticulous", href: "/docs/compare/meticulous" },
-      { id: "signadot", text: "vs Signadot", href: "/docs/compare/signadot" },
-      { id: "all", text: "All comparisons", href: "/docs/compare" },
-      { id: "customers", text: "Customers", href: "/customers" },
-    ],
-  },
-  {
     id: "community",
     heading: "Community",
     items: [

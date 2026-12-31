@@ -67,7 +67,7 @@ const MobileMenuItem = ({ id: menuId, text, href, sections }) => {
                       )}
                     >
                       {title && (
-                        <h3 className="mb-5 text-[12px] leading-none tracking-snug text-gray-new-50 uppercase">
+                        <h3 className="mb-5 text-[10px] leading-none tracking-snug text-gray-new-50 uppercase">
                           {title}
                         </h3>
                       )}

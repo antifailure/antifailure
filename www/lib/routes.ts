@@ -205,18 +205,7 @@ export const ROUTES: readonly Route[] = [
     parent: "/",
   },
 
-  // Customers and their case studies
-  {
-    path: "/customers",
-    title: pageTitle("Customers"),
-    description:
-      "The companies that use Antifailure, what one of them says about it in its own words, and the numbers it gave us.",
-    summary: "Who uses Antifailure: Agentrail and Heedeo, with Agentrail's own words and numbers.",
-    section: "company",
-    indexable: true,
-    priority: 0.7,
-    parent: "/",
-  },
+  // Case studies
   {
     path: "/case-studies",
     title: pageTitle("Case studies"),

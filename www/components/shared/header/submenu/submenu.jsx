@@ -65,7 +65,7 @@ const Submenu = ({
                     >
                       {title && (
                         <span
-                          className="mb-6 block text-[12px] leading-none font-medium tracking-snug text-gray-new-50 uppercase"
+                          className="mb-6 block text-[10px] leading-none font-medium tracking-snug text-gray-new-50 uppercase"
                           id={`submenu-${index}-section-${sectionIndex}`}
                           data-cms-key={`header.menus.${menu.id}.sections.${sectionId}.title`}
                         >

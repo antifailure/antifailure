@@ -1,0 +1,115 @@
+/* ---------- the tools check the pieces, this checks the whole ---------- */
+.wh { display: grid; }
+.wh-list { display: grid; }
+.wh-list button { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 62px; padding: 9px var(--in); border: 0; border-bottom: 1px solid var(--pg-line-2); background: none; color: inherit; font: inherit; font-size: 16px; line-height: 1.35; text-align: left; cursor: pointer; }
+.wh-list button:last-child { border-bottom: 0; }
+.wh-list b { font-weight: 500; font-size: 18px; letter-spacing: -0.02em; }
+.wh-list span { color: var(--pg-ink-2); }
+.wh-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 14px; }
+.wh-by { display: flex; gap: 14px; }
+.wh-by > i { position: relative; display: flex; align-items: center; gap: 5px; color: var(--pg-ink); font-size: 15px; font-style: normal; letter-spacing: -0.01em; }
+.wh-by .tl-mark { width: 15px; height: 15px; }
+/* crossed out once the next one takes its place */
+.wh-by > i::after { content: ""; position: absolute; left: -3px; right: -3px; top: 52%; height: 2px; background: oklch(0.63 0.2 38); transform: scaleX(0); transform-origin: 0 50%; transition: transform 260ms var(--out); }
+.wh-by[data-done] > i::after { transform: none; }
+.wh-by[data-done] > i:nth-child(2)::after { transition-delay: 50ms; }
+.wh-by[data-done] > i:nth-child(3)::after { transition-delay: 100ms; }
+.wh-list button:hover { background: oklch(0.978 0.016 155); }
+.wh-list button[aria-pressed="true"] { background: var(--pg-mint); }
+.wh-list .us b { font-size: clamp(23px, 1.85vw, 32px); letter-spacing: -0.04em; line-height: 1.15; }
+.wh-list .us[aria-pressed="true"] { background: var(--pg-mark); }
+.wh-list .us[aria-pressed="true"] span { color: var(--pg-ink); }
+.wh-list button:focus-visible { outline: 3px solid var(--pg-ink); outline-offset: -5px; }
+.wh figure { display: flex; flex-direction: column; min-width: 0; margin: 0; padding: clamp(16px, 1.5vw, 28px) var(--in); border-bottom: 1px solid var(--pg-ink); background: var(--pg-mint); }
+.wh figcaption { font-size: 17px; }
+.wh figcaption b { font-weight: 500; }
+.wh-app { width: 100%; max-width: 860px; margin: auto; padding-block: 8px; }
+/* the five drawings lie on each other. The one without color is always there, so a part only gains or loses its color. */
+.wh-app { display: grid; }
+.wh-app > div { grid-area: 1 / 1; opacity: 0; transition: opacity 260ms linear; }
+.wh-app > div[data-on],
+.wh-app > div:nth-child(4) { opacity: 1; }
+.wh-app > div:nth-child(4) { order: -1; }
+.wh-list button,
+.wh figure li { transition: background-color 220ms var(--out), color 220ms var(--out); }
+.wh figure ul { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 8px; }
+.wh figure li { display: flex; align-items: center; gap: 8px; color: var(--pg-ink-2); font-size: clamp(16px, 1.3vw, 20px); }
+.wh figure li[data-on] { color: var(--pg-ink); font-weight: 500; }
+.hm .wh figure li:not([data-on]) .tried { background: oklch(0.86 0.02 155); }
+@media (max-width: 860px) {
+  .wh figure { order: -1; }
+}
+@media (max-width: 420px) {
+  .wh figure li { flex-direction: column; gap: 4px; }
+}
+@media (min-width: 861px) {
+  .wh { grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); }
+  .wh-list { grid-template-rows: repeat(4, 1fr) auto; }
+  .wh-list .us { padding-block: 15px 17px; }
+  .wh figure { border-bottom: 0; border-left: 1px solid var(--pg-ink); }
+}
+
+/* what gets past all of them */
+.hm .missed {
+  padding: clamp(18px, 1.7vw, 32px) var(--in);
+}
+.hm .missed h3 {
+  font-size: clamp(20px, 1.5vw, 26px);
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+.hm .missed ul {
+  display: grid;
+  gap: 16px 28px;
+  margin-top: 16px;
+}
+.hm .missed li {
+  display: flex;
+  gap: 11px;
+}
+.hm .missed .tried {
+  margin-top: 2px;
+}
+.hm .missed b {
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+}
+.hm .missed p {
+  margin-top: 2px;
+  color: var(--pg-ink-2);
+  font-size: 16px;
+  line-height: 1.38;
+}
+@media (min-width: 600px) {
+  .hm .missed ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1200px) {
+  .hm .missed ul { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .wh-app { max-width: 47vw; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wh-app > div,
+  .wh-by > i::after,
+  .wh-list button,
+  .wh figure li { transition: none; }
+}
+.wh-list .wh-top { color: var(--pg-ink); }
+@media (max-width: 374px) {
+  .wh-by { gap: 11px; }
+  .wh-by .tl-mark { display: none; }
+}
+/* together: one line runs through all four */
+.wh figure ul { position: relative; }
+.wh figure ul::before { content: ""; position: absolute; left: 10px; right: 10px; top: 50%; height: 2px; background: var(--pg-mark); transform: scaleX(0); transform-origin: 0 50%; transition: transform 320ms var(--out); }
+.wh figure ul[data-all]::before { transform: none; }
+.wh figure li { position: relative; padding-inline: 0 10px; background: var(--pg-mint); }
+.wh figure li:last-child { padding-right: 0; }
+@media (max-width: 420px) {
+  .wh figure ul::before { top: 10px; left: 24px; right: 24px; }
+  .wh figure li { padding: 0; background: none; }
+}
+@media (prefers-reduced-motion: reduce) { .wh figure ul::before { transition: none; } }
