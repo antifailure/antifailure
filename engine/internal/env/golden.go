@@ -981,6 +981,9 @@ func (o *Orchestrator) maskDatabase(
 		events.F("rows", res.Rows), events.F("tables", res.Tables),
 		events.F("percent", 100))
 
+	if note := masking.DescribeNotLooked(res.NotLooked); note != "" {
+		o.progress(note)
+	}
 	o.tellLeftovers(res.Left)
 	o.replacedKeys = exec.Replaced()
 	o.tellReplacedKeys(o.replacedKeys)

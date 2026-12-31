@@ -757,3 +757,23 @@ func TestAnErrorHoldsNoValueOfARow(t *testing.T) {
 		})
 	}
 }
+
+// A database can start every session in the replica role. A trigger made for a replica
+// then runs on an ordinary write, and a foreign key does not act. Neither may keep a
+// real token, and the setting is left as it was.
+func TestSessionsAreRemovedOutsideTheReplicaRole(t *testing.T) {
+	conn, count := inSchema(t, `CREATE TABLE sessions (id text PRIMARY KEY, user_id text, expires_at timestamptz); INSERT INTO sessions VALUES ('a real token');
+CREATE TABLE devices (session text REFERENCES sessions ON DELETE CASCADE); INSERT INTO devices VALUES ('a real token');
+CREATE TABLE copied (was text); CREATE FUNCTION keep() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO s8.copied VALUES ('a row'); RETURN NULL; END $$;
+CREATE TRIGGER each AFTER DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION keep(); ALTER TABLE sessions ENABLE REPLICA TRIGGER each;
+CREATE TRIGGER whole AFTER TRUNCATE ON sessions EXECUTE FUNCTION keep(); ALTER TABLE sessions ENABLE REPLICA TRIGGER whole;
+SET session_replication_role = replica;`)
+	_, err := personas.EmptySessions(context.Background(), conn, personas.SessionRules{})
+	require.NoError(t, err)
+	require.Zero(t, count("sessions"))
+	require.Zero(t, count("devices"), "a row behind the session kept its token")
+	require.Zero(t, count("copied"), "a trigger ran while the sessions were removed")
+	var role string
+	require.NoError(t, conn.QueryRow(context.Background(), "SHOW session_replication_role").Scan(&role))
+	require.Equal(t, "replica", role)
+}

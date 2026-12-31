@@ -182,9 +182,11 @@ type maskingPlanDoc struct {
 	CopiedUnchangedTotal int                 `json:"copied_unchanged_total"`
 	Problems             []unmaskedColumnDoc `json:"problems,omitempty"`
 	ProblemsTotal        int                 `json:"problems_total"`
-	Metrics              []Metric            `json:"metrics,omitempty"`
-	Note                 string              `json:"note,omitempty"`
-	EvidenceNote         string              `json:"evidence_note,omitempty"`
+	// NotReadable are columns that a foreign key fills in a table the login may not read.
+	NotReadable  []columnNameDoc `json:"columns_not_readable,omitempty"`
+	Metrics      []Metric        `json:"metrics,omitempty"`
+	Note         string          `json:"note,omitempty"`
+	EvidenceNote string          `json:"evidence_note,omitempty"`
 }
 
 type maskedTableDoc struct {
@@ -211,6 +213,23 @@ type maskedColumnDoc struct {
 	// for you.
 	FromDefault bool   `json:"decided_by_a_built_in_rule"`
 	Why         string `json:"why,omitempty"`
+}
+
+type columnNameDoc struct {
+	Table  string `json:"table"`
+	Column string `json:"column"`
+}
+
+// notReadableNote counts and names nothing: a name comes from the database, and an
+// agent reads this text as ours.
+func notReadableNote(columns int) string {
+	if columns == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %d %s of tables that this login may not read %s the masked value through a foreign key. "+
+		"Nobody could look for rows there that the key leaves out, and those would keep the real value. "+
+		"Run masking as a role that can read these tables.",
+		columns, plural(columns, "column", "columns"), plural(columns, "gets", "get"))
 }
 
 type unmaskedColumnDoc struct {
@@ -264,6 +283,26 @@ func maskingPlan(ctx context.Context, readers maskingReaders) (any, *Fault) {
 		out.Tables = append(out.Tables, doc)
 	}
 	out.TablesShown = len(out.Tables)
+	for i, name := range plan.NotLooked {
+		if i >= maxUnclassifiedColumns {
+			break
+		}
+		at := strings.LastIndex(name, ".")
+		table, _ := safeIdentifier(name[:max(at, 0)])
+		column, _ := safeIdentifier(name[at+1:])
+		out.NotReadable = append(out.NotReadable, columnNameDoc{Table: table, Column: column})
+	}
+	out.Note = strings.TrimSpace(out.Note + notReadableNote(len(plan.NotLooked)))
+	for i, tp := range plan.Unreached {
+		if i >= maxMaskedTablesReported {
+			break
+		}
+		table, _ := safeIdentifier(tp.Table.String())
+		out.Tables = append(out.Tables, maskedTableDoc{
+			Table: table, Total: len(tp.Columns), Columns: maskedColumnDocs(tp.Columns),
+			Skipped: "only the rows that no foreign key reaches are written",
+		})
+	}
 
 	// A table whose every column is preserved gets no statement, and is still
 	// reported: that it was reviewed and found safe is the decision somebody made.
@@ -927,7 +966,7 @@ func runMaskApply(
 			"that still looks real.%s",
 		res.Rows, plural(int(min64(res.Rows, 2)), "row", "rows"),
 		res.Tables, plural(res.Tables, "table", "tables"),
-		res.Duration.Milliseconds(), resumedNote(res.Resumed))
+		res.Duration.Milliseconds(), resumedNote(res.Resumed)+notReadableNote(len(res.NotLooked)))
 	return report.VerdictPass, body, nil
 }
 

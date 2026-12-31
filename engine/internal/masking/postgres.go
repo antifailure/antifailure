@@ -185,6 +185,10 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "SELECT %s FROM %s%s", strings.Join(cols, ", "), alone(tp.Table), d.Qualify(tp.Table))
+	if tp.where != "" {
+		// Read whole, without pages (maskUnreached).
+		return Query{SQL: b.String() + " WHERE " + tp.where}
+	}
 	if len(tp.OrderBy) == 0 {
 		// No key, so no order a resume could rely on. The plan masks such a
 		// table in one statement, and a preview only needs some rows.
@@ -266,4 +270,36 @@ func (d postgresDialect) Update(tp TablePlan) Statement {
 		Table: tp.Table.String(), Columns: names,
 		Keyed: len(tp.OrderBy) > 0,
 	}
+}
+
+// updateAtOnce is Update for many rows in one statement. Each parameter is the list of
+// what Update takes for one row, as text, so every value is cast to its column's type.
+func updateAtOnce(tp TablePlan) string {
+	d := postgresDialect{}
+	width := tp.AddressWidth()
+	lists, names := make([]string, width+len(tp.Columns)), make([]string, width+len(tp.Columns))
+	for i := range lists {
+		lists[i], names[i] = d.Placeholder(i+1)+"::text[]", fmt.Sprintf("af_value_%d", i+1)
+	}
+	sets := make([]string, len(tp.Columns))
+	for i, c := range tp.Columns {
+		sets[i] = quoteIdent(c.Column.Name) + " = af_rows." + names[width+i]
+		if c.Column.BareType != "" {
+			sets[i] += "::" + c.Column.BareType
+		}
+	}
+	where := make([]string, 0, width)
+	for i, k := range tp.OrderBy {
+		value := "af_rows." + names[i]
+		if typ := tp.Table.ColumnNamed(k).SQLType; typ != "" {
+			value += "::" + typ
+		}
+		where = append(where, quoteIdent(k)+" = "+value)
+	}
+	if len(where) == 0 {
+		where = []string{"tableoid = split_part(af_rows.af_value_1, '/', 1)::oid", "ctid = split_part(af_rows.af_value_1, '/', 2)::tid"}
+	}
+	return fmt.Sprintf("UPDATE %s%s SET %s FROM unnest(%s) AS af_rows(%s) WHERE %s",
+		alone(tp.Table), d.Qualify(tp.Table), strings.Join(sets, ", "),
+		strings.Join(lists, ", "), strings.Join(names, ", "), strings.Join(where, " AND "))
 }

@@ -3883,8 +3883,38 @@ rule are refused. You can make the constraint cascade, leave the rows out, or wr
 a ` + "`" + `preserve` + "`" + ` rule. An integer or UUID key that nothing recognizes as personal is
 kept.
 
+The same holds for a key that points at a single partition, and for one that
+points at a column the database computes from a masked one.
+
+A masked value can move a row to another partition. If Postgres would delete or
+empty the rows that point at it, the column is refused and the key is named. This
+is the case for a key at a single partition, and before Postgres 15 for a key at
+the whole table.
+
+Some rows are out of reach for a key:
+
+- rows of a table that inherits from the child
+- rows where another column of the same key is ` + "`" + `NULL` + "`" + `
+- rows of other partitions, when only one partition has the key
+
+Antifailure masks those rows itself, like the column that the key points at. The plan
+lists them. If there are such rows, the plan is refused when a ` + "`" + `preserve` + "`" + ` rule keeps the
+column, or when the login may not update it. It is also refused when the login may not
+look for such rows in a table whose key points at a masked one. If the value gets there
+only through another table, the run goes on. The plan and the run then name the columns
+that nobody could look at.
+
+A ` + "`" + `NOT VALID` + "`" + ` key can have rows without a parent, and the triggers of a key can be
+switched off. The child column then needs a rule of its own, with the same transform
+and the same link.
+
 After masking, Antifailure checks every affected foreign key for rows that lost
-their parent.
+their parent. A login that cannot read both tables can still mask them while Postgres
+enforces the key. Where Postgres does not, the plan is refused.
+
+A table is read in pages that follow its primary key. If masking changes that key,
+the table is read as a whole. Let nothing else write to the copy while it is masked. At
+the end, a run stops when a table holds a different number of rows than were written.
 
 ### Triggers
 
