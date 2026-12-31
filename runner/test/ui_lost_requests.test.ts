@@ -74,6 +74,25 @@ test('a first page that this machine lost is opened once more, and then named', 
   assert.deepEqual(never.places, []); assert.equal(never.tries, 2); assert.deepEqual(never.m.missing, [`Did not finish opening /: ${WHY}.`]);
 });
 
+// A page of another site that does not open is that other site, and no gap. Our own rule stops
+// what is sent away from the application, and this machine can lose such a page as well. The
+// map leaves a plain link to another site alone, so there it is a button.
+for (const [name, body, why, kind] of [
+  ['a form that sends to another site, which we stop', '<form method="post" action="http://pay.test/pay"><button>Pay</button></form>', 'blockedbyclient', 'submit'],
+  ['a button that goes to another site, which this machine lost', `<button onclick="location.href='http://pay.test/pay'">Pay</button>`, 'internetdisconnected', 'press'],
+  ['a page of its own that leads on to another site, which does not open', '<a href="/checkout">Pay</a>', undefined, 'follow'],
+] as const) test(`${name}, leads to that site and is no gap`, { timeout: 120_000 }, async () => {
+  // Nothing listens there any more. A rule for requests is not asked about a redirect, so the browser really goes there.
+  const closed = await serve(shop(), async (url) => url); const to = why ? 'http://pay.test' : closed;
+  const open = async () => { const p = await watchedWindow(browser); await p.pw.route('http://pay.test/**', (r) => r.abort(why)); return p; };
+  const site: RequestListener = (q, r) => { if (q.url === '/checkout') r.writeHead(302, { location: `${closed}/pay` }).end(); else shop({ '/': `<h1>Cart</h1>${body}` })(q, r); };
+  await serve(site, async (url) => {
+    const m = await mapFlows({ open, starts: [`${url}/`], seed: 's', atOnce: 1 }); const paid = m.transitions.filter((t) => t.action.kind === kind);
+    const again = await hear(open, m.states[0]!, paid[0]!.action, 's');
+    assert.deepEqual({ map: m.missing, went: paid.map((t) => [t.result, t.detail]), again: again.missing }, { map: [], went: [['left', to]], again: [] });
+  });
+});
+
 test('a step that is taken again to listen says when this machine lost its page', { timeout: 120_000 }, async () => {
   await serve(shop(), async (url) => {
     const state = { id: 'a', place: '/', url: `${url}/`, title: 'Home', path: [], start: `${url}/` }; const step = { kind: 'follow' as const, name: 'Menu', role: 'link' as const, nth: 0 };

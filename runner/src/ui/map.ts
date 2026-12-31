@@ -323,6 +323,10 @@ function unopenedOn(pw: PWPage): () => { readonly to: string; readonly why: stri
   };
 }
 
+/** abroad is whether that page belongs to another site than the application. Then it is where
+ *  the step leads, and why it did not open is nothing to say about the application. */
+const abroad = (to: string, start: string): boolean => to !== '' && new URL(to).origin !== new URL(start).origin;
+
 /** plain is an action without what was only read off the page around it. */
 const plain = ({ kind, name, role, nth }: Action): Action => ({ kind, name, ...(role ? { role } : {}), nth });
 const doing = (a: Action): string => `${a.kind.replace('_', ' ')} "${a.name}"`;
@@ -336,7 +340,7 @@ export async function hear(open: () => Promise<Watched>, state: FlowState, actio
     const unopened = unopenedOn(p.pw);
     await take(p.pw, action, seed, PATIENT);
     const heard = await p.watch.take(); const not = unopened();
-    return not?.lost ? { ...heard, missing: [...heard.missing, `Did not finish opening ${template(not.to)}: ${LOST}.`] } : heard;
+    return not?.lost && !abroad(not.to, state.start) ? { ...heard, missing: [...heard.missing, `Did not finish opening ${template(not.to)}: ${LOST}.`] } : heard;
   } finally { await p.close(); }
 }
 
@@ -433,6 +437,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
         // A field may never take a value, so the second time it counts as it is.
         if (unfilled && patience === undefined) return { state, action, error: 'a field could not be filled in in time' };
         const not = unopened();
+        if (not && abroad(not.to, state.start)) return { state, action, left: not.to, unfilled };
         if (not) return { state, action, unfilled, error: not.lost ? LOST : `${not.to ? template(not.to) : 'the page it leads to'} did not open${not.why ? ` (${not.why})` : ''}`, ...(not.lost ? { lost: template(not.to) } : {}) };
         if (new URL(p.pw.url()).origin !== new URL(state.start).origin) return { state, action, left: p.pw.url(), unfilled };
         const seen = await look(p.pw);
