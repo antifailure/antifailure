@@ -58,55 +58,6 @@
 .hm .tint {
   background: var(--pg-mint);
 }
-/* a visitor's question on the band between two sections, and the heading under it answers */
-.hm .asked {
-  position: absolute;
-  z-index: 1;
-  top: 14px;
-  left: var(--side);
-  max-width: calc(100% - 2 * var(--side));
-  margin: 0;
-  padding: 0.5em 0.95em 0.54em;
-  border: 1px solid var(--pg-ink);
-  border-radius: 1.3em 1.3em 1.3em 0;
-  background: var(--pg-mint-2);
-  color: var(--pg-ink);
-  font-size: clamp(16px, 4.6vw, 18px);
-  font-weight: 500;
-  letter-spacing: -0.025em;
-  line-height: 1.2;
-  transform: translateY(-50%);
-}
-@media (min-width: 861px) {
-  .hm .asked {
-    font-size: clamp(18px, 1.5vw, 23px);
-  }
-}
-/* a question that nobody can miss: as wide as the page, with its answer in one line under it */
-.hm .loud {
-  display: grid;
-  gap: clamp(16px, 2.6svh, 30px);
-  padding-bottom: clamp(24px, 3.6svh, 40px);
-}
-.hm .loud p {
-  margin: 0;
-  font-size: min(18.4vw, 104px);
-  font-weight: 500;
-  letter-spacing: -0.06em;
-  line-height: 0.94;
-  text-wrap: balance;
-}
-.hm .has-loud .loud h2 {
-  font-size: clamp(24px, 2.5vw, 40px);
-  letter-spacing: -0.04em;
-  line-height: 1.16;
-}
-@media (min-width: 861px) {
-  .hm .loud p {
-    font-size: 8.1vw;
-    white-space: nowrap;
-  }
-}
 .hm .part-head {
   display: grid;
   gap: 16px var(--gut);

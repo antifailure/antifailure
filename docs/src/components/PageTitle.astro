@@ -1,12 +1,12 @@
 ---
 import Default from "@astrojs/starlight/components/PageTitle.astro";
 import Versus from "./versus/Versus.astro";
-import { tileOf } from "./versus/pictures.ts";
+import { tileOf } from "./versus/looks.ts";
 
-// The marks of the other tools are the ones on the wall of the home page. They are written into the page, because
-// `astro dev` refuses files that lie outside docs/, and then the page has a broken picture instead of a logo.
+// The marks of the other tools are the files that the wall of the home page has, so a visitor loads each one once.
+// `astro dev` has only the docs and not the site around them, so there they are written into the page.
 const files = import.meta.glob<string>("../../../www/public/home/tools/*.{svg,webp}", { eager: true, query: "?inline", import: "default" });
-const marks = new Map(Object.entries(files).map(([file, url]) => [file.replace(/^.*\/|\.\w+$/g, ""), url]));
+const marks = new Map(Object.entries(files).map(([file, inline]) => [file.replace(/^.*\/|\.\w+$/g, ""), import.meta.env.DEV ? inline : file.replace(/^.*\/public/, "")]));
 const markOf = (page: string) => marks.get(page.replaceAll("-", ""));
 
 const { id, data } = Astro.locals.starlightRoute.entry;

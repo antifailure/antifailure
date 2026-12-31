@@ -1,9 +1,9 @@
 ---
 /*
- * The top of a comparison: what the other tool does beside what Antifailure does, see pictures.ts. The models move
- * once, and again when somebody points at them.
+ * The top of a comparison: what the other tool does beside what Antifailure does. The drawings stand still, and they are
+ * written into the page: that is about 3 KB each, and nothing is left to load.
  */
-import { versus } from "./pictures.ts";
+import { lookOf } from "./looks.ts";
 
 interface Props {
   page: string;
@@ -11,36 +11,29 @@ interface Props {
   logo?: string | undefined;
 }
 const { page, name, logo } = Astro.props;
-const { back, dark, view, them, us } = versus(page);
+const { back, dark, them, us } = lookOf(page);
+const drawings = import.meta.glob<string>("../../assets/compare/*.svg", { eager: true, query: "?raw", import: "default" });
+const drawing = (side: "them" | "us") => {
+  const svg = drawings[`../../assets/compare/${page}-${side}.svg`];
+  if (!svg) throw new Error(`the comparison ${page} has no drawing ${page}-${side}.svg`);
+  return svg;
+};
 ---
 
 <div class="versus">
   <div class:list={["half", "l", { dark }]} style={`background:${back}`}>
     <p class="who">{logo && <img src={logo} alt="" width="28" height="28" />}{name}</p>
-    <p class="does">{them.says}</p>
-    <svg viewBox={view} aria-hidden="true"><Fragment set:html={them.svg} /></svg>
+    <p class="does">{them}</p>
+    <Fragment set:html={drawing("them")} />
   </div>
   <div class="half r">
     <p class="who">
       <svg class="mark" viewBox="0 0 7 7" aria-hidden="true"><path d="M0 0h3v1H1v2H0zM4 0h3v3H6V1H4zM0 4h1v2h2v1H0zM6 4h1v3H4V6h2z"></path></svg>Antifailure
     </p>
-    <p class="does">{us.says}</p>
-    <svg viewBox={view} aria-hidden="true"><Fragment set:html={us.svg} /></svg>
+    <p class="does">{us}</p>
+    <Fragment set:html={drawing("us")} />
   </div>
 </div>
-<style is:inline set:html={them.css + us.css} />
-
-<script>
-  const versus = document.querySelector(".versus");
-  versus?.addEventListener("pointerenter", () => {
-    const moves = versus.getAnimations({ subtree: true });
-    if (moves.some((move) => move.playState === "running")) return;
-    for (const move of moves) {
-      move.cancel();
-      move.play();
-    }
-  });
-</script>
 
 <style is:global>
   .versus {
@@ -117,12 +110,6 @@ const { back, dark, view, them, us } = versus(page);
       font-family: var(--sl-font);
       font-weight: 500;
       letter-spacing: -0.02em;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .versus * {
-      animation: none !important;
     }
   }
 </style>

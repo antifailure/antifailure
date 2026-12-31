@@ -6,8 +6,7 @@ import { read } from '../components/home/stack/sql-lint.js'
 import { rewrite } from '../components/home/stack/sql-rewrite.js'
 import { emptyWebsiteDocument, HOME_LEAD_SECTION } from '@antifailure/website'
 import { cmsStyles } from '../lib/cms/styles'
-import { FOOTER_MENUS, HEADER_MENUS } from '../lib/nav'
-import { QUOTE } from '../components/pages/case-studies/agentrail-facts'
+import { HEADER_MENUS } from '../lib/nav'
 
 const here = (path: string) => new URL(`../${path}`, import.meta.url)
 const source = (path: string) => readFileSync(here(path), 'utf8')
@@ -138,7 +137,7 @@ describe('the home page', () => {
     // [data-pic] is what makes StackMotion download three.js
     for (const file of ['sections.tsx', 'Shot.tsx']) assert.doesNotMatch(source(STACK + file), /data-pic=/)
     const names = [...source(`${STACK}Shot.tsx`).matchAll(/^  (\w+): \d+,$/gm)].map((m) => m[1]!)
-    assert.equal(names.length, 74)
+    assert.equal(names.length, 68)
     for (const name of names)
       for (const width of [720, 1400]) assert.ok(existsSync(here(`public/home/drawings/${name}-${width}.webp`)), `${name}-${width}`)
   })
@@ -165,32 +164,13 @@ describe('the home page', () => {
     }
   })
 
-  it('names the same customers on their own page, and quotes only what one of them approved', () => {
-    const page = source('components/pages/customers/customers-page.jsx')
-    const home = source(`${STACK}sections.tsx`)
-    const trusted = home.slice(home.indexOf('<p>Trusted by</p>')).split('</div>')[0]!
-    const names = [...trusted.matchAll(/<img src="([^"]+)" width=\{(\d+)\} height=\{(\d+)\} alt="([^"]+)"/g)]
-    assert.equal(names.length, 2)
-    for (const [, logo, width, height, name] of names)
-      assert.ok(page.includes(`name: '${name}',\n    logo: '${logo}',\n    size: [${width}, ${height}],`), `${name} is missing from the customers page`)
-    assert.equal([...page.matchAll(/^    name: '/gm)].length, names.length)
-    const marks = [...page.matchAll(/^    mark: '([^']+)'/gm)].map((m) => m[1]!)
-    assert.equal(marks.length, names.length)
-    for (const file of [...marks, ...[...page.matchAll(/<img src="([^"]+)"/g)].map((m) => m[1]!)]) assert.ok(existsSync(here(`public${file}`)), file)
-    // every quote is cut from the approved one, so none can be written here by hand
-    assert.match(page, /const \[CAUGHT, \.\.\.MORE\] = QUOTE\.split\(/)
-    assert.deepEqual([...page.matchAll(/“([^”]*)”/g)].map((m) => m[1]), ['{words}'])
-    assert.equal(QUOTE.split(/(?<=\.) /).length, 3)
-    assert.match(page, /\{SOURCE_NOTE\}/)
-  })
-
   it('asks for a demo first, on every page that asks for something', () => {
     // the filled button is the one to press; "go line" is the quiet one beside it
     const filled = (path: string) =>
       [...source(path).matchAll(/<Go to=\{([^}]+)\}[^>]*>\s*([^<]+?)\s*<\/Go>/g)].map((m) => `${m[1]} ${m[2]}`)
     const demo = 'LINKS.requestDemo Book a demo'
     assert.deepEqual(filled(`${STACK}sections.tsx`), [demo, demo, demo, demo], 'the first screen, the end of the film, Team and the end of the home page')
-    for (const page of ['product/product-page.jsx', 'solutions/vertical.jsx', 'solutions/solutions-page.jsx', 'customers/customers-page.jsx'])
+    for (const page of ['product/product-page.jsx', 'solutions/vertical.jsx', 'solutions/solutions-page.jsx'])
       assert.deepEqual(filled(`components/pages/${page}`), [demo], page)
   })
 
@@ -222,7 +202,7 @@ describe('the home page', () => {
     assert.deepEqual(files.filter((file) => source(file).includes('Request a demo')), [])
   })
 
-  it('leads from the header and the footer to a comparison that is written', () => {
+  it('leads from the header to a comparison that is written', () => {
     // the docs are a build of their own, so a link into them is not checked by either build
     const pages = '../docs/src/content/docs/compare'
     const written = readdirSync(here(pages)).map((f) => f.replace('.md', '')).filter((f) => f !== 'index')
@@ -243,83 +223,17 @@ describe('the home page', () => {
       assert.match(page, new RegExp(`^## Why choose Antifailure over ${name}$`, 'm'))
     }
     assert.equal(tools.filter(({ description }) => description).length, 8)
-    // the picture on the home page shows only tools that the menu leads to
-    const shown = [...source(`${STACK}Tools.tsx`).matchAll(/^  \["([^"]+)", "[\w.]+"\],$/gm)].map((m) => m[1]!)
-    assert.equal(shown.length, 18)
-    for (const name of shown) assert.ok(written.includes(name.toLowerCase().replaceAll(' ', '-')), `${name} has no page`)
-    const column = FOOTER_MENUS.find(({ id }) => id === 'compare')?.items ?? []
-    assert.deepEqual(column.at(-1), { id: 'customers', text: 'Customers', href: '/customers' })
-    const footer = column.slice(0, -1)
-    assert.equal(footer.length, 8)
-    for (const { text, href } of footer) {
-      const page = `${pages}${href.replace('/docs/compare', '') || '/index'}.md`
-      assert.ok(existsSync(here(page)), `${text} leads to ${href}, which has no page`)
-      if (text !== 'All comparisons') assert.match(source(page), new RegExp(`^title: Antifailure ${text}$`, 'm'))
-    }
     const all = source(`${pages}/index.md`)
     for (const name of written) assert.ok(all.includes(`(/docs/compare/${name})`), `${name} is missing from the list of all comparisons`)
-  })
-
-  it('never holds a visitor who scrolls', () => {
-    // no part stands still while the page moves, and no picture is played by the scroll: it starts by itself and is quick
-    for (const file of [...readdirSync(here(STACK)).filter((f) => f.endsWith('.css')).map((f) => STACK + f), 'components/stack/kit.css']) {
-      const css = source(file).replace(/\/\*[^]*?\*\//g, '')
-      for (const [rule] of css.matchAll(/[^{}]+\{[^{}]*position: sticky[^{}]*\}/g))
-        assert.match(rule, /\b(?:th|td|table|thead|tr)\b|left: 0/, `${file} holds the page: ${rule.trim()}`)
-      assert.doesNotMatch(css, /scroll-snap|animation-timeline/, file)
-    }
-    const scene = source(`${STACK}Merge.tsx`)
-    const bugs = source(`${STACK}Why.tsx`)
-    for (const script of [scene, bugs]) assert.doesNotMatch(script, /addEventListener|scrollY|scrollTo|preventDefault/)
-    assert.ok(Number(bugs.match(/const LASTS = (\d+);/)![1]) <= 1500, 'a bug is past its tool in a second and a half')
-    const [lasts, rest] = ['LASTS', 'REST'].map((name) => Number(scene.match(new RegExp(`const ${name} = (\\d+);`))![1]))
-    assert.ok(lasts! + rest! <= 2500, 'all eighteen are in within two and a half seconds')
-  })
-
-  it('leads from every part to the next with the question that the next one answers', () => {
-    const sections = source(`${STACK}sections.tsx`)
-    const ids = [...source('components/cms/HomePage.tsx').matchAll(/\{ id: "([^"]+)"/g)].map((m) => m[1]!)
-    assert.deepEqual(ids, ['top', 'why', 'tools', 'parts', 'agents', 'fits', 'check', 'cost', 'next'])
-    for (const id of ids.slice(1)) assert.match(sections, new RegExp(`id="${id}"[^]{0,60}?(?:ask="[^"]+\\?"|<Asked>[^<]+\\?</Asked>)`), `#${id} answers no question`)
-    // the two that a visitor must not miss are as wide as the page
-    assert.deepEqual([...sections.matchAll(/ask="([^"]+)"\n        loud\n/g)].map((m) => m[1]), ['Don’t other tools do this?', 'Do I need all these tools?'])
-  })
-
-  it('asks why not one of the others, answers it, and leads to the page that compares the two', () => {
-    const asked = [...source(`${STACK}Why.tsx`).matchAll(/^    name: "([^"]+)",(?:\n    file: "[^"]+",)?\n    why: "(Because [^"]+)",\n    bug: "(This bug [^"]+)",\n    more: "[^"]+",\n    href: "([^"]+)",/gm)]
-    assert.deepEqual(asked.map((m) => m[1]), ['CodeRabbit', 'Cypress', 'k6', 'Neon', 'Antifailure'])
-    for (const [, name, , , href] of asked.slice(0, -1)) {
-      const page = source(`../docs/src/content/docs${href!.replace('/docs', '')}.md`)
-      assert.match(page, new RegExp(`^title: Antifailure vs ${name}$`, 'm'))
-      assert.match(page, new RegExp(`^## Why choose Antifailure over ${name}$`, 'm'))
-    }
-    assert.ok(existsSync(here(`app${asked.at(-1)![4]}`)), 'the last one leads to a page of the site')
-    // a line goes through every name but the last, which is ours
-    assert.match(source(`${STACK}Why.tsx`), /className=\{i === US \? undefined : "out"\}/)
-  })
-
-  it('shows the same recorded run above the SQL box as in its answer', () => {
-    const run = source(`${STACK}Twice.tsx`)
-    const box = source(`${STACK}sql-box.js`) + source(`${STACK}run.js`)
-    const [held, limit] = ['HELD', 'LIMIT'].map((name) => run.match(new RegExp(`const ${name} = ([\\d.]+);`))![1]!)
-    assert.ok(box.includes(`at least ${held}`) || box.includes(`${held}`), `${held} seconds is not in the box`)
-    assert.match(box, new RegExp(`limit is ${limit} seconds`, 'i'))
-    // a lock is measured from outside, so the figure is the least it can have been
-    assert.match(run, /at least \{HELD\} seconds/)
-    assert.match(run, /recorded run on our demo app/)
-  })
-
-  it('never puts the bug in the same spot twice', () => {
-    const spots = source(`${STACK}Why.tsx`).split(/^    shot: /m).slice(1).map((card) => [...card.matchAll(/bug: "(\w+)", at: \[([\d.]+), ([\d.]+)/g)].map((m) => m.slice(1).join(' ')))
-    assert.deepEqual(spots.map((s) => s.length), [1, 1, 1, 2, 1])
-    assert.equal(new Set(spots.flat()).size, 6)
+    // each has its two drawings, and they stand still so that the page is quick
+    for (const name of [...written, 'index'])
+      for (const side of ['them', 'us']) assert.doesNotMatch(source(`../docs/src/assets/compare/${name}-${side}.svg`), /<style|<animate|animation|<script/, `${name}-${side}`)
   })
 
   it('shows files that exist', () => {
     const files = [...(source('components/home/bridge/Explain.tsx') + source(`${STACK}sections.tsx`)).matchAll(/"(\/home\/[^"]+)"/g)].map((m) => m[1]!)
-    for (const [, tool] of (source(`${STACK}sections.tsx`) + source(`${STACK}Tools.tsx`)).matchAll(/\["[^"]+", "([\w.]+)"\]/g)) files.push(`/home/tools/${tool!.includes('.') ? tool : `${tool}.svg`}`)
-    for (const [, tool] of source(`${STACK}Why.tsx`).matchAll(/^    file: "([^"]+)",$/gm)) files.push(`/home/tools/${tool}`)
-    assert.ok(files.length >= 34)
+    for (const [, tool] of (source(`${STACK}sections.tsx`) + source(`${STACK}Tools.tsx`) + source(`${STACK}Whole.tsx`)).matchAll(/\["[^"]+", "([\w.]+)"\]/g)) files.push(`/home/tools/${tool!.includes('.') ? tool : `${tool}.svg`}`)
+    assert.ok(files.length >= 44)
     for (const file of files) assert.ok(existsSync(here(`public${file}`)), file)
   })
 })

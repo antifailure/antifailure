@@ -1949,33 +1949,9 @@
     margin: 0 0 0 auto;
   }
 }
-/* On a phone the price stands beside the name and the lines are closer, so a plan fits on one screen. */
-@media (max-width: 599px) {
-  .hm .deal > div {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    column-gap: 14px;
-  }
-  .hm .deal h3 + p {
-    max-width: 12em;
-    margin: 6px 0 2px;
-  }
-  .hm .deal .team h3 + p {
-    max-width: 10.2em;
-  }
-  .hm .deal ul {
-    flex: 0 0 100%;
-    margin: 14px 0 18px;
-  }
-  .hm .deal li {
-    padding-block: 7px;
-  }
-}
 @media (min-width: 861px) {
   .hm .deal {
-    grid-template-columns: minmax(0, 28fr) minmax(0, 42fr) minmax(0, 66fr);
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) minmax(0, 6fr);
   }
   /* Share the price and button rows even when a price wraps. */
   .hm .deal > div {
@@ -1986,46 +1962,7 @@
     border-top: 0;
     border-left: 1px solid var(--pg-ink);
   }
-  /* Every line keeps its own height. Enterprise has twice as many, so they stand in two columns. */
-  .hm .deal ul {
-    align-self: start;
-  }
-  .hm .deal .enterprise ul {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: clamp(20px, 2vw, 34px);
-  }
-  .hm .deal .enterprise li {
-    align-items: start;
-  }
-  .hm .deal .enterprise li:nth-child(2) {
-    border-top: 0;
-  }
-  .hm .deal .enterprise li:last-child {
-    grid-column: 1 / -1;
-  }
-}
-/* ---------- the end: the frog sits on the belt and looks at the buttons ---------- */
-.hm .ends.ends {
-  position: relative;
-  background: var(--pg-mint);
-}
-.hm .ends > .frog {
-  position: absolute;
-  left: var(--side);
-  bottom: 28px;
-  width: 90px;
-  height: 69px;
-}
-@media (max-width: 860px) {
-  .hm .ends .sec.sec {
-    padding-bottom: calc(69px + var(--g));
-  }
-}
-@media (min-width: 1200px) {
-  .hm .ends > .frog {
-    left: auto;
-    right: calc(50% + var(--gut) / 2 + 16px);
-    width: 150px;
-    height: 115px;
+  .hm .deal .free ul {
+    grid-auto-rows: 1fr;
   }
 }
