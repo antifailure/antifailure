@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Neon
 description: Neon hosts Postgres databases and copies one in seconds. Antifailure also runs your app on a copy, and shows what a change breaks.
-sidebar:
-  label: Neon
-  order: 5
 ---
 
-**The short answer.** Neon hosts Postgres databases. It can copy one in seconds, and calls
+Neon hosts Postgres databases. It can copy one in seconds, and calls
 that copy a branch. Antifailure also runs your app on a copy of your data. It applies
 your database change there and says what broke. It can use Neon, or Postgres from
 somewhere else.
@@ -24,11 +21,17 @@ somewhere else.
 | Where it runs | In Neon's cloud, on AWS | On your machine, in GitHub Actions or on your own Kubernetes |
 | Price | Free plan. Paid plans charge for what you use | Free and open source on your own machines |
 
-## Why choose Antifailure over Neon
+## Choose Neon if
 
-- It shows what a [database change](/docs/concepts/insights) breaks in your app.
-- Your Postgres stays where it is, and your data can stay on your own machines.
-- It scans every copy for personal data before a test can use it.
+- You need a place to host your Postgres database.
+- You only need a copy of the database, in seconds, and will write the tests yourself.
+- You keep files, sign-in or functions on Neon, and want them copied too.
+
+## Choose Antifailure if
+
+- You want to know what a [database change](/docs/concepts/insights) breaks in your app.
+- You want your Postgres to stay where it is.
+- You want each copy scanned for personal data before a test uses it.
 
 ## Use both
 

@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs CodeRabbit
 description: CodeRabbit reviews your code and can also run your app. Antifailure runs your app on a safe copy of your real data and times database changes.
-sidebar:
-  label: CodeRabbit
-  order: 2
 ---
 
-**The short answer.** CodeRabbit reads each code change and writes comments on it. Its newer
+CodeRabbit reads each code change and writes comments on it. Its newer
 tool, Verify, also starts your app and uses it the way a person would. Antifailure starts a
 copy of your app too, and fills it with a safe copy of your real data. It also times your
 database changes and sends traffic to the copy.
@@ -23,11 +20,17 @@ database changes and sends traffic to the copy.
 | Traffic | Not in its docs | Sends traffic and shows which pages get slower |
 | Price | New customers pay for each review, from $1. Verify is billed by use | Free and open source on your own machines |
 
-## Why choose Antifailure over CodeRabbit
+## Choose CodeRabbit if
 
-- It tests on a copy of your real data, with personal details replaced.
-- It runs your database changes on the copy and shows which ones will make customers wait.
-- It sends traffic to the copy and shows which pages get slower.
+- You mainly want comments on the code itself.
+- You want reviews in your editor or at the command line.
+- You do not want to set up a copy of your app.
+
+## Choose Antifailure if
+
+- You want to test on a copy of your real data, with personal details replaced.
+- You want database changes run on a copy, and not only read.
+- You want to know which pages a change makes slower.
 
 ## Use both
 

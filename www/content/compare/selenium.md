@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Selenium
 description: Selenium controls real browsers from code that you write. Antifailure builds a copy of your app with safe data, and can run your Selenium tests on it.
-sidebar:
-  label: Selenium
-  order: 15
 ---
 
-**The short answer.** Selenium lets your code control a real browser, in many languages.
+Selenium lets your code control a real browser, in many languages.
 Its project also has an early tool that lets coding agents do the same. Antifailure builds
 the place to test: a temporary copy of your app and its data. It then tests your pages,
 your database changes and your speed there. It can run your Selenium tests too.
@@ -24,11 +21,17 @@ your database changes and your speed there. It can run your Selenium tests too.
 | Traffic | Its docs advise against using it for speed tests | Sends traffic and shows which pages get slower |
 | Price | Free and open source | Free and open source on your own machines |
 
-## Why choose Antifailure over Selenium
+## Choose Selenium if
 
-- You describe a task in plain English and get a video of it being done.
-- Your tests get realistic data, without your customers' personal details.
-- It shows which pages a change makes slower.
+- Your team writes tests in Java, Python, C#, Ruby or Kotlin.
+- You need Firefox, Edge or Safari.
+- You want to spread tests over many machines.
+
+## Choose Antifailure if
+
+- You want to describe a task in plain English and get a video of it.
+- You want realistic test data without your customers' personal details.
+- You want to know which pages a change makes slower.
 
 ## Use both
 

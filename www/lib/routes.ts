@@ -20,7 +20,7 @@ import { SITE_TITLE, pageTitle, titleName } from "./site";
  * than selling it.
  */
 
-export type RouteSection = "root" | "product" | "solutions" | "company" | "writing" | "legal" | "utility";
+export type RouteSection = "root" | "product" | "solutions" | "compare" | "company" | "writing" | "legal" | "utility";
 
 export type Route = {
   /** Site-relative path, no trailing slash. "/" for the home page. */
@@ -118,6 +118,228 @@ export const ROUTES: readonly Route[] = [
     indexable: true,
     priority: 0.7,
     parent: "/solutions",
+  },
+
+  // Comparisons
+  {
+    path: "/compare",
+    title: pageTitle("Compare"),
+    description:
+      "How Antifailure differs from 19 other tools, such as CodeRabbit, Momentic and Neon. Each page says what both do and when each one fits.",
+    summary: "The list of all comparisons with other tools, sorted by what the tools do.",
+    section: "compare",
+    indexable: true,
+    priority: 0.8,
+    parent: "/",
+  },
+  {
+    path: "/compare/coderabbit",
+    title: pageTitle("Antifailure vs CodeRabbit"),
+    description:
+      "CodeRabbit reviews your code and can also run your app. Antifailure runs your app on a safe copy of your real data and times database changes.",
+    summary: "What CodeRabbit and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/greptile",
+    title: pageTitle("Antifailure vs Greptile"),
+    description:
+      "Greptile reviews your code and can also run your app. Antifailure runs your app on a safe copy of your real data and times database changes.",
+    summary: "What Greptile and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/momentic",
+    title: pageTitle("Antifailure vs Momentic"),
+    description:
+      "Momentic tests web, phone and Mac apps with AI. Antifailure also builds the copy of your app, with safe data, that the tests run on.",
+    summary: "What Momentic and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/qa-wolf",
+    title: pageTitle("Antifailure vs QA Wolf"),
+    description:
+      "QA Wolf writes and runs tests for your app, with a team if you want one. Antifailure also builds the copy of your app that the tests run on.",
+    summary: "What QA Wolf and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/meticulous",
+    title: pageTitle("Antifailure vs Meticulous"),
+    description:
+      "Meticulous plays recorded visits back and shows what changed on the page. Antifailure tests your pages, server and database on a safe copy.",
+    summary: "What Meticulous and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/mabl",
+    title: pageTitle("Antifailure vs mabl"),
+    description:
+      "mabl tests web pages, phone apps and APIs that are already running. Antifailure also builds the copy of your app, with safe data, to test on.",
+    summary: "What mabl and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/autosana",
+    title: pageTitle("Antifailure vs Autosana"),
+    description:
+      "Autosana tests phone apps and websites in plain English. Antifailure also builds the copy of your app, with safe data, that the tests run on.",
+    summary: "What Autosana and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/playwright",
+    title: pageTitle("Antifailure vs Playwright"),
+    description:
+      "Playwright runs browser tests that you write in code. Antifailure also builds a safe copy of your app and data, and can run those tests there.",
+    summary: "What Playwright and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/cypress",
+    title: pageTitle("Antifailure vs Cypress"),
+    description:
+      "Cypress runs browser tests against an app that you start. Antifailure also builds the copy of your app and data, and can run your Cypress tests there.",
+    summary: "What Cypress and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/selenium",
+    title: pageTitle("Antifailure vs Selenium"),
+    description:
+      "Selenium controls real browsers from code that you write. Antifailure builds a copy of your app with safe data, and can run your Selenium tests on it.",
+    summary: "What Selenium and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/puppeteer",
+    title: pageTitle("Antifailure vs Puppeteer"),
+    description:
+      "Puppeteer is a code library that controls a browser. Antifailure makes a copy of your app, with safe data, and tests each change on it for you.",
+    summary: "What Puppeteer and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/k6",
+    title: pageTitle("Antifailure vs k6"),
+    description:
+      "k6 sends as much traffic as you want to an app and measures it. Antifailure makes a copy of your app first, then checks speed, pages and data.",
+    summary: "What k6 and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/neon",
+    title: pageTitle("Antifailure vs Neon"),
+    description:
+      "Neon hosts Postgres databases and copies one in seconds. Antifailure also runs your app on a copy, and shows what a change breaks.",
+    summary: "What Neon and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/signadot",
+    title: pageTitle("Antifailure vs Signadot"),
+    description:
+      "Signadot tests the services you changed inside your Kubernetes cluster. Antifailure tests a separate copy of your app and its data for each change.",
+    summary: "What Signadot and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/tonic",
+    title: pageTitle("Antifailure vs Tonic"),
+    description:
+      "Tonic makes safe test data for many kinds of database. Antifailure makes a safe copy of your Postgres data, then tests your whole app on it.",
+    summary: "What Tonic and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/localstack",
+    title: pageTitle("Antifailure vs LocalStack"),
+    description:
+      "LocalStack imitates cloud services such as Amazon S3 on your machine. Antifailure copies your whole app to test it, and can run LocalStack inside.",
+    summary: "What LocalStack and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/testcontainers",
+    title: pageTitle("Antifailure vs Testcontainers"),
+    description:
+      "Testcontainers starts real databases and other tools for the tests you write in code. Antifailure tests a copy of your whole app, with safe data.",
+    summary: "What Testcontainers and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/snyk",
+    title: pageTitle("Antifailure vs Snyk"),
+    description:
+      "Snyk looks for security problems in your code and packages. Antifailure tests each change on a temporary copy of your app, with safe data.",
+    summary: "What Snyk and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
+  },
+  {
+    path: "/compare/gitguardian",
+    title: pageTitle("Antifailure vs GitGuardian"),
+    description:
+      "GitGuardian finds leaked keys and passwords in your code and its history. Antifailure tests each change on a temporary copy of your app.",
+    summary: "What GitGuardian and Antifailure each do, side by side, and when to choose which.",
+    section: "compare",
+    indexable: true,
+    priority: 0.7,
+    parent: "/compare",
   },
 
   // Company

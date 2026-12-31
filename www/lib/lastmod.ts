@@ -66,6 +66,10 @@ function sourcesFor(routePath: string): string[] {
       "components/pages/solutions/vertical.jsx",
       "app/solutions/[slug]/page.tsx",
     );
+  } else if (routePath.startsWith("/compare/")) {
+    candidates.push(`content/compare/${routePath.slice(9)}.md`);
+  } else if (routePath === "/compare") {
+    candidates.push("app/compare/page.tsx", "components/pages/compare/compare-page.jsx", "lib/compare.ts");
   } else if (routePath === "/solutions") {
     candidates.push("app/solutions/page.tsx", "components/pages/solutions/solutions-page.jsx", "components/pages/solutions/data.js");
   } else if (routePath === "/case-studies/agentrail") {

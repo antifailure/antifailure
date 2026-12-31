@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs QA Wolf
 description: QA Wolf writes and runs tests for your app, with a team if you want one. Antifailure also builds the copy of your app that the tests run on.
-sidebar:
-  label: QA Wolf
-  order: 6
 ---
 
-**The short answer.** QA Wolf writes and runs tests for web, phone and desktop apps. You
+QA Wolf writes and runs tests for web, phone and desktop apps. You
 provide the test site or the app. You can use its tool yourself, or pay its engineers to
 do the work. Antifailure also builds the place to test: a temporary copy of your app and
 its data. It then tests your pages, your database changes and your speed there.
@@ -24,11 +21,17 @@ its data. It then tests your pages, your database changes and your speed there.
 | Traffic | Load tests, on its enterprise plan | Sends traffic and shows which pages get slower |
 | Price | From $50 a month, billed yearly. You ask for a quote for the managed service | Free and open source on your own machines |
 
-## Why choose Antifailure over QA Wolf
+## Choose QA Wolf if
 
-- It makes a safe place to test each change before it goes live.
-- It runs your database changes on the copy and shows which ones will make customers wait.
-- You can run everything on your own machines, without an account.
+- You want to pay engineers to write and run the tests for you.
+- You need Android or Windows apps tested.
+- You need Firefox or WebKit, the engine behind Safari.
+
+## Choose Antifailure if
+
+- You want a safe place to test each change before it goes live.
+- You want to see which database changes lock a table or slow a query.
+- You want to run everything on your own machines, without an account.
 
 ## Use both
 

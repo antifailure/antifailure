@@ -1,12 +1,9 @@
 ---
 title: Antifailure vs Greptile
 description: Greptile reviews your code and can also run your app. Antifailure runs your app on a safe copy of your real data and times database changes.
-sidebar:
-  label: Greptile
-  order: 4
 ---
 
-**The short answer.** Greptile reads each code change with the rest of your code in mind, and
+Greptile reads each code change with the rest of your code in mind, and
 comments on it. Its TREX tool also starts your app and uses it the way a person would.
 Antifailure starts a copy of your app too, and fills it with a safe copy of your real data.
 It also times your database changes and sends traffic to the copy.
@@ -24,11 +21,17 @@ It also times your database changes and sends traffic to the copy.
 | Traffic | Described in its blog. Not in its docs | Sends traffic and shows which pages get slower |
 | Price | $1 for each credit. A Base review takes 1 credit and a TREX run takes 3 | Free and open source on your own machines |
 
-## Why choose Antifailure over Greptile
+## Choose Greptile if
 
-- It tests on a copy of your real data, with personal details replaced.
-- It runs your database changes on the copy and shows which ones will make customers wait.
-- It sends traffic to the copy and shows which pages get slower.
+- You mainly want comments on the code, with the rest of your code in mind.
+- You want to try a change without setting up a copy of your database.
+- You want reviews without connecting your own AI key.
+
+## Choose Antifailure if
+
+- You want to test on a copy of your real data, with personal details replaced.
+- You want database changes run on a copy, with the ones that lock a table shown.
+- You want to know which pages a change makes slower.
 
 ## Use both
 
