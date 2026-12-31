@@ -242,7 +242,7 @@ export class Watch {
   #error(message: string, stack: string | undefined): void {
     const first = message.split('\n')[0]!.slice(0, 200);
     const thrown = stack?.split('\n').find((l) => /:\d+:\d+/.test(l))?.trim(); const line = thrown?.slice(0, 200);
-    const at = wayTo(stack ?? '');
+    const at = wayTo(stack ?? ''); const spot = wayTo(stack ?? '', (file) => file);
     const hydration = HYDRATION.test(message);
     this.#add({
       kind: hydration ? 'hydration_mismatch' : 'uncaught_error', severity: 'defect', url: this.#pw.url(), control: first, confidence: 'high',
@@ -250,7 +250,7 @@ export class Watch {
         ? `What the server rendered is not what the browser rendered: ${first}`
         : `The page threw an error nothing caught while ${this.#action}: ${first}${line ? ` (${line})` : ''}`,
       fix: hydration ? 'Render the same thing in both places, and move what differs into an effect.' : 'Fix the error, or catch it and tell the person what happened.',
-      measured: { action: this.#action }, ...(at ? { place: at } : {}),
+      measured: { action: this.#action }, ...(at ? { place: at } : {}), ...(spot ? { spot } : {}),
     });
   }
 
@@ -266,21 +266,21 @@ export class Watch {
 /** placeOf is the file, line and column a line of a stack ends with, and nothing when it
  *  ends otherwise. The page writes that line and can make it as long as it likes, so only
  *  its end is read. */
-export function placeOf(thrown: string): string | undefined {
+export function placeOf(thrown: string, named: (file: string) => string = same): string | undefined {
   const end = thrown.slice(-2_000); const spot = /:\d+:\d+\)*$/.exec(end); if (!spot) return undefined;
   const before = end.slice(0, spot.index); const file = before.slice(Math.max(...[' ', '\t', '(', ')'].map((c) => before.lastIndexOf(c))) + 1);
-  return file ? `${same(file.split('?')[0]!)}${spot[0].replace(/\)+$/, '')}` : undefined;
+  return file ? `${named(file.split('?')[0]!)}${spot[0].replace(/\)+$/, '')}` : undefined;
 }
 
 /** wayTo is where an error was thrown and how the code came there: the last five places
  *  of its stack. Two callers of one helper are two places. Further up is the framework's
  *  own loop, which can differ between two times that one component is drawn. A function
  *  that calls itself is one place, however deep it went. */
-export function wayTo(stack: string): string | undefined {
+export function wayTo(stack: string, named?: (file: string) => string): string | undefined {
   const places = new Set<string>();
   for (const line of stack.split('\n')) {
     // What the error says can end like a place as well, with the time of the day.
-    const place = /^\s*at\s/.test(line) ? placeOf(line.trimEnd()) : undefined;
+    const place = /^\s*at\s/.test(line) ? placeOf(line.trimEnd(), named) : undefined;
     if (place) places.add(place);
     if (places.size === 5) break;
   }
