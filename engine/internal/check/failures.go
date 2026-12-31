@@ -3,6 +3,7 @@ package check
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -13,8 +14,9 @@ import (
 // reads the output of the common test runners for two facts: which tests
 // failed and why, and whether any test ran at all.
 //
-// It never decides that a check failed. The exit status does that. A runner it
-// does not know gives an empty answer, and the reader sees the end of the
+// It never decides that a check failed. The exit status does that. It can say
+// that a check had no answer to give, see ranNoTests and blamesDocker. A runner
+// it does not know gives an empty answer, and the reader sees the end of the
 // output, as before.
 
 const (
@@ -275,4 +277,30 @@ func ranNoTests(output string) bool {
 	}
 	summaries += len(emptyPhrase.FindAllString(text, -1))
 	return summaries > 0 && ran <= 0
+}
+
+// noDocker is how the docker command and af begin the message that nothing
+// answered, in small letters.
+var noDocker = []string{
+	"failed to connect to the docker api at",
+	"cannot connect to the docker daemon",
+	"permission denied while trying to connect to the docker",
+	"docker could not be reached at",
+}
+
+// blamesDocker reports that a command which did not exit zero says at the end of
+// its output that Docker did not answer, and names no failing test. A suite that
+// names one did run.
+//
+// These are the command's own words. It can print them for any reason, and a
+// change can break the address its check looks for Docker at. So they excuse
+// nothing by themselves: they are only when it is worth asking Docker, see
+// Runner.DockerDown.
+func blamesDocker(status int, output string) bool {
+	if status == 0 || failuresIn(output) != "" {
+		return false
+	}
+	// The message can be folded to the width of a terminal.
+	end := strings.ToLower(strings.Join(strings.Fields(OutputTail(plain(output), OutputTailLines)), " "))
+	return slices.ContainsFunc(noDocker, func(words string) bool { return strings.Contains(end, words) })
 }

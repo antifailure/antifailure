@@ -405,8 +405,12 @@ policy is read from the base branch, not from the pull request.
 ### `check_failed`
 
 The [`policy`](#policy) key that decides what a failing check does. It defaults
-to `fail`, and takes `ignore`, `warn` or `fail`. A check that timed out or could
-not start is `blocked` and never reaches this key.
+to `fail`, and takes `ignore`, `warn` or `fail`. A check that timed out is a
+failure. One that could not start or that ran no tests is `blocked`, and
+`unevaluated` decides what that does. If every check is blocked and there are no
+`workflows`, `workflows_unverified` decides too. A command that says it could not
+reach Docker is `blocked` only when `af` cannot reach Docker either. Otherwise it
+is a failure.
 
 ## `desktop`
 
@@ -745,7 +749,7 @@ refused at the line rather than treated as the weakest one.
 | `cleanup` | `fail` | Teardown left a resource behind. |
 | `workflows_unverified` | `fail` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
 | `coverage` | `level: warn`, no `min_ratio` | How the route coverage report counts against the check. It only ever raises a finding when `min_ratio` is set and the share of routes the run exercised is below it. Without `min_ratio` the report is shown and nothing fails. |
-| `check_failed` | `fail` | A check exited with a status other than its `expect_exit`. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. |
+| `check_failed` | `fail` | A check exited with a status other than its `expect_exit`. A check that could not run is blocked and is never counted here. One that timed out is a failure and is counted. |
 | `unevaluated` | `fail` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
 | `must_happen` | `warn` | An invariant with `must_happen` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
 | `invariant_healed` | `warn` | An invariant was broken for a while during the workflows and held again after them. One with `always` fails instead, whatever this says. |

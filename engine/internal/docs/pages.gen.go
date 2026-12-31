@@ -11415,7 +11415,7 @@ Each check ends in one of three verdicts:
 | --- | --- | --- |
 | ` + "`" + `pass` + "`" + ` | The command exited with its ` + "`" + `expect_exit` + "`" + `, which is ` + "`" + `0` + "`" + ` unless set. | No. |
 | ` + "`" + `fail` + "`" + ` | The command exited with another status, or it ran past its ` + "`" + `timeout` + "`" + `. | Yes. The run fails with AF-AGT-026, exit code 8. |
-| ` + "`" + `blocked` + "`" + ` | The command could not start, so nothing was learned about the change. | No. It is reported, and it counts for nothing either way. |
+| ` + "`" + `blocked` + "`" + ` | The command could not run, because it is not installed, ran no tests, or says it could not reach Docker while ` + "`" + `af` + "`" + ` could not reach it either. Nothing was learned about the change. | It is no failure of the change, and it is no pass. The run fails with AF-AGT-007 unless ` + "`" + `policy.unevaluated` + "`" + ` is ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + `. If every check is blocked and there are no ` + "`" + `workflows` + "`" + `, ` + "`" + `policy.workflows_unverified` + "`" + ` has to be ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` too. |
 
 ` + "`" + `policy.check_failed` + "`" + ` decides what a ` + "`" + `fail` + "`" + ` does to the pull request. It
 defaults to ` + "`" + `fail` + "`" + `. Set it to ` + "`" + `warn` + "`" + ` to record a failing check without blocking
@@ -11558,8 +11558,8 @@ and a linter run over source. Leave them off anything else.
 **` + "`" + `check could not start: command not found` + "`" + `**
 
 The program named in ` + "`" + `command` + "`" + ` is not on the ` + "`" + `PATH` + "`" + ` of the machine running
-` + "`" + `af ci` + "`" + `. The check is ` + "`" + `blocked` + "`" + `, which means it counts for nothing. Install the
-program, or give its full path. A check runs the program directly, so ` + "`" + `npm` + "`" + `
+` + "`" + `af ci` + "`" + `. The check is ` + "`" + `blocked` + "`" + `, which means it says nothing about the change.
+Install the program, or give its full path. A check runs the program directly, so ` + "`" + `npm` + "`" + `
 must be installed for a Node check, and ` + "`" + `go` + "`" + ` for a Go one.
 
 **` + "`" + `inputs matched no files` + "`" + `**
@@ -28945,8 +28945,12 @@ policy is read from the base branch, not from the pull request.
 ### ` + "`" + `check_failed` + "`" + `
 
 The [` + "`" + `policy` + "`" + `](#policy) key that decides what a failing check does. It defaults
-to ` + "`" + `fail` + "`" + `, and takes ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `fail` + "`" + `. A check that timed out or could
-not start is ` + "`" + `blocked` + "`" + ` and never reaches this key.
+to ` + "`" + `fail` + "`" + `, and takes ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `fail` + "`" + `. A check that timed out is a
+failure. One that could not start or that ran no tests is ` + "`" + `blocked` + "`" + `, and
+` + "`" + `unevaluated` + "`" + ` decides what that does. If every check is blocked and there are no
+` + "`" + `workflows` + "`" + `, ` + "`" + `workflows_unverified` + "`" + ` decides too. A command that says it could not
+reach Docker is ` + "`" + `blocked` + "`" + ` only when ` + "`" + `af` + "`" + ` cannot reach Docker either. Otherwise it
+is a failure.
 
 ## ` + "`" + `desktop` + "`" + `
 
@@ -29285,7 +29289,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `cleanup` + "`" + ` | ` + "`" + `fail` + "`" + ` | Teardown left a resource behind. |
 | ` + "`" + `workflows_unverified` + "`" + ` | ` + "`" + `fail` + "`" + ` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
 | ` + "`" + `coverage` + "`" + ` | ` + "`" + `level: warn` + "`" + `, no ` + "`" + `min_ratio` + "`" + ` | How the route coverage report counts against the check. It only ever raises a finding when ` + "`" + `min_ratio` + "`" + ` is set and the share of routes the run exercised is below it. Without ` + "`" + `min_ratio` + "`" + ` the report is shown and nothing fails. |
-| ` + "`" + `check_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | A check exited with a status other than its ` + "`" + `expect_exit` + "`" + `. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. |
+| ` + "`" + `check_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | A check exited with a status other than its ` + "`" + `expect_exit` + "`" + `. A check that could not run is blocked and is never counted here. One that timed out is a failure and is counted. |
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `fail` + "`" + ` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant with ` + "`" + `must_happen` + "`" + ` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
 | ` + "`" + `invariant_healed` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant was broken for a while during the workflows and held again after them. One with ` + "`" + `always` + "`" + ` fails instead, whatever this says. |

@@ -103,7 +103,7 @@ Each check ends in one of three verdicts:
 | --- | --- | --- |
 | `pass` | The command exited with its `expect_exit`, which is `0` unless set. | No. |
 | `fail` | The command exited with another status, or it ran past its `timeout`. | Yes. The run fails with AF-AGT-026, exit code 8. |
-| `blocked` | The command could not start, so nothing was learned about the change. | No. It is reported, and it counts for nothing either way. |
+| `blocked` | The command could not run, because it is not installed, ran no tests, or says it could not reach Docker while `af` could not reach it either. Nothing was learned about the change. | It is no failure of the change, and it is no pass. The run fails with AF-AGT-007 unless `policy.unevaluated` is `warn` or `ignore`. If every check is blocked and there are no `workflows`, `policy.workflows_unverified` has to be `warn` or `ignore` too. |
 
 `policy.check_failed` decides what a `fail` does to the pull request. It
 defaults to `fail`. Set it to `warn` to record a failing check without blocking
@@ -246,8 +246,8 @@ and a linter run over source. Leave them off anything else.
 **`check could not start: command not found`**
 
 The program named in `command` is not on the `PATH` of the machine running
-`af ci`. The check is `blocked`, which means it counts for nothing. Install the
-program, or give its full path. A check runs the program directly, so `npm`
+`af ci`. The check is `blocked`, which means it says nothing about the change.
+Install the program, or give its full path. A check runs the program directly, so `npm`
 must be installed for a Node check, and `go` for a Go one.
 
 **`inputs matched no files`**

@@ -173,6 +173,7 @@ func (o *Orchestrator) checkRunner() *check.Runner {
 		NoCache:         o.noCache,
 		InstallPackages: InCI(os.Getenv),
 		ReadCache:       cacheReadsEnabled(os.Getenv),
+		DockerDown:      dockerDown,
 	}
 	if dir, repoID, key, err := check.CacheLocation(o.opts.Root); err == nil {
 		r.CacheDir, r.RepoID, r.CacheKey = dir, repoID, key

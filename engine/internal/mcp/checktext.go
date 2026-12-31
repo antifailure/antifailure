@@ -285,8 +285,8 @@ var gapTexts = map[string]ruleText{
 		"checked.",
 		"Run 'af test --only' with its name in a terminal to see where it stopped."},
 	report.GapFlaky: {"No task passed every time it was tried.", "Check again, and look for a race in the change."},
-	report.GapCheck: {"This command under checks could not be started, so it says nothing about the change.",
-		"Run the command in the checkout. A program is often not installed."},
+	report.GapCheck: {"This command under checks could not be run, so it says nothing about the change.",
+		"Run the command in the checkout. Often a program is not installed, or Docker is not running."},
 	report.GapInvariant: {"This data rule could not be checked, so nobody knows whether the " +
 		"data is right.",
 		"Run 'af invariants' in a terminal to read the database's message."},
