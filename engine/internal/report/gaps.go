@@ -170,6 +170,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the code reviewer's model returned findings that were left out: \d+ sat on a line the change did not add$`), "the review ran, and only findings on lines the change did not add were left out"},
 	{regexp.MustCompile(`^the \S+ security family was not run: this edition does not license `), "the check is not part of this edition"},
 	{regexp.MustCompile(`^Interface(?: of \S+)?: \d+ screens, `), "the inspection finished, and this is its size"},
+	{regexp.MustCompile(`^Interface(?: of \S+)?: still loading after \d+ seconds, so not measured: `), "the page was opened, and this says which of its looks were not read"},
 	// Only of the first service. Another one is opened because its code has pages, so
 	// an answer that is no page means that nobody saw them.
 	{regexp.MustCompile(`^Interface: .* rather than a page, so there is no interface to inspect\.$`), "the application has no pages"},

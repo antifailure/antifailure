@@ -215,6 +215,24 @@ func TestAnInspectionOfSeveralAppsSaysWhatItDidNotOpen(t *testing.T) {
 	require.False(t, run.InterfaceInspected)
 }
 
+// A page that never stops loading says nothing of how it looks with longer text. The report
+// names it, and the answer stays, because longer text only gives advice.
+func TestAPageStillLoadingIsNamedAndTheAnswerStays(t *testing.T) {
+	rep := &uiinspect.Report{Verdict: "pass", Missing: []string{
+		"Still loading after 30 seconds, so not measured: /masking with longer text.",
+		"Still loading after 30 seconds, so not measured: /masking in the dark.",
+		"Did not check a list on /orders.",
+	}, Also: []*uiinspect.Report{{Service: "shop", Verdict: "pass", Missing: []string{"Still loading after 30 seconds, so not measured: /my_cart with larger text."}}}}
+	run := report.Run{Declared: 1, Workflows: []report.Workflow{{Name: "buy", Verdict: "pass"}}}
+	interfaceResult{report: rep}.apply(withRedactor(), &run, nil)
+	require.Empty(t, run.Unfinished)
+	body := run.Markdown()
+	require.Contains(t, body, "### Antifailure: Ready to merge")
+	require.Contains(t, body, "- Interface: still loading after 30 seconds, so not measured: /masking with longer text, /masking in the dark.\n")
+	require.Contains(t, body, "- Interface of shop: still loading after 30 seconds, so not measured: /my\\_cart with larger text.\n")
+	require.NotContains(t, body, "Did not check a list")
+}
+
 // The change touches a page of the second web service alone, and nobody could look at
 // it. The first one was rightly left out, and that must not read as a finished run.
 func TestAPageNobodyOpenedIsNeverReadyToMerge(t *testing.T) {
