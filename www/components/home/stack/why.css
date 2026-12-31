@@ -1,0 +1,32 @@
+/* ---------- why not this tool? because. ---------- */
+/* A plain list. Every card has the same places for the question, the answer and the picture, and is so short that the
+   next one already shows under it. */
+.why { --red: oklch(0.63 0.2 38); display: grid; gap: 16px; }
+.why > li { display: grid; gap: 14px; padding: 20px clamp(18px, 3.4vw, 60px); border: 1px solid var(--pg-ink); background: var(--pg-paper); }
+.hm .why h3 { margin: 0; font-size: clamp(33px, 10vw, 52px); font-weight: 500; letter-spacing: -0.055em; line-height: 1.04; }
+.why-name { display: block; width: fit-content; white-space: nowrap; }
+.why-name > span { position: relative; display: inline-block; }
+.why-mark { display: inline-block; width: 0.74em; height: 0.74em; margin-right: 0.16em; vertical-align: -0.06em; }
+.why-name .out::after { content: ""; position: absolute; left: 0.82em; right: -3px; top: 54%; height: max(3px, 0.07em); background: var(--red); transform-origin: 0 50%; transition: transform 300ms var(--out); }
+.why [data-open] .out::after { transform: scaleX(0); transition: none; }
+.hm .why-so { margin: 12px 0 0; font-size: clamp(18px, 5vw, 21px); letter-spacing: -0.03em; line-height: 1.3; text-wrap: pretty; }
+.hm .why-so b { font-weight: 600; }
+.hm .why-say > .more { margin: 10px 0 0; font-size: 16px; letter-spacing: -0.015em; }
+/* the layers of a picture. --p is how far its scene has come, and --t how far that brings a layer to its place */
+.why-pic { position: relative; width: min(100%, 230px * var(--wide)); margin-inline: auto; overflow: clip; }
+.why-pic .shot { display: block; width: 100%; height: auto; }
+.why-pic .shot ~ :is(.shot, .why-bugs) { --t: clamp(0, (var(--p, 1) - var(--from)) / (var(--to) - var(--from)), 1); position: absolute; transform: translate(calc((1 - var(--t)) * var(--x)), calc((1 - var(--t)) * var(--y))); }
+.why-pic .shot ~ .shot { inset: 0; }
+.why-pic .shot ~ .fades { opacity: calc(var(--t) * 5); }
+.why-bugs img { display: block; width: 100%; height: auto; }
+.why-bugs img + img { position: absolute; inset: 0; visibility: hidden; }
+.why [data-step] .walks img { visibility: hidden; }
+.why [data-step] .walks img + img { visibility: visible; }
+@media (min-width: 861px) {
+  .why > li { grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr); align-items: center; gap: clamp(28px, 4vw, 72px); padding-block: 24px; }
+  .why-pic { width: min(100%, 310px * var(--wide)); }
+  .hm .why h3 { font-size: clamp(38px, 4vw, 72px); }
+  .why-name { display: inline-block; margin-left: 0.05em; }
+  .hm .why-so { max-width: 24em; margin-top: 16px; font-size: clamp(20px, 1.6vw, 26px); }
+  .hm .why-say > .more { margin-top: 14px; font-size: 17px; }
+}

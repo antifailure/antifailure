@@ -2,14 +2,15 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import LINKS from "@/constants/links";
 import { SPOKESPERSON } from "@/components/pages/case-studies/agentrail-facts";
-import { Board, Cell, Go, Section, Spec } from "@/components/stack/kit";
+import { Asked, Board, Cell, Go, Section, Spec } from "@/components/stack/kit";
 import { Explain, Watch } from "@/components/home/bridge/Explain";
 import { AgentChat } from "./AgentChat";
 import { CopyCommand } from "./CopyCommand";
 import { SqlBox } from "./SqlBox";
+import { Twice } from "./Twice";
 import { Tools } from "./Tools";
 import { Tried } from "./Tried";
-import { Whole } from "./Whole";
+import { Why } from "./Why";
 import { Shot, type ShotName } from "./Shot";
 import { INSTALL } from "./run.js";
 import "./sql-box.css";
@@ -125,39 +126,17 @@ export function FirstScreen() {
   );
 }
 
-/** What gets past a stack where every tool is green, and why. */
-const MISSED: [string, string][] = [
-  ["Updates that freeze your app", "Quick on a small test database. Not on yours."],
-  ["Pages that get slow", "Fine for one user. Not for everyone at once."],
-  ["Data that breaks a page", "Old accounts and odd names are rarely in a test."],
-  ["Bugs nobody thought of", "A test checks only what somebody wrote down."],
-];
-
 export function WhyNow() {
   return (
     <div className="hm in">
       <Section
         id="why"
-        title="Other tools test part of your app. We test it all together."
-        lead="Each part can pass alone and still break with the others. Antifailure runs them all at once, the way your customers do, before you ship."
+        tint
+        ask="Don’t other tools do this?"
+        loud
+        title="Each one does its own part. A bug gets past."
       >
-        <Board>
-          <Whole />
-          <div className="missed">
-            <h3>What breaks only when everything runs together</h3>
-            <ul>
-              {MISSED.map(([name, why]) => (
-                <li key={name}>
-                  <Tried />
-                  <div>
-                    <b>{name}</b>
-                    <p>{why}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </Board>
+        <Why />
       </Section>
     </div>
   );
@@ -199,6 +178,7 @@ export function Parts() {
     <div className="hm in">
       <Section
         id="parts"
+        ask="What does that one tool test?"
         title="Every part of your app gets tested."
         lead="Turn on the checks you need. They run together on every code change, and you get one answer."
       >
@@ -231,12 +211,13 @@ export function OneTool() {
       <Section
         className="tools-one"
         id="tools"
+        ask="Do I need all these tools?"
+        loud
         title={
           <>
-            All those tools to test your app. <span>Or just one.</span>
+            It takes many tools to test an app. <span>Or just one.</span>
           </>
         }
-        lead="Your engineers stop buying, connecting and hosting a separate tool for every kind of test. Antifailure tests every code change and gives you one answer: safe to ship, or not yet."
       >
         <Tools />
       </Section>
@@ -276,6 +257,7 @@ export function Agents() {
     <div className="hm in">
       <Section
         id="agents"
+        ask="Who does the testing?"
         tint
         title="AI writes your code. Let AI test it too."
         lead="Your coding agent can check its own work before it asks you to look. Other agents then use the app and try to break it."
@@ -317,6 +299,7 @@ export function TryIt() {
   return (
     <div className="hm">
       <section className="sec try" id="check">
+        <Asked>Can I try something right now?</Asked>
         <div className="head shut">
           <div>
             <h2>Changing your database?</h2>
@@ -332,6 +315,7 @@ export function TryIt() {
           />
         </div>
         <div className="pane">
+          <Twice />
           <SqlBox />
         </div>
       </section>
@@ -373,7 +357,7 @@ const FITS: { name: string; text: string; shot: ShotName; alt: string; with: [st
 export function WorksWith() {
   return (
     <div className="hm in">
-      <Section id="fits" title="Works with what you have" lead="Nothing to rip out. It plugs into the tools your team uses today.">
+      <Section id="fits" ask="Do I have to change anything?" title="Works with what you have" lead="Nothing to rip out. It plugs into the tools your team uses today.">
         <Board>
           {[FITS.slice(0, 2), FITS.slice(2)].map((row) => (
             <div className="two" key={row[0]!.name}>
@@ -412,6 +396,7 @@ export function Cost() {
   return (
     <div className="hm">
       <section className="sec cost" id="cost">
+        <Asked>What does it cost?</Asked>
         <div className="head">
           <h2>Cheaper than one bad release.</h2>
           <p>Start free on your own machines. Pay when the whole team needs it.</p>
@@ -471,11 +456,13 @@ export function Cost() {
   );
 }
 
-export function NextStep() {
+/** The last question of a page. On the home page the frog waits there too. */
+export function NextStep({ frog = false }: { frog?: boolean }) {
   return (
     <div className="hm">
-      <section className="next" id="next">
+      <section className={frog ? "next ends" : "next"} id="next">
         <div className="sec">
+          <Asked>How do I start?</Asked>
           <h2>Try it on your next change.</h2>
           <div className="do">
             <div className="acts">
@@ -493,6 +480,7 @@ export function NextStep() {
             </p>
           </div>
         </div>
+        {frog && <img className="frog" src="/home/frog-side.svg" width="120" height="92" alt="" loading="lazy" />}
         <div className="strip" aria-hidden="true" />
       </section>
     </div>

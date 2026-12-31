@@ -26,13 +26,13 @@ import type { SourceSection } from "./SectionGroup";
 const SOURCE_SECTIONS: SourceSection[] = [
   { id: "top", label: "First screen", group: "page", content: <FirstScreen /> },
   { id: "why", label: "Why Antifailure", group: "page", content: <WhyNow /> },
-  { id: "parts", label: "What gets tested", group: "page", content: <Parts /> },
   { id: "tools", label: "One tool", group: "page", content: <OneTool /> },
+  { id: "parts", label: "What gets tested", group: "page", content: <Parts /> },
   { id: "agents", label: "Agents", group: "page", content: <Agents /> },
   { id: "fits", label: "Works with what you have", group: "page", content: <WorksWith /> },
   { id: "check", label: "Check a migration", group: "page", content: <TryIt /> },
   { id: "cost", label: "Plans", group: "page", content: <Cost /> },
-  { id: "next", label: "Closing call to action", group: "page", content: <NextStep /> },
+  { id: "next", label: "Closing call to action", group: "page", content: <NextStep frog /> },
 ];
 
 export function HomePage() {

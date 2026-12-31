@@ -16,6 +16,7 @@ const LINKS = {
   architecture: '/product',
   blog: '/blog',
   changelog: '/changelog',
+  customers: '/customers',
   caseStudies: '/case-studies',
   agentrailCaseStudy: '/case-studies/agentrail',
   aboutUs: '/about',

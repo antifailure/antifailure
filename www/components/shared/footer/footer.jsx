@@ -32,7 +32,7 @@ const Footer = () => {
       className="relative z-30 mt-auto border-t border-gray-new-90 bg-white safe-paddings font-sans"
     >
       <Container className="pt-12 3xl:pt-8 sm:pt-8" size="1920">
-        <div className="flex justify-between gap-x-10 lg:flex-col lg:gap-y-12">
+        <div className="flex justify-between gap-x-10 lt:flex-col lt:gap-y-12">
           <div className="flex flex-col items-start">
             <div className="mb-auto">
               <Link className="block w-fit" to="/" aria-label={logoLabel}>
@@ -44,7 +44,7 @@ const Footer = () => {
             </div>
           </div>
 
-          <div className="flex w-fit gap-x-[88px] xl:w-180 xl:shrink-0 xl:gap-x-6 lg:grid lg:w-full lg:grid-cols-4 lg:gap-y-10 md:grid-cols-2">
+          <div className="flex w-fit gap-x-[88px] 2xl:gap-x-14 xl:shrink-0 xl:gap-x-6 lt:grid lt:w-full lt:grid-cols-5 lg:grid-cols-3 lg:gap-y-10 md:grid-cols-2">
             {columns.map((column) => (
               <nav className="grid content-start gap-y-7 sm:gap-y-4" key={column.id} aria-label={column.heading}>
                 <h2

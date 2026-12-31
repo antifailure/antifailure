@@ -49,6 +49,7 @@ var plainPages = []string{
 	"www/app/llms.txt/route.ts",
 	"www/components/home",
 	"www/components/pages/case-studies",
+	"www/components/pages/customers",
 	"www/components/pages/product",
 	"www/components/pages/security",
 	"www/components/pages/solutions",

@@ -68,6 +68,12 @@ function sourcesFor(routePath: string): string[] {
     );
   } else if (routePath === "/solutions") {
     candidates.push("app/solutions/page.tsx", "components/pages/solutions/solutions-page.jsx", "components/pages/solutions/data.js");
+  } else if (routePath === "/customers") {
+    candidates.push(
+      "app/customers/page.tsx",
+      "components/pages/customers",
+      "components/pages/case-studies/agentrail-facts.ts",
+    );
   } else if (routePath === "/case-studies/agentrail") {
     candidates.push(
       "app/case-studies/agentrail/page.tsx",
