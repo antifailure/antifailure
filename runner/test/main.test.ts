@@ -186,7 +186,7 @@ test('a desktop run launches the application with the environment address', asyn
     desktop: { kind: 'electron', executablePath, args, timeoutMs: 5000 },
     workflows: [{ name: 'reads the address', description: 'Do something.', expect: ['anything'] }],
     personas: [],
-  }, { ...process.env, AF_BASE_URL: 'https://ledger.example.com', OPENAI_API_KEY: 'unused' });
+  }, { ...process.env, AF_BASE_URL: 'https://ledger.example.com', OPENAI_API_KEY: 'AF_FAKE_UNUSED_MODEL_KEY' });
   assert.ok(existsSync(seen), `the application was never started, so this proved nothing: ${stdout}\n${stderr}`);
   // The environment's address, and NOT the one the runner's own environment
   // carried, which stands in for a stale export in a developer's shell.
@@ -215,7 +215,7 @@ test('a desktop application that dies while starting is a blocked run, not a cra
     desktop: { kind: 'electron', executablePath, ...(args ? { args } : {}), timeoutMs: 5000 },
     workflows: [{ name: 'dies at startup', description: 'Do something.', expect: ['anything'] }],
     personas: [],
-  }, { ...process.env, OPENAI_API_KEY: 'unused' });
+  }, { ...process.env, OPENAI_API_KEY: 'AF_FAKE_UNUSED_MODEL_KEY' });
   assert.notEqual(stdout.trim(), '', `the runner crashed and wrote no document. It said: ${stderr}`);
   const parsed = JSON.parse(stdout) as { results: { outcome: { verdict: string; detail: string } }[] };
   assert.equal(parsed.results[0]!.outcome.verdict, 'blocked', parsed.results[0]!.outcome.detail);
@@ -233,7 +233,7 @@ test('a desktop run reaches the desktop driver rather than returning nothing', a
     desktop: { kind: 'electron', executablePath: join(tmpdir(), 'nonexistent', 'not-an-electron'), timeoutMs: 5000 },
     workflows: [{ name: 'reaches the driver', description: 'Do something.', expect: ['anything'] }],
     personas: [],
-  }, { ...process.env, OPENAI_API_KEY: 'unused' });
+  }, { ...process.env, OPENAI_API_KEY: 'AF_FAKE_UNUSED_MODEL_KEY' });
   assert.notEqual(stdout.trim(), '', `the runner wrote no document at all. It said: ${stderr}`);
   const parsed = JSON.parse(stdout) as {
     results: { workflow: string; outcome: { verdict: string; cause: string; detail: string } }[];
