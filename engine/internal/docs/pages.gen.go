@@ -11986,9 +11986,21 @@ An observation can include a ` + "`" + `state` + "`" + ` object with whole numbe
 65535. Use stable synthetic numbers for ` + "`" + `actor` + "`" + `, ` + "`" + `permission` + "`" + `, ` + "`" + `goal` + "`" + `,
 ` + "`" + `personality` + "`" + `, ` + "`" + `tick` + "`" + `, ` + "`" + `pending` + "`" + `, ` + "`" + `seed` + "`" + `, ` + "`" + `response` + "`" + `, ` + "`" + `rule` + "`" + `, ` + "`" + `service` + "`" + `,
 ` + "`" + `job` + "`" + ` and ` + "`" + `revision` + "`" + `. Use ` + "`" + `posts` + "`" + `, ` + "`" + `retries` + "`" + ` and ` + "`" + `rows` + "`" + ` for observed counts.
-When payment is pending and the bank is unavailable, set ` + "`" + `personality` + "`" + `
+When the same observation includes both ` + "`" + `pending` + "`" + ` and ` + "`" + `unavailable` + "`" + `, set ` + "`" + `personality` + "`" + `
 before offering both actions. A value of 1 tries a retry first and 2 tries
-waiting first. The engine keeps the other choice for comparison.
+waiting first. The engine keeps the other choice for comparison. A timeout
+alone does not establish that the payment is still pending. Without both
+facts the default order is retry, then wait.
+
+For a queue with two distinct events, put ` + "`" + `--af-expect-once=2` + "`" + ` immediately
+before ` + "`" + `--af-journey-v1` + "`" + ` in the check arguments. The engine consumes this
+option. On each passing path it requires two saved rows and two downstream
+notifications. Report these counts in ` + "`" + `rows` + "`" + ` and ` + "`" + `posts` + "`" + ` at the last step.
+Missing counts block the check. A different count or a ` + "`" + `duplicate` + "`" + ` fact
+fails it even if the adapter says it passed. Counts alone cannot prove
+which events ran. Compare event identities inside the adapter and report
+` + "`" + `duplicate` + "`" + ` if an event ran twice. Without this option the adapter judges
+whether repeated effects are allowed.
 Keep the mapping with the adapter. A clock tick
 cannot go backwards. The engine compares these values on each rebuilt
 prefix, so two identical screens can lead to different checks. Leave

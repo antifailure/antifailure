@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -233,6 +234,18 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		}
 	}
 	checkpoint := r.checkpoint(s, files)
+	args := s.Args
+	var expected uint64
+	if len(args) >= 2 {
+		if count, ok := strings.CutPrefix(args[len(args)-2], "--af-expect-once="); ok {
+			n, err := strconv.ParseUint(count, 10, 16)
+			if err != nil || n == 0 {
+				return r.finish(s, outcome{blocked: "expected event count must be between 1 and 65535"}, start)
+			}
+			expected = n
+			args = slices.Delete(slices.Clone(args), len(args)-2, len(args)-1)
+		}
+	}
 	resumed := 0
 	frontier := []branch{{}}
 	completed, started, generated, skipped, interrupted := 0, 0, 1, 0, 0
@@ -261,7 +274,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		} else {
 			request := s
 			request.journeyPrefix = true
-			request.Args = append(slices.Clone(s.Args), b.path...)
+			request.Args = append(slices.Clone(args), b.path...)
 			started++
 			raw := r.runOne(ctx, request)
 			if parent.Err() != nil {
@@ -305,6 +318,17 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			label = strings.Join(b.path, " / ")
 		}
 		evidence := current.summary()
+		if expected > 0 && current.Verdict == VerdictPass {
+			rows, saved := current.State["rows"]
+			posts, sent := current.State["posts"]
+			evidence += fmt.Sprintf(", expected one row and one notification for each of %d events", expected)
+			switch {
+			case slices.Contains(current.Facts, "duplicate") || saved && uint64(rows) != expected || sent && uint64(posts) != expected:
+				current.Verdict = VerdictFail
+			case !saved || !sent:
+				current.Verdict = VerdictBlocked
+			}
+		}
 		if current.Verdict != "" {
 			evidence += " (" + current.Verdict + ")"
 		}
