@@ -78,7 +78,7 @@ func (o observation) once(expected int) (string, string) {
 		events []uint16
 	}{{"rows", o.RowEvents}, {"posts", o.PostEvents}} {
 		count, known := o.State[effect.name]
-		if known && (int(count) > expected || o.Verdict == VerdictPass && int(count) < expected) {
+		if len(effect.events) > expected || known && (int(count) > expected || o.Verdict == VerdictPass && int(count) < expected) {
 			return VerdictFail, fmt.Sprintf("Unexpected count for %s", effect.name)
 		}
 		seen := make(map[uint16]bool)
