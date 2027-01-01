@@ -272,6 +272,7 @@ async function runOneMobile(
     const patience = new Patience(job.settle);
     const approved = accessibleText(workflow.control);
     let snapshot = (await patience.first(read)).snapshot;
+    const opening = snapshot;
 
     for (let step = 0; step < limit; step += 1) {
       checkTime();
@@ -320,7 +321,8 @@ async function runOneMobile(
         // was looking for are on the screen, and finalJudgement is what
         // decides whether that is a pass, so both surfaces reach a verdict
         // through exactly one function.
-        stopped = finalJudgement(workflow, snapshot, action.why, steps);
+        stopped = interruptedSequence(workflow, snapshot, history, steps, opening)
+          ?? finalJudgement(workflow, snapshot, action.why, steps);
         break;
       }
       if (action.kind === 'stuck' && action.missingControl) {
@@ -352,7 +354,7 @@ async function runOneMobile(
           snapshot = settled.snapshot;
           continue;
         }
-        stopped = withSettling(interruptedSequence(workflow, settled.snapshot, history, steps)
+        stopped = withSettling(interruptedSequence(workflow, settled.snapshot, history, steps, opening)
           ?? finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
         break;
       }
@@ -423,7 +425,7 @@ async function runOneMobile(
       // miss a workflow that succeeded on its final press. The loop's last
       // read is that read, and it gets the same patience as any verdict.
       const settled = await patience.beforeVerdict(read, snapshot);
-      outcome = withSettling(interruptedSequence(workflow, settled.snapshot, history, steps, limit)
+      outcome = withSettling(interruptedSequence(workflow, settled.snapshot, history, steps, opening, limit)
       ?? stepsExhausted(workflow, settled.snapshot, limit, steps), settled);
     }
   } catch (err) {

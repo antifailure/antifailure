@@ -1170,3 +1170,31 @@ test('a last-step fill cannot complete a named sequence on a stale receipt', asy
   assert.equal(result!.outcome.cause, 'budget-exhausted');
   assert.deepEqual(surface.acted, ['fill ^City$ Bath', 'click ^Review basket$', 'fill ^Street$ Park']);
 });
+
+test('a new error after both named clicks overrides a stale receipt', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'] }),
+    screen({ controls: ['Finalize purchase'], text: 'Order completed' }),
+    screen({ text: 'Order completed. Could not connect to the ledger service.' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'order', description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'expectation-not-met');
+  assert.deepEqual(surface.acted, ['click ^Review basket$', 'click ^Finalize purchase$']);
+});
+
+test('an old error cannot turn the step limit into an app failure', async () => {
+  const text = 'Could not connect to the ledger service.';
+  const surface = scripted([
+    screen({ controls: ['Review basket'], text }),
+    screen({ controls: ['Finalize purchase'], text }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'order', maxSteps: 1, description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'budget-exhausted');
+  assert.deepEqual(surface.acted, ['click ^Review basket$']);
+});
