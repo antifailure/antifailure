@@ -1,34 +1,67 @@
 # Benchmarks
 
-Every number this product says out loud is produced by a harness in this
-repository, with the methodology beside it, so that anybody can run it against
-their own stack and get their own number.
+## How long does a local Postgres copy take?
 
-That constraint is the point rather than a tax. A figure whose harness is not
-published is a figure nobody can disagree with, and buyers can tell. It also
-means a number older than the code that produced it is withdrawn rather than
-rounded: each run writes its own dated file here instead of editing one in
-place, so a stale number is visibly stale.
+On this machine, making a new database from a **1.43 GiB template**
+took **3.879 to 6.544 seconds**. Building that template took **14.181 to
+20.125 seconds**. Each range includes the fastest and slowest times across
+three runs, with two copies made from each template.
 
+| Rows | Source size | Build template (3 times) | Make one copy (6 times) |
+| --- | --- | --- | --- |
+| 1,000 | 7.9 MiB | 527 to 621 ms | 121 to 150 ms |
+| 1,000,000 | 357.1 MiB | 6.199 to 7.300 s | 0.841 to 1.775 s |
+| 4,000,000 | 1.43 GiB | 14.181 to 20.125 s | 3.879 to 6.544 s |
+
+These are database times, **not** the time to start an app or copy a
+production system. The test uses made-up data. It does not mask data,
+scan for personal information, start services or contact a hosted database.
+
+### Run it yourself
+
+From the repository root with Go 1.26.12 and Docker running Linux containers:
+
+```sh
+bash benchmarks/copy.sh
 ```
-just benchmark
-```
 
-## Database providers: first golden, and branch time
+Allow about 10 GiB of free disk space. For a smaller run, use
+`AF_BENCHMARK_ROWS=1000,100000 bash benchmarks/copy.sh`. The [script](copy.sh)
+builds the [test](../engine/internal/db/pgurl/benchmark_test.go) and runs it
+inside a fresh Postgres 17.12 container with no external network or exposed
+ports. It ignores your database settings, writes a dated report in this
+folder on success and removes the container on exit.
 
-Two numbers per provider, because they are two different claims.
+### What the clock measures
 
-**First golden** is what it costs to make the first masked, verified copy of a
-production sized database. It is paid once per refresh.
+1. **Build template** (called a golden in Antifailure): the `pgurl` provider
+   creates a database, copies the source with `pg_dump` and `pg_restore`,
+   then makes it a reusable template. You pay this cost once per refresh.
+2. **First and second copies** (branches): each call creates a separate
+   database from that template on the same server. Postgres copies files.
+   The second call may benefit from files already in memory.
 
-**Branch** is what it costs to give one environment its own database from that
-golden. It is paid per environment, and whether it is flat or proportional to
-the database is the single most important thing to know about a provider before
-choosing one.
+The test creates one accounts table with a primary key, an email index,
+and repeated text in the address and note fields. It times only the provider
+calls. It checks that the copies have different names and counts the rows in
+both after the timers stop. Creating the sample data and removing the
+databases are not timed.
 
-All of these are at 1.43 GB unless the row says otherwise, because a small
-database is mostly fixed cost and dividing seconds by megabytes produces a rate
-that is real for nothing.
+### January 1, 2027 runs
+
+We ran the command three times in sequence on one Linux x86-64 VM with
+two logical CPUs and 7.7 GiB of memory. Each run used a new container
+and the same three sizes, smallest first. We did not clear the host's
+file cache. Disk speed, other work on the machine and how well the data
+compresses can all change the result. Use your own measurements for planning.
+
+All timings: [run 1](2027-01-01-030738.579464353-pgurl.md), [run 2](2027-01-01-030836.851861019-pgurl.md), [run 3](2027-01-01-030944.040355334-pgurl.md).
+
+## Earlier database measurements (September 2026)
+
+The older `pgurl` results below came from a different machine. They also
+time a dump and restore without masking or a privacy scan. The old reports
+use GB and MB for GiB and MiB. Do not use them to infer a speedup.
 
 | Provider | Copy on write | First golden, per GB | Branch, 8 MB | Branch, 1.43 GB | Runs |
 | --- | --- | --- | --- | --- | --- |
@@ -40,47 +73,11 @@ that is real for nothing.
 | `alloydb` | unproven | not measured yet, L2.6 | | | |
 | `xata` | unproven | not measured yet, no account | | | |
 
-A row with no number is a row that has not been measured. It is left visible on
-purpose: a table that only listed the providers somebody had got around to
-timing would read as a claim about the ones it omitted.
-
-**`unproven` in the copy on write column is a third answer, and it is neither a
-yes nor a no.** Five of these six cells used to carry a verdict beside the words
-"not measured yet", which is the whole defect this column exists against: a
-capability declared and published with nothing able to refuse it. Three said
-`yes` and two said `no`, and the two were the same mistake in the direction that
-happens to cost the vendor rather than the buyer. The suite's own reasoning is
-that the false side matters as much as the true side, because a provider that
-understates a flat branch time puts the wrong row in the table somebody chooses
-from, so both now say `unproven`.
-
-The column says what the ledger in `engine/conformance/ledger.go` recorded, and
-a test checks every cell against it in both directions: no cell may claim more
-than the ledger, and no cell may claim less. Unproven means the conformance
-suite ran the measurement in full and the harness underneath it could not
-exhibit the behaviour either way. A fake cloud control plane over one local
-Postgres can only hand back a branch with `CREATE DATABASE ... TEMPLATE`, which
-copies files, so the stopwatch reads the harness rather than the provider.
-Settling one of these needs the real service with an account. Only `pgurl` has a
-recorded verdict, and it has one because the numbers beside it were measured.
-
-**A range rather than a figure, because that is what was measured.** The two
-`pgurl` runs are the same commit against the same server twenty one minutes
-apart, at load averages of 11.8 and 20.1 on an eight core laptop, and the second
-one is three times slower than the first. Quoting the faster number would be
-quoting the machine's mood. That spread is also the argument for shipping the
-harness rather than the figure: on a server that is not a laptop running a
-hundred containers, a customer's own number is the only one worth having, and
-`just benchmark` is how they get it.
-
-## How to read a branch number
-
-A provider whose branches are copy on write should show the SAME branch time at
-a hundred rows and at a terabyte, because a branch shares storage with its
-golden and nothing is copied. A provider that copies files, which `pgurl` does,
-shows a branch time proportional to the database. Both are legitimate. Only one
-of them is what somebody with a terabyte should buy, and telling them which
-before they run their own trial is why the slow numbers are published here too.
+A blank means we have no measurement. “Unproven” means we could not
+confirm whether a provider shares storage between copies. A local test
+that imitates a cloud service cannot tell us how the real service stores
+data. The [provider tests](../engine/conformance/claim_test.go) check this
+column against the [recorded results](../engine/conformance/ledger.go).
 
 ## Events in the twin
 

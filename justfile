@@ -1034,7 +1034,7 @@ benchmark:
       go test ./internal/fidelity -run TestBenchmarkTheShareOfProductionTheRunSends -count=1
     echo "wrote benchmarks/${stamp}-traffic-coverage.md"
     # The database providers, which is a different question and a different
-    # report: how long the first golden takes per gigabyte and how long a
+    # report: how long the first golden takes and how long a
     # branch takes, per provider. It is slow on purpose, because it creates
     # databases of the sizes in AF_BENCHMARK_ROWS and copies them.
     # AF_PGURL_ADMIN_URL, or AF_TEST_DATABASE_URL, says which Postgres to run
