@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import { saidWrong } from "@/lib/action-error";
 import { WithRepository } from "@/components/RepositoryPicker";
 import { ago, when } from "@/lib/format";
 import { readRequest, readRuleHost } from "@/lib/hostinput";
@@ -222,7 +223,7 @@ function Propose({
           setNote("");
           onProposed();
         } catch (err) {
-          setError(err instanceof Error ? err.message : "That did not work.");
+          setError(saidWrong(err));
         } finally {
           setBusy(false);
         }
@@ -306,7 +307,7 @@ function Queue({
       state.reload();
       onApproved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "That did not work.");
+      setError(saidWrong(e));
     } finally {
       setBusy(null);
     }

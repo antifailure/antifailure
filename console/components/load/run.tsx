@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { saidWrong } from "@/lib/action-error";
 import { may } from "@/lib/roles";
 import { useSessionContext } from "@/components/session";
 import { Button, Card, CellLink, Empty, When } from "@/components/ui";
@@ -40,7 +41,6 @@ import {
   type Kind,
   type RunDetail,
 } from "@/lib/load";
-
 
 /**
  * Whether this kind of run measures a latency and a set of failure reasons,
@@ -323,7 +323,7 @@ export function RunView({
                     state.reload();
                   } catch (e) {
                     setStopping(false);
-                    setActionError(e instanceof Error ? e.message : "That did not work.");
+                    setActionError(saidWrong(e));
                   } finally {
                     setActing(null);
                   }
@@ -348,7 +348,7 @@ export function RunView({
                     );
                     state.reload();
                   } catch (e) {
-                    setActionError(e instanceof Error ? e.message : "That did not work.");
+                    setActionError(saidWrong(e));
                   } finally {
                     setActing(null);
                   }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { saidWrong } from "@/lib/action-error";
 import { mutate, query, useApi } from "@/lib/api";
 import { bytes } from "@/lib/format";
 import { useSessionContext } from "@/components/session";
@@ -12,7 +13,6 @@ import {
   Fact,
   Said,
   Sessions,
-  saidWrong,
   type Deletion,
 } from "@/components/exits";
 import {

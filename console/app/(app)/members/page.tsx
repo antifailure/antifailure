@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { saidWrong } from "@/lib/action-error";
 import { mutate, query, useApi } from "@/lib/api";
 import { manageableLogin, memberKey, memberLabel } from "@/lib/member-identity";
 import { withoutRemoved, type Removed } from "@/lib/members-view";
@@ -65,11 +66,6 @@ interface SentInvitation {
   expiresAt: string;
   emailed: boolean;
   note: string | null;
-}
-
-
-function saidWrong(err: unknown): string {
-  return err instanceof Error ? err.message : "That did not work.";
 }
 
 /* -------------------------------------------------------------------------
