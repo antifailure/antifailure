@@ -41,8 +41,10 @@ function valid(saved: unknown, app: string): saved is Baseline {
 function readScreen(source: string) {
   const actions = new Set<string>();
   const content: unknown[] = [];
+  let busy = false;
   function visit({ tag, attrs, children }: XmlElement) {
     if (attrs.visible === 'false' || tag === 'XCUIElementTypeKeyboard') return;
+    if (tag === 'XCUIElementTypeActivityIndicator') busy = true;
     const { name, label, value, enabled, selected, visible } = attrs;
     if (tag === 'XCUIElementTypeButton' && enabled === 'true' && visible === 'true'
       && name && button.test(name)) {
@@ -58,7 +60,7 @@ function readScreen(source: string) {
   visit(app);
   if (!content.length) throw new Error('Empty screen');
   const ids = [...actions].sort();
-  return { ids, hash: digest([ids, content]) };
+  return { ids, busy, hash: digest([ids, content]) };
 }
 
 interface Options {
@@ -66,6 +68,7 @@ interface Options {
   bundleId: string;
   port: number;
   quietMs?: number;
+  observeMs?: number;
   replay?: unknown;
 }
 
@@ -90,13 +93,15 @@ export async function runIOSPaths(options: Options): Promise<Result> {
       const info = await driver.execute('mobile: activeAppInfo') as { bundleId?: string };
       if (info?.bundleId !== bundleId) throw new Error('Outside the test app');
     }
-    async function screen() {
-      const end = Date.now() + SETTLE_BUDGET_MS;
+    async function screen(afterTap = false) {
+      // Two identical reads can both show the same loading screen.
+      const until = Date.now() + (afterTap ? options.observeMs ?? SETTLE_BUDGET_MS : 0);
+      const end = until + SETTLE_BUDGET_MS;
       let previous = '';
       do {
         await foreground();
         const current = readScreen(await driver.source());
-        if (current.hash === previous) return current;
+        if (!current.busy && current.hash === previous && Date.now() >= until) return current;
         previous = current.hash;
         await delay(quietMs);
       } while (Date.now() < end);
@@ -148,7 +153,7 @@ export async function runIOSPaths(options: Options): Promise<Result> {
         if (!element) throw new Error('Button disappeared');
         await foreground();
         await driver.click(element);
-        current = await screen();
+        current = await screen(true);
         screens.push(current.hash);
         if (path.screens[step + 1] && current.hash !== path.screens[step + 1]) {
           return { verdict: saved ? 'fail' : 'blocked', detail: where + 'screen after tap differs from the saved result.' };

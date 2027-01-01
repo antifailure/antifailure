@@ -74,7 +74,9 @@ local file stores these names and hashes, not screen text, images or videos.
 Keep it private: someone could guess short text from hashes. Use a known
 good build as the reference. A match does not prove the reference was right.
 Changing text such as clocks can cause differences. Only stable screens
-are suitable. The runner waits for two matching reads 300 ms apart.
+are suitable. The runner watches for ten seconds
+after each tap and requires two matching reads 300 ms apart without an
+activity indicator. Results that arrive later can still be missed.
 
 | Check | Written iOS tests | Automatic discovery |
 | --- | --- | --- |

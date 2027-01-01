@@ -58,7 +58,7 @@ async function simulatedAppium(t: TestContext) {
   t.after(() => { server.closeAllConnections(); server.close(); });
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
-  const options = { udid: 'simulated', bundleId, port: address.port, quietMs: 0 };
+  const options = { udid: 'simulated', bundleId, port: address.port, quietMs: 0, observeMs: 0 };
   return { state, options, server };
 }
 
@@ -161,4 +161,20 @@ test('simulated iOS: do not follow Appium redirects', async t => {
   const check = await runIOSPaths({ bundleId, udid: 'simulated', port: address.port });
   assert.equal(check.verdict, 'blocked');
   assert.equal(followed, false);
+});
+
+test('simulated iOS: identical loading screens do not hide different final results', async t => {
+  const { options, state } = await simulatedAppium(t);
+  let reads = 0;
+  let final = 'Items: 2';
+  state.screen = path => path.length === 0 ? button('af-test-add')
+    : result(++reads <= 2 ? 'Loading' : final);
+  const slow = { ...options, observeMs: 250 };
+  const found = await runIOSPaths(slow);
+  assert.equal(found.verdict, 'recorded');
+  reads = 0;
+  final = 'Items: 3';
+  const changed = await runIOSPaths({ ...slow, replay: found.baseline });
+  assert.equal(changed.verdict, 'fail');
+  assert.match(changed.detail, /af-test-add.*after tap/);
 });
