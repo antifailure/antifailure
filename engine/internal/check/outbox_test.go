@@ -100,3 +100,43 @@ func TestUnstartedOutboxWorkerHasNoExitStatus(t *testing.T) {
 	require.Equal(t, -1, got.ExitCode)
 	require.Contains(t, got.Detail, "did not start")
 }
+
+func TestNotificationRequiresStoredOrderAndRecipient(t *testing.T) {
+	const key = "private-source"
+	for _, tc := range []struct {
+		label, verdict string
+		row            *Notification
+	}{
+		{"matched", VerdictPass, &Notification{key, key, new(int64(37)), 1}},
+		{"wrong order", VerdictFail, &Notification{key, key, new(int64(88)), 1}},
+		{"wrong order", VerdictFail, &Notification{key, key, new(int64(0)), 1}},
+		{"wrong order", VerdictFail, &Notification{key, key, new(int64(-1)), 1}},
+		{"wrong order", VerdictFail, &Notification{key, key, new(int64(65536)), 1}},
+		{"unverified", VerdictBlocked, &Notification{key, key, nil, 1}},
+		{"wrong recipient", VerdictFail, &Notification{key, "private-other", new(int64(37)), 1}},
+		{"changed target", VerdictFail, &Notification{"private-other", "private-other", new(int64(37)), 1}},
+		{"missing delivery", VerdictFail, &Notification{Intended: key}},
+		{"duplicate delivery", VerdictFail, &Notification{key, key, new(int64(37)), 2}},
+		{"unverified", VerdictBlocked, nil},
+		{"unverified", VerdictBlocked, &Notification{key, "", new(int64(37)), 1}},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			service := &recordingService{}
+			states := []Outbox{{Slot: 37, Pending: 1, Notification: &Notification{Intended: key}}, {Slot: 37, Delivered: 1, Notification: tc.row}}
+			r := Runner{Service: service, ReadNotification: func(context.Context) (Outbox, error) {
+				state := states[0]
+				states = states[1:]
+				return state, nil
+			}}
+			spec := Spec{Service: "web", Command: "worker", Args: []string{"--af-follow-notification", "--af-journey-v1"}, Timeout: time.Minute}
+			got := r.Run(t.Context(), []Spec{spec})[0]
+			require.Equal(t, tc.verdict, got.Verdict)
+			require.Contains(t, got.Detail, "notification="+tc.label)
+			require.NotContains(t, got.Detail, "private-")
+			for _, step := range got.Timeline {
+				require.NotContains(t, step.Why, "private-")
+			}
+			require.Equal(t, [][]string{{"worker", "deliver", "37"}}, service.argv)
+		})
+	}
+}
