@@ -472,7 +472,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			if len(next) == 0 {
 				interrupted++
 				gap(reason)
-				continue
+				break // A validated stop must occupy its checkpoint slot.
 			}
 			res.Timeline[len(res.Timeline)-1].Why += ". Next " + strings.Join(next, ", ") + " because " + reason
 			skipped += len(current.availableActions()) - len(next)

@@ -36,6 +36,10 @@ func TestAlternativeJourneysDependOnReplies(t *testing.T) {
 					w.Header().Set("Location", "/redirect")
 					w.WriteHeader(status)
 					fmt.Fprint(w, `<nav><a href="/calendar/month">Month</a>
+        <a href="/calendar/first">First</a><a href="/calendar/second">Second</a>
+        <a href="/calendar/third">Third</a><a href="/calendar/fourth">Fourth</a>
+        <a href="/calendar/fifth">Fifth</a><a href="/calendar/sixth">Sixth</a>
+        <a href="/calendar/seventh">Seventh</a>
         <a href="/calendar/agenda">Agenda</a><a href="/calendar/agenda">Agenda</a>
         <a href="/other">Other</a><a href="/calendar/year?view=all">Year</a></nav>`)
 				case "/calendar/agenda":

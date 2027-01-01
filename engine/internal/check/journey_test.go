@@ -480,3 +480,28 @@ func TestSimulatedPendingNeedsEvidence(t *testing.T) {
 	delay.Offers = []string{"retry"}
 	require.False(t, delay.valid())
 }
+
+func TestRepeatedDelayDoesNotLeaveCheckpointHole(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	script := `root='{"facts":["synthetic"],"offers":["submit","option-1","option-2","option-3","option-4","option-5","option-6","option-7","option-8"]}'
+delay='{"facts":["simulate-pending","pending","unavailable"],"state":{"actor":1,"goal":1,"pending":1,"permission":0,"personality":1}}'
+node='{"facts":["ready"],"offers":["option-1","option-2","option-3","option-4","option-5","option-6","option-7","option-8"]}'
+case "$#/$2" in
+1/) echo "[$root]" ;;
+2/submit) echo "[$root,$delay]" ;;
+3/submit) echo "[$root,$delay,$delay]" ;;
+2/*) echo "[$root,$node]" ;;
+3/*) printf '[%s,%s,{"facts":["ready"],"verdict":"pass"}]' "$root" "$node" ;;
+esac`
+	r := Runner{Root: t.TempDir(), CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
+	require.NoError(t, os.WriteFile(filepath.Join(r.Root, "adapter"), []byte(script), 0600))
+	spec := Spec{Name: "pending", Command: "sh", Args: []string{"adapter", "--af-journey-v1"}, Inputs: []string{"adapter"}, Timeout: time.Minute}
+	first := r.Run(t.Context(), []Spec{spec})[0]
+	require.Contains(t, first.Detail, "still has pending work")
+	second := r.Run(t.Context(), []Spec{spec})[0]
+	require.Equal(t, VerdictBlocked, second.Verdict)
+	require.Contains(t, second.CacheNote, "Resumed 64")
+	require.Contains(t, second.Timeline[len(second.Timeline)-1].Why, "64 completed paths")
+}
