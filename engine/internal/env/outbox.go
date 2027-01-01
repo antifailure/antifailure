@@ -77,7 +77,7 @@ func (o *Orchestrator) inspectOutbox(ctx context.Context, notification bool) (re
         SELECT id, recipient FROM ONLY public.notifications LIMIT 2
     )
     SELECT (SELECT CASE WHEN id=$1 THEN recipient END FROM ONLY public.orders LIMIT 2),
-        count(*), coalesce(min(id),0), coalesce(min(recipient),'')
+        count(*), min(id), coalesce(min(recipient),'')
     FROM sent
     HAVING (SELECT count(*) FROM pg_catalog.pg_class
         WHERE oid IN ('public.orders'::regclass,'public.notifications'::regclass)

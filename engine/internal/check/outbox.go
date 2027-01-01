@@ -27,7 +27,7 @@ type Outbox struct {
 type Notification struct {
 	Intended string
 	Actual   string
-	Order    uint16
+	Order    *int64
 	Count    int64
 }
 
@@ -166,9 +166,9 @@ func notificationMatch(first *Notification, state Outbox) (string, string) {
 		return "pending", ""
 	case n.Count == 0:
 		return "unverified", VerdictBlocked
-	case n.Order != 0 && n.Order != state.Slot:
+	case n.Order != nil && *n.Order != int64(state.Slot):
 		return "wrong order", VerdictFail
-	case n.Order == 0 || strings.TrimSpace(n.Actual) == "":
+	case n.Order == nil || strings.TrimSpace(n.Actual) == "":
 		return "unverified", VerdictBlocked
 	case n.Actual != first.Intended:
 		return "wrong recipient", VerdictFail
