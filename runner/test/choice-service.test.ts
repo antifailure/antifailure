@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { withChoiceService } from '../src/choice-service.ts';
 import { DecisionPath, exploreControls } from '../src/decisions.ts';
 
@@ -90,6 +91,38 @@ test('a refused seal stops further choices without hiding forbidden output', asy
       async () => ({ cause: 'expectation-not-met', detail: 'Forbidden output.', output: '' })));
   assert.deepEqual(result.controlVerdicts, ['fail']);
   assert.match(result.outcome.detail, /Forbidden output/);
+});
+
+test('a slow PostgreSQL copy can use the remaining goal budget but cannot extend it', async t => {
+  const run = async (budget: number) => {
+    let opens = 0;
+    const server = createServer(async (req, res) => {
+      const open = req.url?.endsWith('/open');
+      if (open && ++opens === 2) await delay(2250);
+      res.writeHead(204, {
+        'AF-Choice-Copy': req.headers['af-choice-copy'],
+        'AF-Choice-Digest': 'a'.repeat(64),
+        'AF-Choice-Store': 'postgres-v1',
+        'AF-Choice-Effect': open ? 'required' : 'match',
+      }).end();
+    });
+    t.after(() => { server.close(); });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base_url = 'http://127.0.0.1:' + address.port;
+    const driven: string[] = [];
+    const result = await withChoiceService({ base_url, choiceService: 'postgres-v1' }, () =>
+      exploreControls('terminal', ['Pickup', 'Delivery'], Date.now() + budget, undefined, async choice => {
+        driven.push(choice.label);
+        return { cause: 'succeeded', detail: '', output: '' };
+      }));
+    return { driven, verdicts: result.controlVerdicts };
+  };
+  const [normal, short] = await Promise.all([run(15_000), run(1500)]);
+  assert.deepEqual(normal, { driven: ['Pickup', 'Delivery'], verdicts: ['pass', 'pass'] });
+  assert.deepEqual(short, { driven: ['Pickup'], verdicts: ['pass', 'blocked'] });
 });
 
 test('PostgreSQL requires a checked copy on open and seal for exactly two choices', async t => {

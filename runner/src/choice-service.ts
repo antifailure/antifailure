@@ -23,10 +23,12 @@ interface Receipt {
   store: string | undefined;
 }
 
-function receipt(base: string, stage: 'open' | 'seal', id: string, deadline: number, label?: string): Promise<Receipt | undefined> {
+function receipt(selection: Selection, stage: 'open' | 'seal', id: string, deadline: number, label?: string): Promise<Receipt | undefined> {
+  // PostgreSQL creates or drops a whole database before acknowledging the request.
+  const limit = selection.choiceService === 'postgres-v1' ? 10_000 : 2_000;
   return new Promise(resolve => {
-    const req = request(base + '/.well-known/af/choices/' + stage, {
-      method: 'POST', agent: false, signal: AbortSignal.timeout(Math.max(1, Math.min(2000, deadline - Date.now()))),
+    const req = request(selection.base_url + '/.well-known/af/choices/' + stage, {
+      method: 'POST', agent: false, signal: AbortSignal.timeout(Math.max(1, Math.min(limit, deadline - Date.now()))),
       headers: {
         'AF-Choice-Copy': id,
         ...(label === undefined ? {} : { 'AF-Choice-Label': createHash('sha256').update(id + '\0' + label).digest('hex') }),
@@ -57,7 +59,7 @@ export function serviceForChoices(surface: string, deadline: number, path?: Deci
     if ((!postgres && selection.choiceService !== 'local-v1') || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(base) ||
         Number(base.split(':')[2]) > 65535) return;
     const id = randomUUID();
-    const before = await receipt(base, 'open', id, deadline, choice.label);
+    const before = await receipt(selection, 'open', id, deadline, choice.label);
     if (!before) return;
     baseline ??= before;
     const key = ['service', choice.ordinal, choice.count, choice.label];
@@ -74,7 +76,7 @@ export function serviceForChoices(surface: string, deadline: number, path?: Deci
       if (remaining <= 0) return;
       result = await drive(choice, remaining);
     } finally {
-      after = await receipt(base, 'seal', id, deadline);
+      after = await receipt(selection, 'seal', id, deadline);
     }
     if (!after || after.store !== before.store || Date.now() > deadline) {
       if (result.cause === 'expectation-not-met' || result.cause === 'application-error') {
