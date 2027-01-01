@@ -253,3 +253,11 @@ test('Android lookup requires an enabled control and prefers its description', (
   assert.ok(click.includes("@clickable='true'"));
   assert.notEqual(click, android.locator('Pay', 'fill').value);
 });
+
+test('iOS lookup excludes disabled buttons and plain labels with the same name', () => {
+  const query = ios.locator('Pay').value;
+  assert.ok(query.includes("@enabled='true'"));
+  assert.ok(query.includes('self::XCUIElementTypeButton'));
+  assert.ok(!query.includes('StaticText'));
+  assert.ok(query.includes('not(normalize-space(@label)) and normalize-space(@name)'));
+});
