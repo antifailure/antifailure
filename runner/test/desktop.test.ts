@@ -26,12 +26,13 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  locate, normalizeRole, snapshotFrom, walk, filledOf, chosen, type AxNode,
+  locate, normalizeRole, onlyDistinctButtons, snapshotFrom, walk, filledOf, chosen, type AxNode,
 } from '../src/drivers/ax.ts';
 import { collector } from './live_collector.ts';
-import { cases, rounds } from './platform-cases.ts';
+import { cases, checkOutcome, checkSetup, rounds } from './platform-cases.ts';
 import { shopRoundCheck } from './shop-rounds.ts';
 import { startShop } from './shop.ts';
+import { discoverElectron, receiptExpectation, replayElectron, type ElectronFixture } from '../src/drivers/electron-discovery.ts';
 import { treeFrom } from '../src/drivers/electron.ts';
 import { runDesktop, desktop, withEnvironmentAddress, type DesktopApp } from '../src/drivers/desktop.ts';
 import {
@@ -40,7 +41,7 @@ import {
 import { driverFor } from '../src/drivers/driver.ts';
 import { socketSink } from '../src/live.ts';
 import type { AxSurface } from '../src/drivers/surface.ts';
-import type { Snapshot } from '../src/workflow.ts';
+import { judge, type Snapshot } from '../src/workflow.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -845,6 +846,92 @@ function electronBinary(): { readonly path: string } | { readonly absent: string
 function fixtureApp(): string {
   return join(here, 'fixtures', 'ledger');
 }
+
+test('Electron discovery checks the entire receipt including double quotes', () => {
+  const expected = receiptExpectation('Items: "2"');
+  assert.equal(judge(expected, 'Items: "2"'), 'met');
+  assert.equal(judge(expected, 'Items: 2'), 'unmet');
+  assert.equal(judge(expected, 'Items: "3"'), 'unmet');
+  assert.throws(() => receiptExpectation('Items: "2" and “3”'), /one literal/);
+});
+
+test('Electron discovery rejects ambiguous menus before combining repeated labels', () => {
+  const button = { role: 'button', name: 'Save' };
+  const menu = (...children: AxNode[]) => onlyDistinctButtons({ role: 'window', name: '', children });
+  assert.ok(menu(button, { ...button, name: 'Review' }));
+  assert.ok(!menu());
+  for (const extra of [button, { ...button, role: 'link' }, { ...button, name: '' },
+    { ...button, name: 'Exit', enabled: false }, { role: 'textbox', name: 'Email' }]) {
+    assert.ok(!menu(button, extra));
+  }
+});
+
+const shopFixture = {
+  entry: join(here, 'fixtures', 'shop.cjs'),
+  checks: new Map(cases.map(c => [c.action, c.expected])),
+  settle: { budgetMs: 1000, quietMs: 50 },
+};
+
+test('Electron discovery blocks a missing executable and refuses a remote server', async () => {
+  const fixture = { ...shopFixture, executablePath: join(here, 'missing-electron'), baseURL: 'http://127.0.0.1' };
+  const { result, menu } = await discoverElectron(fixture);
+  checkSetup(result.outcome, /missing-electron/);
+  assert.equal(menu, undefined);
+  await assert.rejects(discoverElectron({ ...fixture, baseURL: 'https://example.test' }), /local test server/);
+});
+
+test('Electron discovery reads alternatives and replays the shop three times', async t => {
+  if (process.env['AF_SKIP_DESKTOP'] === '1' && !process.env['AF_REQUIRE_DESKTOP']) {
+    return t.skip('NOT CHECKED: AF_SKIP_DESKTOP is set');
+  }
+  const binary = electronBinary();
+  if ('absent' in binary) return cannotCheck(t, binary.absent);
+  const { submitted, baseURL } = await startShop(t);
+  await t.test('wait for a partial menu during discovery and replay', async () => {
+    const loading = { ...shopFixture, executablePath: binary.path, baseURL: baseURL + '/menu-loading' };
+    const { result, menu } = await discoverElectron(loading);
+    assert.ok(menu, result.outcome.detail);
+    const replay = await replayElectron(loading, menu, menu.buttons.at(-1)!);
+    checkOutcome('pass', replay.outcome);
+    assert.deepEqual([...submitted], ['quantity-working']);
+  });
+  for (const variant of ['working', 'broken']) {
+    const fixture: ElectronFixture = { ...shopFixture, executablePath: binary.path, baseURL: baseURL + '/menu-' + variant };
+    submitted.clear();
+    const { result, menu } = await discoverElectron(fixture);
+    assert.ok(menu, result.outcome.detail);
+    assert.deepEqual(menu.buttons, [...fixture.checks.keys()].reverse());
+    assert.equal(submitted.size, 0);
+    const saved = JSON.stringify(menu);
+    assert.ok(!saved.includes(baseURL));
+    const first = menu.buttons[0]!;
+    for (const invalid of [undefined, { ...menu, screen: 'changed' }, { ...menu, executablePath: 'other' }]) {
+      const refused = await replayElectron(fixture, invalid, first);
+      checkSetup(refused.outcome, /menu changed/);
+    }
+    const changed = await replayElectron({ ...fixture, baseURL: baseURL + '/menu-changed' }, menu, first);
+    checkSetup(changed.outcome, /menu changed/);
+    await assert.rejects(replayElectron(fixture, menu, 'Unknown'), /no approved check/);
+    assert.equal(submitted.size, 0);
+
+    for (const round of rounds) {
+      for (const button of menu.buttons) {
+        const item = cases.find(c => c.action === button && c.injectBug === (variant === 'broken'))!;
+        await t.test(`round ${round}: discover ${item.name} should ${item.verdict}`, async () => {
+          submitted.clear();
+          const replay = await replayElectron(fixture, JSON.parse(saved), button);
+          checkOutcome(item.verdict, replay.outcome);
+          assert.deepEqual([...submitted], [item.name]);
+          assert.equal(replay.steps.filter(s => s.startsWith('Press ')).length, 1);
+          if (item.injectBug) {
+            const instructions = replay.outcome.reproduction.join(' ');
+            assert.ok(instructions.includes(button) && instructions.includes(item.expected), instructions);
+          }
+        });
+      }
+    }
+  }
+});
 
 test('Electron shop: five working and five broken flows, three times', async t => {
   if (process.env['AF_SKIP_DESKTOP'] === '1' && !process.env['AF_REQUIRE_DESKTOP']) {
