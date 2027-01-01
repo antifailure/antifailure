@@ -255,3 +255,11 @@ test('an adviser can supply a number for the opening form without changing its o
   assert.equal(action.formIndex, 1);
   assert.equal(action.value, '42');
 });
+
+test('a recovery link records a named click', async () => {
+  const failed = { ...page, controls: ['Orders'], status: 503, recoveryLinks: ['Orders'] };
+  const action = await new ActionTree().next({ ...task, description: 'Open Orders.' }, failed, [], rules);
+  const path = new DecisionPath();
+  path.choose(action);
+  assert.match(path.events[0]!, /^click named-control [0-9a-f]{64}$/);
+});
