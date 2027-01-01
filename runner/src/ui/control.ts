@@ -341,6 +341,17 @@ function blocked(all: Element[], by: 'hand' | 'keyboard'): boolean {
 }
 
 let marks = 0;
+/** A submit button can stand outside its form. Check its owner and mark that
+ *  exact button together, without falling back to another with the same name. */
+export async function saveFor(form: Locator): Promise<Judged | undefined> {
+  await help(form.page());
+  return form.evaluate((owner, mark) => {
+    const af = (window as unknown as WithHelper).__af!;
+    const hit = af.list().find(({ e, c }) => c.form && !c.waits && !c.alone && (e as HTMLButtonElement).form === owner && /\b(?:save|update|apply|keep|done)\b/i.test(c.name));
+    return hit && af.judge(hit.e, mark);
+  }, `h${++marks}`);
+}
+
 /** judged reads one control and marks it, in a single step in the page. No mark is
  *  used twice, on this page or on any other. */
 export async function judged(pw: PWPage, one: Locator): Promise<Judged> {
