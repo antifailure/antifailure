@@ -42,7 +42,7 @@ describe('the GitHub repository client', () => {
   let base: string
   const seen: Recorded[] = []
   /** What the next matching request is answered with. */
-  const answers = new Map<string, { status: number; body: unknown }>()
+  const answers = new Map<string, { status: number; body: unknown; link?: string }>()
 
   before(async () => {
     server = createServer((req, res) => {
@@ -65,6 +65,7 @@ describe('the GitHub repository client', () => {
           res.end(JSON.stringify({ message: `no route for ${req.method} ${req.url}` }))
           return
         }
+        if (answer.link) res.setHeader('link', answer.link)
         res.writeHead(answer.status, { 'content-type': 'application/json' })
         res.end(JSON.stringify(answer.body))
       })
@@ -104,6 +105,11 @@ describe('the GitHub repository client', () => {
     const all = async (since: string | null) => (await client().pushers(7, 'acme/app', 'fix/a&b', 'abc', since)).all
     assert.deepEqual(await all('2026-01-02T00:00:00Z'), [5, 4])
     assert.deepEqual(await all(null), [5, 4, 3])
+    answers.set(route, { status: 200, body: [at(5)], link: '<https://api.github.com/activity?after=a%2Fb>; rel="next"' })
+    answer(route + '&after=a%2Fb', 200, [older])
+    assert.deepEqual(await all(null), [5, 41])
+    answer(route + '&after=a%2Fb', 404, {})
+    await assert.rejects(read())
     answer(route, 404, {})
     assert.equal(await read(), null)
     assert.deepEqual(await all(null), [])

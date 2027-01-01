@@ -101,7 +101,7 @@ export async function decision(
     SELECT state, attempt FROM pr_generations WHERE pull_request_id = ${id} AND head_sha = ${headSha}
       AND org_id = ${orgId} ${requested ? sql`FOR UPDATE` : sql``}`)
   const attempt = Number(run?.attempt)
-  if (requested?.attempt !== undefined && requested.attempt !== attempt) {
+  if (requested && requested.attempt !== attempt) {
     return { status: 409, reason: 'The check ran again. Review the latest attempt.' }
   }
   const rule = await ruleFor(db, orgId)
@@ -170,7 +170,7 @@ async function reviewFacts(
   const { headSha, baseRef, attempt, note } = input
   if (!id || !uuid.test(id) || typeof headSha !== 'string' || !headSha || headSha.includes('\0')
     || typeof baseRef !== 'string' || !baseRef.trim() || baseRef.includes('\0')
-    || (attempt !== undefined && (!Number.isSafeInteger(attempt) || Number(attempt) < 1))) {
+    || !Number.isSafeInteger(attempt) || Number(attempt) < 1) {
     return refused(c, 400, 'Choose a commit, attempt and target branch from the change record.')
   }
   if (note != null && (typeof note !== 'string' || note.includes('\0') || [...note].length > 500)) {

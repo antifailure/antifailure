@@ -23,7 +23,7 @@ describe('approval before merge', { skip: await available() ? false : 'no Postgr
   let id: string
   let head: string
   let installationId: number
-  const secret = 'test-merge-secret'
+  const secret = 'AF_FAKE_merge_webhook'
   const api = new FakeRepositoryApi()
   const claims = {
     id: 'test', org: 'test', features: [], seats: 0, plan: 'enterprise' as const, graceDays: 1,
@@ -397,6 +397,7 @@ describe('approval before merge', { skip: await available() ? false : 'no Postgr
     await publish()
     assert.equal(check().conclusion, 'action_required')
     assert.equal((await approve(owner, { headSha: head, attempt: 1 })).status, 409)
+    assert.equal((await approve(owner, { attempt: undefined })).status, 400)
     assert.equal((await approve(owner, { attempt: 2 })).status, 200)
     const old = head
     head = 'd'.repeat(40)
@@ -670,6 +671,19 @@ describe('approval before merge', { skip: await available() ? false : 'no Postgr
     assert.equal(await deliver('opened', { number: 12 }), 200)
     assert.equal(first.conclusion, 'success')
     assert.equal(first.updates, updates)
+  })
+
+  it('retries the first hold after check writing becomes available', async () => {
+    await put('admin')
+    api.revoke('checks: write')
+    try {
+      await publish()
+    } finally {
+      api.grant('checks: write')
+    }
+    h.clock.advance(5 * 60_000)
+    await sweepHeldChecks(deps())
+    assert.equal(check().conclusion, 'action_required')
   })
 
   it('asks for a retry when GitHub refuses a new hold', async () => {
