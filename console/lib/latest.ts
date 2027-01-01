@@ -30,3 +30,15 @@ export function latestWins(): Latest {
     watch: () => at(generation),
   };
 }
+
+/**
+ * Whether a list hook's state is still about what is being asked.
+ *
+ * A hook can only reset its state from an effect, and React renders once
+ * between a dependency changing and that effect. So each hook keeps the
+ * dependencies its state belongs to and compares them while rendering: without
+ * that, the old filter's answer is drawn under the new filter for that render.
+ */
+export function sameDeps(a: unknown[], b: unknown[]): boolean {
+  return a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+}

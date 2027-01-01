@@ -1394,8 +1394,9 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 	if m.HasPostgres() && m.Database != nil && m.Database.SourceURLEnv == "" {
 		b.WriteString("\n")
 		b.WriteString(strings.TrimSpace(`
-# Detection found no production database to build a golden from, so branches
-# start from an empty database this project makes for itself. A golden another
+# Detection found no production database to build a golden from. Without a
+# database.seed, branches start from an empty database this project makes for
+# itself. A golden another
 # project on this machine made is never branched into an environment here,
 # whatever the two have in common. To copy production instead, add the name of
 # the variable holding its read only connection string:

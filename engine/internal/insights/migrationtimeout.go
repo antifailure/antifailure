@@ -12,6 +12,8 @@ import (
 // The sampler has a separate connection with limits of its own.
 type migrationLimits struct {
 	statement, lock sessionTimeout
+	// ran is whose limit the last statement ran with.
+	ran ownLimit
 }
 
 func newMigrationLimits() *migrationLimits {

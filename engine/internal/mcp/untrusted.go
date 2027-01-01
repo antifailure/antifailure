@@ -9,8 +9,12 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
+	"github.com/antifailure/antifailure/engine/internal/egress"
 	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/security"
+	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
 )
 
 // The candidate repository is untrusted input, and so is everything derived
@@ -85,6 +89,32 @@ func safeIdentifier(s string) (string, bool) {
 	return withheldName, false
 }
 
+// joinedPlaces are the rules whose Where holds several places, joined with ", ". Every
+// other finding is about one place, and a comma in it belongs to the name.
+var joinedPlaces = map[string]bool{
+	gate.RuleMigrationRewrite:      true,
+	egress.RuleSurprise:            true,
+	egress.RuleUnsubstituted:       true,
+	string(ssrf.RuleInternalHost):  true,
+	string(ssrf.RuleCallbackDrift): true,
+	ruleLoadRegression:             true,
+}
+
+// safeWhere repeats where a finding is: one name, which is checked whole, or a list for
+// a rule that joins several.
+func safeWhere(rule, where string) (string, bool) {
+	if where != "" && !joinedPlaces[rule] && !strings.Contains(where, `"`) {
+		return safeIdentifier(where)
+	}
+	return safeIdentifierList(where)
+}
+
+// namesATable reports whether the place of a finding is a table or a role. Its name comes
+// out of the migration, so it is never taken for a route or a file.
+func namesATable(rule string) bool {
+	return security.FamilyOf(rule) == dbsecurity.Name
+}
+
 // safeIdentifierList applies the same check to each element of a joined list.
 //
 // Element wise rather than to the whole string, because Where is sometimes a
@@ -98,7 +128,7 @@ func safeIdentifierList(s string) (string, bool) {
 	if strings.Contains(s, `"`) {
 		return "", false
 	}
-	parts := strings.Split(s, ",")
+	parts := strings.Split(s, ", ")
 	ok := true
 	out := make([]string, 0, len(parts))
 	for i, part := range parts {
@@ -109,7 +139,7 @@ func safeIdentifierList(s string) (string, bool) {
 			ok = false
 			break
 		}
-		safe, good := safeIdentifier(strings.TrimSpace(part))
+		safe, good := safeIdentifier(part)
 		if !good {
 			ok = false
 		}
@@ -312,7 +342,7 @@ func safeFindings(in []report.Finding, migration *report.Migration) (FindingPage
 		if f.Rule == gate.RuleMigrationNotChecked {
 			where = placeOf(f.Rule, f.Where)
 		} else {
-			where, named = safeIdentifierList(f.Where)
+			where, named = safeWhere(f.Rule, f.Where)
 		}
 		safe := report.Finding{
 			Rule: checkedRule(f.Rule), Level: f.Level, Count: f.Count, Where: where,

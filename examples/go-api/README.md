@@ -59,16 +59,17 @@ af down
 
 ## What to look at, and why
 
-**`masking.yaml` is the interesting file.** `customers.id` and
-`orders.customer_id` are both remapped. Both carry `link: customer`, and that
-is what makes them mask to the same new value.
+**`masking.yaml` is the interesting file.** It replaces what is known about a
+customer, and keeps `customers.id` and `orders.customer_id` with `preserve`, so
+every order still finds its customer. An integer primary key cannot get a new
+number, because no transform for integers promises that two customers never get
+the same one.
 
-Remove one of those `link` lines. Every order then belongs to nobody:
-`/customers` still answers, the join returns nothing, and the failure looks
-like an application bug. That is the mistake `link` exists to prevent, and it
-is worth making once on purpose.
+With a database of your own as the source, give `orders.customer_id` the
+transform `int_fpe` and run `af golden refresh`. It refuses the copy and counts
+the orders that lost their customer. That is worth seeing once on purpose.
 
-Two columns are marked `preserve` rather than left out. A column nobody has
+Four columns are marked `preserve` rather than left out. A column nobody has
 classified defaults to `nullify`, so "reviewed and safe" and "not looked at
 yet" are different statements rather than the same silence.
 

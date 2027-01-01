@@ -277,22 +277,31 @@ func (s *session) originalColumns(ctx context.Context, version string, tables []
 	if !ok || !g.Verified {
 		return nil
 	}
+	recorded, ok := s.recorded(ctx, g)
+	if !ok {
+		return nil
+	}
+	return matchingColumns(masking.RecordedColumns(tables, recorded.AppliedRules()), names)
+}
+
+// recorded is the signed report of a copy, and false when it cannot be read or trusted.
+func (s *session) recorded(ctx context.Context, g provider.GoldenVersion) (verify.Report, bool) {
 	if g.Attestation == "" {
 		if reader, ok := s.dbProv.(interface {
 			Attestation(context.Context, string) (string, error)
 		}); ok {
-			raw, err := reader.Attestation(ctx, version)
+			raw, err := reader.Attestation(ctx, g.ID)
 			if err != nil {
-				return nil
+				return verify.Report{}, false
 			}
 			g.Attestation = raw
 		}
 	}
 	a, ok := verify.ParseAttestation(g.Attestation)
 	if !ok || !a.Verify() || a.Provenance != g.Provenance {
-		return nil
+		return verify.Report{}, false
 	}
-	return matchingColumns(masking.RecordedColumns(tables, a.Report.AppliedRules()), names)
+	return a.Report, true
 }
 
 // holdsLongRecord names the providers that keep the signed record in a table, a comment or

@@ -71,6 +71,12 @@ function text(html) {
     .trim();
 }
 
+/** The words of a paragraph with its links to other sites, because they are the sources of what it says. */
+function sourced(html) {
+  const links = html.replace(/<a\b[^>]*href="(https?:[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_, href, words) => (text(words) ? `[${text(words)}](${href})` : ""));
+  return text(links).replace(/\) ([.,])/g, ")$1");
+}
+
 /**
  * Pull headings, paragraphs and list items out in document order.
  *
@@ -134,7 +140,7 @@ export function extract(html) {
       continue;
     }
 
-    const value = text(m[2]);
+    const value = tag === "p" || tag === "li" ? sourced(m[2]) : text(m[2]);
     // Skip empties, single glyphs from decorative spans, and repeated boilerplate.
     if (value.length < 2) continue;
     const key = `${tag}:${value}`;
@@ -155,6 +161,18 @@ export function extract(html) {
     else out.push(value);
   }
   return out;
+}
+
+/** Rows of one table stand line under line, with the line after the first that Markdown asks for. */
+function joined(blocks) {
+  const row = (block) => block?.startsWith("| ");
+  return blocks
+    .map((block, i) => {
+      if (!row(block)) return i === 0 ? block : `\n\n${block}`;
+      if (row(blocks[i - 1])) return `\n${block}`;
+      return `${i === 0 ? "" : "\n\n"}${block}\n|${" --- |".repeat(block.split(" | ").length)}`;
+    })
+    .join("");
 }
 
 /**
@@ -194,7 +212,7 @@ export function renderTwin(html, rel) {
     ...(blocks[0]?.startsWith("# ")
       ? []
       : [`# ${title.replace(/\s+\u00b7\s+Antifailure$/, "")}`, ""]),
-    blocks.join("\n\n"),
+    joined(blocks),
     "",
   ].join("\n");
   return { canonical, markdown };

@@ -79,6 +79,8 @@ func TestOptionalSecrets_FollowTheManifest(t *testing.T) {
 	}
 	require.Equal(t, []string{"ANTHROPIC_API_KEY", "AF_MASKING_KEY", "PRODUCTION_DATABASE_URL",
 		"STRIPE_TEST_SECRET_KEY"}, optionalSecrets(m))
+	require.Contains(t, secretPurpose(m.Database.SourceURLEnv, m), "Without it the check stops",
+		"a missing production login is a refusal, AF-DB-016, and never an empty database")
 
 	mocked := &schema.Manifest{Egress: &schema.Egress{Rules: []schema.EgressRule{
 		{Host: "api.stripe.com", Mode: schema.ModeMock},
