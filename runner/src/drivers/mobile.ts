@@ -162,10 +162,17 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
 
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
-    if (job.path && !job.path.platform(job.platform.surface, 'goal', workflow.name, workflow.control, workflow.expect, reachable)) break;
+    const matched = job.path?.platform(job.platform.surface, 'goal', workflow.name, workflow.control, workflow.expect, reachable);
+    if (matched === false && reachable) {
+      results.push(blockedMobile(surface, workflow, sink, {
+        cause: 'runner-failure', detail: 'The recorded task or Appium availability changed before launch.', durationMs: 0,
+      }));
+      break;
+    }
     results.push(reachable
       ? await runOneMobile(job, workflow, sink)
       : unreachable(job, workflow, sink));
+    if (job.path?.different) break;
   }
   return results;
 }

@@ -776,3 +776,27 @@ test('Android picks only a ready emulator and never guesses between two', () => 
   assert.throws(() => emulatorSerial(both), /mobile.device/);
   assert.equal(emulatorSerial(both, offline.serial), offline.serial);
 });
+
+test('Appium disappearing on replay retains a blocked result and the first difference', async t => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const { rmSync } = await import('node:fs');
+  const artifacts = mkdtempSync(join(tmpdir(), 'af-appium-'));
+  t.after(() => rmSync(artifacts, { recursive: true, force: true }));
+  const workflow = { name: 'read', description: 'Read the receipt.', expect: ['"Saved"'] };
+  for (const platform of [
+    androidPlatform({ serial: 'nonesuch', appPackage: 'dev.antifailure.probe' }),
+    iosPlatform(iosTargetFor('UDID', { id: 'com.example.ledger' })),
+  ]) {
+    const saved = new DecisionPath();
+    saved.platform(platform.surface, 'goal', workflow.name, undefined, workflow.expect, true);
+    const path = new DecisionPath(saved.events);
+    const results = await runMobile({
+      platform, path, artifacts, serverURL: 'http://127.0.0.1:1', workflows: [workflow],
+    });
+    assert.equal(results.length, 1);
+    checkSetup(results[0]!.outcome, /Appium/);
+    assert.ok(path.different);
+    assert.equal(path.events.length, 1);
+    assert.deepEqual(path.events, path.observed);
+  }
+});
