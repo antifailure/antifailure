@@ -18,7 +18,9 @@ struct ProbeApp: App {
   var body: some Scene {
     WindowGroup {
       let environment = ProcessInfo.processInfo.environment
-      if let action = environment["AF_SHOP_ACTION"], let result = environment["AF_SHOP_RESULT"] {
+      if environment["AF_IOS_DISCOVERY"] == "1" {
+        DiscoveryShop()
+      } else if let action = environment["AF_SHOP_ACTION"], let result = environment["AF_SHOP_RESULT"] {
         ShopView(action: action, result: result)
       } else {
         ContentView()
@@ -84,5 +86,28 @@ struct ContentView: View {
       }
     }
     .padding(32)
+  }
+}
+
+struct DiscoveryShop: View {
+  @State private var choosing = false
+  @State private var result: String?
+
+  var body: some View {
+    VStack(spacing: 24) {
+      if let result {
+        Text(result)
+      } else if choosing {
+        Button("Pick up") { result = "Delivery: pickup" }
+          .accessibilityIdentifier("af-test-pickup")
+        Button("Ship") { result = "Delivery: shipping" }
+          .accessibilityIdentifier("af-test-ship")
+      } else {
+        Button("Delivery") { choosing = true }
+          .accessibilityIdentifier("af-test-delivery")
+        Button("Add another") { result = "Items: 2" }
+          .accessibilityIdentifier("af-test-add")
+      }
+    }
   }
 }

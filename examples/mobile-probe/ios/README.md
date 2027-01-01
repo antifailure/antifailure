@@ -41,10 +41,48 @@ If a case changes verdict or reason between rounds, the test fails and
 names both rounds and results. A return to the original result is also
 reported, so a temporary problem cannot disappear in the final round.
 
+## Discover and replay local button paths
+
+Only use a dedicated simulator and a disposable test build with synthetic
+data, no external connections and no persistent state. The command checks
+the booted simulator and foreground app, but cannot isolate the app's network
+or clear its database. Each path relaunches the app with AF_IOS_DISCOVERY=1.
+Use that flag to reset test data. Appium and its logs must stay local.
+
+From runner/ on the Mac described above, with the simulator booted:
+
+```sh
+export AF_IOS_SIMULATOR='YOUR-IPHONE-UDID'
+export AF_ISOLATED_TEST_APP=dev.antifailure.probe
+out=$(mktemp -d)
+app=$(../examples/mobile-probe/ios/build.sh "$out")
+xcrun simctl install "$AF_IOS_SIMULATOR" "$app"
+node src/ios-paths.ts discover "$AF_ISOLATED_TEST_APP" "$out/paths.json"
+node src/ios-paths.ts replay "$AF_ISOLATED_TEST_APP" "$out/paths.json"
+```
+
+Expect four paths: add, delivery, delivery then pickup, delivery then ship.
+To try a regression, change the pickup result in DiscoveryShop, rebuild and
+install, then repeat **only replay**. It should report the changed screen
+after the pickup tap. Exit 1 means a difference, 2 means blocked.
+
+For another offline test build, mark safe buttons with unique accessibility
+identifiers like af-test-pickup (lowercase letters, digits and hyphens).
+XCUITest can use the label as the name if no identifier exists, so reserve
+that prefix for safe actions only. Use fixed, non-sensitive names. The new
+local file stores these names and hashes, not screen text, images or videos.
+Keep it private: someone could guess short text from hashes. Use a known
+good build as the reference. A match does not prove the reference was right.
+Changing text such as clocks can cause differences. Only stable screens
+are suitable. The runner waits for two matching reads 300 ms apart.
+
 | Check | Written iOS tests | Automatic discovery |
 | --- | --- | --- |
-| Find actions | Find the named button and tap it. | Not tested. |
-| Try alternatives | Only the named action is tested. | Not tested. |
-| Detect a problem | Check the screen result, not a database write. | Not tested. |
-| Explain it | Compare the expected text to the recorded screen after the tap. | Not tested. |
-| Replay it | Rerun the command from a fresh app launch and compare reports. | Not tested. |
+| Find actions | Find the named button. | Find visible, enabled af-test- buttons, not fields or gestures. |
+| Try alternatives | Only the named action. | Expand each distinct screen once, up to 32 paths and five taps per path. |
+| Detect a problem | Check an expected result. | Compare screens to a saved run, not database writes. |
+| Explain it | Compare expected and recorded text. | Report the first different path, step and button, not the text. |
+| Replay it | Run the written command again. | Relaunch and check every saved tap until the first difference. |
+
+Run `node --test test/ios-paths.test.ts` for simulated Appium checks.
+These do not build the sample or prove it works on an iOS simulator.
