@@ -331,6 +331,7 @@ async function attemptOnce(
     if (job.path && !job.path.platformStep('desktop', snapshot, action) && action.kind !== 'done' && action.kind !== 'stuck') {
       return { cause: 'runner-failure', detail: 'The screen or choice changed before the next action.' };
     }
+    if (action.kind === 'click' && action.recovery) record('A named recovery action followed a new application error.', 'note');
     history.push(action);
 
     switch (action.kind) {

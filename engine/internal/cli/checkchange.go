@@ -377,7 +377,14 @@ func keepResult(e *Env, root, code string, opts checkOptions, out *checked) {
 	if sharedLog(e) {
 		rec.Run = rec.Run.ForSharing()
 	}
-	if err := lastrun.Save(root, rec); err != nil {
+	var err error
+	if opts.decisions != nil && !opts.noCache && opts.plan.decisionRun != "" && len(out.Checks) > 0 &&
+		!slices.ContainsFunc(out.Checks, func(c check.Result) bool { return !c.Journey.RestoredLimit() }) {
+		err = lastrun.SaveRestored(root, opts.plan.decisionRun, rec)
+	} else {
+		err = lastrun.Save(root, rec)
+	}
+	if err != nil {
 		e.Out.Printf("  %s af status cannot show this result later: %s\n",
 			e.Out.S(StyleWarn, SymbolWarn), cleanerFor(e)(err.Error()))
 	}

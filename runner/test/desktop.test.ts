@@ -1251,5 +1251,6 @@ for (const next of ['Finalize purchase', 'Retry']) {
     });
     assert.equal(result!.outcome.cause, next === 'Retry' ? 'succeeded' : 'expectation-not-met');
     assert.equal(surface.acted.length, next === 'Retry' ? 2 : 1);
+    assert.equal(result!.steps.includes('A named recovery action followed a new application error.'), next === 'Retry');
   });
 }

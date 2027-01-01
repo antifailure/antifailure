@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,12 +11,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/replay"
@@ -28,6 +31,7 @@ import (
 // The file supplies no commands, addresses, answers or policy. Recompute the
 // choices on this checkout. Only the browser prefix may veto an action.
 type decisionFile struct {
+	Migration               string                    `json:"migration,omitempty"`
 	Writes                  []invariant.WriteEvidence `json:"writes,omitempty"`
 	PlatformCallsUnobserved bool                      `json:"platformCallsUnobserved,omitempty"`
 	Version                 int                       `json:"version"`
@@ -84,6 +88,14 @@ func (f decisionFile) hasSampledWrites() bool {
 	return slices.ContainsFunc(f.Writes, func(w invariant.WriteEvidence) bool { return !w.Settled })
 }
 
+func (f decisionFile) validFor(plan checkPlan, commands bool) bool {
+	if plan.workerOnly {
+		return f.Version == 4 && len(f.Start) > 0 && len(f.Checks) > 0 && len(f.Browser) == 0 && len(f.ObservedBrowser) == 0 && len(f.Outcomes) == 0 &&
+			slices.ContainsFunc(f.Follow, func(d report.Decision) bool { return strings.HasSuffix(d.Action, ": inspect-worker") })
+	}
+	return f.validPath(commands)
+}
+
 func (f decisionFile) validPath(commands bool) bool {
 	if len(f.Start) == 0 {
 		return false
@@ -94,7 +106,7 @@ func (f decisionFile) validPath(commands bool) bool {
 	return (f.Version == 1 || f.Version == 2) && validBrowser(f.Browser) && len(f.Outcomes) > 0
 }
 
-func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read string) error {
+func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read string, journey journeyOptions) error {
 	if fork := forkGate(e); fork.Refused {
 		return refuseFork(fork)
 	}
@@ -121,7 +133,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		if err != nil {
 			return replayError(err)
 		}
-		if replay.Decode(body, &expected) != nil || !expected.validPath(m.ChecksOnly()) || (expected.Verdict != report.VerdictWarn && !report.Known(expected.Verdict)) {
+		if replay.Decode(body, &expected) != nil || !expected.validFor(plan, m.ChecksOnly()) || (expected.Verdict != report.VerdictWarn && !report.Known(expected.Verdict)) {
 			return replayError(fmt.Errorf("invalid or incomplete decision file"))
 		}
 		if expected.hasSampledWrites() {
@@ -136,7 +148,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		guard.Expected = expected.Browser
 		baseline = pathID(string(body))
 	}
-	if m.ChecksOnly() && !opts.NoCache && !opts.Fresh {
+	if journey.read == "" && !opts.NoCache && !opts.Fresh {
 		// Never share work between an ordinary check, a recording and a replay.
 		file := save
 		if read != "" {
@@ -148,16 +160,51 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		}
 		plan.decisionRun = pathID(fmt.Sprintf("%s\x00%s\x00%d\x00%s", abs, baseline, opts.Attempts, opts.Scope))
 	}
+	_, selectionErr := selectedAdapter(m, plan)
+	plan.offerParts = selectionErr == nil && save != "" && plan.decisionRun != "" && journey.save == ""
+	if journey.part != "" {
+		selections := strings.SplitN(journey.part, "/", 3)
+		target := &plan.part
+		for _, selection := range selections {
+			id, number, _ := strings.Cut(selection, ":")
+			n, err := strconv.Atoi(number)
+			if !plan.offerParts || len(selections) > 2 || err != nil || n < 1 || !regexp.MustCompile("^[0-9a-f]{64}$").MatchString(id) {
+				return replayError(fmt.Errorf("use ID:NUMBER or ID:NUMBER/ID:NUMBER from a stopped local journey"))
+			}
+			*target = &check.JourneyPart{ID: id, Number: n}
+			target = &(*target).Child
+		}
+	}
 	root := repoRoot(path)
 	offline := func(string) string { return "" }
 	o, err := env.New(env.Options{Root: root, Manifest: m, Branch: "path-" + rand.Text(), Clock: e.Clock, Redactor: e.Redactor, Secrets: secrets.NewChain(), Getenv: offline})
 	if err != nil {
 		return err
 	}
+	var adapter string
+	if journey.save != "" || journey.read != "" {
+		adapter, err = selectedAdapter(m, plan)
+		if err != nil {
+			return replayError(err)
+		}
+		if journey.read != "" {
+			return replayJourney(ctx, e, o, adapter, opts.Scope, journey.read)
+		}
+		a, err := filepath.Abs(save)
+		b, other := filepath.Abs(journey.save)
+		if err != nil || other != nil || a == b {
+			return replayError(fmt.Errorf("choose separate files for a journey and full decisions"))
+		}
+		plan.pathSelection = &check.PathSelection{Number: journey.number}
+	}
 	target := liveTarget{Orchestrator: o, getenv: offline, workingTree: true}
 	if opts.Scope == "change" {
 		profile, _ := target.Change(ctx, env.ChangeOptions{Getenv: offline})
-		plan.Priority = planForChange(m, os.DirFS(root), profile).Priority
+		selected := planForChange(m, os.DirFS(root), profile)
+		plan.Priority = selected.Priority
+		if !m.ChecksOnly() {
+			plan.Migration = selected.Migration
+		}
 	}
 	out := driveDecisions(ctx, e, target, m, plan, opts, guard)
 	if err := couldNotCheck(out); err != nil {
@@ -175,7 +222,11 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	if m.ChecksOnly() {
 		got, err = commandRecord(out, opts.Attempts)
 	} else {
+		out.platformCallsUnobserved = out.platformCallsUnobserved || terminalObserved(m, out.Test)
 		got, err = decisionRecord(out, opts.Attempts)
+		if cfg := insights.Configure(m.Insights); plan.Migration && cfg.Enabled && cfg.MigrationRehearsal {
+			got.Migration = migrationOutcome(out.Run)
+		}
 	}
 	if err != nil {
 		return replayError(err)
@@ -188,15 +239,53 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			pending = pending || c.Journey.Pending > 0
 		}
 	}
+	var pathNote string
+	if selection := plan.pathSelection; selection != nil {
+		if pending && selection.Saved == nil {
+			pathNote = "No path saved: the selected journey has not completed"
+		} else if selection.Saved == nil || !selection.Saved.Valid() {
+			return replayError(fmt.Errorf("no such completed path to save"))
+		} else {
+			record := journeyFile{Format: "single-journey-v1", Scope: pathID(opts.Scope), Check: pathID(adapter), Path: *selection.Saved}
+			if err := writeDecisionFile(journey.save, record); err != nil {
+				return replayError(err)
+			}
+			pathNote = "Saved one completed path only. Path result: " + record.Path.Verdict
+		}
+	}
 	result := "Saved decisions"
 	difference, incomplete := "", ""
-	if pending {
+	part := plan.part
+	if part != nil {
+		if part.Parent == nil || part.Child != nil && part.Child.Parent == nil || len(journeys) != 1 {
+			if part.Child != nil {
+				return replayError(fmt.Errorf("subpart unavailable: check both stopped IDs, inputs and local cache. A call without a saved result cannot be repeated"))
+			}
+			return replayError(fmt.Errorf("journey part unavailable: check the identifier, number, original command, cache and inputs"))
+		}
+		pending = true
+		result = "Partial journey. No decisions saved or compared"
+		difference = part.FirstDifference
+		if child := part.Child; child != nil {
+			difference = child.FirstDifference
+			if child.ParentVerdict == check.VerdictFail || len(child.FailedParts) > 0 {
+				got.Verdict = report.VerdictFail
+			}
+		}
+		if part.ParentVerdict == check.VerdictFail || len(part.FailedParts) > 0 || got.Verdict == report.VerdictFail {
+			got.Verdict = report.VerdictFail
+		} else {
+			got.Verdict = report.VerdictBlocked
+		}
+	} else if pending {
 		result = "Unfinished journey. No decisions saved or compared"
 	} else if read != "" {
 		difference = expected.difference(got)
 		result = "Decisions match"
 		if difference != "" {
 			result = "different"
+		} else if got.Migration == "incomplete" {
+			result, incomplete = "unverified", "migration rehearsal incomplete"
 		} else if incomplete = expected.incompleteWrites(got); incomplete != "" {
 			result = "unverified"
 		}
@@ -204,10 +293,15 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		return replayError(err)
 	}
 	events := len(got.Browser)
-	if m.ChecksOnly() {
+	if m.ChecksOnly() || plan.workerOnly {
 		events = len(got.Follow)
 	}
 	source := out.Run.EvidenceSource()
+	for _, decision := range got.Follow {
+		if strings.HasSuffix(decision.Action, " attempted recovery") {
+			source = strings.TrimSpace(source + " " + decision.Action + " after a new application error.")
+		}
+	}
 	if got.PlatformCallsUnobserved {
 		source = strings.TrimSpace(source + " Limited replay of observed UI decisions. Outside calls from the platform app were unobserved.")
 	}
@@ -221,6 +315,13 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	source = strings.TrimSpace(source + " " + desktopBuildNote(m, out.Test) + replayCoverage(out))
 	if e.Out.Format == FormatJSON {
 		summary := map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}
+		if part != nil {
+			summary["part"] = part
+			summary["partVerdict"] = out.Checks[0].Verdict
+		}
+		if pathNote != "" {
+			summary["savedJourney"] = pathNote
+		}
 		if len(journeys) > 0 {
 			summary["journeys"] = journeys
 		}
@@ -242,8 +343,19 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			result = "Comparison unverified: " + incomplete
 		}
 		e.Out.Printf("%s. App result: %s.\n", result, got.Verdict)
+		if pathNote != "" {
+			e.Out.Printf("%s.\n", pathNote)
+		}
+		if part != nil {
+			selectedVerdict := out.Checks[0].Verdict
+			if child := part.Child; child != nil {
+				selectedVerdict = child.ParentVerdict
+				e.Out.Printf("Subpart %d of %d: %s. Part %d stopped with %s and %d branches waiting. Finished subparts: %d. Failed subparts: %v. %s\n", child.Number, child.Parts, out.Checks[0].Verdict, part.Number, child.ParentVerdict, child.Parent.Pending, child.FinishedParts, child.FailedParts, child.Warning)
+			}
+			e.Out.Printf("Part %d of %d: %s. Original stop: %s, %d paths waiting. Finished parts: %d. Failed parts: %v. Not a full recording. %s\n", part.Number, part.Parts, selectedVerdict, part.ParentVerdict, part.Parent.Pending, part.FinishedParts, part.FailedParts, part.Warning)
+		}
 		for i, c := range journeys {
-			e.Out.Printf("Journey %d: %s, %d restored.\n", i+1, c.Summary(), c.Restored)
+			e.Out.Printf("Journey %d: %s, %d restored, %d rebuilt on this copy.\n", i+1, c.Summary(), c.Restored, c.Rebuilt)
 			if c.Next != "" {
 				e.Out.Printf("%s\n", c.Next)
 			}
@@ -251,6 +363,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		if source != "" {
 			e.Out.Printf("%s\n", source)
 		}
+	}
+	if part != nil && got.Verdict == report.VerdictFail {
+		return replayExit(&replay.Report{Verdict: "FAIL"})
 	}
 	if pending {
 		if err := ciExit(out.Run); err != nil {
@@ -267,7 +382,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	if got.PlatformCallsUnobserved && got.Verdict == report.VerdictBlocked {
 		return silent(aferrors.Coded(aferrors.AFAGT007, "detail", "a required platform task or service check lacks evidence"))
 	}
-	if m.ChecksOnly() || out.Run.Exploration != nil && got.Verdict == report.VerdictUnverified {
+	if m.ChecksOnly() || plan.workerOnly || out.Run.Exploration != nil && got.Verdict == report.VerdictUnverified {
 		return ciExit(out.Run)
 	}
 	_, checkFailure := checksVerdict(m, out.Checks, e.Clock.Now())
@@ -284,8 +399,11 @@ func decisionPlan(m *schema.Manifest, opts CheckOptions) (checkPlan, error) {
 	}
 	if m.ChecksOnly() {
 		for _, c := range m.Checks {
+			if p.Feature != "" && !slices.Contains(p.Checks, c.Name) {
+				continue
+			}
 			if !check.IsJourney(c.Args) || c.Service != "" || c.Image != "" {
-				return p, fmt.Errorf("checks-only decision runs require local journey adapters")
+				return p, fmt.Errorf("every selected check must be a local journey adapter")
 			}
 		}
 		p.Scope = opts.Scope
@@ -326,6 +444,21 @@ func decisionPlan(m *schema.Manifest, opts CheckOptions) (checkPlan, error) {
 		}
 		names = append(names, w.Name)
 	}
+	if len(names) == 0 && (m.Explore == nil || !m.Explore.Enabled) && m.HasPostgres() && len(m.Invariants) == 0 {
+		for _, c := range m.Checks {
+			if p.Feature != "" && !env.InFeature(c.Name, p.Feature) {
+				continue
+			}
+			if c.Service == "" || !check.FollowsOutbox(c.Args) {
+				return p, fmt.Errorf("without tasks, select only direct PostgreSQL worker checks")
+			}
+			names = append(names, c.Name)
+		}
+		if len(names) > 0 {
+			timing := p.Feature == "" && m.AutomaticLoad()
+			return checkPlan{Scope: opts.Scope, Feature: p.Feature, Only: names, Checks: names, workerOnly: true, Migration: p.Migration, AutomaticLoad: timing, Load: timing}, nil
+		}
+	}
 	if len(names) == 0 {
 		if len(m.Workflows) != 0 || p.Feature != "" || m.Explore == nil || !m.Explore.Enabled || len(m.Explore.Goals) == 0 || len(m.Explore.Goals) > 32 {
 			return p, fmt.Errorf("no tasks in this scope or unsupported number of exploration goals")
@@ -348,7 +481,7 @@ func decisionPlan(m *schema.Manifest, opts CheckOptions) (checkPlan, error) {
 	}
 	// Named runs do not start traffic, exploration or unrelated probes, or
 	// replace the last merge answer. Still judge all writes in the scope.
-	return checkPlan{Scope: opts.Scope, Feature: p.Feature, App: true, Only: names, Checks: names}, nil
+	return checkPlan{Scope: opts.Scope, Feature: p.Feature, App: true, Migration: p.Migration, Only: names, Checks: names}, nil
 }
 
 // Only copy counts from the runner. The rest of a step or missing item
@@ -384,7 +517,7 @@ func driveDecisions(ctx context.Context, e *Env, o checkTarget, m *schema.Manife
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	return runChangeCheck(ctx, e, o, m, checkOptions{command: "af test", plan: p, runner: opts.Runner, timeout: budget, decisions: guard,
-		throwaway: true, fresh: true, noCache: p.decisionRun == "", oneAtATime: true, quietRows: true, attempts: opts.Attempts, concurrency: 1})
+		throwaway: true, fresh: true, noCache: !m.ChecksOnly() || p.decisionRun == "", oneAtATime: true, quietRows: true, attempts: opts.Attempts, concurrency: 1})
 }
 
 // Keep the policy exit separate from the application result. Missing
@@ -448,6 +581,22 @@ func desktopBuildNote(m *schema.Manifest, r *env.TestReport) string {
 	return ""
 }
 
+// A terminal can issue its own requests even when the browser proxy is
+// healthy. This disclosure is independent of the browser capture gate.
+func terminalObserved(m *schema.Manifest, r *env.TestReport) bool {
+	if r == nil {
+		return false
+	}
+	observed := func(name string) bool {
+		return slices.ContainsFunc(r.Results, func(result env.WorkflowResult) bool { return result.Workflow == name })
+	}
+	return slices.ContainsFunc(m.Workflows, func(w schema.Workflow) bool {
+		return w.Surface == schema.SurfaceTerminal && observed(w.Name)
+	}) || slices.ContainsFunc(m.TerminalWorkflows, func(w schema.TerminalWorkflow) bool {
+		return observed(w.Name)
+	})
+}
+
 // Native clients do not route their traffic through the service proxy. Keep
 // the local proxy requirement and never waive a missing browser gate.
 func platformObservation(m *schema.Manifest, r *env.TestReport) bool {
@@ -474,6 +623,23 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 	var f decisionFile
 	if run.Cleanup == nil || run.Cleanup.Error != "" || len(run.Cleanup.Pending) > 0 {
 		return f, fmt.Errorf("could not confirm removal of the app copy")
+	}
+	if out.Plan.workerOnly {
+		if len(out.Checks) == 0 || len(out.Checks) != len(out.Plan.Checks) || out.pathStart < 1 || out.pathStart >= len(run.Decisions) {
+			return f, fmt.Errorf("missing PostgreSQL worker decisions")
+		}
+		f = decisionFile{Version: 4, Scope: pathID(run.Scope), Attempts: attempts, Start: run.Decisions[:out.pathStart], Follow: run.Decisions[out.pathStart:], Verdict: decisionVerdict(run)}
+		for _, c := range out.Checks {
+			if !c.DirectOutbox || len(c.Timeline) == 0 || !report.Known(c.Verdict) {
+				return f, fmt.Errorf("missing PostgreSQL worker result")
+			}
+			f.Checks = append(f.Checks, fmt.Sprintf("%s %s %d", pathID(c.Name), c.Verdict, c.ExitCode))
+		}
+		if !f.validFor(out.Plan, false) {
+			return f, fmt.Errorf("missing worker observation")
+		}
+		f.addServices(out)
+		return f, nil
 	}
 	if r == nil || !validBrowser(r.PathEvents) || out.pathStart < 1 || out.pathStart > len(run.Decisions) || (len(r.Results) == 0 && run.Exploration == nil) {
 		return f, fmt.Errorf("missing or unsupported decisions; use the matching runner and at most 2048 events")
@@ -523,9 +689,7 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 			}
 		}
 	}
-	for _, s := range out.pathServices {
-		f.Services = append(f.Services, fmt.Sprintf("%s %d blocked=%t error=%t", pathID(fmt.Sprintf("%s %s:%d %s %s", s.Method, s.Host, s.Port, s.Path, s.Mode)), s.Status, !s.Allowed, s.Error != ""))
-	}
+	f.addServices(out)
 	for i, w := range r.Results {
 		// A passing workflow can still have a failed page outside the browser.
 		for _, page := range w.ServerErrors {
@@ -553,12 +717,31 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 	return f, nil
 }
 
+func (f *decisionFile) addServices(out *checked) {
+	for _, s := range out.pathServices {
+		f.Services = append(f.Services, fmt.Sprintf("%s %d blocked=%t error=%t", pathID(fmt.Sprintf("%s %s:%d %s %s", s.Method, s.Host, s.Port, s.Path, s.Mode)), s.Status, !s.Allowed, s.Error != ""))
+	}
+}
+
 func (f decisionFile) write(path string) error {
+	return writeDecisionFile(path, f)
+}
+
+func writeDecisionFile(path string, f any) error {
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil || len(b) > replay.MaxBytes {
 		return fmt.Errorf("decision file exceeds the size limit")
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if _, single := f.(journeyFile); single && os.IsExist(err) {
+		// Continuing a recording can select the same completed path again.
+		// Preserve the original bytes and refuse any different destination.
+		if info, statErr := os.Lstat(path); statErr == nil && info.Mode().IsRegular() {
+			if existing, readErr := readReplayFile(path); readErr == nil && bytes.Equal(existing, b) {
+				return nil
+			}
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("choose a new, writable decision file")
 	}
@@ -594,11 +777,33 @@ func deliveryObservation(reason string) string {
 
 var outboxView = regexp.MustCompile(`^direct PostgreSQL outbox event=[a-f0-9]{64} pending=[0-9]{1,19} delivered=[0-9]{1,19} view=([a-f0-9]{64})(?:,| )`)
 
-var notificationResult = regexp.MustCompile(`, notification=(matched|wrong order|wrong recipient|changed target|duplicate delivery|missing delivery|pending|unverified|count mismatch)(?:,| [(])`)
+const notificationLabels = `(matched|wrong order|wrong recipient|changed target|duplicate delivery|missing delivery|pending|unverified|count mismatch)`
+
+var branchNotificationResult = regexp.MustCompile(`[.] Direct PostgreSQL notification=` + notificationLabels + `$`)
+var recoveryChoice = regexp.MustCompile(`(?:^|: | / )(retry|wait) / recover(?: / inspect-payment)?$`)
+
+var notificationResult = regexp.MustCompile(`, notification=` + notificationLabels + `(?:,| [(])`)
+
+// Only return fixed labels. A saved decision file is untrusted.
+func overlapObservation(why string) string {
+	_, rest, found := strings.Cut(why, ". Required PostgreSQL overlap ")
+	if !found {
+		return ""
+	}
+	for _, label := range []string{"observed with a lock wait", "observed", "not observed", "unavailable", "for two actors"} {
+		if rest == label || strings.HasPrefix(rest, label+" (") || strings.HasPrefix(rest, label+". Next ") {
+			return label
+		}
+	}
+	return "unavailable"
+}
 
 func notificationObservation(reason string) string {
 	if reason == "order or notification evidence unavailable (blocked)" {
 		return "unverified"
+	}
+	if m := branchNotificationResult.FindStringSubmatch(reason); m != nil {
+		return m[1]
 	}
 	if !outboxView.MatchString(reason) {
 		return ""
@@ -640,6 +845,9 @@ func (f decisionFile) incompleteWrites(g decisionFile) string {
 		}
 	}
 	for i, step := range g.Follow {
+		if state := overlapObservation(step.Why); state == "unavailable" || state == "not observed" {
+			return fmt.Sprintf("required PostgreSQL overlap at follow-up %d: %s", i+1, state)
+		}
 		if notificationObservation(step.Why) == "unverified" {
 			return fmt.Sprintf("notification at follow-up %d: order or recipient evidence unavailable", i+1)
 		}
@@ -647,7 +855,47 @@ func (f decisionFile) incompleteWrites(g decisionFile) string {
 	return ""
 }
 
+// Keep SQL, filenames, timings and database error text out of recordings.
+func migrationOutcome(run report.Run) string {
+	m := run.Migration
+	incomplete := m == nil || m.Interrupted || m.Skipped > 0
+	var findings []string
+	for _, f := range run.Findings {
+		if !strings.HasPrefix(f.Rule, "migration_") {
+			continue
+		}
+		if f.Rule == ruleMigrationFailed && !f.NotChecked {
+			return "failed"
+		}
+		incomplete = incomplete || f.NotChecked
+		findings = append(findings, fmt.Sprintf("%s:%s:%d", f.Rule, f.Level, f.Count))
+	}
+	if incomplete {
+		return "incomplete"
+	}
+	if slices.Contains(m.Notes, insights.NoMigrations) {
+		return "none"
+	}
+	if m.Tool == "" {
+		return "incomplete"
+	}
+	slices.Sort(findings)
+	return strings.Join(append([]string{fmt.Sprintf("completed (pending: %d)", m.Pending)}, findings...), ", ")
+}
+
 func (f decisionFile) difference(g decisionFile) string {
+	if f.Migration != g.Migration {
+		if f.Migration == "" {
+			return "no saved migration rehearsal evidence. Save new decisions on the original checkout before comparing"
+		}
+		if g.Migration == "" {
+			return "migration rehearsal missing from replay"
+		}
+		if f.Migration == "incomplete" || g.Migration == "incomplete" {
+			return "migration rehearsal incomplete in one run"
+		}
+		return "migration rehearsal outcome changed"
+	}
 	if f.PlatformCallsUnobserved != g.PlatformCallsUnobserved {
 		return "platform outside-call coverage changed"
 	}
@@ -715,7 +963,22 @@ func (f decisionFile) difference(g decisionFile) string {
 		if oldCounts != nil && newCounts != nil && oldCounts[1] != newCounts[1] {
 			return fmt.Sprintf("PostgreSQL view at follow-up %d: expected %s, got %s", i+1, oldCounts[1], newCounts[1])
 		}
+		if old, now := overlapObservation(before.Why), overlapObservation(after.Why); old != now {
+			if old == "" || now == "" {
+				return fmt.Sprintf("required PostgreSQL overlap evidence added or removed at follow-up %d", i+1)
+			}
+			return fmt.Sprintf("PostgreSQL overlap at follow-up %d: expected %s, got %s", i+1, old, now)
+		}
 		oldNotification, newNotification := notificationObservation(before.Why), notificationObservation(after.Why)
+		if choice := recoveryChoice.FindStringSubmatch(after.Action); choice != nil && before.Action == after.Action && oldNotification != newNotification {
+			if oldNotification == "" {
+				oldNotification = "not recorded"
+			}
+			if newNotification == "" {
+				newNotification = "not recorded"
+			}
+			return fmt.Sprintf("%s recovery notification at follow-up %d: expected %s, got %s", choice[1], i+1, oldNotification, newNotification)
+		}
 		if oldNotification != "" && newNotification != "" && oldNotification != newNotification {
 			return fmt.Sprintf("notification at follow-up %d: expected %s, got %s", i+1, oldNotification, newNotification)
 		}
@@ -746,9 +1009,22 @@ func (f decisionFile) difference(g decisionFile) string {
 		return fmt.Sprintf("follow-up 1: no saved follow-up evidence, current run recorded %d decisions. Save new decisions on the original checkout before comparing", len(g.Follow))
 	}
 	if len(f.Follow) != len(g.Follow) {
+		// This decision follows the check that triggered it, not the other way around.
+		short, long := f.Follow, g.Follow
+		if len(short) > len(long) {
+			short, long = long, short
+		}
+		if len(long) == len(short)+1 && long[len(short)].Action == remainingChecksAction && long[len(short)].Why == remainingChecksReason {
+			if diff := changedCheckVerdict(f.Checks, g.Checks); diff != "" {
+				return diff
+			}
+		}
 		return fmt.Sprintf("follow-up %d missing or extra", min(len(f.Follow), len(g.Follow))+1)
 	}
 	if diff := firstEvent("page error", f.PageErrors, g.PageErrors); diff != "" {
+		return diff
+	}
+	if diff := changedCheckVerdict(f.Checks, g.Checks); diff != "" {
 		return diff
 	}
 	if diff := firstEvent("service check", f.Checks, g.Checks); diff != "" {
@@ -756,6 +1032,24 @@ func (f decisionFile) difference(g decisionFile) string {
 	}
 	if f.Verdict != g.Verdict {
 		return "app result changed"
+	}
+	return ""
+}
+
+var checkObservation = regexp.MustCompile(`^(` + digest + `) (pass|fail|blocked) -?[0-9]+$`)
+
+// Never quote check names or arbitrary text from a recording.
+func changedCheckVerdict(saved, current []string) string {
+	for i := range min(len(saved), len(current)) {
+		if saved[i] == current[i] {
+			continue
+		}
+		a := checkObservation.FindStringSubmatch(saved[i])
+		b := checkObservation.FindStringSubmatch(current[i])
+		if a == nil || b == nil || a[1] != b[1] || a[2] == b[2] {
+			break
+		}
+		return fmt.Sprintf("service check %d: expected %s, got %s", i+1, a[2], b[2])
 	}
 	return ""
 }

@@ -1,0 +1,46 @@
+version: 1
+name: android-orders
+services:
+  - name: shop
+    path: service
+    port: 3000
+    health_path: /ready
+    build:
+      strategy: dockerfile
+      dockerfile: service/Dockerfile
+database:
+  provider: none
+runtime:
+  provider: local
+egress:
+  default: block
+personas:
+  - name: guest
+    tenant: org_a
+    login: none
+mobile:
+  id: dev.antifailure.orders
+  device: emulator-5554
+workflows:
+  - name: buy
+    surface: android
+    persona: guest
+    description: Press Review basket then press Place order.
+    expect: ['"Order received"']
+checks:
+  - name: order-received
+    service: shop
+    command: /orders-for-run
+    args: [received, CHECKOUT_KEY, --af-evidence-v1]
+  - name: order-not-repeated
+    service: shop
+    command: /orders-for-run
+    args: [not-repeated, CHECKOUT_KEY, --af-evidence-v1]
+  - name: order-contents
+    service: shop
+    command: /orders-for-run
+    args: [contents, CHECKOUT_KEY, --af-evidence-v1]
+ui:
+  enabled: false
+load:
+  enabled: false

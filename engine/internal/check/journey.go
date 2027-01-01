@@ -15,9 +15,10 @@ import (
 // one observation per prefix, including the empty prefix. Never trust a
 // reconstructed state to be the one from which we selected an action.
 type observation struct {
-	Facts   []string `json:"facts"`
-	Offers  []string `json:"offers"`
-	Verdict string   `json:"verdict"`
+	ReadyActors []readyActor `json:"readyActors,omitempty"`
+	Facts       []string     `json:"facts"`
+	Offers      []string     `json:"offers"`
+	Verdict     string       `json:"verdict"`
 	// Synthetic slot numbers, never customer identifiers. The adapter owns
 	// their meanings and must keep the mapping stable across fresh copies.
 	State      map[string]uint16 `json:"state,omitempty"`
@@ -26,14 +27,16 @@ type observation struct {
 }
 
 type branch struct {
-	path   []string
-	before []observation
+	path                []string
+	before              []observation
+	turn                int
+	notificationVerdict string
 }
 
-// This order is also the tie breaker. Only these literals may enter argv
+// This order is also the tie breaker. Only these literals or generated actor turns may enter argv
 // or a report. A reply cannot supply a shell command or a customer value.
 var actions = strings.Fields("inspect-write inspect-order inspect-worker inspect-payment inspect-views inspect-history retry deliver-duplicate advance-clock recover reload submit deliver save reserve-first reserve-second wait")
-var facts = strings.Fields("ready synthetic local row-present no-row timeout accepted committed missing duplicate single pending ordered reordered delayed delivered saved unchanged unavailable reserved rejected consistent inconsistent late recovered paid notified patient impatient simulate-pending")
+var facts = strings.Fields("ready synthetic local row-present no-row timeout accepted committed missing duplicate single pending ordered reordered delayed delivered saved unchanged unavailable reserved rejected consistent inconsistent late recovered paid notified patient impatient simulate-pending simulate-contention")
 
 // Keep built-in evidence rules first. Projects can bind additional
 // transitions to stable slots without exposing their labels or changing Go.
@@ -46,10 +49,13 @@ func actionOrder() []string {
 }
 
 var orderedActions = actionOrder()
-var stateFields = strings.Fields("actor permission goal personality tick pending seed response rule service job revision posts retries rows")
+var stateFields = strings.Fields("actor permission goal personality tick pending seed response rule service job revision posts retries rows owner")
 
 func (o observation) summary() string {
 	parts := slices.Clone(o.Facts)
+	for _, a := range o.ReadyActors {
+		parts = append(parts, fmt.Sprintf("actor=%d permitted=%t", a.Actor, a.Permitted))
+	}
 	for _, field := range stateFields {
 		if value, ok := o.State[field]; ok {
 			parts = append(parts, fmt.Sprintf("%s=%d", field, value))
@@ -126,6 +132,12 @@ func (o observation) valid() bool {
 	if len(o.Facts) == 0 || !validTokens(o.Facts, facts) || !validTokens(o.Offers, orderedActions) {
 		return false
 	}
+	if slices.Contains(o.Facts, contention) {
+		return len(o.Offers) == 0 && o.Verdict == "" && len(o.ReadyActors) <= 3
+	}
+	if len(o.ReadyActors) > 0 {
+		return false
+	}
 	if slices.Contains(o.Facts, "simulate-pending") {
 		_, permission := o.State["permission"]
 		return len(o.Facts) == 3 && slices.Contains(o.Facts, "pending") && slices.Contains(o.Facts, "unavailable") &&
@@ -163,7 +175,7 @@ func observe(body string, b branch) ([]observation, string) {
 			prev := b.before[i]
 			if (prev.RowEvents == nil) != (o.RowEvents == nil) || (prev.PostEvents == nil) != (o.PostEvents == nil) ||
 				!slices.Equal(prev.RowEvents, o.RowEvents) || !slices.Equal(prev.PostEvents, o.PostEvents) ||
-				!maps.Equal(prev.State, o.State) || prev.Verdict != o.Verdict || !slices.Equal(prev.Facts, o.Facts) || !slices.Equal(prev.Offers, o.Offers) {
+				!slices.Equal(prev.ReadyActors, o.ReadyActors) || !maps.Equal(prev.State, o.State) || prev.Verdict != o.Verdict || !slices.Equal(prev.Facts, o.Facts) || !slices.Equal(prev.Offers, o.Offers) {
 				return nil, fmt.Sprintf("copy changed at step %d", i)
 			}
 		}
@@ -183,6 +195,13 @@ func (o observation) availableActions() []string {
 // Rules restrict the available actions using evidence across the entire prefix.
 func nextActions(history []observation) ([]string, string) {
 	current := history[len(history)-1]
+	if slices.Contains(current.Facts, contention) {
+		turns := remainingTurns(history)
+		if turns[0] == "inspect-views" {
+			return turns, "all actors have replied, so compare their results with the saved owner"
+		}
+		return turns, "try each permitted actor who has not acted"
+	}
 	has := func(fact string) bool { return slices.Contains(current.Facts, fact) }
 	if has("simulate-pending") {
 		if !slices.Contains(history[0].Facts, "synthetic") || slices.Contains(history[0].Facts, "local") {
@@ -285,6 +304,66 @@ func selectionReason(o observation, next []string) string {
 
 const maxPrefixes = 64
 
+const turnLimit = 8
+
+// Reconstruct the schedule from validated observations, including restored
+// ones. Neither batch boundaries nor the remaining time affect the order.
+type journeySchedule struct {
+	turns      map[string]int
+	resumeNext bool
+}
+
+// During a turn the preferred child is already first. Between turns,
+// alternate the oldest paused path with a new path under a first action
+// that has had the fewest turns. Queue order breaks ties.
+func (s *journeySchedule) take(queue []branch) (branch, []branch) {
+	if len(queue) <= maxPrefixes {
+		queue[0].turn = 0
+		return queue[0], queue[1:]
+	}
+	if queue[0].turn > 0 && queue[0].turn < turnLimit {
+		if queue[0].turn == 1 {
+			// Count only turns that actually followed an action.
+			s.turns[queue[0].path[0]]++
+		}
+		return queue[0], queue[1:]
+	}
+	fresh, paused := -1, -1
+	for i, b := range queue {
+		if b.turn == turnLimit {
+			if paused < 0 {
+				paused = i
+			}
+		} else if fresh < 0 || s.turns[b.path[0]] < s.turns[queue[fresh].path[0]] {
+			fresh = i
+		}
+	}
+	pick := fresh
+	if fresh < 0 || paused >= 0 && s.resumeNext {
+		pick = paused
+	}
+	s.resumeNext = pick == fresh && paused >= 0
+	b := queue[pick]
+	b.turn = 0
+	return b, slices.Delete(queue, pick, pick+1)
+}
+
+func (b branch) expand(frontier []branch, history []observation, next []string) []branch {
+	wide := len(frontier)+len(next) > maxPrefixes
+	for i, action := range next {
+		child := branch{path: append(slices.Clone(b.path), action), before: history, notificationVerdict: b.notificationVerdict}
+		if i == 0 && wide {
+			child.turn = b.turn + 1
+			if child.turn < turnLimit {
+				frontier = slices.Insert(frontier, 0, child)
+				continue
+			}
+		}
+		frontier = append(frontier, child)
+	}
+	return frontier
+}
+
 // A service journey can inspect the live effects of the tasks. Reorder
 // only the two offered reads. Never drop an alternative or override a
 // required action selected by nextActions.
@@ -319,7 +398,48 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			return r.finish(s, outcome{blocked: err.Error()}, start)
 		}
 	}
-	checkpoint := r.checkpoint(s, files, plan.DecisionRun)
+	if s.Service != "" && plan.RebuildFrom != "" {
+		if digest, ok := r.keyDigest(ctx, s); ok {
+			plan.RebuildFrom += ":" + digest
+		} else {
+			plan.RebuildFrom = ""
+		}
+	}
+	var checkpoint *checkpoint
+	probe := slices.Contains(s.Args, requireOverlap)
+	if probe && (s.Image != "" || s.Service != "" || len(s.Args) < 2 ||
+		slices.Index(s.Args, requireOverlap) != len(s.Args)-2 ||
+		slices.ContainsFunc(s.Args, func(arg string) bool { return strings.HasPrefix(arg, "--af-expect-once=") })) {
+		return r.finish(s, outcome{blocked: "required overlap needs a host check with --af-require-overlap immediately before --af-journey-v1"}, start)
+	}
+	// Required overlap must be observed again, never restored from a checkpoint.
+	if !probe && (plan.Path == nil || plan.Path.Expected == nil) {
+		checkpoint = r.checkpoint(s, files, plan)
+	}
+	if plan.DecisionRun != "" && s.Service == "" && checkpoint != nil {
+		if err := checkpoint.account(r.recordingLimit, checkpoint.dir == r.recordingDir(plan.DecisionRun)); err != nil {
+			res.Verdict = VerdictBlocked
+			res.Detail = "Cannot measure this recording. Check the local cache."
+			res.Journey = &JourneyCounts{Generated: 1, Pending: 1, Next: res.Detail}
+			return res
+		}
+	}
+	storageStop := ""
+	part := plan.Part
+	outerCache := checkpoint
+	if part != nil {
+		if plan.DecisionRun == "" || plan.Path != nil || s.Service != "" || checkpoint == nil || len(checkpoint.saved) != maxJourneyPrefixes {
+			return r.finish(s, outcome{blocked: "journey part requires the matching stopped local checkpoint and unchanged inputs"}, start)
+		}
+		child := part.Child
+		if child != nil {
+			if child.Child != nil {
+				return r.finish(s, outcome{blocked: "only one nested selection is supported"}, start)
+			}
+			*child = JourneyPart{ID: child.ID, Number: child.Number}
+		}
+		*part = JourneyPart{ID: part.ID, Number: part.Number, Child: child}
+	}
 	if checkpoint != nil && plan.retain != nil {
 		plan.retain(checkpoint)
 	}
@@ -343,8 +463,13 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		}
 		args = slices.Delete(slices.Clone(args), len(args)-2, len(args)-1)
 	}
-	resumed := 0
+	if probe {
+		args = slices.Delete(slices.Clone(args), len(args)-2, len(args)-1)
+	}
+	resumed, rebuilt, unverified := 0, 0, 0
+	service := s.Service != "" && checkpoint != nil
 	frontier := []branch{{}}
+	schedule := journeySchedule{turns: make(map[string]int)}
 	completed, started, generated, skipped, interrupted := 0, 0, 1, 0, 0
 	distinct := map[string]bool{}
 	gap := func(reason string) {
@@ -354,27 +479,109 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		}
 		res.Timeline = append(res.Timeline, Step{"Stop branch", reason})
 	}
+	var target *Outbox
 	for len(frontier) > 0 {
+		if service && checkpoint != nil && checkpoint.changed {
+			checkpoint.clear()
+			checkpoint = nil
+			gap("the browser or an earlier check changed before service work")
+			break
+		}
 		if started+resumed >= maxJourneyPrefixes {
+			if part != nil && part.Parent == nil {
+				child, seeds, err := part.selectQueue(checkpoint, frontier)
+				if err != nil {
+					return r.finish(s, outcome{blocked: err.Error()}, start)
+				}
+				if part != plan.Part {
+					child.nested = true
+					if child.uncertain() {
+						return r.finish(s, outcome{blocked: "subpart stopped with an unverified call; refusing to repeat it"}, start)
+					}
+				}
+				if part.Child != nil {
+					if len(child.saved) != maxJourneyPrefixes {
+						return r.finish(s, outcome{blocked: "the selected part has not reached the hard stop"}, start)
+					}
+					outerCache = child
+				}
+				part.Parent = &JourneyCounts{Completed: completed, Actions: len(distinct), Generated: generated, Restored: resumed, Interrupted: interrupted, Skipped: skipped, Pending: len(frontier)}
+				part.ParentVerdict = res.Verdict
+				if part.ParentVerdict == VerdictPass {
+					part.ParentVerdict = VerdictBlocked
+				}
+				if part.Child != nil {
+					part = part.Child
+				}
+				res.Timeline = nil
+				res.Verdict, res.Detail, res.ExitCode = VerdictPass, "", 0
+				checkpoint, frontier = child, seeds
+				resumed, completed, generated, skipped, interrupted = 0, 0, len(seeds), 0, 0
+				clear(distinct)
+				for _, seed := range seeds {
+					for _, action := range seed.path {
+						distinct[action] = true
+					}
+				}
+				schedule = journeySchedule{turns: make(map[string]int)}
+				continue
+			}
 			gap(fmt.Sprintf("hard limit of %d prefixes left %d branches unexplored. Split this check into smaller journeys", maxJourneyPrefixes, len(frontier)))
 			break
 		}
-		if started >= maxPrefixes || ctx.Err() != nil {
+		if started-rebuilt >= maxPrefixes || ctx.Err() != nil {
 			gap(fmt.Sprintf("budget or cancellation left %d branches unexplored", len(frontier)))
 			break
 		}
-		b := frontier[0]
-		frontier = frontier[1:]
-		history, deliveries, restored := checkpoint.restore(resumed+started, b)
-		if restored {
+		var b branch
+		b, frontier = schedule.take(frontier)
+		verifying := service && checkpoint != nil && started < len(checkpoint.saved)
+		index := resumed + started
+		if part != nil && len(b.path) >= maxJourneyPrefixes {
+			frontier = append([]branch{b}, frontier...)
+			part.Warning = "The selected path reached the depth limit."
+			gap(part.Warning)
+			break
+		}
+		mustRestore := part != nil && (part.Parent == nil || index < len(checkpoint.saved))
+		history, deliveries, restored := checkpoint.restore(index, b)
+		if mustRestore && !restored {
+			return r.finish(s, outcome{blocked: "journey checkpoint no longer matches the selected path"}, start)
+		}
+		if verifying && !restored {
+			checkpoint.clear()
+			checkpoint = nil
+			frontier = append([]branch{b}, frontier...)
+			gap("service path changed before the next action")
+			break
+		}
+		var raw outcome
+		var sample overlap
+		if restored && !service {
+			raw.exitCode = checkpoint.saved[index].Exit
 			resumed++
 		} else {
+			if !checkpoint.canStart() {
+				storageStop = fmt.Sprintf("Recording storage stop: %d of %d bytes used before this call. Need space for a replacement checkpoint plus %d bytes. No further call started.", checkpoint.storage.used, checkpoint.storage.limit, callReserve)
+				if checkpoint.writeFailed {
+					storageStop = "Could not save the previous call. No further call started. Check local storage before retrying."
+				}
+				frontier = append([]branch{b}, frontier...)
+				gap(storageStop)
+				break
+			}
+			if part != plan.Part && !checkpoint.beginCall(index) {
+				frontier = append([]branch{b}, frontier...)
+				gap("cannot save subpart progress")
+				break
+			}
 			request := s
 			request.journeyPrefix = true
 			request.Args = append(slices.Clone(args), b.path...)
 			started++
-			var raw outcome
-			if direct {
+			if probe && len(b.path) >= 2 {
+				raw, sample = r.runWithOverlap(ctx, request, b.path)
+			} else if direct {
 				raw, deliveries = r.runWithSink(ctx, request)
 			} else {
 				raw = r.runOne(ctx, request)
@@ -388,43 +595,112 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			if ctx.Err() != nil {
 				raw = outcome{timedOut: true}
 			}
-			if raw.blocked != "" || raw.signal != "" || raw.timedOut || raw.exitCode != 0 {
-				interrupted++
-				// Preserve normal command semantics without reporting adapter output.
-				raw.output, raw.seam, raw.setupNote = "", "", ""
-				failure := r.finish(s, raw, start)
-				if failure.Verdict == VerdictFail && res.Verdict != VerdictFail {
-					res.Verdict, res.Detail, res.ExitCode = failure.Verdict, failure.Detail, failure.ExitCode
-				}
-				if failure.Verdict == VerdictBlocked && raw.blocked != dockerUnavailable {
-					gap("the adapter could not run")
-				} else {
-					gap(failure.Detail)
-				}
-				if raw.timedOut {
-					frontier = append([]branch{b}, frontier...)
-					break
-				}
-				continue
+		}
+		// A nonzero process exit ends this branch without a JSON observation.
+		// Preserve the exit alone so later siblings can occupy their slots.
+		if raw.blocked != "" || raw.signal != "" || raw.timedOut || raw.exitCode != 0 {
+			interrupted++
+			// Preserve normal command semantics without reporting adapter output.
+			raw.output, raw.seam, raw.setupNote = "", "", ""
+			failure := r.finish(s, raw, start)
+			if failure.Verdict == VerdictFail && res.Verdict != VerdictFail {
+				res.Verdict, res.Detail, res.ExitCode = failure.Verdict, failure.Detail, failure.ExitCode
 			}
+			if failure.Verdict == VerdictBlocked && raw.blocked != dockerUnavailable {
+				gap("the adapter could not run")
+			} else {
+				gap(failure.Detail)
+			}
+			if ctx.Err() != nil {
+				frontier = append([]branch{b}, frontier...)
+				break
+			}
+			if raw.exitCode > 0 && raw.blocked == "" && raw.signal == "" && !raw.timedOut {
+				if !restored {
+					if len(frontier) > 0 || part != nil {
+						checkpoint.save(index, savedPrefix{Path: b.path, Exit: raw.exitCode})
+					}
+					continue
+				}
+				if !service || checkpoint.saved[index].Exit == raw.exitCode {
+					if service {
+						rebuilt++
+					}
+					continue
+				}
+			}
+			if part != nil {
+				frontier = append([]branch{b}, frontier...)
+				break
+			}
+			if verifying {
+				checkpoint.clear()
+				checkpoint = nil
+				frontier = append([]branch{b}, frontier...)
+				break
+			}
+			continue
+		}
+		if !restored || service {
 			var why string
+			if verifying {
+				// Verify the current step as well as its parents. Never skip a
+				// service action: it may have changed this copy's database.
+				b.before = history
+			}
 			history, why = observe(raw.output, b)
 			if why != "" {
+				if part != nil {
+					if strings.HasPrefix(why, "copy changed at step ") {
+						part.FirstDifference = strings.Join(b.path, " / ") + ": " + why
+					}
+					interrupted++
+					frontier = append([]branch{b}, frontier...)
+					gap(why)
+					break
+				}
+				if plan.Path != nil && plan.Path.Expected != nil && strings.HasPrefix(why, "copy changed at step ") {
+					plan.Path.Difference = why
+				}
 				// The copy could not confirm its ancestry. Never use that
 				// frontier again, even if we exhaust the batch below.
 				checkpoint.clear()
 				checkpoint = nil
 				interrupted++
 				gap(why)
+				if verifying {
+					frontier = append([]branch{b}, frontier...)
+					break
+				}
+				if service {
+					unverified++
+				}
 				continue
+			}
+			if verifying {
+				rebuilt++
 			}
 		}
 		current := history[len(b.path)]
+		var assessment string
+		if slices.Contains(history[0].Facts, contention) || slices.Contains(current.Facts, contention) {
+			current, assessment = assessContention(history, b.path)
+		}
 		label := "Start copy"
 		if len(b.path) > 0 {
 			label = strings.Join(b.path, " / ")
 		}
 		evidence := "adapter-reported effects, " + current.summary()
+		if assessment != "" {
+			evidence += ". " + assessment
+		}
+		if probe {
+			var note string
+			current.Verdict, note = sample.assess(history, current)
+			if note != "" {
+				evidence += ". " + note
+			}
+		}
 		if expected > 0 && current.Verdict != "" {
 			var why string
 			current.Verdict, why = current.once(int(expected))
@@ -442,6 +718,8 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		} else if slices.Contains(history[0].Facts, "synthetic") {
 			evidence = "simulation, " + evidence
 		}
+		var next []string
+		stepIndex := len(res.Timeline)
 		res.Timeline = append(res.Timeline, Step{label, evidence})
 		switch current.Verdict {
 		case VerdictBlocked:
@@ -465,7 +743,8 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				completed++
 			}
 		default:
-			next, reason := nextActions(history)
+			var reason string
+			next, reason = nextActions(history)
 			if len(b.path) == 0 {
 				reason = plan.startService(s, next, reason)
 			}
@@ -475,32 +754,70 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				break // A validated stop must occupy its checkpoint slot.
 			}
 			res.Timeline[len(res.Timeline)-1].Why += ". Next " + strings.Join(next, ", ") + " because " + reason
-			skipped += len(current.availableActions()) - len(next)
+			if !slices.Contains(current.Facts, contention) {
+				skipped += len(current.availableActions()) - len(next)
+			}
+			generated += len(next)
 			for _, action := range next {
-				generated++
 				distinct[action] = true
-				frontier = append(frontier, branch{append(slices.Clone(b.path), action), history})
 			}
 		}
-		if !restored && len(frontier) > 0 {
-			checkpoint.save(resumed+started-1, b.path, history[len(b.path)], deliveries)
+		// Anchor the order before either simulated choice can change it.
+		if plan.verifyNotifications && target == nil && slices.Contains(current.Facts, "simulate-pending") {
+			state := r.notificationSnapshot(ctx)
+			target = &state
+		}
+		// A service rebuilds the rows for each prefix, including inspection.
+		if target != nil && slices.Contains(b.path, "recover") {
+			res.DirectOutbox = true
+			match, verdict := r.branchNotification(ctx, *target)
+			if verdict == VerdictFail || b.notificationVerdict == "" {
+				b.notificationVerdict = verdict
+			}
+			step := &res.Timeline[stepIndex]
+			step.Why += ". Direct PostgreSQL notification=" + match
+			// Keep exploring the adapter's offers, even after a mismatch.
+			switch {
+			case verdict == VerdictFail && res.Verdict != VerdictFail:
+				res.Verdict = VerdictFail
+				res.Detail = "first failed path: " + label + ". Direct PostgreSQL notification=" + match
+			case verdict == VerdictBlocked && res.Verdict == VerdictPass:
+				res.Verdict = VerdictBlocked
+				res.Detail = label + ": stored order or recipient unverified"
+			}
+		}
+		if len(next) > 0 {
+			frontier = b.expand(frontier, history, next)
+		}
+		if plan.Path != nil {
+			frontier = plan.Path.visit(b, history[len(b.path)], deliveries, res.Timeline[stepIndex], current.Verdict, frontier)
+			// A repeated failure is not a verified replay if both copies lacked proof.
+			if probe && plan.Path.Matched && sample != waiting && sample != concurrent {
+				plan.Path.Matched = false
+				plan.Path.Difference = "required PostgreSQL overlap not verified"
+			}
+		}
+		if !restored && (len(frontier) > 0 || service || part != nil) {
+			checkpoint.save(index, savedPrefix{Path: b.path, Result: history[len(b.path)], Deliveries: deliveries})
 		}
 	}
 	if resumed > 0 {
 		res.CacheNote = fmt.Sprintf("Resumed %d recorded prefixes including completed paths. Each new copy rechecks its own prefix.", resumed)
 		res.Timeline = append([]Step{{"Resume journey", res.CacheNote}}, res.Timeline...)
 	}
-	if plan.retain == nil && ctx.Err() == nil && len(frontier) == 0 {
+	if part == nil && plan.retain == nil && ctx.Err() == nil && len(frontier) == 0 {
 		checkpoint.clear()
 	}
 	res.Duration = r.now().Sub(start)
 	res.Journey = &JourneyCounts{
 		Completed: completed, Actions: len(distinct), Generated: generated,
-		Started: started, Restored: resumed, Interrupted: interrupted,
-		Skipped: skipped, Pending: len(frontier),
+		Started: started - rebuilt, Rebuilt: rebuilt, Restored: resumed, Interrupted: interrupted,
+		Skipped: skipped, Pending: len(frontier) + unverified,
 	}
-	if len(frontier) > 0 {
+	if res.Journey.Pending > 0 {
 		switch {
+		case service && checkpoint == nil:
+			res.Journey.Next = "Could not verify the fresh copy. Repeat to start over."
 		case started+resumed >= maxJourneyPrefixes:
 			res.Journey.Next = "Split this journey into smaller checks. It reached the total call limit."
 		case checkpoint == nil || !checkpoint.persisted:
@@ -509,21 +826,62 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			res.Journey.Next = "Repeat the same command to continue on fresh copies."
 		}
 	}
-	res.Timeline = append(res.Timeline, Step{"Finish journey", res.Journey.Summary()})
+	if part != nil && part.Parent != nil {
+		if len(checkpoint.saved) != resumed+started || !checkpoint.persisted && started > 0 || checkpoint.writeFailed {
+			part.Warning = "Part progress was not fully saved. Retrying may repeat calls."
+			if checkpoint.nested {
+				part.Warning = "Subpart evidence is incomplete. An unverified call cannot be repeated."
+				res.Journey.Next = "Check the copy and local storage before starting a separate recording."
+			}
+		}
+		persist := started > 0 || storageStop == ""
+		part.report(checkpoint, res, persist)
+		if part != plan.Part {
+			verdict := part.ParentVerdict
+			if len(part.FailedParts) > 0 || res.Verdict == VerdictFail {
+				verdict = VerdictFail
+			}
+			plan.Part.report(outerCache, Result{Journey: part.Parent, Verdict: verdict}, persist)
+		}
+	}
+	if storageStop != "" {
+		res.Journey.Next = storageStop
+	}
+	canSplit := part == nil && plan.OfferParts || part != nil && part == plan.Part && part.Parent != nil
+	if canSplit && res.Journey.Pending > 0 && started+resumed == maxJourneyPrefixes {
+		res.Journey.Split = checkpoint.split(len(frontier))
+		if split := res.Journey.Split; split != nil {
+			if part == nil {
+				res.Journey.Next = fmt.Sprintf("Split into %d parts. Add --journey-part %s:1 to run part 1 only.", split.Parts, split.ID)
+			} else {
+				res.Journey.Next = fmt.Sprintf("Split into %d subparts. Use --journey-part %s:%d/%s:1 to run subpart 1 only.", split.Parts, part.ID, part.Number, split.ID)
+			}
+		}
+	}
+	total := *res.Journey
+	total.Started += rebuilt
+	res.Timeline = append(res.Timeline, Step{"Finish journey", total.Summary()})
 	return res
 }
 
 // JourneyCounts distinguishes terminal paths from the calls needed to reach them.
 type JourneyCounts struct {
-	Completed   int    `json:"completed"`
-	Actions     int    `json:"actions"`
-	Generated   int    `json:"generated"`
-	Started     int    `json:"started"`
-	Restored    int    `json:"restored"`
-	Interrupted int    `json:"interrupted"`
-	Skipped     int    `json:"skipped"`
-	Pending     int    `json:"pending"`
-	Next        string `json:"next,omitempty"`
+	Completed   int           `json:"completed"`
+	Actions     int           `json:"actions"`
+	Generated   int           `json:"generated"`
+	Started     int           `json:"started"`
+	Restored    int           `json:"restored"`
+	Rebuilt     int           `json:"rebuilt"`
+	Interrupted int           `json:"interrupted"`
+	Skipped     int           `json:"skipped"`
+	Pending     int           `json:"pending"`
+	Split       *JourneySplit `json:"split,omitempty"`
+	Next        string        `json:"next,omitempty"`
+}
+
+// RestoredLimit reports a full checkpoint with no new adapter work.
+func (c *JourneyCounts) RestoredLimit() bool {
+	return c != nil && c.Restored == maxJourneyPrefixes && c.Pending > 0 && c.Started == 0 && c.Rebuilt == 0
 }
 
 func (c JourneyCounts) Summary() string {

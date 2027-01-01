@@ -921,9 +921,22 @@ async function driveOnAScreen(
     // Keep a non-space boundary where unchanged content was removed:
     // whitespace alone would join separate words into a quoted receipt.
     return [...shown.slice(1), current].map((text, frame) => {
-      const previous = shown[frame]!.split('\n');
-      return text.split('\n').map((row, index) =>
-        row.trim() && row === previous[index] ? '\uFFFC' : row).join('\n');
+      // A redraw can scroll a receipt without producing another one.
+      const previous = new Map<string, number>();
+      const rows = text.split('\n');
+      const prior = shown[frame]!.split('\n').map(row => row.trim());
+      // Reserve stationary rows before matching any that scrolled.
+      prior.forEach((key, index) => {
+        if (key && key !== rows[index]?.trim()) previous.set(key, (previous.get(key) ?? 0) + 1);
+      });
+      return rows.map((row, index) => {
+        const key = row.trim();
+        if (key && key === prior[index]) return '\uFFFC';
+        const count = previous.get(key) ?? 0;
+        if (!key || !count) return row;
+        previous.set(key, count - 1);
+        return '\uFFFC';
+      }).join('\n');
     }).join('\n\uFFFC\n');
   };
   const lastWord = async (lookForMenu = false): Promise<LastWord> => {

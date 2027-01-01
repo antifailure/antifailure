@@ -18,6 +18,34 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
+func TestDecisionFileCheckBeforeRemainingChecks(t *testing.T) {
+	start := report.Decision{Action: "Prepare the app copy"}
+	fresh := report.Decision{Action: remainingChecksAction, Why: remainingChecksReason}
+	id := pathID("private@example.test")
+	last := pathID("contents") + " pass 0"
+	good := decisionFile{Follow: []report.Decision{start}, Checks: []string{id + " pass 0", last}}
+	missing := decisionFile{Follow: []report.Decision{start, fresh}, Checks: []string{id + " fail 1", last}}
+	offline := decisionFile{Follow: missing.Follow, Checks: []string{id + " blocked 2", last}}
+	require.Equal(t, "service check 1: expected pass, got fail", good.difference(missing))
+	require.Equal(t, "service check 1: expected pass, got blocked", good.difference(offline))
+	require.Equal(t, "service check 1: expected blocked, got pass", offline.difference(good))
+	require.Equal(t, "service check 1: expected fail, got blocked", missing.difference(offline))
+	require.Empty(t, offline.difference(offline))
+
+	changed := missing
+	changed.Follow = []report.Decision{fresh, start}
+	require.Equal(t, "follow-up 1 action or reason changed", good.difference(changed))
+	changed.Follow = []report.Decision{start, {Action: "Other"}}
+	require.Equal(t, "follow-up 2 missing or extra", good.difference(changed))
+	changed = missing
+	changed.Checks = good.Checks
+	require.Equal(t, "follow-up 2 missing or extra", good.difference(changed))
+	changed.Checks = []string{last, id + " fail 1"}
+	require.Equal(t, "follow-up 2 missing or extra", good.difference(changed))
+	changed.Checks = []string{id + " private@example.test 1", last}
+	require.Equal(t, "follow-up 2 missing or extra", changed.difference(good))
+}
+
 func TestDecisionFileSameScreenMissingWrite(t *testing.T) {
 	const private = "private@example.test"
 	w := env.WorkflowResult{Workflow: private}
@@ -248,6 +276,7 @@ func TestPlatformDecisionPlan(t *testing.T) {
 	p, err := decisionPlan(m, CheckOptions{Scope: "app"})
 	require.NoError(t, err)
 	require.Equal(t, []string{"menu"}, p.Only)
+	require.True(t, terminalObserved(m, &env.TestReport{Results: []env.WorkflowResult{{Workflow: "menu"}}}))
 	require.True(t, validBrowser([]string{"platform " + pathID("menu")}))
 	require.False(t, validBrowser([]string{"platform private data"}))
 }
@@ -260,6 +289,11 @@ func TestLimitedPlatformReplay(t *testing.T) {
 	r := &env.TestReport{Results: []env.WorkflowResult{result}, PathEvents: events, ObservedBrowser: events}
 	require.True(t, platformObservation(m, r))
 	require.Empty(t, desktopBuildNote(m, r))
+	require.False(t, terminalObserved(m, r))
+	m.Workflows[0].Surface = schema.SurfaceTerminal
+	require.True(t, terminalObserved(m, r))
+	require.False(t, platformObservation(m, r))
+	require.False(t, terminalObserved(m, &env.TestReport{}))
 	m.Workflows[0].Surface = schema.SurfaceDesktop
 	require.Contains(t, desktopBuildNote(m, r), "host app")
 	m.Workflows[0].Surface = schema.SurfaceIOS
@@ -407,4 +441,98 @@ func TestNotificationReplayWithIdenticalCounts(t *testing.T) {
 	}
 	require.Equal(t, "notification at follow-up 1: expected counts only, got matched", trace("").difference(good))
 	require.NotContains(t, good.difference(trace(", notification=private-value")), "private-value")
+}
+
+func TestOverlapReplayWithIdenticalReplies(t *testing.T) {
+	trace := func(label string) decisionFile {
+		return decisionFile{Follow: []report.Decision{{Action: "inspect-views", Why: "simulation, adapter-reported effects, committed. Required PostgreSQL overlap " + label + " (pass)"}}}
+	}
+	original := trace("observed with a lock wait")
+	require.Empty(t, original.difference(original))
+	require.Empty(t, original.incompleteWrites(original))
+	for _, label := range []string{"not observed", "unavailable", "observed"} {
+		changed := trace(label)
+		require.Equal(t, "PostgreSQL overlap at follow-up 1: expected observed with a lock wait, got "+label, original.difference(changed))
+		if label != "observed" {
+			require.NotEmpty(t, changed.incompleteWrites(changed))
+		}
+	}
+	require.NotContains(t, trace("private").difference(original), "private")
+	require.Contains(t, original.difference(decisionFile{Follow: []report.Decision{{Action: "inspect-views"}}}), "removed")
+}
+
+func TestDecisionPlanDirectWorkerOnly(t *testing.T) {
+	m := &schema.Manifest{Runtime: &schema.Runtime{Provider: schema.RuntimeLocal}, Egress: &schema.Egress{Default: schema.ModeBlock}, Database: &schema.Database{Provider: schema.DBDocker}}
+	opts := CheckOptions{Scope: "app"}
+	_, err := decisionPlan(m, opts)
+	require.Error(t, err)
+	m.Checks = []schema.Check{{Name: "order-delivery", Service: "web", Args: []string{"--af-journey-v1"}}}
+	_, err = decisionPlan(m, opts)
+	require.Error(t, err)
+	m.Checks[0].Args = []string{"--af-follow-notification", "--af-journey-v1"}
+	p, err := decisionPlan(m, opts)
+	require.NoError(t, err)
+	require.True(t, p.workerOnly)
+	require.True(t, p.Migration)
+	require.Equal(t, []string{"order-delivery"}, p.Checks)
+	out := &checked{Plan: p, Run: report.Run{Cleanup: &report.Cleanup{}, Decisions: []report.Decision{{Action: "Check PostgreSQL delivery"}, {Action: "Prepare the app copy"}}}, pathStart: 1}
+	_, err = decisionRecord(out, 1)
+	require.Error(t, err)
+	f := decisionFile{Version: 4, Start: out.Run.Decisions[:1], Follow: out.Run.Decisions[1:], Checks: []string{"pass"}}
+	require.False(t, f.validFor(p, false))
+	m.Checks[0].Service = ""
+	_, err = decisionPlan(m, opts)
+	require.Error(t, err)
+	m.Checks[0].Service = "web"
+	m.Database.Provider = schema.DBNone
+	_, err = decisionPlan(m, opts)
+	require.Error(t, err)
+}
+
+func TestDecisionMigrationPlan(t *testing.T) {
+	m := &schema.Manifest{Runtime: &schema.Runtime{Provider: schema.RuntimeLocal}, Egress: &schema.Egress{Default: schema.ModeBlock},
+		Database: &schema.Database{Provider: schema.DBDocker}, Workflows: []schema.Workflow{{Name: "profile-save"}}}
+	for _, scope := range []string{"app", "feature:profile"} {
+		p, err := decisionPlan(m, CheckOptions{Scope: scope})
+		require.NoError(t, err)
+		require.Equal(t, scope == "app", p.Migration)
+		require.False(t, p.Faults || p.Load || p.Masking)
+	}
+}
+
+func TestDecisionMigrationEvidence(t *testing.T) {
+	run := report.Run{Migration: &report.Migration{Tool: "sql", Pending: 1}}
+	record := func() decisionFile { return decisionFile{Migration: migrationOutcome(run), Verdict: "fail"} }
+	saved := record()
+	run.Migration.TotalMS = 100
+	require.Empty(t, saved.difference(record()))
+	require.Contains(t, (decisionFile{}).difference(saved), "no saved migration")
+	run.Findings = []report.Finding{{Rule: ruleMigrationLock, Detail: "private"}}
+	require.NotContains(t, record().Migration, "private")
+	require.Contains(t, saved.difference(record()), "migration rehearsal")
+	run.Findings = []report.Finding{{Rule: ruleMigrationFailed, Detail: "private"}}
+	require.Equal(t, "failed", record().Migration)
+	require.Contains(t, saved.difference(record()), "migration rehearsal")
+	run.Findings = nil
+	run.Migration.Interrupted = true
+	require.Equal(t, "incomplete", record().Migration)
+	run.Migration = nil
+	require.Equal(t, "incomplete", record().Migration)
+}
+
+func TestRecoveryNotificationDifference(t *testing.T) {
+	for _, choice := range []string{"retry", "wait"} {
+		trace := func(label string) decisionFile {
+			return decisionFile{Follow: []report.Decision{
+				{Action: "bank: submit / " + choice + " / recover", Why: "simulation, adapter-reported effects, recovered. Direct PostgreSQL notification=" + label},
+				{Action: "bank: inspect-payment", Why: "adapter-reported effects, single. Direct PostgreSQL notification=matched"},
+			}}
+		}
+		good, wrong, missing := trace("matched"), trace("wrong recipient"), trace("unverified")
+		require.Equal(t, choice+" recovery notification at follow-up 1: expected matched, got wrong recipient", good.difference(wrong))
+		require.Contains(t, wrong.difference(good), "expected wrong recipient, got matched")
+		require.Contains(t, good.difference(missing), "expected matched, got unverified")
+		require.NotEmpty(t, missing.incompleteWrites(missing))
+		require.NotContains(t, trace("private-value").difference(good), "private-value")
+	}
 }

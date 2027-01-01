@@ -139,6 +139,33 @@ class StackReplay(unittest.TestCase):
             self.assertTrue(any("direct PostgreSQL" in step["why"]
                                 and "pending=0 delivered=1" in step["why"] for step in trace["follow"]))
 
+    def test_migration_replay(self):
+        for scope in ("change", "app"):
+            with self.subTest(scope=scope), tempfile.TemporaryDirectory() as folder:
+                home = Path(folder)
+                project = home / "receipts"
+                shutil.copytree(ROOT / "tools/internal/testdata/receipts", project)
+                manifest = project / "antifailure.yaml"
+                manifest.write_text(manifest.read_text().replace(
+                    "version: 17}", "version: 17, migrations: {dir: migrations}}"))
+                for args in (["init", "-qb", "main"], ["add", "."], ["commit", "-qm", "Orders"],
+                             ["switch", "-qc", "candidate-" + home.name]):
+                    subprocess.run(["git", *args], cwd=project, check=True)
+                migration = project / "migrations/001.sql"
+                migration.parent.mkdir()
+                healthy = "CREATE TABLE synthetic_event (id int);\n"
+                migration.write_text(healthy)
+                subprocess.run(["git", "add", "."], cwd=project, check=True)
+                subprocess.run(["git", "commit", "-qm", "Add table"], cwd=project, check=True)
+                saved = home / "healthy.json"
+                self.record(project, scope, saved, "pass")
+                self.assertIn("completed", json.loads(saved.read_text())["migration"])
+                migration.write_text(healthy + "SELECT 1/0;\n")
+                changed = self.compare(project, scope, saved, "fail", different=True)
+                self.assertIn("migration rehearsal", changed["firstDifference"])
+                migration.write_text(healthy)
+                self.compare(project, scope, saved, "pass")
+
     def test_notification_target(self):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)
@@ -177,6 +204,56 @@ class StackReplay(unittest.TestCase):
             app.write_text(healthy)
             self.compare(project, "app", baseline, "pass")
             print("Restored: decisions match, pass", flush=True)
+
+    def test_worker_without_tasks(self):
+        for scope in ("change", "feature:order", "app"):
+            with self.subTest(scope=scope), tempfile.TemporaryDirectory() as folder:
+                home = Path(folder)
+                project = home / "receipts"
+                shutil.copytree(ROOT / "tools/internal/testdata/receipts", project)
+                manifest = project / "antifailure.yaml"
+                source = manifest.read_text()
+                delivery = source[source.index("  - name: order-delivery"):source.index("policy:")]
+                manifest.write_text(source.split("personas:")[0] + "checks:\n" + delivery +
+                                    "ui: {enabled: false}\n")
+                app = project / "app.py"
+                original = app.read_text()
+                for args in (["init", "-qb", "main"], ["add", "."], ["commit", "-qm", "Orders"],
+                             ["switch", "-qc", "candidate-" + home.name]):
+                    subprocess.run(["git", *args], cwd=project, check=True)
+                # Seed one order at startup. Only the engine can run the consumer.
+                healthy = original.replace("        HTTPServer(",
+                    """        sql("insert into orders values(37, 'synthetic-target'); insert into pending values(37)")
+        HTTPServer(""")
+                app.write_text(healthy)
+                baseline = home / "healthy.json"
+                self.record(project, scope, baseline, "pass")
+                good = json.loads(baseline.read_text())
+                self.assertFalse(good["browser"])
+                self.assertIn("notification=matched", baseline.read_text())
+                self.compare(project, scope, baseline, "pass")
+                for target, label, verdict in (("id, 'synthetic-other'", "wrong recipient", "fail"),
+                                               ("id, null", "unverified", "blocked")):
+                    app.write_text(healthy.replace("select id, recipient from claimed",
+                                                   f"select {target} from claimed"))
+                    broken = home / (verdict + ".json")
+                    saved = self.run_test(project, scope, "--save-decisions", str(broken))
+                    self.assertEqual(saved.returncode, 8 if verdict == "fail" else 9, saved.stdout + saved.stderr)
+                    self.assertEqual(json.loads(saved.stdout)["verdict"], verdict)
+                    steps = json.loads(broken.read_text())["follow"]
+                    actions = [step["action"] for step in steps]
+                    self.assertIn("pending=0 delivered=1", broken.read_text())
+                    self.assertNotIn("synthetic-", broken.read_text())
+                    self.assertIn("Read query statistics after command checks", actions)
+                    self.assertEqual("Skip the optional traffic comparison" in actions, scope != "feature:order")
+                    replay = self.run_test(project, scope, "--replay-decisions", str(baseline))
+                    self.assertEqual(replay.returncode, 8, replay.stdout + replay.stderr)
+                    report = json.loads(replay.stdout)
+                    self.assertEqual(report["verdict"], verdict)
+                    self.assertIn("expected matched, got " + label, report["firstDifference"])
+                    print(scope, report["firstDifference"], verdict, actions, flush=True)
+                app.write_text(healthy)
+                self.compare(project, scope, baseline, "pass")
 
     def test_no_ui(self):
         self.exercise(ROOT / "examples/stack-journeys", "gateway", "gateway.auto.tfvars.json",

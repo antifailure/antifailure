@@ -343,6 +343,11 @@ func runWorkflows(ctx context.Context, opts Options, res *Result) {
 	projectWorkflows(res, opts, out)
 	if res.Check != nil {
 		res.Environment.URL = res.Check.URL
+		if p.Scope == "change" && res.Check.Scope == "app" {
+			replay := *p
+			replay.Scope = res.Check.Scope
+			res.Reproduce.Argv, res.Reproduce.Command = replay.Argv(), replay.Command()
+		}
 		for _, c := range out.Checks {
 			res.Thresholds = append(res.Thresholds, ThresholdVerdict{Name: c.Name, Measure: "check", Value: c.Verdict, Position: len(res.Thresholds)})
 		}

@@ -28,13 +28,20 @@ export class ActionTree {
       return { kind: 'stuck', reason: 'unchanged-form', why: 'The form did not change after submission. Do not send it twice.' };
     }
 
+    const choice = await rules.next(task, page, history);
+    if (choice.kind === 'stuck' && choice.missingControl) {
+      this.alternatives.clear();
+      return choice;
+    }
     const recovery = (page.status ?? 0) >= 500;
     const named = namedControls(task, page, recovery);
     if (recovery) {
       const excluded = task.description.split(/[.!?;]/)
         .filter((sentence) => /\b(?:not|never|without|avoid|skip|except|\w+n['’]t)\b/i.test(sentence))
         .flatMap((description) => namedControls({ description }, page, true));
-      const link = named.find((name) => page.recoveryLinks?.includes(name) && !excluded.includes(name) &&
+      const link = named.find((name) =>
+        (!choice.openingAction || (choice.kind === 'click' && choice.control.test(name))) &&
+        page.recoveryLinks?.includes(name) && !excluded.includes(name) &&
         !this.#choices.slice(0, index).some((step) => step.state === state && step.control?.test(name)));
       if (link && !meetsAll(task.expect, page.text)) {
         const control = anchored(link);
@@ -42,11 +49,6 @@ export class ActionTree {
         return { kind: 'click', control, linkOnly: true, reason: 'named-control', why: 'Follow the link named in the task.' };
       }
       return { kind: 'stuck', reason: 'server-error', why: 'The server returned an error and there is no clear link to follow.' };
-    }
-    const choice = await rules.next(task, page, history);
-    if (choice.kind === 'stuck' && choice.missingControl) {
-      this.alternatives.clear();
-      return choice;
     }
     let action = choice;
     if (choice.kind !== 'done' && prior?.state === state && prior.control &&

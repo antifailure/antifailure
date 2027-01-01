@@ -84,6 +84,9 @@ func (t runTree) start() {
 		}
 	}
 	t.run.Scope = scope
+	if t.plan.workerOnly {
+		t.choose("Check PostgreSQL delivery", "the selected worker checks read the local outbox directly")
+	}
 	if scope == "change" && t.plan.App && len(t.manifest.Workflows) > 1 {
 		t.choose("Keep all app tasks", "changed files alone cannot rule out effects on other features")
 	}
@@ -133,6 +136,11 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	}
 	if r != nil {
 		t.explainOrder(r.Results)
+		for i, result := range r.Results {
+			if slices.Contains(result.Steps, "A named recovery action followed a new application error.") {
+				t.choose(fmt.Sprintf("Task %d attempted recovery", i+1), "a new application error appeared before the named recovery action")
+			}
+		}
 		for i, j := range r.Journeys {
 			reason := "the task offered another named view"
 			if j.Parent > 0 {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/lastrun"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -21,7 +22,11 @@ const queryStatistics = "what af insights reads (the slowest queries, queries in
 // part it leaves out is in Skipped with the reason, so that a part nobody ran is
 // never read as a part that passed.
 type checkPlan struct {
+	workerOnly     bool
 	decisionRun    string
+	part           *check.JourneyPart
+	offerParts     bool
+	pathSelection  *check.PathSelection
 	Scope, Feature string
 	Priority       []string
 	// App is what drives the running application: the workflows, the exploration,

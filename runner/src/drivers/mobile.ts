@@ -314,6 +314,7 @@ async function runOneMobile(
         stopped = { cause: 'runner-failure', detail: 'The screen or choice changed before the next action.' };
         break;
       }
+      if (action.kind === 'click' && action.recovery) record('A named recovery action followed a new application error.', 'note');
       history.push(action);
 
       if (action.kind === 'done') {
