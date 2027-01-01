@@ -55,7 +55,6 @@ func TestTheSuitesRunWhatCIRuns(t *testing.T) {
 	require.Contains(t, web, "export AF_REQUIRE_DATABASE=1\n")
 	require.Contains(t, ci, "cd tools && go test ./... -count=1 -timeout 5m")
 	require.Contains(t, read("suites/gates.sh"), "go test ./... -count=1 -timeout 5m")
-	require.Contains(t, read("suites/runner.sh"), "own-network.sh env AF_SKIP_DESKTOP=1 npm test")
 
 	// A script nobody declares is a suite nobody runs.
 	scripts, err := filepath.Glob("suites/*.sh")
@@ -76,7 +75,7 @@ func TestARunThatLeftOutASuiteIsNotAPass(t *testing.T) {
 	for _, m := range regexp.MustCompile(`(?m)^  - name: (.+)$`).FindAllStringSubmatch(string(manifest), -1) {
 		all = append(all, `{"Name":"`+m[1]+`","Verdict":"pass"}`)
 	}
-	require.Len(t, all, 9)
+	require.Len(t, all, 8)
 	for name, tc := range map[string]struct {
 		checks string
 		green  bool

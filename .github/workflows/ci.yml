@@ -1387,6 +1387,11 @@ jobs:
         env:
           REPORTS: ${{ runner.temp }}/runner-parts
 
+  # The same tests again, run and judged by Antifailure itself.
+  own-runner-tests:
+    name: dogfood
+    uses: ./.github/workflows/dogfood-runner.yml
+
   www:
     name: www
     needs: machine
@@ -3369,6 +3374,7 @@ jobs:
       - engine
       - control-plane
       - runner
+      - own-runner-tests
       - www
       - credentials
       - authorship
@@ -3456,6 +3462,7 @@ jobs:
       - engine
       - control-plane
       - runner
+      - own-runner-tests
       - www
       - credentials
       - authorship
