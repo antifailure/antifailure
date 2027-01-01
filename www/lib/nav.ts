@@ -77,7 +77,7 @@ export const HEADER_MENUS: HeaderMenu[] = [
         title: "Customers",
         variant: "cards",
         items: [
-          { id: "case-studies", title: "Case studies", href: "/case-studies", description: "Agentrail: about 7,000 commits in four weeks", graphic: "agents" },
+          { id: "case-studies", title: "Case studies", href: "/case-studies", description: "Agentrail’s story and a checkout demo", graphic: "agents" },
           { id: "demo", title: "Book a demo", href: "/request-demo", description: "See Antifailure on a change from your team", graphic: "platforms" },
         ],
       },
@@ -139,7 +139,7 @@ export const HEADER_MENUS: HeaderMenu[] = [
         title: "Learn",
         items: [
           { id: "writing", title: "Writing", href: "/blog", description: "What we learned about testing changes" },
-          { id: "case-studies", title: "Case studies", href: "/case-studies", description: "How a customer uses it" },
+          { id: "case-studies", title: "Case studies", href: "/case-studies", description: "Agentrail’s story and a checkout demo" },
           { id: "changelog", title: "Changelog", href: "/changelog", description: "Every change, newest first" },
           { id: "community", title: "Community", href: "https://github.com/antifailure/antifailure", description: "Issues and pull requests on GitHub" },
           { id: "quickstart", title: "Quickstart", href: "/docs/getting-started/quickstart", description: "Set it up in minutes" },
