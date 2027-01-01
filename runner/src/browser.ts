@@ -1369,7 +1369,7 @@ export class Session {
         // submits list below already asked this question; the list the
         // planner chooses from did not.
         if (typeof (el as HTMLElement).checkVisibility === 'function'
-          && !(el as HTMLElement).checkVisibility()) continue;
+          && !(el as HTMLElement).checkVisibility({ visibilityProperty: true })) continue;
         add(el);
       }
       // Which of those controls submits a form, by name.
@@ -1386,7 +1386,7 @@ export class Session {
         'button[type="submit"], input[type="submit"], form button:not([type])')) {
         const input = el as HTMLInputElement;
         if (input.disabled) continue;
-        if (typeof input.checkVisibility === 'function' && !input.checkVisibility()) continue;
+        if (typeof input.checkVisibility === 'function' && !input.checkVisibility({ visibilityProperty: true })) continue;
         const name = called(el);
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
