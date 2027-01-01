@@ -421,3 +421,17 @@ func TestPlanFeedbackRequiresFreshEvidence(t *testing.T) {
 	require.False(t, results[1].Cached)
 	require.True(t, one(t, r, spec).Cached)
 }
+
+func TestPlanFreshOnlyRerunsAffectedCommands(t *testing.T) {
+	root, counter, spec := cacheRepo(t)
+	r, _ := cacheRunner(t, root)
+	other := spec
+	other.Name = "unrelated"
+	specs := []Spec{spec, other}
+	r.Run(t.Context(), specs)
+	results := r.RunPlanned(t.Context(), specs, Plan{Fresh: map[string]bool{spec.Name: true}})
+	require.Equal(t, VerdictPass, results[0].Verdict)
+	require.False(t, results[0].Cached)
+	require.True(t, results[1].Cached)
+	require.Equal(t, 3, executions(t, counter))
+}
