@@ -3,6 +3,7 @@ package sqlload
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/antifailure/antifailure/engine/internal/load"
 )
@@ -238,7 +239,7 @@ func mergeObservation(out *Result, parts []*Result) {
 	for _, p := range parts {
 		if p.BackendsSeen == nil {
 			unobserved++
-			if p.ObserverNote != "" && !contains(notes, p.ObserverNote) {
+			if p.ObserverNote != "" && !slices.Contains(notes, p.ObserverNote) {
 				notes = append(notes, p.ObserverNote)
 			}
 			continue
@@ -287,7 +288,7 @@ func mergeLockWaits(out *Result, parts []*Result) {
 	for _, p := range parts {
 		if p.LockWaits == nil {
 			unwatched++
-			if p.LockWaitNote != "" && !contains(lost, p.LockWaitNote) {
+			if p.LockWaitNote != "" && !slices.Contains(lost, p.LockWaitNote) {
 				lost = append(lost, p.LockWaitNote)
 			}
 			continue
@@ -296,7 +297,7 @@ func mergeLockWaits(out *Result, parts []*Result) {
 		if p.LockWaitMS != nil {
 			ms += *p.LockWaitMS
 		}
-		if p.LockWaitNote != "" && !contains(bounds, p.LockWaitNote) {
+		if p.LockWaitNote != "" && !slices.Contains(bounds, p.LockWaitNote) {
 			bounds = append(bounds, p.LockWaitNote)
 		}
 		for _, w := range p.LockWaitPairs {
@@ -362,15 +363,6 @@ func higher(a, b *int) *int {
 		return &v
 	}
 	return a
-}
-
-func contains(all []string, want string) bool {
-	for _, s := range all {
-		if s == want {
-			return true
-		}
-	}
-	return false
 }
 
 func joinNotes(notes []string) string {

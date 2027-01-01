@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
@@ -1203,19 +1204,10 @@ func (f *orchestratorFactory) driveExploration(
 	}
 	var declared []string
 	for _, g := range o.Goals() {
-		if len(opts.Only) > 0 && !contains(opts.Only, g.Name) {
+		if len(opts.Only) > 0 && !slices.Contains(opts.Only, g.Name) {
 			continue
 		}
 		declared = append(declared, g.Name)
 	}
 	return rep, declared, nil
-}
-
-func contains(list []string, want string) bool {
-	for _, s := range list {
-		if s == want {
-			return true
-		}
-	}
-	return false
 }
