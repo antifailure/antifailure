@@ -45,6 +45,9 @@ export function forTask(config: ModelConfig, workflow: Workflow): ModelConfig {
 export async function hostedWorkflowModel(origin?: string, token?: string): Promise<ModelConfig> {
   const setup = 'Workflow checks require a model. Run af model set or sign in with af login on a paid plan.';
   if (!origin || !token?.trim()) throw new Error(setup);
+  const url = new URL(origin);
+  const local = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !local) throw new Error('Hosted workflow checks require HTTPS outside localhost.');
   const baseURL = origin.replace(/\/+$/, '') + '/byok/openai';
   const response = await fetch(baseURL + '/v1/chat/completions', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),

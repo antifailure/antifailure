@@ -369,6 +369,7 @@ test('browser and desktop checks refuse a local text-only verdict', async () => 
 
 test('the paid model checks access before sending a workflow prompt', async () => {
   const { hostedWorkflowModel, callModel } = await import('../src/model.ts');
+  await assert.rejects(hostedWorkflowModel('http://plane.example', 'test-only'), /require HTTPS/);
   const calls: string[] = [];
   const server = createServer(async (req, res) => {
     const action = String(req.headers['x-af-workflow-model']);
