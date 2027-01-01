@@ -339,6 +339,7 @@ func TestDeclaredOncePerEvent(t *testing.T) {
 		{"duplicate", `{"rows":2,"posts":2}`, VerdictPass, VerdictFail},
 		{"ordered", `{"rows":2}`, VerdictPass, VerdictBlocked},
 		{"unavailable", `{"rows":3}`, VerdictBlocked, VerdictFail},
+		{"unavailable", `{},"postEvents":[1,2,0]`, VerdictBlocked, VerdictFail},
 		{"unavailable", `{"rows":1}`, VerdictBlocked, VerdictBlocked},
 		{"duplicate", `{}`, VerdictBlocked, VerdictFail},
 	} {
