@@ -19,6 +19,7 @@ import (
 
 func orderCopy() *fakeCopy {
 	f := newFakeCopy()
+	f.services.Services = map[string]bool{"web": true}
 	f.rehearsal = &insights.Full{Blocked: []string{insights.NoMigrations}, Missing: []string{insights.NoMigrations}}
 	f.results = []env.WorkflowResult{passing("order-submit")}
 	f.m.Runtime = &schema.Runtime{Provider: schema.RuntimeLocal}

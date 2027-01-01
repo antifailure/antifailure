@@ -24,6 +24,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/replay"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/internal/urlshape"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -31,6 +32,7 @@ import (
 // The file supplies no commands, addresses, answers or policy. Recompute the
 // choices on this checkout. Only the browser prefix may veto an action.
 type decisionFile struct {
+	Health                  *decisionHealth           `json:"serviceHealth,omitempty"`
 	Migration               string                    `json:"migration,omitempty"`
 	Writes                  []invariant.WriteEvidence `json:"writes,omitempty"`
 	PlatformCallsUnobserved bool                      `json:"platformCallsUnobserved,omitempty"`
@@ -314,6 +316,8 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		result = "Decisions match"
 		if difference != "" {
 			result = "different"
+		} else if got.Health != nil && got.Health.Incomplete {
+			result, incomplete = "unverified", "service observations incomplete"
 		} else if got.Migration == "incomplete" {
 			result, incomplete = "unverified", "migration rehearsal incomplete"
 		} else if incomplete = expected.incompleteWrites(got); incomplete != "" {
@@ -327,6 +331,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		events = len(got.Follow)
 	}
 	source := out.Run.EvidenceSource()
+	if got.Health != nil {
+		source = strings.TrimSpace(source + " Service watch: " + got.Health.summary() + ".")
+	}
 	for _, decision := range got.Follow {
 		if strings.HasSuffix(decision.Action, " attempted recovery") {
 			source = strings.TrimSpace(source + " " + decision.Action + " after a new application error.")
@@ -569,7 +576,7 @@ func decisionVerdict(run report.Run) string {
 		return run.Verdict()
 	}
 	for _, finding := range run.Findings {
-		if finding.Level == report.LevelFail && finding.Rule != ruleUnevaluated && finding.Rule != ruleWorkflowsUnverified {
+		if finding.Level == report.LevelFail && finding.Rule != ruleUnevaluated && finding.Rule != ruleWorkflowsUnverified && finding.Rule != servicehealth.RuleNotChecked {
 			return report.VerdictFail
 		}
 	}
@@ -759,7 +766,69 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 	return f, nil
 }
 
+// Keep the watch separate from proxy replies. Never save logs, timestamps,
+// runtime errors or container identifiers in a shared recording.
+type decisionHealth struct {
+	Observations []string `json:"observations"`
+	Incomplete   bool     `json:"incomplete,omitempty"`
+}
+
+func observedHealth(m *schema.Manifest, r servicehealth.Reading) *decisionHealth {
+	h := &decisionHealth{}
+	for _, s := range m.Services {
+		if s.IsHTTPCron() {
+			continue
+		}
+		state := "observed"
+		if !r.Services[s.Name] {
+			if s.Optional || s.Kind == schema.ServiceCron {
+				continue
+			}
+			state = "unobserved"
+			h.Incomplete = true
+		}
+		h.Observations = append(h.Observations, pathID(s.Name)+" "+state)
+	}
+	for _, u := range r.Unread {
+		h.Incomplete = true
+		h.Observations = append(h.Observations, pathID(u.Service)+" unread")
+	}
+	for _, e := range r.Events {
+		if e.Count > 0 {
+			h.Observations = append(h.Observations, fmt.Sprintf("%s %s exit=%d count=%d restarts=%d", pathID(e.Service), e.Rule, e.ExitCode, e.Count, e.Restarts))
+		}
+	}
+	slices.Sort(h.Observations)
+	return h
+}
+
+// The saved side is untrusted. Only describe known outcomes and numbers.
+var healthEvent = regexp.MustCompile("^" + digest + ` service\.(crashed|stopped|out_of_memory|logged_crash) exit=(-?[0-9]{1,10}) count=[0-9]+ restarts=[0-9]+$`)
+
+func (h *decisionHealth) summary() string {
+	for _, observation := range h.Observations {
+		if parts := healthEvent.FindStringSubmatch(observation); parts != nil {
+			switch parts[1] {
+			case "logged_crash":
+				return "logged crash"
+			case "out_of_memory":
+				return "out of memory"
+			default:
+				return parts[1] + " with exit code " + parts[2]
+			}
+		}
+	}
+	if h.Incomplete {
+		return "incomplete observations"
+	}
+	return "no service incident observed"
+}
+
 func (f *decisionFile) addServices(out *checked) {
+	f.Health = out.pathHealth
+	if f.Health != nil && f.Health.Incomplete && f.Verdict != report.VerdictFail {
+		f.Verdict = report.VerdictBlocked
+	}
 	for _, s := range out.pathServices {
 		f.Services = append(f.Services, fmt.Sprintf("%s %d blocked=%t error=%t", pathID(fmt.Sprintf("%s %s:%d %s %s", s.Method, s.Host, s.Port, s.Path, s.Mode)), s.Status, !s.Allowed, s.Error != ""))
 	}
@@ -949,6 +1018,12 @@ func (f decisionFile) difference(g decisionFile) string {
 	if f.PlatformCallsUnobserved != g.PlatformCallsUnobserved {
 		return "platform outside-call coverage changed"
 	}
+	if f.Health == nil && g.Health != nil {
+		return "no saved service health evidence. Save new decisions on the original checkout before comparing"
+	}
+	if f.Health != nil && g.Health == nil {
+		return "service health evidence missing from replay"
+	}
 	if !slices.Equal(f.Start, g.Start) {
 		return "starting action or reason changed"
 	}
@@ -982,6 +1057,12 @@ func (f decisionFile) difference(g decisionFile) string {
 	}
 	if len(f.Writes) != len(g.Writes) {
 		return "expected write evidence missing or extra"
+	}
+	if f.Health != nil && (f.Health.Incomplete != g.Health.Incomplete || !slices.Equal(f.Health.Observations, g.Health.Observations)) {
+		if f.Health.summary() == g.Health.summary() {
+			return "service health changed: different services, incident counts or restarts"
+		}
+		return "service health changed: expected " + f.Health.summary() + ", got " + g.Health.summary()
 	}
 	for i := range min(len(f.Follow), len(g.Follow)) {
 		before, after := f.Follow[i], g.Follow[i]

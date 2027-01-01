@@ -89,6 +89,7 @@ type checkOptions struct {
 
 // checked is what a run found, with what the report has no field for.
 type checked struct {
+	pathHealth              *decisionHealth
 	pathServices            []local.Decision
 	platformCallsUnobserved bool
 	pathStart               int
@@ -464,6 +465,12 @@ func runPhases(
 	plan := out.Plan
 	tree := runTree{plan, run, m}
 	tree.start()
+	// Decision runs name their tasks to avoid unrelated probes. They still
+	// need the service watch, but not a second copy for base comparison.
+	watchPath := opts.decisions != nil && len(plan.Only) > 0 && len(m.Services) > 0
+	if watchPath {
+		tree.choose("Watch services during the run", "a successful client response can hide a service restart")
+	}
 	out.pathStart = len(run.Decisions)
 	// whole is a run that answers for the change. A run of named workflows does
 	// not, so nothing that judges the whole of it is asked.
@@ -854,10 +861,9 @@ func runPhases(
 			}
 
 		case prepareObservations:
-			// What becomes of the services from here on. Each look is told what the base
-			// twin gets of the part of the run before it. A run of named workflows has no
-			// base and does not answer for the change, so nothing follows them there.
-			if loop.work.monitor {
+			// Whole runs can compare against a base. Decision runs observe
+			// just this copy through the last service check.
+			if loop.work.monitor || watchPath {
 				services = steps.watchServices(ctx)
 				defer services.Close()
 			}
@@ -1058,6 +1064,15 @@ func runPhases(
 
 		case runCommands:
 			runChecks()
+			if watchPath {
+				services.Look(ctx, servicehealth.Repeated)
+				reading := services.Reading()
+				out.pathHealth = observedHealth(m, reading)
+				serviceResults, _ = servicehealth.Findings(reading, nil, gate)
+				if out.pathHealth.Incomplete {
+					run.RequiredBlocked++
+				}
+			}
 
 		case collectQueries:
 			// One snapshot after both sources includes queries from a failed

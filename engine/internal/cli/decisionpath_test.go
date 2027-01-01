@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,8 +17,56 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/replay"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
+
+func TestDecisionServiceHealthWithIdenticalCheckout(t *testing.T) {
+	run := func(seen servicehealth.Reading) decisionFile {
+		t.Helper()
+		target := orderCopy()
+		target.services = seen
+		target.m.Checks = nil
+		target.m.Services = append(target.m.Services, schema.Service{Name: "private-worker", Kind: schema.ServiceWorker})
+		opts := CheckOptions{Scope: "app", Attempts: 1}
+		plan, err := decisionPlan(target.m, opts)
+		require.NoError(t, err)
+		out := driveDecisions(t.Context(), checkEnv(t, &bytes.Buffer{}), target, target.m, plan, opts, &env.DecisionPath{})
+		require.False(t, target.watching)
+		require.NotEmpty(t, target.looks)
+		require.Empty(t, target.baseAsked)
+		out.Test.PathEvents = []string{"task " + pathID("order-submit") + " attempt 1", "done expectation-met"}
+		out.Test.ObservedBrowser = out.Test.PathEvents
+		got, err := decisionRecord(out, 1)
+		require.NoError(t, err)
+		body, err := json.Marshal(got)
+		require.NoError(t, err)
+		require.NotContains(t, string(body), "private")
+		return got
+	}
+	seen := servicehealth.Reading{Services: map[string]bool{"web": true, "private-worker": true}}
+	ok := run(seen)
+	require.Equal(t, report.VerdictPass, ok.Verdict)
+	require.Empty(t, ok.difference(run(seen)))
+	legacy := ok
+	legacy.Health = nil
+	require.Contains(t, legacy.difference(ok), "no saved service health")
+	seen.Events = []servicehealth.Event{{Service: "private-worker", Rule: servicehealth.RuleCrashed, Count: 1, ExitCode: 23, Lines: []string{"private log"}}}
+	crash := run(seen)
+	require.Equal(t, report.VerdictFail, crash.Verdict)
+	require.Equal(t, ok.Browser, crash.Browser)
+	require.Contains(t, ok.difference(crash), "got crashed with exit code 23")
+	require.Contains(t, crash.difference(ok), "expected crashed with exit code 23")
+	require.Empty(t, crash.difference(run(seen)))
+	seen.Events = nil
+	seen.Unread = []servicehealth.Unread{{Service: "private-worker", Why: "private error"}}
+	unread := run(seen)
+	require.Equal(t, report.VerdictBlocked, unread.Verdict)
+	require.Contains(t, ok.difference(unread), "incomplete")
+	seen.Unread = nil
+	delete(seen.Services, "private-worker")
+	require.Equal(t, report.VerdictBlocked, run(seen).Verdict)
+}
 
 func TestDecisionFileCheckBeforeRemainingChecks(t *testing.T) {
 	start := report.Decision{Action: "Prepare the app copy"}
