@@ -329,6 +329,9 @@ export async function seedTenant(admin: postgres.Sql, label: string): Promise<Fi
   await admin`
     INSERT INTO provider_budgets (org_id, provider, period, cap_usd, spent_usd)
     VALUES (${orgId}, 'anthropic', date_trunc('month', now())::date, 100, 0)`
+  await admin`
+    INSERT INTO workflow_model_usage (org_id, usage_day, requests)
+    VALUES (${orgId}, CURRENT_DATE, 1)`
 
   // Billing. Every one of these carries org_id, so the cross-tenant suite
   // picks them up from the database and needs a row per tenant to attack: a
