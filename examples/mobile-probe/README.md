@@ -133,13 +133,35 @@ The test must flag both the failure and the recovery. Screen text and
 recordings stay local. The second command points to a port without Appium
 and checks for a blocked result.
 
-| Check | Written Android tests | Automatic discovery |
-| --- | --- | --- |
-| Find actions | Read the button names and press the requested one. | Not tested. |
-| Try alternatives | No other route is tried. | Not tested. |
-| Detect a problem | Check the exact receipt text. | Not tested. |
-| Explain it | Report a missing result or crash without sharing screen text. | Not tested. |
-| Replay it | Run the same case from a fresh shop and flag changes. | Not tested. |
+### Discover and replay the shop buttons
 
-The Android driver runs written workflows. It does not explore an app from
-a goal or check what the shop saved in a database.
+With the same disposable emulator and local Appium server, run this from
+`runner/`:
+
+```sh
+node --test --test-reporter=spec test/android-discovery.ts
+```
+
+The test reads the working shop's buttons from Android, opens a fresh shop
+for each one and saves the button and its receipt in memory. It then checks
+that it found the five known actions and that the starting receipts are
+correct. It replays each press on both versions three times. Look for 15
+matching receipts and 15 changed receipts. A missed change, a false alarm
+or a different receipt than the one the example deliberately shows fails
+the test. A missing Appium server blocks the check before any press.
+
+Use a local Appium server only. Its logs can contain screen text. The test
+prints case IDs and results, not button labels or receipts. It saves no
+screenshots, recordings or paths to disk.
+
+| Check | Written Android tests | Automatic discovery in this example |
+| --- | --- | --- |
+| Find actions | Read the button names and press the requested one. | Read all named buttons on the first screen. |
+| Try alternatives | No other route is tried. | Try each button separately. |
+| Detect a problem | Check the exact receipt text. | Compare with the working shop's receipt. |
+| Explain it | Report a missing result or crash without sharing screen text. | Name the case and say whether the receipt changed. |
+| Replay it | Run the same case from a fresh shop and flag changes. | Find the saved button by name after restarting the shop. |
+
+Only the example test discovers buttons. The Android driver still runs
+written workflows. This does not test journeys with multiple steps, replay
+across separate runs or what the shop saved in a database.
