@@ -809,6 +809,7 @@ export class RealRepositoryApi implements RepositoryApi {
   }
 
   async putFile(installationId: number, repository: string, input: PutFileInput): Promise<void> {
+    const content = Buffer.from(input.content, 'utf8').toString('base64')
     // The write needs the blob sha of what it replaces, so a file already on
     // the branch is read first. A 404 is the ordinary answer on a fresh branch.
     let sha: string | null = null
@@ -820,7 +821,10 @@ export class RealRepositoryApi implements RepositoryApi {
       'contents: read',
     )
     if (existing.ok) {
-      const json = (await existing.json()) as { sha?: unknown }
+      const json = (await existing.json()) as { sha?: unknown; encoding?: unknown; content?: unknown }
+      // A previous attempt may have pushed the workflow but lost the response.
+      if (json.encoding === 'base64' && typeof json.content === 'string' &&
+          json.content.replace(/\s/g, '') === content) return
       if (typeof json.sha === 'string') sha = json.sha
     } else if (existing.status !== 404) {
       await RealRepositoryApi.refuse(existing, `read ${input.path} in ${repository}@${input.branch}`)
@@ -832,7 +836,7 @@ export class RealRepositoryApi implements RepositoryApi {
       RealRepositoryApi.contentsPath(repository, input.path),
       {
         message: input.message,
-        content: Buffer.from(input.content, 'utf8').toString('base64'),
+        content,
         branch: input.branch,
         ...(sha ? { sha } : {}),
       },

@@ -601,12 +601,13 @@ describe('one payable checkout per organization', {
     assert.deepEqual(await payable(customerId), [])
   })
 
-  it('a creation whose response was lost is adopted rather than repeated', async () => {
+  it('setup recovery: Stripe creates checkout but the response is lost', async () => {
     // Stripe committed and the answer never arrived, so a payable page exists
     // that no row names. The attempt marker in the session's metadata is how it
     // is found again, which is why the recovery needs no assumption about how
     // long an idempotency key lives.
     const { org, owner } = await freshOrg('lost')
+    const mark = provider.creations()
     provider.loseResponse = true
     const lost = await checkout(owner)
     assert.equal(lost.status, 502, `a lost response was not reported: ${JSON.stringify(lost.body)}`)
@@ -621,6 +622,8 @@ describe('one payable checkout per organization', {
     const retry = await checkout(owner)
     assert.equal(retry.status, 200, JSON.stringify(retry.body))
     assert.equal(sessionIdOf(retry.body), orphan[0], 'the retry did not adopt the page already open')
+    assert.equal((await attemptOf(org.orgId))!.stripe_session_id, orphan[0])
+    assert.equal(provider.creations() - mark, 1)
     assert.deepEqual(await payable(customer!.stripe_customer_id), orphan)
   })
 
@@ -716,7 +719,7 @@ describe('one payable checkout per organization', {
   // Paying, and the webhook that says so
   // -------------------------------------------------------------------------
 
-  it('a completed page refuses another purchase even before its webhook arrives', async () => {
+  it('setup recovery: the payment confirmation never arrives', async () => {
     // The buyer is back from Stripe and the delivery carrying the subscription
     // has not landed, so the local tables know nothing. The page itself is the
     // record, and it is asked directly.
@@ -749,6 +752,7 @@ describe('one payable checkout per organization', {
     assert.equal(tomorrow.status, 412, `a purchase was allowed a day later: ${JSON.stringify(tomorrow.body)}`)
     assert.match(messageOf(tomorrow.body), /already completed a checkout/)
     assert.equal(provider.creations() - mark, 0)
+    assert.deepEqual(await payable(customerId), [])
   })
 
   it('a subscription webhook arriving after a second press leaves one page and one purchase', async () => {

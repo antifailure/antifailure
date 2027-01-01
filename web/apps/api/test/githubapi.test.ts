@@ -357,6 +357,24 @@ describe('the GitHub repository client', () => {
     )
   })
 
+  it('setup recovery: a lost workflow write response does not cause a second push', async () => {
+    answers.clear()
+    seen.length = 0
+    const path = '.github/workflows/antifailure.yml'
+    const file = { path, branch: 'antifailure/setup', message: 'Add workflow', content: 'name: Antifailure\n' }
+    const read = `GET /repos/acme/app/contents/${path}?ref=antifailure%2Fsetup`
+    answer(read, 404, { message: 'Not Found' })
+    answer(`PUT /repos/acme/app/contents/${path}`, 502, { message: 'Connection lost' })
+    await assert.rejects(() => client().putFile(7, 'acme/app', file), GitHubApiError)
+
+    // GitHub saved the file before the connection dropped.
+    answer(read, 200, {
+      sha: 'saved', encoding: 'base64', content: Buffer.from(file.content).toString('base64') + '\n',
+    })
+    await client().putFile(7, 'acme/app', file)
+    assert.equal(seen.filter((call) => call.method === 'PUT').length, 1)
+  })
+
   it('writes the file base64 encoded on the branch, with the blob sha when replacing one', async () => {
     answers.clear()
     seen.length = 0

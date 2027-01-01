@@ -271,15 +271,28 @@ describe('the golden, run and verdict projections', {
     assert.equal(rows[0].state, 'complete')
   })
 
-  it('ordering: the same event twice is one run, not two', async () => {
-    const id = envId('retry')
-    const runId = `run_${randomUUID().slice(0, 8)}`
-    const e = event('run.started', id, 1, { run_id: runId })
-    projected((await send([e])).body, 1)
-    const second = await send([e])
-    assert.equal(second.body.duplicates, 1, 'the retry was not recognised as one')
-    assert.equal((await runsFor(id)).length, 1)
-  })
+  for (const [stage, count] of [['start', 1], ['finish', 3]] as const) {
+    it(`setup recovery: the first run loses its ${stage} acknowledgement`, async () => {
+      const id = envId('retry')
+      const run = { run_id: `run_${randomUUID().slice(0, 8)}` }
+      const events = [
+        event('run.started', id, 1, run),
+        event('verdict.recorded', id, 2, { ...run, workflow: 'checkout', value: 'fail' }),
+        event('run.finished', id, 3, { ...run, state: 'failed' }),
+      ]
+      projected((await send(events.slice(0, count))).body, count)
+      const [original] = await runsFor(id)
+      const retry = await send(events)
+      assert.equal(retry.body.duplicates, count)
+      projected(retry.body, events.length - count)
+      assert.equal((await runsFor(id)).length, 1)
+      const { runs } = data(await callProcedure(h, admin, 'runs.recent', 'query', { envId: id, limit: 10 }))
+      assert.equal(runs.length, 1)
+      assert.equal(runs[0].id, original.id)
+      assert.equal(runs[0].state, 'failed')
+      assert.equal(Number(runs[0].failing), 1)
+    })
+  }
 
   it('ordering: a verdict with no run event at all still appears under a run', async () => {
     const id = envId('orphanverdict')
