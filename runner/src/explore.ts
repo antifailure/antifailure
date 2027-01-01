@@ -1336,7 +1336,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
   // has still left the browser on its own error page, and nothing was explored after it.
   const crashed = async (came: Cause) => {
     const page = session?.fault?.();
-    return await applicationFault(job, session, seen, who, came, secrets) ?? (page?.taken ? {
+    return await applicationFault(job, session, seen, who, came, secrets) ?? (page?.taken || (page?.why === 'ERR_CONNECTION_RESET' && page.url === join(job.baseURL, goal.startPath ?? '/')) ? {
       detail: `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}), and it answered when it was asked again. ` +
         'What comes after that page was not explored.',
     } : undefined);

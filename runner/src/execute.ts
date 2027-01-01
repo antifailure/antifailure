@@ -855,7 +855,7 @@ async function attemptOnce(
     observed.visit(result.url);
     if ((result.status ?? 0) < 400 && newPlatformError(workflow, result, opening)) {
       job.path.screen(result);
-      return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
+      return { cause: 'expectation-not-met', detail: 'The page shows an error after input.', taken };
     }
     return finalJudgement(workflow, result, '', taken);
   }
@@ -880,7 +880,7 @@ async function attemptOnce(
     job.path?.screen(snapshot);
     return true;
   };
-  const interrupted: AttemptResult = { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
+  const interrupted: AttemptResult = { cause: 'expectation-not-met', detail: 'The page shows an error after input.', taken };
   for (let step = 0; step < limit; step++) {
     const snapshot = await session.snapshot();
     observed.visit(snapshot.url);
@@ -973,7 +973,7 @@ export function interruptedSequence(
   if (history.some(a => a.kind === 'click')
       && (pending || judgeAll(workflow.expect, snapshot.text) === 'met')
       && newPlatformError(workflow, snapshot, opening)) {
-    return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
+    return { cause: 'expectation-not-met', detail: 'The page shows an error after input.', taken };
   }
   if (!pending) return undefined;
   if (limit !== undefined) {
