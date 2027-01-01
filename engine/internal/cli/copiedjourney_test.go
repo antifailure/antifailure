@@ -79,6 +79,8 @@ func (j *journeyTarget) Test(ctx context.Context, opts env.TestOptions) (*env.Te
 func (j *journeyTarget) RunPlannedChecks(ctx context.Context, names []string, p check.Plan) ([]check.Result, error) {
 	j.plan = p
 	p.Path.Matched = true
+	observe := p.Observe
+	p.Observe = nil
 	results, err := j.fakeCopy.RunPlannedChecks(ctx, names, p)
 	for i := 1; i < len(results); i++ {
 		results[i].DirectOutbox = true
@@ -86,9 +88,18 @@ func (j *journeyTarget) RunPlannedChecks(ctx context.Context, names []string, p 
 	}
 	if j.failed {
 		results[0].Verdict = check.VerdictFail
+		results[2].Timeline = []check.Step{
+			{Action: "inspect-worker", Why: "checked. Direct PostgreSQL notification=pending"},
+			{Action: "deliver", Why: "checked. Direct PostgreSQL notification=matched"},
+		}
 	}
 	if j.blocked {
 		results[2].Verdict = check.VerdictBlocked
+	}
+	if observe != nil {
+		for _, result := range results {
+			observe(result)
+		}
 	}
 	return results, err
 }
@@ -162,6 +173,31 @@ func TestCopiedJourneyFailureReplay(t *testing.T) {
 	require.Error(t, replayCopiedJourney(t.Context(), e, target(), m, plan, opts, "order-bank", file))
 	require.Contains(t, out.String(), "Path matches")
 	require.Contains(t, out.String(), `"pathVerdict": "fail"`)
+	t.Run("notification repair", func(t *testing.T) {
+		saved.Copy.Notifications = []string{"pending", "wrong recipient"}
+		file := filepath.Join(t.TempDir(), "repair")
+		require.NoError(t, writeDecisionFile(file, saved))
+		out.Reset()
+		require.Error(t, replayCopiedJourney(t.Context(), e, target(), m, plan, opts, "order-bank", file))
+		require.Contains(t, out.String(), "notification 2: expected wrong recipient, got matched")
+		require.Contains(t, out.String(), "copied task, data or delivery evidence changed")
+		earlier := target()
+		earlier.events = events[:1]
+		out.Reset()
+		require.Error(t, replayCopiedJourney(t.Context(), e, earlier, m, plan, opts, "order-bank", file))
+		require.NotContains(t, out.String(), "notification 2:")
+		require.Nil(t, earlier.seenChecks)
+		saved.Copy.Notifications = []string{"pending", "wrong recipient private text"}
+		file = filepath.Join(t.TempDir(), "invalid")
+		require.NoError(t, writeDecisionFile(file, saved))
+		unused := target()
+		out.Reset()
+		err := replayCopiedJourney(t.Context(), e, unused, m, plan, opts, "order-bank", file)
+		require.Error(t, err)
+		require.NotContains(t, err.Error()+out.String(), "private text")
+		require.False(t, unused.didIt("up"))
+		require.False(t, saved.validCopy(m, opts, "order-bank"))
+	})
 	opts.Attempts = 2
 	unused := target()
 	require.Error(t, replayCopiedJourney(t.Context(), e, unused, m, plan, opts, "order-bank", file))

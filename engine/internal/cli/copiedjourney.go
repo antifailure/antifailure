@@ -42,6 +42,7 @@ func setupID(m *schema.Manifest) string {
 }
 
 var evidenceDigest = regexp.MustCompile("^" + digest + "$")
+var copiedNotification = regexp.MustCompile("^" + notificationLabels + "$")
 
 func (f journeyFile) validCopy(m *schema.Manifest, opts CheckOptions, adapter string) bool {
 	c := f.Copy
@@ -49,6 +50,7 @@ func (f journeyFile) validCopy(m *schema.Manifest, opts CheckOptions, adapter st
 		f.Path.Valid() && c != nil && c.Attempts == opts.Attempts && c.Setup != "" && c.Setup == setupID(m) &&
 		validBrowser(c.Browser) && strings.HasPrefix(c.Browser[0], "task ") &&
 		evidenceDigest.MatchString(c.Anchor) && evidenceDigest.MatchString(c.Decisions) &&
+		!slices.ContainsFunc(c.Notifications, func(s string) bool { return !copiedNotification.MatchString(s) }) &&
 		(c.Verdict == report.VerdictFail || c.Verdict == report.VerdictPass && f.Path.Verdict == check.VerdictPass)
 }
 
@@ -90,13 +92,28 @@ func replayCopiedJourney(ctx context.Context, e *Env, target checkTarget, m *sch
 	if err != nil {
 		return err
 	}
-	if selection.Matched && (result.Decisions != saved.Copy.Decisions || result.Verdict != saved.Copy.Verdict || !slices.Equal(result.Notifications, saved.Copy.Notifications)) {
-		selection.Difference = "copied task, data or delivery evidence changed"
+	if selection.Matched && selection.Difference == "" && (result.Decisions != saved.Copy.Decisions || result.Verdict != saved.Copy.Verdict || !slices.Equal(result.Notifications, saved.Copy.Notifications)) {
+		selection.Difference = copiedDifference(saved.Copy.Notifications, result.Notifications)
 		if result.Verdict == report.VerdictPass {
 			result.Verdict = report.VerdictUnverified
 		}
 	}
 	return journeyResult(e, saved, selection, result)
+}
+
+// The combined digest cannot establish which change came first. Report
+// an observed notification difference alongside the overall comparison.
+func copiedDifference(before, after []string) string {
+	const changed = "copied task, data or delivery evidence changed"
+	if len(before) != len(after) {
+		return changed + ". The number of notification observations changed"
+	}
+	for i, label := range before {
+		if label != after[i] {
+			return fmt.Sprintf("%s. Observed notification %d: expected %s, got %s", changed, i+1, label, after[i])
+		}
+	}
+	return changed
 }
 
 func (f journeyFile) runCopy(ctx context.Context, e *Env, target checkTarget, m *schema.Manifest, plan checkPlan, opts CheckOptions) (*check.PathSelection, copyResult, error) {
