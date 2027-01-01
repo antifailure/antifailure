@@ -139,6 +139,45 @@ class StackReplay(unittest.TestCase):
             self.assertTrue(any("direct PostgreSQL" in step["why"]
                                 and "pending=0 delivered=1" in step["why"] for step in trace["follow"]))
 
+    def test_notification_target(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            project = home / "receipts"
+            shutil.copytree(ROOT / "tools/internal/testdata/receipts", project)
+            app = project / "app.py"
+            # Deliberately keep a global count and the same view across all runs.
+            healthy = app.read_text().replace("notifications where id=o.id", "notifications")
+            app.write_text(healthy)
+            for args in (["init", "-qb", "main"], ["add", "."], ["commit", "-qm", "Synthetic orders"],
+                         ["switch", "-qc", "candidate-" + home.name]):
+                subprocess.run(["git", *args], cwd=project, check=True)
+            baseline = home / "healthy.json"
+            self.record(project, "app", baseline, "pass")
+            for target, label in (("81, recipient", "wrong order"),
+                                  ("id, 'synthetic-other'", "wrong recipient"),
+                                  ("id, null", "unverified")):
+                app.write_text(healthy.replace("select id, recipient from claimed",
+                                               f"select {target} from claimed"))
+                try:
+                    run = self.run_test(project, "app")
+                    self.assertEqual(run.returncode, 9 if label == "unverified" else 8)
+                    self.assertIn("single, job=1, posts=1, retries=0, rows=1", run.stdout)
+                    self.assertIn("pending=0 delivered=1", run.stdout)
+                    self.assertIn("notification=" + label, run.stdout)
+                finally:
+                    self.af(project, "down").check_returncode()
+                replay = self.run_test(project, "app", "--replay-decisions", str(baseline))
+                self.assertEqual(replay.returncode, 8)
+                report = json.loads(replay.stdout)
+                self.assertEqual(report["verdict"], "blocked" if label == "unverified" else "fail")
+                self.assertIn("expected matched, got " + label, report["firstDifference"])
+                for output in (run.stdout, run.stderr, replay.stdout, replay.stderr, baseline.read_text()):
+                    self.assertFalse("synthetic-" in output, "recipient key in output")
+                print("One notification:", label, report["verdict"], flush=True)
+            app.write_text(healthy)
+            self.compare(project, "app", baseline, "pass")
+            print("Restored: decisions match, pass", flush=True)
+
     def test_no_ui(self):
         self.exercise(ROOT / "examples/stack-journeys", "gateway", "gateway.auto.tfvars.json",
                       '{"timeout_ms": 900}', '{"timeout_ms": 15}')

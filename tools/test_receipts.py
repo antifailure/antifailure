@@ -52,15 +52,15 @@ with tempfile.TemporaryDirectory() as directory:
         # Keep the browser and adapter observations identical while changing
         # only the recipient or the scope of the configured delivery view.
         source_code = original
-        manifest.write_text(config.replace("command: python3\n    args: [/app/app.py, --af-follow-outbox",
-                                           "command: absent-worker\n    args: [/app/app.py, --af-follow-outbox")
+        manifest.write_text(config.replace("command: python3\n    args: [/app/app.py, --af-follow-notification",
+                                           "command: absent-worker\n    args: [/app/app.py, --af-follow-notification")
                             if case == "noexe" else config)
         if case in ("exit17", "exit127"):
             source_code = original.replace("slot = int(sys.argv[2])", f"sys.exit({case[4:]})")
         if case == "committed17":
             source_code = original.replace("    elif len(sys.argv) == 1:", "        sys.exit(17)\n    elif len(sys.argv) == 1:")
         if case in ("global", "divert", "nested-global"):
-            source_code = original.replace("notifications select id from claimed", "notifications select 81 from claimed")
+            source_code = original.replace("notifications select id, recipient", "notifications select 81, recipient")
         if case.startswith("nested"):
             source_code = source_code.replace("view af_delivery_state", "view inner_delivery").replace(
                 "from orders o where id=37", "from orders o where id=37; create or replace view af_delivery_state as select * from inner_delivery")
@@ -123,7 +123,7 @@ with tempfile.TemporaryDirectory() as directory:
                 assert "expected pending=1 delivered=0, got pending=0 delivered=1" in report["firstDifference"], report
             if case in ("global", "nested-global"):
                 assert comparison == "different", report
-                assert report["verdict"] == "pass", report
+                assert report["verdict"] == "fail", report
                 assert "delivery view definition changed" in report["firstDifference"], report
             if case == "divert":
                 assert report["verdict"] == "fail", report

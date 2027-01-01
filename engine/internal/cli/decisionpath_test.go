@@ -393,3 +393,18 @@ func TestDecisionWriteFormat(t *testing.T) {
 	current.Writes = append(current.Writes, invariant.Expected{}.Evidence())
 	require.False(t, current.hasSampledWrites())
 }
+
+func TestNotificationReplayWithIdenticalCounts(t *testing.T) {
+	trace := func(detail string) decisionFile {
+		return decisionFile{Follow: []report.Decision{{Action: "receipt: inspect-worker", Why: "direct PostgreSQL outbox event=" + pathID("order") + " pending=0 delivered=1 view=" + pathID("view") + detail + " (pass)"}}}
+	}
+	good := trace(", notification=matched")
+	missing := trace(", notification=unverified")
+	require.Contains(t, missing.incompleteWrites(missing), "evidence unavailable")
+	for _, label := range []string{"wrong order", "wrong recipient", "unverified"} {
+		bad := trace(", notification=" + label)
+		require.Equal(t, "notification at follow-up 1: expected matched, got "+label, good.difference(bad))
+	}
+	require.Equal(t, "notification at follow-up 1: expected counts only, got matched", trace("").difference(good))
+	require.NotContains(t, good.difference(trace(", notification=private-value")), "private-value")
+}

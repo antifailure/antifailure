@@ -757,7 +757,7 @@ func (r Run) NothingVerified() bool {
 func (r Run) EvidenceSource() string {
 	var sources []string
 	if slices.ContainsFunc(r.Checks, func(c Check) bool { return c.DirectOutbox }) {
-		sources = append(sources, "Configured outbox checks query the project’s PostgreSQL view directly. The view defines the order link and may report a queue snapshot. Aggregate counts can hide delivery to the wrong recipient.")
+		sources = append(sources, "Configured outbox checks query the project’s PostgreSQL view directly. Counts alone do not verify the recipient. Notification checks also compare stored order and notification rows. Neither proves external delivery.")
 	}
 	if r.hasAdapterEvidence() {
 		sources = append(sources, "Journey checks rely on adapter-reported effects. A matching report can miss an incorrect delivery.")
