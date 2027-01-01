@@ -83,6 +83,11 @@ somebody can see it, rather than being a silence nobody chose.
 merge over. A migration that rewrites a table of four hundred rows
 is worth a line in the comment and is not worth stopping a release for.
 
+A task can pass although a page on its way answered with HTTP 500 or above. The report
+then names the page and asks you to look, because only you know whether the task was
+meant to meet that error. A page a task ends on is different: with such an answer the
+task fails.
+
 The report lists a page problem under **Older problems** when the same check
 finds it on that page on the target branch too. It does not count as a warning
 or affect the verdict.
