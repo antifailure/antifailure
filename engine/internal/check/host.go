@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const dockerUnavailable = "it needs Docker, and Docker could not be reached"
+
 // killGrace is how long a host check's output may stay open after its process
 // has exited before the wait gives up on it. A child that daemonised and kept
 // the pipe is the case it exists for; without it the wait would hang on a pipe
@@ -109,7 +111,7 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	if o.signal == "" && blamesDocker(o.exitCode, failureText) && r.DockerDown != nil && r.DockerDown(ctx) {
 		// A fixed sentence, so that ten checks stopped by one missing Docker read as
 		// one cause.
-		o.blocked = "it needs Docker, and Docker could not be reached"
+		o.blocked = dockerUnavailable
 	}
 	return o
 }

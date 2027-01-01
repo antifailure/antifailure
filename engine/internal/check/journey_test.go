@@ -124,3 +124,16 @@ func TestJourneyDockerDiagnostic(t *testing.T) {
 	require.Contains(t, got.Detail, "Docker could not be reached")
 	require.Empty(t, got.Output)
 }
+
+func TestJourneyStateAffectsReplay(t *testing.T) {
+	original := observation{Facts: []string{"ready"}, Offers: []string{"option-10", "option-2"}, State: map[string]uint16{"tick": 3, "pending": 1}}
+	require.True(t, original.valid())
+	next, _ := nextActions([]observation{original})
+	require.Equal(t, []string{"option-2", "option-10"}, next)
+	require.Equal(t, "ready, tick=3, pending=1", original.summary())
+	b := branch{path: []string{"option-2"}, before: []observation{original}}
+	_, why := observe(`[{"facts":["ready"],"offers":["option-10","option-2"],"state":{"tick":3,"pending":0}},{"facts":["consistent"],"verdict":"pass"}]`, b)
+	require.Equal(t, "copy changed at step 0", why)
+	original.State["private"] = 1
+	require.False(t, original.valid())
+}

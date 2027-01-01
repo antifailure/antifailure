@@ -10,8 +10,8 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
-def state(*facts, offers=(), verdict=""):
-    return dict(facts=facts, offers=offers, verdict=verdict)
+def state(*facts, offers=(), verdict="", **slots):
+    return dict(facts=facts, offers=offers, verdict=verdict, state=slots)
 
 
 @contextmanager
@@ -113,12 +113,12 @@ def queue(db, path, config):
     db.execute("create table processed(event integer)")
     downstream = []
     pending = [(0, 1), (0, 1), (10, 2)]
-    yield state("synthetic", "pending", offers=["deliver"])
+    yield state("synthetic", "pending", offers=["deliver"], pending=len(pending), tick=0)
     for action in path:
         if action == "inspect-order":
             rows = db.execute("select event from processed order by rowid").fetchall()
             ok = rows == [(1,), (2,)] and downstream == [1, 2] and not pending
-            yield state("ordered" if ok else "duplicate", verdict="pass" if ok else "fail")
+            yield state("ordered" if ok else "duplicate", tick=clock, pending=len(pending), verdict="pass" if ok else "fail")
             continue
         clock = 10 if action == "advance-clock" else 0
         due, event = pending.pop(0)
@@ -128,11 +128,11 @@ def queue(db, path, config):
             db.execute("insert into processed values(?)", (event,))
             downstream.append(event)
         if not pending:
-            yield state("delivered", offers=["inspect-order"])
+            yield state("delivered", offers=["inspect-order"], tick=clock, pending=0)
         elif pending[0][0] > clock:
-            yield state("duplicate", "delayed", offers=["advance-clock"])
+            yield state("duplicate", "delayed", offers=["advance-clock"], tick=clock, pending=len(pending))
         else:
-            yield state("delivered", offers=["deliver-duplicate"])
+            yield state("delivered", offers=["deliver-duplicate"], tick=clock, pending=len(pending))
 
 
 def profile(db, path, config):
@@ -174,7 +174,8 @@ def appointment(db, path, config):
                 result = db.execute("insert or ignore into bookings values(1,?)", (action,))
             replies[action] = "reserved" if result.rowcount else "rejected"
             remaining = [actor for actor in actors if actor not in replies]
-            yield state(replies[action], offers=remaining or ["inspect-views"])
+            yield state(replies[action], offers=remaining or ["inspect-views"],
+                        actor=actors.index(action) + 1, permission=1, goal=1)
 
 
 def bank(db, path, config):
@@ -186,11 +187,13 @@ def bank(db, path, config):
     for action in path:
         if action == "submit":
             outstanding.append(1)
-            yield state("unavailable", "pending", offers=["wait", "retry"])
+            yield state("unavailable", "pending", offers=["wait", "retry"], pending=len(outstanding), tick=0)
         elif action in ("retry", "wait"):
             if action == "retry":
                 outstanding.append(1)
-            yield state("impatient" if action == "retry" else "patient", "late", offers=["recover"])
+            yield state("impatient" if action == "retry" else "patient", "late", offers=["recover"],
+                        actor=1, permission=1, goal=2, personality=1 if action == "retry" else 2,
+                        pending=len(outstanding), tick=1)
         elif action == "recover":
             for order in outstanding:
                 if config["idempotent"] and order in payments:
@@ -199,11 +202,11 @@ def bank(db, path, config):
                 db.execute("update orders set paid=1")
                 notifications.append(order)
             outstanding.clear()
-            yield state("recovered", offers=["inspect-payment"])
+            yield state("recovered", offers=["inspect-payment"], tick=2, pending=len(outstanding))
         elif action == "inspect-payment":
             paid = db.execute("select paid from orders").fetchall()
             ok = paid == [(1,)] and payments == notifications == [1] and not outstanding
-            yield state("paid", "notified", "single" if ok else "duplicate",
+            yield state("paid", "notified", "single" if ok else "duplicate", tick=2, pending=len(outstanding),
                         verdict="pass" if ok else "fail")
 
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -15,6 +16,9 @@ type observation struct {
 	Facts   []string `json:"facts"`
 	Offers  []string `json:"offers"`
 	Verdict string   `json:"verdict"`
+	// Synthetic slot numbers, never customer identifiers. The adapter owns
+	// their meanings and must keep the mapping stable across fresh copies.
+	State map[string]uint16 `json:"state,omitempty"`
 }
 
 type branch struct {
@@ -26,6 +30,29 @@ type branch struct {
 // or a report. A reply cannot supply a shell command or a customer value.
 var actions = strings.Fields("inspect-write inspect-order inspect-worker inspect-payment inspect-views inspect-history retry deliver-duplicate advance-clock recover reload submit deliver save reserve-first reserve-second wait")
 var facts = strings.Fields("ready synthetic local row-present no-row timeout accepted committed missing duplicate single pending ordered reordered delayed delivered saved unchanged unavailable reserved rejected consistent inconsistent late recovered paid notified patient impatient")
+
+// Keep built-in evidence rules first. Projects can bind additional
+// transitions to stable slots without exposing their labels or changing Go.
+func actionOrder() []string {
+	order := slices.Clone(actions)
+	for i := 1; i <= 32; i++ {
+		order = append(order, fmt.Sprintf("option-%d", i))
+	}
+	return order
+}
+
+var orderedActions = actionOrder()
+var stateFields = strings.Fields("actor permission goal personality tick pending seed response rule service job revision")
+
+func (o observation) summary() string {
+	parts := slices.Clone(o.Facts)
+	for _, field := range stateFields {
+		if value, ok := o.State[field]; ok {
+			parts = append(parts, fmt.Sprintf("%s=%d", field, value))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
 
 func validTokens(values, allowed []string) bool {
 	if len(values) > len(allowed) {
@@ -40,7 +67,12 @@ func validTokens(values, allowed []string) bool {
 }
 
 func (o observation) valid() bool {
-	if len(o.Facts) == 0 || !validTokens(o.Facts, facts) || !validTokens(o.Offers, actions) {
+	for key := range o.State {
+		if !slices.Contains(stateFields, key) {
+			return false
+		}
+	}
+	if len(o.Facts) == 0 || !validTokens(o.Facts, facts) || !validTokens(o.Offers, orderedActions) {
 		return false
 	}
 	switch o.Verdict {
@@ -61,9 +93,15 @@ func observe(body string, b branch) ([]observation, string) {
 		if !o.valid() {
 			return nil, fmt.Sprintf("invalid observation at step %d", i)
 		}
+		if i > 0 {
+			before, known := history[i-1].State["tick"]
+			if known && o.State["tick"] < before {
+				return nil, fmt.Sprintf("clock moved backwards at step %d", i)
+			}
+		}
 		if i < len(b.before) {
 			prev := b.before[i]
-			if prev.Verdict != o.Verdict || !slices.Equal(prev.Facts, o.Facts) || !slices.Equal(prev.Offers, o.Offers) {
+			if !maps.Equal(prev.State, o.State) || prev.Verdict != o.Verdict || !slices.Equal(prev.Facts, o.Facts) || !slices.Equal(prev.Offers, o.Offers) {
 				return nil, fmt.Sprintf("copy changed at step %d", i)
 			}
 		}
@@ -96,7 +134,7 @@ func nextActions(history []observation) ([]string, string) {
 		return []string{required}, why
 	}
 	var next []string
-	for _, action := range actions {
+	for _, action := range orderedActions {
 		if slices.Contains(current.Offers, action) {
 			next = append(next, action)
 		}
@@ -191,7 +229,11 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 			if failure.Verdict == VerdictFail && res.Verdict != VerdictFail {
 				res.Verdict, res.Detail, res.ExitCode = failure.Verdict, failure.Detail, failure.ExitCode
 			}
-			gap(failure.Detail)
+			if failure.Verdict == VerdictBlocked && raw.blocked != dockerUnavailable {
+				gap("the adapter could not run")
+			} else {
+				gap(failure.Detail)
+			}
 			continue
 		}
 		history, why := observe(raw.output, b)
@@ -205,7 +247,7 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 		if len(b.path) > 0 {
 			label = strings.Join(b.path, " / ")
 		}
-		evidence := strings.Join(current.Facts, ", ")
+		evidence := current.summary()
 		if current.Verdict != "" {
 			evidence += " (" + current.Verdict + ")"
 		}
@@ -217,6 +259,7 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 		res.Timeline = append(res.Timeline, Step{label, evidence})
 		switch current.Verdict {
 		case VerdictBlocked:
+			interrupted++
 			gap("required evidence unavailable")
 		case VerdictFail:
 			if res.Verdict != VerdictFail {
@@ -226,6 +269,7 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 			completed++
 		case VerdictPass:
 			if len(b.path) == 0 {
+				interrupted++
 				gap("no action ran")
 			} else {
 				completed++
@@ -233,6 +277,7 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 		default:
 			next, reason := nextActions(history)
 			if len(next) == 0 {
+				interrupted++
 				gap(reason)
 				continue
 			}
