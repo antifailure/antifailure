@@ -43,3 +43,11 @@ test('a required dropdown is not an instruction to select the first option', asy
     } });
   assert.equal(action.kind, 'fill');
 });
+
+test('a loose text match still needs confirmation', async () => {
+  const action = await new ActionTree().next({ ...task, expect: ['Profile saved'] },
+    { ...page, text: 'Profile saved' }, [], rules, { async next() {
+      return { kind: 'click', control: /^Apply$/, why: 'the text is only an example' };
+    } });
+  assert.equal(action.kind, 'click');
+});
