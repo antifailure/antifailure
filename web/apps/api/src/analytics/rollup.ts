@@ -37,6 +37,7 @@
 // whose older days are frozen is a chart that misleads anybody who does not
 // know which is which.
 
+import { asDay } from '../dates.ts'
 import type postgres from 'postgres'
 import type { Clock } from '../clock.ts'
 import { CATALOG, EVENT_NAMES, type EventName } from './catalog.ts'
@@ -100,7 +101,7 @@ export async function rollUp(
   const now = options.now ?? clock.now()
   const days: string[] = []
   for (let back = lookback - 1; back >= 0; back -= 1) {
-    days.push(dayString(new Date(now.getTime() - back * 86_400_000)))
+    days.push(asDay(new Date(now.getTime() - back * 86_400_000)))
   }
   const settledAfter = days[0]!
 
@@ -233,10 +234,6 @@ async function prune(admin: postgres.Sql, now: Date, retentionDays: number): Pro
       WHERE occurred_at < ${cutoff.toISOString()}::timestamptz
       LIMIT 20000)`
   return deleted.count ?? 0
-}
-
-function dayString(at: Date): string {
-  return at.toISOString().slice(0, 10)
 }
 
 /** Reads the retention from the environment, refusing a value that is not a

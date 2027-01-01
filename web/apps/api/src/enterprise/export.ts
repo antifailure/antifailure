@@ -28,6 +28,7 @@
 // can argue with.
 
 import { sql } from 'drizzle-orm'
+import { nullableIso as iso } from '../dates.ts'
 import type { Db } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
 
@@ -694,9 +695,4 @@ function scalar(value: string): string {
  *  characters that need escaping inside one, and both are escaped. */
 function quoted(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')}"`
-}
-
-function iso(v: Date | string | null): string | null {
-  if (v === null || v === undefined) return null
-  return (v instanceof Date ? v : new Date(v)).toISOString()
 }

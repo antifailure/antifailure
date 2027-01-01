@@ -21,6 +21,7 @@
 // session rotates and nothing in the row is worth reading.
 
 import { createHash, randomBytes, timingSafeEqual, createHmac } from 'node:crypto'
+import { asDate } from '../dates.ts'
 import { eq, and, sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
 import { schema } from '@antifailure/db'
@@ -355,10 +356,6 @@ export function csrfMatches(sessionToken: string, presented: string | undefined 
   // the length of a token is not a secret.
   if (expected.length !== actual.length) return false
   return timingSafeEqual(expected, actual)
-}
-
-function asDate(v: Date | string): Date {
-  return v instanceof Date ? v : new Date(v)
 }
 
 /** The Set-Cookie value for a session. */

@@ -12,6 +12,7 @@
 // than aspirational. A console page has no reason to ask for the secret.
 
 import { sql } from 'drizzle-orm'
+import { asDate } from '../dates.ts'
 import type { Db, Pool } from '@antifailure/db'
 import { appendAudit } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
@@ -541,10 +542,6 @@ function toBudget(row: {
     // is really just an overshoot from the last request before the cap bit.
     remainingUsd: Math.max(0, cap - spent),
   }
-}
-
-function asDate(v: Date | string): Date {
-  return v instanceof Date ? v : new Date(v)
 }
 
 export { fingerprintOf }

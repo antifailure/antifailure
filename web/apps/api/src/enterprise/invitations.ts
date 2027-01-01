@@ -29,6 +29,7 @@
 // link is on the screen, and the inviter can paste it into chat.
 
 import { createHash, randomBytes } from 'node:crypto'
+import { asDate } from '../dates.ts'
 import { sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
@@ -388,8 +389,4 @@ function stateOf(
   if (row.revoked_at) return 'revoked'
   if (asDate(row.expires_at).getTime() <= clock.now().getTime()) return 'expired'
   return 'open'
-}
-
-function asDate(v: Date | string): Date {
-  return v instanceof Date ? v : new Date(v)
 }

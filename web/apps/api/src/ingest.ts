@@ -24,6 +24,7 @@
 // individually.
 
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { asDate } from './dates.ts'
 import { sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
 import type { Clock } from './clock.ts'
@@ -732,10 +733,6 @@ async function countEnvironment(db: Db, analytics: Analytics, c: Counted): Promi
       },
     })
   }
-}
-
-function asDate(v: Date | string): Date {
-  return v instanceof Date ? v : new Date(v)
 }
 
 interface Advance {
