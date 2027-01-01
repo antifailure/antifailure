@@ -242,3 +242,11 @@ test('a legacy POST compares the route while new recordings also compare submitt
   cleared.reply('POST', url, 200, undefined, 0, [false]);
   assert.equal(cleared.different, true);
 });
+
+test('a recovery link records a named click', async () => {
+  const failed = { ...page, controls: ['Orders'], status: 503, recoveryLinks: ['Orders'] };
+  const action = await new ActionTree().next({ ...task, description: 'Open Orders.' }, failed, [], rules);
+  const path = new DecisionPath();
+  path.choose(action, failed);
+  assert.match(path.events[0]!, /^click named-control [0-9a-f]{64}$/);
+});

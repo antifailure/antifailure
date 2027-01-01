@@ -38,7 +38,7 @@ export class ActionTree {
       if (link && !meetsAll(task.expect, page.text)) {
         const control = anchored(link);
         this.#choices[index] = { state, control };
-        return { kind: 'click', control, linkOnly: true, why: 'Follow the link named in the task.' };
+        return { kind: 'click', control, linkOnly: true, reason: 'named-control', why: 'Follow the link named in the task.' };
       }
       return { kind: 'stuck', reason: 'server-error', why: 'The server returned an error and there is no clear link to follow.' };
     }
