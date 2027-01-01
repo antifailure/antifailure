@@ -111,23 +111,6 @@ type Job struct {
 	// to, so what its checkout calls origin is that repository and not a fork.
 	InTarget bool
 
-	// Labels are the pull request's, and LabelsKnown says whether the system hands
-	// them to a job at all. Without it an empty list says nothing. No system says
-	// which commit a label was given for, so a label approves nothing here.
-	Labels      []string
-	LabelsKnown bool
-
-	// API is the root of the host's API and Project what the API calls the
-	// repository. Both are empty when the job was not told enough to know them.
-	API     string
-	Project string
-
-	// RunURL is where a person reads this job.
-	RunURL string
-
-	// Run puts the runs of this job in order.
-	Run Run
-
 	// named is the environment's name when BranchEnv gives one, and namedFor the
 	// checkout it is for when BranchCheckoutEnv says so.
 	named, namedFor string
@@ -137,16 +120,6 @@ type Job struct {
 	// baseOnlyNamed says that somebody named the base and the system knows of no
 	// pull request.
 	baseOnlyNamed bool
-}
-
-// Run says which run came later. It does not say that the earlier one has ended, so
-// nothing may take a database or an environment over because of it.
-//
-// It is empty for GitHub Actions and GitLab CI.
-type Run struct {
-	// ID grows with every run and Attempt with every repetition of one.
-	ID      int64
-	Attempt int
 }
 
 // ForPullRequest reports whether the job checks a pull request. A push to a branch
@@ -171,17 +144,6 @@ func (j Job) Noun() string {
 		return "merge request"
 	}
 	return "pull request"
-}
-
-// Ref is how the host writes the pull request's number.
-func (j Job) Ref() string {
-	if j.Number == 0 {
-		return ""
-	}
-	if j.Host == GitLab {
-		return "!" + strconv.Itoa(j.Number)
-	}
-	return "#" + strconv.Itoa(j.Number)
 }
 
 // NoBranch is what an environment is keyed on when nothing names a branch: outside
@@ -356,20 +318,12 @@ func github(get func(string) string) Job {
 		System: GitHubActions, Host: GitHub,
 		Base: branch(get("GITHUB_BASE_REF")), Head: branch(get("GITHUB_HEAD_REF")),
 		Commit: get("GITHUB_SHA"), Repository: get("GITHUB_REPOSITORY"),
-		API: address(get("GITHUB_API_URL")),
 	}
-	if j.API == "" {
-		j.API = "https://api.github.com"
-	}
-	j.Project = j.Repository
 	// refs/pull/<n>/merge on a pull request and something else on every other
 	// event, so the shape is checked rather than assumed.
 	j.Number = pullRef(get("GITHUB_REF"))
 	if j.Head == "" {
 		j.Head = heads(get("GITHUB_REF"))
-	}
-	if server, run := address(get("GITHUB_SERVER_URL")), get("GITHUB_RUN_ID"); server != "" && run != "" {
-		j.RunURL = server + "/" + j.Repository + "/actions/runs/" + run
 	}
 	return j
 }
@@ -383,9 +337,8 @@ func github(get func(string) string) Job {
 func gitlab(get func(string) string) Job {
 	j := Job{
 		System: GitLabCI, Host: GitLab,
-		API: address(get("CI_API_V4_URL")), RunURL: address(get("CI_JOB_URL")),
-		Repository: get("CI_PROJECT_PATH"), Project: get("CI_PROJECT_ID"),
-		Commit: get("CI_COMMIT_SHA"), Head: branch(get("CI_COMMIT_BRANCH")),
+		Repository: get("CI_PROJECT_PATH"),
+		Commit:     get("CI_COMMIT_SHA"), Head: branch(get("CI_COMMIT_BRANCH")),
 	}
 	if n := number(get("CI_MERGE_REQUEST_IID")); n > 0 {
 		j.Number = n
@@ -397,19 +350,13 @@ func gitlab(get func(string) string) Job {
 			j.Commit = sha
 		}
 		// The pipeline of a fork's merge request runs in the fork, so the
-		// project that holds the merge request is not always CI_PROJECT_ID.
-		if p := get("CI_MERGE_REQUEST_PROJECT_ID"); p != "" {
-			j.Project = p
-		}
+		// project that holds the merge request is not always CI_PROJECT_PATH.
 		if p := get("CI_MERGE_REQUEST_PROJECT_PATH"); p != "" {
 			j.Repository = p
 		}
 		j.HeadRepository = get("CI_MERGE_REQUEST_SOURCE_PROJECT_PATH")
 		j.Origin = sameProject(get("CI_MERGE_REQUEST_SOURCE_PROJECT_ID"), get("CI_MERGE_REQUEST_PROJECT_ID"))
 		j.InTarget = sameProject(get("CI_PROJECT_ID"), get("CI_MERGE_REQUEST_PROJECT_ID")) == SameRepository
-		// GitLab leaves the variable out when there is no label, so an absent one
-		// means none and not unknown.
-		j.Labels, j.LabelsKnown = list(get("CI_MERGE_REQUEST_LABELS")), true
 		return j
 	}
 	home := branch(get("CI_DEFAULT_BRANCH"))
@@ -454,7 +401,6 @@ func openMergeRequest(open, project string) int {
 func bitbucket(get func(string) string) Job {
 	j := Job{
 		System: BitbucketPipelines, Host: Bitbucket,
-		API:    "https://api.bitbucket.org/2.0",
 		Number: number(get("BITBUCKET_PR_ID")),
 		Base:   branch(get("BITBUCKET_PR_DESTINATION_BRANCH")),
 		Head:   branch(get("BITBUCKET_BRANCH")),
@@ -462,15 +408,10 @@ func bitbucket(get func(string) string) Job {
 		// "Pull requests from a forked repository don't trigger the pipeline",
 		// says Atlassian's documentation, so a job that runs is never one.
 		Origin: SameRepository, InTarget: true,
-		// The build number grows by one with each build of a repository, and the
-		// step's own number with each time somebody runs that step again.
-		Run: Run{ID: int64(number(get("BITBUCKET_BUILD_NUMBER"))), Attempt: number(get("BITBUCKET_STEP_RUN_NUMBER"))},
 	}
 	if ws, slug := get("BITBUCKET_WORKSPACE"), get("BITBUCKET_REPO_SLUG"); ws != "" && slug != "" {
 		j.Repository = ws + "/" + slug
-		j.RunURL = "https://bitbucket.org/" + j.Repository + "/pipelines/results/" + get("BITBUCKET_BUILD_NUMBER")
 	}
-	j.Project = j.Repository
 	return j
 }
 
@@ -486,7 +427,6 @@ func azure(get func(string) string) Job {
 		// The code of a fork is fetched from the repository the pull request goes
 		// to, as refs/pull/<n>/merge.
 		InTarget: true,
-		Run:      Run{ID: int64(number(get("BUILD_BUILDID"))), Attempt: number(get("SYSTEM_JOBATTEMPT"))},
 	}
 	if j.Commit == "" {
 		j.Commit = get("BUILD_SOURCEVERSION")
@@ -494,30 +434,18 @@ func azure(get func(string) string) Job {
 	if j.Head == "" && strings.HasPrefix(get("BUILD_SOURCEBRANCH"), "refs/heads/") {
 		j.Head = heads(get("BUILD_SOURCEBRANCH"))
 	}
-	collection := address(get("SYSTEM_COLLECTIONURI"))
-	project := get("SYSTEM_TEAMPROJECT")
-	if collection != "" && project != "" && get("BUILD_BUILDID") != "" {
-		j.RunURL = collection + "/" + url.PathEscape(project) + "/_build/results?buildId=" +
-			url.QueryEscape(get("BUILD_BUILDID"))
-	}
 	id := number(get("SYSTEM_PULLREQUEST_PULLREQUESTID"))
 	switch get("BUILD_REPOSITORY_PROVIDER") {
 	case "TfsGit":
 		j.Host, j.Number = AzureRepos, id
-		if collection != "" && project != "" {
-			j.API = collection + "/" + url.PathEscape(project) + "/_apis"
-		}
-		j.Project = get("BUILD_REPOSITORY_ID")
-		if project != "" && j.Repository != "" {
+		if project := get("SYSTEM_TEAMPROJECT"); project != "" && j.Repository != "" {
 			j.Repository = project + "/" + j.Repository
 		}
 	case "GitHub":
 		// For GitHub the ID is a number of its own, and the one people see is here.
 		j.Host, j.Number = GitHub, number(get("SYSTEM_PULLREQUEST_PULLREQUESTNUMBER"))
-		j.API, j.Project = "https://api.github.com", j.Repository
 	case "Bitbucket":
 		j.Host, j.Number = Bitbucket, id
-		j.API, j.Project = "https://api.bitbucket.org/2.0", j.Repository
 	default:
 		j.Number = id
 	}
@@ -559,16 +487,13 @@ func pullRef(ref string) int {
 func jenkins(get func(string) string) Job {
 	j := Job{
 		System: Jenkins, Head: branch(get("BRANCH_NAME")),
-		Commit: get("GIT_COMMIT"), RunURL: address(get("BUILD_URL")),
-		// Starting a job again makes a new build with a higher number, so there are
-		// no attempts.
-		Run: Run{ID: int64(number(get("BUILD_NUMBER")))},
+		Commit: get("GIT_COMMIT"),
 	}
 	if get("CHANGE_ID") == "" {
 		return j
 	}
 	at := FromAddress(get("CHANGE_URL"))
-	j.Host, j.API, j.Project, j.Repository = at.Host, at.API, at.Project, at.Repository
+	j.Host, j.Repository = at.Host, at.Repository
 	j.Number = number(get("CHANGE_ID"))
 	if j.Number == 0 {
 		j.Number = at.Number
@@ -591,7 +516,6 @@ func FromAddress(raw string) Job {
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
 		return Job{}
 	}
-	root := u.Scheme + "://" + u.Host
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	for i := range parts {
 		if parts[i] == "" || parts[i] == "." || parts[i] == ".." {
@@ -614,12 +538,7 @@ func FromAddress(raw string) Job {
 			if i != 3 {
 				return Job{}
 			}
-			api := root + "/api/v3"
-			if strings.EqualFold(u.Host, "github.com") {
-				api = "https://api.github.com"
-			}
-			repo := at(0) + "/" + at(1)
-			return Job{Host: GitHub, Number: n, API: api, Project: repo, Repository: repo}
+			return Job{Host: GitHub, Number: n, Repository: at(0) + "/" + at(1)}
 		case "merge_requests":
 			end := i - 1
 			if at(end-1) == "-" {
@@ -628,15 +547,10 @@ func FromAddress(raw string) Job {
 			if end < 2 {
 				return Job{}
 			}
-			repo := strings.Join(parts[:end], "/")
-			// A project is addressed by its number or by its whole path, escaped.
-			return Job{Host: GitLab, Number: n, API: root + "/api/v4",
-				Project: url.PathEscape(repo), Repository: repo}
+			return Job{Host: GitLab, Number: n, Repository: strings.Join(parts[:end], "/")}
 		case "pull-requests":
 			if strings.EqualFold(u.Host, "bitbucket.org") && i == 3 {
-				repo := at(0) + "/" + at(1)
-				return Job{Host: Bitbucket, Number: n, API: "https://api.bitbucket.org/2.0",
-					Project: repo, Repository: repo}
+				return Job{Host: Bitbucket, Number: n, Repository: at(0) + "/" + at(1)}
 			}
 			if at(i-3) == "repos" {
 				owner := at(i - 4)
@@ -650,20 +564,10 @@ func FromAddress(raw string) Job {
 			if at(i-3) != "_git" || i < 4 {
 				return Job{}
 			}
-			return Job{Host: AzureRepos, Number: n, Repository: at(i-4) + "/" + at(i-2),
-				API:     root + "/" + strings.Join(escaped(parts[:i-3]), "/") + "/_apis",
-				Project: url.PathEscape(at(i - 2))}
+			return Job{Host: AzureRepos, Number: n, Repository: at(i-4) + "/" + at(i-2)}
 		}
 	}
 	return Job{}
-}
-
-func escaped(parts []string) []string {
-	out := make([]string, len(parts))
-	for i, p := range parts {
-		out[i] = url.PathEscape(p)
-	}
-	return out
 }
 
 // value trims a variable. Azure Pipelines leaves the text $(NAME) in place of a
@@ -710,16 +614,6 @@ func number(s string) int {
 		return 0
 	}
 	return n
-}
-
-// address keeps an http or https address without its last slash, and drops anything
-// else, including one that carries a user name or a password.
-func address(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
-		return ""
-	}
-	return strings.TrimRight(raw, "/")
 }
 
 // list splits a comma separated value and drops empty entries.

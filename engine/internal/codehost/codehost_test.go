@@ -1,7 +1,6 @@
 package codehost_test
 
 import (
-	"net/url"
 	"strings"
 	"testing"
 
@@ -99,38 +98,28 @@ func TestRead_APullRequestOnEveryHost(t *testing.T) {
 		"github": {githubPullRequest, codehost.Job{
 			System: codehost.GitHubActions, Host: codehost.GitHub, Number: 42,
 			Base: "main", Head: "add-coupons", Commit: "merge-commit",
-			Repository: "acme/shop", Project: "acme/shop", API: "https://api.github.com",
-			RunURL: "https://github.com/acme/shop/actions/runs/7001",
+			Repository: "acme/shop",
 		}},
 		"gitlab": {gitlabMergeRequest, codehost.Job{
 			System: codehost.GitLabCI, Host: codehost.GitLab, Number: 42,
 			Base: "release/2", Head: "add-coupons", Commit: "1111111111111111111111111111111111111111",
 			Repository: "acme/web/shop", HeadRepository: "acme/web/shop", Origin: codehost.SameRepository,
-			InTarget: true, LabelsKnown: true, API: "https://gitlab.example.com/api/v4", Project: "17",
-			RunURL: "https://gitlab.example.com/acme/web/shop/-/jobs/9001",
+			InTarget: true,
 		}},
 		"bitbucket": {bitbucketPullRequest, codehost.Job{
 			System: codehost.BitbucketPipelines, Host: codehost.Bitbucket, Number: 42,
 			Base: "main", Head: "add-coupons", Commit: "2222222222222222222222222222222222222222",
-			Repository: "acme/shop", Project: "acme/shop", Origin: codehost.SameRepository, InTarget: true,
-			API:    "https://api.bitbucket.org/2.0",
-			RunURL: "https://bitbucket.org/acme/shop/pipelines/results/88",
-			Run:    codehost.Run{ID: 88, Attempt: 1},
+			Repository: "acme/shop", Origin: codehost.SameRepository, InTarget: true,
 		}},
 		"azure": {azurePullRequest, codehost.Job{
 			System: codehost.AzurePipelines, Host: codehost.AzureRepos, Number: 42,
 			Base: "main", Head: "add-coupons", Commit: "3333333333333333333333333333333333333333",
-			Repository: "Web Shop/shop", Project: "8f6c", Origin: codehost.SameRepository, InTarget: true,
-			API:    "https://dev.azure.com/acme/Web%20Shop/_apis",
-			RunURL: "https://dev.azure.com/acme/Web%20Shop/_build/results?buildId=501",
-			Run:    codehost.Run{ID: 501, Attempt: 1},
+			Repository: "Web Shop/shop", Origin: codehost.SameRepository, InTarget: true,
 		}},
 		"jenkins with GitHub": {jenkinsChange, codehost.Job{
 			System: codehost.Jenkins, Host: codehost.GitHub, Number: 42,
-			Base: "main", Head: "add-coupons", Repository: "acme/shop", Project: "acme/shop",
-			Origin: codehost.SameRepository, API: "https://api.github.com",
-			RunURL: "https://ci.example.com/job/shop/job/PR-42/7",
-			Run:    codehost.Run{ID: 7},
+			Base: "main", Head: "add-coupons", Repository: "acme/shop",
+			Origin: codehost.SameRepository,
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -196,13 +185,10 @@ func TestRead_GitLabSaysWhoseCodeItIs(t *testing.T) {
 		"CI_PROJECT_ID": "99", "CI_PROJECT_PATH": "stranger/shop",
 		"CI_MERGE_REQUEST_SOURCE_PROJECT_ID":   "99",
 		"CI_MERGE_REQUEST_SOURCE_PROJECT_PATH": "stranger/shop",
-		"CI_MERGE_REQUEST_LABELS":              "bug, antifailure:allow",
 	})))
 	require.Equal(t, codehost.Fork, fork.Origin)
 	require.Equal(t, "stranger/shop", fork.HeadRepository)
-	require.Equal(t, "17", fork.Project, "the merge request is in the project it goes to")
 	require.Equal(t, "acme/web/shop", fork.Repository)
-	require.Equal(t, []string{"bug", "antifailure:allow"}, fork.Labels)
 
 	unsaid := codehost.Read(env(with(gitlabMergeRequest, map[string]string{"CI_MERGE_REQUEST_SOURCE_PROJECT_ID": ""})))
 	require.Equal(t, codehost.OriginUnknown, unsaid.Origin, "a missing project number is not the same project")
@@ -232,7 +218,6 @@ func TestRead_AGitLabBranchPipelineIsComparedWithTheDefaultBranch(t *testing.T) 
 	require.Equal(t, 333, open.Number, "the merge request in this project and not the upstream's")
 	require.True(t, open.ForPullRequest())
 	require.Equal(t, codehost.SameRepository, open.Origin)
-	require.False(t, open.LabelsKnown)
 	require.Equal(t, "add-coupons", open.EnvironmentBranch(codehost.NoBranch),
 		"a merge request opened between two jobs does not hide what the first one started")
 
@@ -259,7 +244,6 @@ func TestRead_AzurePipelinesServesOtherHosts(t *testing.T) {
 	require.Equal(t, 42, gh.Number)
 	require.Equal(t, "main", gh.Base)
 	require.Equal(t, codehost.Fork, gh.Origin)
-	require.Equal(t, "acme/shop", gh.Project)
 
 	bb := codehost.Read(env(with(azurePullRequest, map[string]string{
 		"BUILD_REPOSITORY_PROVIDER": "Bitbucket", "BUILD_REPOSITORY_NAME": "acme/shop",
@@ -295,7 +279,6 @@ func TestRead_JenkinsNamesTheForkAndNotTheLabels(t *testing.T) {
 	j := codehost.Read(env(with(jenkinsChange, map[string]string{"CHANGE_FORK": "stranger"})))
 	require.Equal(t, codehost.Fork, j.Origin)
 	require.Equal(t, "stranger", j.HeadRepository)
-	require.False(t, j.LabelsKnown)
 
 	branch := codehost.Read(env(map[string]string{"JENKINS_URL": "https://ci.example.com/", "BRANCH_NAME": "main"}))
 	require.False(t, branch.ForPullRequest())
@@ -344,28 +327,6 @@ func TestEnvironmentBranch_OnGitHubIsWhatGitSays(t *testing.T) {
 		require.Equal(t, git, closed.EnvironmentBranch(git))
 	}
 	require.Equal(t, codehost.NoBranch, opened.EnvironmentBranch(""))
-}
-
-func TestRead_TheRunsOfOnePullRequestAreInOrder(t *testing.T) {
-	t.Parallel()
-	for name, c := range map[string]struct {
-		job          map[string]string
-		later, again map[string]string
-	}{
-		"bitbucket": {bitbucketPullRequest,
-			map[string]string{"BITBUCKET_BUILD_NUMBER": "89"}, map[string]string{"BITBUCKET_STEP_RUN_NUMBER": "2"}},
-		"azure": {azurePullRequest,
-			map[string]string{"BUILD_BUILDID": "502"}, map[string]string{"SYSTEM_JOBATTEMPT": "2"}},
-		"jenkins": {jenkinsChange, map[string]string{"BUILD_NUMBER": "8"}, nil},
-	} {
-		first := codehost.Read(env(c.job)).Run
-		require.Greater(t, codehost.Read(env(with(c.job, c.later))).Run.ID, first.ID, name)
-		if c.again != nil {
-			again := codehost.Read(env(with(c.job, c.again))).Run
-			require.Equal(t, first.ID, again.ID, name)
-			require.Greater(t, again.Attempt, first.Attempt, name)
-		}
-	}
 }
 
 func TestRead_AnAzureRunByHandHasTheNumberAndNotWhoseCodeItIs(t *testing.T) {
@@ -476,26 +437,21 @@ func TestFromAddress(t *testing.T) {
 	t.Parallel()
 	for raw, want := range map[string]codehost.Job{
 		"https://github.com/acme/shop/pull/42": {
-			Host: codehost.GitHub, Number: 42, Repository: "acme/shop", Project: "acme/shop", API: "https://api.github.com"},
+			Host: codehost.GitHub, Number: 42, Repository: "acme/shop"},
 		"https://git.example.com/acme/shop/pull/42": {
-			Host: codehost.GitHub, Number: 42, Repository: "acme/shop", Project: "acme/shop",
-			API: "https://git.example.com/api/v3"},
+			Host: codehost.GitHub, Number: 42, Repository: "acme/shop"},
 		"https://gitlab.com/acme/web/shop/-/merge_requests/42": {
-			Host: codehost.GitLab, Number: 42, Repository: "acme/web/shop", Project: "acme%2Fweb%2Fshop",
-			API: "https://gitlab.com/api/v4"},
+			Host: codehost.GitLab, Number: 42, Repository: "acme/web/shop"},
 		"https://gitlab.example.com:8443/acme/shop/merge_requests/42": {
-			Host: codehost.GitLab, Number: 42, Repository: "acme/shop", Project: "acme%2Fshop",
-			API: "https://gitlab.example.com:8443/api/v4"},
+			Host: codehost.GitLab, Number: 42, Repository: "acme/shop"},
 		"https://bitbucket.org/acme/shop/pull-requests/42": {
-			Host: codehost.Bitbucket, Number: 42, Repository: "acme/shop", Project: "acme/shop",
-			API: "https://api.bitbucket.org/2.0"},
+			Host: codehost.Bitbucket, Number: 42, Repository: "acme/shop"},
 		"https://bb.example.com/projects/SHOP/repos/web/pull-requests/42/overview": {
 			Host: codehost.BitbucketDataCenter, Number: 42, Repository: "SHOP/web"},
 		"https://bb.example.com/users/nadia/repos/web/pull-requests/42": {
 			Host: codehost.BitbucketDataCenter, Number: 42, Repository: "~nadia/web"},
 		"https://dev.azure.com/acme/Web%20Shop/_git/shop/pullrequest/42": {
-			Host: codehost.AzureRepos, Number: 42, Repository: "Web Shop/shop", Project: "shop",
-			API: "https://dev.azure.com/acme/Web%20Shop/_apis"},
+			Host: codehost.AzureRepos, Number: 42, Repository: "Web Shop/shop"},
 	} {
 		require.Equal(t, want, codehost.FromAddress(raw), raw)
 	}
@@ -514,16 +470,12 @@ func TestJob_WordsOfTheHost(t *testing.T) {
 	t.Parallel()
 	gl := codehost.Job{Host: codehost.GitLab, Number: 42}
 	require.Equal(t, "merge request", gl.Noun())
-	require.Equal(t, "!42", gl.Ref())
 	gh := codehost.Job{Host: codehost.GitHub, Number: 42}
 	require.Equal(t, "pull request", gh.Noun())
-	require.Equal(t, "#42", gh.Ref())
-	require.Empty(t, codehost.Job{Host: codehost.GitLab}.Ref())
 }
 
-// FuzzFromAddress holds what the comment relies on: a token goes to API, so that
-// address is always on the host of the pull request or one of the two known ones,
-// and never carries a user name.
+// FuzzFromAddress holds what the fork policy relies on: an address is either read
+// whole or not at all, and never names a repository outside its own path.
 func FuzzFromAddress(f *testing.F) {
 	for _, raw := range []string{
 		"https://github.com/acme/shop/pull/42", "https://gitlab.com/a/b/-/merge_requests/1",
@@ -539,18 +491,6 @@ func FuzzFromAddress(f *testing.F) {
 			return
 		}
 		require.Positive(t, j.Number)
-		if j.API == "" {
-			require.Equal(t, codehost.BitbucketDataCenter, j.Host)
-			return
-		}
-		api, err := url.Parse(j.API)
-		require.NoError(t, err)
-		require.Nil(t, api.User)
-		from, err := url.Parse(strings.TrimSpace(raw))
-		require.NoError(t, err)
-		if j.API != "https://api.github.com" && j.API != "https://api.bitbucket.org/2.0" {
-			require.Equal(t, from.Host, api.Host)
-		}
-		require.NotContains(t, j.Project, "..")
+		require.NotContains(t, strings.Split(j.Repository, "/"), "..")
 	})
 }
