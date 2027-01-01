@@ -113,13 +113,13 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
     async crashed(session: WebDriverSession): Promise<boolean> {
       const since = launches.get(session);
       if (!since) return false;
-      // Only read am_crash from the system UID (ActivityManager).
+      // Android 11 has no --uid filter. Require ActivityManager’s system UID here.
       // The third field identifies the process. Never report the payload.
       const events = await read(target.serial, [
-        'logcat', '-b', 'events', '--uid=1000', '-d', '-T', since, '-v', 'raw', '-v', 'printable', 'am_crash:I', '*:S',
+        'logcat', '-b', 'events', '-d', '-T', since, '-v', 'epoch', '-v', 'uid', '-v', 'printable', 'am_crash:I', '*:S',
       ]);
       return events.split('\n').some((line) => {
-        const process = /^\[\d+,\d+,([^,]+),/.exec(line)?.[1];
+        const process = /^\s*\d+\.\d+\s+1000\s+\d+\s+\d+\s+I\s+am_crash:\s*\[\d+,\d+,([^,]+),/.exec(line)?.[1];
         return process === target.appPackage || process?.startsWith(target.appPackage + ':');
       });
     },

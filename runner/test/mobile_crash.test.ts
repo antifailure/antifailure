@@ -187,7 +187,7 @@ test('a recorded Android crash fails even when the app reopens on the expected s
   const platform = androidPlatform(shop, async (serial, args) => {
     calls.push([serial, ...args]);
     if (args[0] === 'shell') return '1759999999.123456789\n';
-    return '[0,918,com.example.shop,0,IllegalStateException,private message,Checkout.java,23,0]\n';
+    return '1798775332.369 1000 498 531 I am_crash: [0,918,com.example.shop,0,IllegalStateException,private message,Checkout.java,23,0]\n';
   });
   const r = await phone(t, platform, ANDROID('Pay'), reopened);
   assert.equal(r.verdict, 'fail', r.detail);
@@ -196,13 +196,13 @@ test('a recorded Android crash fails even when the app reopens on the expected s
   assert.doesNotMatch(JSON.stringify(r), /private message|Checkout/);
   assert.deepEqual(calls, [
     ['S', 'shell', 'date', '+%s.%N'],
-    ['S', 'logcat', '-b', 'events', '--uid=1000', '-d', '-T', '1759999999.123456789',
-      '-v', 'raw', '-v', 'printable', 'am_crash:I', '*:S'],
+    ['S', 'logcat', '-b', 'events', '-d', '-T', '1759999999.123456789',
+      '-v', 'epoch', '-v', 'uid', '-v', 'printable', 'am_crash:I', '*:S'],
   ]);
 });
 
 test('another Android process or an unreadable crash log cannot turn a pass into a failure', async (t) => {
-  for (const log of ['[0,918,com.example.shopkeeper,0,Exception,com.example.shop,File,1,0]', '', undefined]) {
+  for (const log of ['1798775332.369 10118 498 531 I am_crash: [0,918,com.example.shop,0,Exception]', '1798775332.369 1000 498 531 I am_crash: [0,918,com.example.shopkeeper,0,Exception,com.example.shop,File,1,0]', '', undefined]) {
     const platform = androidPlatform(shop, async (_, args) => {
       if (args[0] === 'shell') return '1759999999.123456789';
       if (log === undefined) throw new Error('log unavailable');
