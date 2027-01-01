@@ -18342,6 +18342,15 @@ services are supported. Run checks inside services, not on the host. The
 limit is 32 web tasks, 64 steps per attempt, two attempts and five minutes
 for the run. Tasks run one at a time without a model or browser recording.
 
+## Follow a change without a screen
+
+Suppose a queue worker reads a setting in ` + "`" + `infra/broker.tf` + "`" + `. List that file in
+the worker check's ` + "`" + `inputs` + "`" + ` and name the worker in ` + "`" + `service` + "`" + `. If a sender depends
+on the worker through ` + "`" + `depends_on` + "`" + `, changing the setting makes the default
+` + "`" + `af test` + "`" + ` run both commands without reusing saved passes. This works even
+when the sender's own files have not changed. The commands keep their order.
+Antifailure does not apply the Terraform plan.
+
 ## Follow a result
 
 Suppose the page says “saved” but the app wrote two profiles for one person.
