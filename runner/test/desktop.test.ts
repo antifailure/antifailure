@@ -1054,6 +1054,28 @@ test('the native surface drives a real macOS application through AXUIElement',
     assert.equal(failed[0]!.outcome.cause, 'expectation-not-met');
   });
 
+test('a blocked Electron retry keeps the actions from the failed attempt', async () => {
+  let opened = false;
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' },
+    attempts: 2,
+    settle: FAST,
+    open: async () => {
+      if (opened) throw new Error('Could not reopen the app');
+      opened = true;
+      return scripted([
+        screen({ controls: ['Sign in'], submits: ['Sign in'] }),
+        screen({ text: 'Still signed out' }),
+      ]);
+    },
+    workflows: [{ name: 'login', description: 'Sign in.', expect: ['"Welcome back"'] }],
+  });
+  assert.ok(result);
+  assert.equal(result.outcome.verdict, 'fail');
+  assert.equal(result.outcome.attempts.length, 2);
+  assert.match(result.outcome.reproduction.join('\n'), /Press Sign in/);
+});
+
 test('a flaky desktop workflow reports the steps of the attempt that failed', async () => {
   let opened = 0;
   const results = await runDesktop({

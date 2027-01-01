@@ -231,8 +231,8 @@ async function runOneDesktop(
   }
 
   const outcome = classify(attempts);
-  const reportedSteps = outcome.verdict === 'flaky' && failingSteps ? failingSteps : steps;
   const replay = job.app.kind === 'electron' && (outcome.verdict === 'fail' || outcome.verdict === 'flaky');
+  const reportedSteps = replay || outcome.verdict === 'flaky' ? failingSteps ?? steps : steps;
   sink.agent(desc, 'ended', outcome.verdict);
   const usage = meter.snapshot();
   return {
