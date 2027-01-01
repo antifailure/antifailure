@@ -11999,6 +11999,14 @@ notifications. Report these counts in ` + "`" + `rows` + "`" + ` and ` + "`" + `
 Include ` + "`" + `"rowEvents":[1,2]` + "`" + ` and ` + "`" + `"postEvents":[1,2]` + "`" + ` alongside ` + "`" + `state` + "`" + `
 in that observation. Assign synthetic slots 1 through the declared count
 at the source and preserve them across both effects. Never send real IDs.
+The counts and event lists are **adapter-reported evidence**. The engine
+checks the supplied lists against the declaration. A false list can pass
+and match on replay. For example, the adapter may report both deliveries
+even though the worker sent both notifications to the first recipient.
+In contrast, a declared database write that the engine queries before and
+after checkout provides direct evidence for that write. It establishes
+nothing about who received a notification.
+
 The engine checks each list independently. Reordering is allowed, but
 replay compares fingerprints in the observed order. A repeated slot, an
 unexpected slot or an incorrect final count fails the check. A passing
