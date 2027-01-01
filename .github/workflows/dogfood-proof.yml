@@ -31,8 +31,21 @@ permissions:
   contents: read
 
 jobs:
+  # Twenty six planted runs are more than GitHub gives this organization at once, and
+  # while they held its machines no other pull request was checked.
+  machine:
+    name: machine
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/machine.yml
+    secrets:
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
   planted:
     name: ${{ matrix.plant }}
+    needs: machine
     permissions:
       contents: read
       id-token: write
@@ -52,11 +65,13 @@ jobs:
           - migration-opens-tenants
     uses: ./.github/workflows/dogfood.yml
     with:
+      runs-on: ${{ needs.machine.outputs.label }}
       plant: ${{ matrix.plant }}
 
   # The bugs our own test suites catch. Only the suites run for these.
   planted-in-a-suite:
     name: ${{ matrix.plant }}
+    needs: machine
     strategy:
       fail-fast: false
       matrix:
@@ -72,11 +87,13 @@ jobs:
           - www-opt-out-is-forgotten
     uses: ./.github/workflows/dogfood-suites.yml
     with:
+      runs-on: ${{ needs.machine.outputs.label }}
       plant: ${{ matrix.plant }}
 
   # The bugs the runner's own tests catch. Only the part with that test runs.
   planted-in-the-runner:
     name: ${{ matrix.plant }}
+    needs: machine
     strategy:
       fail-fast: false
       matrix:
@@ -85,11 +102,13 @@ jobs:
           - runner-crash-hides-a-failure
     uses: ./.github/workflows/dogfood-runner.yml
     with:
+      runs-on: ${{ needs.machine.outputs.label }}
       plant: ${{ matrix.plant }}
 
   # The bugs the engine's own tests catch. Only the part with that test runs.
   planted-in-the-engine:
     name: ${{ matrix.plant }}
+    needs: machine
     strategy:
       fail-fast: false
       matrix:
@@ -102,4 +121,5 @@ jobs:
           - engine-half-built-copy-stays
     uses: ./.github/workflows/dogfood-engine.yml
     with:
+      runs-on: ${{ needs.machine.outputs.label }}
       plant: ${{ matrix.plant }}

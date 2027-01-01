@@ -79,5 +79,21 @@ scripts that keep forks out or `af-runner@.service` changed, run
 `az` are signed in. It restarts one runner at a time after its job is done, and
 stops a runner that does not refuse a fork.
 
+### A second machine
+
+When many pull requests wait, a second machine with the same label takes half of
+the jobs. Its runners need a name of their own, or they take the names of the
+first one's:
+
+```sh
+./install.sh 12
+gh api -X POST repos/antifailure/antifailure/actions/runners/registration-token \
+  --jq .token | ./register.sh 12 af-ci-2
+./install.sh 12
+```
+
+Give its Azure identity the role Virtual Machine Contributor on itself, so that it
+can turn itself off. CI starts only the first machine, so start this one by hand.
+
 Set the repository variable `AF_CI_MACHINE` to anything but `on` to send every
 run to GitHub's machines.
