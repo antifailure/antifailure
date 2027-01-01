@@ -151,7 +151,7 @@ export class DecisionPath {
   choose(action: Action, page?: Snapshot): boolean {
     let target = action.kind === 'click' ? action.control.source
       : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
-    let previous = target;
+    let previous: string | undefined;
     if ((action.kind === 'fill' || action.kind === 'check') && action.formIndex !== undefined) {
       const form = Object.values(page?.submitForms ?? {}).find(entry => entry.index === action.formIndex);
       target = JSON.stringify([target, form?.owner ?? action.formIndex]);
@@ -166,7 +166,7 @@ export class DecisionPath {
       }
     }
     const event = (value: string) => `${action.kind} ${action.reason ?? 'unknown'}${value ? ' ' + fingerprint(value) : ''}`;
-    return this.#note(event(target), this.#expected && target !== previous ? event(previous) : undefined);
+    return this.#note(event(target), this.#expected && previous && target !== previous ? event(previous) : undefined);
   }
 }
 
