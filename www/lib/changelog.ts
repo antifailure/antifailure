@@ -788,8 +788,7 @@ export function changelogView(): { days: Day[]; archive: Group[]; total: number 
 }
 
 /**
- * A stable, readable date, fixed to UTC for the reason lib/blog.ts fixes its
- * own: `toLocaleDateString` with no timezone renders in the build machine's
+ * A stable, readable date, fixed to UTC because `toLocaleDateString` with no timezone renders in the build machine's
  * zone on the server and in the reader's in the browser, and React then
  * reports that the two disagree.
  */
