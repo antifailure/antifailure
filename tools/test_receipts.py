@@ -17,6 +17,14 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run(["git", *args], cwd=project, check=True)
     env = dict(PATH=os.environ["PATH"], HOME=directory, AF_ARTIFACTS="local",
                PLAYWRIGHT_BROWSERS_PATH=str(Path.home()/".cache/ms-playwright"))
+    # Exercise default attempts on a configuration-only change.
+    (project / "timeout-ms").write_text("15")
+    for entry in ("test", "ci"):
+        command = [os.environ["AF_BIN"], entry, "--runner", str(runner), "-o", "json"]
+        result = subprocess.run(command, cwd=project, env=env, text=True, capture_output=True, timeout=300)
+        print(entry, result.returncode, result.stderr[-350:], flush=True)
+        assert result.returncode == 8, result.stdout[:500]
+        assert "duplicate, job=2, posts=2, retries=1, rows=1" in result.stdout, result.stdout[:1000]
     for case, record, save, expected in [
         ("blind","blind",True,9),
         ("noworker","absent",True,8), ("noworker","absent",False,8),

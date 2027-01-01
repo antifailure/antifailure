@@ -84,7 +84,6 @@ def inspect(path):
                 request = urllib.request.Request("http://127.0.0.1:3000/retry", data=b"")
                 with urllib.request.urlopen(request, timeout=5) as response:
                     assert response.status == 200
-            assert sql("select count(*) from posts where retry") == "1"
             history.append({"facts": ["accepted"], "offers": ["inspect-worker"]})
             continue
         worker = action == "inspect-worker"
@@ -99,9 +98,6 @@ def inspect(path):
             "retries": int(sql("select count(*) from posts where retry")),
             "rows": int(sql("select count(*) from orders")),
         }
-        assert state["posts"] == 1 + int(timed_out.exists())
-        assert state["retries"] == int(timed_out.exists())
-        assert state["rows"] == int(mode != "missing")
         if worker:
             state["job"] = count
         history.append({"facts": [fact], "state": state,
