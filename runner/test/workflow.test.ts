@@ -664,3 +664,10 @@ test('implicit required fields retain their form owner', async () => {
     assert.equal(action.formIndex, 2);
   }
 });
+
+test('a follow-up clause starts after the requested opening label', async () => {
+  for (const description of ['Press Pay and see the order.', 'Press Pay then Confirm.']) {
+    const action = await next({ ...review, description }, page({ controls: ['Pay', 'Confirm'] }));
+    assert.ok(action.kind === 'click' && action.control.test('Pay'));
+  }
+});
