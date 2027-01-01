@@ -168,6 +168,9 @@ func (t runTree) serviceWrites(tasks *env.TestReport) map[string]bool {
 	return writes
 }
 
+const remainingChecksAction = "Run remaining checks without saved passes"
+const remainingChecksReason = "an earlier check failed or could not supply evidence"
+
 func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, opts env.ChangeOptions, byChange bool, tasks *env.TestReport) ([]check.Result, error) {
 	// Mixed manifests can depend on command order. Only move independent
 	// journeys, each of which promises to rebuild its own copy.
@@ -216,7 +219,7 @@ func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, o
 		delete(remaining, result.Name)
 		if !fresh && len(remaining) > 0 && result.Verdict != check.VerdictPass && ctx.Err() == nil {
 			fresh = true
-			t.choose("Run remaining checks without saved passes", "an earlier check failed or could not supply evidence")
+			t.choose(remainingChecksAction, remainingChecksReason)
 		}
 		return fresh
 	}

@@ -1009,9 +1009,22 @@ func (f decisionFile) difference(g decisionFile) string {
 		return fmt.Sprintf("follow-up 1: no saved follow-up evidence, current run recorded %d decisions. Save new decisions on the original checkout before comparing", len(g.Follow))
 	}
 	if len(f.Follow) != len(g.Follow) {
+		// This decision follows the check that triggered it, not the other way around.
+		short, long := f.Follow, g.Follow
+		if len(short) > len(long) {
+			short, long = long, short
+		}
+		if len(long) == len(short)+1 && long[len(short)].Action == remainingChecksAction && long[len(short)].Why == remainingChecksReason {
+			if diff := changedCheckVerdict(f.Checks, g.Checks); diff != "" {
+				return diff
+			}
+		}
 		return fmt.Sprintf("follow-up %d missing or extra", min(len(f.Follow), len(g.Follow))+1)
 	}
 	if diff := firstEvent("page error", f.PageErrors, g.PageErrors); diff != "" {
+		return diff
+	}
+	if diff := changedCheckVerdict(f.Checks, g.Checks); diff != "" {
 		return diff
 	}
 	if diff := firstEvent("service check", f.Checks, g.Checks); diff != "" {
@@ -1019,6 +1032,24 @@ func (f decisionFile) difference(g decisionFile) string {
 	}
 	if f.Verdict != g.Verdict {
 		return "app result changed"
+	}
+	return ""
+}
+
+var checkObservation = regexp.MustCompile(`^(` + digest + `) (pass|fail|blocked) -?[0-9]+$`)
+
+// Never quote check names or arbitrary text from a recording.
+func changedCheckVerdict(saved, current []string) string {
+	for i := range min(len(saved), len(current)) {
+		if saved[i] == current[i] {
+			continue
+		}
+		a := checkObservation.FindStringSubmatch(saved[i])
+		b := checkObservation.FindStringSubmatch(current[i])
+		if a == nil || b == nil || a[1] != b[1] || a[2] == b[2] {
+			break
+		}
+		return fmt.Sprintf("service check %d: expected %s, got %s", i+1, a[2], b[2])
 	}
 	return ""
 }

@@ -18,6 +18,34 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
+func TestDecisionFileCheckBeforeRemainingChecks(t *testing.T) {
+	start := report.Decision{Action: "Prepare the app copy"}
+	fresh := report.Decision{Action: remainingChecksAction, Why: remainingChecksReason}
+	id := pathID("private@example.test")
+	last := pathID("contents") + " pass 0"
+	good := decisionFile{Follow: []report.Decision{start}, Checks: []string{id + " pass 0", last}}
+	missing := decisionFile{Follow: []report.Decision{start, fresh}, Checks: []string{id + " fail 1", last}}
+	offline := decisionFile{Follow: missing.Follow, Checks: []string{id + " blocked 2", last}}
+	require.Equal(t, "service check 1: expected pass, got fail", good.difference(missing))
+	require.Equal(t, "service check 1: expected pass, got blocked", good.difference(offline))
+	require.Equal(t, "service check 1: expected blocked, got pass", offline.difference(good))
+	require.Equal(t, "service check 1: expected fail, got blocked", missing.difference(offline))
+	require.Empty(t, offline.difference(offline))
+
+	changed := missing
+	changed.Follow = []report.Decision{fresh, start}
+	require.Equal(t, "follow-up 1 action or reason changed", good.difference(changed))
+	changed.Follow = []report.Decision{start, {Action: "Other"}}
+	require.Equal(t, "follow-up 2 missing or extra", good.difference(changed))
+	changed = missing
+	changed.Checks = good.Checks
+	require.Equal(t, "follow-up 2 missing or extra", good.difference(changed))
+	changed.Checks = []string{last, id + " fail 1"}
+	require.Equal(t, "follow-up 2 missing or extra", good.difference(changed))
+	changed.Checks = []string{id + " private@example.test 1", last}
+	require.Equal(t, "follow-up 2 missing or extra", changed.difference(good))
+}
+
 func TestDecisionFileSameScreenMissingWrite(t *testing.T) {
 	const private = "private@example.test"
 	w := env.WorkflowResult{Workflow: private}
