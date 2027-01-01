@@ -288,6 +288,7 @@ describe('the history of each check', {
       SELECT org_id, id, 5, ${'a'.repeat(40)}, 'a', 'main', full_name, 'merged', ${new Date(h.clock.now().getTime() - 60_000).toISOString()}
       FROM repositories WHERE org_id = ${org.orgId} AND full_name = ${repo}`
     const ask = async (project: string) => (await compare({ repository: repo, branch: 'b', pull_request: 6, project, checks: [workflow('fail')] })).body
+    await run(repo, { minute: 2, project: 'shop', state: 'incomplete', checks: [workflow('pass', 'selected')] })
     assert.equal((await ask('shop')).base?.source, 'merged')
     assert.equal((await ask('admin')).base, null)
   })
@@ -806,18 +807,21 @@ describe('the history of each check', {
   it('a hosted Tasks finish alone supplies the saved run with results but no output', async () => {
     const repo = repository('tasks')
     const envId = `env-tasks-${randomUUID().slice(0, 8)}`
+    await run(repo, { minute: 0, checks: [workflow('fail', 'unselected')] })
     const bearer = await jobOf(repo, 1)
     const id = await drove(repo, envId, 1, 0, bearer)
-    const checks = [
+    const outcomes = [
       { key: 'check|ledger', kind: 'check', name: 'ledger', result: 'fail' },
       { key: 'check|theme', kind: 'check', name: 'theme', result: 'pass' },
     ]
-    await run(repo, { minute: 1, envId, only: 'finished', token: bearer,
-      checks: checks.map((check) => ({ ...check, reason: 'private output' })) })
+    await run(repo, { minute: 1, envId, only: 'finished', token: bearer, state: 'incomplete',
+      checks: outcomes.map((check) => ({ ...check, reason: 'private output' })) })
     const saved = await changes({ runId: id })
-    assert.deepEqual(saved.results.sort((a: Sent, b: Sent) => a.key.localeCompare(b.key)), checks)
+    assert.deepEqual(saved.results.sort((a: Sent, b: Sent) => a.key.localeCompare(b.key)), outcomes)
     assert.deepEqual(saved.problems.map((p: Sent) => p.name), ['ledger'])
     assert.ok(!JSON.stringify(saved).includes('private output'))
+    const page = await checks(repo)
+    assert.equal(page.checks.find((c: Sent) => c.name === 'unselected').absent, false)
   })
 
   it('the row of the workflows a run drove leads to the run', async () => {

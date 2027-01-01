@@ -123,8 +123,11 @@ func taskSummary(run report.Run) *workload.CheckSummary {
 	for i := range history.Checks {
 		history.Checks[i].Reason = ""
 	}
-	if len(run.Unfinished) > 0 || len(run.Workflows) < run.Declared {
-		history.Complete = false
+	// Even Whole app omits merge-only findings. Never replace a full
+	// comparison baseline or imply that an unselected check was removed.
+	history.Complete = false
+	if history.Reason == "" {
+		history.Reason = "Tasks reports only the selected checks, not the full merge checks."
 	}
 	s := &workload.CheckSummary{Scope: run.Scope, Verdict: verdict, History: history}
 	s.Detail = fmt.Sprintf("Scope: %s. Tasks: %d. Checks: %d. Data rules: %d. Decisions: %d.", run.Scope, len(run.Workflows), len(run.Checks), len(run.Invariants), len(run.Decisions))

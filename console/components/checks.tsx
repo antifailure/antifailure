@@ -412,7 +412,7 @@ export function RunChanges({ of }: { of: { runId: string } | { pr: number; commi
                 <Empty title="Nothing new and nothing fixed">
                   {found.run.state === "complete"
                     ? "This run found no problem."
-                    : "This run did not reach its end, so it says nothing about most checks."}
+                    : found.run.reason ?? "This run did not reach its end, so it says nothing about most checks."}
                 </Empty>
                 {unanswered}
               </>

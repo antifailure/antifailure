@@ -171,6 +171,9 @@ func TestHostedTaskComparison(t *testing.T) {
 		results[c.Name] = c.Result
 	}
 	require.Equal(t, map[string]string{"ledger": "fail", "theme": "pass", "unknown": "none", "balance": "fail"}, results)
+	require.False(t, s.History.Complete)
+	require.Contains(t, s.History.Reason, "selected checks")
+	require.Contains(t, repeatTasks("app", nil), "create one")
 	require.Contains(t, repeatTasks("app", nil), "Whole app")
 	require.Contains(t, repeatTasks("change", nil), "This change")
 	require.Contains(t, repeatTasks("feature:profile", nil), "One feature and enter profile")
