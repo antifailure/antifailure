@@ -731,7 +731,9 @@ export class Session {
     });
     context.on('response', (r) => {
       if (options.reply && ['document', 'xhr', 'fetch'].includes(r.request().resourceType())) {
-        batch++;
+        // A write flushes earlier replies but does not separate two
+        // outstanding reads whose replies both arrive after it.
+        if (r.request().method() === 'GET') batch++;
         options.reply(r.request().method(), r.url(), r.status(), r.request().redirectedFrom()?.url(), started.get(r.request()) ?? batch);
       }
       if (r.status() >= 400) session.#noteLacking(r.request(), refusedByGate(r));
