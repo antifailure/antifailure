@@ -136,3 +136,13 @@ func TestHostedTasksDefaultToChange(t *testing.T) {
 	require.Contains(t, res.Detail, "could not be read")
 	require.NotContains(t, res.Detail, "private-branch")
 }
+
+func TestHostedTasksLeaveClaimedWorkloadsAlone(t *testing.T) {
+	plan, err := workload.Parse(workload.Request{Kind: "agents"})
+	require.NoError(t, err)
+	plan.RunID = "claimed-saved-run"
+	opts := workload.Options{Plan: plan}
+	hostedTasks(&opts, nil, nil, nil, "")
+	require.Nil(t, opts.Check)
+	require.Empty(t, plan.Scope)
+}

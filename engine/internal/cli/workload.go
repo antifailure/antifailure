@@ -157,7 +157,7 @@ When there is none, it starts one and removes it at the end.`),
 				BringUp:        bringUpIfNone(e, o, plan.Kind == workload.SQLWorkload),
 				Teardown:       teardown,
 			}
-			if kind == "agents" && runID == "" {
+			if kind == "agents" {
 				hostedTasks(&options, e, liveTarget{Orchestrator: o, getenv: e.Getenv, workingTree: branch == ""}, m, branch)
 			}
 			res, err := workload.Execute(work, options)
