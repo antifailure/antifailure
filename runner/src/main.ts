@@ -162,6 +162,10 @@ async function main(): Promise<number> {
     return 2;
   }
   const doc = parseJobDocument(raw);
+  if (doc.decisions && !doc.gate) {
+    process.stderr.write('Decision runs need the local network gate.\n');
+    return 2;
+  }
   useGate(doc.gate);
   mkdirSync(doc.artifacts, { recursive: true });
 

@@ -89,6 +89,7 @@ type checkOptions struct {
 // checked is what a run found, with what the report has no field for.
 type checked struct {
 	pathServices []local.Decision
+	pathStart    int
 	Run          report.Run
 	Plan         checkPlan
 	Profile      *change.Profile
@@ -437,6 +438,7 @@ func runPhases(
 	plan := out.Plan
 	tree := runTree{plan, run, m}
 	tree.start()
+	out.pathStart = len(run.Decisions)
 	// whole is a run that answers for the change. A run of named workflows does
 	// not, so nothing that judges the whole of it is asked.
 	whole := len(plan.Only) == 0

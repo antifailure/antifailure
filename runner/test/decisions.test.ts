@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ActionTree } from '../src/decisions.ts';
+import { ActionTree, DecisionPath } from '../src/decisions.ts';
 import { DeterministicPlanner, freshIdentity, type Planner, type Snapshot } from '../src/workflow.ts';
 
 const task = { name: 'profile', description: 'Save my profile.', expect: ['"saved"'] };
@@ -65,4 +65,21 @@ test('the runner can check a required radio button even when the adviser cannot'
   const action = await new ActionTree().next(task, { ...page, fields }, [], rules,
     { async next() { throw new Error('the adviser has no check action'); } });
   assert.equal(action.kind, 'check');
+});
+
+test('a new run compares reasons and stops before a changed action without saving answers', () => {
+  const saved = new DecisionPath();
+  const fill = { kind: 'fill', reason: 'known-field', field: /private/, value: 'secret', why: 'private' } as const;
+  assert.ok(saved.begin(task, 1));
+  saved.reply('GET', 'http://localhost:3000/profile?private', 200);
+  assert.ok(saved.choose(fill));
+  assert.doesNotMatch(JSON.stringify(saved.events), /private|secret|profile/);
+  for (const change of [{ reason: 'required-field' }, { field: /new/ }, { value: 'new' }]) {
+    const fresh = new DecisionPath(saved.events);
+    assert.ok(fresh.begin(task, 1));
+    fresh.reply('GET', 'http://localhost:5000/profile', 200);
+    assert.equal(fresh.choose({ ...fill, ...change }), 'value' in change);
+    assert.equal(fresh.choose(fill), false);
+    assert.equal(fresh.different, true);
+  }
 });
