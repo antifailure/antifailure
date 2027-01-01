@@ -207,6 +207,11 @@ async function runOneMobile(
 
   sink.agent(desc, 'connecting');
   const planner = job.planner ?? new DeterministicPlanner(freshIdentity(workflow.name));
+  const budget = platform.surface === 'android' ? workflow.maxMs : undefined;
+  const expired = () => budget !== undefined && Date.now() - started >= budget;
+  const checkTime = () => {
+    if (expired()) throw new Error('Android workflow exceeded budget.duration.');
+  };
   const limit = workflow.maxSteps ?? job.maxSteps ?? DEFAULT_MAX_STEPS;
 
   let session: WebDriverSession | undefined;
@@ -218,10 +223,11 @@ async function runOneMobile(
 
   try {
     session = await WebDriverSession.create(
-      { serverURL: job.serverURL },
+      { serverURL: job.serverURL, ...(budget === undefined ? {} : { timeoutMs: budget }) },
       platform.capabilities(),
-      job.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS,
+      Math.min(job.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS, budget ?? Infinity),
     );
+    checkTime();
     sink.agent(desc, 'live');
     // Every workflow starts from the application's launch state. See the
     // restart docstring on MobilePlatform for what happens without this.
@@ -242,11 +248,15 @@ async function runOneMobile(
     // passed only because the app happened to finish before the first read.
     // See runner/src/drivers/settle.ts.
     const opened = session;
-    const read = async () => mobileSnapshot(platform.parse(await opened.source()), platform.context());
+    const read = async () => {
+      checkTime();
+      return mobileSnapshot(platform.parse(await opened.source()), platform.context());
+    };
     const patience = new Patience(job.settle);
     let snapshot = (await patience.first(read)).snapshot;
 
     for (let step = 0; step < limit; step += 1) {
+      checkTime();
       // Android can still show the old buttons while a press takes effect.
       // Prefer the requested action to a generic one like Place order, and
       // let the screen settle instead of submitting the same action twice.
@@ -330,6 +340,7 @@ async function runOneMobile(
         break;
       }
 
+      checkTime();
       const element = await session.findElement(platform.locator(target));
       if (!element) {
         // The name was in the snapshot a moment ago and the element is not
@@ -343,6 +354,7 @@ async function runOneMobile(
         break;
       }
 
+      checkTime();
       if (action.kind === 'fill') {
         // Cleared first: sendKeys appends, so filling a field twice without
         // clearing produces a value nobody typed and a validation error that
@@ -376,7 +388,7 @@ async function runOneMobile(
     // A phone whose application crashed shows its home screen, so what comes of it is
     // nothing to press or an error of the driver's, and neither says crash. The driver
     // knows. One that is gone too cannot answer, and then nothing is said of the app.
-    if (launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
+    if (!expired() && launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
       && !MAY_END.test(pressed) && platform.ended && await stays(() => platform.ended!(session!).catch(() => false), [0, 1_000, 2_000, 3_000])) {
       outcome = {
         cause: 'application-error',
@@ -392,6 +404,9 @@ async function runOneMobile(
     if (session) await session.quit();
   }
 
+  if (expired()) {
+    outcome = { cause: 'budget-exhausted', detail: `Android reached its budget.duration of ${budget} ms.` };
+  }
   const attempt: Attempt = {
     cause: outcome.cause,
     detail: outcome.detail,

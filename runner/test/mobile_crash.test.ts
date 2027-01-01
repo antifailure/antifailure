@@ -30,6 +30,7 @@ interface Phone {
   readonly state: number;
   /** back is at which question the app runs again. */
   readonly back?: number;
+  readonly maxMs?: number;
 }
 
 /** phone runs one workflow that presses Pay. */
@@ -44,6 +45,7 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
       const answer = (value: unknown, status = 200) =>
         res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ value }));
       if (req.url === '/status') return answer({ ready: true });
+      if (req.url === '/session' && at.maxMs) return setTimeout(() => answer({ sessionId: 's' }), 150);
       if (req.url === '/session') return answer({ sessionId: 's' });
       if (req.url === '/session/s/element') {
         target = JSON.parse(body).value;
@@ -70,7 +72,7 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
     serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
     artifacts: mkdtempSync(join(tmpdir(), 'af-mob-crash-')),
     settle: { budgetMs: 200, quietMs: 10 },
-    workflows: [{ name: 'pay', description: `Press ${press} and see the order.`, expect: [expect] }],
+    workflows: [{ ...(at.maxMs ? { maxMs: at.maxMs } : {}), name: 'pay', description: `Press ${press} and see the order.`, expect: [expect] }],
   });
   return { ...r!.outcome, asked, clicks };
 }
@@ -145,4 +147,13 @@ test('Android presses the named button once even when the shop stays on screen',
 
   const visible = await phone(t, android, shop, after, 'Add another', '"Place order"');
   assert.deepEqual(visible.clicks, [android.locator('Add another').value]);
+});
+
+test('Android blocks a slow session instead of accepting a late result', async t => {
+  const result = await phone(t, android, ANDROID('Pay'), {
+    after: { source: ANDROID('Receipt') }, state: 4, maxMs: 50,
+  }, 'Pay', '"Receipt"');
+  assert.equal(result.verdict, 'blocked');
+  assert.equal(result.cause, 'budget-exhausted');
+  assert.deepEqual(result.clicks, []);
 });
