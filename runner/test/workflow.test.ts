@@ -744,3 +744,10 @@ test('a matching transaction can follow a past decline in payment history', () =
   assert.equal(changed(text + '\nNetwork error.'), true);
   assert.equal(changed(text.replace('Payment history', 'Checkout')), true);
 });
+
+test('retrying an older payment can produce a new decline', () => {
+  const task = { ...review, description: 'Click Retry.', expect: ['"Retry submitted"'] };
+  const opening = page({ text: 'Payment history\nYesterday: Payment pending', controls: ['Retry'] });
+  const result = page({ text: 'Payment history\nYesterday: Payment declined\nRetry submitted' });
+  assert.equal(newPlatformError(task, result, opening), true);
+});

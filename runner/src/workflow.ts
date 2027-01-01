@@ -635,12 +635,13 @@ export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Sn
   const original = new Set(opening.text.split(split).map(line => line.trim()));
   return page.text.split(split).some(line => {
     if (original.has(line.trim()) || !failureSentence(line)) return false;
-    // A history page can show a past decline alongside the requested transaction.
-    if (/\bpayment (failed|declined)\b/i.test(line)) {
-      const pastEntry = /^\s*(?:yesterday|last (?:week|month|year)|\d+ days? ago):\s*payment (failed|declined)\.?$/i.test(line.trim())
-        && /^\s*payment history\s*$/im.test(page.text);
-      if ((pastEntry || workflow.expect.some(e => /\bhistory\b/i.test(e)))
-          && judgeAll(workflow.expect, page.text) === 'met') return false;
+    // A dated payment can change status on Retry. Only allow past entries
+    // when opening history to read a heading or a completed transaction.
+    if (/\bpayment (failed|declined)\b/i.test(line) && !/\b(?:retry|try again)\b/i.test(workflow.description)
+        && !/^\s*payment history\s*$/im.test(opening.text) && /^\s*payment history\s*$/im.test(page.text)) {
+      const pastEntry = /^(?:yesterday|last (?:week|month|year)|\d+ days? ago):\s*payment (failed|declined)\.?$/i.test(line.trim());
+      const readingHistory = workflow.expect.some(e => /\bpayment (history|completed|succeeded)\b/i.test(e));
+      if (pastEntry && readingHistory && judgeAll(workflow.expect, page.text) === 'met') return false;
     }
     return !workflow.expect.some(e => {
       if (!expectsFailure(e)) return false;
