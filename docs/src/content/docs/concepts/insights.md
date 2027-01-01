@@ -279,13 +279,19 @@ codes.
 These rules read your migration and name statements that are risky on a real table.
 Each finding shows the table's row count. It also has a fixed identifier such as
 `LINT-004`, listed in the [lint findings reference](/docs/reference/lint-findings).
+Nobody uses a table yet while the file that creates it runs. So an index, a new column, a constraint
+or another type is no finding when the same file creates the table. This is so in a file of plain
+statements. When the file also has a function, a trigger, a `DO` block, a `SELECT`, a renamed table or
+a `COMMIT` before its end, the table counts as one in use. It does so too when the file changes rows
+and also locks a table in use, or points a foreign key to one, because that lock then lasts longer.
 
 | Rule | Why it matters | What to do |
 | --- | --- | --- |
 | **No `lock_timeout`** | If the statement waits for a lock, every later query on that table waits behind it. | Run `SET lock_timeout = '3s'` before the first statement, and retry the deploy if it fails. |
 | **NOT NULL column added with no default** | Postgres refuses it on a table with any rows. | Add it nullable, backfill in batches, then add the constraint `NOT VALID` and validate it separately. From Postgres 11 a constant `DEFAULT` also works and does not rewrite. |
 | **NOT NULL set on a column that already exists** | Reads every row while an `ACCESS EXCLUSIVE` lock blocks all use of the table. | Add `CHECK (col IS NOT NULL) NOT VALID`, run `VALIDATE CONSTRAINT` separately, then `SET NOT NULL`. Postgres 12 and later then skip the scan. |
-| **Column type change that rewrites the table** | Copies every row under an `ACCESS EXCLUSIVE` lock. `int` to `bigint` is the common case. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Column type change that rewrites the table** | Copies every row under an `ACCESS EXCLUSIVE` lock. `int` to `bigint` is the common case. When a `CHECK` names the column, Postgres reads every row again even if it keeps them. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Change that writes the whole table again** | A new `serial`, identity or `STORED` column has a value of its own in every row. Postgres writes the whole table again under an `ACCESS EXCLUSIVE` lock. | Add a plain column, set its default in a second statement, and fill the old rows in small steps. |
 | **Index built without `CONCURRENTLY`** | Blocks every insert, update and delete until the index is built. | `CREATE INDEX CONCURRENTLY`. It cannot run inside a transaction. If it fails, drop the invalid index and try again. |
 | **Index dropped without `CONCURRENTLY`** | Takes an `ACCESS EXCLUSIVE` lock on the table, and can wait a long time for it. | `DROP INDEX CONCURRENTLY`. It cannot run inside a transaction. |
 | **Index rebuilt without `CONCURRENTLY`** | `REINDEX` blocks writes to the table for the whole rebuild. | `REINDEX CONCURRENTLY`, from Postgres 12. If it fails, drop the index that ends in `_ccnew` and try again. |

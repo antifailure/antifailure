@@ -513,3 +513,26 @@ func TestShipped_ANewFileWithAnOldVersionIsNeverLeftOut(t *testing.T) {
 		})
 	}
 }
+
+// Every old file can count as pending: on a copy that holds only the tables of somebody else, with
+// a base branch that cannot be read, or after an old migration was edited. Production has the
+// tables of those files, so a change to them is judged as before.
+func TestShipped_ATableOfAnOlderFileIsInUse(t *testing.T) {
+	files := map[string]string{
+		"0001_docs.sql": "CREATE TABLE docs (id bigint PRIMARY KEY, org_id bigint, body text);\nCREATE INDEX docs_org ON docs (org_id);\n",
+		"0002_docs.sql": "SET lock_timeout = '3s';\nCREATE INDEX docs_body ON docs (body);\nALTER TABLE docs ALTER COLUMN body SET NOT NULL;\nALTER TABLE docs DROP COLUMN org_id;\n",
+	}
+	for name, full := range map[string]insights.Full{
+		"somebody else's table": tested(t, "foreign", "CREATE SCHEMA auth; CREATE TABLE auth.users (id uuid PRIMARY KEY);", files, nil, ""),
+		"an empty copy":         tested(t, "older", "", files, nil, ""),
+	} {
+		require.False(t, full.Rehearsal.Failed, full.Rehearsal.Error)
+		require.Len(t, full.Rehearsal.Pending, 2, name)
+		var rules []insights.Rule
+		for _, l := range full.Rehearsal.Lint {
+			require.Equal(t, "0002_docs.sql", l.Migration, name)
+			rules = append(rules, l.Rule)
+		}
+		require.Equal(t, []insights.Rule{insights.RuleIndexNotConcurrent, insights.RuleSetNotNull, insights.RuleTenantColumnRemoved}, rules, name)
+	}
+}

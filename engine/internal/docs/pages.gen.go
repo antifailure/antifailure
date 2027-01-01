@@ -1487,6 +1487,11 @@ An exploration that could not open the application, or whose persona could not
 sign in, reports ` + "`" + `blocked` + "`" + `, the same as a workflow would. Blocked is not a
 clean run: it means nobody looked.
 
+An exploration that came to a page the server answered with an error, HTTP 500 or
+above, reports ` + "`" + `blocked` + "`" + ` too and names the page, because nobody could look at what
+is behind it. A 502, 503 or 504 counts only when the page answers with an error again
+two seconds later. What it found on the other pages is kept.
+
 ## Reproducible from the seed
 
 Every choice an exploration makes comes from its seed. The same seed against an
@@ -1601,6 +1606,7 @@ see a person's patience.
 | ` + "`" + `unnamed_control` + "`" + ` | The page carries interactive elements with no accessible name, so neither a screen reader nor an agent can say what they do. |
 | ` + "`" + `slow_response` + "`" + ` | One step took longer than ` + "`" + `slow_ms` + "`" + ` allows. The reading and the threshold are both on the finding. |
 | ` + "`" + `unpressable_control` + "`" + ` | A control could not be pressed because another element covered it or the page would not let it be reached. It names the control and, when Playwright says so, what covers it. |
+| ` + "`" + `server_error` + "`" + ` | A page was answered with an error of the server, HTTP 500 or above, whatever the page shows. It names the control that led there. |
 | ` + "`" + `goal_unreached` + "`" + ` | The goal could not be reached: the control it names is broken, or everything was explored and no page mentions it. When neither is true, the goal is listed as not judged, with its missing words. |
 
 Each finding carries the page, the control where one element is responsible,
@@ -2225,13 +2231,19 @@ codes.
 These rules read your migration and name statements that are risky on a real table.
 Each finding shows the table's row count. It also has a fixed identifier such as
 ` + "`" + `LINT-004` + "`" + `, listed in the [lint findings reference](/docs/reference/lint-findings).
+Nobody uses a table yet while the file that creates it runs. So an index, a new column, a constraint
+or another type is no finding when the same file creates the table. This is so in a file of plain
+statements. When the file also has a function, a trigger, a ` + "`" + `DO` + "`" + ` block, a ` + "`" + `SELECT` + "`" + `, a renamed table or
+a ` + "`" + `COMMIT` + "`" + ` before its end, the table counts as one in use. It does so too when the file changes rows
+and also locks a table in use, or points a foreign key to one, because that lock then lasts longer.
 
 | Rule | Why it matters | What to do |
 | --- | --- | --- |
 | **No ` + "`" + `lock_timeout` + "`" + `** | If the statement waits for a lock, every later query on that table waits behind it. | Run ` + "`" + `SET lock_timeout = '3s'` + "`" + ` before the first statement, and retry the deploy if it fails. |
 | **NOT NULL column added with no default** | Postgres refuses it on a table with any rows. | Add it nullable, backfill in batches, then add the constraint ` + "`" + `NOT VALID` + "`" + ` and validate it separately. From Postgres 11 a constant ` + "`" + `DEFAULT` + "`" + ` also works and does not rewrite. |
 | **NOT NULL set on a column that already exists** | Reads every row while an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock blocks all use of the table. | Add ` + "`" + `CHECK (col IS NOT NULL) NOT VALID` + "`" + `, run ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` separately, then ` + "`" + `SET NOT NULL` + "`" + `. Postgres 12 and later then skip the scan. |
-| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common case. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common case. When a ` + "`" + `CHECK` + "`" + ` names the column, Postgres reads every row again even if it keeps them. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Change that writes the whole table again** | A new ` + "`" + `serial` + "`" + `, identity or ` + "`" + `STORED` + "`" + ` column has a value of its own in every row. Postgres writes the whole table again under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. | Add a plain column, set its default in a second statement, and fill the old rows in small steps. |
 | **Index built without ` + "`" + `CONCURRENTLY` + "`" + `** | Blocks every insert, update and delete until the index is built. | ` + "`" + `CREATE INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. If it fails, drop the invalid index and try again. |
 | **Index dropped without ` + "`" + `CONCURRENTLY` + "`" + `** | Takes an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock on the table, and can wait a long time for it. | ` + "`" + `DROP INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. |
 | **Index rebuilt without ` + "`" + `CONCURRENTLY` + "`" + `** | ` + "`" + `REINDEX` + "`" + ` blocks writes to the table for the whole rebuild. | ` + "`" + `REINDEX CONCURRENTLY` + "`" + `, from Postgres 12. If it fails, drop the index that ends in ` + "`" + `_ccnew` + "`" + ` and try again. |
@@ -2646,6 +2658,12 @@ used once, and forms are really submitted, both filled in and empty. Orders 17
 and 18 count as one place. It maps up to 60 states, eight steps deep, and inspects the
 20 nearest your change. The report says what was left out.
 
+A button that is disabled until its form is filled in is pressed when it can be. A
+"Save" that waits for something to be different gets one change: a name, a number, a
+box or a choice, and never a web address, a user name or the language. A form that has
+you type a name before it ends something is left alone. A button that nothing wakes up
+is named in the report.
+
 **Then it keeps going.** Something can work where you changed it and break
 something else, so it walks on from the change in every order: invite somebody,
 go back, open orders. There is no last flow, and it does not pretend there is.
@@ -2836,10 +2854,12 @@ The report says which of them it was.
 
 When no file that git tracks differs from the base, and there is no new one, no
 page is reached. In a pipeline this needs the name of the branch the change goes
-to. GitHub gives it for a pull request, in ` + "`" + `GITHUB_BASE_REF` + "`" + `. Elsewhere, set that
-variable to the target branch in the pipeline of the merge request, and only
-there, and fetch the branch. Without it the base would be a guess, and defects
-count as they do for any other change.
+to. It is known for a pull request on GitHub Actions, GitLab CI, Bitbucket
+Pipelines, Azure Pipelines and Jenkins. On another system, set ` + "`" + `AF_BASE_BRANCH` + "`" + ` to
+the target branch in the pipeline of the pull request, and only there.
+` + "`" + `GITHUB_BASE_REF` + "`" + ` still works for that too. The branch has to be fetched. Without
+the name the base would be a guess, and defects count as they do for any other
+change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
 
@@ -3310,7 +3330,11 @@ cannot see there that a state file came with the archive, so it believes that fi
 
 ## When two checkouts share a name
 
-An environment's name comes from the project name and the branch. Two clones of one
+An environment's name comes from the project name and the branch. A CI job for a pull
+request on GitLab, Bitbucket, Azure Pipelines or Jenkins uses ` + "`" + `pr:` + "`" + ` and the number, such
+as ` + "`" + `pr:42` + "`" + `, in place of the branch. No branch can have that name, because git allows no
+colon in one. On GitHub Actions, and in a GitLab job for a branch, the name stays that of
+the branch. ` + "`" + `AF_BRANCH` + "`" + ` sets another name for every command. Two clones of one
 project, or two projects with the same name, get the same name on the same branch.
 
 Each container, network and volume, each namespace on Kubernetes, and each branch in a
@@ -5386,6 +5410,11 @@ somebody can see it, rather than being a silence nobody chose.
 merge over. A migration that rewrites a table of four hundred rows
 is worth a line in the comment and is not worth stopping a release for.
 
+A task can pass although a page on its way answered with HTTP 500 or above. The report
+then names the page and asks you to look, because only you know whether the task was
+meant to meet that error. A page a task ends on is different: with such an answer the
+task fails.
+
 The report lists a page problem under **Older problems** when the same check
 finds it on that page on the target branch too. It does not count as a warning
 or affect the verdict.
@@ -5426,7 +5455,7 @@ the verdict.
 | ` + "`" + `migration_lock` + "`" + ` | How long a migration held locks on one table. Both figures are milliseconds, compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. ` + "`" + `fail_ms` + "`" + ` must not be below ` + "`" + `warn_ms` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | The migrations did not apply or the [record comparison](/docs/concepts/insights) found fewer records or fewer filled values in a column. |
 | ` + "`" + `migration_rewrite` + "`" + ` | Postgres reported rewriting a table, which copies every row under a lock nothing can read through. |
-| ` + "`" + `migration_lint` + "`" + ` | Any of the seventeen migration lint rules. The finding names the rule it broke. |
+| ` + "`" + `migration_lint` + "`" + ` | Any of the eighteen migration lint rules. The finding names the rule it broke. |
 | ` + "`" + `plan_regression` + "`" + ` | A query plan got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. |
 | ` + "`" + `query_regression` + "`" + ` | A statement runs more often, or slower, than the saved baseline did. Without a saved baseline, ` + "`" + `af ci` + "`" + ` compares how often it runs on the base branch. |
 | ` + "`" + `load_regression` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
@@ -6914,7 +6943,8 @@ producer did not say when it happened carries no ` + "`" + `occurred_at` + "`" +
 borrowing the sink's clock.
 
 ` + "`" + `org` + "`" + ` and ` + "`" + `actor` + "`" + ` come from ` + "`" + `AF_ORG` + "`" + ` and from ` + "`" + `AF_ACTOR` + "`" + `, falling back to
-` + "`" + `GITHUB_ACTOR` + "`" + ` on a GitHub Actions runner. Neither is invented when it is
+` + "`" + `GITHUB_ACTOR` + "`" + ` on a GitHub Actions runner and to ` + "`" + `GITLAB_USER_LOGIN` + "`" + ` in a GitLab
+job. Neither is invented when it is
 absent. The operating system user is never consulted: on a CI runner it is
 ` + "`" + `runner` + "`" + ` for everybody, which reads as an attribution and is not one.
 
@@ -11633,7 +11663,7 @@ Each check ends in one of three verdicts:
 | --- | --- | --- |
 | ` + "`" + `pass` + "`" + ` | The command exited with its ` + "`" + `expect_exit` + "`" + `, which is ` + "`" + `0` + "`" + ` unless set. | No. |
 | ` + "`" + `fail` + "`" + ` | The command exited with another status, or it ran past its ` + "`" + `timeout` + "`" + `. | Yes. The run fails with AF-AGT-026, exit code 8. |
-| ` + "`" + `blocked` + "`" + ` | The command could not start, so nothing was learned about the change. | No. It is reported, and it counts for nothing either way. |
+| ` + "`" + `blocked` + "`" + ` | The command could not run, because it is not installed, ran no tests, or ends by saying it could not reach Docker while ` + "`" + `af` + "`" + ` could not reach it either. Nothing was learned about the change. | It is no failure of the change, and it is no pass. The run fails with AF-AGT-007 unless ` + "`" + `policy.unevaluated` + "`" + ` is ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + `. If every check is blocked and there are no ` + "`" + `workflows` + "`" + `, ` + "`" + `policy.workflows_unverified` + "`" + ` has to be ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` too. |
 
 ` + "`" + `policy.check_failed` + "`" + ` decides what a ` + "`" + `fail` + "`" + ` does to the pull request. It
 defaults to ` + "`" + `fail` + "`" + `. Set it to ` + "`" + `warn` + "`" + ` to record a failing check without blocking
@@ -11745,8 +11775,8 @@ A result answered from a record is always shown as cached with when it ran.
 
 Reads are on by default on your own machine. They are off in CI, and when the run
 judges a pull request. CI is any of the usual markers, such as ` + "`" + `CI` + "`" + `, ` + "`" + `GITHUB_ACTIONS` + "`" + `
-or ` + "`" + `GITLAB_CI` + "`" + `, and a pull request is a run with ` + "`" + `GITHUB_BASE_REF` + "`" + ` set or a
-` + "`" + `pull_request` + "`" + ` event. Writes happen everywhere, so the next run on a branch can use
+or ` + "`" + `GITLAB_CI` + "`" + `, and a pull request is a run whose CI system names the branch it
+goes to, or a ` + "`" + `pull_request` + "`" + ` event. Writes happen everywhere, so the next run on a branch can use
 them. Set ` + "`" + `AF_CHECK_CACHE=1` + "`" + ` to turn reads on explicitly, including in CI. Only do
 that where the checks run code you trust. A check that runs as the same user can read
 the signing key, and then it can forge a pass. Set ` + "`" + `AF_CHECK_CACHE=0` + "`" + ` to turn reads
@@ -11776,8 +11806,8 @@ and a linter run over source. Leave them off anything else.
 **` + "`" + `check could not start: command not found` + "`" + `**
 
 The program named in ` + "`" + `command` + "`" + ` is not on the ` + "`" + `PATH` + "`" + ` of the machine running
-` + "`" + `af ci` + "`" + `. The check is ` + "`" + `blocked` + "`" + `, which means it counts for nothing. Install the
-program, or give its full path. A check runs the program directly, so ` + "`" + `npm` + "`" + `
+` + "`" + `af ci` + "`" + `. The check is ` + "`" + `blocked` + "`" + `, which means it says nothing about the change.
+Install the program, or give its full path. A check runs the program directly, so ` + "`" + `npm` + "`" + `
 must be installed for a Node check, and ` + "`" + `go` + "`" + ` for a Go one.
 
 **` + "`" + `inputs matched no files` + "`" + `**
@@ -13309,6 +13339,43 @@ This is the gate that works on a self-hosted runner, where GitHub's own rule
 buys you nothing: the Docker daemon, the registry login and the network are
 already on the machine, and self-hosted is the ordinary shape here because an
 environment needs a daemon and a golden.
+
+### On another CI system
+
+The policy also applies on GitLab CI, Bitbucket Pipelines, Azure Pipelines and
+Jenkins. They do not all tell a job the same about forks:
+
+| System | What the job is told | What counts as a fork |
+| --- | --- | --- |
+| GitLab CI | A merge request pipeline names the project the code comes from | Another project than the one the merge request goes to, or none named |
+| Bitbucket Pipelines | Nothing. Bitbucket starts no pipeline for a pull request from a fork | Nothing, because no such job runs |
+| Azure Pipelines | A pull request run says whether it is from a fork | A run that says yes or says nothing. A run that somebody starts by hand for ` + "`" + `refs/pull/<number>/merge` + "`" + ` says nothing |
+| Jenkins | A multibranch project names the fork in ` + "`" + `CHANGE_FORK` + "`" + `, when its branch source reports one | A pull request with ` + "`" + `CHANGE_FORK` + "`" + `. One without it counts as your own |
+
+On Jenkins, two things are yours to set up:
+
+- **Look at whether your branch source reports forks.** Open a pull request from a
+  fork and print ` + "`" + `CHANGE_FORK` + "`" + ` in the job. If it is empty, remove the behaviour that
+  discovers pull requests from forks from the branch source, or set ` + "`" + `CHANGE_FORK` + "`" + `
+  to the name of the fork yourself.
+- **Do not build forks in a job that is not part of a multibranch project.** Such a
+  job has no ` + "`" + `CHANGE_ID` + "`" + `, so Antifailure sees no pull request there and the policy
+  does not apply.
+
+The label cannot approve a pull request there, because none of these systems tells
+a job which commit the label was given to. With ` + "`" + `label` + "`" + `, the check stays red. To
+have the code checked, look at it and push its commits to a branch of your own
+repository.
+
+The policy is read from the target branch that the job fetched from the repository
+the pull request goes to. When that branch is not in the checkout, the policy is
+` + "`" + `label` + "`" + `. It is also ` + "`" + `label` + "`" + ` when a GitLab pipeline runs in the fork's project, because
+` + "`" + `origin` + "`" + ` is the fork there.
+
+On Jenkins, Antifailure compares the address of ` + "`" + `origin` + "`" + ` with the address of the pull
+request. When it cannot tell that both are the same repository, the policy is ` + "`" + `label` + "`" + `
+too. That is always so for Azure Repos, and for a GitLab that is served below a path
+and cloned over ssh.
 
 ### The policy is read from the base branch
 
@@ -15702,6 +15769,24 @@ provider to ` + "`" + `capture` + "`" + ` in the [network rules](/docs/concepts/
 A workflow always names a test user. For a public page, use one with ` + "`" + `login: none` + "`" + `. No
 account is created for it.
 
+### How a sign in is judged
+
+A field is found by its label, its placeholder, its title or its ` + "`" + `name` + "`" + `. A form with a
+label and a button such as *Sign in* or *Continue* is tried before one that only asks
+for an address.
+
+A sign in is refused in two cases:
+
+- The server answered the request that carried the password or the code with a status from
+  400 to 499, and the form is still there after a real wait.
+- The page where the workflow starts leads to the same sign in form again.
+
+In every other case the words on the page decide, such as *Sign out*, *Dashboard* or
+*Invalid password*. When the form is still there although a word says that the user is signed
+in, the report says so. A workflow that starts on the page with the sign in form is judged by
+the words alone, so it can test what a refused sign in looks like. So is one whose user is
+shown a page with a word such as *Sign out* after the button was pressed.
+
 ### ` + "`" + `sign_in_path` + "`" + `
 
 The agent looks for a sign in form where the workflow starts, then in the usual places. If
@@ -15759,6 +15844,16 @@ auth:
       plan: subscription_tier
     timestamps: [created_at, updated_at]
 ` + "`" + "`" + "`" + `
+
+A new user needs a value in every column that your table requires. When the database refuses
+the user because one is missing, Antifailure fills in what it can tell from the column's name:
+the test user's name for ` + "`" + `name` + "`" + ` or ` + "`" + `username` + "`" + `, ` + "`" + `0` + "`" + ` for a counter, the current time for
+` + "`" + `created_at` + "`" + ` and the like, and ` + "`" + `false` + "`" + ` for a yes or no. A column such as ` + "`" + `is_active` + "`" + ` gets
+` + "`" + `true` + "`" + `, so that the user can sign in. Your defaults and triggers come first.
+
+Any other required column stops the run, and the message names it. Examples are a second
+password column, ` + "`" + `can_sign_in` + "`" + `, the end of a trial, or the key of a row in another table. Write its value
+under ` + "`" + `attributes` + "`" + `, or create the users with a command of your own and ` + "`" + `adapter: seed` + "`" + `.
 
 Passwords are hashed with bcrypt at cost 10. If your app has password rules, state them so
 the generated password fits:
@@ -27563,7 +27658,7 @@ antifailure.yaml requires {dimension} to match production, but it could not be m
 
 Nothing ran, because of the fork policy on the base branch. {detail}
 
-**What to do.** Add the antifailure:allow label to the pull request, or change github.fork_policy on the base branch.
+**What to do.** On GitHub, add the antifailure:allow label to the pull request. On another host, push its commits to a branch of your own repository. You can also change github.fork_policy on the base branch.
 
 | | |
 | --- | --- |
@@ -28836,6 +28931,7 @@ on the insights page, beside the rest of what a rehearsal measures.
 | ` + "`" + `LINT-020` + "`" + ` | ` + "`" + `broad_grant` + "`" + ` | Table privilege granted to PUBLIC, anon or authenticated. |
 | ` + "`" + `LINT-021` + "`" + ` | ` + "`" + `tenant_column_removed` + "`" + ` | Tenant scoping column dropped. |
 | ` + "`" + `LINT-022` + "`" + ` | ` + "`" + `db_role_privilege_broadened` + "`" + ` | Role given SUPERUSER, BYPASSRLS or CREATEROLE. |
+| ` + "`" + `LINT-023` + "`" + ` | ` + "`" + `rewrites_table` + "`" + ` | Change that writes the whole table again. |
 `,
 	"reference/manifest.md": `---
 title: Manifest reference
@@ -29244,8 +29340,12 @@ policy is read from the base branch, not from the pull request.
 ### ` + "`" + `check_failed` + "`" + `
 
 The [` + "`" + `policy` + "`" + `](#policy) key that decides what a failing check does. It defaults
-to ` + "`" + `fail` + "`" + `, and takes ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `fail` + "`" + `. A check that timed out or could
-not start is ` + "`" + `blocked` + "`" + ` and never reaches this key.
+to ` + "`" + `fail` + "`" + `, and takes ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `fail` + "`" + `. A check that timed out is a
+failure. One that could not start or that ran no tests is ` + "`" + `blocked` + "`" + `, and
+` + "`" + `unevaluated` + "`" + ` decides what that does. If every check is blocked and there are no
+` + "`" + `workflows` + "`" + `, ` + "`" + `workflows_unverified` + "`" + ` decides too. A command that ends by
+saying it could not reach Docker is ` + "`" + `blocked` + "`" + ` only when ` + "`" + `af` + "`" + ` cannot reach Docker
+either. Otherwise, and when it reports anything after that, it is a failure.
 
 ## ` + "`" + `desktop` + "`" + `
 
@@ -29576,7 +29676,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | The migrations did not apply to a branch of the golden. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `warn` + "`" + ` | Postgres rewrote a table. |
 | ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `fail` + "`" + ` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. ` + "`" + `ignore` + "`" + ` drops both. |
-| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the seventeen migration lint rules. |
+| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the eighteen migration lint rules. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A query plan got worse. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A statement runs more often or slower than the baseline. |
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
@@ -29585,7 +29685,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `cleanup` + "`" + ` | ` + "`" + `fail` + "`" + ` | Teardown left a resource behind. |
 | ` + "`" + `workflows_unverified` + "`" + ` | ` + "`" + `fail` + "`" + ` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
 | ` + "`" + `coverage` + "`" + ` | ` + "`" + `level: warn` + "`" + `, no ` + "`" + `min_ratio` + "`" + ` | How the route coverage report counts against the check. It only ever raises a finding when ` + "`" + `min_ratio` + "`" + ` is set and the share of routes the run exercised is below it. Without ` + "`" + `min_ratio` + "`" + ` the report is shown and nothing fails. |
-| ` + "`" + `check_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | A check exited with a status other than its ` + "`" + `expect_exit` + "`" + `. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. |
+| ` + "`" + `check_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | A check exited with a status other than its ` + "`" + `expect_exit` + "`" + `. A check that could not run is blocked and is never counted here. One that timed out is a failure and is counted. |
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `fail` + "`" + ` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant with ` + "`" + `must_happen` + "`" + ` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
 | ` + "`" + `invariant_healed` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant was broken for a while during the workflows and held again after them. One with ` + "`" + `always` + "`" + ` fails instead, whatever this says. |
@@ -29846,8 +29946,9 @@ fork's pull request carries its own copy of it: reading the setting from there
 would let anybody lift their own restriction. With ` + "`" + `label` + "`" + `, ` + "`" + `af ci` + "`" + ` exits ` + "`" + `9` + "`" + `
 until the label is there. With ` + "`" + `never` + "`" + ` it exits ` + "`" + `0` + "`" + ` having tested nothing, so a
 fork's pull request is not protected by the check. A checkout that does not carry
-the base branch falls back to ` + "`" + `label` + "`" + ` and says so. See
-[Forks](/docs/guides/github#forks).
+the base branch falls back to ` + "`" + `label` + "`" + ` and says so. The policy also applies on
+GitLab CI, Bitbucket Pipelines, Azure Pipelines and Jenkins, where the label cannot
+approve a pull request. See [Forks](/docs/guides/github#forks).
 
 The control plane applies ` + "`" + `label` + "`" + ` behaviour to every repository regardless of
 what this says, and cannot do otherwise, for the reason two paragraphs down. Its
@@ -30152,7 +30253,8 @@ No tool has an argument that can:
 - choose which runner program to start
 
 Unknown arguments are refused. Every tool works on the branch checked out where
-the server started. ` + "`" + `teardown_environment` + "`" + ` takes a ` + "`" + `branch` + "`" + `, but only to confirm
+the server started. In a CI job that can be
+[the name of a pull request](/docs/concepts/journal#when-two-checkouts-share-a-name). ` + "`" + `teardown_environment` + "`" + ` takes a ` + "`" + `branch` + "`" + `, but only to confirm
 that one, and any other name is refused.
 
 In a pull request job for a fork that ` + "`" + `github.fork_policy` + "`" + ` does not allow, every
@@ -31617,7 +31719,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A load threshold from the load block being exceeded. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `masking` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The environment's own branch read back with something in it that still parses as real data. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A migration that did not apply to a branch with production's shape in it. A migration that fails here is one that would have failed in production. Defaults to ` + "`" + `fail` + "`" + `. |
-| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the seventeen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the eighteen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `migration_lock` + "`" + ` | object | no | How long a migration may hold locks on a table. Both figures are compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement Postgres reported as rewriting a table, which copies every row under a lock nothing can read through. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change. Defaults to ` + "`" + `warn` + "`" + `. |

@@ -1782,7 +1782,7 @@ var catalog = map[Code]Entry{
 		Code:      AFGH003,
 		Area:      "GH",
 		Message:   "Nothing ran, because of the fork policy on the base branch. {detail}",
-		NextStep:  "Add the antifailure:allow label to the pull request, or change github.fork_policy on the base branch.",
+		NextStep:  "On GitHub, add the antifailure:allow label to the pull request. On another host, push its commits to a branch of your own repository. You can also change github.fork_policy on the base branch.",
 		Docs:      "getting-started/pull-requests",
 		Retryable: false,
 		ExitCode:  ExitPolicyDenied,

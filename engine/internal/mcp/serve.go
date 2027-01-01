@@ -118,6 +118,7 @@ func (b *binder) bind(ctx context.Context) (string, error) {
 	}
 	b.db = db
 	*b.store = *NewStore(db, b.cfg.Clock)
+	found.Getenv = b.cfg.Getenv
 	*b.project = *found
 
 	settled, running, err := b.store.RecoverInterruptedReporting(ctx)
@@ -316,7 +317,7 @@ func (f *orchestratorFactory) refused() error {
 // it impossible for a call to point an experiment at a different repository,
 // a different database or a weaker policy.
 func (f *orchestratorFactory) build() (*env.Orchestrator, error) {
-	branch, err := currentBranch(f.project.Root)
+	branch, err := f.project.Branch()
 	if err != nil {
 		return nil, err
 	}

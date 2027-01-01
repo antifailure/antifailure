@@ -498,6 +498,11 @@ function driveThroughAPipe(
     // Type the input, then close stdin so a program waiting on end of input
     // proceeds. Written after the handlers are attached so no early output is
     // missed.
+    //
+    // A program that ends before it has read its input closes the pipe under the
+    // writing. Nobody listened for that, so it ended the whole runner, and every
+    // result of the run was lost. What the program did is judged when it closes.
+    child.stdin?.on('error', () => undefined);
     for (const line of workflow.input ?? []) {
       child.stdin?.write(line + '\n');
       record(`Type ${JSON.stringify(line)}`, 'input');

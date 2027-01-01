@@ -24,7 +24,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fromAndroid } from './axsource.ts';
-import { isPlayable, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
+import { isPlayable, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
 import type { SurfaceDriver } from './driver.ts';
 import type { AxLocation, AxNode } from './ax.ts';
 import type { Locator, WebDriverSession } from './webdriver.ts';
@@ -103,6 +103,10 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
 
     async record(into: string): Promise<Recorder | undefined> {
       return startRecording(target.serial, `${into}.mp4`);
+    },
+
+    async ended(session: WebDriverSession): Promise<boolean> {
+      return await session.execute('mobile: queryAppState', [{ appId: target.appPackage }]) === NOT_RUNNING;
     },
 
     async restart(session: WebDriverSession): Promise<void> {

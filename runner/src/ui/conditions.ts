@@ -8,7 +8,7 @@
 import type { Locator, Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { freshIdentity, identityValueFor } from '../workflow.ts';
-import { click, controls, find, waiting } from './control.ts';
+import { awake, click, find, orAsleep, StaysOff, waiting, type Control } from './control.ts';
 import { offline } from './kept.ts';
 import { PageSilent, unlessSilent } from './limit.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
@@ -25,6 +25,11 @@ export interface PageState {
   /** waits is where on the page something still loads. */
   readonly waits?: readonly string[];
   readonly fields: Readonly<Record<string, string>>;
+  /** again is the names of the fields for a password or a code that works once. Typing
+   *  them again is what a careful page asks for. */
+  readonly again?: readonly string[];
+  /** long is the names of the ones people write a text in. */
+  readonly long?: readonly string[];
 }
 export interface ActionState {
   /** name is the control pressed, or undefined for simply opening the page. */
@@ -95,7 +100,7 @@ export function judgeUnderFailure(healthy: PageState, act: ActionState, what: st
   // Beside whichever of those held, because losing what somebody typed is a
   // second thing done to them and has its own fix.
   if (act.name && !act.hung && !saysSuccess(appeared)) {
-    const lost = Object.entries(before.fields).filter(([k, v]) => v !== '' && after.fields[k] === '').map(([k]) => k);
+    const lost = Object.entries(before.fields).filter(([k, v]) => v !== '' && !before.again?.includes(k) && after.fields[k] === '').map(([k]) => k);
     if (lost.length > 0) add('lost_input', `${said} failed because ${what}, and what was typed in ${lost.map((l) => `"${l}"`).join(', ')} is gone.`, 'Keep the form as it was until the request succeeds.');
   }
   return out;
@@ -107,18 +112,20 @@ function line(text: string, is: (t: string) => boolean): string {
 
 export async function readState(pw: PWPage): Promise<PageState> {
   const got = await pw.evaluate(() => {
-    const fields: Record<string, string> = {};
+    const fields: Record<string, string> = {}; const again: string[] = []; const long: string[] = [];
     for (const e of document.querySelectorAll<HTMLInputElement>('input, textarea, select')) {
       if (/^(hidden|submit|button|file|image)$/.test(e.type) || !e.checkVisibility()) continue;
       const name = (e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? e.placeholder ?? e.name ?? '').trim();
       // A ticked box is an answer like any other, and so is a choice in a list.
       if (name) fields[name] = /^(?:checkbox|radio)$/.test(e.type) ? (e.checked ? 'chosen' : '') : e.value;
+      if (name && (e.type === 'password' || e.autocomplete === 'one-time-code')) again.push(name);
+      if (name && e.tagName === 'TEXTAREA') long.push(name);
     }
     // The place in letters, because a number in a place is taken for a count.
     const place = (e: Element): string => { const up: string[] = []; for (let c: Element | null = e; c && c !== document.body && up.length < 8; c = c.parentElement) up.unshift(`${c.tagName.toLowerCase()}-${[...(c.parentElement?.children ?? [])].indexOf(c).toString(2).replace(/0/g, 'o').replace(/1/g, 'l')}`); return `something that loads\n${up.join(' ')}`; };
     const waits = [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"]:not([aria-valuenow]), [class*="spinner" i], [class*="skeleton" i]')]
       .filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 0).map(place);
-    return { text: document.body.innerText, busy: waits.length > 0, waits, fields };
+    return { text: document.body.innerText, busy: waits.length > 0, waits, fields, again, long };
   }).catch(unlessSilent({ text: '', busy: false, fields: {} }));
   return { url: pw.url(), ...got };
 }
@@ -217,7 +224,7 @@ export async function fail(page: Watched, condition: NetworkCondition): Promise<
 
 async function doables(pw: PWPage): Promise<Doable[]> {
   const out: Doable[] = [];
-  for (const c of await controls(pw)) if (c.role !== 'link' && c.name.length < 60 && !out.some((o) => o.name === c.name)) out.push({ name: c.name, form: c.form });
+  for (const c of await orAsleep(pw)) if (c.role !== 'link' && c.name.length < 60 && !out.some((o) => o.name === c.name)) out.push({ name: c.name, form: c.form || c.waits === true });
   return out;
 }
 
@@ -295,6 +302,73 @@ export async function fillForm(pw: PWPage, seed: string): Promise<string[]> {
   // Still waiting with every field filled in, so it is waiting for a choice.
   if (await pw.locator('button:disabled:visible, input[type="submit"]:disabled:visible').count() > 0) await tickOne(pw);
   return late;
+}
+
+/** WANTED is what a form wants to see typed before it ends something. */
+const WANTED = /\b(?:re)?(?:type|enter|write) (?:in )?["\u201c\u2018'`]?(.{1,80}?)["\u201d\u2019'`]? (?:(?:below|here|again|in (?:the|this) (?:box|field)) )?to (?:confirm|delete|close|proceed|continue)\b/i;
+
+/** RIGHTS is what decides who may do what. Saved with another value it can lock the very
+ *  person out who is looking at the application, and every page after that refuses them. */
+const RIGHTS = /(?<![a-z])(?:roles?|permissions?|access|status|plans?|passwords?|sso|single sign[- ]?on|mfa|2fa|two[- ]?(?:factor|step)|admin(?:istrator)?|owner)(?![a-z])/i;
+
+/** changeable marks what can be made different in the form of a button, the plainest
+ *  first: a text, a number, a box, a choice. Not what a page or a person is found by,
+ *  nor what would turn the whole application around, take a right from somebody or end
+ *  something, and nothing at all in a form that wants something typed before it ends
+ *  something. A box is ticked and never cleared, because a tick can be what keeps people safe. */
+async function changeable(pw: PWPage, want: Pick<Control, 'name'> & Partial<Pick<Control, 'role' | 'nth'>>): Promise<{ readonly at: string; readonly how: 'text' | 'number' | 'tick' | 'choose'; readonly value: string }[]> {
+  const some = await pw.evaluate(({ want, wanted }) => {
+    const af = (window as unknown as { __af: { list(): { e: HTMLElement; c: Control }[] } }).__af;
+    const same = af.list().filter((x) => x.c.name === want.name && (want.role ? x.c.role === want.role : x.c.role !== 'link'));
+    const e = (same.find((x) => x.c.nth === (want.nth ?? 0)) ?? same[0])?.e as HTMLButtonElement | undefined; if (!e) return [];
+    // What was marked for another form of this page is not meant any more.
+    for (const old of document.querySelectorAll('[data-af-change]')) old.removeAttribute('data-af-change');
+    const SOME = 'input, select, textarea'; let around: Element | null = e.type === 'submit' ? e.form : null;
+    for (let c = e.parentElement; !around && c && c !== document.body; c = c.parentElement) if (c.querySelector(SOME)) around = c;
+    const out: { at: string; how: 'text' | 'number' | 'tick' | 'choose'; value: string; rank: number; says: string }[] = [];
+    for (const f of around?.querySelectorAll<HTMLInputElement | HTMLSelectElement>(SOME) ?? []) {
+      if (f.matches(':disabled, [readonly]') || !f.checkVisibility({ visibilityProperty: true })) continue;
+      const says = [...[...(f.labels ?? [])].map((l) => l.textContent), f.getAttribute('aria-label'), f.getAttribute('placeholder'), f.name, f.id].filter(Boolean).join(' ').replace(/\s+/g, ' ');
+      if (new RegExp(wanted, 'i').test(`${says} ${around!.textContent?.replace(/\s+/g, ' ') ?? ''}`)) return [];
+      if (/\b(?:slug|sub-?domain|domain|handle|user ?name|login|path|key|token|host|repo\w*|language|lang|locale|region|time ?zone|currency|theme|(?:web|site|page) ?(?:address|url)|url|id)\b/i.test(says)) continue;
+      const at = `c${out.length}`; let one: Omit<(typeof out)[number], 'at' | 'says'> | undefined; let chosen = '';
+      if (f instanceof HTMLSelectElement) { const other = [...f.options].find((o) => !o.selected && !o.disabled && o.value !== ''); if (other) { one = { how: 'choose', value: other.value, rank: 3 }; chosen = `${other.label} ${other.value}`; } }
+      else if (f.type === 'number' || f.type === 'range') { if (f.type === 'number') one = { how: 'number', value: String(Number(f.value || 1) + (f.max !== '' && Number(f.value) >= Number(f.max) ? -1 : 1)), rank: 1 }; }
+      else if (f.type === 'checkbox' && !f.checked) one = { how: 'tick', value: '', rank: 2 };
+      // The same letter comes and goes, or a name grows by one with every check.
+      else if (/^(?:text|search|textarea)$/.test(f.type)) one = { how: 'text', value: /\S2$/.test(f.value) ? f.value.slice(0, -1) : `${f.value}2`, rank: 0 };
+      if (!one) continue;
+      f.setAttribute('data-af-change', at); out.push({ at, ...one, says: `${says} ${chosen}` });
+    }
+    return out;
+  }, { want: { name: want.name, ...(want.role ? { role: want.role } : {}), ...(want.nth === undefined ? {} : { nth: want.nth }) }, wanted: WANTED.source });
+  // "accessLevel" and "user_role" are names in the code of a page, and say it in two words.
+  const words = (says: string) => says.replace(/([a-z])(?=[A-Z])/g, '$1 ').replace(/_/g, ' ');
+  return some.filter((f) => !destructive(words(f.says)) && !RIGHTS.test(words(f.says))).sort((a, b) => a.rank - b.rank).slice(0, 4).map(({ at, how, value }) => ({ at, how, value }));
+}
+
+/** ready fills in the form a button belongs to and waits until the button can be
+ *  pressed. Many cannot before everything is typed. "Save" often cannot before
+ *  something is different from what was saved, so then one thing is changed. It answers
+ *  whether the button is on, and with which forms were late, as fillForm does. */
+export async function ready(pw: PWPage, want: Pick<Control, 'name'> & Partial<Pick<Control, 'role' | 'nth'>>, seed: string): Promise<{ readonly on: boolean; readonly late: readonly string[] }> {
+  const late = await fillForm(pw, seed);
+  // Not there at all is for whoever looks for it next to say.
+  const on = async (patience: number): Promise<boolean> => {
+    for (const began = Date.now(); ; await pw.waitForTimeout(50)) {
+      if (await awake(pw, want) !== false) return true;
+      if (Date.now() - began > (waiting(pw) ? 4_000 : patience)) return false;
+    }
+  };
+  if (await on(1_000)) return { on: true, late };
+  for (const c of await changeable(pw, want)) {
+    const f = pw.locator(`[data-af-change="${c.at}"]`);
+    try {
+      if (c.how === 'choose') await f.selectOption(c.value, { timeout: 1_500 }); else if (c.how === 'tick') await f.click({ timeout: 1_500 }); else await f.fill(c.value, { timeout: 1_500 });
+    } catch (e) { if (e instanceof PageSilent) throw e; continue; }
+    if (await on(300)) return { on: true, late };
+  }
+  return { on: false, late };
 }
 
 export interface ConditionRun {
@@ -384,7 +458,7 @@ export async function runCondition(o: ConditionRun): Promise<Reading> {
   const presses = chosen.map((c) => visit(async (p) => {
     try {
       await go(p.pw); await settle(p.pw);
-      if (c.form) await fillForm(p.pw, o.seed);
+      if (c.form && !(await ready(p.pw, { name: c.name }, o.seed)).on) { missing.push(`The form with "${c.name}" on ${o.url} was never sent, because ${new StaysOff(c.name).message}, so it was not judged while ${what}.`); return; }
       const before = await readState(p.pw);
       const broke = await fail(p, o.condition);
       p.watch.did(`pressing "${c.name}"`);

@@ -405,8 +405,12 @@ policy is read from the base branch, not from the pull request.
 ### `check_failed`
 
 The [`policy`](#policy) key that decides what a failing check does. It defaults
-to `fail`, and takes `ignore`, `warn` or `fail`. A check that timed out or could
-not start is `blocked` and never reaches this key.
+to `fail`, and takes `ignore`, `warn` or `fail`. A check that timed out is a
+failure. One that could not start or that ran no tests is `blocked`, and
+`unevaluated` decides what that does. If every check is blocked and there are no
+`workflows`, `workflows_unverified` decides too. A command that ends by
+saying it could not reach Docker is `blocked` only when `af` cannot reach Docker
+either. Otherwise, and when it reports anything after that, it is a failure.
 
 ## `desktop`
 
@@ -737,7 +741,7 @@ refused at the line rather than treated as the weakest one.
 | `migration_failed` | `fail` | The migrations did not apply to a branch of the golden. |
 | `migration_rewrite` | `warn` | Postgres rewrote a table. |
 | `rolling_compatibility` | `fail` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. `ignore` drops both. |
-| `migration_lint` | `warn` | Any of the seventeen migration lint rules. |
+| `migration_lint` | `warn` | Any of the eighteen migration lint rules. |
 | `plan_regression` | `warn` | A query plan got worse. |
 | `query_regression` | `warn` | A statement runs more often or slower than the baseline. |
 | `load_regression` | `warn` | A threshold from the `load` block was exceeded. |
@@ -746,7 +750,7 @@ refused at the line rather than treated as the weakest one.
 | `cleanup` | `fail` | Teardown left a resource behind. |
 | `workflows_unverified` | `fail` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
 | `coverage` | `level: warn`, no `min_ratio` | How the route coverage report counts against the check. It only ever raises a finding when `min_ratio` is set and the share of routes the run exercised is below it. Without `min_ratio` the report is shown and nothing fails. |
-| `check_failed` | `fail` | A check exited with a status other than its `expect_exit`. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. |
+| `check_failed` | `fail` | A check exited with a status other than its `expect_exit`. A check that could not run is blocked and is never counted here. One that timed out is a failure and is counted. |
 | `unevaluated` | `fail` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
 | `must_happen` | `warn` | An invariant with `must_happen` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
 | `invariant_healed` | `warn` | An invariant was broken for a while during the workflows and held again after them. One with `always` fails instead, whatever this says. |
@@ -1007,8 +1011,9 @@ fork's pull request carries its own copy of it: reading the setting from there
 would let anybody lift their own restriction. With `label`, `af ci` exits `9`
 until the label is there. With `never` it exits `0` having tested nothing, so a
 fork's pull request is not protected by the check. A checkout that does not carry
-the base branch falls back to `label` and says so. See
-[Forks](/docs/guides/github#forks).
+the base branch falls back to `label` and says so. The policy also applies on
+GitLab CI, Bitbucket Pipelines, Azure Pipelines and Jenkins, where the label cannot
+approve a pull request. See [Forks](/docs/guides/github#forks).
 
 The control plane applies `label` behaviour to every repository regardless of
 what this says, and cannot do otherwise, for the reason two paragraphs down. Its

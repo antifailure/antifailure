@@ -1261,7 +1261,7 @@
       "area": "GH",
       "areaName": "GitHub",
       "message": "Nothing ran, because of the fork policy on the base branch. {detail}",
-      "resolution": "Add the antifailure:allow label to the pull request, or change github.fork_policy on the base branch.",
+      "resolution": "On GitHub, add the antifailure:allow label to the pull request. On another host, push its commits to a branch of your own repository. You can also change github.fork_policy on the base branch.",
       "docs": "https://antifailure.dev/docs/getting-started/pull-requests",
       "retryable": false,
       "exitCode": 6,

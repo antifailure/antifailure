@@ -85,6 +85,23 @@ func TestHistory_EachHostIsAProblemOfItsOwn(t *testing.T) {
 	require.Contains(t, byKey(h), "finding|egress_surprise|b.example")
 }
 
+// A table can have a comma in its name. It is one problem, and its place is the name
+// itself: the quotes around it are only for reading.
+func TestHistory_ATableWithACommaInItsNameIsOneProblem(t *testing.T) {
+	t.Parallel()
+	r := report.Run{Findings: []report.Finding{{
+		Rule: "migration_rewrite", Level: report.LevelWarn,
+		Where: coverage.Names([]string{"customers", "lines, old", `say "hi"`, "two words"}),
+	}}}
+	var places []string
+	for _, c := range r.History(report.HistoryOptions{Policy: allOn}).Checks {
+		if c.Name == "migration_rewrite" {
+			places = append(places, c.Place)
+		}
+	}
+	require.ElementsMatch(t, []string{"customers", "lines, old", `say "hi"`, "two words"}, places)
+}
+
 func TestHistory_AProblemWithSeveralHostsNamesTheOneItIsAbout(t *testing.T) {
 	const where = "a.example, b.example"
 	for _, c := range []struct {
