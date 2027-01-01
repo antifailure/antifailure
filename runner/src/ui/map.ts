@@ -14,12 +14,13 @@
 // Forms are really submitted, filled and empty. That is safe here and nowhere
 // else, because what is being driven is a copy made for this run.
 
-import type { Page as PWPage } from 'playwright';
+import type { Page as PWPage, Request } from 'playwright';
 import { destructive, otherwise } from '../explore.ts';
 import { click, everyControl, find, ranOut, reach, StaysOff, type Control } from './control.ts';
 import { fnv1a } from '../random.ts';
 import { ready, settle } from './conditions.ts';
 import { inBatches, type Watched } from './sweep.ts';
+import { MACHINE } from './watch.ts';
 import type { Reading } from './types.ts';
 
 export interface Action {
@@ -312,6 +313,28 @@ export function resourcesOf(pw: PWPage): { readonly reads: Set<string>; readonly
   return out;
 }
 
+/** LOST is why something was not looked at when this machine dropped what it asked for. */
+export const LOST = 'the network of the machine that ran this check changed meanwhile, which says nothing about the application';
+
+/** unopenedOn tells afterwards which page a tab set out to open and did not: its address,
+ *  why, and whether this machine lost it. The browser then shows an error page of its own,
+ *  which is no other site. */
+function unopenedOn(pw: PWPage): () => { readonly to: string; readonly why: string; readonly lost: boolean } | undefined {
+  let last: { to: string; why: string } | undefined;
+  const top = (r: Request) => r.isNavigationRequest() && r.frame() === pw.mainFrame();
+  pw.on('request', (r) => { if (top(r)) last = undefined; });
+  pw.on('requestfailed', (r) => { if (top(r)) last = { to: r.url(), why: r.failure()?.errorText ?? '' }; });
+  return () => {
+    const lost = last !== undefined && MACHINE.test(last.why);
+    if (!lost && !pw.url().startsWith('chrome-error:')) return undefined;
+    return { to: last?.to ?? '', why: last?.why ?? '', lost };
+  };
+}
+
+/** abroad is whether that page belongs to another site than the application. Then it is where
+ *  the step leads, and why it did not open is nothing to say about the application. */
+const abroad = (to: string, start: string): boolean => to !== '' && new URL(to).origin !== new URL(start).origin;
+
 /** plain is an action without what was only read off the page around it. */
 const plain = ({ kind, name, role, nth }: Action): Action => ({ kind, name, ...(role ? { role } : {}), nth });
 const doing = (a: Action): string => `${a.kind.replace('_', ' ')} "${a.name}"`;
@@ -322,8 +345,10 @@ export async function hear(open: () => Promise<Watched>, state: FlowState, actio
   try {
     await arrive(p.pw, state, seed, 10_000, PATIENT);
     p.watch.did(doing(action));
+    const unopened = unopenedOn(p.pw);
     await take(p.pw, action, seed, PATIENT);
-    return await p.watch.take();
+    const heard = await p.watch.take(); const not = unopened();
+    return not?.lost && !abroad(not.to, state.start) ? { ...heard, missing: [...heard.missing, `Did not finish opening ${template(not.to)}: ${LOST}.`] } : heard;
   } finally { await p.close(); }
 }
 
@@ -358,6 +383,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
   const states = new Map<string, FlowState>();
   const transitions: Transition[] = [];
   const refused = new Set<string>(); const exits: { name: string; state: FlowState }[] = []; const gaps: string[] = [];
+  const lost: { readonly to: string; readonly name: string; readonly from: string }[] = [];
   let past = 0; let deep = 0; const untaken = new Map<FlowState, number>();
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
 
@@ -374,15 +400,20 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
   };
 
   let frontier: { state: FlowState; actions: readonly Way[] }[] = [];
-  for (const start of o.starts) {
-    let p: Watched | undefined;
+  const begin = async (start: string, again: boolean): Promise<void> => {
+    let p: Watched | undefined; let dropped = false;
     try {
       p = await o.open();
       await p.pw.goto(start, { waitUntil: 'load', timeout: 30_000 }); await settle(p.pw, 6_000, 350);
       const s = await look(p.pw); const l = learn(s, [], start);
       if (l.fresh && l.state) frontier.push({ state: l.state, actions: s.actions });
-    } catch (e) { gaps.push(`Could not open ${start}: ${why(e)}`); } finally { await p?.close(); }
-  }
+    } catch (e) {
+      dropped = MACHINE.test(why(e));
+      if (!dropped) gaps.push(`Could not open ${start}: ${why(e)}`); else if (again) gaps.push(`Did not finish opening ${template(start)}: ${LOST}.`);
+    } finally { await p?.close(); }
+    if (dropped && !again) await begin(start, true);
+  };
+  for (const start of o.starts) await begin(start, false);
 
   interface Job { readonly state: FlowState; readonly action: Way }
   let queue: Job[] = [];
@@ -409,10 +440,13 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
         await wayTo(p.pw, state, o.seed, patience); const here = await look(p.pw);
         if (place(here) !== state.place) return { state, action, error: 'the way there did not lead there a second time' };
         p.watch.did(doing(action));
-        const used = resourcesOf(p.pw);
+        const used = resourcesOf(p.pw); const unopened = unopenedOn(p.pw);
         const { unfilled } = await take(p.pw, action, o.seed, patience);
         // A field may never take a value, so the second time it counts as it is.
         if (unfilled && patience === undefined) return { state, action, error: 'a field could not be filled in in time' };
+        const not = unopened();
+        if (not && abroad(not.to, state.start)) return { state, action, left: not.to, unfilled };
+        if (not) return { state, action, unfilled, error: not.lost ? LOST : `${not.to ? template(not.to) : 'the page it leads to'} did not open${not.why ? ` (${not.why})` : ''}`, ...(not.lost ? { lost: template(not.to) } : {}) };
         if (new URL(p.pw.url()).origin !== new URL(state.start).origin) return { state, action, left: p.pw.url(), unfilled };
         const seen = await look(p.pw);
         o.heard?.(await p.watch.take(), state, plain(action));
@@ -433,6 +467,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
       if ('late' in d) { untaken.set(d.state, (untaken.get(d.state) ?? 0) + 1); continue; }
       if ('unfilled' in d && d.unfilled) gaps.push(`A field on ${d.state.place} could not be filled in in time, so "${action.name}" was tried without it.`);
       if ('left' in d && d.left) { transitions.push({ ...base, result: 'left', detail: new URL(d.left).origin }); continue; }
+      if ('lost' in d && d.lost) { transitions.push({ ...base, result: 'failed', detail: LOST }); lost.push({ to: d.lost, name: action.name, from: d.state.place }); continue; }
       if (!('seen' in d) || !d.seen) { transitions.push({ ...base, result: 'failed', detail: d.error ?? '' }); gaps.push(`Could not take "${action.name}" on ${d.state.place}: ${d.error}`); continue; }
       const brings = brought(d);
       const path = [...d.state.path, { ...action, ...(closed(d) ? { closes: place(d.seen) } : {}), ...(brings ? { brings } : {}), ...(d.seen.url !== d.here.url && place(d.seen) !== place(d.here) ? { leads: place(d.seen) } : {}) }];
@@ -463,6 +498,8 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
 
   const list = [...states.values()];
   const stood = new Set(list.map((s) => template(s.url)));
+  // Another way may have led there since, and then only this one is not known.
+  for (const l of lost) missing.push(stood.has(l.to) ? `Could not take "${l.name}" on ${l.from}: ${LOST}.` : `Did not finish opening ${l.to}, where "${l.name}" on ${l.from} leads: ${LOST}.`);
   const unreached = (o.routes ?? []).filter((r) => { const re = new RegExp(`^${r.replace(/[.*+?^${}()|\\]/g, '\\$&').replace(/\[[^\]]+\]|:[A-Za-z_]\w*/g, '[^/]+')}/?$`); return ![...stood].some((s) => re.test(s)); });
   return { states: list, transitions, flows: flowsOf(list, transitions), unreached, refused: [...refused], exits, missing, untaken: [...untaken].map(([state, actions]) => ({ state, actions })) };
   }

@@ -12,6 +12,7 @@ import Submenu from '@/components/shared/header/submenu';
 import { useHeaderMenus } from '@/components/shared/use-site-menus';
 
 const SUBMENU_LINK_CLASSNAME = 'main-navigation-submenu-link';
+const SWITCH_DELAY = 150;
 
 const Navigation = () => {
   const menus = useHeaderMenus();
@@ -25,39 +26,35 @@ const Navigation = () => {
 
   const isTouchDevice = useIsTouchDevice();
 
+  // An open menu changes a moment later: the way from "Compare" to a link at the side of its panel leads over the names
+  // beside it, and that must not swap the panel under the pointer.
+  const changeSoon = (index) => {
+    clearTimeout(timeoutRef.current);
+    timeoutRef.current = setTimeout(() => setActiveMenuIndex(index), SWITCH_DELAY);
+  };
+
   const handleMenuEnter = (hasSubmenu, index) => {
     if (isKeyboardOpen || isTouchDevice) return;
 
-    if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
-    }
-
-    if (!hasSubmenu) {
-      setActiveMenuIndex(null);
+    if (activeMenuIndex !== null && activeMenuIndex !== index) {
+      changeSoon(hasSubmenu ? index : null);
       return;
     }
 
-    setActiveMenuIndex(index);
+    clearTimeout(timeoutRef.current);
+    if (hasSubmenu) setActiveMenuIndex(index);
   };
 
-  const handleMenuLeave = (hasSubmenu) => {
+  const handleMenuLeave = () => {
     if (isKeyboardOpen) return;
 
-    if (hasSubmenu || activeMenuIndex !== null) {
-      timeoutRef.current = setTimeout(() => {
-        setActiveMenuIndex(null);
-      }, 100);
-    }
+    changeSoon(null);
   };
 
   const handleSubmenuEnter = () => {
     if (isKeyboardOpen) return;
 
-    if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
-    }
+    clearTimeout(timeoutRef.current);
   };
 
   const handleSubmenuLeave = () => {
@@ -197,6 +194,19 @@ const Navigation = () => {
     };
   }, []);
 
+  // An open menu belongs to its name in the header and to the links in its panel. When the focus moves on from both, by
+  // Tab past the last link or by an arrow key to another name, the panel must not stay over the page.
+  const handleBlur = (e) => {
+    const next = e.relatedTarget;
+    if (activeMenuIndex === null || !next) return;
+    if (next === menuButtonRefs.current[activeMenuIndex]) return;
+    if (document.getElementById(`submenu-${activeMenuIndex}`)?.contains(next)) return;
+
+    clearTimeout(timeoutRef.current);
+    setActiveMenuIndex(null);
+    setIsKeyboardOpen(false);
+  };
+
   useClickOutside([submenuContainerRef, ...menuButtonRefs.current.filter(Boolean)], (e) => {
     if (e.target === menuButtonRefs.current[activeMenuIndex]) return;
 
@@ -225,7 +235,7 @@ const Navigation = () => {
   }, [activeMenuIndex]);
 
   return (
-    <nav className="group/main-nav lg:hidden">
+    <nav className="group/main-nav lg:hidden" onBlur={handleBlur}>
       <ul className="flex items-center">
         {menus.map(({ id, href, text, sections }, index) => {
           const hasSubmenu = sections?.length > 0;
@@ -235,7 +245,7 @@ const Navigation = () => {
             <li
               key={id}
               onMouseEnter={() => handleMenuEnter(hasSubmenu, index)}
-              onMouseLeave={() => handleMenuLeave(hasSubmenu)}
+              onMouseLeave={handleMenuLeave}
             >
               <Button
                 className={cn(

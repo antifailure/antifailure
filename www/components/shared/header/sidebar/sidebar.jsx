@@ -12,7 +12,7 @@ const Sidebar = ({ className }) => {
   return (
     <div className={cn('flex items-center gap-x-8 lg:hidden', className)}>
       <Link
-        className="group flex items-center gap-1.5 rounded-sm tracking-extra-tight text-black-pure transition-colors duration-200 hover:text-gray-new-30"
+        className="group flex items-center gap-1.5 rounded-sm tracking-extra-tight max-[1100px]:hidden text-black-pure transition-colors duration-200 hover:text-gray-new-30"
         to={github.href}
         target="_blank"
         rel="noopener noreferrer"

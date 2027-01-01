@@ -6,6 +6,7 @@ import { read } from '../components/home/stack/sql-lint.js'
 import { rewrite } from '../components/home/stack/sql-rewrite.js'
 import { emptyWebsiteDocument, HOME_LEAD_SECTION } from '@antifailure/website'
 import { cmsStyles } from '../lib/cms/styles'
+import { HEADER_MENUS } from '../lib/nav'
 
 const here = (path: string) => new URL(`../${path}`, import.meta.url)
 const source = (path: string) => readFileSync(here(path), 'utf8')
@@ -199,6 +200,34 @@ describe('the home page', () => {
     )
     assert.ok(files.length > 100)
     assert.deepEqual(files.filter((file) => source(file).includes('Request a demo')), [])
+  })
+
+  it('leads from the header to a comparison that is written', () => {
+    // the docs are a build of their own, so a link into them is not checked by either build
+    const pages = '../docs/src/content/docs/compare'
+    const written = readdirSync(here(pages)).map((f) => f.replace('.md', '')).filter((f) => f !== 'index')
+    const sections = HEADER_MENUS.find(({ id }) => id === 'compare')?.sections ?? []
+    const items = sections.flatMap((section) => section.items)
+    assert.deepEqual(items.at(-1), { id: 'all', title: 'All comparisons', href: '/docs/compare', description: '' })
+    const tools = items.slice(0, -1)
+    // every written comparison is in the menu, once
+    assert.deepEqual(tools.map(({ href }) => href).sort(), written.map((name) => `/docs/compare/${name}`).sort())
+    for (const { id, title, icon, description } of tools) {
+      const name = title.match(/^Why not (.+)\?$/)?.[1] ?? title
+      const page = source(`${pages}/${id}.md`)
+      assert.match(page, new RegExp(`^title: Antifailure vs ${name}$`, 'm'))
+      assert.ok(existsSync(here(`public/home/tools/${icon}`)), `${name} has no logo at ${icon}`)
+      // who asks "why not" gets a reason at once, and a page that says why to choose Antifailure over that tool
+      if (name === title) continue
+      assert.match(description, /^[A-Z][^.]+\. (?:We|Many of our) [^.]+$/, title)
+      assert.match(page, new RegExp(`^## Why choose Antifailure over ${name}$`, 'm'))
+    }
+    assert.equal(tools.filter(({ description }) => description).length, 8)
+    const all = source(`${pages}/index.md`)
+    for (const name of written) assert.ok(all.includes(`(/docs/compare/${name})`), `${name} is missing from the list of all comparisons`)
+    // each has its two drawings, and they stand still so that the page is quick
+    for (const name of [...written, 'index'])
+      for (const side of ['them', 'us']) assert.doesNotMatch(source(`../docs/src/assets/compare/${name}-${side}.svg`), /<style|<animate|animation|<script/, `${name}-${side}`)
   })
 
   it('shows files that exist', () => {
