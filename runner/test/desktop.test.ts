@@ -1081,6 +1081,17 @@ test('Electron refuses missing or ambiguous alternatives before pressing anythin
   }
 });
 
+test('a new error beside a receipt fails both approved choices', async () => {
+  const [result] = await serviceFree({
+    app: { kind: 'electron', executablePath: 'unused' }, workflows: [fulfillment], settle: FAST,
+    open: async () => scripted([
+      screen({ controls: ['Pickup', 'Delivery'] }),
+      screen({ text: 'Order confirmed. Could not connect to the ledger service.' }),
+    ]),
+  });
+  assert.deepEqual(result!.controlVerdicts, ['fail', 'fail']);
+});
+
 test('an explicit Electron profile cannot override choice isolation', async () => {
   let opened = false;
   const [result] = await serviceFree({

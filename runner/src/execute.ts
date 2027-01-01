@@ -899,6 +899,9 @@ async function attemptOnce(
     if (new URL(after.url).origin !== new URL(job.baseURL).origin) {
       return { cause: 'runner-failure', detail: 'The result is outside the application.', taken };
     }
+    if (newPlatformError(workflow, after, before)) {
+      return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
+    }
     return finalJudgement(workflow, after, choice.why, taken, undefined, job.hide);
   }
   // Opening the start page does not ask us to submit a form on it.

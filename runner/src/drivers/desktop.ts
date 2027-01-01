@@ -37,7 +37,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { exploreControls, type ApprovedChoice } from '../decisions.ts';
 import {
-  DeterministicPlanner, freshIdentity, anchored,
+  DeterministicPlanner, freshIdentity, anchored, newPlatformError,
   goalChoice, nextPlatformChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
 import { finalJudgement, interruptedSequence, stepsExhausted, unlessLost, type WorkflowResult } from '../execute.ts';
@@ -238,6 +238,9 @@ async function driveChoice(
     if (!settled.still) return blocked('The screen never settled after the choice.');
     if (!settled.changed) return blocked('The choice left the opening screen unchanged.');
     const receipt = settled.snapshot;
+    if (newPlatformError(workflow, receipt, opening)) {
+      return { cause: 'expectation-not-met' as const, detail: 'A new error appeared after input.', output: fingerprint(receipt) };
+    }
     const { cause, detail } = finalJudgement(workflow, receipt, 'Observed the result of the approved choice.', steps, undefined, job.hide);
     return { cause, detail, output: fingerprint(receipt) };
   } catch (err) {
