@@ -29,6 +29,9 @@ import {
   locate, normalizeRole, snapshotFrom, walk, filledOf, chosen, type AxNode,
 } from '../src/drivers/ax.ts';
 import { collector } from './live_collector.ts';
+import { cases, rounds } from './platform-cases.ts';
+import { shopRoundCheck } from './shop-rounds.ts';
+import { startShop } from './shop.ts';
 import { treeFrom } from '../src/drivers/electron.ts';
 import { runDesktop, desktop, withEnvironmentAddress, type DesktopApp } from '../src/drivers/desktop.ts';
 import {
@@ -843,6 +846,41 @@ function fixtureApp(): string {
   return join(here, 'fixtures', 'ledger');
 }
 
+test('Electron shop: five working and five broken flows, three times', async t => {
+  if (process.env['AF_SKIP_DESKTOP'] === '1' && !process.env['AF_REQUIRE_DESKTOP']) {
+    return t.skip('NOT CHECKED: AF_SKIP_DESKTOP is set');
+  }
+  const binary = electronBinary();
+  if ('absent' in binary) return cannotCheck(t, binary.absent);
+  const { submitted, baseURL } = await startShop(t);
+  assert.equal(cases.length, 10);
+  const checkRound = shopRoundCheck('Electron');
+  for (const round of rounds) {
+    submitted.clear();
+    for (const item of cases) {
+      await t.test(`round ${round}: ${item.name} should ${item.verdict}`, async () => {
+        const [result] = await runDesktop({
+          app: { kind: 'electron', executablePath: binary.path, args: [join(here, 'fixtures', 'shop.cjs')] },
+          baseURL: baseURL + '/' + item.name,
+          workflows: [{ name: item.name, description: item.action, expect: [`"${item.expected}"`] }],
+          attempts: 1, settle: { budgetMs: 1000, quietMs: 50 },
+        });
+        assert.ok(result);
+        const { outcome, steps } = result;
+        checkRound(round, item, outcome);
+        assert.ok(submitted.has(item.name), 'The shop never received the action');
+        assert.ok(steps.some(step => step.includes(item.action)), steps.join('\n'));
+        if (item.injectBug) {
+          const replay = outcome.reproduction.join('\n');
+          assert.match(replay, /AF_BASE_URL/);
+          assert.ok(!replay.includes(baseURL));
+          assert.ok(replay.includes(item.action) && replay.includes(item.expected), replay);
+        }
+      });
+    }
+  }
+});
+
 test('the Electron surface drives a real Electron application, and says no when it should',
   async (t: TestContext) => {
     if (process.env['AF_SKIP_DESKTOP'] === '1' && !process.env['AF_REQUIRE_DESKTOP']) {
@@ -1020,6 +1058,28 @@ test('the native surface drives a real macOS application through AXUIElement',
     assert.equal(failed[0]!.outcome.cause, 'expectation-not-met');
   });
 
+test('a blocked Electron retry keeps the actions from the failed attempt', async () => {
+  let opened = false;
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' },
+    attempts: 2,
+    settle: FAST,
+    open: async () => {
+      if (opened) throw new Error('Could not reopen the app');
+      opened = true;
+      return scripted([
+        screen({ controls: ['Sign in'], submits: ['Sign in'] }),
+        screen({ text: 'Still signed out' }),
+      ]);
+    },
+    workflows: [{ name: 'login', description: 'Sign in.', expect: ['"Welcome back"'] }],
+  });
+  assert.ok(result);
+  assert.equal(result.outcome.verdict, 'fail');
+  assert.equal(result.outcome.attempts.length, 2);
+  assert.match(result.outcome.reproduction.join('\n'), /Press Sign in/);
+});
+
 test('a flaky desktop workflow reports the steps of the attempt that failed', async () => {
   let opened = 0;
   const results = await runDesktop({
@@ -1042,6 +1102,7 @@ test('a flaky desktop workflow reports the steps of the attempt that failed', as
   const r = results[0]!;
   assert.equal(r.outcome.verdict, 'flaky', r.outcome.detail);
   assert.match(r.outcome.detail, /Attempt 1 failed: "Your order has shipped." was not found/);
+  assert.deepEqual(r.outcome.reproduction, ['Open the Electron app.', ...r.steps, r.outcome.detail]);
   assert.ok(r.steps.some((s) => /Sign in/.test(s)),
     `the steps are not the failing attempt's: ${JSON.stringify(r.steps)}`);
 });

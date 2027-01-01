@@ -147,3 +147,27 @@ that an order was saved in a database.
 4. Record each row above separately for written tests and automatic discovery.
    Mark anything not demonstrated as untested. A passing written test does not
    prove that discovery can find the same bug.
+
+### Electron window checks
+
+From the runner directory, point `AF_ELECTRON_BINARY` at the Electron executable,
+not the npm launcher. On Linux use a display or put `xvfb-run -a` before `node`.
+
+```sh
+AF_ELECTRON_BINARY=/path/to/electron AF_REQUIRE_DESKTOP=1 \
+  node --test --test-name-pattern='Electron shop|desktop run reaches' test/desktop.test.ts test/main.test.ts
+```
+
+Each case opens the same local shop as the web test in a fresh Electron
+window. The test checks that the shop received the form and that the runner
+reported the right result. The separate missing executable test expects
+one blocked check and no app failures. The runner only starts automatic
+discovery for web, so none of these results measure discovery.
+
+| What to check | Written Electron tests | Automatic Electron discovery |
+| --- | --- | --- |
+| Find actions | Find and press the button by its accessible name. | Untested. |
+| Try alternatives | Only the named action is tested. | Untested. |
+| Detect a problem | Fail if the expected text is missing after submission. | Untested. |
+| Explain it | Report the action and missing text. No screenshot or trace. | Untested. |
+| Replay it | Follow the steps in the failure report or rerun the written check. | Untested. |

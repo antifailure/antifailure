@@ -231,12 +231,23 @@ async function runOneDesktop(
   }
 
   const outcome = classify(attempts);
+  const replay = job.app.kind === 'electron' && (outcome.verdict === 'fail' || outcome.verdict === 'flaky');
+  const reportedSteps = replay || outcome.verdict === 'flaky' ? failingSteps ?? steps : steps;
+  const needsServer = job.app.kind === 'electron' && (job.baseURL || job.app.env?.['AF_BASE_URL']);
   sink.agent(desc, 'ended', outcome.verdict);
   const usage = meter.snapshot();
   return {
     workflow: workflow.name,
-    outcome,
-    steps: outcome.verdict === 'flaky' && failingSteps ? failingSteps : steps,
+    outcome: replay ? {
+      ...outcome,
+      reproduction: [
+        ...(needsServer ? ['Start the test server and set AF_BASE_URL to its address.'] : []),
+        'Open the Electron app.',
+        ...reportedSteps,
+        outcome.detail,
+      ],
+    } : outcome,
+    steps: reportedSteps,
     evidence: { console: [], failed: [] },
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),
