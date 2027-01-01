@@ -128,3 +128,11 @@ test('a dropdown with new IDs compares the choice shown to the user', () => {
   assert.ok(new DecisionPath(save.events).option(fresh, 'Dark'));
   assert.equal(new DecisionPath(save.events).option(fresh, 'Light'), false);
 });
+
+test('the first segment of a double-slash route is part of the comparison', () => {
+  const save = new DecisionPath();
+  save.reply('GET', 'http://local//profile/details', 200);
+  const fresh = new DecisionPath(save.events);
+  fresh.reply('GET', 'http://local//themes/details', 200);
+  assert.notDeepEqual(fresh.events, save.events);
+});
