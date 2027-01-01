@@ -25,6 +25,7 @@
 // like it destroys state, and it says in `missing` which ones it refused, so
 // an unexplored corner reads as unexplored rather than as clean.
 
+import { joinURL } from './navigate.ts';
 import { DEFAULT_VIEWPORT, Session, clipReported, type Elsewhere, type Source } from './browser.ts';
 import { sameHouse } from './house.ts';
 // The surface an exploration reads and drives. A test passes a fake that
@@ -1384,7 +1385,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
     const browser = session;
     browser.startExploring?.();
     pursuit = await pursue(
-      { ...goal, startPath: join(job.baseURL, goal.startPath ?? '/') },
+      { ...goal, startPath: joinURL(job.baseURL, goal.startPath ?? '/') },
       {
         snapshot: () => browser.snapshot(),
         goto: (url) => page.goto(url),
@@ -1610,9 +1611,4 @@ export function reproduction(
  * the point of use, so nothing has to serialise a RegExp. */
 export function anchor(name: string): RegExp {
   return new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
-}
-
-function join(base: string, path: string): string {
-  if (/^https?:\/\//.test(path)) return path;
-  return base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
 }

@@ -6,6 +6,7 @@
 // Every way it can stop maps to a cause, and the causes are what keep a runner
 // problem from reading as an application failure.
 
+import { joinURL } from './navigate.ts';
 import { connect } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported, type Asked } from './browser.ts';
@@ -761,7 +762,7 @@ async function attemptOnce(
     if (!login.ok) {
       // The first address tried is the one the persona or the workflow names. The others
       // are guesses, and what one of them answers says nothing about the application.
-      const named = join(job.baseURL, persona.signInPath ?? workflow.startPath ?? '/');
+      const named = joinURL(job.baseURL, persona.signInPath ?? workflow.startPath ?? '/');
       const broken = login.formless ? session.errors?.().find((e) => e.asked === named) : undefined;
       session.markSignedIn();
       marks.signedIn = true;
@@ -783,9 +784,9 @@ async function attemptOnce(
   session.markSignedIn();
   marks.signedIn = true;
 
-  await page.goto(join(job.baseURL, workflow.startPath ?? '/'));
+  await page.goto(joinURL(job.baseURL, workflow.startPath ?? '/'));
   observed.visit(page.url());
-  record(`Open ${join(job.baseURL, workflow.startPath ?? '/')}`, 'goto');
+  record(`Open ${joinURL(job.baseURL, workflow.startPath ?? '/')}`, 'goto');
   // Opening the start page does not ask us to submit a form on it.
   if (workflow.openOnly && workflow.expect.length === 0) {
     return finalJudgement(workflow, await session.snapshot(), '', taken);
@@ -1169,11 +1170,6 @@ function reproduction(
     ...(workflow.expect.length > 0 ? [`Expected: ${listExpectations(workflow.expect)}`] : []),
     `Got: ${outcome.detail}`,
   ];
-}
-
-function join(base: string, path: string): string {
-  if (/^https?:\/\//.test(path)) return path;
-  return base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
 }
 
 export type { Page };
