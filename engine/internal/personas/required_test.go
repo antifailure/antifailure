@@ -71,6 +71,10 @@ func TestProvision_AColumnTheUsersTableRequiresGetsAValue(t *testing.T) {
 		"a checked address":          {`"emailVerified" boolean NOT NULL`, `"emailVerified"`, "true"},
 		"the opposite of active":     {"is_inactive boolean NOT NULL", "is_inactive", "false"},
 		"an unchecked address":       {"email_unverified boolean NOT NULL", "email_unverified", "false"},
+		"the opposite of allowed":    {"disallowed boolean NOT NULL", "disallowed", "false"},
+		"the opposite of valid":      {"is_invalid boolean NOT NULL", "is_invalid", "false"},
+		"an address that is no good": {"email_invalid boolean NOT NULL", "email_invalid", "false"},
+		"the opposite of authorized": {"unauthorized boolean NOT NULL", "unauthorized", "false"},
 		"a second step":              {"mfa_enabled boolean NOT NULL", "mfa_enabled", "false"},
 		"a time":                     {"joined timestamptz NOT NULL", "joined > now() - interval '1 hour'", "true"},
 		"settings":                   {"settings jsonb NOT NULL", "settings", "{}"},
@@ -121,7 +125,9 @@ func TestProvision_WhatNobodyCanGuessIsNamedAndNotFilledIn(t *testing.T) {
 	for _, column := range []string{
 		`"passwordHash" text`, "pass text", "api_token text", "trial_ends_at timestamptz", "expires_at timestamptz",
 		"tenant_id int", "company text", "birth_date date", "account_active boolean", "user_active boolean",
-		"email_is_verified boolean", "can_sign_in boolean", `"loginAllowed" boolean`, "account int", "billing_account int", "discount int",
+		"email_is_verified boolean", "can_sign_in boolean", `"loginAllowed" boolean`,
+		"is_allowed boolean", "is_valid boolean", "authorized boolean", "authorised boolean", "access_granted boolean", "is_permitted boolean",
+		"account int", "billing_account int", "discount int",
 	} {
 		t.Run(column, func(t *testing.T) {
 			_, err := ownUsers(t, plainUsers+", "+column+" NOT NULL", withAttributes(nil))

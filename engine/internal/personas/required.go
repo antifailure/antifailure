@@ -76,8 +76,8 @@ var (
 	}
 	// A yes or no with one of these in its name may decide whether the user gets
 	// in. The opposite of one, and a second factor, are no by nature.
-	mayLetIn    = regexp.MustCompile(`active|enabled|verified|confirmed|approved|signin|login`)
-	isNo        = regexp.MustCompile(`^(is|has)?(inactive|unverified|unconfirmed|unapproved|(email|phone)(unverified|unconfirmed)|(mfa|2fa|totp|twofactor)(enabled|active|verified|confirmed))$`)
+	mayLetIn    = regexp.MustCompile(`active|enabled|verified|confirmed|approved|allowed|valid|authori[sz]ed|granted|permitted|signin|login`)
+	isNo        = regexp.MustCompile(`^(is|has)?(inactive|unverified|unconfirmed|unapproved|disallowed|unauthori[sz]ed|(email|phone)?invalid|(email|phone)(unverified|unconfirmed)|(mfa|2fa|totp|twofactor)(enabled|active|verified|confirmed))$`)
 	holdsSecret = regexp.MustCompile(`(?i)pass|pwd|secret|hash|token|salt|digest|credential|key$|\bpin$|_pin$`)
 )
 
