@@ -13,9 +13,9 @@
   },
   {
     "slug": "add-foreign-key",
-    "question": "Does each order reference a customer?",
-    "check": "Check that the parent is customers and the key is validated.",
-    "hash": "10a3f6a27f653739"
+    "question": "Can an order have a null customer ID after foreign key validation?",
+    "check": "A validated key to customers checks only non-null IDs. Count null customer IDs separately and use NOT NULL to require an ID.",
+    "hash": "a82f5edbf7ee8afc"
   },
   {
     "slug": "add-unique-constraint",
