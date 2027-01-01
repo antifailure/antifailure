@@ -66,6 +66,8 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	// nobody can answer is a hang, not a finding.
 	cmd.Stdin = nil
 	cmd.Stdout = &out
+	var diagnostic Output
+	cmd.Stderr = &diagnostic
 	if !s.journeyPrefix {
 		cmd.Stderr = &out
 	}
@@ -93,7 +95,11 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 		return outcome{blocked: fmt.Sprintf("could not read the exit status of %s: %v", s.Command, waitErr)}
 	}
 	o := outcome{exitCode: cmd.ProcessState.ExitCode(), signal: signalOf(cmd.ProcessState), output: out.String(), seam: out.seam()}
-	if o.signal == "" && blamesDocker(o.exitCode, o.output) && r.DockerDown != nil && r.DockerDown(ctx) {
+	failureText := o.output
+	if s.journeyPrefix && o.exitCode != 0 {
+		failureText += "\n" + diagnostic.String()
+	}
+	if o.signal == "" && blamesDocker(o.exitCode, failureText) && r.DockerDown != nil && r.DockerDown(ctx) {
 		// A fixed sentence, so that ten checks stopped by one missing Docker read as
 		// one cause.
 		o.blocked = "it needs Docker, and Docker could not be reached"

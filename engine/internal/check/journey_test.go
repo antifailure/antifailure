@@ -110,3 +110,15 @@ func TestJourneyHostDiagnostic(t *testing.T) {
 	require.Equal(t, VerdictPass, got.Verdict)
 	require.Empty(t, got.Output)
 }
+
+func TestJourneyDockerDiagnostic(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	r := Runner{Root: t.TempDir(), DockerDown: func(context.Context) bool { return true }}
+	script := "echo Cannot connect to the Docker daemon >&2; exit 1"
+	got := r.Run(t.Context(), []Spec{{Command: "sh", Args: []string{"-c", script, "--af-journey-v1"}, Timeout: time.Minute}})[0]
+	require.Equal(t, VerdictBlocked, got.Verdict)
+	require.Contains(t, got.Detail, "Docker could not be reached")
+	require.Empty(t, got.Output)
+}
