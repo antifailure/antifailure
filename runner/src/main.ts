@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { DecisionPath } from './decisions.ts';
 import { run, type Job, type WorkflowResult } from './execute.ts';
 import { addUsage, type Usage } from './usage.ts';
 import { explore, type Exploration } from './explore.ts';
@@ -129,6 +130,7 @@ async function mobilePlatformFor(
 
 /** The document the engine reads back. */
 interface ResultDocument {
+  readonly pathEvents?: readonly string[];
   /** Finished, so that a driver whose results were not cleaned does not compile. */
   readonly results: readonly Finished[];
   readonly explorations: readonly Exploration[];
@@ -160,6 +162,10 @@ async function main(): Promise<number> {
     return 2;
   }
   const doc = parseJobDocument(raw);
+  if (doc.decisions && !doc.gate) {
+    process.stderr.write('Decision runs need the local network gate.\n');
+    return 2;
+  }
   useGate(doc.gate);
   mkdirSync(doc.artifacts, { recursive: true });
 
@@ -181,8 +187,9 @@ async function main(): Promise<number> {
   // scheduled run reads answers off disk, reaches no network, and costs
   // nothing, and it must not silently become a deterministic run just because
   // nobody set ANTHROPIC_API_KEY on the schedule.
-  const cassette = cassetteFromEnvironment(process.env);
-  let model = fromEnvironment(process.env);
+  const path = doc.decisions ? new DecisionPath(doc.decisions.expected) : undefined;
+  const cassette = path ? undefined : cassetteFromEnvironment(process.env);
+  let model = path ? undefined : fromEnvironment(process.env);
   if (!model && cassette?.mode === 'replay') {
     model = replayOnlyConfig(process.env);
   }
@@ -226,6 +233,7 @@ async function main(): Promise<number> {
   const personas = doc.personas ?? [];
 
   const job: Job = {
+    ...(path ? { path } : {}),
     baseURL: doc.base_url,
     artifacts: doc.artifacts,
     workflows,
@@ -461,7 +469,7 @@ async function main(): Promise<number> {
   live.done(counted);
   await live.close();
 
-  const out: ResultDocument = { results: results.map((r) => finish(r, known)), explorations, ...(ui ? { ui } : {}), ...(pages ? { pages } : {}), ...(others ? { others } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
+  const out: ResultDocument = { ...(path ? { pathEvents: path.events } : {}), results: results.map((r) => finish(r, known)), explorations, ...(ui ? { ui } : {}), ...(pages ? { pages } : {}), ...(others ? { others } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
   // Awaited, not fired and forgotten: the document must reach the operating
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.

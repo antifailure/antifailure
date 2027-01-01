@@ -68,7 +68,7 @@ export interface Workflow {
 }
 
 /** One thing to do next. */
-export type Action =
+export type Action = { readonly reason?: string } & (
   | { readonly kind: 'fill'; readonly field: RegExp; readonly value: string; readonly why: string }
   /** check chooses a checkbox or a radio. Separate from `fill` because the
    *  browser refuses to type into either, and because the two are different
@@ -78,7 +78,7 @@ export type Action =
   | { readonly kind: 'click'; readonly control: RegExp; readonly linkOnly?: boolean; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
-  | { readonly kind: 'stuck'; readonly why: string };
+  | { readonly kind: 'stuck'; readonly why: string });
 
 /** What the page looks like right now, in the terms a decision is made in. */
 export interface Snapshot {
@@ -273,7 +273,7 @@ export class DeterministicPlanner implements Planner {
     workflow: Workflow, snapshot: Snapshot, history: readonly Action[],
   ): Promise<Action> {
     if (meetsAll(workflow.expect, snapshot.text)) {
-      return { kind: 'done', why: found(workflow.expect) };
+      return { kind: 'done', reason: 'expectation-met', why: found(workflow.expect) };
     }
 
     // What this workflow said to type, before anything this planner guesses.
@@ -292,7 +292,7 @@ export class DeterministicPlanner implements Planner {
       return {
         kind: 'fill',
         field: anchored(field.name),
-        value: answer,
+        value: answer, reason: 'workflow-answer',
         why: `${field.name} is answered by this workflow.`,
       };
     }
@@ -314,7 +314,7 @@ export class DeterministicPlanner implements Planner {
       return {
         kind: 'fill',
         field: anchored(field.name),
-        value: rule.pick(this.#identity),
+        value: rule.pick(this.#identity), reason: 'known-field',
         why: `${field.name} is empty and this workflow needs it filled.`,
       };
     }
@@ -332,7 +332,7 @@ export class DeterministicPlanner implements Planner {
       return {
         kind: 'fill',
         field: anchored(field.name),
-        value: this.#identity.statement,
+        value: this.#identity.statement, reason: 'required-field',
         why:
           `${field.name} is required and empty, and nothing here recognises what it wants. ` +
           `A required field left empty is a form the browser refuses to send.`,
@@ -354,6 +354,7 @@ export class DeterministicPlanner implements Planner {
       return {
         kind: 'check',
         field: anchored(field.name),
+        reason: field.type === 'radio' ? 'required-radio' : field.type.startsWith('select') ? 'required-option' : 'required-box',
         why: field.type === 'radio'
           ? `${field.name} is one option of a required choice that has not been made.`
           : field.type.startsWith('select')
@@ -432,6 +433,8 @@ export class DeterministicPlanner implements Planner {
       return {
         kind: 'click',
         control: anchored(control),
+        reason: control === submit && answeredSomething ? 'submit-form'
+          : control === named && control !== known ? 'named-control' : 'progress-control',
         why: control === submit && answeredSomething
           ? `${control} sends the form this workflow has just filled in.`
           : control === named && control !== known
@@ -448,7 +451,7 @@ export class DeterministicPlanner implements Planner {
     // be, and a verdict named in two places is one that will disagree with
     // itself.
     return {
-      kind: 'stuck',
+      kind: 'stuck', reason: 'no-control',
       why:
         `Nothing on this page moves the workflow forward. ` +
         `The runner not knowing what to press is not evidence about the application, so it is ` +

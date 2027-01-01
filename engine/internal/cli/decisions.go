@@ -138,7 +138,7 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	if why == "" {
 		return next
 	}
-	if len(t.plan.Only) > 0 && t.plan.Feature == "" {
+	if len(t.plan.Only) > 0 && t.plan.Scope == "" {
 		return next
 	}
 	if uncertain && t.plan.AutomaticLoad {

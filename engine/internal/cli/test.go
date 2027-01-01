@@ -43,7 +43,7 @@ type TestJSON struct {
 func newTestCommand(e *Env) *cobra.Command {
 	var branch, runner string
 	var only []string
-	var scope string
+	var scope, savePath, replayPath string
 	var attempts, concurrency int
 	var headed, noCache, ci bool
 	cmd := &cobra.Command{
@@ -96,12 +96,22 @@ them on this machine.
 `),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runTest(cmd.Context(), e, CheckOptions{
+			opts := CheckOptions{
 				Branch: branch, Scope: scope, Only: only, Fresh: ci, NoCache: noCache, Runner: runner,
 				Attempts: attempts, Concurrency: concurrency, Headed: headed,
-			})
+			}
+			if cmd.Flags().Changed("save-decisions") || cmd.Flags().Changed("replay-decisions") {
+				if strings.TrimSpace(savePath) == "" && strings.TrimSpace(replayPath) == "" {
+					return &usageError{err: fmt.Errorf("provide a decision file path")}
+				}
+				return runDecisions(cmd.Context(), e, opts, savePath, replayPath)
+			}
+			return runTest(cmd.Context(), e, opts)
 		},
 	}
+	cmd.Flags().StringVar(&savePath, "save-decisions", "", "Save web tasks and data checks from a disposable local copy to a new file")
+	cmd.Flags().StringVar(&replayPath, "replay-decisions", "", "Compare the same scope on a new local copy with a saved decision file")
+	cmd.MarkFlagsMutuallyExclusive("save-decisions", "replay-decisions")
 	cmd.Flags().StringVar(&scope, "scope", "change", "Check the change, the whole app (app), or a group of tasks and checks (feature:NAME)")
 	cmd.Flags().StringArrayVar(&only, "only", nil,
 		"Run only these tasks, by name")

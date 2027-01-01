@@ -17984,6 +17984,34 @@ apply. Name rules about writes you expect with the same prefix, such as
 ` + "`" + `profile-saved` + "`" + `. The run checks for that write but does not ask why the
 calendar stayed empty.
 
+## Repeat a run on a new copy
+
+Use a trusted local test app with invented data. Save the file outside the
+checkout, then use the same scope and attempt count on the code you want to compare:
+
+` + "`" + "`" + "`" + `sh
+af test --scope feature:profile --save-decisions ../profile.json
+af test --scope feature:profile --replay-decisions ../profile.json
+` + "`" + "`" + "`" + `
+
+Each command starts and removes its own copy. Use ` + "`" + `--scope app` + "`" + ` for all web
+tasks, or ` + "`" + `--scope change` + "`" + ` to give affected tasks priority. The file cannot
+supply commands or answers. The runner chooses again and stops before taking
+a different browser action. A difference exits with code 8. A match means
+the decisions and results repeated, not that the app passed.
+
+The file compares actions and reasons, request methods and response codes,
+task results, database rules and service checks. It uses fingerprints for
+names and paths. It does not store page text, form answers, response bodies
+or rows. Add a rule for each write you need to verify. A change to a value
+that no rule or check tests can go unnoticed.
+
+Use local Docker, no database or a new local PostgreSQL database, users with
+` + "`" + `login: none` + "`" + `, and block outgoing calls by default. Only blocked or mocked
+services are supported. Run checks inside services, not on the host. The
+limit is 32 web tasks, 64 steps per attempt, two attempts and five minutes
+for the run. Tasks run one at a time without a model or browser recording.
+
 ## Follow a result
 
 Suppose the page says “saved” but the app wrote two profiles for one person.
@@ -24906,7 +24934,9 @@ af test --only checkout --headed
 | ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser window. |
 | ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed. |
 | ` + "`" + `--only` + "`" + ` | - | Run only these tasks, by name. |
+| ` + "`" + `--replay-decisions` + "`" + ` | - | Compare the same scope on a new local copy with a saved decision file. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
+| ` + "`" + `--save-decisions` + "`" + ` | - | Save web tasks and data checks from a disposable local copy to a new file. |
 | ` + "`" + `--scope` + "`" + ` | ` + "`" + `change` + "`" + ` | Check the change, the whole app (app), or a group of tasks and checks (feature:NAME). |
 
 ### ` + "`" + `af token` + "`" + `

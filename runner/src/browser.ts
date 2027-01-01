@@ -481,6 +481,7 @@ export class Session {
   /** When this session's video began, on the clock performance.now reads.
    *  Undefined when that is not known closely enough. */
   #filmFrom: number | undefined;
+  #option: ((value: string, label: string, unique: boolean) => boolean) | undefined;
   #unrecorded = false;
   /** What the egress rules kept this session from. */
   #refusals: Refusals | undefined;
@@ -571,6 +572,8 @@ export class Session {
     /** unrecorded makes no video, no trace and no picture, for a session that opens
      *  what belongs to somebody and would leave it in a file. */
     readonly unrecorded?: boolean;
+    readonly option?: (value: string, label: string, unique: boolean) => boolean;
+    readonly reply?: (method: string, url: string, status: number, from?: string) => void;
     /** answered is called each time the application answers anything. */
     readonly answered?: () => void;
   }): Promise<Session> {
@@ -706,6 +709,7 @@ export class Session {
     }
     const session = new Session(browser, !host, context, page, options.artifacts, viewport);
     session.#filmFrom = options.unrecorded ? undefined : filmFrom;
+    session.#option = options.option;
     session.#unrecorded = options.unrecorded === true;
     session.#refusals = watchRefusals(context);
     if (options.application !== undefined) {
@@ -721,6 +725,9 @@ export class Session {
       if (!/ERR_ABORTED/.test(why)) session.#noteLacking(r, /ERR_TUNNEL_CONNECTION_FAILED/.test(why));
     });
     context.on('response', (r) => {
+      if (options.reply && ['document', 'xhr', 'fetch'].includes(r.request().resourceType())) {
+        options.reply(r.request().method(), r.url(), r.status(), r.request().redirectedFrom()?.url());
+      }
       if (r.status() >= 400) session.#noteLacking(r.request(), refusedByGate(r));
     });
     page.on('websocket', (ws) => ws.on('socketerror', () => { if (!session.#ours(ws.url())) session.#lacking.add(ws.url()); }));
@@ -1120,13 +1127,15 @@ export class Session {
           // <optgroup>, since nobody could choose it.
           const values = await found.evaluate((el) => (el.tagName !== 'SELECT' ? undefined
             : [...(el as HTMLSelectElement).options]
-              .filter((o) => !o.matches(':disabled') && o.value !== '').map((o) => o.value)));
+              .filter((o) => !o.matches(':disabled') && o.value !== '').map((o) => ({ value: o.value, label: o.label }))));
           if (values === undefined) {
             await found.check({ timeout });
             return;
           }
           if (values.length === 0) throw new Error(`The dropdown ${field.source} offers no option to choose.`);
-          await found.selectOption(values[0]!, { timeout });
+          const { value, label } = values[0]!;
+          if (self.#option && !self.#option(value, label, values.every((o, i) => i === 0 || o.label !== label))) throw new Error('Saved option differs.');
+          await found.selectOption({ value }, { timeout });
         });
       },
       async has(field: RegExp, timeoutMs: number) {

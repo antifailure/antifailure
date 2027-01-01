@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { looksMinted, reduceURL } from './observe.ts';
 import { anchored, answerFor, meetsAll, namedControls, quotedParts, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
 
 // Local to one workflow and agent. Keep neither page text nor answers. A
@@ -16,7 +17,7 @@ export class ActionTree {
     const previous = this.#choices[index - 1];
     if (previous?.state === state && previous.control &&
         page.submits.some((name) => previous.control!.test(name))) {
-      return { kind: 'stuck', why: 'The form did not change after submission. Do not send it twice.' };
+      return { kind: 'stuck', reason: 'unchanged-form', why: 'The form did not change after submission. Do not send it twice.' };
     }
 
     const recovery = (page.status ?? 0) >= 500;
@@ -30,15 +31,15 @@ export class ActionTree {
       if (link && !meetsAll(task.expect, page.text)) {
         const control = anchored(link);
         this.#choices[index] = { state, control };
-        return { kind: 'click', control, linkOnly: true, why: 'Follow the link named in the task.' };
+        return { kind: 'click', control, linkOnly: true, reason: 'named-control', why: 'Follow the link named in the task.' };
       }
-      return { kind: 'stuck', why: 'The server returned an error and there is no clear link to follow.' };
+      return { kind: 'stuck', reason: 'server-error', why: 'The server returned an error and there is no clear link to follow.' };
     }
     const choice = await rules.next(task, page, history);
     let action = choice;
     if (choice.kind !== 'done' && prior?.state === state && prior.control &&
         page.controls.filter((name) => prior.control!.test(name)).length === 1) {
-      action = { kind: 'click', control: prior.control, why: 'The same page and control appeared on this retry.' };
+      action = { kind: 'click', control: prior.control, reason: 'retry', why: 'The same page and control appeared on this retry.' };
     } else if (adviser && !decided(task, page, choice, named)) {
       action = await adviser.next(task, page, history);
     }
@@ -62,4 +63,78 @@ function decided(task: Workflow, page: Snapshot, action: Action, named: readonly
     }
     default: return false;
   }
+}
+
+// Keep comparison data separate from the report, which can quote the page.
+// A saved event can veto a choice, but cannot supply an action or an answer.
+export class DecisionPath {
+  readonly #events: string[] = [];
+  readonly #replies: string[] = [];
+
+  get events(): string[] {
+    this.#flush();
+    return this.#events;
+  }
+
+  // Parallel requests can finish in either order between two choices.
+  #flush(): void {
+    for (const event of this.#replies.sort()) {
+      if (!this.#note(event)) break;
+    }
+    this.#replies.length = 0;
+  }
+  readonly #expected: readonly string[] | undefined;
+  different = false;
+
+  constructor(expected?: readonly string[]) {
+    this.#expected = expected;
+  }
+
+  #note(event: string): boolean {
+    if (this.different) return false;
+    if (this.#events.length >= 2048) {
+      this.#events.push('overflow');
+      this.different = true;
+      return false;
+    }
+    this.#events.push(event);
+    this.different = !!this.#expected && this.#expected[this.#events.length - 1] !== event;
+    return !this.different;
+  }
+
+  begin(task: Workflow, attempt: number): boolean {
+    this.#flush();
+    return this.#note(`task ${fingerprint(task.name)} attempt ${attempt}`)
+      && this.#note(`open ${fingerprint(task.startPath ?? '/')}`);
+  }
+
+  readonly reply = (method: string, url: string, status: number, from?: string): void => {
+    const verb = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER';
+    if (this.different || this.#replies.length > 2048) return;
+    this.#replies.push(`reply ${verb} ${status} ${fingerprint(JSON.stringify([from ? route(from) : null, route(url)]))}`);
+  };
+
+  readonly option = (value: string, label = '', unique = true): boolean => {
+    this.#flush();
+    const stable = unique && label && looksMinted(value) ? null : value;
+    return this.#note(`option ${fingerprint(JSON.stringify([stable, label]))}`);
+  };
+
+  choose(action: Action): boolean {
+    this.#flush();
+    const target = action.kind === 'click' ? action.control.source
+      : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
+    return this.#note(`${action.kind} ${action.reason ?? 'unknown'}${target ? ' ' + fingerprint(target) : ''}`);
+  }
+}
+
+function fingerprint(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function route(url: string): string {
+  const address = new URL(url);
+  address.search = '';
+  address.hash = '';
+  return reduceURL(address.href, []);
 }
