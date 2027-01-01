@@ -222,3 +222,13 @@ func TestDecisionFileRejectsPartialWriteMatch(t *testing.T) {
 	f.Writes[0].Observed = "unavailable"
 	require.Contains(t, f.difference(f), "evidence unavailable")
 }
+
+func TestDecisionWriteFormat(t *testing.T) {
+	var legacy decisionFile
+	require.NoError(t, replay.Decode([]byte(`{"writes":[{"definition":"rule","before":"before","observed":"sample"}]}`), &legacy))
+	require.True(t, legacy.hasSampledWrites())
+	var current decisionFile
+	require.False(t, current.hasSampledWrites())
+	current.Writes = append(current.Writes, invariant.Expected{}.Evidence())
+	require.False(t, current.hasSampledWrites())
+}
