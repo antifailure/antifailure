@@ -196,3 +196,20 @@ test('replay stops before filling a different form with the same field label', (
   assert.ok(saved.choose(fill));
   assert.equal(new DecisionPath(saved.events).choose({ ...fill, formIndex: 1 }), false);
 });
+
+test('a legacy POST compares the route while new recordings also compare submitted presence', () => {
+  const url = 'https://example.test/apply';
+  const original = new DecisionPath();
+  original.reply('POST', url, 200);
+  const replay = new DecisionPath(original.events);
+  replay.reply('POST', url, 200, undefined, 0, [true]);
+  assert.equal(replay.different, false);
+  const moved = new DecisionPath(original.events);
+  moved.reply('POST', url + '/other', 200, undefined, 0, [true]);
+  assert.equal(moved.different, true);
+  const saved = new DecisionPath();
+  saved.reply('POST', url, 200, undefined, 0, [true]);
+  const cleared = new DecisionPath(saved.events);
+  cleared.reply('POST', url, 200, undefined, 0, [false]);
+  assert.equal(cleared.different, true);
+});

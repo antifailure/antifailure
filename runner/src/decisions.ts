@@ -84,9 +84,12 @@ export class DecisionPath {
     this.#expected = expected;
   }
 
-  #note(event: string): boolean {
+  #note(event: string, legacy?: string): boolean {
     this.#flush();
     if (this.different) return false;
+    // Older recordings can only check the evidence they actually stored.
+    // Accept their exact fingerprint at this position, including the route.
+    if (legacy && this.#expected?.[this.#events.length] === legacy) event = legacy;
     this.observed.push(event);
     return this.#compare(event);
   }
@@ -112,11 +115,12 @@ export class DecisionPath {
     const verb = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER';
     if (this.different || this.observed.length > 2048) return;
     const evidence: unknown[] = [from ? route(from) : null, route(url)];
-    if (filled?.length) evidence.push(filled);
+    const legacy = filled && this.#expected ? `reply ${verb} ${status} ${fingerprint(JSON.stringify(evidence))}` : undefined;
+    if (filled) evidence.push(filled);
     const event = `reply ${verb} ${status} ${fingerprint(JSON.stringify(evidence))}`;
     // Only reads started before any response in this group can commute.
     if (verb !== 'GET' || from || (status >= 300 && status < 400)) {
-      this.#note(event);
+      this.#note(event, legacy);
       return;
     }
     if (batch !== this.#batch) this.#flush();
@@ -147,6 +151,7 @@ export class DecisionPath {
   choose(action: Action, page?: Snapshot): boolean {
     let target = action.kind === 'click' ? action.control.source
       : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
+    let previous = target;
     if ((action.kind === 'fill' || action.kind === 'check') && action.formIndex !== undefined) {
       const form = Object.values(page?.submitForms ?? {}).find(entry => entry.index === action.formIndex);
       target = JSON.stringify([target, form?.owner ?? action.formIndex]);
@@ -155,11 +160,13 @@ export class DecisionPath {
       const name = page.controls.find(label => action.control.test(label));
       if (name && Object.hasOwn(page.submissions, name)) {
         const owner = page.submitForms?.[name];
+        previous = JSON.stringify([target, page.submissions[name]]);
         target = JSON.stringify(owner ? [target, page.submissions[name], owner.owner ?? owner.index, owner.skipsValidation]
           : [target, page.submissions[name]]);
       }
     }
-    return this.#note(`${action.kind} ${action.reason ?? 'unknown'}${target ? ' ' + fingerprint(target) : ''}`);
+    const event = (value: string) => `${action.kind} ${action.reason ?? 'unknown'}${value ? ' ' + fingerprint(value) : ''}`;
+    return this.#note(event(target), this.#expected && target !== previous ? event(previous) : undefined);
   }
 }
 
