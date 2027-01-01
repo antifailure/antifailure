@@ -153,3 +153,22 @@ test('what a form is made different with is never a right, an end or a tick that
     assert.deepEqual({ choice: await on(choice('Summary by mail', ['Weekly', 'Daily'])), beside: await on(ROLE + choice('Summary by mail', ['Weekly', 'Daily'])) }, { choice: sent, beside: sent });
   } finally { await browser.close(); }
 });
+
+test('a saved name can take time to accept an edit before Save comes on', { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch();
+  try {
+    const pw = await browser.newPage();
+    await pw.setContent(page('Profile', `<form><label>Full name <input value="Ada"></label><button disabled>Save name</button></form>
+      <script>
+        const field = document.querySelector('input');
+        field.oninput = () => { document.querySelector('button').disabled = field.value === 'Ada'; };
+        // Delay the edit itself, not the time spent finding the field.
+        new MutationObserver(() => {
+          field.readOnly = true;
+          setTimeout(() => { field.readOnly = false; }, 1900);
+        }).observe(field, { attributes: true, attributeFilter: ['data-af-change'] });
+      </script>`));
+    assert.equal((await ready(pw, { name: 'Save name' }, 's')).on, true);
+    assert.notEqual(await pw.locator('input').inputValue(), 'Ada');
+  } finally { await browser.close(); }
+});

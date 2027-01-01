@@ -1312,9 +1312,9 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
     const page = session?.fault?.();
     const fault = await applicationFault(job, session, seen, who, came, secrets);
     if (fault) return fault;
-    // Windows can reset the connection when the app exits. A reset alone does
-    // not tell us whether the application took the request.
-    if (page?.why === 'ERR_CONNECTION_RESET') return {
+    // A reset before the first page leaves nothing to explore. After a page
+    // opened, a control whose request was reset can still be a finding.
+    if (!who.there && page?.method === 'GET' && page.why === 'ERR_CONNECTION_RESET') return {
       detail: `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}). The connection was reset before the page opened.`,
     };
     return page?.taken ? {

@@ -374,14 +374,17 @@ export async function applicationFault(
   if (!session || came === 'application-error') return undefined;
   const page = session.fault?.();
   if (page?.taken) seen.there = true;
-  if ((came === 'succeeded' && !page) || !seen.there) return undefined;
-  // A page that ends the application each time does so again when it is opened again,
-  // also where something starts the application anew. Anything but opening a page is
-  // not done twice.
+  // Only a GET to the application itself can be tried again.
   const own = page?.method === 'GET' && new URL(page.url).origin === new URL(job.baseURL).origin;
+  // A published port can reset every request without an application behind it.
+  // Look for a change from a reset to a refused connection before the usual retries.
+  const reset = !who.there && !seen.gone && !seen.by && own && page.why === 'ERR_CONNECTION_RESET'
+    && await ended(page.url, false, session);
+  if (reset) seen.there = true;
+  if ((came === 'succeeded' && !page) || !seen.there) return undefined;
   // The first one it went away under. A request that was taken and never answered says
   // more than an address that nobody listened at any more.
-  const under = page?.taken === true || who.there;
+  const under = page?.taken === true || who.there || reset;
   if (under && seen.by !== who && (!seen.by || (page?.taken === true && !seen.gone && !seen.taken))) {
     seen.by = who;
     seen.taken = page?.taken === true;
@@ -414,9 +417,11 @@ export async function applicationFault(
   }
   return {
     cause: 'application-error',
-    detail: (page?.taken
-      ? `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}). It took the request and closed the connection`
-      : `The application stopped answering${page ? ` at ${reduceURL(page.url, secrets)}` : ''}. It was there earlier in this run`)
+    detail: (reset
+      ? `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}). It refused the next connection`
+      : page?.taken
+        ? `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}). It took the request and closed the connection`
+        : `The application stopped answering${page ? ` at ${reduceURL(page.url, secrets)}` : ''}. It was there earlier in this run`)
       + (known ? ', was found gone since, and did not answer now either'
         : `, and did not answer when it was asked ${waits.length} more times in ${seconds} seconds`)
       + ', which is what a program that crashed does. Read af logs for the cause.',

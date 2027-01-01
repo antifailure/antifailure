@@ -71,7 +71,8 @@ const run = async (temper: Temper, token = 't') => {
   } finally { s.close(); }
 };
 
-test('an outage is told apart by how the application takes it', { concurrency: true }, async (t) => {
+// Opening all fourteen tabs at once can exhaust the browser's opening time on Windows.
+test('an outage is told apart by how the application takes it', { concurrency: 4 }, async (t) => {
   await Promise.all(([['copes', []], ['leaks', ['raw_error']], ['dies', ['no_recovery']], ['lies', ['false_success']], ['patient', []], ['slow back', []], ['hangs back', ['no_recovery']], ['listens', []], ['slow before', ['no_recovery']], ['one address', ['no_recovery']], ['asked twice', ['no_recovery']], ['other number', ['no_recovery']], ['blank', ['blank_page']], ['signs in', ['silent_failure']]] as const).map(([temper, want]) => t.test(temper, async () => {
     const r = await run(temper);
     // Together, so that a page nobody could watch says why.
