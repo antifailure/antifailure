@@ -540,6 +540,7 @@ async function runOne(
     let session: SessionLike | undefined;
     let opening: Promise<SessionLike> | undefined;
     let interrupted = false;
+    let submitted = false;
     const stopOpening = new AbortController();
     const taken: string[] = [];
     // A fresh identity per attempt, so a retry of a sign up is a sign up rather
@@ -568,6 +569,7 @@ async function runOne(
         const open = job.open ?? Session.open;
         opening = open({
           artifacts: job.artifacts,
+          onWrite: () => { if (marks.signedIn) submitted = true; },
           ...(job.path ? { unrecorded: true, reply: job.path.reply, option: job.path.option } : {}),
           ...(deadline === undefined
             ? {}
@@ -633,7 +635,7 @@ async function runOne(
       if (job.path?.different || interrupted || cause === 'succeeded') break;
       // A failed reply can arrive after the application accepted the write.
       // Only an explicit recovery action should submit it again.
-      if (marks.signedIn && session?.reached().some(({ method }) => /^(POST|PUT|PATCH|DELETE)$/.test(method))) break;
+      if (submitted || (marks.signedIn && session?.reached().some(({ method }) => /^(POST|PUT|PATCH|DELETE)$/.test(method)))) break;
     } finally {
       if (session) {
         refused = await session.refused?.().catch(() => []) ?? refused;

@@ -573,6 +573,7 @@ export class Session {
      *  what belongs to somebody and would leave it in a file. */
     readonly unrecorded?: boolean;
     readonly option?: (value: string, label: string, unique: boolean) => boolean;
+    readonly onWrite?: () => void;
     readonly reply?: (method: string, url: string, status: number, from?: string, batch?: number) => void;
     /** answered is called each time the application answers anything. */
     readonly answered?: () => void;
@@ -721,6 +722,7 @@ export class Session {
     let batch = 0;
     const started = new WeakMap<PWRequest, number>();
     context.on('request', (r) => {
+      if (/^(POST|PUT|PATCH|DELETE)$/.test(r.method())) options.onWrite?.();
       if (options.reply) started.set(r, batch);
       session.#noteElsewhere(r);
     });

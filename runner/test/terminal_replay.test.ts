@@ -44,9 +44,14 @@ test('an ordinary failed write does not automatically resubmit the order', async
     const [result] = await run({
       baseURL: BASE, artifacts, personas: [], attempts: 2,
       workflows: [{ name: 'order', description: 'Read the receipt.', expect: ['"Order received"'] }],
-      open: async () => {
+      open: async (options) => {
         const session = new SiteSession({ pages: { start: { url: BASE, status: 504, text: 'Timeout' } } }).asSession();
-        session.reached = () => [{ method: 'POST', path: '/order' }];
+        // A separate API origin is absent from the same-origin route log.
+        const snapshot = session.snapshot.bind(session);
+        session.snapshot = async () => {
+          options.onWrite!();
+          return snapshot();
+        };
         return session;
       },
     });
