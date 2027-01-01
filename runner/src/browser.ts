@@ -1182,12 +1182,16 @@ export class Session {
         // finding and pressing the control, which is what it is for.
         const press = async () => {
           if (linkOnly) {
-            const link = pw.getByRole('link', { name: control });
-            const target = await link.elementHandle({ timeout: 10_000 });
-            if (self.#baseOrigin === undefined || !insideApp(self.#baseOrigin, pw.url()) ||
-                !await target.evaluate((el) => el instanceof HTMLAnchorElement &&
-                  el.origin === location.origin && !el.hasAttribute('download'))) return;
-            await target.click({ timeout: 10_000, noWaitAfter: true });
+            if (self.#baseOrigin === undefined || !insideApp(self.#baseOrigin, pw.url())) return;
+            const target = (await pw.evaluateHandle<Element>(withNames(({ name }, source: string, flags: string) => {
+              const pattern = new RegExp(source, flags);
+              const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')]
+                .filter((el) => el.checkVisibility() && pattern.test(name(el)));
+              const link = links[0];
+              return links.length === 1 && link && link.origin === location.origin &&
+                !link.hasAttribute('download') ? link : null;
+            }, control.source, control.flags))).asElement();
+            if (target) await target.click({ timeout: 10_000, noWaitAfter: true });
             return;
           }
           const button = pw.getByRole('button', { name: control });
