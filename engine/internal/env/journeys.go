@@ -94,6 +94,7 @@ func visitorJourney(m *schema.Manifest, w workflowDoc) bool {
 }
 
 const journeyLimit = 8
+const viewCandidateLimit = 32 // Match the browser menu before ranking allowed reads.
 
 // Only a plain navigation label can extend the task start path.
 // Never use an address from a document as a request target.
@@ -200,7 +201,7 @@ func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflow
 			continue
 		}
 		w := allowed[result.Workflow]
-		candidates[i] = actorViews(w, result.Personality, choices[:min(len(choices), 32)])
+		candidates[i] = actorViews(w, result.Personality, choices[:min(len(choices), viewCandidateLimit)])
 	}
 	// Give each actor a turn before one actor spends the shared budget.
 	for more := true; more && len(queue) < journeyLimit; {
@@ -283,7 +284,7 @@ func readView(ctx context.Context, address string, w workflowDoc) (int, []string
 		path := destination(w, name)
 		if path != "" && n.Attr[0].Val == path && !slices.Contains(choices, name) {
 			choices = append(choices, name)
-			if len(choices) == journeyLimit {
+			if len(choices) == viewCandidateLimit {
 				break
 			}
 		}
