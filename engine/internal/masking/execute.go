@@ -242,7 +242,7 @@ func rowsDetail(rows int64) string {
 func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result, error) {
 	if !plan.Runnable() {
 		return Result{Refused: true}, fmt.Errorf("masking: the plan has %d problems and will not be run; %s",
-			len(plan.Problems), describeProblems(plan.Problems))
+			len(plan.Problems), DescribeProblems(plan.Problems))
 	}
 	started := e.clock.Now()
 	res := Result{CopiedUnchanged: plan.CopiedUnchangedNames()}
@@ -413,14 +413,6 @@ func (e *InterruptedError) Error() string {
 // Unwrap returns the context's reason and the store's error, so errors.Is finds
 // context.Canceled whatever the store reported.
 func (e *InterruptedError) Unwrap() []error { return []error{e.cause, e.store} }
-
-func describeProblems(problems []Assignment) string {
-	parts := make([]string, 0, len(problems))
-	for _, p := range problems {
-		parts = append(parts, fmt.Sprintf("%s.%s: %s", p.Table, p.Column.Name, p.Problem))
-	}
-	return strings.Join(parts, "; ")
-}
 
 // rewritesKey reports whether the plan rewrites a column of the table's own
 // primary key, which is the order its chunks are read in.
