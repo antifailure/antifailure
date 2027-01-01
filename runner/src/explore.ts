@@ -1310,10 +1310,17 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
   // has still left the browser on its own error page, and nothing was explored after it.
   const crashed = async (came: Cause) => {
     const page = session?.fault?.();
-    return await applicationFault(job, session, seen, who, came, secrets) ?? (page?.taken ? {
+    const fault = await applicationFault(job, session, seen, who, came, secrets);
+    if (fault) return fault;
+    // Windows can reset the connection when the app exits. A reset alone does
+    // not tell us whether the application took the request.
+    if (page?.why === 'ERR_CONNECTION_RESET') return {
+      detail: `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}). The connection was reset before the page opened.`,
+    };
+    return page?.taken ? {
       detail: `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}), and it answered when it was asked again. ` +
         'What comes after that page was not explored.',
-    } : undefined);
+    } : undefined;
   };
   // The window actually opened, which is what the result reports. A viewport
   // the engine sent that is not a size is refused below rather than quietly
