@@ -320,3 +320,12 @@ test('a crash before the second menu is an application failure', async () => {
   assert.deepEqual(result.controlVerdicts, ['fail', 'fail']);
   assert.match(result.outcome.detail, /code 17/);
 });
+
+test('a clock does not hide stable nested choices', async () => {
+  const result = await secondPrompt(String.raw`
+    console.log('\x1b[2J\x1b[H2. Standard\n3. Express');
+    setInterval(() => process.stdout.write('\r' + Date.now()), 70);
+    process.stdin.once('data', () => { console.log('\nSaved'); process.exit(); });
+  `);
+  assert.deepEqual(result.controlVerdicts, ['pass', 'pass'], result.outcome.detail);
+});
