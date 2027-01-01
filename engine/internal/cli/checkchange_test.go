@@ -385,7 +385,7 @@ func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestRep
 	if f.testErr != nil {
 		return nil, f.testErr
 	}
-	rep := &env.TestReport{Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}},
+	rep := &env.TestReport{Journeys: f.asked.Journeys, Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}},
 		Notes:      slices.Concat(f.browserNotes, f.unwatched),
 		Invariants: f.asked.Invariants, MustHappen: f.asked.MustHappen, InvariantFindings: f.asked.InvariantFindings}
 	for _, r := range f.results {
