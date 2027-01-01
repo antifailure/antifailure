@@ -23,6 +23,11 @@ func FollowsOutbox(args []string) bool {
 	return IsJourney(args) && len(args) > 1 && args[len(args)-2] == "--af-follow-outbox"
 }
 
+func (state Outbox) evidence() string {
+	slot := sha256.Sum256([]byte(strconv.Itoa(int(state.Slot))))
+	return fmt.Sprintf("direct PostgreSQL outbox event=%x pending=%d delivered=%d view=%x", slot, state.Pending, state.Delivered, state.Definition)
+}
+
 func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 	start := r.now()
 	ctx, cancel := context.WithTimeout(parent, s.Timeout)
@@ -61,7 +66,7 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 		if state.Slot != first.Slot {
 			return finish(VerdictFail, "the source event changed during delivery")
 		}
-		evidence := fmt.Sprintf("direct PostgreSQL outbox event=%x pending=%d delivered=%d view=%x", sha256.Sum256([]byte(strconv.Itoa(int(state.Slot)))), state.Pending, state.Delivered, state.Definition)
+		evidence := state.evidence()
 		if state.Delivered > 1 {
 			return finish(VerdictFail, evidence+", duplicate delivery")
 		}
@@ -90,7 +95,14 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 			return finish(VerdictFail, "the delivery command timed out")
 		}
 		if raw.exitCode != 0 {
-			return finish(VerdictFail, fmt.Sprintf("the delivery command exited with status %d", raw.exitCode))
+			// A worker can commit and then exit unsuccessfully. Observe once
+			// without retrying the delivery or hiding the original failure.
+			failure := fmt.Sprintf("the delivery command exited with status %d", raw.exitCode)
+			after, err := r.ReadOutbox(ctx)
+			if err != nil || after.Slot != first.Slot || after.Definition != first.Definition || after.Pending < 0 || after.Delivered < 0 {
+				return finish(VerdictFail, failure+", comparable delivery counts unavailable")
+			}
+			return finish(VerdictFail, after.evidence()+", "+failure)
 		}
 	}
 }

@@ -58,3 +58,26 @@ func TestMissingDeliveryInputBlocksBeforeReadingQueue(t *testing.T) {
 	got := r.followOutbox(t.Context(), Spec{Service: "worker", Inputs: []string{"absent/*.sql"}, Timeout: time.Minute})
 	require.Equal(t, VerdictBlocked, got.Verdict)
 }
+
+func TestWorkerCommitBeforeError(t *testing.T) {
+	for _, tc := range []struct {
+		after  Outbox
+		counts string
+	}{
+		{Outbox{Slot: 1, Pending: 1}, "pending=1 delivered=0"},
+		{Outbox{Slot: 1, Delivered: 1}, "pending=0 delivered=1"},
+		{Outbox{}, "comparable delivery counts unavailable"},
+	} {
+		states := []Outbox{{Slot: 1, Pending: 1}, tc.after}
+		r := Runner{Service: &fakeService{result: ExecResult{ExitCode: 17}}, ReadOutbox: func(context.Context) (Outbox, error) {
+			state := states[0]
+			states = states[1:]
+			return state, nil
+		}}
+		got := r.followOutbox(t.Context(), Spec{Service: "worker", Args: []string{"--af-follow-outbox", "--af-journey-v1"}, Timeout: time.Minute})
+		require.Equal(t, VerdictFail, got.Verdict)
+		require.Len(t, got.Timeline, 2)
+		require.Contains(t, got.Timeline[1].Why, tc.counts)
+		require.Contains(t, got.Timeline[1].Why, "status 17")
+	}
+}
