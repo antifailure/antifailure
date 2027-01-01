@@ -46,6 +46,7 @@ def gateway(db, path):
     db.execute("create table events(id integer)")
     committed = threading.Event()
     transaction = threading.Lock()
+    sampled = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status):
@@ -55,7 +56,12 @@ def gateway(db, path):
     class Orders(Handler):
         def do_POST(self):
             if not committed.is_set():
+                # At or below the simulated processing delay, schedule the
+                # commit after the client has observed the timeout. This keeps
+                # the chosen interleaving stable even on a busy machine.
                 time.sleep(0.08)
+                if milliseconds <= 80 and not sampled.wait(4):
+                    return
             with transaction, db:
                 db.execute("insert or ignore into orders values(1)")
                 db.execute("insert into events values(1)")
@@ -80,6 +86,7 @@ def gateway(db, path):
                 late = post(port) == 504
                 with transaction:
                     written = db.execute("select count(*) from orders").fetchone()[0]
+                sampled.set()
                 yield state("timeout" if late else "accepted",
                             "row-present" if written else "no-row", offers=["inspect-write"])
             elif action == "inspect-write":
