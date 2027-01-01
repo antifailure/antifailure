@@ -28,6 +28,7 @@ CREATEROLE
 cspell
 ctid
 dblab
+dbmate
 dbname
 dedupe
 depguard
@@ -90,6 +91,7 @@ signups
 Sigstore
 sixel
 Souza
+sqlx
 starlight
 subprocessor
 subsetted
