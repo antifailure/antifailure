@@ -27,7 +27,11 @@ func TestDecisionFileSameScreenMissingWrite(t *testing.T) {
 			MustHappen: []env.MustHappenResult{{Name: private, Happened: true, Rows: [][]string{{private}}}}},
 		Checks: []check.Result{{Name: private, Verdict: "pass"}},
 	}
-	record := func() decisionFile { f, err := decisionRecord(out, 1); require.NoError(t, err); return f }
+	record := func() decisionFile {
+		f, err := decisionRecord(out, 1)
+		require.NoError(t, err)
+		return f
+	}
 	path := filepath.Join(t.TempDir(), "run.json")
 	f := record()
 	require.NoError(t, f.write(path))
@@ -86,4 +90,35 @@ func TestEmptyDecisionFlagCannotRunOnStandingCopy(t *testing.T) {
 		cmd.SilenceUsage = true
 		require.ErrorContains(t, cmd.Execute(), "provide a decision file path")
 	}
+}
+
+func TestDecisionFileAlternativeReply(t *testing.T) {
+	const private = "/private-view"
+	w := env.WorkflowResult{Workflow: "guide"}
+	w.Outcome.Verdict = "pass"
+	out := &checked{pathStart: 1, Run: report.Run{Cleanup: &report.Cleanup{}, Decisions: []report.Decision{
+		{Action: "Run tasks without data rules"},
+		{Action: "Task 1 alternative 1: HTTP 200", Why: "the task offered another named view"},
+	}}, Test: &env.TestReport{Results: []env.WorkflowResult{w}, PathEvents: []string{"task " + pathID("guide") + " attempt 1", "done expectation-met"}}}
+	record := func() decisionFile {
+		f, err := decisionRecord(out, 1)
+		require.NoError(t, err)
+		return f
+	}
+	path := filepath.Join(t.TempDir(), "run.json")
+	require.NoError(t, record().write(path))
+	body, err := readReplayFile(path)
+	require.NoError(t, err)
+	var saved decisionFile
+	require.NoError(t, replay.Decode(body, &saved))
+	require.Empty(t, saved.difference(record()))
+	out.Test.Results[0].ServerErrors = []env.ServerError{{Page: private, Status: 503}}
+	require.Contains(t, saved.difference(record()), "new page error: task 1 HTTP 503")
+	require.NotContains(t, record().PageErrors[0], private)
+	out.Run.Decisions[1].Action = "Task 1 alternative 1: HTTP 503"
+	require.Equal(t, "Task 1 alternative 1: expected HTTP 200, got HTTP 503", saved.difference(record()))
+	saved.Follow[0].Action = private
+	require.NotContains(t, saved.difference(record()), private)
+	out.Run.Decisions = out.Run.Decisions[:1]
+	require.Contains(t, saved.difference(record()), "missing or extra")
 }

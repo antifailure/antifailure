@@ -17,23 +17,25 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/replay"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // The file supplies no commands, addresses, answers or policy. Recompute the
 // choices on this checkout. Only the browser prefix may veto an action.
 type decisionFile struct {
-	Version  int               `json:"version"`
-	Scope    string            `json:"scope"`
-	Attempts int               `json:"attempts"`
-	Start    []report.Decision `json:"start"`
-	Browser  []string          `json:"browser"`
-	Services []string          `json:"services"`
-	State    []string          `json:"state"`
-	Outcomes []string          `json:"outcomes"`
-	Follow   []report.Decision `json:"follow"`
-	Checks   []string          `json:"checks"`
-	Verdict  string            `json:"verdict"`
+	Version    int               `json:"version"`
+	Scope      string            `json:"scope"`
+	Attempts   int               `json:"attempts"`
+	Start      []report.Decision `json:"start"`
+	Browser    []string          `json:"browser"`
+	PageErrors []string          `json:"pageErrors,omitempty"`
+	Services   []string          `json:"services"`
+	State      []string          `json:"state"`
+	Outcomes   []string          `json:"outcomes"`
+	Follow     []report.Decision `json:"follow"`
+	Checks     []string          `json:"checks"`
+	Verdict    string            `json:"verdict"`
 }
 
 func pathID(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
@@ -209,7 +211,12 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 	for _, s := range out.pathServices {
 		f.Services = append(f.Services, fmt.Sprintf("%s %d blocked=%t error=%t", pathID(fmt.Sprintf("%s %s:%d %s %s", s.Method, s.Host, s.Port, s.Path, s.Mode)), s.Status, !s.Allowed, s.Error != ""))
 	}
-	for _, w := range r.Results {
+	for i, w := range r.Results {
+		// A passing workflow can still have a failed page outside the browser.
+		for _, page := range w.ServerErrors {
+			f.PageErrors = append(f.PageErrors, fmt.Sprintf("task %d HTTP %d %s", i+1, page.Status, pathID(urlshape.Page(page.Page))))
+		}
+		slices.Sort(f.PageErrors[len(f.PageErrors)-len(w.ServerErrors):])
 		if !report.Known(w.Outcome.Verdict) {
 			return f, fmt.Errorf("unknown task result")
 		}
@@ -247,6 +254,8 @@ func (f decisionFile) write(path string) error {
 	return nil
 }
 
+var alternativeReply = regexp.MustCompile(`^(Task [1-9][0-9]? alternative [1-9][0-9]?): (HTTP [1-5][0-9]{2}|no response)$`)
+
 func (f decisionFile) difference(g decisionFile) string {
 	if !slices.Equal(f.Start, g.Start) {
 		return "starting action or reason changed"
@@ -261,8 +270,23 @@ func (f decisionFile) difference(g decisionFile) string {
 			return diff
 		}
 	}
-	if !slices.Equal(f.Follow, g.Follow) {
-		return "follow-up action or reason changed"
+	for i := range min(len(f.Follow), len(g.Follow)) {
+		before, after := f.Follow[i], g.Follow[i]
+		if before == after {
+			continue
+		}
+		// The saved file is untrusted. Only repeat fixed labels and HTTP codes.
+		a, b := alternativeReply.FindStringSubmatch(before.Action), alternativeReply.FindStringSubmatch(after.Action)
+		if a != nil && b != nil && a[1] == b[1] && a[2] != b[2] {
+			return fmt.Sprintf("%s: expected %s, got %s", b[1], a[2], b[2])
+		}
+		return fmt.Sprintf("follow-up %d action or reason changed", i+1)
+	}
+	if len(f.Follow) != len(g.Follow) {
+		return fmt.Sprintf("follow-up %d missing or extra", min(len(f.Follow), len(g.Follow))+1)
+	}
+	if diff := firstEvent("page error", f.PageErrors, g.PageErrors); diff != "" {
+		return diff
 	}
 	if diff := firstEvent("service check", f.Checks, g.Checks); diff != "" {
 		return diff
@@ -292,6 +316,9 @@ func firstEvent(name string, a, b []string) string {
 			}
 			return fmt.Sprintf("%s %d changed", name, i+1)
 		}
+	}
+	if name == "page error" && len(b) > len(a) {
+		return fmt.Sprintf("new page error: %s", regexp.MustCompile(digest).ReplaceAllString(b[len(a)], "[target]"))
 	}
 	if len(a) != len(b) {
 		return fmt.Sprintf("%s %d missing or extra", name, min(len(a), len(b))+1)
