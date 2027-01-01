@@ -311,11 +311,11 @@ func DiffPlans(base, branch []Plan, opts PlanOptions) []PlanFinding {
 			}
 		}
 
-		if prior.Cost > 0 && after.Cost/prior.Cost >= opts.CostFactor {
+		if prior.Cost > 0 && after.Cost-costRounding >= opts.CostFactor*(prior.Cost+costRounding) {
 			out = append(out, PlanFinding{
 				Kind: PlanCostUp, Statement: after.Statement,
 				Detail: fmt.Sprintf(
-					"The planner's estimate went from %.0f to %.0f, a factor of %.1f. A cost "+
+					"The planner's estimate went from %.2f to %.2f, a factor of %.1f. A cost "+
 						"estimate is not a measurement, so this is worth looking at rather "+
 						"than worth acting on by itself.",
 					prior.Cost, after.Cost, after.Cost/prior.Cost),
@@ -329,6 +329,11 @@ func DiffPlans(base, branch []Plan, opts PlanOptions) []PlanFinding {
 	})
 	return out
 }
+
+// costRounding is how far a cost can be from what the planner worked out, because
+// Postgres gives it with two decimals. A growth counts only if it is there whichever
+// way both numbers were rounded: 0.01 that is 0.02 now can be the same cost.
+const costRounding = 0.005
 
 func planSeverity(k PlanChange) int {
 	switch k {
