@@ -18,7 +18,9 @@ func TestJourneyDownstreamScope(t *testing.T) {
 		require.Equal(t, change.SurfaceInfrastructure, change.SurfaceOf(file, nil))
 	}
 	p := &change.Profile{Facts: []change.Fact{{Path: "edge.auto.tfvars.json", Surface: change.SurfaceInfrastructure}, {Path: "api/main.go", Surface: change.SurfaceService, Subject: "gateway"}}}
-	require.Equal(t, []string{"receipt", "checkout"}, affectedJourneys(p, m))
+	require.Equal(t, []string{"receipt", "checkout"}, affectedJourneys(p, m, ""))
+	p.Facts = []change.Fact{{Path: "apps/shop/edge.auto.tfvars.json"}, {Path: "apps/other/receipt.yaml"}}
+	require.Equal(t, []string{"checkout"}, affectedJourneys(p, m, "apps/shop/"))
 	p.Truncated = true
-	require.Empty(t, affectedJourneys(p, m))
+	require.Empty(t, affectedJourneys(p, m, ""))
 }

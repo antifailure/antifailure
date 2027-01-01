@@ -10,11 +10,12 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // A filename or directory can prioritize a journey but never exclude a consumer.
-func affectedJourneys(profile *change.Profile, manifest *schema.Manifest) []string {
+func affectedJourneys(profile *change.Profile, manifest *schema.Manifest, prefix string) []string {
 	if profile == nil || profile.Truncated {
 		return nil
 	}
@@ -29,6 +30,12 @@ func affectedJourneys(profile *change.Profile, manifest *schema.Manifest) []stri
 		}
 	}
 	add := func(file string) {
+		// Git reports paths from the repository root. Check inputs and
+		// feature directories start at the manifest.
+		file, inside := strings.CutPrefix(file, prefix)
+		if !inside {
+			return
+		}
 		paths[file] = true
 		for _, part := range strings.Split(file, "/") {
 			stem, _, _ := strings.Cut(path.Base(part), ".")
@@ -73,7 +80,7 @@ func changedInput(patterns []string, paths map[string]bool) bool {
 	return false
 }
 
-func (t runTree) executeChecks(ctx context.Context, o copyTarget, opts env.ChangeOptions, byChange bool) ([]check.Result, error) {
+func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, opts env.ChangeOptions, byChange bool) ([]check.Result, error) {
 	// Mixed manifests can depend on command order. Only move independent
 	// journeys, each of which promises to rebuild its own copy.
 	checks := t.manifest.Checks
@@ -82,7 +89,8 @@ func (t runTree) executeChecks(ctx context.Context, o copyTarget, opts env.Chang
 	if independent && byChange && t.plan.Checks == nil {
 		profile, err := o.Change(ctx, opts)
 		if err == nil {
-			plan.Priority = affectedJourneys(profile, t.manifest)
+			prefix, _ := projectgit.Output(ctx, root, "rev-parse", "--show-prefix")
+			plan.Priority = affectedJourneys(profile, t.manifest, strings.TrimRight(string(prefix), "\r\n"))
 		}
 		if len(plan.Priority) == 0 {
 			t.choose("Run all journeys", "the diff cannot isolate the affected consumers")
