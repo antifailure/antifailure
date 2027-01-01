@@ -915,8 +915,11 @@ export function interruptedSequence(
 ): AttemptResult | undefined {
   const pending = pendingPlatformLabel(workflow, snapshot, history);
   if ((snapshot.status ?? 0) >= 400) return finalJudgement(workflow, snapshot, '', taken);
+  // A payment status can be an entry in the history the user requested.
   const error = failureSentence(snapshot.text);
-  if (error && !opening.text.includes(error) && history.some(a => a.kind === 'click')
+  const historyEntry = error && /\bpayment (failed|declined)\b/i.test(error)
+    && workflow.expect.some(e => /\bhistory\b/i.test(e)) && judgeAll(workflow.expect, snapshot.text) === 'met';
+  if (error && !historyEntry && !opening.text.includes(error) && history.some(a => a.kind === 'click')
       && !workflow.expect.some(expectsFailure) && (pending || judgeAll(workflow.expect, snapshot.text) === 'met')) {
     return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
   }

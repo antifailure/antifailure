@@ -1198,3 +1198,16 @@ test('an old error cannot turn the step limit into an app failure', async () => 
   assert.equal(result!.outcome.cause, 'budget-exhausted');
   assert.deepEqual(surface.acted, ['click ^Review basket$']);
 });
+
+test('payment history can contain a past decline', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], text: 'Unexpected error.' }),
+    screen({ controls: [], text: 'Payment history\nYesterday: Payment declined' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'review', description: 'Review basket', expect: ['"Payment history"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'succeeded');
+});
