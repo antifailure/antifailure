@@ -2,12 +2,9 @@ package check
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -35,9 +32,7 @@ var dockerAway = map[string]string{
 // prints is a check that prints output and ends with status.
 func prints(t *testing.T, output string, status, expect int) Spec {
 	t.Helper()
-	file := filepath.Join(t.TempDir(), "output")
-	require.NoError(t, os.WriteFile(file, []byte(output), 0o600))
-	return shellSpec("images", fmt.Sprintf("cat '%s'; exit %d", file, status), expect, time.Minute)
+	return helperSpec("images", expect, "exit", strconv.Itoa(status), output)
 }
 
 // withDocker is a runner whose engine finds Docker down, or answering.
