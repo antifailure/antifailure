@@ -30,7 +30,8 @@ function validRow(row) {
     if (!hosted && !selfManaged) return row.first == null;
     return row.first === "hosted" ? !!hosted : row.first === "selfManaged" && !!selfManaged;
   }
-  if (group !== "onboarding" || !seconds(row.accessWait) || selfManaged != null ||
+  if (group !== "onboarding" || (row.first !== undefined && row.first !== "hosted") ||
+      !seconds(row.accessWait) || selfManaged != null ||
       !validAttempt(hosted, false)) return false;
   return hosted === null || hosted.explained === null ||
     (seconds(hosted.explained) && hosted.result !== null && hosted.explained >= hosted.result);

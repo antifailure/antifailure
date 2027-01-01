@@ -48,7 +48,11 @@ waits by cause, evidence, last step and reason for stopping in your notes.
 
 ### Onboarding: two scores
 
-Use hosted first, with no prior exposure. Record request-to-access seconds
+Use hosted first, with no prior exposure. Omit `first` or set it to
+`"hosted"`. Anyone who tried self-managed first has already seen the task,
+even if their attempt is missing. Don't count them or replace them with a
+new participant. Report the protocol error and leave the goals undecided.
+Record request-to-access seconds
 as `accessWait`, including time so far if still waiting. Set `hosted` to
 null until signed in with access. Pending waits don't enter the wait median.
 Start the ten-minute clock at first successful sign-in with access. Let it

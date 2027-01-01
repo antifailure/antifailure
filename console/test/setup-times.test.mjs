@@ -30,6 +30,19 @@ test("seeing a verified result and explaining it are separate ten-minute decisio
   assert.equal(report.unfinishedHosted, 1);
 });
 
+test("a self-managed-first participant cannot supply the eighth onboarding success", () => {
+  const rows = onboarding();
+  rows[8].hosted.helpAt = 0;
+  rows[9].hosted.helpAt = 0;
+  rows[7].first = "hosted";
+  assert.equal(summarize(rows).metEightOfTen, true);
+  rows[7].first = "selfManaged";
+  assert.throws(() => summarize(rows), /row 8/);
+  rows[7].selfManaged = null;
+  assert.throws(() => summarize(rows), /row 8/);
+  assert.equal(summarize(setup()).eligiblePairs, 10);
+});
+
 test("a hint after the result only disqualifies the explanation; pending access stays separate", () => {
   const rows = onboarding();
   rows[0].hosted = { result: 590, helpAt: 595, explained: 600 };
