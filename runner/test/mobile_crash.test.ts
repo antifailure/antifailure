@@ -135,4 +135,11 @@ test('Android presses the named button once even when the shop stays on screen',
     assert.match(result.detail, /"Receipt" was not found/);
     assert.deepEqual(result.clicks, [android.locator(label).value]);
   }
+
+  const remaining = ANDROID('Place order');
+  const after = { after: { source: remaining }, state: 4 };
+  const single = await phone(t, android, shop, after, 'Add another');
+  assert.deepEqual(single.clicks, [android.locator('Add another').value]);
+  const both = await phone(t, android, shop, after, 'Add another then Place order');
+  assert.deepEqual(both.clicks, ['Add another', 'Place order'].map(label => android.locator(label).value));
 });

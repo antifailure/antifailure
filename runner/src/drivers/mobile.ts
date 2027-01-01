@@ -253,10 +253,10 @@ async function runOneMobile(
       let choices = snapshot;
       if (platform.surface === 'android' && !job.planner) {
         const named = namedControls(workflow, snapshot);
-        if (named.length) {
+        if (named.length || namedControls(workflow, { controls: [pressed] }).length) {
           const controls = named.filter(label => !history.some(
             a => a.kind === 'click' && a.control.test(label)));
-          choices = { ...snapshot, controls };
+          choices = { ...snapshot, controls: controls.slice(0, 1) };
         }
       }
       const action = await planner.next(workflow, choices, history);
