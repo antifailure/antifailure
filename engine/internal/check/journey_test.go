@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -354,4 +355,19 @@ fi`
 		s.Args = append(s.Args[:3], "--af-journey-v1")
 		require.Equal(t, tc.adapter, r.Run(context.Background(), []Spec{s})[0].Verdict)
 	}
+}
+
+func TestMaximumEventBatch(t *testing.T) {
+	const count = 65535
+	slots := make([]uint16, count)
+	for i := range slots {
+		slots[i] = uint16(i + 1)
+	}
+	data, err := json.Marshal([]observation{{Facts: []string{"ordered"}, Verdict: VerdictPass,
+		State: map[string]uint16{"rows": count, "posts": count}, RowEvents: slots, PostEvents: slots}})
+	require.NoError(t, err)
+	history, problem := observe(string(data), branch{})
+	require.Empty(t, problem)
+	verdict, reason := history[0].once(count)
+	require.Equal(t, VerdictPass, verdict, reason)
 }
