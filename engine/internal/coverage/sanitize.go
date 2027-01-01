@@ -37,6 +37,27 @@ func Names(names []string) string {
 	return strings.Join(shown, ", ")
 }
 
+// SplitNames reads back what Names joined. A comma inside quotes is a part of a name.
+func SplitNames(joined string) []string {
+	var names []string
+	for {
+		name, rest := "", ""
+		if quoted, err := strconv.QuotedPrefix(joined); err == nil && joined[0] == '"' &&
+			(len(quoted) == len(joined) || strings.HasPrefix(joined[len(quoted):], ", ")) {
+			name, _ = strconv.Unquote(quoted)
+			rest = joined[len(quoted):]
+		} else {
+			name, _, _ = strings.Cut(joined, ", ")
+			rest = joined[len(name):]
+		}
+		names = append(names, name)
+		if rest == "" {
+			return names
+		}
+		joined = strings.TrimPrefix(rest, ", ")
+	}
+}
+
 // Flatten is Sanitize without the length cap. It is for text that is wrapped over
 // several lines rather than cut, such as a note in a manifest comment.
 func Flatten(s string) string {

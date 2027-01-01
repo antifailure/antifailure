@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,28 @@ func TestNamesKeepsTablesApart(t *testing.T) {
 	} {
 		if got := Names(names); got != want {
 			t.Errorf("Names(%q) is %s, want %s", names, got, want)
+		}
+	}
+}
+
+func TestSplitNamesReadsBackWhatNamesJoined(t *testing.T) {
+	for _, names := range [][]string{
+		{"orders"}, {"orders", "v1.0-old"},
+		{"customers", "lines, old", `say "hi"`, "a, b", "two words", " x", `back\slash`, "line\nbreak", ""},
+	} {
+		if got := SplitNames(Names(names)); !slices.Equal(got, names) {
+			t.Errorf("SplitNames(%s) is %q, want %q", Names(names), got, names)
+		}
+	}
+	// What is no list of Names is still cut at its commas, and nothing of it is lost.
+	for joined, want := range map[string][]string{
+		"":                 {""},
+		`"open, orders`:    {`"open`, "orders"},
+		`"a"b, orders`:     {`"a"b`, "orders"},
+		"`a, b`, 'c', two": {"`a", "b`", "'c'", "two"},
+	} {
+		if got := SplitNames(joined); !slices.Equal(got, want) {
+			t.Errorf("SplitNames(%s) is %q, want %q", joined, got, want)
 		}
 	}
 }
