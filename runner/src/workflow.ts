@@ -428,9 +428,14 @@ export class DeterministicPlanner implements Planner {
     // click that a modal dialog intercepts, and the whole workflow blocks on
     // the ten second timeout it takes to say so.
     const named = namedControls(workflow, snapshot).find((c) => pressedBefore(c) < 1);
+    // An explicit instruction targets the named menu option even when
+    // another button looks like a generic way to advance.
+    const requested = named && new RegExp(
+      `\\b(?:press|click|tap)\\s+["']?${named.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`, 'i',
+    ).test(workflow.description) ? named : undefined;
     const control = answeredSomething
       ? (submit ?? (submits.length > 0 ? undefined : (known ?? named)))
-      : (known ?? named ?? submit);
+      : (requested ?? known ?? named ?? submit);
     if (control) {
       return {
         kind: 'click',
