@@ -37,6 +37,7 @@ var findingIDs = map[Rule]FindingID{
 	"broad_grant":                    "LINT-020",
 	"tenant_column_removed":          "LINT-021",
 	"db_role_privilege_broadened":    "LINT-022",
+	"rewrites_table":                 "LINT-023",
 }
 
 // findingTitles is the one line summary of each rule, used as a heading in the
@@ -65,6 +66,7 @@ var findingTitles = map[Rule]string{
 	"broad_grant":                    "table privilege granted to PUBLIC, anon or authenticated",
 	"tenant_column_removed":          "tenant scoping column dropped",
 	"db_role_privilege_broadened":    "role given SUPERUSER, BYPASSRLS or CREATEROLE",
+	"rewrites_table":                 "change that writes the whole table again",
 }
 
 // assignedFindingIDs is every identifier ever handed out, retired ones
@@ -92,6 +94,7 @@ var assignedFindingIDs = []FindingID{
 	"LINT-020",
 	"LINT-021",
 	"LINT-022",
+	"LINT-023",
 }
 
 // ID is the finding's stable identifier, or the empty string for a rule the

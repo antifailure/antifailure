@@ -10,6 +10,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
@@ -21,6 +22,8 @@ const baseNotFoundReason = "the base branch could not be found in this checkout,
 
 // baseUnreadableReason is the same refusal for a base manifest that does not
 // parse. It is a different failure, so it has its own words.
+//
+// Both are written for GitHub, and baseReasonFor puts another system's setting in.
 const baseUnreadableReason = "the base branch's antifailure.yaml could not be read, so the check env names could not be compared with it; fix the base branch's antifailure.yaml first"
 
 // baseSecretNames returns the environment variable names the base branch's
@@ -41,16 +44,20 @@ const baseUnreadableReason = "the base branch's antifailure.yaml could not be re
 // all checks of a job share one environment. The exception is a name that a check of
 // this manifest already lists at the base: that was looked at when it was merged, and
 // a pull request has to be able to go on running what runs today.
+//
+// A job for a branch is outside of one, also when the CI system says what the default
+// branch is, and when a merge request is open for the branch.
 func (o *Orchestrator) baseSecretNames(ctx context.Context, specs []check.Spec) (map[string]string, string) {
 	getenv := o.opts.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	target := getenv("GITHUB_BASE_REF")
-	inPullRequest := target != ""
+	job := codehost.Read(getenv)
+	target := job.Base
+	inPullRequest := getenv("GITHUB_BASE_REF") != "" || (target != "" && !job.BaseAssumed)
 	unresolved := func(reason string) (map[string]string, string) {
 		if inPullRequest {
-			return nil, reason
+			return nil, baseReasonFor(job, reason)
 		}
 		return nil, ""
 	}
@@ -191,6 +198,16 @@ func everySecretAtRef(ctx context.Context, dir, ref string) (map[string]string, 
 		}
 	}
 	return names, nil
+}
+
+// baseReasonFor names the setting of the CI system that ran the job, because a
+// GitLab job with GitHub's fetch-depth in its error sends somebody looking for a
+// key that does not exist there.
+func baseReasonFor(job codehost.Job, reason string) string {
+	if !job.Known() || job.System == codehost.GitHubActions {
+		return reason
+	}
+	return strings.Replace(reason, "(for example fetch-depth: 0)", "with "+job.FullHistory(), 1)
 }
 
 // gitShowPrefix is the directory of the checkout root that dir sits in, with a

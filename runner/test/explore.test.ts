@@ -428,7 +428,7 @@ test('every kind the taxonomy lists is one a finding can carry', () => {
   assert.equal(new Set(listed).size, listed.length, 'no kind is listed twice');
   const all: Kind[] = [
     'no_effect', 'dead_end', 'revisit', 'unnamed_control',
-    'slow_response', 'unpressable_control', 'goal_unreached',
+    'slow_response', 'unpressable_control', 'server_error', 'goal_unreached',
   ];
   assert.deepEqual([...listed].sort(), [...all].sort());
 });

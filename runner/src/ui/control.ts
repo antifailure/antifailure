@@ -19,6 +19,9 @@ export interface Control {
   /** nth tells apart controls of one role that share a name. */
   readonly nth: number;
   readonly form: boolean;
+  /** waits is that it cannot be pressed yet: its form has to be filled in first, or
+   *  something in it has to be different. */
+  readonly waits?: true;
   /** state is true for one that is already chosen, which may do nothing. */
   readonly state: boolean;
   readonly away: boolean;
@@ -69,8 +72,24 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
     const out: { e: HTMLElement; c: Control }[] = []; const counts = new Map<string, number>();
     // Inside web components too, which an ordinary search does not enter.
     const deep = (r: Element | Document | ShadowRoot, s: string): HTMLElement[] => [...r.querySelectorAll<HTMLElement>('*')].flatMap((e) => [...(e.matches(s) ? [e] : []), ...(e.shadowRoot ? deep(e.shadowRoot, s) : [])]);
+    // A field without a form around it is sent by the last button of the nearest thing that
+    // has buttons. The one that turns the page of a table below a search box sends nothing.
+    const sends = new Map<Element, Element>();
+    for (const f of deep(open ?? document, 'input:not([type=hidden], [type=submit], [type=button]), select, textarea')) if (!(f as HTMLInputElement).form && f.checkVisibility({ visibilityProperty: true })) for (let c = f.parentElement; c && c !== document.body; c = c.parentElement) {
+      const last = [...c.querySelectorAll<HTMLElement>('button, input[type=submit], input[type=button], [role=button]')].filter((b) => name(b) && b.checkVisibility({ visibilityProperty: true })).at(-1);
+      if (!last) continue;
+      if (!c.querySelector('table, [role=table], [role=grid]') && !/^(?:next|prev|back|older|newer|first|last|undo|redo|more|load|show|see|view|\W)/i.test(name(last))) sends.set(last, c);
+      break;
+    }
+    // "Send" before anything is typed and "Save" before anything is different are disabled,
+    // and what a person does in a field that can be used wakes them up.
+    const wakes = (e: HTMLElement): boolean => {
+      const b = e as HTMLButtonElement; const around = b.type === 'submit' && b.form ? b.form : sends.get(e); if (!around) return false;
+      return [...(around instanceof HTMLFormElement ? around.elements : around.querySelectorAll('input, select, textarea'))].some((f) => f.matches('input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image]), select, textarea') && !f.matches(':disabled, [readonly]') && f.checkVisibility({ visibilityProperty: true }));
+    };
     for (const e of deep(open ?? document, 'a[href], button, input[type=submit], input[type=button], summary, [role=button], [role=tab], [role=switch], [role=menuitem], [role=menuitemradio]')) {
-      if (!e.checkVisibility({ visibilityProperty: true }) || e.matches(':disabled, [aria-disabled=true]') || e.closest('[inert], [aria-hidden=true]')) continue;
+      if (!e.checkVisibility({ visibilityProperty: true }) || e.closest('[inert], [aria-hidden=true]')) continue;
+      const off = e.matches(':disabled, [aria-disabled=true]'); if (off && !wakes(e)) continue;
       const r = e.getBoundingClientRect();
       // A link that waits above the page for the keyboard cannot be scrolled to.
       if (r.width < 2 || r.height < 2 || r.bottom + scrollY <= 1 || r.right + scrollX <= 1) continue;
@@ -82,7 +101,7 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
       const same = link && e.href.split('#')[0] === location.href.split('#')[0];
       const alone = harms(says) ? undefined : names(e).find(harms) ?? (signsOut(e) ? leads(e) : undefined);
       out.push({ e, c: {
-        ...(alone ? { alone } : {}),
+        ...(alone ? { alone } : {}), ...(off ? { waits: true as const } : {}),
         name: says, role, nth, href: link ? e.href : '',
         form: !link && (e as HTMLButtonElement).type === 'submit' && !!(e as HTMLButtonElement).form,
         state: same || (role !== 'switch' && ['aria-selected', 'aria-pressed', 'aria-current', 'aria-checked'].some((a) => { const v = e.getAttribute(a); return v !== null && v !== 'false'; })) || chosen(e),
@@ -219,9 +238,16 @@ export const help = (pw: PWPage): Promise<void> => pw.evaluate<undefined>(HELPER
 /** controls is everything on the page that can be pressed, as listed once, without
  *  what another of its names says is not to be pressed. */
 export async function controls(pw: PWPage): Promise<Control[]> {
-  return (await everyControl(pw)).filter((c) => !c.alone);
+  return (await everyControl(pw)).filter((c) => !c.alone && !c.waits);
 }
-/** everyControl has those as well, for whoever says what was left alone. */
+/** orAsleep is those that can be pressed now or once their form is filled in. One that
+ *  waits never stands for another of the same name that does not. */
+export async function orAsleep(pw: PWPage): Promise<Control[]> {
+  const all = (await everyControl(pw)).filter((c) => !c.alone); const now = new Set(all.filter((c) => !c.waits).map((c) => c.name));
+  return all.filter((c) => !c.waits || !now.has(c.name));
+}
+/** everyControl has those as well, for whoever says what was left alone, and what
+ *  waits for its form, for whoever fills that in. */
 export async function everyControl(pw: PWPage): Promise<Control[]> {
   await help(pw);
   return pw.evaluate(() => (window as unknown as WithHelper).__af!.list().map((x) => x.c));
@@ -337,13 +363,32 @@ export async function pressJudged(pw: PWPage, j: Judged, timeout: number, o: { r
  *  to do just that. It holds until the page is left. */
 export async function mayEnd(pw: PWPage): Promise<void> { await help(pw); await pw.evaluate(() => { (window as unknown as WithHelper).__af!.may = true; }); }
 
+/** StaysOff is a control that is there and cannot be pressed, whatever was typed. slow is
+ *  that a field did not take its value in time, so another try may end differently. */
+export class StaysOff extends Error {
+  readonly slow: boolean;
+  constructor(name: string, slow = false) { super(`"${name}" stays disabled with what the agents type`); this.slow = slow; }
+}
+
+/** awake is whether a control that waited for its form can be pressed by now. It is
+ *  undefined for one that is not there at all. */
+export async function awake(pw: PWPage, want: { readonly name: string; readonly role?: Control['role']; readonly nth?: number }): Promise<boolean | undefined> {
+  await help(pw);
+  return pw.evaluate((want) => {
+    const same = (window as unknown as WithHelper).__af!.list().filter((x) => x.c.name === want.name && (want.role ? x.c.role === want.role : x.c.role !== 'link'));
+    // Without a number any of them will do, as it does for find.
+    const hit = same.find((x) => (want.nth === undefined ? !x.c.waits : x.c.nth === want.nth)) ?? same[0];
+    return hit && !hit.c.waits;
+  }, { name: want.name, ...(want.role ? { role: want.role } : {}), ...(want.nth === undefined ? {} : { nth: want.nth }) });
+}
+
 /** find is the control that was listed, on this page as it is now. It is marked
  *  rather than described, so there is no second description to disagree. */
 export async function find(pw: PWPage, want: { readonly name: string; readonly role?: Control['role']; readonly nth?: number }): Promise<Locator> {
   await help(pw);
   const mark = String(++marks);
   const ok = await pw.evaluate(({ want, mark }) => {
-    const same = (window as unknown as WithHelper).__af!.list().filter((x) => x.c.name === want.name && (want.role ? x.c.role === want.role : x.c.role !== 'link'));
+    const same = (window as unknown as WithHelper).__af!.list().filter((x) => !x.c.waits && x.c.name === want.name && (want.role ? x.c.role === want.role : x.c.role !== 'link'));
     const hit = same.find((x) => x.c.nth === (want.nth ?? 0)) ?? same[0];
     hit?.e.setAttribute('data-af-at', mark);
     return !!hit;
@@ -389,6 +434,6 @@ async function menus(pw: PWPage): Promise<Control[]> {
     return { c, open: e.getAttribute('aria-expanded') === 'true',
       top: e.getAttribute('aria-expanded') === 'false' && (!!e.closest('header, nav') || !!opens?.matches('nav, :has(nav)')) };
   }));
-  return some.filter(({ c, open, top }) => c.role === 'button' && !c.form && !open && !destructive(c.name) && (OPENS.test(c.name) || top))
+  return some.filter(({ c, open, top }) => c.role === 'button' && !c.form && !c.waits && !open && !destructive(c.name) && (OPENS.test(c.name) || top))
     .map(({ c }) => c).slice(0, 3);
 }

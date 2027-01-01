@@ -264,7 +264,10 @@ func (a *SQLAdapter) find(ctx context.Context, email string) (string, bool, erro
 
 // insert writes a new account.
 func (a *SQLAdapter) insert(ctx context.Context, p schema.Persona, hash string) (string, error) {
-	t := a.scheme.Users
+	t, err := a.usersFor(ctx, p)
+	if err != nil {
+		return "", err
+	}
 	cols := []string{}
 	vals := []string{}
 	args := []any{}
@@ -293,7 +296,7 @@ func (a *SQLAdapter) insert(ctx context.Context, p schema.Persona, hash string) 
 		add(t.Phone, p.Phone)
 	}
 
-	mapped, unmapped := a.splitAttributes(p.Attributes)
+	mapped, unmapped := splitAttributes(t, p.Attributes)
 	for _, k := range SortedAttributes(mapped) {
 		add(t.Attributes[k], mapped[k])
 	}
@@ -335,20 +338,39 @@ func (a *SQLAdapter) insert(ctx context.Context, p schema.Persona, hash string) 
 		vals = append(vals, "now()")
 	}
 
-	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) RETURNING %s::text",
-		t.qualified(), strings.Join(cols, ", "), strings.Join(vals, ", "),
-		pgx.Identifier{t.ID}.Sanitize())
+	filled := map[string]bool{}
+	for {
+		q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) RETURNING %s::text",
+			t.qualified(), strings.Join(cols, ", "), strings.Join(vals, ", "),
+			pgx.Identifier{t.ID}.Sanitize())
 
-	var out string
-	if err := a.conn.QueryRow(ctx, q, args...).Scan(&out); err != nil {
-		return "", fmt.Errorf("creating persona %q: %w", p.Name, err)
+		var out string
+		err := a.conn.QueryRow(ctx, q, args...).Scan(&out)
+		if err == nil {
+			return out, nil
+		}
+		// Only what the database itself says is missing is filled in, so a default or
+		// a trigger that brings a value is never overruled.
+		col, value, ok := a.missing(ctx, err, t, p)
+		if !ok || filled[col] {
+			return "", a.refused(p, err)
+		}
+		filled[col] = true
+		if value.arg != nil {
+			add(col, value.arg)
+		} else {
+			cols = append(cols, pgx.Identifier{col}.Sanitize())
+			vals = append(vals, value.sql)
+		}
 	}
-	return out, nil
 }
 
 // update reconciles the row already holding the address.
 func (a *SQLAdapter) update(ctx context.Context, id string, p schema.Persona, hash string) error {
-	t := a.scheme.Users
+	t, err := a.usersFor(ctx, p)
+	if err != nil {
+		return err
+	}
 	sets := []string{}
 	args := []any{}
 
@@ -366,7 +388,7 @@ func (a *SQLAdapter) update(ctx context.Context, id string, p schema.Persona, ha
 	if t.Phone != "" && p.Phone != "" {
 		set(t.Phone, p.Phone)
 	}
-	mapped, unmapped := a.splitAttributes(p.Attributes)
+	mapped, unmapped := splitAttributes(t, p.Attributes)
 	for _, k := range SortedAttributes(mapped) {
 		set(t.Attributes[k], mapped[k])
 	}
@@ -580,11 +602,11 @@ func (a *SQLAdapter) presentFixed(ctx context.Context, t Table) (map[string]stri
 
 // splitAttributes divides a persona's attributes into those with a column and
 // those without.
-func (a *SQLAdapter) splitAttributes(attrs map[string]string) (mapped, unmapped map[string]string) {
+func splitAttributes(t Table, attrs map[string]string) (mapped, unmapped map[string]string) {
 	mapped = map[string]string{}
 	unmapped = map[string]string{}
 	for k, v := range attrs {
-		if _, ok := a.scheme.Users.Attributes[k]; ok {
+		if _, ok := t.Attributes[k]; ok {
 			mapped[k] = v
 			continue
 		}

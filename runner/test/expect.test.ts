@@ -735,3 +735,9 @@ test('a start page that shows an error is not told as one that opened', () => {
   assert.match(shown('Orders'), /^The page opened\. /);
   assert.equal(shown('Something went wrong'), 'The page opened and shows an error.');
 });
+
+test('a spent step budget is no failure for a word on a page that is well', () => {
+  const list = page('Orders\n1001 paid\n1002 Payment failed');
+  assert.equal(stepsExhausted({ ...shipped, expect: ['"Total 42"'] }, list, 1, []).cause, 'budget-exhausted');
+  assert.equal(stepsExhausted({ ...shipped, expect: ['"Total 42"'] }, { ...list, status: 500 }, 1, []).cause, 'application-error');
+});

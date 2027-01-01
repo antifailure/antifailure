@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import { saysInvalid } from '../src/ui/words.ts';
 import { app, asked, FIELDS, FOUR, inspect, look, wrong, type Shape } from './ui_refused_app.ts';
 
+/** bare is an answer without the port of its server, which is another one each time. */
+const bare = (x: unknown): unknown => JSON.parse(JSON.stringify(x ?? null).replace(/http:\/\/127\.0\.0\.1:\d+/g, ''));
+
 test('nothing is typed when the change is not on the server, and what was taken is no finding', { timeout: 600_000 }, async () => {
   const [off, on] = await Promise.all([look('takes', {}, { wrongAnswers: false }), look('takes')]);
   assert.equal(off.r.taken, undefined); assert.ok(wrong(on.posts).length > wrong(off.posts).length, 'more is sent only when it is asked for'); assert.equal(on.r.taken?.length, 1);
-  for (const k of ['verdict', 'detail', 'findings', 'pages'] as const) assert.deepEqual(on.r[k], off.r[k], k);
+  for (const k of ['verdict', 'detail', 'findings', 'pages'] as const) assert.deepEqual(bare(on.r[k]), bare(off.r[k]), k);
   // The checks run side by side and end in any order.
   assert.deepEqual([...on.r.missing].sort(), [...off.r.missing].sort());
 });
@@ -20,7 +23,7 @@ test('a server that hangs on a wrong answer leaves no word in the report', { tim
   assert.ok(on.posts.some((b) => b.includes('seats=-1')), 'it was sent'); assert.equal(on.r.taken, undefined);
   // The other checks meet it too, side by side, and say so in any order.
   for (const r of [off.r, on.r]) assert.deepEqual(r.missing.filter((m) => m.includes('did not answer')), []);
-  assert.deepEqual(on.r.findings, off.r.findings);
+  assert.deepEqual(bare(on.r.findings), bare(off.r.findings));
 });
 test('a page that freezes on a wrong answer leaves no word in the report', { timeout: 600_000 }, async () => {
   const { r, posts } = await look('refuses', { minus: 'freezes the page', fields: FIELDS + '<label>Seats <input name="seats" type="number"></label><label>Rooms <input name="rooms" type="number"></label>' });

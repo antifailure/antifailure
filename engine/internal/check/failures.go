@@ -3,6 +3,7 @@ package check
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -13,8 +14,9 @@ import (
 // reads the output of the common test runners for two facts: which tests
 // failed and why, and whether any test ran at all.
 //
-// It never decides that a check failed. The exit status does that. A runner it
-// does not know gives an empty answer, and the reader sees the end of the
+// It never decides that a check failed. The exit status does that. It can say
+// that a check had no answer to give, see ranNoTests and blamesDocker. A runner
+// it does not know gives an empty answer, and the reader sees the end of the
 // output, as before.
 
 const (
@@ -275,4 +277,63 @@ func ranNoTests(output string) bool {
 	}
 	summaries += len(emptyPhrase.FindAllString(text, -1))
 	return summaries > 0 && ran <= 0
+}
+
+// noDocker is how the docker command and af begin the message that nothing
+// answered, in small letters.
+var noDocker = []string{
+	"failed to connect to the docker api at",
+	"cannot connect to the docker daemon",
+	"permission denied while trying to connect to the docker",
+	"docker could not be reached at",
+}
+
+// afterDocker is what docker, af and the tools that start a command still print
+// once it has said that Docker did not answer. It names no other reason to stop.
+var afterDocker = regexp.MustCompile(`^(?:npm (?:error|err!)(?: |$)|(?:next|more|cause): |` +
+	`\S*make(?:\[\d+\])?: \*\*\* |error command failed with exit code \d+\.$|info visit https://yarnpkg\.com/|` +
+	`\[?elifecycle\]?\s|(?:see|run) 'docker |errors pretty printing info$)`)
+
+// blamesDocker reports that the last thing a command says, before it ends with a
+// status other than zero, is that Docker did not answer, and that it names no
+// failing test. A suite that names one did run. A command that says anything after
+// the message went on without Docker, and stopped for another reason.
+//
+// These are the command's own words. It can print them for any reason, and a
+// change can break the address its check looks for Docker at. So they excuse
+// nothing by themselves: they are only when it is worth asking Docker, see
+// Runner.DockerDown.
+func blamesDocker(status int, output string) bool {
+	if status == 0 || failuresIn(output) != "" {
+		return false
+	}
+	said := unfolded(strings.ToLower(OutputTail(plain(output), OutputTailLines)))
+	for _, line := range slices.Backward(said) {
+		if line != "" && !afterDocker.MatchString(line) {
+			return slices.ContainsFunc(noDocker, func(words string) bool { return strings.Contains(line, words) })
+		}
+	}
+	return false
+}
+
+// unfolded is the lines of text with single spaces, and with a message that af
+// folded to the width of a terminal on one line again. af puts the rest of a
+// message under its second word. A line at any other depth is a line of its own.
+func unfolded(text string) []string {
+	var out []string
+	under := -1
+	for line := range strings.Lines(text) {
+		line = strings.TrimRight(line, " \t\r\n")
+		words := strings.Join(strings.Fields(line), " ")
+		if words != "" && indentOf(line) == under {
+			out[len(out)-1] += " " + words
+			continue
+		}
+		out = append(out, words)
+		under = -1
+		if first, _, more := strings.Cut(words, " "); more {
+			under = indentOf(line) + len(first) + 1
+		}
+	}
+	return out
 }

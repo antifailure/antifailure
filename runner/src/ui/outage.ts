@@ -10,9 +10,9 @@
 
 import type { Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
-import { find } from './control.ts';
+import { find, type Control } from './control.ts';
 import { PageSilent } from './limit.ts';
-import { fillForm, judgeUnderFailure, loaded, readState, settle, type PageState } from './conditions.ts';
+import { ready as woken, judgeUnderFailure, loaded, readState, settle, type PageState } from './conditions.ts';
 import { LOST, type FlowState } from './map.ts';
 import { inBatches, listControls, type Watched } from './sweep.ts';
 import type { Reading, UIObservation } from './types.ts';
@@ -112,7 +112,7 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
   // healthy reading, and one page per form with the form already filled in,
   // the way a person is caught half way through.
   const prepare = async (s: FlowState, again = false) => {
-    const forms: { name: string; p: Watched }[] = []; let p: Watched | undefined; const all: Listening[] = [];
+    const forms: { name: string; role: Control['role']; p: Watched }[] = []; let p: Watched | undefined; const all: Listening[] = []; const off: string[] = [];
     const hears = (pw: PWPage) => { const l = listen(pw); all.push(l); return l; };
     try {
       p = await o.open(); const heard = hears(p.pw);
@@ -121,11 +121,16 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
       // does. Only time tells them apart, and only a page that has one waits for it.
       for (const end = Date.now() + (o.heldMs ?? 15_000); heard.open.size > 0 && Date.now() < end;) await p.pw.waitForTimeout(250);
       const healthy = await readState(p.pw); const well: Well = { held: [...heard.open].map(exact), answered: heard.answered };
-      for (const c of (await listControls(p.pw)).filter((c) => c.form && !destructive(c.name)).slice(0, 2)) {
-        const f = await o.open(); forms.push({ name: c.name, p: f }); hears(f.pw);
-        await f.pw.goto(s.url, { waitUntil: 'load', timeout: 30_000 }); await settle(f.pw); await fillForm(f.pw, o.seed);
+      for (const c of (await listControls(p.pw, true)).filter((c) => (c.form || c.waits) && !destructive(c.name)).sort((a, b) => Number(a.waits ?? false) - Number(b.waits ?? false)).slice(0, 2)) {
+        const f = await o.open(); forms.push({ name: c.name, role: c.as, p: f }); hears(f.pw);
+        await f.pw.goto(s.url, { waitUntil: 'load', timeout: 30_000 }); await settle(f.pw);
+        if ((await woken(f.pw, { name: c.name, role: c.as }, o.seed)).on) continue;
+        off.push(`The form with "${c.name}" on ${s.url} was not sent during the outage, because it stays disabled with what the agents type.`);
+        forms.pop(); await f.close();
       }
       if (all.some((l) => l.lost)) throw new Lost();
+      // Only now, because a button can stay off when this machine lost what its page asked for.
+      missing.push(...off);
       return { s, healthy, well, forms };
     } catch (e) {
       await Promise.all(forms.map((f) => f.p.close()));
@@ -177,7 +182,7 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
           await leaks(p.pw); return;
         } finally { await p.close(); }
       } if (lost) throw new Lost(); throw new PageSilent('loading the page', Math.max(waitMs, 20_000)); })(),
-      ...forms.map(async ({ name, p }) => {
+      ...forms.map(async ({ name, role, p }) => {
         p.watch.injecting = true;
         const before = await readState(p.pw);
         try { await press(s, name, p, before); } catch (e) {
@@ -187,7 +192,8 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
           const next = await o.open(); next.watch.injecting = true;
           try {
             const heard = listen(next.pw);
-            await next.pw.goto(s.url, { waitUntil: 'load', timeout: 10_000 }).catch(() => undefined); await settle(next.pw); await fillForm(next.pw, o.seed);
+            await next.pw.goto(s.url, { waitUntil: 'load', timeout: 10_000 }).catch(() => undefined); await settle(next.pw);
+            if (!(await woken(next.pw, { name, role }, o.seed)).on) throw e;
             const now = await readState(next.pw);
             if (heard.lost || now.text !== before.text) throw e;
             await press(s, name, next, now);
