@@ -168,18 +168,23 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
 }
 
 function unreachable(job: MobileJob, workflow: Workflow, sink: LiveSink): WorkflowResult {
-  const started = Date.now();
-  const desc = { id: workflow.name, workflow: workflow.name, surface: job.platform.surface };
-  sink.agent(desc, 'connecting');
-  const attempt: Attempt = {
+  return blockedMobile(job.platform.surface, workflow, sink, {
     cause: 'runner-failure',
     detail:
       `No Appium server is listening at ${job.serverURL}, so the ${job.platform.surface} ` +
       `surface could not be driven at all. This is the runner's own tooling missing, not ` +
       `evidence about the application, so it is blocked rather than failed. Start one with ` +
       `"appium server --port 4723".`,
-    durationMs: Date.now() - started,
-  };
+    durationMs: 0,
+  });
+}
+
+export function blockedMobile(
+  surface: MobilePlatform['surface'], workflow: Workflow, sink: LiveSink, attempt: Attempt,
+): WorkflowResult {
+  const started = Date.now();
+  const desc = { id: workflow.name, workflow: workflow.name, surface };
+  sink.agent(desc, 'connecting');
   const outcome = classify([attempt]);
   sink.agent(desc, 'error', outcome.verdict);
   return {

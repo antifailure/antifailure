@@ -19,7 +19,7 @@
 
 import { spawn, execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { access, stat } from 'node:fs/promises';
+import { access, constants, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -145,8 +145,8 @@ export function adbPath(): string {
  *  application. */
 export async function toolsPresent(): Promise<boolean> {
   try {
-    await access(adbPath());
-    return true;
+    await access(adbPath(), constants.X_OK);
+    return (await stat(adbPath())).isFile();
   } catch {
     return false;
   }

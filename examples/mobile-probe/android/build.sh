@@ -13,19 +13,30 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 out="${1:-$here/build}"
+source "$here/../build-report.sh"
+start_build android
 
+# Remove both files before setup so a blocked build cannot leave an old APK.
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
-[ -d "$sdk" ] || { echo "no Android SDK at $sdk (set ANDROID_HOME)" >&2; exit 1; }
+rm -f "$out/probe.apk" "$out/probe.apk.idsig"
+[ -d "$sdk" ] || blocked "Set ANDROID_HOME to the Android SDK folder."
 
 # The newest build-tools and the newest platform, rather than a pinned pair.
 # A pinned version is a version somebody has to install; the tools here are
 # stable across releases for a build this small.
-buildtools="$(ls -d "$sdk"/build-tools/*/ 2>/dev/null | sort -V | tail -1)"
-[ -n "$buildtools" ] || { echo "no build-tools under $sdk" >&2; exit 1; }
-platform="$(ls -d "$sdk"/platforms/*/ 2>/dev/null | sort -V | tail -1)"
-[ -n "$platform" ] || { echo "no platform under $sdk" >&2; exit 1; }
-androidjar="$platform/android.jar"
-[ -f "$androidjar" ] || { echo "no android.jar at $androidjar" >&2; exit 1; }
+buildtools="$(ls -d "$sdk"/build-tools/*/ 2>/dev/null | sort -V | tail -1)" ||
+  blocked "Install Android SDK build-tools."
+platform_dir="$(ls -d "$sdk"/platforms/*/ 2>/dev/null | sort -V | tail -1)" ||
+  blocked "Install an Android SDK platform."
+androidjar="${platform_dir}android.jar"
+[ -f "$androidjar" ] || blocked "Install an Android SDK platform with android.jar."
+for tool in aapt2 d8 zipalign apksigner; do
+  [ -x "$buildtools/$tool" ] || blocked "Install Android SDK build-tools with $tool."
+done
+# macOS provides launchers even when there is no JDK.
+javac -version >/dev/null 2>&1 || blocked "Install a JDK and put a working javac on PATH."
+keytool -help >/dev/null 2>&1 || blocked "Install a JDK and put a working keytool on PATH."
+command -v zip >/dev/null || blocked "Install zip and put it on PATH."
 
 # The output folder is the caller's: `build.sh ~/Desktop` used to delete the
 # Desktop. Everything the build needs on the way, the throwaway keystore
@@ -34,11 +45,7 @@ androidjar="$platform/android.jar"
 # as the debug.keystore of `build.sh ~/.android`.
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/classes" "$out"
-# An APK left from an earlier run goes first, so a build that fails does not
-# leave the old one looking like its result. Its signature file goes with it:
-# an old probe.apk.idsig beside the new APK describes another key.
-rm -f "$out/probe.apk" "$out/probe.apk.idsig"
+mkdir -p "$work/classes"
 
 # 1. Link the manifest into a base APK. No res/ directory: every view is built
 #    in code, so there is no layout or string table to compile, and that keeps

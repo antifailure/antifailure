@@ -20,7 +20,7 @@ import { inspectUI } from './ui/inspect.ts';
 import { readPages, type PagesRead } from './pages/read.ts';
 import type { UIReport } from './ui/types.ts';
 import { engineInbox } from './inbox.ts';
-import { exitCodeFor } from './verdict.ts';
+import { EXIT, exitCodeFor } from './verdict.ts';
 import { callModel, fromEnvironment, type Complete, type ModelConfig } from './model.ts';
 import { PromptGuard } from './promptguard.ts';
 import { cassetteFromEnvironment } from './cassette.ts';
@@ -30,7 +30,7 @@ import { nullSink, socketSink, type LiveSink } from './live.ts';
 import { assertAvailable, type Surface } from './drivers/driver.ts';
 import { runTerminal } from './drivers/terminal.ts';
 import { runDesktop } from './drivers/desktop.ts';
-import { runMobile, type MobilePlatform } from './drivers/mobile.ts';
+import { blockedMobile, runMobile, type MobilePlatform } from './drivers/mobile.ts';
 import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './drivers/ios.ts';
 import {
   androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent,
@@ -46,13 +46,6 @@ const exec = promisify(execFile);
  *  Appium's own default, so a server started with no arguments is found. */
 const DEFAULT_APPIUM_SERVER = 'http://127.0.0.1:4723';
 
-/** sdkHint names where the Android SDK was looked for, so a refusal points at
- *  a path somebody can check rather than at a generic phrase. */
-function sdkHint(): string {
-  return process.env['ANDROID_HOME'] ?? process.env['ANDROID_SDK_ROOT']
-    ?? '~/Library/Android/sdk';
-}
-
 /** mobilePlatformFor prepares the device and returns the platform the shared
  *  mobile loop drives.
  *
@@ -60,14 +53,12 @@ function sdkHint(): string {
  *  rather than per workflow: booting a simulator and installing an app is slow
  *  and shared, and doing it once keeps it out of every workflow's time budget.
  *
- *  Everything it cannot do is thrown with a reason. A throw out of main is
- *  reported as the runner's own failure and the run is BLOCKED, which is
- *  exactly right: a device that would not boot is not evidence about the
- *  application.
+ *  A missing tool returns instructions for the blocked workflows. Invalid
+ *  jobs and errors during boot or installation still throw.
  */
 async function mobilePlatformFor(
   surface: 'ios' | 'android', doc: MobileDoc | undefined, baseURL?: string,
-): Promise<MobilePlatform> {
+): Promise<MobilePlatform | string> {
   if (!doc?.id) {
     throw new Error(
       `a ${surface} run needs a mobile.id naming the ` +
@@ -76,6 +67,11 @@ async function mobilePlatformFor(
   }
 
   if (surface === 'ios') {
+    try {
+      await exec('xcrun', ['--find', 'simctl']);
+    } catch {
+      return 'Install Xcode on a Mac and select it so xcrun can find simctl.';
+    }
     const udid = doc.device ?? (await listSimulators())[0]?.udid;
     if (!udid) {
       throw new Error(
@@ -94,10 +90,7 @@ async function mobilePlatformFor(
   // missing toolchain is reported as a missing toolchain rather than as a
   // device that would not answer.
   if (!await toolsPresent()) {
-    throw new Error(
-      `no Android SDK platform-tools found under ${sdkHint()}. Install the SDK, or set ` +
-      'ANDROID_HOME to where it lives.',
-    );
+    return 'Install Android SDK platform-tools and set ANDROID_HOME to the SDK folder.';
   }
 
   let serial = doc.device ?? (await devices()).find((d) => d.state === 'device')?.serial;
@@ -105,7 +98,13 @@ async function mobilePlatformFor(
     // Nothing attached, so boot one. Named by the job, or the only one
     // installed: a machine with a single emulator image does not need to be
     // told which to use, and a machine with several cannot be guessed at.
-    const available = await avds();
+    let available: readonly string[];
+    try {
+      available = await avds();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      return 'Install the Android Emulator in the SDK or start a test emulator.';
+    }
     const avd = doc.avd ?? (available.length === 1 ? available[0] : undefined);
     if (!avd) {
       throw new Error(
@@ -262,6 +261,7 @@ async function main(): Promise<number> {
   // empty, misleadingly green result.
   const surface: Surface = doc.surface ?? 'web';
   let results: WorkflowResult[] = [];
+  let missingTools = false;
   let explorations: Exploration[] = [];
   let ui: UIReport | undefined;
   let pages: PagesRead | undefined;
@@ -351,13 +351,24 @@ async function main(): Promise<number> {
     // Accumulated rather than assigned, the same way the desktop branch does
     // it, so a run that also declared a deploy command keeps both sets of
     // results instead of the later one erasing the earlier.
-    results = [...results, ...await runMobile({
-      platform: await mobilePlatformFor(surface, doc.mobile, doc.base_url),
-      workflows,
-      serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
-      artifacts: doc.artifacts,
-      live,
-    })];
+    const platform = await mobilePlatformFor(surface, doc.mobile, doc.base_url);
+    if (typeof platform === 'string') {
+      missingTools = true;
+      process.stderr.write(`af-runner: ${platform}\n`);
+      for (const workflow of workflows) {
+        live.agent({ id: workflow.name, workflow: workflow.name, surface }, 'pending');
+        results.push(blockedMobile(surface, workflow, live, {
+          cause: 'environment-incomplete', detail: platform, durationMs: 0,
+        }));
+      }
+    } else {
+      results.push(...await runMobile({
+        platform, workflows,
+        serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
+        artifacts: doc.artifacts,
+        live,
+      }));
+    }
     driven = true;
   }
   if (surface === 'web') {
@@ -460,6 +471,7 @@ async function main(): Promise<number> {
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.
   await emit(out);
+  if (missingTools) return EXIT.failure;
   return exitCodeFor([
     ...results.map((r) => r.outcome),
     ...explorations.map((e) => e.outcome),

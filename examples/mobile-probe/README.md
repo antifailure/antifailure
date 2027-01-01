@@ -64,8 +64,16 @@ which needs no developer account and no provisioning profile.
 with `d8`, aligns with `zipalign` and signs with a keystore it generates on the
 spot, so no key is committed and none has to be found.
 
-Both scripts find the toolchain rather than assuming a path, and name whatever
-is missing.
+If a build tool is missing, the script exits with an error and prints the
+path to `probe-ios-build.json` or `probe-android-build.json` in the output
+folder. The report says which tool to install. It marks setup as blocked:
+no app steps ran. The next build for that platform clears the old report.
+A compiler error still stops the build without a missing-tool report.
+
+When you call the runner directly with an enabled mobile driver, missing
+simulator tools or Android platform tools also block each requested workflow.
+The runner prints the results as JSON on standard output, explains the setup
+problem on standard error and exits with code 1.
 
 ## Running a workflow against it
 
