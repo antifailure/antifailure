@@ -1,7 +1,9 @@
 package check
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 )
@@ -24,16 +26,24 @@ type checkpoint struct {
 	key       []byte
 	saved     []savedPrefix
 	persisted bool
+	changed   bool
 }
 
-func (r *Runner) checkpoint(s Spec, files []inputFile, decision string) *checkpoint {
-	if !r.ReadCache || r.NoCache || !r.cacheOn() || len(s.Inputs) == 0 || s.Service != "" || s.Image != "" || r.envRefusal(s) != "" {
+func (r *Runner) checkpoint(s Spec, files []inputFile, plan Plan) *checkpoint {
+	// A service always executes again, even when saved passes are disabled.
+	// The checkpoint can only require matching evidence before new work.
+	rebuild := s.Service != "" && plan.DecisionRun != "" && plan.RebuildFrom != ""
+	if !r.ReadCache || !r.cacheOn() || s.Image != "" || r.envRefusal(s) != "" || !rebuild && (r.NoCache || len(s.Inputs) == 0 || s.Service != "") {
 		return nil
 	}
 	key := cacheKey(s, files, "journey-bfs-v3", r.envPrints(s))
 	name := s.Name
-	if decision != "" {
-		name = "decision:" + decision + ":" + name
+	if plan.DecisionRun != "" {
+		name = "decision:" + plan.DecisionRun + ":" + name
+	}
+	if rebuild {
+		name = "service:" + name
+		key += ":" + plan.RebuildFrom
 	}
 	c := &checkpoint{
 		dir:   filepath.Join(r.CacheDir, "journey-v1"),
@@ -44,6 +54,9 @@ func (r *Runner) checkpoint(s Spec, files []inputFile, decision string) *checkpo
 		return nil
 	}
 	old, status := readEntry(c.dir, name, r.RepoID, r.CacheKey)
+	if rebuild && status == entryHit && old.Key != key {
+		c.changed = true
+	}
 	if status == entryHit && old.Key == key && json.Unmarshal([]byte(old.Prefixes), &c.saved) == nil && len(c.saved) <= maxJourneyPrefixes {
 		for _, prefix := range c.saved {
 			if !prefix.Result.valid() {
@@ -91,4 +104,15 @@ func (c *checkpoint) clear() {
 	if c != nil {
 		forgetEntry(c.dir, c.entry.Name)
 	}
+}
+
+func afterService(anchor string, r Result) string {
+	if r.Verdict != VerdictPass {
+		return ""
+	}
+	data, err := json.Marshal([]any{anchor, r.Name, r.Command, r.Service, r.ImageDigest, r.Timeline})
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
