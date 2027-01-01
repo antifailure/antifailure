@@ -336,6 +336,11 @@ test('named database checks show the observed result and required counts add no 
   assert.deepEqual(facts.ran.map(item => [item.name, item.result]), [
     ['order', 'pass'], ['receipt', 'fail'], ['refund', 'none'],
   ])
-  assert.deepEqual(facts.broke.map(item => item.title), ['receipt'])
+  assert.deepEqual(facts.broke, [])
+  for (const Level of ['warn', 'fail']) {
+    const policy = factsOf({ MustHappen: [{ Name: 'receipt', Happened: false }],
+      Findings: [{ Rule: 'must_happen', Title: 'Missing receipt', Level }] })
+    assert.deepEqual(policy.broke.map(item => item.level), [Level])
+  }
   assert.ok(facts.notChecked.some(item => item.what === 'refund'))
 })
