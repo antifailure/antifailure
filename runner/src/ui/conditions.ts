@@ -15,6 +15,7 @@ import type { OpenedPage, Reading, UIObservation } from './types.ts';
 import { newLines, saysEmpty, saysFailure, saysLoading, saysRefused, saysSuccess } from './words.ts';
 import { rawErrorIn } from './leak.ts';
 import type { Watch } from './watch.ts';
+import { answered, asking } from './control.ts';
 
 export interface PageState {
   readonly url: string;
@@ -149,6 +150,34 @@ export async function settle(pw: PWPage, limitMs = 5_000, stillMs = 400): Promis
     if (now !== last) { last = now; since = Date.now(); } else if (Date.now() - since >= stillMs && !waiting(pw)) return;
     await pw.waitForTimeout(80);
   }
+}
+
+/** Patience is what the checks of one inspection learned of loading pages: the questions that
+ *  a page works without an answer to, such as a stream, and until when a page that says it
+ *  loads is waited for. The time is one for all checks of a page, or a page that never comes
+ *  would cost it once for each. */
+export interface Patience { readonly endless: Set<string>; readonly until: Map<string, number> }
+
+/** STILL_LOADING opens the sentence that says what was not measured. The engine looks for it. */
+export const STILL_LOADING = 'Still loading after 30 seconds, so not measured: ';
+
+/** hasLoaded waits for a page that is to be measured. settle is over after a few seconds, also
+ *  when the page still draws grey bars, and what is measured then is the bars. A question
+ *  refused for coming too fast is held for up to 25 seconds. It answers false when the page
+ *  still says that it loads and is still owed an answer. */
+export async function hasLoaded(pw: PWPage, page: string, p: Patience, limitMs = 30_000): Promise<boolean> {
+  const loads = async () => { const s = await readState(pw); return s.busy || saysLoading(s.text); };
+  const known = new Set(p.endless); const out = new Set(p.endless);
+  // A page that does not say that it loads may have a stream open, so it has less time.
+  let ms = Math.min(limitMs, 10_000);
+  if (await loads()) { const until = p.until.get(page) ?? Date.now() + limitMs; p.until.set(page, until); ms = Math.max(0, until - Date.now()); }
+  await answered(pw, ms, out);
+  // The answer is there a moment before it is drawn.
+  for (const until = Date.now() + 2_000; asking(pw, known).length === 0 && Date.now() < until && await loads();) await pw.waitForTimeout(100);
+  await settle(pw, 2_000, 250);
+  if (asking(pw, known).length > 0 && await loads()) return false;
+  p.until.delete(page); for (const q of out) p.endless.add(q);
+  return true;
 }
 
 /** turnedDown is a page refusing what was entered, by what it says or by how it

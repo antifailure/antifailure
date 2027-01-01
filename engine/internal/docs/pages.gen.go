@@ -3434,6 +3434,10 @@ them, so a change to a button reaches every page that shows it. A changed page t
 no link leads to is listed as not reached. In another framework, or when only a
 stylesheet changed, it has no changed pages to put first.
 
+**It says which looks it could not read.** A page is measured with longer text, with larger
+text and in its dark colours when it has what it shows. One that still says it is loading
+after 30 seconds is named in the report, and that alone does not change the answer.
+
 **It opens the application you changed.** With more than one web service in
 ` + "`" + `antifailure.yaml` + "`" + `, each one the change can reach is opened. One is left out only when
 every changed file belongs elsewhere and nothing in it uses one of them, and the report
