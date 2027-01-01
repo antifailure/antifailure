@@ -1,3 +1,5 @@
+import { runIsInFlight } from "./runshapes.ts";
+
 export interface TeamRun {
   id: string;
   repository: string;
@@ -14,6 +16,13 @@ export interface Finding {
   summary: string | null;
 }
 
+function runLink(run: TeamRun) {
+  return {
+    label: run.repository + (run.pull_request ? ` #${run.pull_request}` : ` · ${run.branch}`),
+    href: `/runs?run=${encodeURIComponent(run.id)}`,
+  };
+}
+
 // A failed job may never have reached the app. Only a check can say it broke.
 export function teamResult(runs: readonly TeamRun[]) {
   const finished = runs.filter((run) => run.state === "complete" || run.state === "failed");
@@ -23,7 +32,21 @@ export function teamResult(runs: readonly TeamRun[]) {
   return {
     run,
     failed: !!failure,
-    label: run.repository + (run.pull_request ? ` #${run.pull_request}` : ` · ${run.branch}`),
-    href: `/runs?run=${encodeURIComponent(run.id)}`,
+    ...runLink(run),
+  };
+}
+
+// runs.recent is newest first. Once we show progress, follow that exact run
+// even when a teammate starts another check or an older failure exists.
+export function setupResults(runs: readonly TeamRun[], watchedId: string | null) {
+  const index = watchedId ? runs.findIndex((run) => run.id === watchedId) : 0;
+  const current = runs[index];
+  if (!current || (!watchedId && !runIsInFlight(current.state))) {
+    return { watched: null, result: teamResult(runs), older: null };
+  }
+  return {
+    watched: { ...runLink(current), id: current.id, state: current.state },
+    result: teamResult([current]),
+    older: teamResult(runs.slice(index + 1)),
   };
 }

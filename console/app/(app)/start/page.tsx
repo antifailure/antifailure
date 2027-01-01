@@ -7,7 +7,8 @@ import { mutate, query, useApi, type ApiError } from "@/lib/api";
 import { may } from "@/lib/roles";
 import { useStartChoice } from "@/lib/start-choice";
 import { useSetup } from "@/lib/onboarding-state";
-import { teamResult, type TeamRun, type Finding } from "@/lib/first-result";
+import { setupResults, type TeamRun, type Finding } from "@/lib/first-result";
+import { runIsInFlight, tallyVerdicts } from "@/lib/runshapes";
 import { useInterval } from "@/components/load/polling";
 import { OPTIONS, guideFor, type Guide, type Path } from "@/lib/start";
 import { describeSetup, stillConnecting, toMerge, type RepositorySetup } from "@/lib/setup";
@@ -776,10 +777,27 @@ function FirstResult({ orgId, installUrl, watching }: {
   installUrl?: string;
   watching: boolean;
 }) {
+  const watchedId = useRef<string | null>(null);
   const recent = useApi(async () => {
     const { runs } = await query<{ runs: TeamRun[] }>("runs.recent", { limit: 50 });
-    return { result: teamResult(runs), empty: runs.length === 0 };
+    const id = watchedId.current;
+    if (id && !runs.some((run) => run.id === id)) {
+      // A busy team can push the watched run off the first page.
+      const run = await query<Omit<TeamRun, "failing" | "proved">>("runs.get", { runId: id });
+      const rows = runIsInFlight(run.state) ? [] : await query<Finding[]>("runs.verdicts", { runId: id });
+      runs.push({
+        ...run,
+        failing: String(rows.filter((row) => row.value === "fail").length),
+        proved: String(tallyVerdicts(rows.map((row) => row.value)).proved),
+      });
+    }
+    return { ...setupResults(runs, id), empty: runs.length === 0 };
   }, [orgId]);
+  const watched = recent.data?.watched;
+  const older = recent.data?.older;
+  useEffect(() => {
+    if (watched) watchedId.current = watched.id;
+  }, [watched]);
   const result = recent.data?.result;
   const runId = result?.failed ? result.run.id : null;
   const details = useApi(async () => {
@@ -788,21 +806,27 @@ function FirstResult({ orgId, installUrl, watching }: {
     return rows.find((row) => row.value === "fail") ?? null;
   }, [orgId, runId]);
   const finding = details.data;
-  useInterval(recent.status === "ready" && !result && !recent.refreshing, 15000, recent.reload);
+  const pending = runIsInFlight(watched?.state);
+  useInterval(recent.status === "ready" && (!watched || pending) && !recent.refreshing, 15000, recent.reload);
 
   if (recent.status === "loading") return null;
   return (
     <section aria-live="polite" className="mt-5 space-y-3 rounded-lg border border-rule bg-card p-4 text-[13px] leading-5 text-ink [overflow-wrap:anywhere]">
-      {result ? (
+      {recent.status === "error" || recent.refreshError ? (
+        <>
+          <p>We couldn’t load your team’s results.</p>
+          <Button variant="secondary" onClick={recent.reload}>Try again</Button>
+        </>
+      ) : result ? (
         <>
           <p className="font-medium">{result.failed ? "A check failed" : "Recent result"}: {result.label}</p>
           {finding ? <p>{finding.workflow}: {finding.summary?.trim() || "This task failed."}</p> : null}
           <LinkButton href={result.href}>{result.failed ? "See what failed" : "Open result"}</LinkButton>
         </>
-      ) : recent.status === "error" || recent.refreshError ? (
+      ) : watched ? (
         <>
-          <p>We couldn’t load your team’s results.</p>
-          <Button variant="secondary" onClick={recent.reload}>Try again</Button>
+          <p className="font-medium">{watched.label}: {pending ? watched.state : "No check result"}</p>
+          <LinkButton href={watched.href} variant="secondary">{pending ? "Watch run" : "Open run"}</LinkButton>
         </>
       ) : !watching && recent.data?.empty && installUrl ? (
         <RepositoryShortcut key={orgId} installUrl={installUrl} />
@@ -814,6 +838,9 @@ function FirstResult({ orgId, installUrl, watching }: {
           <LinkButton href="/runs" variant="secondary">Open Runs</LinkButton>
         </>
       )}
+      {older ? (
+        <p>Earlier result: <a className="underline" href={older.href}>{older.label}</a></p>
+      ) : null}
     </section>
   );
 }
@@ -1032,7 +1059,7 @@ export default function StartPage() {
                 {STEP_TITLES[step]}
               </h1>
               {orgId && (step === "uses" || (step === "setup" && setup.uses.includes("ci"))) ? (
-                <FirstResult orgId={orgId} installUrl={me?.githubAppInstallUrl} watching={step === "setup"} />
+                <FirstResult key={orgId} orgId={orgId} installUrl={me?.githubAppInstallUrl} watching={step === "setup"} />
               ) : null}
               <p className="mt-3 max-w-[60ch] text-[13.5px] leading-6 text-muted">{LEDES[step]}</p>
 

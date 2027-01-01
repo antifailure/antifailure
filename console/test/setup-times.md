@@ -2,7 +2,9 @@
 
 On the first screen after sign-in, look for **See what failed**. It opens
 the exact run, even if another repository has the same pull request number.
-The screen prefers the newest failure among the last 50 runs. If no check
+If the newest run is queued or running, leave the tab open. It follows
+that run to completion and lists an earlier result separately. Otherwise,
+the screen prefers the newest failure among the last 50 runs. If no check
 failed, **Open result** shows a recent result instead. A job that stopped
 before testing the app is not proof that the app broke.
 
