@@ -598,3 +598,10 @@ test('opening labels allow a purpose and keep the named submit after filling', a
   assert.equal(save.kind, 'click');
   if (save.kind === 'click') assert.match('Save', save.control);
 });
+
+test('a missing Send to review action never selects Send', async () => {
+  for (const description of ['Press Send to review.', 'Press "Send to review".', 'Press "Send to start writing".']) {
+    const action = await next({ ...review, description }, page({ controls: ['Send'] }));
+    assert.equal(action.kind, 'stuck');
+  }
+});

@@ -96,11 +96,13 @@ export interface Snapshot {
   readonly fields: readonly {
     readonly name: string; readonly type: string;
     readonly filled: boolean; readonly required: boolean;
+    readonly formIndex?: number;
   }[];
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
   /** Names shared by multiple visible controls in a deduplicated menu. */
   readonly recoveryLinks?: readonly string[];
+  readonly submitForms?: Readonly<Record<string, number>>;
   readonly ambiguous?: readonly string[];
   /** Fingerprints of the declared method and destination of visible submitters. */
   readonly submissions?: Readonly<Record<string, string>>;
@@ -281,13 +283,16 @@ export class DeterministicPlanner implements Planner {
   ): Promise<Action> {
     // An opening imperative names the first action. Never substitute a
     // different form or let a receipt on the opening page stand in for it.
-    const target = /^(?:press|click|tap)\s+([^.!?\n]+)(?:[.!?]|$)/i.exec(workflow.description.trim())?.[1]
-      ?.trim().replace(/^["']|["']$/g, '');
+    const instruction = /^(?:press|click|tap)\s+([^.!?\n]+)(?:[.!?]|$)/i.exec(workflow.description.trim())?.[1]
+      ?.trim();
+    const quoted = instruction?.match(/^(["'])(.+?)\1(?:\s+to\s+.+)?$/i);
+    const target = quoted?.[2] ?? instruction;
     let opening: Action | undefined;
     if (target && history.every(action => action.kind === 'fill' || action.kind === 'check')) {
-      // Prefer a literal label (including "to"). Otherwise allow a trailing purpose.
-      const label = snapshot.controls.some(name => anchored(target).test(name))
-        ? target : target.split(/\s+to\s+/i, 1)[0]!;
+      // Keep "to" in labels like Send to review. Only strip an explicit
+      // purpose clause after trying the entire unquoted label.
+      const label = quoted || snapshot.controls.some(name => anchored(target).test(name))
+        ? target : target.replace(/\s+to\s+(?:start|begin|finish)\s+\w+ing\b.*$/i, '');
       opening = goalChoice(label, snapshot, []);
       if (!opening) {
         return {
@@ -296,7 +301,14 @@ export class DeterministicPlanner implements Planner {
         };
       }
       opening = { ...opening, reason: 'named-control' };
-      if (!snapshot.submits.some(name => anchored(label).test(name))) return opening;
+      const submit = snapshot.controls.find(name => anchored(label).test(name));
+      if (!submit) return opening;
+      const form = snapshot.submitForms?.[submit];
+      if (typeof form === 'number') {
+        snapshot = { ...snapshot, fields: snapshot.fields.filter(field => field.formIndex === form) };
+      } else if (!snapshot.submits.includes(submit)) {
+        return opening;
+      }
     }
     if (!pendingPress && !opening && meetsAll(workflow.expect, snapshot.text)) {
       return { kind: 'done', reason: 'expectation-met', why: found(workflow.expect) };
@@ -388,6 +400,8 @@ export class DeterministicPlanner implements Planner {
             : `${field.name} is a required acknowledgment and it is not ticked.`,
       };
     }
+
+    if (opening) return opening;
 
     // Pressing the same control twice is how an agent loops forever on a page
     // that did not change. Twice is allowed, because one retry is often

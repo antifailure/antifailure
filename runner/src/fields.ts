@@ -41,6 +41,7 @@ export interface FieldRead {
   /** behind says that the page keeps the field from a screen reader, as it does
    *  with one that stands behind a control it draws itself. */
   readonly behind?: boolean;
+  readonly formIndex?: number;
 }
 
 /** nameOf is what a field is called when it has to be called one thing. Empty
@@ -105,6 +106,7 @@ export function readFields(elements: Element[]): FieldRead[] {
       attribute: (el.getAttribute('name') ?? '').trim(),
       type: input.type || el.tagName.toLowerCase(),
       filled: answered(input),
+      ...(input.form ? { formIndex: Array.from(document.forms).indexOf(input.form) } : {}),
       required: input.required,
       // A field the browser will not let anybody interact with is not a
       // field. The honeypot on this repository's own careers form is the

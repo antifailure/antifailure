@@ -1762,7 +1762,7 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
       res.end(receipt);
       return;
     }
-    res.end(`<form action="http://["><button>Other</button></form>
+    res.end(`<form action="http://["><input type="file" name="upload" required><button>Other</button></form>
       <form method="post" action="/checkout"><button>Add another</button>
       <button>Apply coupon</button>${choice}<button>Place order</button><button>Cancel order</button></form>`);
   });
@@ -1783,6 +1783,9 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   }
   const saved = await visit();
   assert.equal(saved.verdict, 'pass');
+  assert.deepEqual(posts, ['/pickup']);
+  choice = pickup + pickup.replace('<button', '<button style="visibility:hidden"');
+  assert.equal((await visit(saved.path.events)).verdict, 'pass');
   assert.deepEqual(posts, ['/pickup']);
   const second = pickup.replace('/pickup', '/pickup2');
   for (choice of ['', pickup + second, second + pickup, pickup.replace('<button', '<button disabled')]) {
