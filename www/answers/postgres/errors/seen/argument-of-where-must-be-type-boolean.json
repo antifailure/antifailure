@@ -1,0 +1,53 @@
+{
+ "hash": "957bcbc96989cc66",
+ "ran": "2027-01-01",
+ "names": {
+  "42804": "datatype_mismatch"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  argument of WHERE must be type boolean, not type integer\nLINE 1: SELECT name FROM products WHERE active;\n                                        ^",
+    "code": "42804",
+    "from": "coerce_to_boolean, parse_coerce.c"
+   },
+   {
+    "out": " name \n------\n Lamp\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\n name \n------\n Lamp\n(1 row)"
+   },
+   {
+    "out": "ERROR:  argument of AND must be type boolean, not type integer\nLINE 1: UPDATE products SET stock = 3 AND price = 35 WHERE id = 1;\n                                    ^",
+    "code": "42804",
+    "from": "coerce_to_boolean, parse_coerce.c"
+   },
+   {
+    "out": " id | name | active | stock | price \n----+------+--------+-------+-------\n  1 | Lamp | t      |     3 |    35\n(1 row)\n\nUPDATE 1"
+   },
+   {
+    "out": "ERROR:  argument of NOT must be type boolean, not type integer\nLINE 1: SELECT name, CASE WHEN NOT stock THEN 'sold out' ELSE 'here'...\n                                   ^",
+    "code": "42804",
+    "from": "coerce_to_boolean, parse_coerce.c"
+   },
+   {
+    "out": " name  |   case   \n-------+----------\n Lamp  | here\n Chair | sold out\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  argument of LIMIT must be type bigint, not type text\nLINE 1: SELECT name FROM products LIMIT '1'::text;\n                                        ^",
+    "code": "42804",
+    "from": "coerce_to_specific_type_typmod, parse_coerce.c"
+   }
+  ]
+ }
+}

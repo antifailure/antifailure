@@ -1,0 +1,51 @@
+{
+ "hash": "4437cfff82f6455e",
+ "ran": "2027-01-01",
+ "names": {
+  "2F005": "function_executed_no_return_statement"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": " discount \n----------\n       10\n(1 row)"
+   },
+   {
+    "out": "ERROR:  control reached end of function without RETURN\nCONTEXT:  PL/pgSQL function discount(integer)",
+    "code": "2F005",
+    "from": "plpgsql_exec_function, pl_exec.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n discount \n----------\n        0\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": "NOTICE:  not a number: abc\nERROR:  control reached end of function without RETURN\nCONTEXT:  PL/pgSQL function to_number_or_null(text)",
+    "code": "2F005",
+    "from": "plpgsql_exec_function, pl_exec.c"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "NOTICE:  order 1\nERROR:  control reached end of trigger procedure without RETURN\nCONTEXT:  PL/pgSQL function log_order()",
+    "code": "2F005",
+    "from": "plpgsql_exec_trigger, pl_exec.c"
+   },
+   {
+    "out": "CREATE FUNCTION\nNOTICE:  order 1\nINSERT 0 1"
+   }
+  ]
+ }
+}

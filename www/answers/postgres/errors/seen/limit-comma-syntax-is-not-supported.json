@@ -1,0 +1,111 @@
+{
+ "hash": "4ec1a27ef7aac892",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 100"
+   },
+   {
+    "out": "ERROR:  LIMIT #,# syntax is not supported\nLINE 1: SELECT id, name FROM products ORDER BY id LIMIT 20, 3;\n                                                  ^\nHINT:  Use separate LIMIT and OFFSET clauses.",
+    "code": "42601",
+    "from": "base_yyparse, gram.y"
+   },
+   {
+    "out": " id |    name    \n----+------------\n 21 | product 21\n 22 | product 22\n 23 | product 23\n(3 rows)"
+   },
+   {
+    "out": "                                QUERY PLAN                                 \n---------------------------------------------------------------------------\n Limit (actual rows=3 loops=1)\n   ->  Index Scan using products_pkey on products (actual rows=93 loops=1)\n(2 rows)"
+   },
+   {
+    "out": " id |    name    \n----+------------\n 91 | product 91\n 92 | product 92\n 93 | product 93\n(3 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 100"
+   },
+   {
+    "out": "ERROR:  LIMIT #,# syntax is not supported\nLINE 1: SELECT id, name FROM products ORDER BY id LIMIT 20, 3;\n                                                  ^\nHINT:  Use separate LIMIT and OFFSET clauses.",
+    "code": "42601",
+    "from": "base_yyparse, gram.y"
+   },
+   {
+    "out": " id |    name    \n----+------------\n 21 | product 21\n 22 | product 22\n 23 | product 23\n(3 rows)"
+   },
+   {
+    "out": "                                QUERY PLAN                                 \n---------------------------------------------------------------------------\n Limit (actual rows=3 loops=1)\n   ->  Index Scan using products_pkey on products (actual rows=93 loops=1)\n(2 rows)"
+   },
+   {
+    "out": " id |    name    \n----+------------\n 91 | product 91\n 92 | product 92\n 93 | product 93\n(3 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 100"
+   },
+   {
+    "out": "ERROR:  LIMIT #,# syntax is not supported\nLINE 1: SELECT id, name FROM products ORDER BY id LIMIT 20, 3;\n                                                  ^\nHINT:  Use separate LIMIT and OFFSET clauses.",
+    "code": "42601",
+    "from": "base_yyparse, gram.y"
+   },
+   {
+    "out": " id |    name    \n----+------------\n 21 | product 21\n 22 | product 22\n 23 | product 23\n(3 rows)"
+   },
+   {
+    "out": "                                QUERY PLAN                                 \n---------------------------------------------------------------------------\n Limit (actual rows=3 loops=1)\n   ->  Index Scan using products_pkey on products (actual rows=93 loops=1)\n(2 rows)"
+   },
+   {
+    "out": " id |    name    \n----+------------\n 91 | product 91\n 92 | product 92\n 93 | product 93\n(3 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 100"
+   },
+   {
+    "out": "ERROR:  LIMIT #,# syntax is not supported\nLINE 1: SELECT id, name FROM products ORDER BY id LIMIT 20, 3;\n                                                  ^\nHINT:  Use separate LIMIT and OFFSET clauses.",
+    "code": "42601",
+    "from": "base_yyparse, gram.y"
+   },
+   {
+    "out": " id |    name    \n----+------------\n 21 | product 21\n 22 | product 22\n 23 | product 23\n(3 rows)"
+   },
+   {
+    "out": "                                  QUERY PLAN                                  \n------------------------------------------------------------------------------\n Limit (actual rows=3.00 loops=1)\n   ->  Index Scan using products_pkey on products (actual rows=93.00 loops=1)\n         Index Searches: 1\n(3 rows)"
+   },
+   {
+    "out": " id |    name    \n----+------------\n 91 | product 91\n 92 | product 92\n 93 | product 93\n(3 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 100"
+   },
+   {
+    "out": "ERROR:  LIMIT #,# syntax is not supported\nLINE 1: SELECT id, name FROM products ORDER BY id LIMIT 20, 3;\n                                                  ^\nHINT:  Use separate LIMIT and OFFSET clauses.",
+    "code": "42601",
+    "from": "base_yyparse, gram.y"
+   },
+   {
+    "out": " id |    name    \n----+------------\n 21 | product 21\n 22 | product 22\n 23 | product 23\n(3 rows)"
+   },
+   {
+    "out": "                                  QUERY PLAN                                  \n------------------------------------------------------------------------------\n Limit (actual rows=3.00 loops=1)\n   ->  Index Scan using products_pkey on products (actual rows=93.00 loops=1)\n         Index Searches: 1\n(3 rows)"
+   },
+   {
+    "out": " id |    name    \n----+------------\n 91 | product 91\n 92 | product 92\n 93 | product 93\n(3 rows)"
+   }
+  ]
+ }
+}

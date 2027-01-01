@@ -1,0 +1,111 @@
+{
+ "hash": "a842e05f0b79630e",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "ERROR:  unique constraint on partitioned table must include all partitioning columns\nDETAIL:  PRIMARY KEY constraint on table \"orders\" lacks column \"placed_on\" which is part of the partition key.",
+    "code": "0A000",
+    "from": "DefineIndex, indexcmds.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\n   partition    | id | placed_on  \n----------------+----+------------\n orders_2026_01 |  1 | 2026-01-15\n orders_2026_02 |  1 | 2026-02-15\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE TABLE"
+   }
+  ],
+  "16": [
+   {
+    "out": "ERROR:  unique constraint on partitioned table must include all partitioning columns\nDETAIL:  PRIMARY KEY constraint on table \"orders\" lacks column \"placed_on\" which is part of the partition key.",
+    "code": "0A000",
+    "from": "DefineIndex, indexcmds.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\n   partition    | id | placed_on  \n----------------+----+------------\n orders_2026_01 |  1 | 2026-01-15\n orders_2026_02 |  1 | 2026-02-15\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE TABLE"
+   }
+  ],
+  "17": [
+   {
+    "out": "ERROR:  unique constraint on partitioned table must include all partitioning columns\nDETAIL:  PRIMARY KEY constraint on table \"orders\" lacks column \"placed_on\" which is part of the partition key.",
+    "code": "0A000",
+    "from": "DefineIndex, indexcmds.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\n   partition    | id | placed_on  \n----------------+----+------------\n orders_2026_01 |  1 | 2026-01-15\n orders_2026_02 |  1 | 2026-02-15\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE TABLE"
+   }
+  ],
+  "18": [
+   {
+    "out": "ERROR:  unique constraint on partitioned table must include all partitioning columns\nDETAIL:  PRIMARY KEY constraint on table \"orders\" lacks column \"placed_on\" which is part of the partition key.",
+    "code": "0A000",
+    "from": "DefineIndex, indexcmds.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\n   partition    | id | placed_on  \n----------------+----+------------\n orders_2026_01 |  1 | 2026-01-15\n orders_2026_02 |  1 | 2026-02-15\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE TABLE"
+   }
+  ],
+  "19": [
+   {
+    "out": "ERROR:  PRIMARY KEY constraint on partitioned table must include all partitioning columns\nDETAIL:  PRIMARY KEY constraint on table \"orders\" lacks column \"placed_on\" which is part of the partition key.",
+    "code": "0A000",
+    "from": "DefineIndex, indexcmds.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\n   partition    | id | placed_on  \n----------------+----+------------\n orders_2026_01 |  1 | 2026-01-15\n orders_2026_02 |  1 | 2026-02-15\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE TABLE"
+   }
+  ]
+ }
+}

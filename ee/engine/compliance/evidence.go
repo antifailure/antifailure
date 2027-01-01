@@ -425,6 +425,22 @@ type AttestationReport struct {
 	// Applied is the rule of every column, packed by verify.PackApplied.
 	Applied  string               `json:"applied,omitempty"`
 	Sessions *AttestationSessions `json:"sessions,omitempty"`
+	// Limits are production's time limits. They mirror verify.ProductionLimits.
+	Limits *AttestationLimits `json:"production_limits,omitempty"`
+}
+
+// AttestationLimits are the time limits of production when the copy was made.
+type AttestationLimits struct {
+	Statement AttestationLimit `json:"statement_timeout"`
+	Lock      AttestationLimit `json:"lock_timeout"`
+}
+
+// AttestationLimit is one of them, in milliseconds. It mirrors verify.TimeLimit.
+type AttestationLimit struct {
+	MS         int64  `json:"ms"`
+	Source     string `json:"source"`
+	OthersMS   *int64 `json:"others_ms,omitempty"`
+	SomeLonger *bool  `json:"some_longer,omitempty"`
 }
 
 // AttestationReplacedKeys is one column with JSON in which keys were replaced. It mirrors

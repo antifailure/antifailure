@@ -1,0 +1,41 @@
+{
+ "hash": "c3d80d873b15c744",
+ "ran": "2027-01-01",
+ "names": {
+  "22023": "invalid_parameter_value",
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "ERROR:  unit \"hour\" not supported for type date",
+    "code": "0A000",
+    "from": "extract_date, date.c"
+   },
+   {
+    "out": " hour | midnight \n------+----------\n   14 |        0\n(1 row)"
+   },
+   {
+    "out": " date_part \n-----------\n         0\n(1 row)"
+   },
+   {
+    "out": "ERROR:  unit \"fortnight\" not recognized for type timestamp without time zone",
+    "code": "22023",
+    "from": "timestamp_trunc, timestamp.c"
+   },
+   {
+    "out": "  unit   |     date_trunc      \n---------+---------------------\n hour    | 2026-05-20 14:00:00\n day     | 2026-05-20 00:00:00\n weeks   | 2026-05-18 00:00:00\n month   | 2026-05-01 00:00:00\n quarter | 2026-04-01 00:00:00\n year    | 2026-01-01 00:00:00\n(6 rows)"
+   },
+   {
+    "out": "      two_weeks      |    quarter_hour     \n---------------------+---------------------\n 2026-03-16 00:00:00 | 2026-03-18 14:30:00\n(1 row)"
+   }
+  ]
+ }
+}

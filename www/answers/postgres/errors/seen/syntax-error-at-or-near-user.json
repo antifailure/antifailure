@@ -1,0 +1,40 @@
+{
+ "hash": "7e199533fea73398",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "ERROR:  syntax error at or near \"user\"\nLINE 1: CREATE TABLE user (id integer, name text);\n                     ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"order\"\nLINE 1: CREATE TABLE order (id integer, total integer);\n                     ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\n id | name \n----+------\n  1 | Ada\n(1 row)"
+   },
+   {
+    "out": "   user   \n----------\n postgres\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\n id | name \n----+------\n  1 | Ada\n(1 row)"
+   },
+   {
+    "out": " word  |  catdesc   \n-------+------------\n group | reserved\n name  | unreserved\n order | reserved\n table | reserved\n user  | reserved\n(5 rows)"
+   }
+  ]
+ }
+}

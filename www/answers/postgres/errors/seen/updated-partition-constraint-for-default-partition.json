@@ -1,0 +1,35 @@
+{
+ "hash": "655505c9c8b5e4bd",
+ "ran": "2027-01-01",
+ "names": {
+  "23514": "check_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  updated partition constraint for default partition \"orders_rest\" would be violated by some row",
+    "code": "23514",
+    "from": "check_default_partition_contents, partbounds.c"
+   },
+   {
+    "out": "   month    | count \n------------+-------\n 2026-02-01 |     2\n 2027-01-01 |     1\n(2 rows)"
+   },
+   {
+    "out": "BEGIN\nCREATE TABLE\nINSERT 0 2\nALTER TABLE\nCOMMIT\n   partition    | id | placed_on  \n----------------+----+------------\n orders_2026_01 |  1 | 2026-01-10\n orders_2026_02 |  2 | 2026-02-03\n orders_2026_02 |  3 | 2026-02-04\n orders_rest    |  4 | 2027-01-01\n(4 rows)"
+   },
+   {
+    "out": " count \n-------\n     1\n(1 row)"
+   }
+  ]
+ }
+}

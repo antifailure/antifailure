@@ -206,6 +206,7 @@ func runWorkflows(
 	}
 	// A break that healed and a thing that never happened, without the rows.
 	findings = append(findings, env.InvariantFindings(rep, p.Gate)...)
+	findings = append(findings, env.ServerErrorFindings(rep.Results)...)
 	// What the inspection of the interface found, already ranked by the policy.
 	// Without it a run that saw the page break would answer PASS.
 	findings = append(findings, rep.UIFindings...)
@@ -1089,6 +1090,7 @@ func explorationMetrics(rep *explore.Report) []Metric {
 		{Name: "controls_that_did_nothing", Value: float64(kinds[explore.KindNoEffect]), Unit: "observations"},
 		{Name: "dead_ends", Value: float64(kinds[explore.KindDeadEnd]), Unit: "observations"},
 		{Name: "unnamed_controls", Value: float64(kinds[explore.KindUnnamedControl]), Unit: "observations"},
+		{Name: "server_errors", Value: float64(kinds[explore.KindServerError]), Unit: "observations"},
 		{Name: "slow_responses", Value: float64(kinds[explore.KindSlowResponse]), Unit: "observations"},
 	}
 }

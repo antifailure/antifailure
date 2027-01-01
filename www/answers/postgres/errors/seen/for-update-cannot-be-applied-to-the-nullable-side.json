@@ -1,0 +1,38 @@
+{
+ "hash": "d5d2c00551e7d365",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  FOR UPDATE cannot be applied to the nullable side of an outer join",
+    "code": "0A000",
+    "from": "make_outerjoininfo, initsplan.c"
+   },
+   {
+    "out": " id | name \n----+------\n 10 | Ada\n 11 | \n(2 rows)"
+   },
+   {
+    "out": " id | name \n----+------\n 10 | Ada\n(1 row)"
+   },
+   {
+    "out": "BEGIN\n id | customer_id \n----+-------------\n 10 |           1\n 11 |            \n(2 rows)\n\n id | name \n----+------\n  1 | Ada\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": " id | name \n----+------\n 10 | Ada\n(1 row)"
+   }
+  ]
+ }
+}

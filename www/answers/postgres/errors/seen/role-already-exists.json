@@ -1,0 +1,35 @@
+{
+ "hash": "7a89a26ec1b8abdd",
+ "ran": "2027-01-01",
+ "names": {
+  "42710": "duplicate_object"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE ROLE"
+   },
+   {
+    "out": "ERROR:  role \"app\" already exists",
+    "code": "42710",
+    "from": "CreateRole, user.c"
+   },
+   {
+    "out": " rolname | rolcanlogin | rolsuper | rolcreatedb \n---------+-------------+----------+-------------\n app     | f           | f        | f\n(1 row)"
+   },
+   {
+    "out": "ALTER ROLE"
+   },
+   {
+    "out": "NOTICE:  role app is there already\nDO\nALTER ROLE"
+   }
+  ]
+ }
+}

@@ -1,0 +1,48 @@
+{
+ "hash": "2986a7143a71a7be",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"$1\"\nLINE 1: PREPARE all_of AS SELECT * FROM $1;\n                                        ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"$1\"\nLINE 1: ...LECT name FROM users WHERE created_at > now() - INTERVAL $1;\n                                                                    ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "PREPARE\n name  \n-------\n Ada\n Grace\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"$1\"\nLINE 1: PREPARE some_users AS SELECT name FROM users WHERE id IN $1;\n                                                                 ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "PREPARE\n name  \n-------\n Ada\n Grace\n(2 rows)"
+   },
+   {
+    "out": "           format           \n----------------------------\n SELECT count(*) FROM users\n(1 row)"
+   },
+   {
+    "out": "PREPARE\n name  \n-------\n Grace\n Ada\n(2 rows)"
+   }
+  ]
+ }
+}

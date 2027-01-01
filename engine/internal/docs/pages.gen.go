@@ -964,7 +964,7 @@ describes itself, in the files you use to run it.
 | ` + "`" + `package.json` + "`" + `, ` + "`" + `go.mod` + "`" + `, ` + "`" + `requirements.txt` + "`" + `, ` + "`" + `Gemfile` + "`" + ` | Language, version, start command, scripts |
 | ` + "`" + `Dockerfile` + "`" + `, ` + "`" + `docker-compose.yml` + "`" + `, ` + "`" + `Procfile` + "`" + ` | Services, ports, commands, dependencies |
 | Dependency lists | Third party APIs, which become egress rules |
-| Migration directories | The migrate command |
+| Migration directories, and a ` + "`" + `migrate` + "`" + ` script in ` + "`" + `package.json` + "`" + ` that only runs one program | The migrate command |
 | ` + "`" + `vercel.json` + "`" + ` and ` + "`" + `vercel.ts` + "`" + ` crons and schedules | Scheduled routes, fired with [` + "`" + `af cron run` + "`" + `](/docs/guides/webhooks#scheduled-routes) |
 | ` + "`" + `*.tf` + "`" + ` files | The Terraform root modules, which become [` + "`" + `infrastructure.stacks` + "`" + `](/docs/reference/manifest#infrastructure) |
 | Test scripts, ` + "`" + `go.mod` + "`" + ` with tests, pytest configuration, ` + "`" + `Cargo.toml` + "`" + ` | [Checks](/docs/guides/cli-or-library). Beside a web service, Node and Python tests run in a container, and the rest are listed and not drafted |
@@ -1487,6 +1487,11 @@ An exploration that could not open the application, or whose persona could not
 sign in, reports ` + "`" + `blocked` + "`" + `, the same as a workflow would. Blocked is not a
 clean run: it means nobody looked.
 
+An exploration that came to a page the server answered with an error, HTTP 500 or
+above, reports ` + "`" + `blocked` + "`" + ` too and names the page, because nobody could look at what
+is behind it. A 502, 503 or 504 counts only when the page answers with an error again
+two seconds later. What it found on the other pages is kept.
+
 ## Reproducible from the seed
 
 Every choice an exploration makes comes from its seed. The same seed against an
@@ -1601,6 +1606,7 @@ see a person's patience.
 | ` + "`" + `unnamed_control` + "`" + ` | The page carries interactive elements with no accessible name, so neither a screen reader nor an agent can say what they do. |
 | ` + "`" + `slow_response` + "`" + ` | One step took longer than ` + "`" + `slow_ms` + "`" + ` allows. The reading and the threshold are both on the finding. |
 | ` + "`" + `unpressable_control` + "`" + ` | A control could not be pressed because another element covered it or the page would not let it be reached. It names the control and, when Playwright says so, what covers it. |
+| ` + "`" + `server_error` + "`" + ` | A page was answered with an error of the server, HTTP 500 or above, whatever the page shows. It names the control that led there. |
 | ` + "`" + `goal_unreached` + "`" + ` | The goal could not be reached: the control it names is broken, or everything was explored and no page mentions it. When neither is true, the goal is listed as not judged, with its missing words. |
 
 Each finding carries the page, the control where one element is responsible,
@@ -1721,6 +1727,7 @@ database:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `source_url_env` + "`" + ` | none | The name of the variable that holds a read only connection string for production. |
+| ` + "`" + `seed` + "`" + ` | none | A command that creates and fills the tables, for a project that does not copy production. Set this or ` + "`" + `source_url_env` + "`" + `, not both. |
 | ` + "`" + `golden.schedule` + "`" + ` | none | When a refresh is due, as a five field cron expression. |
 | ` + "`" + `golden.max_age` + "`" + ` | ` + "`" + `168h` + "`" + ` | How old the newest copy may be before it is refreshed. |
 | ` + "`" + `golden.retain` + "`" + ` | ` + "`" + `5` + "`" + ` | How many versions ` + "`" + `af golden gc` + "`" + ` keeps, from 1 to 100. |
@@ -1730,8 +1737,57 @@ database:
 The connection string is read on the machine that runs the refresh, and is never
 stored.
 
-With no source, a refresh makes an empty copy. Your migrations then create the
-schema.
+With neither a source nor a ` + "`" + `seed` + "`" + `, a refresh makes an empty copy. Your migrations
+then create the schema.
+
+## No production access?
+
+You can still test with rows, in one of two ways.
+
+**A teammate can read production.** They publish the masked copy, and you fetch it
+with ` + "`" + `af golden pull` + "`" + `. See
+[Share one copy with your team and CI](#share-one-copy-with-your-team-and-ci).
+Both machines need the same ` + "`" + `antifailure.yaml` + "`" + ` and ` + "`" + `masking.yaml` + "`" + `. The first says where
+the copy is stored, in ` + "`" + `golden.storage` + "`" + ` and ` + "`" + `golden.storage_url` + "`" + `. It also names the
+production variable in ` + "`" + `source_url_env` + "`" + `, and on your machine that one can stay without
+a value. ` + "`" + `af up` + "`" + ` and ` + "`" + `af setup` + "`" + ` use the copy that is there. A CI runner starts without
+one, so run ` + "`" + `af golden pull` + "`" + ` there before the check.
+
+**Nobody can, or there is no production yet.** Set ` + "`" + `database.seed` + "`" + ` to a command that
+makes test data. ` + "`" + `af setup` + "`" + ` asks for one when you answer no to copying your real
+database.
+
+` + "`" + "`" + "`" + `yaml
+database:
+  seed: npm run migrate && npm run seed
+` + "`" + "`" + "`" + `
+
+Antifailure runs the command in your repository, on the machine that makes the copy,
+with ` + "`" + `DATABASE_URL` + "`" + ` set to a new, empty database. That is before the environment runs
+your migrations, so the command has to create the tables too. Here ` + "`" + `npm run migrate` + "`" + `
+creates them, and ` + "`" + `npm run seed` + "`" + ` stands for your own script that adds rows. Install
+what the command needs first, also in CI. The rows are masked and scanned like
+production's, so use made-up addresses such as ` + "`" + `ada@example.com` + "`" + `. Keep passwords and
+keys out of the command, because ` + "`" + `antifailure.yaml` + "`" + ` is committed. ` + "`" + `af setup` + "`" + ` refuses
+to save one that it recognises.
+
+The copy is used again until the text of the command changes. After you change a
+script that it runs, run ` + "`" + `af golden refresh` + "`" + `.
+
+It has a cost. When the command runs your migrations, a copy made from your change
+already has the new migration, and there is nothing left to test. So ` + "`" + `af ci` + "`" + ` does
+not measure how long that migration takes on old rows or what it locks. It can still
+look for lost records, on a second database that the version before your change filled.
+A runner in CI often has no copy yet, so it makes one from your change every time. To
+keep the full check, restore a dump that you saved before the migration, with its
+migration history table:
+
+` + "`" + "`" + "`" + `yaml
+database:
+  seed: pg_restore --no-owner -d "$DATABASE_URL" testdata/app.dump
+` + "`" + "`" + "`" + `
+
+Test data also has the size and shape that you gave it, not production's.
 
 ## When a refresh happens
 
@@ -2053,6 +2109,33 @@ places fit equally well, the report names none of them.
 
 The time is measured on the safe database copy. If your real table is bigger, it takes longer there.
 
+### Time limits of production
+
+Many production databases stop a statement that takes too long, with ` + "`" + `statement_timeout` + "`" + `. The copy
+has no such limit, so a slow statement finishes there and is stopped in your deploy. When Antifailure
+makes the copy, it reads the ` + "`" + `statement_timeout` + "`" + ` that its own login gets in production. It then
+compares each statement of your migration with it. The finding is named ` + "`" + `migration_time_limit` + "`" + `:
+
+| Time on the copy | Result |
+| --- | --- |
+| Over the limit | ` + "`" + `policy.migration_failed` + "`" + ` decides. By default the check fails. |
+| Half the limit or more | A warning. The copy has the server to itself, and production is busier. |
+
+If your migration sets a ` + "`" + `statement_timeout` + "`" + ` of its own, production uses that one, so nothing is
+reported for the statements after it.
+
+Your deploy may migrate with another login. If some logins in production have a longer limit of their
+own, or none, the check warns and does not fail. It also warns when Antifailure cannot read whether
+such logins exist, and when only one login has the limit. The copy keeps no names of logins.
+
+Your migration tool can set a limit when it connects, and the test may not see that. Put
+` + "`" + `SET statement_timeout` + "`" + ` into the migration, and the test counts it.
+
+Copies from before this check have no limit recorded. Run ` + "`" + `af golden refresh` + "`" + ` once. Copies on RDS,
+Aurora, Cloud SQL and Azure do not record it yet. A
+[smaller copy](/docs/concepts/subsetting) finishes sooner than production, so a time under the
+limit proves less there. For Rails, Django, Alembic and Knex only schema changes are compared.
+
 ### Records before and after the migration
 
 The rehearsal counts every row in each ordinary table. If the row count stays
@@ -2148,13 +2231,19 @@ codes.
 These rules read your migration and name statements that are risky on a real table.
 Each finding shows the table's row count. It also has a fixed identifier such as
 ` + "`" + `LINT-004` + "`" + `, listed in the [lint findings reference](/docs/reference/lint-findings).
+Nobody uses a table yet while the file that creates it runs. So an index, a new column, a constraint
+or another type is no finding when the same file creates the table. This is so in a file of plain
+statements. When the file also has a function, a trigger, a ` + "`" + `DO` + "`" + ` block, a ` + "`" + `SELECT` + "`" + `, a renamed table or
+a ` + "`" + `COMMIT` + "`" + ` before its end, the table counts as one in use. It does so too when the file changes rows
+and also locks a table in use, or points a foreign key to one, because that lock then lasts longer.
 
 | Rule | Why it matters | What to do |
 | --- | --- | --- |
 | **No ` + "`" + `lock_timeout` + "`" + `** | If the statement waits for a lock, every later query on that table waits behind it. | Run ` + "`" + `SET lock_timeout = '3s'` + "`" + ` before the first statement, and retry the deploy if it fails. |
 | **NOT NULL column added with no default** | Postgres refuses it on a table with any rows. | Add it nullable, backfill in batches, then add the constraint ` + "`" + `NOT VALID` + "`" + ` and validate it separately. From Postgres 11 a constant ` + "`" + `DEFAULT` + "`" + ` also works and does not rewrite. |
 | **NOT NULL set on a column that already exists** | Reads every row while an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock blocks all use of the table. | Add ` + "`" + `CHECK (col IS NOT NULL) NOT VALID` + "`" + `, run ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` separately, then ` + "`" + `SET NOT NULL` + "`" + `. Postgres 12 and later then skip the scan. |
-| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common case. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common case. When a ` + "`" + `CHECK` + "`" + ` names the column, Postgres reads every row again even if it keeps them. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Change that writes the whole table again** | A new ` + "`" + `serial` + "`" + `, identity or ` + "`" + `STORED` + "`" + ` column has a value of its own in every row. Postgres writes the whole table again under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. | Add a plain column, set its default in a second statement, and fill the old rows in small steps. |
 | **Index built without ` + "`" + `CONCURRENTLY` + "`" + `** | Blocks every insert, update and delete until the index is built. | ` + "`" + `CREATE INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. If it fails, drop the invalid index and try again. |
 | **Index dropped without ` + "`" + `CONCURRENTLY` + "`" + `** | Takes an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock on the table, and can wait a long time for it. | ` + "`" + `DROP INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. |
 | **Index rebuilt without ` + "`" + `CONCURRENTLY` + "`" + `** | ` + "`" + `REINDEX` + "`" + ` blocks writes to the table for the whole rebuild. | ` + "`" + `REINDEX CONCURRENTLY` + "`" + `, from Postgres 12. If it fails, drop the index that ends in ` + "`" + `_ccnew` + "`" + ` and try again. |
@@ -2263,6 +2352,86 @@ time of a run.
 
 ` + "`" + `--against` + "`" + ` changes it for one run.
 
+## What users notice during a migration
+
+A lock is hard to picture. This command shows what your users would notice:
+
+` + "`" + "`" + "`" + `sh
+af up
+af insights live
+` + "`" + "`" + "`" + `
+
+It starts the release that runs today on a copy of the database of its own. It opens the
+pages of that release about three times a second, runs your new migrations in the middle, and
+goes on for a few seconds afterwards. The first line is the answer, and the last line repeats
+it with the exit status:
+
+` + "`" + "`" + "`" + `
+FAILED: Visitors have to wait. /orders stood still for 2.3 seconds while orders was closed.
+The limit is 2.0 seconds.
+` + "`" + "`" + "`" + `
+
+Below it are the pages that stood still, the ones that failed, the ones that still answered, and the
+tables that were closed, with the line of your migration that closed them when it can be found.
+
+| Exit status | What it means |
+| --- | --- |
+| ` + "`" + `0` + "`" + ` | No page waited and no table was closed for longer than the limit, or your change has no new migration. |
+| ` + "`" + `8` + "`" + ` | A page or a table was closed for too long, or a page failed that worked before. |
+| ` + "`" + `5` + "`" + ` | The migration failed. |
+| ` + "`" + `7` + "`" + ` | Nobody can tell. The report names the reason. |
+
+The limit is ` + "`" + `policy.migration_lock.fail_ms` + "`" + `, which is 2 seconds unless you change it. The whole
+time that a visitor waits longer than usual counts, also the queue after the table is open again.
+When a lock was so close to the limit that it could have been longer, the answer is ` + "`" + `7` + "`" + `.
+Antifailure looks at the locks about 20 times a second. So with a limit under 150 milliseconds every
+lock that it sees gives ` + "`" + `7` + "`" + `, and a limit of 50 milliseconds or less never passes.
+
+The command opens the start pages of your workflows and the ` + "`" + `GET` + "`" + ` routes of your ` + "`" + `load` + "`" + ` block, 10
+pages at most. Choose others with ` + "`" + `--route` + "`" + `:
+
+` + "`" + "`" + "`" + `sh
+af insights live --route /orders --route /products
+` + "`" + "`" + "`" + `
+
+It does not open a start page that is in ` + "`" + `load.unsafe_routes` + "`" + `.
+
+Each page is compared with itself from before the migration. A page that was already slow or
+broken then is not judged, and neither is one that nobody opened while a table was closed.
+
+The locks of your app are not blamed on the migration. Antifailure runs SQL files itself, and
+gives your own migration command the variable ` + "`" + `PGAPPNAME` + "`" + `, so that the database shows which
+connections are the migration's. Some tools ignore it and use a name of their own, and a SQL file can
+open another connection, with ` + "`" + `dblink` + "`" + ` for example. When a table is then closed for too long, nobody
+can tell who did it, and the answer is ` + "`" + `7` + "`" + `. A command that ignores the name never passes when its
+tool also keeps no list of its migrations that Antifailure can read, because nobody can tell that
+the command changed anything.
+
+The answer is also ` + "`" + `7` + "`" + ` when the whole file ran together with the part that undoes it, or when
+nothing shows whether your deploy runs what undoes a migration. [Where the migrations are
+found](#where-the-migrations-are-found) lists these cases.
+
+The outgoing calls of that release follow the same [egress rules](/docs/concepts/egress) as in
+every other run. The copy and everything else is removed at the end.
+
+What it does not show:
+
+- It is one run on one computer. The times differ from run to run, so a time close to the limit
+  can be over it the next time.
+- Your database copy can be smaller than production, and then a migration is quicker here than
+  it will be there. A copy made from a seed or from a part of your data can show a problem, but
+  it never passes.
+- It only opens pages, as a visitor who is not signed in. It does not save anything, and it does not see
+  pages that need a login. A table that cannot be written to is still reported.
+- A page can answer ` + "`" + `200` + "`" + ` and show an error. Antifailure only compares the size and the type of the
+  answers. When one of them is very different from the answers before the migration, the answer is ` + "`" + `7` + "`" + `,
+  also when it was only different for a moment. A smaller difference is not seen.
+- A page that comes from a cache still answers when the query behind it is broken.
+- It does not count how many people use your app, and production can have slow queries of its own
+  that the migration has to wait for.
+
+It is not part of ` + "`" + `af ci` + "`" + `.
+
 ## Slower queries
 
 Antifailure reads the queries your app ran from ` + "`" + `pg_stat_statements` + "`" + `, so you do not
@@ -2347,9 +2516,53 @@ A full read of a table smaller than ` + "`" + `large_table_rows` + "`" + ` is no
 | Supabase CLI | ` + "`" + `supabase/migrations/*.sql` + "`" + ` | ` + "`" + `supabase_migrations.schema_migrations.version` + "`" + ` |
 | Drizzle | the directory beside ` + "`" + `meta/_journal.json` + "`" + ` | the newest ` + "`" + `created_at` + "`" + ` in ` + "`" + `drizzle.__drizzle_migrations` + "`" + `, or the table ` + "`" + `drizzle.config` + "`" + ` names |
 | Flyway | ` + "`" + `db/migration` + "`" + `, ` + "`" + `sql` + "`" + `, or ` + "`" + `src/main/resources/db/migration` + "`" + ` | ` + "`" + `flyway_schema_history.version` + "`" + ` |
-| A plain SQL directory | ` + "`" + `migrations` + "`" + `, ` + "`" + `db/migrations` + "`" + `, ` + "`" + `sql/migrations` + "`" + `, or any directory of numbered files such as ` + "`" + `0042_add_index.sql` + "`" + ` | ` + "`" + `schema_migrations` + "`" + ` or ` + "`" + `migrations` + "`" + ` |
-| A directory you set | ` + "`" + `database.migrations.dir` + "`" + ` | ` + "`" + `database.migrations.table` + "`" + `, or the same two tables |
+| golang-migrate, sqlx | the same directories as plain SQL | ` + "`" + `schema_migrations.version` + "`" + `, ` + "`" + `_sqlx_migrations.version` + "`" + ` |
+| dbmate, goose, sql-migrate, node-pg-migrate | the same directories as plain SQL | ` + "`" + `schema_migrations.version` + "`" + `, ` + "`" + `goose_db_version.version_id` + "`" + `, ` + "`" + `gorp_migrations.id` + "`" + `, ` + "`" + `pgmigrations.name` + "`" + ` |
+| Plain SQL | ` + "`" + `migrations` + "`" + `, ` + "`" + `db/migrations` + "`" + `, ` + "`" + `sql/migrations` + "`" + `, or any directory of numbered files such as ` + "`" + `0042_add_index.sql` + "`" + ` | ` + "`" + `schema_migrations` + "`" + ` or ` + "`" + `migrations` + "`" + ` |
+| A directory you set | ` + "`" + `database.migrations.dir` + "`" + ` | ` + "`" + `database.migrations.table` + "`" + `, or the tables of the three rows above |
 | Rails, Django, Alembic, Knex | the tool runs in the service's image | the tool's own history table |
+
+Plain SQL runs in the order of the file names. With golang-migrate, sqlx, goose, sql-migrate
+and node-pg-migrate the number in front decides, as in the tools, so ` + "`" + `10_items` + "`" + ` comes after
+` + "`" + `9_users` + "`" + `. Antifailure recognizes a tool by its lines in the files, which the next paragraph
+names, and otherwise by its history table. A script of your own with a history goes by name,
+whatever the files say. Without lines and without a history, it goes by number when every
+numbered file ends in ` + "`" + `.up.sql` + "`" + ` or ` + "`" + `.down.sql` + "`" + `. In a directory you set, the names always
+decide.
+
+What undoes a migration does not run, because a deploy does not run it either. That is the
+part of a file below dbmate's ` + "`" + `-- migrate:down` + "`" + `, goose's ` + "`" + `-- +goose Down` + "`" + `, sql-migrate's
+` + "`" + `-- +migrate Down` + "`" + ` or node-pg-migrate's ` + "`" + `-- Down Migration` + "`" + `, a file that ends in ` + "`" + `.down.sql` + "`" + `
+when the same migration has one that ends in ` + "`" + `.up.sql` + "`" + `, or a file such as ` + "`" + `U2__orders.sql` + "`" + ` in
+one of the Flyway directories above. The lines count only when every numbered file in the
+directory has the line for the way forward, such as ` + "`" + `-- migrate:up` + "`" + `, and the history table, if
+there is one, has exactly the columns of that same tool. Otherwise the whole file runs, and the
+report says so. sqlx and golang-migrate, for example, send a file with dbmate's lines whole.
+
+To a script of your own such a line is a comment, and a ` + "`" + `.down.sql` + "`" + ` may be a file like any
+other. So with a history table that is not exactly the one of golang-migrate or sqlx, a
+` + "`" + `.down.sql` + "`" + ` runs too, unless your script has passed over one: the base branch has both files of
+a migration, and the history holds only the one that ends in ` + "`" + `.up.sql` + "`" + `.
+
+Sometimes nothing shows whether your deploy runs what undoes a migration. Then it is left out,
+and the report names the file and does not say "ready to merge". That is so when
+
+- your script has a history table and the base branch cannot be read,
+- your script writes only numbers down, which does not say which of the two files has run,
+- your script has passed over a ` + "`" + `.down.sql` + "`" + `, and your change adds or edits one. The old file can
+  also be merged and not deployed yet, and then the next deploy runs both,
+- node-pg-migrate keeps the history, because how it is started decides about a ` + "`" + `.down.sql` + "`" + `,
+- the copy has tables and no history of migrations, although each of these tools keeps one,
+- the copy has a second history next to the one of the tool, or another table with the names of
+  your files in it, also as part of a path, so the one of the tool can be a leftover,
+- there is no history, your change adds a ` + "`" + `.down.sql` + "`" + `, and the directory also has numbered
+  files that end in neither ` + "`" + `.up.sql` + "`" + ` nor ` + "`" + `.down.sql` + "`" + `,
+- there is no history, and your change adds the project's first ` + "`" + `.down.sql` + "`" + `, for a migration
+  that the base branch already has.
+
+Antifailure sends the SQL itself, so it does not notice when the tool would refuse a file.
+goose and node-pg-migrate, for example, refuse a new file whose number is lower than one
+that has run.
 
 Without a production database, your copy starts empty, so it has no history. Antifailure
 then applies the migrations that your base branch already has first, and tests only the
@@ -2404,6 +2617,10 @@ them, so a change to a button reaches every page that shows it. A changed page t
 no link leads to is listed as not reached. In another framework, or when only a
 stylesheet changed, it has no changed pages to put first.
 
+**It says which looks it could not read.** A page is measured with longer text, with larger
+text and in its dark colours when it has what it shows. One that still says it is loading
+after 30 seconds is named in the report, and that alone does not change the answer.
+
 **It opens the application you changed.** With more than one web service in
 ` + "`" + `antifailure.yaml` + "`" + `, each one the change can reach is opened. One is left out only when
 every changed file belongs elsewhere and nothing in it uses one of them, and the report
@@ -2440,6 +2657,12 @@ dialog, a chosen tab, the third step of a form. Every control in every state is
 used once, and forms are really submitted, both filled in and empty. Orders 17
 and 18 count as one place. It maps up to 60 states, eight steps deep, and inspects the
 20 nearest your change. The report says what was left out.
+
+A button that is disabled until its form is filled in is pressed when it can be. A
+"Save" that waits for something to be different gets one change: a name, a number, a
+box or a choice, and never a web address, a user name or the language. A form that has
+you type a name before it ends something is left alone. A button that nothing wakes up
+is named in the report.
 
 **Then it keeps going.** Something can work where you changed it and break
 something else, so it walks on from the change in every order: invite somebody,
@@ -2563,6 +2786,12 @@ It is removed afterwards.
 | Shows some of the things a finding names | Only the others count, and the report names them |
 | Could not be asked, or not within two minutes | Something that does not work is listed under "Could not be checked", so the check does not pass. Something that only looks wrong is a warning. Both say why |
 
+An error that nothing caught can show on many pages. It is one problem in the report when it has
+the same words and comes from the same place in the script, and the report names every page.
+Numbers and ids in the words do not count, so "Order 12 is not there" and "Order 7 is not there"
+are one error. Each page is still compared with the target branch by itself: an error that is new
+on one page fails the check, also when other pages had it before.
+
 A check on the target branch can leave something out, such as a button whose two quick
 presses could not be compared, or a menu on a phone that could not be opened. Then nobody
 knows whether the defect is old, and it counts as one that could not be asked about. It is
@@ -2631,10 +2860,12 @@ The report says which of them it was.
 
 When no file that git tracks differs from the base, and there is no new one, no
 page is reached. In a pipeline this needs the name of the branch the change goes
-to. GitHub gives it for a pull request, in ` + "`" + `GITHUB_BASE_REF` + "`" + `. Elsewhere, set that
-variable to the target branch in the pipeline of the merge request, and only
-there, and fetch the branch. Without it the base would be a guess, and defects
-count as they do for any other change.
+to. It is known for a pull request on GitHub Actions, GitLab CI, Bitbucket
+Pipelines, Azure Pipelines and Jenkins. On another system, set ` + "`" + `AF_BASE_BRANCH` + "`" + ` to
+the target branch in the pipeline of the pull request, and only there.
+` + "`" + `GITHUB_BASE_REF` + "`" + ` still works for that too. The branch has to be fetched. Without
+the name the base would be a guess, and defects count as they do for any other
+change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
 
@@ -3105,7 +3336,11 @@ cannot see there that a state file came with the archive, so it believes that fi
 
 ## When two checkouts share a name
 
-An environment's name comes from the project name and the branch. Two clones of one
+An environment's name comes from the project name and the branch. A CI job for a pull
+request on GitLab, Bitbucket, Azure Pipelines or Jenkins uses ` + "`" + `pr:` + "`" + ` and the number, such
+as ` + "`" + `pr:42` + "`" + `, in place of the branch. No branch can have that name, because git allows no
+colon in one. On GitHub Actions, and in a GitLab job for a branch, the name stays that of
+the branch. ` + "`" + `AF_BRANCH` + "`" + ` sets another name for every command. Two clones of one
 project, or two projects with the same name, get the same name on the same branch.
 
 Each container, network and volume, each namespace on Kubernetes, and each branch in a
@@ -3881,10 +4116,47 @@ A column that other tables reference can be masked in two cases:
 ` + "`" + `RESTRICT` + "`" + `, ` + "`" + `SET NULL` + "`" + `, keys over several columns, and children with a different
 rule are refused. You can make the constraint cascade, leave the rows out, or write
 a ` + "`" + `preserve` + "`" + ` rule. An integer or UUID key that nothing recognizes as personal is
-kept.
+kept. A primary key also needs a transform that
+[keeps values unique](/docs/reference/transforms#uniqueness), and no transform for
+integers does.
+
+The same holds for a key that points at a single partition, and for one that
+points at a column the database computes from a masked one.
+
+A masked value can move a row to another partition. If Postgres would delete or
+empty the rows that point at it, the column is refused and the key is named. This
+is the case for a key at a single partition, and before Postgres 15 for a key at
+the whole table.
+
+` + "`" + `DETACH PARTITION ... CONCURRENTLY` + "`" + ` can be cancelled before it ends. Postgres then
+hides the partition from its table, and masking the table would leave its rows as they
+are. So the plan and the run are refused, and the message has the ` + "`" + `FINALIZE` + "`" + ` statement
+that ends it. The partition is then a table of its own.
+
+Some rows are out of reach for a key:
+
+- rows of a table that inherits from the child
+- rows where another column of the same key is ` + "`" + `NULL` + "`" + `
+- rows of other partitions, when only one partition has the key
+
+Antifailure masks those rows itself, like the column that the key points at. The plan
+lists them. If there are such rows, the plan is refused when a ` + "`" + `preserve` + "`" + ` rule keeps the
+column, or when the login may not update it. It is also refused when the login may not
+look for such rows in a table whose key points at a masked one. If the value gets there
+only through another table, the run goes on. The plan and the run then name the columns
+that nobody could look at.
+
+A ` + "`" + `NOT VALID` + "`" + ` key can have rows without a parent, and the triggers of a key can be
+switched off, for the whole table or for one partition. The child column then needs a
+rule of its own, with the same transform and the same link.
 
 After masking, Antifailure checks every affected foreign key for rows that lost
-their parent.
+their parent. A login that cannot read both tables can still mask them while Postgres
+enforces the key. Where Postgres does not, the plan is refused.
+
+A table is read in pages that follow its primary key. If masking changes that key,
+the table is read as a whole. Let nothing else write to the copy while it is masked. At
+the end, a run stops when a table holds a different number of rows than were written.
 
 ### Triggers
 
@@ -5179,6 +5451,11 @@ somebody can see it, rather than being a silence nobody chose.
 merge over. A migration that rewrites a table of four hundred rows
 is worth a line in the comment and is not worth stopping a release for.
 
+A task can pass although a page on its way answered with HTTP 500 or above. The report
+then names the page and asks you to look, because only you know whether the task was
+meant to meet that error. A page a task ends on is different: with such an answer the
+task fails.
+
 The report lists a page problem under **Older problems** when the same check
 finds it on that page on the target branch too. It does not count as a warning
 or affect the verdict.
@@ -5219,7 +5496,7 @@ the verdict.
 | ` + "`" + `migration_lock` + "`" + ` | How long a migration held locks on one table. Both figures are milliseconds, compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. ` + "`" + `fail_ms` + "`" + ` must not be below ` + "`" + `warn_ms` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | The migrations did not apply or the [record comparison](/docs/concepts/insights) found fewer records or fewer filled values in a column. |
 | ` + "`" + `migration_rewrite` + "`" + ` | Postgres reported rewriting a table, which copies every row under a lock nothing can read through. |
-| ` + "`" + `migration_lint` + "`" + ` | Any of the seventeen migration lint rules. The finding names the rule it broke. |
+| ` + "`" + `migration_lint` + "`" + ` | Any of the eighteen migration lint rules. The finding names the rule it broke. |
 | ` + "`" + `plan_regression` + "`" + ` | A query plan got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. |
 | ` + "`" + `query_regression` + "`" + ` | A statement runs more often, or slower, than the saved baseline did. Without a saved baseline, ` + "`" + `af ci` + "`" + ` compares how often it runs on the base branch. |
 | ` + "`" + `load_regression` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
@@ -6707,7 +6984,8 @@ producer did not say when it happened carries no ` + "`" + `occurred_at` + "`" +
 borrowing the sink's clock.
 
 ` + "`" + `org` + "`" + ` and ` + "`" + `actor` + "`" + ` come from ` + "`" + `AF_ORG` + "`" + ` and from ` + "`" + `AF_ACTOR` + "`" + `, falling back to
-` + "`" + `GITHUB_ACTOR` + "`" + ` on a GitHub Actions runner. Neither is invented when it is
+` + "`" + `GITHUB_ACTOR` + "`" + ` on a GitHub Actions runner and to ` + "`" + `GITLAB_USER_LOGIN` + "`" + ` in a GitLab
+job. Neither is invented when it is
 absent. The operating system user is never consulted: on a CI runner it is
 ` + "`" + `runner` + "`" + ` for everybody, which reads as an attribution and is not one.
 
@@ -9275,8 +9553,11 @@ can be compared. Left unset, every runner generates its own.
 ` + "`" + `database.source_url_env` + "`" + ` chooses, such as ` + "`" + `PRODUCTION_DATABASE_URL` + "`" + `. Add a
 secret of that name and the workflow passes it automatically, because the
 action reads the manifest and exports the variable it names. Nothing in the
-workflow file changes when the name does. Without it the check runs on an
-empty database, and the report says so at the top.
+workflow file changes when the name does. When the manifest names the variable
+and the secret is missing, the check stops with ` + "`" + `AF-DB-016` + "`" + `, unless a masked
+copy for this project is already there. A new GitHub runner has none. To run
+without production, see
+[No production access?](/docs/concepts/goldens#no-production-access).
 
 ` + "`" + `STRIPE_TEST_SECRET_KEY` + "`" + ` is needed only when the manifest sets a host to
 ` + "`" + `sandbox` + "`" + ` mode. The action exports it as ` + "`" + `STRIPE_SECRET_KEY` + "`" + `, which is the name
@@ -9303,15 +9584,22 @@ and a comment naming the reason, with ` + "`" + `af init` + "`" + ` as the next 
 
 ## An empty database
 
-When ` + "`" + `database.source_url_env` + "`" + ` is unset, the report opens with this sentence:
+When the manifest sets neither ` + "`" + `database.source_url_env` + "`" + ` nor ` + "`" + `database.seed` + "`" + `, the
+report says this near the top:
 
-> This ran on an empty database. database.source_url_env names nothing, so the
-> migrations built the schema and no production data was masked or branched.
-> Set ` + "`" + `database.source_url_env: PRODUCTION_DATABASE_URL` + "`" + ` and add that secret
-> to the repository.
+> **This ran on an empty database.** ` + "`" + `antifailure.yaml` + "`" + ` names no production
+> database and no seed command, so the migrations built the schema and it has no
+> rows. There are three ways to get rows. (1) Set ` + "`" + `database.seed` + "`" + ` to a command
+> that creates and fills the tables. (2) Set
+> ` + "`" + `database.source_url_env: PRODUCTION_DATABASE_URL` + "`" + ` and add that secret to the
+> repository. (3) On your machine, use the masked copy that a teammate
+> publishes: set ` + "`" + `database.golden.storage` + "`" + ` and ` + "`" + `storage_url` + "`" + `, name that variable
+> without giving it a value, and run ` + "`" + `af golden pull` + "`" + `. A CI runner needs the same
+> pull before the check.
 
-It is rendered before the workflow table. ` + "`" + `af up` + "`" + ` prints the same sentence on a
-workstation.
+It is rendered before the workflow table. ` + "`" + `af up` + "`" + ` prints the same words on a
+workstation. [No production access?](/docs/concepts/goldens#no-production-access)
+explains the first and the third way.
 
 ## Turn the integration on
 
@@ -9506,7 +9794,8 @@ result. If the scan finds personal data, the copy is not saved. Your environment
 never see the connection string.
 
 Without this step, the environment has your tables. It has data only if you set
-` + "`" + `database.seed` + "`" + `. [Masking](/docs/concepts/masking) explains how to choose what is
+` + "`" + `database.seed` + "`" + ` or fetch a copy from a teammate. See
+[No production access?](/docs/concepts/goldens#no-production-access). [Masking](/docs/concepts/masking) explains how to choose what is
 replaced.
 
 ### 5. Start an environment
@@ -11415,7 +11704,7 @@ Each check ends in one of three verdicts:
 | --- | --- | --- |
 | ` + "`" + `pass` + "`" + ` | The command exited with its ` + "`" + `expect_exit` + "`" + `, which is ` + "`" + `0` + "`" + ` unless set. | No. |
 | ` + "`" + `fail` + "`" + ` | The command exited with another status, or it ran past its ` + "`" + `timeout` + "`" + `. | Yes. The run fails with AF-AGT-026, exit code 8. |
-| ` + "`" + `blocked` + "`" + ` | The command could not start, so nothing was learned about the change. | No. It is reported, and it counts for nothing either way. |
+| ` + "`" + `blocked` + "`" + ` | The command could not run, because it is not installed, ran no tests, or ends by saying it could not reach Docker while ` + "`" + `af` + "`" + ` could not reach it either. Nothing was learned about the change. | It is no failure of the change, and it is no pass. The run fails with AF-AGT-007 unless ` + "`" + `policy.unevaluated` + "`" + ` is ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + `. If every check is blocked and there are no ` + "`" + `workflows` + "`" + `, ` + "`" + `policy.workflows_unverified` + "`" + ` has to be ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` too. |
 
 ` + "`" + `policy.check_failed` + "`" + ` decides what a ` + "`" + `fail` + "`" + ` does to the pull request. It
 defaults to ` + "`" + `fail` + "`" + `. Set it to ` + "`" + `warn` + "`" + ` to record a failing check without blocking
@@ -11527,8 +11816,8 @@ A result answered from a record is always shown as cached with when it ran.
 
 Reads are on by default on your own machine. They are off in CI, and when the run
 judges a pull request. CI is any of the usual markers, such as ` + "`" + `CI` + "`" + `, ` + "`" + `GITHUB_ACTIONS` + "`" + `
-or ` + "`" + `GITLAB_CI` + "`" + `, and a pull request is a run with ` + "`" + `GITHUB_BASE_REF` + "`" + ` set or a
-` + "`" + `pull_request` + "`" + ` event. Writes happen everywhere, so the next run on a branch can use
+or ` + "`" + `GITLAB_CI` + "`" + `, and a pull request is a run whose CI system names the branch it
+goes to, or a ` + "`" + `pull_request` + "`" + ` event. Writes happen everywhere, so the next run on a branch can use
 them. Set ` + "`" + `AF_CHECK_CACHE=1` + "`" + ` to turn reads on explicitly, including in CI. Only do
 that where the checks run code you trust. A check that runs as the same user can read
 the signing key, and then it can forge a pass. Set ` + "`" + `AF_CHECK_CACHE=0` + "`" + ` to turn reads
@@ -11558,8 +11847,8 @@ and a linter run over source. Leave them off anything else.
 **` + "`" + `check could not start: command not found` + "`" + `**
 
 The program named in ` + "`" + `command` + "`" + ` is not on the ` + "`" + `PATH` + "`" + ` of the machine running
-` + "`" + `af ci` + "`" + `. The check is ` + "`" + `blocked` + "`" + `, which means it counts for nothing. Install the
-program, or give its full path. A check runs the program directly, so ` + "`" + `npm` + "`" + `
+` + "`" + `af ci` + "`" + `. The check is ` + "`" + `blocked` + "`" + `, which means it says nothing about the change.
+Install the program, or give its full path. A check runs the program directly, so ` + "`" + `npm` + "`" + `
 must be installed for a Node check, and ` + "`" + `go` + "`" + ` for a Go one.
 
 **` + "`" + `inputs matched no files` + "`" + `**
@@ -13091,6 +13380,43 @@ This is the gate that works on a self-hosted runner, where GitHub's own rule
 buys you nothing: the Docker daemon, the registry login and the network are
 already on the machine, and self-hosted is the ordinary shape here because an
 environment needs a daemon and a golden.
+
+### On another CI system
+
+The policy also applies on GitLab CI, Bitbucket Pipelines, Azure Pipelines and
+Jenkins. They do not all tell a job the same about forks:
+
+| System | What the job is told | What counts as a fork |
+| --- | --- | --- |
+| GitLab CI | A merge request pipeline names the project the code comes from | Another project than the one the merge request goes to, or none named |
+| Bitbucket Pipelines | Nothing. Bitbucket starts no pipeline for a pull request from a fork | Nothing, because no such job runs |
+| Azure Pipelines | A pull request run says whether it is from a fork | A run that says yes or says nothing. A run that somebody starts by hand for ` + "`" + `refs/pull/<number>/merge` + "`" + ` says nothing |
+| Jenkins | A multibranch project names the fork in ` + "`" + `CHANGE_FORK` + "`" + `, when its branch source reports one | A pull request with ` + "`" + `CHANGE_FORK` + "`" + `. One without it counts as your own |
+
+On Jenkins, two things are yours to set up:
+
+- **Look at whether your branch source reports forks.** Open a pull request from a
+  fork and print ` + "`" + `CHANGE_FORK` + "`" + ` in the job. If it is empty, remove the behaviour that
+  discovers pull requests from forks from the branch source, or set ` + "`" + `CHANGE_FORK` + "`" + `
+  to the name of the fork yourself.
+- **Do not build forks in a job that is not part of a multibranch project.** Such a
+  job has no ` + "`" + `CHANGE_ID` + "`" + `, so Antifailure sees no pull request there and the policy
+  does not apply.
+
+The label cannot approve a pull request there, because none of these systems tells
+a job which commit the label was given to. With ` + "`" + `label` + "`" + `, the check stays red. To
+have the code checked, look at it and push its commits to a branch of your own
+repository.
+
+The policy is read from the target branch that the job fetched from the repository
+the pull request goes to. When that branch is not in the checkout, the policy is
+` + "`" + `label` + "`" + `. It is also ` + "`" + `label` + "`" + ` when a GitLab pipeline runs in the fork's project, because
+` + "`" + `origin` + "`" + ` is the fork there.
+
+On Jenkins, Antifailure compares the address of ` + "`" + `origin` + "`" + ` with the address of the pull
+request. When it cannot tell that both are the same repository, the policy is ` + "`" + `label` + "`" + `
+too. That is always so for Azure Repos, and for a GitLab that is served below a path
+and cloned over ssh.
 
 ### The policy is read from the base branch
 
@@ -15484,6 +15810,24 @@ provider to ` + "`" + `capture` + "`" + ` in the [network rules](/docs/concepts/
 A workflow always names a test user. For a public page, use one with ` + "`" + `login: none` + "`" + `. No
 account is created for it.
 
+### How a sign in is judged
+
+A field is found by its label, its placeholder, its title or its ` + "`" + `name` + "`" + `. A form with a
+label and a button such as *Sign in* or *Continue* is tried before one that only asks
+for an address.
+
+A sign in is refused in two cases:
+
+- The server answered the request that carried the password or the code with a status from
+  400 to 499, and the form is still there after a real wait.
+- The page where the workflow starts leads to the same sign in form again.
+
+In every other case the words on the page decide, such as *Sign out*, *Dashboard* or
+*Invalid password*. When the form is still there although a word says that the user is signed
+in, the report says so. A workflow that starts on the page with the sign in form is judged by
+the words alone, so it can test what a refused sign in looks like. So is one whose user is
+shown a page with a word such as *Sign out* after the button was pressed.
+
 ### ` + "`" + `sign_in_path` + "`" + `
 
 The agent looks for a sign in form where the workflow starts, then in the usual places. If
@@ -15541,6 +15885,16 @@ auth:
       plan: subscription_tier
     timestamps: [created_at, updated_at]
 ` + "`" + "`" + "`" + `
+
+A new user needs a value in every column that your table requires. When the database refuses
+the user because one is missing, Antifailure fills in what it can tell from the column's name:
+the test user's name for ` + "`" + `name` + "`" + ` or ` + "`" + `username` + "`" + `, ` + "`" + `0` + "`" + ` for a counter, the current time for
+` + "`" + `created_at` + "`" + ` and the like, and ` + "`" + `false` + "`" + ` for a yes or no. A column such as ` + "`" + `is_active` + "`" + ` gets
+` + "`" + `true` + "`" + `, so that the user can sign in. Your defaults and triggers come first.
+
+Any other required column stops the run, and the message names it. Examples are a second
+password column, ` + "`" + `can_sign_in` + "`" + `, the end of a trial, or the key of a row in another table. Write its value
+under ` + "`" + `attributes` + "`" + `, or create the users with a command of your own and ` + "`" + `adapter: seed` + "`" + `.
 
 Passwords are hashed with bcrypt at cost 10. If your app has password rules, state them so
 the generated password fits:
@@ -16248,8 +16602,7 @@ one.
 ## Turning it on
 
 Storage is off for every organization until somebody turns it on. An owner or
-an administrator does that in the console, under **Settings**, **Artifact
-storage**, and chooses how many days to keep each file, from 1 to 365. The
+an administrator does that in the console, under **Settings**, **Recordings**, and chooses how many days to keep each file, from 1 to 365. The
 default is 30. Every change is written to the audit log with the value it
 replaced.
 
@@ -16344,15 +16697,20 @@ and leaves the files that are already kept until they expire.
 
 ## Limits
 
-An organization keeps at most 256 MiB of recordings. Recordings of workflows
+With a directory, each organization gets the space on its plan. Free has 1 GB,
+Team has 50 GB and Enterprise has 1000 GB. Each GB here is 1024 MiB. A grant
+can change that allowance. With Postgres the smaller of that allowance and
+256 MiB applies. An operator can set a fixed limit for everyone with
+` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + ` on either store. Settings shows the limit in use
+and counts recordings in both stores together.
+
+Recordings of workflows
 that passed may take half of that, so that there is room for the ones that fail.
 An upload that would go past either is refused, and the report says how much is
 held and how many files stayed on the machine. Nothing is deleted to make room.
 Space comes back as kept files expire. The check and the write happen under one lock
 per organization, so uploads from several runs at once cannot together keep
-more than the quota. A self-hosted installation can change the quota with
-` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + `; see the
-[control plane reference](/docs/reference/control-plane).
+more than the quota.
 
 One control plane process holds at most 128 MiB of uploads in memory at once.
 One organization may hold at most 64 MiB of that, in at most two uploads, and
@@ -16368,18 +16726,22 @@ a row the engine stops and leaves the rest on the machine.
 
 ## Where they are stored
 
-In the control plane's Postgres database, in one megabyte chunks in the
-` + "`" + `artifact_chunks` + "`" + ` table. That has two consequences for a self-hosted
-installation. A database backup includes the recordings, so plan backup storage
-for up to 256 MiB per organization that turns this on, or for whatever
-` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + ` sets. Restoring a backup also
-restores the recordings it held.
+By default the control plane keeps recordings in Postgres, in one megabyte
+pieces in ` + "`" + `artifact_chunks` + "`" + `. A database backup includes these recordings.
 
-Each artifact row names the backend that holds its bytes, and the control plane
-reads and writes through a store interface chosen by that name. Postgres is the
-only backend today. An object store such as Azure Blob Storage can be added as a
-second backend without moving the files already stored, because each row keeps
-the name of the backend that holds it.
+To keep new recordings in files, set ` + "`" + `AF_ARTIFACT_DIR` + "`" + ` to the absolute path
+of a dedicated directory. Mount the same share on every replica before
+startup. An empty directory gets a marker named ` + "`" + `.antifailure-recordings` + "`" + `.
+The control plane refuses a nonempty directory without it. If the marker
+disappears, the control plane can tell a missing mount from a missing file.
+
+Old recordings stay in Postgres and remain available until they expire.
+Keep the share mounted and configured while it holds recordings. Deleting
+an organization removes its files and its database rows. If the share is
+unavailable, deletion waits for it and retries. Back up the
+directory separately, including its marker. A share backup keeps deleted
+recordings until the backup expires. See the
+[control plane reference](/docs/reference/control-plane).
 
 ## What this does not do
 
@@ -23003,6 +23365,10 @@ af insights --save baseline.json
 af insights --baseline baseline.json
 ` + "`" + "`" + "`" + `
 
+Subcommands:
+
+- [` + "`" + `af insights live` + "`" + `](#af-insights-live) See what your users would notice while a migration runs.
+
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--against` + "`" + ` | - | Commit of the previous release, overriding antifailure.yaml. |
@@ -23012,6 +23378,42 @@ af insights --baseline baseline.json
 | ` + "`" + `--no-rehearsal` + "`" + ` | ` + "`" + `false` + "`" + ` | Skip running the migrations. No temporary database is made. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
 | ` + "`" + `--save` + "`" + ` | - | Save this report to compare with later. |
+
+### ` + "`" + `af insights live` + "`" + `
+
+See what your users would notice while a migration runs.
+
+Starts the release that runs today on a copy of your safe database copy, opens
+its pages all the time, and runs your new migrations meanwhile. Then it says
+which pages stood still or failed, for how long, and which tables were closed.
+
+It opens the start pages of your workflows and the GET routes of your load block,
+as a visitor who is not signed in. Name other pages with --route. Your app copy
+has to be up: run af up first.
+
+A page or a table that stops for longer than policy.migration_lock.fail_ms in
+antifailure.yaml fails, which is 2 seconds unless you change it.
+
+This is one run on one computer, and the times differ from run to run. On a copy
+with fewer rows than production a migration is quicker than it will be there.
+
+Exits 8 when people would wait too long or get errors, 5 when the migration
+fails, and 7 when nobody can tell.
+
+` + "`" + "`" + "`" + `
+af insights live [flags]
+` + "`" + "`" + "`" + `
+
+` + "`" + "`" + "`" + `
+# Open the pages of today's release while your migrations run.
+af insights live
+af insights live --route /orders --route /products
+` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--against` + "`" + ` | - | Commit of the release that runs today, overriding antifailure.yaml. |
+| ` + "`" + `--route` + "`" + ` | - | Page to open, such as /orders. Give it more than once for more pages. |
 
 ### ` + "`" + `af invariants` + "`" + `
 
@@ -24255,6 +24657,11 @@ You can stop and run it again. It skips the steps that are already done. Secrets
 it makes for you are random and never printed. Secrets only you have, such as a
 provider key, are asked for without being shown.
 
+Without access to production, answer no and give a command that creates your
+tables and fills them with test data. It is saved as database.seed. Without a
+terminal, pass it with --answer. If production is named but has no value here,
+setup uses a masked copy that is already on this machine.
+
 --yes accepts the default for every question that has one. If a question has no
 default, or a column needs a decision about personal details, it stops and prints
 the --answer line to use. You can also put answers in a file with --answers.
@@ -24918,7 +25325,8 @@ has the order for the four features whose credential Terraform must not hold.
 | ` + "`" + `AF_INSECURE_COOKIES` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` to drop the ` + "`" + `Secure` + "`" + ` attribute from cookies. For local development over plain HTTP and nothing else. |
 | ` + "`" + `AF_RATE_LIMIT_FACTOR` + "`" + ` | ` + "`" + `1` + "`" + ` | Multiplies every declared rate limit, from 1 to 100. For a test environment, where one address opens the console like many people at once. The process refuses to start with more than ` + "`" + `1` + "`" + ` unless ` + "`" + `AF_INSECURE_COOKIES` + "`" + ` is ` + "`" + `1` + "`" + `, so an installation behind HTTPS always keeps its limits. |
 | ` + "`" + `AF_TRUSTED_PROXY_HOPS` + "`" + ` | ` + "`" + `1` + "`" + ` | How many proxies every request passes through before it reaches the process, which decides which entry of ` + "`" + `X-Forwarded-For` + "`" + ` is believed. Every proxy **appends** the peer address it saw to the end of that header and leaves whatever the caller sent in front, so the entries a deployment can trust are the last ones, one per proxy, and the client is the entry this many places from the end. ` + "`" + `1` + "`" + ` is the Azure Container Apps ingress alone, which is what the Terraform module builds, and one ingress controller, which is what the Helm chart assumes; Microsoft documents that only the rightmost entry is provided by Container Apps and everything else must be treated as the caller's. Set ` + "`" + `2` + "`" + ` when a Front Door, an Application Gateway or a WAF that also appends to the header sits in front of the ingress. It must be the number of proxies that **every** request passes through: a proxy some requests can skip is not a trusted hop, because a caller who reaches the inner one directly gets to write the entry this count attributes to the outer one. The address chosen here keys the sign-in, magic link, device code and OAuth callback rate limits and is what the sign-in audit trail records, so a count that is too high hands every caller their own limit and lets them write their own audit entry; a count that is too low limits everybody behind the same outer proxy together. When the header is absent, as it is for a direct connection or the local twin, or when the chosen entry is not an address, the request is limited in one shared bucket rather than exempted, and nothing is recorded as its address. A value that is not a whole number from 1 to 16 stops the process at startup. |
-| ` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + ` | ` + "`" + `256` + "`" + ` | How many MiB of uploaded run recordings each organization may keep at once, counted across every file it holds that has not been removed. The recordings are stored in this control plane's own database, so the quota is what keeps one organization from filling the volume every other organization's runs and audit log share: at the default, a 64 GiB database holds the full quota of 256 organizations. Raise it only with the database's storage. An upload that would pass it is refused with the sizes, and room comes back as files expire. The value is printed at startup. A value that is not a whole number from 1 to 1048576 stops the process at startup. See [run recordings](/docs/guides/run-recordings). |
+| ` + "`" + `AF_ARTIFACT_DIR` + "`" + ` | unset | Absolute path to a dedicated directory for new recordings. Leave blank for Postgres. Mount it on every replica. Startup checks that the directory is empty or has the ` + "`" + `.antifailure-recordings` + "`" + ` marker and that files can be written, read and removed. Back it up separately. Older Postgres recordings remain readable. |
+| ` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + ` | unset | A whole number from 1 to 1048576 gives every organization the same limit in MiB. Otherwise the plan and any overrides set the limit, capped at 256 MiB for Postgres. The limit covers retained recordings across both stores. See [run recordings](/docs/guides/run-recordings). |
 | ` + "`" + `AF_MIGRATE` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` to apply migrations at startup. Requires ` + "`" + `AF_MIGRATION_DATABASE_URL` + "`" + `. |
 | ` + "`" + `AF_MIGRATION_DATABASE_URL` + "`" + ` | unset | A connection string for a role that may run DDL. |
 | ` + "`" + `AF_VERSION` + "`" + ` | ` + "`" + `dev` + "`" + ` | The build's version, reported by ` + "`" + `/readyz` + "`" + `. Stamped into the image at build time; setting it by hand only makes the endpoint lie. |
@@ -27032,6 +27440,42 @@ The sessions of real people could not be removed from the copy of the database, 
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [guides/personas](/docs/guides/personas) |
 
+### AF-DB-054
+
+People would have to wait while this migration runs: {detail}
+
+**What to do.** The report names the statement and, when there is one, the safe way to write it. A long wait is fine if you stop the app for the deploy: policy.migration_lock.fail_ms in antifailure.yaml sets how long is too long.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `8` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/insights](/docs/concepts/insights) |
+
+### AF-DB-055
+
+Nobody can say what people would notice while this migration runs: {detail}
+
+**What to do.** Fix what the report names and run af insights live again. If it could not judge a page, name another one with --route.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `7` + "`" + ` |
+| Retryable | Yes. The engine retries automatically where it can. |
+| More | [concepts/insights](/docs/concepts/insights) |
+
+### AF-DB-056
+
+The version of your app that runs today gives errors when this migration runs: {detail}
+
+**What to do.** Start that version on a copy that has the new migration, open the page and look for the first error in its log. Then change the migration so that both versions work with it, because both run at once during a deploy.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `8` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/insights](/docs/concepts/insights) |
+
 ## Detection
 
 ### AF-DET-001
@@ -27264,7 +27708,7 @@ antifailure.yaml requires {dimension} to match production, but it could not be m
 
 Nothing ran, because of the fork policy on the base branch. {detail}
 
-**What to do.** Add the antifailure:allow label to the pull request, or change github.fork_policy on the base branch.
+**What to do.** On GitHub, add the antifailure:allow label to the pull request. On another host, push its commits to a branch of your own repository. You can also change github.fork_policy on the base branch.
 
 | | |
 | --- | --- |
@@ -28537,6 +28981,7 @@ on the insights page, beside the rest of what a rehearsal measures.
 | ` + "`" + `LINT-020` + "`" + ` | ` + "`" + `broad_grant` + "`" + ` | Table privilege granted to PUBLIC, anon or authenticated. |
 | ` + "`" + `LINT-021` + "`" + ` | ` + "`" + `tenant_column_removed` + "`" + ` | Tenant scoping column dropped. |
 | ` + "`" + `LINT-022` + "`" + ` | ` + "`" + `db_role_privilege_broadened` + "`" + ` | Role given SUPERUSER, BYPASSRLS or CREATEROLE. |
+| ` + "`" + `LINT-023` + "`" + ` | ` + "`" + `rewrites_table` + "`" + ` | Change that writes the whole table again. |
 `,
 	"reference/manifest.md": `---
 title: Manifest reference
@@ -28945,8 +29390,12 @@ policy is read from the base branch, not from the pull request.
 ### ` + "`" + `check_failed` + "`" + `
 
 The [` + "`" + `policy` + "`" + `](#policy) key that decides what a failing check does. It defaults
-to ` + "`" + `fail` + "`" + `, and takes ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `fail` + "`" + `. A check that timed out or could
-not start is ` + "`" + `blocked` + "`" + ` and never reaches this key.
+to ` + "`" + `fail` + "`" + `, and takes ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `fail` + "`" + `. A check that timed out is a
+failure. One that could not start or that ran no tests is ` + "`" + `blocked` + "`" + `, and
+` + "`" + `unevaluated` + "`" + ` decides what that does. If every check is blocked and there are no
+` + "`" + `workflows` + "`" + `, ` + "`" + `workflows_unverified` + "`" + ` decides too. A command that ends by
+saying it could not reach Docker is ` + "`" + `blocked` + "`" + ` only when ` + "`" + `af` + "`" + ` cannot reach Docker
+either. Otherwise, and when it reports anything after that, it is a failure.
 
 ## ` + "`" + `desktop` + "`" + `
 
@@ -29038,8 +29487,9 @@ replayed in filename order, each statement timed, and nothing is inferred.
 ` + "`" + `table` + "`" + ` names the ledger the script records applied files in, so the pending
 set against a branch is computed the way the script computes it. A file counts
 as applied when its name, its stem or its leading number appears in the
-table's ` + "`" + `name` + "`" + `, ` + "`" + `version` + "`" + `, ` + "`" + `filename` + "`" + `, ` + "`" + `migration` + "`" + ` or ` + "`" + `id` + "`" + ` column. Left unset,
-` + "`" + `schema_migrations` + "`" + ` and ` + "`" + `migrations` + "`" + ` are tried, and a branch with neither is
+table's ` + "`" + `name` + "`" + `, ` + "`" + `version` + "`" + `, ` + "`" + `filename` + "`" + `, ` + "`" + `migration` + "`" + `, ` + "`" + `version_id` + "`" + ` or ` + "`" + `id` + "`" + ` column.
+Left unset, ` + "`" + `schema_migrations` + "`" + `, ` + "`" + `migrations` + "`" + ` and the tables of goose, sqlx,
+sql-migrate and node-pg-migrate are tried, and a branch with none of them is
 reported as one where every file is pending. ` + "`" + `format` + "`" + ` has one value, ` + "`" + `sql` + "`" + `,
 and it is the default.
 
@@ -29276,7 +29726,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | The migrations did not apply to a branch of the golden. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `warn` + "`" + ` | Postgres rewrote a table. |
 | ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `fail` + "`" + ` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. ` + "`" + `ignore` + "`" + ` drops both. |
-| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the seventeen migration lint rules. |
+| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the eighteen migration lint rules. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A query plan got worse. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A statement runs more often or slower than the baseline. |
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
@@ -29285,7 +29735,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `cleanup` + "`" + ` | ` + "`" + `fail` + "`" + ` | Teardown left a resource behind. |
 | ` + "`" + `workflows_unverified` + "`" + ` | ` + "`" + `fail` + "`" + ` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
 | ` + "`" + `coverage` + "`" + ` | ` + "`" + `level: warn` + "`" + `, no ` + "`" + `min_ratio` + "`" + ` | How the route coverage report counts against the check. It only ever raises a finding when ` + "`" + `min_ratio` + "`" + ` is set and the share of routes the run exercised is below it. Without ` + "`" + `min_ratio` + "`" + ` the report is shown and nothing fails. |
-| ` + "`" + `check_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | A check exited with a status other than its ` + "`" + `expect_exit` + "`" + `. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. |
+| ` + "`" + `check_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | A check exited with a status other than its ` + "`" + `expect_exit` + "`" + `. A check that could not run is blocked and is never counted here. One that timed out is a failure and is counted. |
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `fail` + "`" + ` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant with ` + "`" + `must_happen` + "`" + ` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
 | ` + "`" + `invariant_healed` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant was broken for a while during the workflows and held again after them. One with ` + "`" + `always` + "`" + ` fails instead, whatever this says. |
@@ -29546,8 +29996,9 @@ fork's pull request carries its own copy of it: reading the setting from there
 would let anybody lift their own restriction. With ` + "`" + `label` + "`" + `, ` + "`" + `af ci` + "`" + ` exits ` + "`" + `9` + "`" + `
 until the label is there. With ` + "`" + `never` + "`" + ` it exits ` + "`" + `0` + "`" + ` having tested nothing, so a
 fork's pull request is not protected by the check. A checkout that does not carry
-the base branch falls back to ` + "`" + `label` + "`" + ` and says so. See
-[Forks](/docs/guides/github#forks).
+the base branch falls back to ` + "`" + `label` + "`" + ` and says so. The policy also applies on
+GitLab CI, Bitbucket Pipelines, Azure Pipelines and Jenkins, where the label cannot
+approve a pull request. See [Forks](/docs/guides/github#forks).
 
 The control plane applies ` + "`" + `label` + "`" + ` behaviour to every repository regardless of
 what this says, and cannot do otherwise, for the reason two paragraphs down. Its
@@ -29852,7 +30303,8 @@ No tool has an argument that can:
 - choose which runner program to start
 
 Unknown arguments are refused. Every tool works on the branch checked out where
-the server started. ` + "`" + `teardown_environment` + "`" + ` takes a ` + "`" + `branch` + "`" + `, but only to confirm
+the server started. In a CI job that can be
+[the name of a pull request](/docs/concepts/journal#when-two-checkouts-share-a-name). ` + "`" + `teardown_environment` + "`" + ` takes a ` + "`" + `branch` + "`" + `, but only to confirm
 that one, and any other name is refused.
 
 In a pull request job for a fork that ` + "`" + `github.fork_policy` + "`" + ` does not allow, every
@@ -30126,8 +30578,14 @@ generates values of the right type. It refuses writes unless ` + "`" + `antifail
 allows them. Statements it did not run are listed with the reason.
 
 ` + "`" + `concurrency` + "`" + `, ` + "`" + `duration_seconds` + "`" + `, ` + "`" + `transactions_per_client` + "`" + `, ` + "`" + `think_time_ms` + "`" + `,
-` + "`" + `seed` + "`" + ` and ` + "`" + `transaction_names` + "`" + ` are optional. If you leave one out, ` + "`" + `load.sql` + "`" + `
-decides.
+` + "`" + `seed` + "`" + `, ` + "`" + `transaction_names` + "`" + ` and ` + "`" + `compare` + "`" + ` are optional. If you leave one out,
+` + "`" + `load.sql` + "`" + ` decides.
+
+Setting ` + "`" + `compare` + "`" + ` to ` + "`" + `true` + "`" + ` runs the same SQL workload against this branch and
+its base branch in turns, matching ` + "`" + `af load compare --sql` + "`" + `. It starts what is not
+running and deletes the base branch's app copy at the end. It requires
+` + "`" + `load.comparison` + "`" + ` in ` + "`" + `antifailure.yaml` + "`" + ` and cannot be combined with
+` + "`" + `transaction_names` + "`" + `.
 
 Each result says how many transactions were open at the same moment. If that
 could not be sampled, it says so and does not report zero.
@@ -31215,7 +31673,7 @@ Where the project's own SQL migrations live, for a project whose migrate command
 | --- | --- | --- | --- |
 | ` + "`" + `dir` + "`" + ` | string | **yes** | Directory of .sql files, relative to the repository root, applied in filename order. A directory of numbered files such as 0042_add_index.sql is also recognised without this key when no tool is; declaring it removes the guess. Max length 512. |
 | ` + "`" + `format` + "`" + ` | ` + "`" + `sql` + "`" + ` | no | How the files are read. Only sql exists. Defaults to ` + "`" + `sql` + "`" + `. |
-| ` + "`" + `table` + "`" + ` | string | no | The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename or migration column. Unset, schema_migrations and migrations are tried. Max length 128, matches ` + "`" + `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$` + "`" + `. |
+| ` + "`" + `table` + "`" + ` | string | no | The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename, migration, version_id or id column. Unset, schema_migrations, migrations and the tables of goose, sqlx, sql-migrate and node-pg-migrate are tried. Max length 128, matches ` + "`" + `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$` + "`" + `. |
 
 ## Mobile application
 
@@ -31317,7 +31775,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A load threshold from the load block being exceeded. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `masking` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The environment's own branch read back with something in it that still parses as real data. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A migration that did not apply to a branch with production's shape in it. A migration that fails here is one that would have failed in production. Defaults to ` + "`" + `fail` + "`" + `. |
-| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the seventeen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the eighteen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `migration_lock` + "`" + ` | object | no | How long a migration may hold locks on a table. Both figures are compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement Postgres reported as rewriting a table, which copies every row under a lock nothing can read through. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change. Defaults to ` + "`" + `warn` + "`" + `. |
@@ -31926,6 +32384,11 @@ against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
 
+No transform gives an integer primary key a new number. Keep the key, and
+every column that points at it, with ` + "`" + `preserve` + "`" + `. The number says nothing about
+the person on its own, but anyone who can read production can look it up there.
+For a key of type ` + "`" + `uuid` + "`" + `, ` + "`" + `uuid_remap` + "`" + ` writes a new one.
+
 When a value is a JSON object or list, ` + "`" + `phone` + "`" + `, ` + "`" + `string_fpe` + "`" + ` and ` + "`" + `postcode` + "`" + ` change the
 text and the numbers inside it, and it stays valid JSON. ` + "`" + `null` + "`" + `, ` + "`" + `true` + "`" + ` and ` + "`" + `false` + "`" + ` stay.
 A text inside gets the replacement it has in a column of its own, with one exception: with
@@ -32125,14 +32588,17 @@ rather than uploaded. A video or a trace may be at most 64 MiB and a screenshot
 8 MiB. The control plane checks the declared type against the file's own first
 bytes, and the SHA-256 against the body it received.
 
-**Where they are kept.** In the control plane's own Postgres database, in an
+**Where they are kept.** By default, in the control plane's own Postgres database, in an
 ` + "`" + `artifact_chunks` + "`" + ` table, so a database backup holds them too. The table is under
 the same row-level security as every tenant table. The installation operator's
 read role, ` + "`" + `antifailure_admin` + "`" + `, is granted read on every table by default and
 has that grant revoked on this one: it can read that an artifact exists, its
-size and its hash, and not its contents. The code reads and writes through a store interface named by a
-` + "`" + `backend` + "`" + ` column on each artifact, so a later object-store backend changes where
-the bytes are and not who may read them.
+size and its hash, and not its contents.
+
+With ` + "`" + `AF_ARTIFACT_DIR` + "`" + ` set, new recordings go to a directory outside the
+database. Restrict access to the share and its backups. Anyone with file
+access can read recordings without going through the console. Deleting an
+organization removes its files. Copies in backups remain until they expire.
 
 **How long.** 30 days unless the organization chooses between 1 and 365. The
 expiry is computed by the database's clock when the file is stored, so a change
@@ -34238,6 +34704,23 @@ different failure mode: it produces a file you hold, readable by any Postgres,
 which is what covers the case where the Azure subscription itself is the
 problem. Its recovery point is however long ago somebody last ran it, so it is
 worth a schedule of its own if you rely on it.
+
+### Back up recordings
+
+The database backup includes recordings stored in Postgres. It does not
+include files in ` + "`" + `AF_ARTIFACT_DIR` + "`" + `. Copy that directory separately, including
+the hidden ` + "`" + `.antifailure-recordings` + "`" + ` marker. Back up and restore the share
+and database together with uploads and sweeps stopped. The database drill
+does not check the share. Check the mount before starting the API, then
+open a restored recording in the console.
+
+With Terraform, ` + "`" + `recordings_share_enabled` + "`" + ` creates a private share and a
+daily backup. ` + "`" + `recordings_share_quota_gb` + "`" + ` defaults to 1024 for the whole
+share. ` + "`" + `recordings_backup_days` + "`" + ` sets both the backup and deleted share
+retention to 14 days by default. With Helm, ` + "`" + `recordings.existingClaim` + "`" + `
+mounts a claim you provide and back up yourself. Deleting an organization
+removes its files from the share. A backup keeps deleted recordings until
+it expires.
 
 ### Take a backup
 

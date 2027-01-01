@@ -1,0 +1,109 @@
+{
+ "hash": "badac1b904af9549",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nGRANT\nSET\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  must be member of role \"app_owner\"",
+    "code": "42501",
+    "from": "check_is_member_of_role, acl.c"
+   },
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nALTER TABLE\n tableowner \n------------\n app_owner\n(1 row)"
+   },
+   null,
+   {
+    "out": "RESET\n member |  of_role  \n--------+-----------\n deploy | app_owner\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nGRANT\nSET\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  must be able to SET ROLE \"app_owner\"",
+    "code": "42501",
+    "from": "check_can_set_role, acl.c"
+   },
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nALTER TABLE\n tableowner \n------------\n app_owner\n(1 row)"
+   },
+   {
+    "out": "RESET\nCREATE ROLE\nSET\nCREATE ROLE\nGRANT ROLE\nSET\n current_user \n--------------\n new_owner\n(1 row)"
+   },
+   {
+    "out": "RESET\n member |  of_role  \n--------+-----------\n deploy | app_owner\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nGRANT\nSET\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  must be able to SET ROLE \"app_owner\"",
+    "code": "42501",
+    "from": "check_can_set_role, acl.c"
+   },
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nALTER TABLE\n tableowner \n------------\n app_owner\n(1 row)"
+   },
+   {
+    "out": "RESET\nCREATE ROLE\nSET\nCREATE ROLE\nGRANT ROLE\nSET\n current_user \n--------------\n new_owner\n(1 row)"
+   },
+   {
+    "out": "RESET\n member |  of_role  \n--------+-----------\n deploy | app_owner\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nGRANT\nSET\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  must be able to SET ROLE \"app_owner\"",
+    "code": "42501",
+    "from": "check_can_set_role, acl.c"
+   },
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nALTER TABLE\n tableowner \n------------\n app_owner\n(1 row)"
+   },
+   {
+    "out": "RESET\nCREATE ROLE\nSET\nCREATE ROLE\nGRANT ROLE\nSET\n current_user \n--------------\n new_owner\n(1 row)"
+   },
+   {
+    "out": "RESET\n member |  of_role  \n--------+-----------\n deploy | app_owner\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nGRANT\nSET\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  must be able to SET ROLE \"app_owner\"",
+    "code": "42501",
+    "from": "check_can_set_role, acl.c"
+   },
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nALTER TABLE\n tableowner \n------------\n app_owner\n(1 row)"
+   },
+   {
+    "out": "RESET\nCREATE ROLE\nSET\nCREATE ROLE\nGRANT ROLE\nSET\n current_user \n--------------\n new_owner\n(1 row)"
+   },
+   {
+    "out": "RESET\n member |  of_role  \n--------+-----------\n deploy | app_owner\n(1 row)"
+   }
+  ]
+ }
+}

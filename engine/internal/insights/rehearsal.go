@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // Applier runs a project's pending migrations against one database.
@@ -43,6 +45,10 @@ type StatementTiming struct {
 	removals   []removal
 	// raw is SQL as it was sent.
 	raw string
+	// session is the name of the session that sent it, when the server told it.
+	session string
+	// limit is whose statement_timeout it ran with.
+	limit ownLimit
 	// Migration and Index locate the statement in the repository.
 	Migration string `json:"migration,omitempty"`
 	Index     int    `json:"index,omitempty"`
@@ -125,6 +131,11 @@ type Rehearsal struct {
 	Records       []RecordChange `json:"records,omitempty"`
 	digests       map[string]string
 	completed     int // Files committed, including ones without statements.
+	// applied is what the history held before, and base what the base branch has.
+	applied map[string]bool
+	base    *Base
+	// startedEmpty says that nobody has deployed to the copy.
+	startedEmpty bool
 	// started says that the start of the app is compared, and not a list of
 	// migrations. usual is what the version before the change loses at every start.
 	started bool
@@ -177,6 +188,8 @@ type Rehearsal struct {
 	// rather than recomputed because a timing without the size it was taken
 	// at is a number nobody can put anywhere.
 	BranchRows map[string]int64 `json:"branch_rows,omitempty"`
+	// Slow is every statement that production would stop, or nearly. See compareLimits.
+	Slow []SlowStatement `json:"slow_for_production,omitempty"`
 	// Extrapolations state what each lock would cost at production's row
 	// counts, and ProfileCollectedAt dates the profile they came from. Empty
 	// when there is no profile, which Missing then says.
@@ -205,6 +218,16 @@ type Rehearsal struct {
 	OwnTimeout  string       `json:"own_timeout,omitempty"`
 	// Missing says what could not be measured, and why.
 	Missing []string `json:"missing,omitempty"`
+}
+
+// Files reads the migrations of a release for another copy of the same database. It knows
+// what the rehearsal knew of the base branch, so it picks the same files.
+func (r *Rehearsal) Files(fsys fs.FS, m *schema.Manifest) MigrationSet {
+	set := Locate(fsys, m)
+	if r != nil {
+		set.base, set.startedEmpty = r.base, r.startedEmpty
+	}
+	return set
 }
 
 // Broke reports a migration that was run and did not apply, which is what would have
@@ -255,13 +278,16 @@ func Rehearse(
 		// applied months ago would fail on the first CREATE TABLE and read
 		// as a broken migration rather than as a ledger nobody named.
 		r.Missing = append(r.Missing,
-			"no ledger table was found on the branch under "+strings.Join(ledgerTables, " or ")+
+			"no ledger table was found on the branch under "+strings.Join(ledgerTables, ", ")+
 				", so every file in "+set.Dir+" is treated as pending. Name the table the "+
 				"project's runner writes under database.migrations.table")
 	}
+	r.applied, r.base, r.startedEmpty = applied, set.base, set.startedEmpty
 	r.Pending = set.Pending(applied)
-	if clash := set.clashNote(applied); clash != "" {
-		r.Missing = append(r.Missing, clash)
+	for _, note := range []string{set.clashNote(applied), set.undoNote(r.Pending, applied)} {
+		if note != "" {
+			r.Missing = append(r.Missing, note)
+		}
 	}
 
 	// The schema is captured before anything runs, because that is the state
@@ -284,7 +310,7 @@ func Rehearse(
 
 	var stmts []Statement
 	for _, m := range r.Pending {
-		stmts = append(stmts, Split(m.Name, m.SQL)...)
+		stmts = append(stmts, m.Statements()...)
 	}
 	if len(stmts) > 0 {
 		r.Lint = Lint(stmts, schema, largeRows)
@@ -641,7 +667,12 @@ func (a *SQLApplier) Apply(
 func (a *SQLApplier) applyWatched(
 	ctx context.Context, url secrets.Value, pending []Migration, locks *sampler,
 ) ([]StatementTiming, int, error) {
-	conn, err := pgx.Connect(ctx, url.Reveal())
+	config, err := pgx.ParseConfig(url.Reveal())
+	if err != nil {
+		return nil, 0, err
+	}
+	config.RuntimeParams["application_name"] = MigrationSession
+	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -668,7 +699,7 @@ func (a *SQLApplier) applyWatched(
 		if locks != nil {
 			tx.beforeCommit = locks.beforeCommit
 		}
-		for _, st := range splitStatements(m.Name, m.SQL, func(line string) {
+		for _, st := range splitStatements(m.Name, m.body(), func(line string) {
 			if n, ok := parseRemoval(line); ok {
 				notes = append(notes, n)
 			}
@@ -679,7 +710,7 @@ func (a *SQLApplier) applyWatched(
 			if ran {
 				out = append(out, StatementTiming{
 					Migration: st.Migration, Index: st.Index,
-					SQL: normalise(st.SQL), raw: st.SQL, MS: ms,
+					SQL: normalise(st.SQL), raw: st.SQL, MS: ms, limit: limits.ran,
 				})
 			}
 			if err != nil {

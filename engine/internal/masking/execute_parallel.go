@@ -22,7 +22,7 @@ import (
 //
 // Two tables are in one unit when any of these holds:
 //
-//   - a foreign key joins them and a column the plan rewrites is on either side
+//   - a foreign key joins them and a column the run changes (reach) is on either side
 //     of it, so a rewrite on one side is checked or cascaded into the other;
 //   - a foreign key joins them with a non-NO ACTION update or delete action and
 //     the parent is in the plan, so the database writes the child when the parent
@@ -79,28 +79,27 @@ func (u *unionFind) union(a, b string) {
 //
 // fks is every foreign key in the database and deferredKeys the ones masked in a
 // deferred group. inherits is every pair of tables where one inherits from the
-// other. Units are ordered by their first table in plan order. Within a
+// other, and computed the columns the database computes from others. Units are ordered by their first table in plan order. Within a
 // unit the deferred groups come first, each group's tables in plan order and the
 // groups in the order they first appear, then the other tables in plan order.
 // That is the order a serial run writes them in, restricted to the unit.
-func maskUnits(plan Plan, fks []foreignKey, deferredKeys []foreignKey, inherits []inheritance) [][]TablePlan {
-	rewritten := rewrittenColumns(plan)
+func maskUnits(plan Plan, fks []foreignKey, deferredKeys []foreignKey, inherits []inheritance, computed computedColumns) [][]TablePlan {
+	changes := reachOf(rewrittenColumns(plan), keyEdges(fks), computed)
 	planned := map[string]bool{}
 	for _, tp := range plan.Tables {
 		planned[tp.Table.String()] = true
 	}
 	deferred := map[string]bool{}
 	for _, f := range deferredKeys {
-		deferred[f.child()] = true
-		deferred[f.parent()] = true
+		deferred[f.childPlan()] = true
+		deferred[f.parentPlan()] = true
 	}
 
 	units := newUnionFind()
 	for _, f := range fks {
-		rewrittenOnEitherSide := touches(rewritten, f.parent(), f.parentCols) || touches(rewritten, f.child(), f.childCols)
-		cascades := planned[f.parent()] && (f.onUpdate != "a" || f.onDelete != "a")
-		if rewrittenOnEitherSide || cascades {
-			units.union(f.child(), f.parent())
+		cascades := planned[f.parentPlan()] && (f.onUpdate != "a" || f.onDelete != "a")
+		if cascades || changes.touches(f.parentPlan(), f.parentCols) || changes.touches(f.childPlan(), f.childCols) {
+			units.union(f.childPlan(), f.parentPlan())
 		}
 	}
 	for _, i := range inherits {
@@ -108,8 +107,8 @@ func maskUnits(plan Plan, fks []foreignKey, deferredKeys []foreignKey, inherits 
 	}
 	groups := newUnionFind()
 	for _, f := range deferredKeys {
-		units.union(f.child(), f.parent())
-		groups.union(f.child(), f.parent())
+		units.union(f.childPlan(), f.parentPlan())
+		groups.union(f.childPlan(), f.parentPlan())
 	}
 
 	index := map[string]int{}
@@ -194,7 +193,7 @@ func (e *Executor) parallelUnits(ctx context.Context, conn *pgx.Conn, plan Plan)
 	if e.parallel < 2 || e.connect == nil || e.checkpoints != nil {
 		return 0, nil
 	}
-	units := maskUnits(plan, e.fks, e.deferredKeys, e.inherits)
+	units := maskUnits(plan, e.fks, e.deferredKeys, e.inherits, e.computed)
 	if len(units) < 2 {
 		return 0, nil
 	}
@@ -340,7 +339,14 @@ func (e *Executor) applyParallel(
 	if err != nil {
 		return res, err
 	}
+	if err := e.maskUnreached(ctx, conn, plan, &res); err != nil {
+		res.Duration = e.clock.Since(started)
+		return res, err
+	}
 	if err := e.checkForeignKeys(ctx, conn, plan); err != nil {
+		return res, err
+	}
+	if err := e.everyRowSeen(ctx, conn, plan); err != nil {
 		return res, err
 	}
 	// On the main connection, once every worker has finished: a view can read

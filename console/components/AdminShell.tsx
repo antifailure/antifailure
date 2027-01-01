@@ -17,7 +17,7 @@
  * where they are; it has to be legible at a glance and then get out of the way.
  */
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { IconSignOut, LogoMark } from "@/components/icons";
 import { Button, Field, Lede, Reference, Standalone, inputClass, NavLink as RailLink } from "@/components/ui";
@@ -339,10 +339,18 @@ function NavDrawer({
     if (!open) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    // 64rem is Tailwind's lg, the width the desktop rail takes over at.
+    // A modal dialog hidden by lg:hidden still leaves the page inert.
+    const wide = window.matchMedia("(min-width: 64rem)");
+    const onWide = () => {
+      if (wide.matches) onClose();
+    };
+    wide.addEventListener("change", onWide);
     return () => {
       document.body.style.overflow = previous;
+      wide.removeEventListener("change", onWide);
     };
-  }, [open]);
+  }, [open, onClose]);
 
   return (
     <dialog
@@ -401,6 +409,7 @@ function NavDrawer({
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const { me, status, error, reload } = useAdminContext();
   const [menu, setMenu] = useState(false);
+  const closeMenu = useCallback(() => setMenu(false), []);
   const pathname = usePathname();
 
   if (status === "loading") {
@@ -499,7 +508,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </button>
       </header>
 
-      <NavDrawer open={menu} me={me} onClose={() => setMenu(false)} />
+      <NavDrawer open={menu} me={me} onClose={closeMenu} />
 
       <main className="min-w-0">{children}</main>
     </div>

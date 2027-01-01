@@ -330,6 +330,26 @@ func Public(reduced string) string {
 	return strings.Join(segments, "/") + query
 }
 
+// date is a day inside a longer name, as in a record named after somebody's birthday.
+var date = regexp.MustCompile(`(?:^|\D)\d{4}-\d{2}-\d{2}(?:\D|$)`)
+
+var onlyDigits = regexp.MustCompile(`^\d+$`)
+
+// Page is a reduced address without what names one record, so that all records of a kind
+// are one page: /orders/12 is /orders/:id. A name in plain letters cannot be told from a
+// word of the route, so it stays.
+func Page(reduced string) string {
+	path, _, _ := strings.Cut(Public(reduced), "?")
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		if segment == TokenSegment || onlyDigits.MatchString(segment) || looksMinted(segment) ||
+			namesSomebody(segment) || date.MatchString(segment) {
+			segments[i] = ":id"
+		}
+	}
+	return strings.Join(segments, "/")
+}
+
 // plainName is a parameter as a program calls it. Any other can hold a value.
 var plainName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 

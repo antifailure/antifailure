@@ -1,0 +1,136 @@
+{
+ "hash": "fb481d130f12ad0b",
+ "ran": "2027-01-01",
+ "names": {
+  "22003": "numeric_value_out_of_range"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  value \"3000000000\" is out of range for type integer\nLINE 1: SELECT * FROM orders WHERE id = '3000000000';\n                                        ^",
+    "code": "22003",
+    "from": "pg_strtoint32, numutils.c"
+   },
+   {
+    "out": " id | phone \n----+-------\n(0 rows)"
+   },
+   {
+    "out": " id | phone \n----+-------\n(0 rows)"
+   },
+   {
+    "out": "ERROR:  value \"0049151234567\" is out of range for type integer\nLINE 1: SELECT '0049151234567'::integer;\n               ^",
+    "code": "22003",
+    "from": "pg_strtoint32, numutils.c"
+   },
+   {
+    "out": "  as_number  |    as_text    \n-------------+---------------\n 49151234567 | 0049151234567\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  value \"3000000000\" is out of range for type integer\nLINE 1: SELECT * FROM orders WHERE id = '3000000000';\n                                        ^",
+    "code": "22003",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " id | phone \n----+-------\n(0 rows)"
+   },
+   {
+    "out": " id | phone \n----+-------\n(0 rows)"
+   },
+   {
+    "out": "ERROR:  value \"0049151234567\" is out of range for type integer\nLINE 1: SELECT '0049151234567'::integer;\n               ^",
+    "code": "22003",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": "  as_number  |    as_text    \n-------------+---------------\n 49151234567 | 0049151234567\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  value \"3000000000\" is out of range for type integer\nLINE 1: SELECT * FROM orders WHERE id = '3000000000';\n                                        ^",
+    "code": "22003",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " id | phone \n----+-------\n(0 rows)"
+   },
+   {
+    "out": " id | phone \n----+-------\n(0 rows)"
+   },
+   {
+    "out": "ERROR:  value \"0049151234567\" is out of range for type integer\nLINE 1: SELECT '0049151234567'::integer;\n               ^",
+    "code": "22003",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": "  as_number  |    as_text    \n-------------+---------------\n 49151234567 | 0049151234567\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  value \"3000000000\" is out of range for type integer\nLINE 1: SELECT * FROM orders WHERE id = '3000000000';\n                                        ^",
+    "code": "22003",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " id | phone \n----+-------\n(0 rows)"
+   },
+   {
+    "out": " id | phone \n----+-------\n(0 rows)"
+   },
+   {
+    "out": "ERROR:  value \"0049151234567\" is out of range for type integer\nLINE 1: SELECT '0049151234567'::integer;\n               ^",
+    "code": "22003",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": "  as_number  |    as_text    \n-------------+---------------\n 49151234567 | 0049151234567\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  value \"3000000000\" is out of range for type integer\nLINE 1: SELECT * FROM orders WHERE id = '3000000000';\n                                        ^",
+    "code": "22003",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " id | phone \n----+-------\n(0 rows)"
+   },
+   {
+    "out": " id | phone \n----+-------\n(0 rows)"
+   },
+   {
+    "out": "ERROR:  value \"0049151234567\" is out of range for type integer\nLINE 1: SELECT '0049151234567'::integer;\n               ^",
+    "code": "22003",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": "  as_number  |    as_text    \n-------------+---------------\n 49151234567 | 0049151234567\n(1 row)"
+   }
+  ]
+ }
+}

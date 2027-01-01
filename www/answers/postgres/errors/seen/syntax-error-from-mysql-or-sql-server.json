@@ -1,0 +1,63 @@
+{
+ "hash": "f592cb02fa023b7b",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "ERROR:  syntax error at or near \"AUTO_INCREMENT\"\nLINE 1: CREATE TABLE users (id integer AUTO_INCREMENT PRIMARY KEY, n...\n                                       ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "CREATE TABLE\n id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"`\"\nLINE 1: SELECT * FROM `users`;\n                      ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"[\"\nLINE 1: SELECT [name] FROM users;\n               ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": " name | name \n------+------\n Ada  | Ada\n(1 row)"
+   },
+   {
+    "out": " ?column? \n----------\n name\n(1 row)"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"(\"\nLINE 1: CREATE TABLE products (id INT(11), stock integer);\n                                     ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"UNSIGNED\"\nLINE 1: CREATE TABLE products (id integer, stock integer UNSIGNED);\n                                                         ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"10\"\nLINE 1: SELECT TOP 10 name FROM users;\n                   ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": " name \n------\n Ada\n(1 row)"
+   }
+  ]
+ }
+}

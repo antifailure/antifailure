@@ -1,0 +1,46 @@
+{
+ "hash": "2849735694e42140",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported",
+  "42P20": "windowing_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  RANGE with offset PRECEDING/FOLLOWING is not supported for column type date and offset type integer\nLINE 1: ...sold_on, sum(amount) OVER (ORDER BY sold_on RANGE 6 PRECEDIN...\n                                                             ^\nHINT:  Cast the offset value to an appropriate type.",
+    "code": "0A000",
+    "from": "transformFrameOffset, parse_clause.c"
+   },
+   {
+    "out": "  sold_on   | week \n------------+------\n 2026-01-01 |   10\n 2026-01-02 |   30\n 2026-01-09 |   40\n 2026-01-10 |   45\n(4 rows)"
+   },
+   {
+    "out": "  sold_on   | seven_rows \n------------+------------\n 2026-01-01 |         10\n 2026-01-02 |         30\n 2026-01-09 |         70\n 2026-01-10 |         75\n(4 rows)"
+   },
+   {
+    "out": "ERROR:  RANGE with offset PRECEDING/FOLLOWING requires exactly one ORDER BY column\nLINE 1: SELECT sold_on, sum(amount) OVER (ORDER BY shop, sold_on RAN...\n                                         ^",
+    "code": "42P20",
+    "from": "transformWindowDefinitions, parse_clause.c"
+   },
+   {
+    "out": " shop  |  sold_on   | week \n-------+------------+------\n north | 2026-01-01 |   10\n north | 2026-01-02 |   30\n north | 2026-01-09 |   40\n north | 2026-01-10 |   45\n(4 rows)"
+   },
+   {
+    "out": "ERROR:  RANGE with offset PRECEDING/FOLLOWING is not supported for column type text\nLINE 1: SELECT shop, count(*) OVER (ORDER BY shop RANGE 1 PRECEDING)...\n                                                        ^",
+    "code": "0A000",
+    "from": "transformFrameOffset, parse_clause.c"
+   }
+  ]
+ }
+}

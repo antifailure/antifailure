@@ -1,0 +1,42 @@
+{
+ "hash": "a6219161ffca8f2c",
+ "ran": "2027-01-01",
+ "names": {
+  "22P02": "invalid_text_representation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  malformed range literal: \"2026-03-01 - 2026-03-05\"\nLINE 1: INSERT INTO prices VALUES (1, '2026-03-01 - 2026-03-05');\n                                      ^\nDETAIL:  Missing left parenthesis or bracket.",
+    "code": "22P02",
+    "from": "range_parse, rangetypes.c"
+   },
+   {
+    "out": "ERROR:  malformed range literal: \"[2026-03-01,2026-03-05\"\nLINE 1: INSERT INTO prices VALUES (1, '[2026-03-01,2026-03-05');\n                                      ^\nDETAIL:  Unexpected end of input.",
+    "code": "22P02",
+    "from": "range_parse_bound, rangetypes.c"
+   },
+   {
+    "out": " id |          valid          \n----+-------------------------\n  1 | [2026-03-01,2026-03-05)\n  2 | [2026-03-01,2026-03-06)\n  3 | [2026-03-01,)\n(3 rows)\n\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  malformed range literal: \"2026-03-05\"\nLINE 1: SELECT id FROM prices WHERE valid @> '2026-03-05';\n                                             ^\nDETAIL:  Missing left parenthesis or bracket.",
+    "code": "22P02",
+    "from": "range_parse, rangetypes.c"
+   },
+   {
+    "out": " id \n----\n  2\n  3\n(2 rows)"
+   }
+  ]
+ }
+}

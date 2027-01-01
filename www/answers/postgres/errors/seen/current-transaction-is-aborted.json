@@ -1,0 +1,54 @@
+{
+ "hash": "79f4a14f4b1ee787",
+ "ran": "2027-01-01",
+ "names": {
+  "25P02": "in_failed_sql_transaction"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nERROR:  duplicate key value violates unique constraint \"tags_pkey\"\nDETAIL:  Key (name)=(urgent) already exists.\nERROR:  current transaction is aborted, commands ignored until end of transaction block",
+    "code": "25P02",
+    "from": "exec_simple_query, postgres.c"
+   },
+   {
+    "out": "ROLLBACK\n count \n-------\n     1\n(1 row)"
+   },
+   {
+    "out": "BEGIN"
+   },
+   {
+    "out": "ERROR:  duplicate key value violates unique constraint \"tags_pkey\"\nDETAIL:  Key (name)=(urgent) already exists.\nERROR:  current transaction is aborted, commands ignored until end of transaction block",
+    "code": "25P02",
+    "from": "exec_simple_query, postgres.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "BEGIN\nINSERT 0 1\nSAVEPOINT"
+   },
+   {
+    "out": "ERROR:  duplicate key value violates unique constraint \"tags_pkey\"\nDETAIL:  Key (name)=(urgent) already exists.\nERROR:  current transaction is aborted, commands ignored until end of transaction block",
+    "code": "25P02",
+    "from": "exec_simple_query, postgres.c"
+   },
+   {
+    "out": "ROLLBACK\nINSERT 0 1\nCOMMIT\n  name  \n--------\n later\n soon\n urgent\n(3 rows)"
+   },
+   {
+    "out": "INSERT 0 0"
+   }
+  ]
+ }
+}

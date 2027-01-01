@@ -46,6 +46,7 @@ import { securityRouter } from './security.ts'
 import { auditChainRoutes } from './security.ts'
 import { adminProcedure, adminAudit, type AdminContext } from './trpc.ts'
 import { hashPassword } from './session.ts'
+import { PLANS } from '../billing/plans.ts'
 import { MAX_PASSWORD_LENGTH, operatorPasswordMatches, passwordRefusal } from './password.ts'
 import {
   adminBillingRouter,
@@ -326,7 +327,10 @@ export const adminRouter = router({
       .input(
         z.object({
           orgId: z.string().uuid(),
-          plan: z.string().trim().min(1).max(64),
+          // Only a plan of the price list. Every limit is looked up by this name, and one
+          // that is not found gets the free limits: an organization set to "Enterprise"
+          // was held to three app copies while its Plan page said Enterprise.
+          plan: z.enum(PLANS as [string, ...string[]]),
           reason: z.string().trim().min(1).max(500),
         }),
       )

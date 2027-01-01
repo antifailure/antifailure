@@ -27,6 +27,10 @@ export interface AxSurface {
   check(field: RegExp): Promise<void>;
   /** click presses the control whose accessible name matches. */
   click(control: RegExp): Promise<void>;
+  /** ended says how the application came to an end under the workflow, in one
+   *  sentence, or undefined while it is there, or when it was asked to quit. Only
+   *  asked after something went wrong. Absent means the surface cannot tell. */
+  ended?(): Promise<string | undefined>;
   /** close releases whatever this surface opened. Idempotent. */
   close(): Promise<void>;
 }

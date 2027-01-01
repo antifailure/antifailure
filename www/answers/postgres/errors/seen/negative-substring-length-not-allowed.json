@@ -1,0 +1,48 @@
+{
+ "hash": "d7de7302cbe6cf9a",
+ "ran": "2027-01-01",
+ "names": {
+  "22011": "substring_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  negative substring length not allowed",
+    "code": "22011",
+    "from": "text_substring, varlena.c"
+   },
+   {
+    "out": " id | name  \n----+-------\n  1 | ada\n  2 | grace\n(2 rows)"
+   },
+   {
+    "out": " id | name \n----+------\n  1 | ada\n  2 | \n(2 rows)"
+   },
+   {
+    "out": "ERROR:  negative substring length not allowed",
+    "code": "22011",
+    "from": "text_substring, varlena.c"
+   },
+   {
+    "out": "  name  | too_short \n--------+-----------\n report | \n(1 row)"
+   },
+   {
+    "out": "DELETE 1\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  negative substring length not allowed",
+    "code": "22011",
+    "from": "text_substring, varlena.c"
+   }
+  ]
+ }
+}

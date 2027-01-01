@@ -1,0 +1,49 @@
+{
+ "hash": "d8ef5bd86292fef0",
+ "ran": "2027-01-01",
+ "names": {
+  "23503": "foreign_key_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  insert or update on table \"orders\" violates foreign key constraint \"orders_user_id_fkey\"\nDETAIL:  Key (user_id)=(2) is not present in table \"users\".",
+    "code": "23503",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  insert or update on table \"orders\" violates foreign key constraint \"orders_user_id_fkey\"\nDETAIL:  Key (user_id)=(2) is not present in table \"users\".",
+    "code": "23503",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   },
+   {
+    "out": "COMMIT"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ALTER TABLE\nBEGIN\nSET CONSTRAINTS\nINSERT 0 1\nINSERT 0 1\nCOMMIT"
+   },
+   {
+    "out": " id | user_id \n----+---------\n(0 rows)"
+   }
+  ]
+ }
+}

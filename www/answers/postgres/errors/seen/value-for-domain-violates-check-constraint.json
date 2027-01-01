@@ -1,0 +1,46 @@
+{
+ "hash": "962c44916e4a53fb",
+ "ran": "2027-01-01",
+ "names": {
+  "23502": "not_null_violation",
+  "23514": "check_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE DOMAIN\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  value for domain email violates check constraint \"email_check\"",
+    "code": "23514",
+    "from": "ExecEvalConstraintCheck, execExprInterp.c"
+   },
+   {
+    "out": "                    rule                     \n---------------------------------------------\n CHECK ((VALUE ~ '^[^@\\s]+@[^@\\s]+$'::text))\n(1 row)"
+   },
+   {
+    "out": " table_name | column_name \n------------+-------------\n users      | contact\n users      | billing\n(2 rows)"
+   },
+   {
+    "out": "ALTER DOMAIN\nALTER DOMAIN\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  value for domain email violates check constraint \"email_check\"",
+    "code": "23514",
+    "from": "ExecEvalConstraintCheck, execExprInterp.c"
+   },
+   {
+    "out": "CREATE DOMAIN\nERROR:  domain country does not allow null values",
+    "code": "23502",
+    "from": "ExecEvalConstraintNotNull, execExprInterp.c"
+   }
+  ]
+ }
+}

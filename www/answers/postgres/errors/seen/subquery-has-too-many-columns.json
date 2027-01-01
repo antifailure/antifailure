@@ -1,0 +1,43 @@
+{
+ "hash": "70aee0b8bc994527",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 3\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  subquery has too many columns\nLINE 1: SELECT name FROM customers WHERE id IN (SELECT * FROM orders...\n                                            ^",
+    "code": "42601",
+    "from": "transformSubLink, parse_expr.c"
+   },
+   {
+    "out": " name  \n-------\n Ada\n Grace\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  subquery has too few columns\nLINE 1: SELECT name FROM customers WHERE (id, city) IN (SELECT custo...\n                                                    ^",
+    "code": "42601",
+    "from": "transformSubLink, parse_expr.c"
+   },
+   {
+    "out": " name \n------\n Ada\n(1 row)"
+   },
+   {
+    "out": " name \n------\n(0 rows)"
+   },
+   {
+    "out": " name \n------\n Alan\n(1 row)"
+   }
+  ]
+ }
+}

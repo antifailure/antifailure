@@ -1,0 +1,45 @@
+{
+ "hash": "50885f8d083570bd",
+ "ran": "2027-01-01",
+ "names": {
+  "2D000": "invalid_transaction_termination"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 5"
+   },
+   {
+    "out": "CREATE FUNCTION\nERROR:  invalid transaction termination\nCONTEXT:  PL/pgSQL function clean_logs() line 4 at COMMIT",
+    "code": "2D000",
+    "from": "_SPI_commit, spi.c"
+   },
+   {
+    "out": "CREATE PROCEDURE\nCALL\n count \n-------\n     0\n(1 row)"
+   },
+   {
+    "out": "INSERT 0 5"
+   },
+   {
+    "out": "BEGIN\nERROR:  invalid transaction termination\nCONTEXT:  PL/pgSQL function clean_in_parts() line 6 at COMMIT",
+    "code": "2D000",
+    "from": "_SPI_commit, spi.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "CREATE PROCEDURE\nERROR:  invalid transaction termination\nCONTEXT:  PL/pgSQL function with_setting() line 3 at COMMIT",
+    "code": "2D000",
+    "from": "_SPI_commit, spi.c"
+   }
+  ]
+ }
+}

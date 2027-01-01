@@ -1,0 +1,45 @@
+{
+ "hash": "74cf1a27f2f041fb",
+ "ran": "2027-01-01",
+ "names": {
+  "42P17": "invalid_object_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  generation expression is not immutable",
+    "code": "42P17",
+    "from": "cookDefault, heap.c"
+   },
+   {
+    "out": "ALTER TABLE\n id |  full_name   \n----+--------------\n  1 | Ada Lovelace\n  2 | Grace\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  generation expression is not immutable",
+    "code": "42P17",
+    "from": "cookDefault, heap.c"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ERROR:  generation expression is not immutable",
+    "code": "42P17",
+    "from": "cookDefault, heap.c"
+   },
+   {
+    "out": "CREATE VIEW\n id | age \n----+-----\n  1 |  35\n  2 |  40\n(2 rows)"
+   }
+  ]
+ }
+}

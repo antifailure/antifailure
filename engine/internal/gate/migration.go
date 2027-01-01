@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -47,6 +48,10 @@ const (
 	// a name of its own so that a gap never reads as a break.
 	RuleRollingBreak      = "rolling_compatibility"
 	RuleRollingUnverified = "rolling_compatibility_unverified"
+
+	// RuleMigrationTimeLimit is a statement that takes longer than production allows, or
+	// nearly as long. policy.migration_failed decides, because production would stop it.
+	RuleMigrationTimeLimit = "migration_time_limit"
 )
 
 // migrationFindings turns an insights run into findings and the section that
@@ -103,6 +108,15 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 				out[len(out)-1].Title = "The migration hit the " + r.OwnTimeout + " it set."
 				out[len(out)-1].Fix = "Reduce the work in this statement or revise the limit in the migration."
 			}
+		}
+
+		for _, s := range r.Slow {
+			level := p.MigrationFailed
+			if !s.Certain() && level == report.LevelFail {
+				level = report.LevelWarn
+			}
+			out = append(out, report.Finding{Rule: RuleMigrationTimeLimit, Level: level, FromPage: true,
+				Title: s.Title(), Detail: s.Detail(), Fix: s.Fix()})
 		}
 
 		if r.Tool == insights.ToolCommand {
@@ -196,7 +210,7 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 		if len(rewrote) > 0 {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationRewrite, Level: p.MigrationRewrite,
-				Where:  strings.Join(rewrote, ", "),
+				Where:  coverage.Names(rewrote),
 				Title:  fmt.Sprintf("Postgres rewrote %s.", plural(len(rewrote), "table", "tables")),
 				Detail: "Postgres copied every row while holding a lock that blocks reads and writes.",
 				Fix:    "For a type change, add a new column. Fill it in batches, then switch columns.",

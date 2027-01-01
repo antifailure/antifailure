@@ -1,0 +1,208 @@
+{
+ "hash": "85269ca3a6d1a408",
+ "ran": "2027-01-01",
+ "names": {
+  "21000": "cardinality_violation",
+  "55000": "object_not_in_prerequisite_state",
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nSELECT 2"
+   },
+   {
+    "out": "ERROR:  cannot refresh materialized view \"public.sales_by_day\" concurrently\nHINT:  Create a unique index with no WHERE clause on one or more columns of the materialized view.",
+    "code": "55000",
+    "from": "ExecRefreshMatView, matview.c"
+   },
+   {
+    "out": "CREATE INDEX\nREFRESH MATERIALIZED VIEW"
+   },
+   {
+    "out": "CREATE MATERIALIZED VIEW\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  CONCURRENTLY cannot be used when the materialized view is not populated",
+    "code": "0A000",
+    "from": "ExecRefreshMatView, matview.c"
+   },
+   {
+    "out": "REFRESH MATERIALIZED VIEW\nREFRESH MATERIALIZED VIEW"
+   },
+   {
+    "out": " matviewname  | ispopulated \n--------------+-------------\n sales_by_day | t\n sales_total  | t\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nSELECT 1\nCREATE INDEX\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  new data for materialized view \"tag_list\" contains duplicate rows without any null columns\nDETAIL:  Row: (urgent,red)",
+    "code": "21000",
+    "from": "refresh_by_match_merge, matview.c"
+   },
+   {
+    "out": "DELETE 1\nREFRESH MATERIALIZED VIEW"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nSELECT 2"
+   },
+   {
+    "out": "ERROR:  cannot refresh materialized view \"public.sales_by_day\" concurrently\nHINT:  Create a unique index with no WHERE clause on one or more columns of the materialized view.",
+    "code": "55000",
+    "from": "ExecRefreshMatView, matview.c"
+   },
+   {
+    "out": "CREATE INDEX\nREFRESH MATERIALIZED VIEW"
+   },
+   {
+    "out": "CREATE MATERIALIZED VIEW\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  CONCURRENTLY cannot be used when the materialized view is not populated",
+    "code": "0A000",
+    "from": "ExecRefreshMatView, matview.c"
+   },
+   {
+    "out": "REFRESH MATERIALIZED VIEW\nREFRESH MATERIALIZED VIEW"
+   },
+   {
+    "out": " matviewname  | ispopulated \n--------------+-------------\n sales_by_day | t\n sales_total  | t\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nSELECT 1\nCREATE INDEX\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  new data for materialized view \"tag_list\" contains duplicate rows without any null columns\nDETAIL:  Row: (urgent,red)",
+    "code": "21000",
+    "from": "refresh_by_match_merge, matview.c"
+   },
+   {
+    "out": "DELETE 1\nREFRESH MATERIALIZED VIEW"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nSELECT 2"
+   },
+   {
+    "out": "ERROR:  cannot refresh materialized view \"public.sales_by_day\" concurrently\nHINT:  Create a unique index with no WHERE clause on one or more columns of the materialized view.",
+    "code": "55000",
+    "from": "RefreshMatViewByOid, matview.c"
+   },
+   {
+    "out": "CREATE INDEX\nREFRESH MATERIALIZED VIEW"
+   },
+   {
+    "out": "CREATE MATERIALIZED VIEW\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  CONCURRENTLY cannot be used when the materialized view is not populated",
+    "code": "0A000",
+    "from": "RefreshMatViewByOid, matview.c"
+   },
+   {
+    "out": "REFRESH MATERIALIZED VIEW\nREFRESH MATERIALIZED VIEW"
+   },
+   {
+    "out": " matviewname  | ispopulated \n--------------+-------------\n sales_by_day | t\n sales_total  | t\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nSELECT 1\nCREATE INDEX\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  new data for materialized view \"tag_list\" contains duplicate rows without any null columns\nDETAIL:  Row: (urgent,red)",
+    "code": "21000",
+    "from": "refresh_by_match_merge, matview.c"
+   },
+   {
+    "out": "DELETE 1\nREFRESH MATERIALIZED VIEW"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nSELECT 2"
+   },
+   {
+    "out": "ERROR:  cannot refresh materialized view \"public.sales_by_day\" concurrently\nHINT:  Create a unique index with no WHERE clause on one or more columns of the materialized view.",
+    "code": "55000",
+    "from": "RefreshMatViewByOid, matview.c"
+   },
+   {
+    "out": "CREATE INDEX\nREFRESH MATERIALIZED VIEW"
+   },
+   {
+    "out": "CREATE MATERIALIZED VIEW\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  CONCURRENTLY cannot be used when the materialized view is not populated",
+    "code": "0A000",
+    "from": "RefreshMatViewByOid, matview.c"
+   },
+   {
+    "out": "REFRESH MATERIALIZED VIEW\nREFRESH MATERIALIZED VIEW"
+   },
+   {
+    "out": " matviewname  | ispopulated \n--------------+-------------\n sales_by_day | t\n sales_total  | t\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nSELECT 1\nCREATE INDEX\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  new data for materialized view \"tag_list\" contains duplicate rows without any null columns\nDETAIL:  Row: (urgent,red)",
+    "code": "21000",
+    "from": "refresh_by_match_merge, matview.c"
+   },
+   {
+    "out": "DELETE 1\nREFRESH MATERIALIZED VIEW"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nSELECT 2"
+   },
+   {
+    "out": "ERROR:  cannot refresh materialized view \"public.sales_by_day\" concurrently\nHINT:  Create a unique index with no WHERE clause on one or more columns of the materialized view.",
+    "code": "55000",
+    "from": "RefreshMatViewByOid, matview.c"
+   },
+   {
+    "out": "CREATE INDEX\nREFRESH MATERIALIZED VIEW"
+   },
+   {
+    "out": "CREATE MATERIALIZED VIEW\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  CONCURRENTLY cannot be used when the materialized view is not populated",
+    "code": "0A000",
+    "from": "RefreshMatViewByOid, matview.c"
+   },
+   {
+    "out": "REFRESH MATERIALIZED VIEW\nREFRESH MATERIALIZED VIEW"
+   },
+   {
+    "out": " matviewname  | ispopulated \n--------------+-------------\n sales_by_day | t\n sales_total  | t\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nSELECT 1\nCREATE INDEX\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  new data for materialized view \"tag_list\" contains duplicate rows without any null columns\nDETAIL:  Row: (urgent,red)",
+    "code": "21000",
+    "from": "refresh_by_match_merge, matview.c"
+   },
+   {
+    "out": "DELETE 1\nREFRESH MATERIALIZED VIEW"
+   }
+  ]
+ }
+}

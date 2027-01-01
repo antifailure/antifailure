@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 )
 
 // A docs base appears in both a quoted HTML attribute and a Markdown link.
@@ -74,14 +76,45 @@ func (r Run) Markdown() string {
 // askSection is what changed so much that somebody should say whether it was meant. It
 // is directly under the answer, because the answer can be "ready".
 func (r Run) askSection() string {
-	var b strings.Builder
+	var differs, alone strings.Builder
 	for _, f := range r.asked() {
-		b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+		if !f.Uncompared {
+			differs.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+		}
 	}
-	if b.Len() == 0 {
+	uncompared := r.askedUncompared()
+	for _, f := range uncompared[:min(mostQuestions, len(uncompared))] {
+		alone.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+	}
+	if n := len(uncompared) - mostQuestions; n > 0 {
+		fmt.Fprintf(&alone, "And %d more, listed below.\n\n", n)
+	}
+	var out string
+	if differs.Len() > 0 {
+		out = "**Different from the base branch. Did you mean to?**\n\n" + differs.String()
+	}
+	if alone.Len() > 0 {
+		out += "**Look at this before you merge**\n\n" + alone.String()
+	}
+	return out
+}
+
+// moreAsked are the rest of them, under the fold.
+func (r Run) moreAsked() string {
+	uncompared := r.askedUncompared()
+	if len(uncompared) <= mostQuestions {
 		return ""
 	}
-	return "**Different from the base branch. Did you mean to?**\n\n" + b.String()
+	var b strings.Builder
+	b.WriteString("**More to look at before you merge**\n\n")
+	for _, f := range uncompared[mostQuestions:] {
+		b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+	}
+	return b.String()
+}
+
+func (r Run) askedUncompared() []Finding {
+	return slices.DeleteFunc(r.asked(), func(f Finding) bool { return !f.Uncompared })
 }
 
 func (r Run) asked() []Finding {
@@ -200,6 +233,7 @@ func (r Run) expectedSection() string {
 func (r Run) restSection(docs string) string {
 	var b strings.Builder
 	b.WriteString(r.moreQuestions())
+	b.WriteString(r.moreAsked())
 	b.WriteString(r.comparedSection())
 	b.WriteString(r.warningSection(docs))
 	older := r.olderProblems()
@@ -484,7 +518,7 @@ func (r Run) checksSection() string {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(c.Name), checkSymbol(c), checkTiming(c))
 	}
 	b.WriteString("\n")
-	above := slices.ContainsFunc(r.findingsAt(LevelFail, false), func(f Finding) bool { return f.Rule == ruleCheckFailed })
+	above := slices.ContainsFunc(r.findingsAt(LevelFail, false), isCheckFailed)
 	for _, verdict := range []string{VerdictFail, VerdictFlaky, VerdictBlocked, VerdictUnverified} {
 		if verdict == VerdictFail && above {
 			continue
@@ -566,7 +600,7 @@ func (r Run) migrationSection() string {
 				took = "under 1ms"
 			}
 			fmt.Fprintf(&b, "| %s | %s | %s |",
-				tableSpan(clip(strings.TrimSpace(st.SQL), 120)), took, cell(strings.Join(st.Rewrote, ", ")))
+				tableSpan(clip(strings.TrimSpace(st.SQL), 120)), took, cell(coverage.Names(st.Rewrote)))
 			if hasAdvice {
 				fmt.Fprintf(&b, " %s |", cell(st.Advice))
 			}

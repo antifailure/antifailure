@@ -8,7 +8,14 @@
 // server against the real schema, because the guarantees that matter most are
 // row level security and the sweeper's role, and neither exists without one.
 
-import { after, before, describe, it } from 'node:test'
+import { mkdtemp, readdir, rename, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { sql } from '@antifailure/db'
+import { FileArtifactStore } from '../src/artifacts/file-store.ts'
+import { refuseOverQuota } from '../src/artifacts/quota.ts'
+import { recordingRun } from './recording-fixture.ts'
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -638,9 +645,30 @@ describe('artifacts over HTTP', { skip: hasDatabase ? false : 'no Postgres at AF
     const data = (read.body as any).result.data
     const held = await count(
       `SELECT coalesce(sum(size_bytes), 0)::text AS n FROM artifacts WHERE org_id = $1 AND retained`, org.orgId)
+    assert.equal(data.quotaBytes, 256 * 1024 * 1024)
+    assert.equal(data.limitFrom, 'store')
     assert.equal(data.usedBytes, held)
     assert.ok(data.usedBytes > 0)
     assert.equal(data.enabled, true)
+  })
+
+  it('refuses a new upload at the Postgres ceiling even on Team', async () => {
+    const tenant = await seedOrg(h.admin, 'test-pg-quota')
+    try {
+      const run = await recordingRun(h, tenant)
+      await h.admin`UPDATE organizations SET plan = 'team' WHERE id = ${tenant.orgId}`
+      await h.admin`INSERT INTO artifacts (org_id, run_id, kind, workflow, storage_key, size_bytes)
+        VALUES (${tenant.orgId}, ${run.row}, 'video', 'old', 'test', ${256 * 1024 * 1024})`
+      const response = await run.upload()
+      assert.equal(response.status, 507)
+      assert.deepEqual(await response.json(), {
+        code: 'quota',
+        error: "This organization's space for recordings is full: 256 MB of 256 MB. " +
+          'This recording stays on the machine that made it.',
+      })
+    } finally {
+      await dropOrg(h.admin, tenant.orgId)
+    }
   })
 
   it('removes expired bytes, keeps the row, and stops serving it', async () => {
@@ -842,6 +870,7 @@ describe('the organization quota', { skip: hasDatabase ? false : 'no Postgres at
     await empty()
     const runId = await newRun()
     assert.equal((await send(runId, webm(3000), 'first')).status, 201)
+    await h.admin`UPDATE artifacts SET expires_at = '2027-01-03T23:59:59Z' WHERE org_id = ${org.orgId}`
     const over = await send(runId, webm(3000), 'second')
     assert.equal(over.status, 507)
     const refusal = (await over.json()) as { code: string; error: string }
@@ -849,7 +878,8 @@ describe('the organization quota', { skip: hasDatabase ? false : 'no Postgres at
     // The engine repeats this sentence to a person, so it is in their units,
     // and it does not send them to the retention setting, which applies only
     // to files stored after it changes and so frees nothing today.
-    assert.match(refusal.error, /at most 0\.0 MiB of artifacts and holds 0\.0 MiB/)
+    assert.equal(refusal.error, "This organization's space for recordings is full: 0 MB of 0 MB. " +
+      'This recording stays on the machine that made it. The next one is deleted on 3 January 2027, which makes room.')
     assert.doesNotMatch(refusal.error, /retention/)
   })
 
@@ -896,11 +926,13 @@ describe('the organization quota', { skip: hasDatabase ? false : 'no Postgres at
   it('refuses what passed past half, and still stores what failed', async () => {
     await empty()
     assert.equal((await send(await ended('P1', 'pass'), webm(2000, 10), 'P1', 'pass')).status, 201)
+    await h.admin`UPDATE artifacts SET expires_at = '2027-01-03T00:01:00Z' WHERE org_id = ${org.orgId}`
     const over = await send(await ended('P2', 'pass'), webm(600, 11), 'P2', 'pass')
     assert.equal(over.status, 507)
     const refusal = (await over.json()) as { code: string; error: string }
     assert.equal(refusal.code, 'quota', 'an af that does not know the rule reads it as a full quota')
-    assert.match(refusal.error, /workflows that passed may take .*, half of/)
+    assert.equal(refusal.error, 'The half of recording space for workflows that passed is full: 0 MB of 0 MB. ' +
+      'This recording stays on the machine that made it. The next one is deleted on 3 January 2027, which makes room.')
     assert.equal((await send(await ended('F1', 'fail'), webm(2900, 12), 'F1', 'fail')).status, 201)
     assert.equal(await kept(), 4900)
   })
@@ -946,6 +978,22 @@ describe('the organization quota', { skip: hasDatabase ? false : 'no Postgres at
 })
 
 describe('the quota an installation sets', () => {
+  it('rounds used space to one decimal and gives the next larger plan', () => {
+    const quotaBytes = 50 * 1024 ** 3
+    assert.throws(() => refuseOverQuota({ quotaBytes, limitFrom: 'plan' }, {
+      kind: 'video', workflow: 'test', step: null, contentType: 'video/webm',
+      sizeBytes: 64 * 1024 ** 2, sha256: '0'.repeat(64), passed: false,
+    }, {
+      plan: 'team', used: String(quotaBytes - 60 * 1024 ** 2), used_by_passed: '0',
+      next_expiry: '2027-01-04T01:00:00+02:00', next_passed_expiry: null,
+    }), {
+      status: 507, code: 'quota',
+      message: "This organization's space for recordings is full: 49.9 GB of 50 GB. " +
+        'This recording stays on the machine that made it. The next one is deleted on 3 January 2027, ' +
+        'which makes room. The Enterprise plan has 1000 GB.',
+    })
+  })
+
   it('is 256 MiB unless AF_ARTIFACT_ORG_QUOTA_MIB says otherwise', () => {
     assert.equal(DEFAULT_ORG_QUOTA_BYTES, 256 * 1024 * 1024)
     assert.equal(artifactQuotaBytesFrom(undefined), DEFAULT_ORG_QUOTA_BYTES)
@@ -1154,5 +1202,224 @@ describe('uploads in flight', { skip: hasDatabase ? false : 'no Postgres at AF_T
     fail(new Error('the client disconnected'))
     assert.equal((await pending).status, 400)
     assert.equal((await complete(a, run, 'after the abort', 15)).status, 201)
+  })
+})
+
+describe('the file writer over HTTP', { skip: !hasDatabase }, () => {
+  const GiB = 1024 ** 3
+  let root: string
+  let files: FileArtifactStore
+  let stores: ArtifactStores
+  let h: ApiHarness
+  let org: Org
+  let run: Awaited<ReturnType<typeof recordingRun>>
+
+  before(async () => {
+    root = await mkdtemp(join(tmpdir(), 'test-artifact-http-'))
+    files = new FileArtifactStore(root)
+    await files.prepare()
+    stores = new ArtifactStores(files, [new PostgresArtifactStore()])
+    h = await startApi({ artifactStores: stores })
+  })
+  after(async () => {
+    await h.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  beforeEach(async () => {
+    org = await seedOrg(h.admin, 'test-files')
+    run = await recordingRun(h, org)
+  })
+  afterEach(async () => {
+    await h.admin`DELETE FROM entitlement_overrides WHERE org_id = ${org.orgId}`
+    await dropOrg(h.admin, org.orgId)
+    await files.removeOrganization(org.orgId)
+  })
+
+  async function usage(n: number, expiry: string | null = null) {
+    await h.admin`INSERT INTO artifacts (org_id, run_id, kind, workflow, storage_key, size_bytes, expires_at)
+      VALUES (${org.orgId}, ${run.row}, 'video', 'earlier', 'test', ${n}, ${expiry})`
+  }
+
+  async function settings(api = h) {
+    const owner = await signInAs(api, org, 'owner')
+    const result = await callProcedure(api, owner, 'org.artifactStorage', 'query', {})
+    assert.equal(result.status, 200)
+    return (result.body as any).result.data
+  }
+
+  async function grant() {
+    await h.admin`INSERT INTO entitlement_overrides
+      (scope, scope_id, org_id, feature, value, reason, created_by_label)
+      VALUES ('organization', ${org.orgId}, ${org.orgId}, 'artifactGigabytes', '3'::jsonb,
+        'test recording allowance', 'test')`
+  }
+
+  it('stops Free at one GiB and omits the date when nothing expires', async () => {
+    await usage(GiB)
+    const info = await settings()
+    assert.equal(info.quotaBytes, GiB)
+    assert.equal(info.nextExpiry, null)
+    assert.equal(info.limitFrom, 'plan')
+    const response = await run.upload()
+    assert.equal(response.status, 507)
+    assert.deepEqual(await response.json(), {
+      code: 'quota',
+      error: "This organization's space for recordings is full: 1 GB of 1 GB. " +
+        'This recording stays on the machine that made it. The Team plan has 50 GB.',
+    })
+  })
+
+  it('uses the Team allowance and the next UTC expiry', async () => {
+    await h.admin`UPDATE organizations SET plan = 'team' WHERE id = ${org.orgId}`
+    await usage(50 * GiB, '2027-01-03T23:59:00Z')
+    const info = await settings()
+    assert.equal(info.quotaBytes, 50 * GiB)
+    assert.equal(info.nextExpiry, '2027-01-03T23:59:00.000Z')
+    const response = await run.upload()
+    assert.equal(response.status, 507)
+    assert.deepEqual(await response.json(), {
+      code: 'quota',
+      error: "This organization's space for recordings is full: 50 GB of 50 GB. " +
+        'This recording stays on the machine that made it. The next one is deleted on 3 January 2027, ' +
+        'which makes room. The Enterprise plan has 1000 GB.',
+    })
+  })
+
+  it('uses an organization override in Settings and the upload', async () => {
+    await grant()
+    await usage(3 * GiB - run.bytes.length)
+    const info = await settings()
+    assert.equal(info.quotaBytes, 3 * GiB)
+    assert.equal(info.limitFrom, 'operator')
+    assert.equal((await run.upload()).status, 201)
+  })
+
+  it('gives an explicit operator limit priority over a grant', async () => {
+    await grant()
+    await usage(GiB)
+    const api = await startApi({ artifactStores: stores, artifactLimits: { orgQuotaBytes: GiB } })
+    try {
+      const info = await settings(api)
+      assert.equal(info.quotaBytes, GiB)
+      assert.equal(info.limitFrom, 'operator')
+      const second = await recordingRun(api, org)
+      assert.equal((await second.upload()).status, 507)
+    } finally {
+      await api.close()
+    }
+  })
+
+  it('reads a lower plan after the body arrives', async () => {
+    await h.admin`UPDATE organizations SET plan = 'team' WHERE id = ${org.orgId}`
+    await usage(2 * GiB)
+    let read = false
+    const response = await run.upload(async () => {
+      read = true
+      await h.admin`UPDATE organizations SET plan = 'free' WHERE id = ${org.orgId}`
+    })
+    assert.ok(read)
+    assert.equal(response.status, 507)
+    assert.deepEqual(await readdir(root), ['.antifailure-recordings'])
+  })
+
+  it('still reads Postgres chunks with files configured', async () => {
+    const id = randomUUID()
+    await h.admin`INSERT INTO artifacts (id, org_id, run_id, kind, storage_key, size_bytes, content_type)
+      VALUES (${id}, ${org.orgId}, ${run.row}, 'video', ${'pg:' + id}, ${run.bytes.length}, 'video/webm')`
+    await h.admin`INSERT INTO artifact_chunks (org_id, artifact_id, seq, bytes)
+      VALUES (${org.orgId}, ${id}, 0, ${run.bytes})`
+    const owner = await signInAs(h, org, 'owner')
+    const response = await h.fetch('/v1/artifacts/' + id, { headers: { cookie: owner.cookie } })
+    assert.equal(response.status, 200)
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), run.bytes)
+  })
+
+  it('sweeps the file before clearing retained', async () => {
+    const uploaded = await run.upload()
+    assert.equal(uploaded.status, 201)
+    const { id } = await uploaded.json() as { id: string }
+    const owner = await signInAs(h, org, 'owner')
+    const response = await h.fetch('/v1/artifacts/' + id, { headers: { cookie: owner.cookie } })
+    assert.equal(response.status, 200)
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), run.bytes)
+    const dir = join(root, org.orgId)
+    assert.equal((await readdir(dir)).length, 1)
+    await h.admin`UPDATE artifacts SET expires_at = now() - interval '1 minute' WHERE id = ${id}`
+    await sweepExpiredArtifacts(h.pool, stores)
+    assert.deepEqual(await readdir(dir), [])
+    const [row] = await h.admin`SELECT retained FROM artifacts WHERE id = ${id}`
+    assert.equal(row?.retained, false)
+  })
+
+  it('reports an unavailable mount without marking the recording lost', async () => {
+    const uploaded = await run.upload()
+    assert.equal(uploaded.status, 201)
+    const { id } = await uploaded.json() as { id: string }
+    const owner = await signInAs(h, org, 'owner')
+    await rename(root, root + '.offline')
+    try {
+      const response = await h.fetch('/v1/artifacts/' + id, { headers: { cookie: owner.cookie } })
+      assert.equal(response.status, 500)
+      await h.admin`UPDATE artifacts SET expires_at = now() - interval '1 minute' WHERE id = ${id}`
+      // The other store is still swept, although this file comes first.
+      const chunked = randomUUID()
+      await h.admin`INSERT INTO artifacts (id, org_id, run_id, kind, storage_key, size_bytes, expires_at)
+        VALUES (${chunked}, ${org.orgId}, ${run.row}, 'video', ${'pg:' + chunked}, 1, now() - interval '1 second')`
+      const swept = await sweepExpiredArtifacts(h.pool, stores)
+      assert.ok(swept.unreachable >= 1)
+      const rows = await h.admin`SELECT id, retained FROM artifacts WHERE org_id = ${org.orgId}`
+      assert.deepEqual(Object.fromEntries(rows.map((r) => [r.id, r.retained])), { [id]: true, [chunked]: false })
+    } finally {
+      await rename(root + '.offline', root)
+    }
+  })
+
+  it('answers a failed write with a retry time', async (t) => {
+    t.mock.method(files, 'put', async () => { throw new Error('test write failure') })
+    const response = await run.upload()
+    assert.equal(response.status, 503)
+    assert.equal(response.headers.get('retry-after'), '30')
+    assert.deepEqual(await response.json(), {
+      code: 'store_unavailable', retryAfterSeconds: 30,
+      error: 'The recording could not be stored. It is still on the machine that made it.',
+    })
+    assert.equal((await settings()).kept, 0)
+  })
+
+  it('keeps the file when the commit succeeded and its answer was lost', async (t) => {
+    const put = files.put.bind(files)
+    const withTenant = h.pool.withTenant.bind(h.pool)
+    let wrote = false
+    t.mock.method(files, 'put', async (...args: Parameters<typeof put>) => {
+      const result = await put(...args)
+      wrote = true
+      return result
+    })
+    t.mock.method(h.pool, 'withTenant', async (...args: Parameters<typeof withTenant>) => {
+      const before = wrote
+      const result = await withTenant(...args)
+      if (wrote && !before) throw new Error('test connection lost')
+      return result
+    })
+    assert.equal((await run.upload()).status, 500)
+    assert.ok(wrote)
+    assert.equal((await readdir(join(root, org.orgId))).length, 1)
+    assert.equal((await settings()).kept, 1)
+  })
+
+  it('removes a successful write when the transaction aborts', async (t) => {
+    const put = files.put.bind(files)
+    let wrote = false
+    t.mock.method(files, 'put', async (...args: Parameters<typeof put>) => {
+      const result = await put(...args)
+      wrote = true
+      // Leave the transaction aborted so its next statement fails.
+      await assert.rejects(async () => { await args[0].execute(sql`SELECT 1 / 0`) })
+      return result
+    })
+    assert.equal((await run.upload()).status, 500)
+    assert.ok(wrote)
+    assert.deepEqual(await readdir(join(root, org.orgId)), [])
+    assert.equal((await settings()).kept, 0)
   })
 })

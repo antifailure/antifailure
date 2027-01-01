@@ -1,0 +1,51 @@
+{
+ "hash": "7554631b5d17400f",
+ "ran": "2027-01-01",
+ "names": {
+  "22023": "invalid_parameter_value"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  cannot extract elements from a scalar",
+    "code": "22023",
+    "from": "elements_worker_jsonb, jsonfuncs.c"
+   },
+   {
+    "out": " id | item  \n----+-------\n  1 | \"pen\"\n  1 | \"ink\"\n(2 rows)"
+   },
+   {
+    "out": " id | no_value | jsonb_typeof \n----+----------+--------------\n  1 | f        | array\n  2 | t        | \n  3 | f        | null\n(3 rows)"
+   },
+   {
+    "out": " id | item  \n----+-------\n  1 | \"pen\"\n  1 | \"ink\"\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  cannot extract elements from an object",
+    "code": "22023",
+    "from": "elements_worker_jsonb, jsonfuncs.c"
+   },
+   {
+    "out": " item  \n-------\n \"pen\"\n \"ink\"\n(2 rows)"
+   },
+   {
+    "out": "UPDATE 1\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  cannot call json_array_elements on a scalar",
+    "code": "22023",
+    "from": "elements_scalar, jsonfuncs.c"
+   }
+  ]
+ }
+}

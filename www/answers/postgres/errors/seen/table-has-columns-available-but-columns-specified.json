@@ -1,0 +1,46 @@
+{
+ "hash": "9e88b7be1d076aed",
+ "ran": "2027-01-01",
+ "names": {
+  "42P10": "invalid_column_reference"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  table \"u\" has 2 columns available but 3 columns specified",
+    "code": "42P10",
+    "from": "buildRelationAliases, parse_relation.c"
+   },
+   {
+    "out": " user_id | user_name \n---------+-----------\n       1 | Ada\n       2 | Grace\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  WITH query \"people\" has 2 columns available but 3 columns specified\nLINE 1: WITH people (id, name, letters) AS (\n             ^",
+    "code": "42P10",
+    "from": "analyzeCTETargetList, parse_cte.c"
+   },
+   {
+    "out": " id | name  | letters \n----+-------+---------\n  1 | Ada   |       3\n  2 | Grace |       5\n(2 rows)"
+   },
+   {
+    "out": " user_id | name  \n---------+-------\n       1 | Ada\n       2 | Grace\n(2 rows)"
+   },
+   {
+    "out": " id | name | name  \n----+------+-------\n  3 |    1 | Ada\n  5 |    2 | Grace\n(2 rows)"
+   },
+   {
+    "out": " id | label \n----+-------\n  1 | low\n  2 | high\n(2 rows)"
+   }
+  ]
+ }
+}

@@ -1,0 +1,37 @@
+{
+ "hash": "76a1785ee3bec610",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  unsupported transaction command in PL/pgSQL\nCONTEXT:  PL/pgSQL function inline_code_block line 3 at SQL statement",
+    "code": "0A000",
+    "from": "exec_stmt_execsql, pl_exec.c"
+   },
+   {
+    "out": "NOTICE:  number 1 is taken\nDO\n id | name  \n----+-------\n  1 | Ada\n  2 | Grace\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  EXECUTE of transaction commands is not implemented\nCONTEXT:  PL/pgSQL function inline_code_block line 3 at EXECUTE",
+    "code": "0A000",
+    "from": "exec_stmt_dynexecute, pl_exec.c"
+   },
+   {
+    "out": "NOTICE:  saved\nDO"
+   }
+  ]
+ }
+}

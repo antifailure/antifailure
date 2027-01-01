@@ -1,0 +1,35 @@
+{
+ "hash": "a174bdd55639ebbd",
+ "ran": "2027-01-01",
+ "names": {
+  "42P10": "invalid_column_reference"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 5"
+   },
+   {
+    "out": "ERROR:  argument of LIMIT must not contain variables\nLINE 3: ORDER BY guests.id LIMIT rooms.seats;\n                                 ^",
+    "code": "42P10",
+    "from": "checkExprIsVarFree, parse_clause.c"
+   },
+   {
+    "out": " name | id \n------+----\n blue |  1\n blue |  2\n red  |  4\n(3 rows)"
+   },
+   {
+    "out": " name | id \n------+----\n blue |  1\n blue |  2\n red  |  4\n(3 rows)"
+   },
+   {
+    "out": " id \n----\n  1\n  2\n(2 rows)"
+   }
+  ]
+ }
+}

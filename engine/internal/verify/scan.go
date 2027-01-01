@@ -185,6 +185,8 @@ type Report struct {
 	// Sessions says which tables that hold sign ins were emptied before this golden
 	// was published, and which were left. Nil for one made before that was done.
 	Sessions *personas.EmptiedSessions `json:"sessions,omitempty"`
+	// Limits are the time limits of production, for the test of a migration on this copy.
+	Limits *ProductionLimits `json:"production_limits,omitempty"`
 }
 
 // ReplacedKeys says how many different keys inside the JSON of a column were replaced,

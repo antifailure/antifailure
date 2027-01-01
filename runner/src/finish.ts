@@ -150,6 +150,7 @@ export function finish(raw: WorkflowResult, known: Known): Finished {
     // The engine looks these hosts up in what the network refused, so they go as they
     // are. It hides what is secret in them before anything is shown or stored.
     refused: raw.refused?.map((r) => ({ host: r.host, port: r.port, kind: r.kind, needed: r.needed })),
+    serverErrors: raw.serverErrors?.map((e) => ({ page: say(e.page), status: e.status })),
   };
   return present(done) as Finished;
 }

@@ -46,6 +46,9 @@ type MaskPlanJSON struct {
 	// Definitions names the parts of the schema, such as a default or a function,
 	// that hold what looks like real data. Masking leaves them as they are.
 	Definitions []string `json:"definitions,omitempty"`
+	// NotLooked names columns that a foreign key fills with the masked value in a
+	// table the login may not read, so nobody could look for rows the key leaves out.
+	NotLooked []string `json:"not_looked,omitempty"`
 }
 
 // AssignmentJSON is one column's decision.
@@ -511,8 +514,9 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string, defin
 			Reviewed: len(plan.Reviewed()), TablesNotWritten: len(plan.Unwritten),
 			CopiedUnchanged: len(plan.CopiedUnchanged()),
 			Definitions:     definitions,
+			NotLooked:       plan.NotLooked,
 		}
-		for _, t := range plan.Tables {
+		for _, t := range append(slices.Clone(plan.Tables), plan.Unreached...) {
 			for _, a := range t.Columns {
 				doc.Assignments = append(doc.Assignments, assignmentJSON(a))
 			}
@@ -629,12 +633,16 @@ Run 'af golden refresh' to use them on a fresh copy.
 					"resumed":          res.Resumed,
 					"copied_unchanged": len(res.CopiedUnchanged),
 					"unruled":          res.CopiedUnchanged,
+					"not_looked":       res.NotLooked,
 				})
 			}
 			env.Out.Status(env.Out.S(StyleGood, SymbolOK), "masked",
 				fmt.Sprintf("%d rows across %d tables in %s",
 					res.Rows, res.Tables, res.Duration.Round(time.Second)))
 			env.Out.Printf("  %d columns copied unchanged with no rule.\n", len(res.CopiedUnchanged))
+			if note := masking.DescribeNotLooked(res.NotLooked); note != "" {
+				env.Out.Printf("  %s\n", note)
+			}
 			env.Out.Hint("Check it with", "af mask verify")
 			return nil
 		},

@@ -25,6 +25,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/cli` implements the command surface.
 - `engine/internal/clock` provides the only source of time the engine is allowed to use.
 - `engine/internal/cloudchange` says what a change to the cloud setup files would do to the real thing: Terraform, Kubernetes YAML and kustomize.
+- `engine/internal/codehost` reads what a CI system says about the pull request it started a job for.
 - `engine/internal/codewords` gathers the names and the short values a project's code writes.
 - `engine/internal/controlplane` talks to a self-hosted or hosted control plane.
 - `engine/internal/coverage` builds a static inventory of the routes an application exposes: its pages, its API endpoints and its scheduled crons.
@@ -73,6 +74,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/manifest` loads, validates, normalizes, and explains antifailure.yaml.
 - `engine/internal/masking` rewrites a copy of production so that it is safe to hand to a preview environment, without making it useless.
 - `engine/internal/mcp` serves the engine's rehearsal primitives to a model over the Model Context Protocol.
+- `engine/internal/migratelive` says what visitors of the release that runs today would feel while a migration changes its database.
 - `engine/internal/migratetools` says whether the image built for a service can run the service's migrate command.
 - `engine/internal/migrationtext` reads what a migration tool printed and keeps only the sentences of the database that hold no value.
 - `engine/internal/mockpack` answers a third-party API offline.
@@ -121,6 +123,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/termimg` draws real images in a terminal, and says plainly when it cannot.
 - `engine/internal/testutil/branchowner` checks that a built in datastore gives a branch only to the checkout that made it, against a real server.
 - `engine/internal/testutil/fakes` holds the shared test doubles CONTRIBUTING.md promises: fakes for the engine's external dependencies that can inject faults.
+- `engine/internal/testutil/owncomputer` lets a test run af as on somebody's own computer, also when a CI job runs the test.
 - `engine/internal/textwrap` breaks a line of prose to fit a terminal.
 - `engine/internal/traffic` answers the question a load test could not ask: of everything production serves, how much of it does this run actually send.
 - `engine/internal/uiinspect` holds what an inspection of the interface found, and what each finding does to a check.

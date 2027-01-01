@@ -1,0 +1,45 @@
+{
+ "hash": "7068edb037a9ea73",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  multiple assignments to same column \"stock\"",
+    "code": "42601",
+    "from": "process_matched_tle, rewriteHandler.c"
+   },
+   {
+    "out": " stock \n-------\n    13\n(1 row)\n\nUPDATE 1"
+   },
+   {
+    "out": "ERROR:  multiple assignments to same column \"updated_at\"",
+    "code": "42601",
+    "from": "process_matched_tle, rewriteHandler.c"
+   },
+   {
+    "out": "            details             \n--------------------------------\n {\"size\": \"M\", \"color\": \"blue\"}\n(1 row)\n\nUPDATE 1"
+   },
+   {
+    "out": "ERROR:  multiple assignments to same column \"details\"",
+    "code": "42601",
+    "from": "process_matched_tle, rewriteHandler.c"
+   },
+   {
+    "out": "             details             \n---------------------------------\n {\"size\": \"L\", \"color\": \"green\"}\n(1 row)\n\nUPDATE 1"
+   }
+  ]
+ }
+}

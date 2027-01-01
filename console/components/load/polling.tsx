@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { Button, When } from "@/components/ui";
-import { latestWins } from "@/lib/latest";
+import { latestWins, sameDeps } from "@/lib/latest";
 
 /**
  * A refresh is not a load, and the shared `useApi` cannot tell them apart.
@@ -51,6 +51,8 @@ export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[] = []): Liv
   }>({ status: "loading", data: null, error: null, updatedAt: null });
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  // The dependencies the state above belongs to.
+  const [subject, setSubject] = useState(deps);
 
   const alive = useRef(true);
   const run = useRef(fetcher);
@@ -96,6 +98,7 @@ export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[] = []): Liv
   useEffect(() => {
     alive.current = true;
     loaded.current = false;
+    setSubject(deps);
     setState({ status: "loading", data: null, error: null, updatedAt: null });
     setRefreshError(null);
     fetchNow(true);
@@ -105,10 +108,11 @@ export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[] = []): Liv
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps]);
 
+  const stale = !sameDeps(subject, deps);
   return {
-    ...state,
-    refreshing,
-    refreshError,
+    ...(stale ? { status: "loading" as const, data: null, error: null, updatedAt: null } : state),
+    refreshing: !stale && refreshing,
+    refreshError: stale ? null : refreshError,
     reload: useCallback(() => fetchNow(false), [fetchNow]),
   };
 }

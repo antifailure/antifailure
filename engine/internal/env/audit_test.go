@@ -231,3 +231,23 @@ func TestAudit_TakesTheActorFromGitHubActionsWhenNothingElseSaysWho(t *testing.T
 	require.Equal(t, "octocat", entry.Actor)
 	require.Empty(t, entry.Org, "AF_ORG was not set and an org must not be invented")
 }
+
+func TestAudit_TakesTheActorFromGitLabToo(t *testing.T) {
+	// GITLAB_USER_LOGIN is whoever started the pipeline. Bitbucket, Azure and
+	// Jenkins give a number or the author of the commit, so there the actor stays
+	// empty unless AF_ACTOR says it.
+	for vars, want := range map[*map[string]string]string{
+		{"GITLAB_CI": "true", "GITLAB_USER_LOGIN": "tanuki"}:                      "tanuki",
+		{"GITLAB_CI": "true", "GITLAB_USER_LOGIN": "tanuki", "AF_ACTOR": "nadia"}: "nadia",
+		{"BITBUCKET_BUILD_NUMBER": "8", "BITBUCKET_STEP_TRIGGERER_UUID": "{x}"}:   "",
+	} {
+		registry := extension.NewRegistry()
+		registry.AddPolicy(&refusingHook{err: errors.New("no")})
+		sink := &recordingSink{}
+		registry.AddAuditSink(sink)
+		o := auditOrchestrator(t, registry, func(name string) string { return (*vars)[name] }, func(string) {})
+		_, err := o.Up(context.Background())
+		require.Error(t, err)
+		require.Equal(t, want, actionOf(t, sink.taken(), "environment.refused").Actor)
+	}
+}

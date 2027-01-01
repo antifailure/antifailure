@@ -144,8 +144,10 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^\d+ old migrations? (was|were) left out: `), "the base branch ships them, and the ones the change adds were tested"},
 	{regexp.MustCompile(`^every migration counts as new on this empty copy, because the base branch could not be read: `), "every migration was tested, and this says why the old ones are among them"},
 	{regexp.MustCompile(`^pg_locks was not read for up to \S+ at a time, so a lock may `), "the gate keeps this note only for a time shorter than the project's limit for a lock, so no lock over it fits in there unseen"},
+	{regexp.MustCompile(`^production stops a statement after \S+, and only schema changes could be timed one by one\. `), "the schema changes were compared with the limit, and this says how long the rest took"},
 	{regexp.MustCompile(`^no lock was seen in \d+ reads? of pg_locks while `), "the migrations were rehearsed with the project's own command, and a short lock in it cannot be seen"},
 	{regexp.MustCompile(`^no ledger table was found on the branch under `), "every migration was rehearsed, including the ones already applied"},
+	{regexp.MustCompile(`^what undoes a migration was not run, because a deploy does not run it either$`), "the way to production was tested, and nobody undoes a migration on it"},
 	{regexp.MustCompile(`^The number of pending files was unknown\.$`), "the project's migration command does not give a file count"},
 	{regexp.MustCompile(`^Without SQL migration files, we could not count pending files, check for edits to applied files or check the SQL before it ran\.$`), "the command ran, but there were no files to read first"},
 	{regexp.MustCompile(`^(Rails migrations are Ruby|Django migrations are Python|Alembic revisions are Python|Knex migrations are JavaScript)`), "the migrations were rehearsed with the project's own command"},
@@ -170,6 +172,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the code reviewer's model returned findings that were left out: \d+ sat on a line the change did not add$`), "the review ran, and only findings on lines the change did not add were left out"},
 	{regexp.MustCompile(`^the \S+ security family was not run: this edition does not license `), "the check is not part of this edition"},
 	{regexp.MustCompile(`^Interface(?: of \S+)?: \d+ screens, `), "the inspection finished, and this is its size"},
+	{regexp.MustCompile(`^Interface(?: of \S+)?: still loading after \d+ seconds, so not measured: `), "the page was opened, and this says which of its looks were not read"},
 	// Only of the first service. Another one is opened because its code has pages, so
 	// an answer that is no page means that nobody saw them.
 	{regexp.MustCompile(`^Interface: .* rather than a page, so there is no interface to inspect\.$`), "the application has no pages"},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
@@ -46,10 +47,22 @@ func Trigger(getenv func(string) string) string {
 			return "pull_request"
 		}
 		return "ci"
+	case otherSystem(getenv) && codehost.Read(getenv).Number > 0:
+		return "pull_request"
 	case InCI(getenv):
 		return "ci"
 	}
 	return LocalTrigger
+}
+
+// otherSystem is a CI system that has no word of its own for what started a run,
+// or none that is read here.
+func otherSystem(getenv func(string) string) bool {
+	switch codehost.Read(getenv).System {
+	case codehost.BitbucketPipelines, codehost.AzurePipelines, codehost.Jenkins:
+		return true
+	}
+	return false
 }
 
 func orCI(name string) string {
@@ -81,7 +94,10 @@ func builtBranch(getenv func(string) string) string {
 	if branch, ok := strings.CutPrefix(getenv("GITHUB_REF"), "refs/heads/"); ok {
 		return branch
 	}
-	return getenv("CI_COMMIT_BRANCH")
+	if branch := getenv("CI_COMMIT_BRANCH"); branch != "" {
+		return branch
+	}
+	return codehost.Read(getenv).Head
 }
 
 // CheckedOut is the commit in the working tree. A step can have checked out

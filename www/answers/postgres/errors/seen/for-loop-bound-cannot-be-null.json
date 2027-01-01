@@ -1,0 +1,43 @@
+{
+ "hash": "3c9b1e0740ac9a54",
+ "ran": "2027-01-01",
+ "names": {
+  "22004": "null_value_not_allowed"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": "NOTICE:  hello Ada\nNOTICE:  hello Grace\n greet \n-------\n \n(1 row)"
+   },
+   {
+    "out": "ERROR:  upper bound of FOR loop cannot be null\nCONTEXT:  PL/pgSQL function greet(text[]) line 3 at FOR with integer loop variable",
+    "code": "22004",
+    "from": "exec_stmt_fori, pl_exec.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n greet \n-------\n \n(1 row)"
+   },
+   {
+    "out": "ERROR:  FOREACH expression must not be null\nCONTEXT:  PL/pgSQL function greet(text[]) line 4 at FOREACH over array",
+    "code": "22004",
+    "from": "exec_stmt_foreach_a, pl_exec.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n greet \n-------\n \n(1 row)\n\nNOTICE:  hello Ada\n greet \n-------\n \n(1 row)"
+   },
+   {
+    "out": "NOTICE:  done\nDO"
+   }
+  ]
+ }
+}

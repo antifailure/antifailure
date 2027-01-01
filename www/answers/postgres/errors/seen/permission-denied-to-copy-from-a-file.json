@@ -1,0 +1,161 @@
+{
+ "hash": "b737b111408bcb46",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE ROLE\nCREATE TABLE\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  must be superuser or have privileges of the pg_read_server_files role to COPY from a file\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "ERROR:  must be superuser or have privileges of the pg_write_server_files role to COPY to a file\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "ERROR:  must be superuser or have privileges of the pg_execute_server_program role to COPY to or from an external program\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "COPY 2"
+   },
+   {
+    "out": "1,Lamp\n2,Chair"
+   },
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nCOPY 2"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE ROLE\nCREATE TABLE\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY from a file\nDETAIL:  Only roles with privileges of the \"pg_read_server_files\" role may COPY from a file.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY to a file\nDETAIL:  Only roles with privileges of the \"pg_write_server_files\" role may COPY to a file.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY to or from an external program\nDETAIL:  Only roles with privileges of the \"pg_execute_server_program\" role may COPY to or from an external program.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "COPY 2"
+   },
+   {
+    "out": "1,Lamp\n2,Chair"
+   },
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nCOPY 2"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE ROLE\nCREATE TABLE\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY from a file\nDETAIL:  Only roles with privileges of the \"pg_read_server_files\" role may COPY from a file.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY to a file\nDETAIL:  Only roles with privileges of the \"pg_write_server_files\" role may COPY to a file.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY to or from an external program\nDETAIL:  Only roles with privileges of the \"pg_execute_server_program\" role may COPY to or from an external program.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "COPY 2"
+   },
+   {
+    "out": "1,Lamp\n2,Chair"
+   },
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nCOPY 2"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE ROLE\nCREATE TABLE\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY from a file\nDETAIL:  Only roles with privileges of the \"pg_read_server_files\" role may COPY from a file.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY to a file\nDETAIL:  Only roles with privileges of the \"pg_write_server_files\" role may COPY to a file.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY to or from an external program\nDETAIL:  Only roles with privileges of the \"pg_execute_server_program\" role may COPY to or from an external program.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "COPY 2"
+   },
+   {
+    "out": "1,Lamp\n2,Chair"
+   },
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nCOPY 2"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE ROLE\nCREATE TABLE\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY from a file\nDETAIL:  Only roles with privileges of the \"pg_read_server_files\" role may COPY from a file.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY to a file\nDETAIL:  Only roles with privileges of the \"pg_write_server_files\" role may COPY to a file.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "ERROR:  permission denied to COPY to or from an external program\nDETAIL:  Only roles with privileges of the \"pg_execute_server_program\" role may COPY to or from an external program.\nHINT:  Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone.",
+    "code": "42501",
+    "from": "DoCopy, copy.c"
+   },
+   {
+    "out": "COPY 2"
+   },
+   {
+    "out": "1,Lamp\n2,Chair"
+   },
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nCOPY 2"
+   }
+  ]
+ }
+}

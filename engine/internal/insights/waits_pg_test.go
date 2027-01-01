@@ -372,6 +372,18 @@ $$ BEGIN IF i = 1 THEN PERFORM pg_sleep(0.9); END IF; RETURN i; END $$`)
 	require.Equal(t, slow[0].Fix, quick[1].Fix, "one list of cures")
 }
 
+// So is the same statement in many transactions, as in a migration that works in steps.
+func TestWaits_TheSameStatementInManyTransactionsIsOneFinding(t *testing.T) {
+	db, done := requireDatabase(t, "waits_again")
+	defer done()
+	step := "BEGIN;\nLOCK TABLE orders IN ACCESS EXCLUSIVE MODE;\nSELECT pg_sleep(0.6);\nCOMMIT;\n"
+	r := rehearse(t, db, map[string]string{"001.sql": strings.Repeat(step, 4)})
+	require.False(t, r.Failed, r.Error)
+	found, _ := gates.MigrationFindings(insights.Full{Rehearsal: &r}, reports.Configure(nil))
+	locks := slices.DeleteFunc(found, func(f reports.Finding) bool { return f.Rule != gates.RuleMigrationLock })
+	require.Len(t, locks, 1, "%+v", found)
+}
+
 func TestWaits_AForeignKeyIsOneStatement(t *testing.T) {
 	db, done := requireDatabase(t, "waits_fk")
 	defer done()

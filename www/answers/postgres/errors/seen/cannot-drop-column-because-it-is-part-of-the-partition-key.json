@@ -1,0 +1,151 @@
+{
+ "hash": "4f21b518f835c1da",
+ "ran": "2027-01-01",
+ "names": {
+  "42P16": "invalid_table_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot drop column \"placed_on\" because it is part of the partition key of relation \"orders\"",
+    "code": "42P16",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot alter column \"placed_on\" because it is part of the partition key of relation \"orders\"",
+    "code": "42P16",
+    "from": "ATPrepAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": " pg_get_partkeydef \n-------------------\n RANGE (placed_on)\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\n pg_get_partkeydef  \n--------------------\n RANGE (ordered_on)\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nALTER TABLE\nALTER TABLE\nCOMMIT\n id | total \n----+-------\n  1 |    20\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot drop column \"placed_on\" because it is part of the partition key of relation \"orders\"",
+    "code": "42P16",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot alter column \"placed_on\" because it is part of the partition key of relation \"orders\"",
+    "code": "42P16",
+    "from": "ATPrepAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": " pg_get_partkeydef \n-------------------\n RANGE (placed_on)\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\n pg_get_partkeydef  \n--------------------\n RANGE (ordered_on)\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nALTER TABLE\nALTER TABLE\nCOMMIT\n id | total \n----+-------\n  1 |    20\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot drop column \"placed_on\" because it is part of the partition key of relation \"orders\"",
+    "code": "42P16",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot alter column \"placed_on\" because it is part of the partition key of relation \"orders\"",
+    "code": "42P16",
+    "from": "ATPrepAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": " pg_get_partkeydef \n-------------------\n RANGE (placed_on)\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\n pg_get_partkeydef  \n--------------------\n RANGE (ordered_on)\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nALTER TABLE\nALTER TABLE\nCOMMIT\n id | total \n----+-------\n  1 |    20\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot drop column \"placed_on\" because it is part of the partition key of relation \"orders\"",
+    "code": "42P16",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot alter column \"placed_on\" because it is part of the partition key of relation \"orders\"\nLINE 1: ALTER TABLE orders ALTER COLUMN placed_on TYPE timestamptz;\n                                        ^",
+    "code": "42P16",
+    "from": "ATPrepAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": " pg_get_partkeydef \n-------------------\n RANGE (placed_on)\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\n pg_get_partkeydef  \n--------------------\n RANGE (ordered_on)\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nALTER TABLE\nALTER TABLE\nCOMMIT\n id | total \n----+-------\n  1 |    20\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot drop column \"placed_on\" because it is part of the partition key of relation \"orders\"",
+    "code": "42P16",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot alter column \"placed_on\" because it is part of the partition key of relation \"orders\"\nLINE 1: ALTER TABLE orders ALTER COLUMN placed_on TYPE timestamptz;\n                                        ^",
+    "code": "42P16",
+    "from": "ATPrepAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": " pg_get_partkeydef \n-------------------\n RANGE (placed_on)\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\n pg_get_partkeydef  \n--------------------\n RANGE (ordered_on)\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nALTER TABLE\nALTER TABLE\nCOMMIT\n id | total \n----+-------\n  1 |    20\n(1 row)"
+   }
+  ]
+ }
+}

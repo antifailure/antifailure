@@ -1,0 +1,695 @@
+{
+ "sql": [
+  "",
+  "ALTER TABLE orders ADD COLUMN id_new bigint;",
+  "CREATE FUNCTION orders_copy_id() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n  NEW.id_new := NEW.id;\n  RETURN NEW;\nEND $$;",
+  "CREATE TRIGGER orders_copy_id BEFORE INSERT OR UPDATE ON orders\n  FOR EACH ROW EXECUTE FUNCTION orders_copy_id();",
+  "DO $$\nDECLARE\n  last integer := (SELECT max(id) FROM orders);\nBEGIN\n  FOR batch IN 1..last BY 10000 LOOP\n    UPDATE orders SET id_new = id\n    WHERE id >= batch AND id < batch + 10000 AND id_new IS NULL;\n    COMMIT;\n  END LOOP;\nEND $$;",
+  "CREATE UNIQUE INDEX CONCURRENTLY orders_id_new_idx ON orders (id_new);",
+  "ALTER TABLE orders ADD CONSTRAINT id_new_set CHECK (id_new IS NOT NULL) NOT VALID;",
+  "ALTER TABLE orders VALIDATE CONSTRAINT id_new_set;",
+  "BEGIN;\nDROP TRIGGER orders_copy_id ON orders;\nALTER TABLE orders ALTER COLUMN id_new SET NOT NULL;\nALTER TABLE orders DROP CONSTRAINT id_new_set;\nALTER TABLE orders DROP CONSTRAINT orders_pkey;\nALTER TABLE orders ALTER COLUMN id DROP DEFAULT;\nALTER TABLE orders ALTER COLUMN id DROP NOT NULL;\nALTER TABLE orders RENAME COLUMN id TO id_old;\nALTER TABLE orders RENAME COLUMN id_new TO id;\nALTER TABLE orders ADD CONSTRAINT orders_pkey PRIMARY KEY USING INDEX orders_id_new_idx;\nALTER SEQUENCE orders_id_seq AS bigint OWNED BY orders.id;\nALTER TABLE orders ALTER COLUMN id SET DEFAULT nextval('orders_id_seq');\nCOMMIT;"
+ ],
+ "runs": [
+  {
+   "version": 15,
+   "rows": 10000000,
+   "full": "15.20",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 1,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 23784,
+     "ms": 0.9,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.869 ms"
+    },
+    {
+     "locks": {},
+     "rewrites": false,
+     "logBytes": 41520,
+     "ms": 1.6,
+     "readMs": 0.7,
+     "writeMs": 0.7,
+     "output": "CREATE FUNCTION\nTime: 1.558 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareRowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 14232,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 1.6,
+     "output": "CREATE TRIGGER\nTime: 0.751 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 7250293144,
+     "ms": 126376.2,
+     "readMs": 7.4,
+     "writeMs": 190.4,
+     "output": "DO\nTime: 126376.237 ms (02:06.376)"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 254478712,
+     "ms": 5297.1,
+     "readMs": 1.5,
+     "writeMs": 4.7,
+     "output": "CREATE INDEX\nTime: 5297.115 ms (00:05.297)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 23736,
+     "ms": 0.8,
+     "readMs": 0.6,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.781 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 168,
+     "ms": 1442.4,
+     "readMs": 0.5,
+     "writeMs": 4.8,
+     "output": "ALTER TABLE\nTime: 1442.383 ms (00:01.442)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 23624,
+     "ms": 67.2,
+     "readMs": 2.5,
+     "writeMs": 2.5,
+     "output": "BEGIN\nTime: 0.098 ms\nDROP TRIGGER\nTime: 0.540 ms\nALTER TABLE\nTime: 0.155 ms\nALTER TABLE\nTime: 0.191 ms\nALTER TABLE\nTime: 0.236 ms\nALTER TABLE\nTime: 0.182 ms\nALTER TABLE\nTime: 0.114 ms\nALTER TABLE\nTime: 0.062 ms\nALTER TABLE\nTime: 0.067 ms\nNOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index \"orders_id_new_idx\" to \"orders_pkey\"\nALTER TABLE\nTime: 0.252 ms\nALTER SEQUENCE\nTime: 0.280 ms\nALTER TABLE\nTime: 0.340 ms\nCOMMIT\nTime: 64.654 ms"
+    }
+   ]
+  },
+  {
+   "version": 16,
+   "rows": 10000000,
+   "full": "16.16",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 1,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 15456,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.766 ms"
+    },
+    {
+     "locks": {},
+     "rewrites": false,
+     "logBytes": 41904,
+     "ms": 1.4,
+     "readMs": 0.4,
+     "writeMs": 0.4,
+     "output": "CREATE FUNCTION\nTime: 1.363 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareRowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 14312,
+     "ms": 0.8,
+     "readMs": 0.4,
+     "writeMs": 1.3,
+     "output": "CREATE TRIGGER\nTime: 0.760 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 7250417640,
+     "ms": 128275.8,
+     "readMs": 3.5,
+     "writeMs": 138.6,
+     "output": "DO\nTime: 128275.814 ms (02:08.276)"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 254500512,
+     "ms": 5481.3,
+     "readMs": 0.6,
+     "writeMs": 5,
+     "output": "CREATE INDEX\nTime: 5481.315 ms (00:05.481)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 31376,
+     "ms": 0.7,
+     "readMs": 0.6,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.693 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 168,
+     "ms": 1469.9,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 1469.893 ms (00:01.470)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 23376,
+     "ms": 67.6,
+     "readMs": 2.3,
+     "writeMs": 2.3,
+     "output": "BEGIN\nTime: 0.101 ms\nDROP TRIGGER\nTime: 0.543 ms\nALTER TABLE\nTime: 0.153 ms\nALTER TABLE\nTime: 0.118 ms\nALTER TABLE\nTime: 0.279 ms\nALTER TABLE\nTime: 0.191 ms\nALTER TABLE\nTime: 0.087 ms\nALTER TABLE\nTime: 0.061 ms\nALTER TABLE\nTime: 0.062 ms\nNOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index \"orders_id_new_idx\" to \"orders_pkey\"\nALTER TABLE\nTime: 0.255 ms\nALTER SEQUENCE\nTime: 0.307 ms\nALTER TABLE\nTime: 0.303 ms\nCOMMIT\nTime: 65.190 ms"
+    }
+   ]
+  },
+  {
+   "version": 17,
+   "rows": 10000000,
+   "full": "17.12",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 1,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 34840,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.817 ms"
+    },
+    {
+     "locks": {},
+     "rewrites": false,
+     "logBytes": 52056,
+     "ms": 1.4,
+     "readMs": 0.4,
+     "writeMs": 0.5,
+     "output": "CREATE FUNCTION\nTime: 1.422 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareRowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 14448,
+     "ms": 0.7,
+     "readMs": 0.5,
+     "writeMs": 1.6,
+     "output": "CREATE TRIGGER\nTime: 0.692 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 7253841200,
+     "ms": 130782.9,
+     "readMs": 12.1,
+     "writeMs": 132,
+     "output": "DO\nTime: 130782.855 ms (02:10.783)"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 253446240,
+     "ms": 5430.1,
+     "readMs": 0.6,
+     "writeMs": 4.9,
+     "output": "CREATE INDEX\nTime: 5430.058 ms (00:05.430)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 39720,
+     "ms": 0.9,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.854 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 168,
+     "ms": 1477.6,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 1477.596 ms (00:01.478)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 48552,
+     "ms": 71,
+     "readMs": 1.9,
+     "writeMs": 1.9,
+     "output": "BEGIN\nTime: 0.112 ms\nDROP TRIGGER\nTime: 0.515 ms\nALTER TABLE\nTime: 0.146 ms\nALTER TABLE\nTime: 0.122 ms\nALTER TABLE\nTime: 0.275 ms\nALTER TABLE\nTime: 0.237 ms\nALTER TABLE\nTime: 0.103 ms\nALTER TABLE\nTime: 0.058 ms\nALTER TABLE\nTime: 0.055 ms\nNOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index \"orders_id_new_idx\" to \"orders_pkey\"\nALTER TABLE\nTime: 0.232 ms\nALTER SEQUENCE\nTime: 0.288 ms\nALTER TABLE\nTime: 0.271 ms\nCOMMIT\nTime: 68.548 ms"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 1000000,
+   "full": "18.7",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 177782784,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 36064,
+     "ms": 0.9,
+     "readMs": 0.7,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.907 ms"
+    },
+    {
+     "locks": {},
+     "rewrites": false,
+     "logBytes": 55808,
+     "ms": 1.5,
+     "readMs": 0.6,
+     "writeMs": 0.6,
+     "output": "CREATE FUNCTION\nTime: 1.528 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareRowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 13704,
+     "ms": 0.7,
+     "readMs": 0.6,
+     "writeMs": 1.7,
+     "output": "CREATE TRIGGER\nTime: 0.648 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 714782976,
+     "ms": 12631,
+     "readMs": 2.5,
+     "writeMs": 139.3,
+     "output": "DO\nTime: 12630.997 ms (00:12.631)"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 23663632,
+     "ms": 374.4,
+     "readMs": 0.7,
+     "writeMs": 0.8,
+     "output": "CREATE INDEX\nTime: 386.513 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 34616,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.777 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 168,
+     "ms": 112.3,
+     "readMs": 0.6,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 116.100 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 65432,
+     "ms": 13,
+     "readMs": 2.6,
+     "writeMs": 2.6,
+     "output": "BEGIN\nTime: 0.104 ms\nDROP TRIGGER\nTime: 0.520 ms\nALTER TABLE\nTime: 0.214 ms\nALTER TABLE\nTime: 0.125 ms\nALTER TABLE\nTime: 0.242 ms\nALTER TABLE\nTime: 0.188 ms\nALTER TABLE\nTime: 0.144 ms\nALTER TABLE\nTime: 0.061 ms\nALTER TABLE\nTime: 0.058 ms\nNOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index \"orders_id_new_idx\" to \"orders_pkey\"\nALTER TABLE\nTime: 0.235 ms\nALTER SEQUENCE\nTime: 0.351 ms\nALTER TABLE\nTime: 0.296 ms\nCOMMIT\nTime: 10.312 ms"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 1000000,
+   "disk": true,
+   "full": "18.7",
+   "measured": "2027-01-01",
+   "machine": "4 of 16 cores of an Azure Standard_D16ps_v6, Premium SSD",
+   "tableBytes": 177782784,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 36040,
+     "ms": 3.4,
+     "readMs": 2.7,
+     "writeMs": 4.8,
+     "output": "ALTER TABLE\nTime: 2.964 ms"
+    },
+    {
+     "locks": {},
+     "rewrites": false,
+     "logBytes": 55808,
+     "ms": 3.2,
+     "readMs": 0.4,
+     "writeMs": 3.7,
+     "output": "CREATE FUNCTION\nTime: 4.528 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareRowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 13728,
+     "ms": 2.8,
+     "readMs": 0.5,
+     "writeMs": 4.4,
+     "output": "CREATE TRIGGER\nTime: 3.157 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 714808792,
+     "ms": 13839.2,
+     "readMs": 1.1,
+     "writeMs": 120.8,
+     "output": "DO\nTime: 13839.182 ms (00:13.839)"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 23663296,
+     "ms": 413.7,
+     "readMs": 0.5,
+     "writeMs": 51.5,
+     "output": "CREATE INDEX\nTime: 428.096 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 34640,
+     "ms": 2.7,
+     "readMs": 1.5,
+     "writeMs": 3.1,
+     "output": "ALTER TABLE\nTime: 2.665 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 168,
+     "ms": 105.6,
+     "readMs": 0.4,
+     "writeMs": 3,
+     "output": "ALTER TABLE\nTime: 107.271 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 65432,
+     "ms": 14,
+     "readMs": 4.4,
+     "writeMs": 6.4,
+     "output": "BEGIN\nTime: 0.184 ms\nDROP TRIGGER\nTime: 0.621 ms\nALTER TABLE\nTime: 0.195 ms\nALTER TABLE\nTime: 0.109 ms\nALTER TABLE\nTime: 0.222 ms\nALTER TABLE\nTime: 0.188 ms\nALTER TABLE\nTime: 0.115 ms\nALTER TABLE\nTime: 0.056 ms\nALTER TABLE\nTime: 0.053 ms\nNOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index \"orders_id_new_idx\" to \"orders_pkey\"\nALTER TABLE\nTime: 0.217 ms\nALTER SEQUENCE\nTime: 0.439 ms\nALTER TABLE\nTime: 0.273 ms\nCOMMIT\nTime: 11.374 ms"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 10000000,
+   "full": "18.7",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 1,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 36064,
+     "ms": 1,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.971 ms"
+    },
+    {
+     "locks": {},
+     "rewrites": false,
+     "logBytes": 55784,
+     "ms": 1.5,
+     "readMs": 0.4,
+     "writeMs": 0.5,
+     "output": "CREATE FUNCTION\nTime: 1.501 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareRowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 13728,
+     "ms": 0.7,
+     "readMs": 0.5,
+     "writeMs": 1.6,
+     "output": "CREATE TRIGGER\nTime: 0.743 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 7275942976,
+     "ms": 131527.4,
+     "readMs": 10,
+     "writeMs": 165.8,
+     "output": "DO\nTime: 131527.434 ms (02:11.527)"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 1883701464,
+     "ms": 5512.2,
+     "readMs": 0.6,
+     "writeMs": 5.4,
+     "output": "CREATE INDEX\nTime: 5512.211 ms (00:05.512)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 55776,
+     "ms": 0.9,
+     "readMs": 0.6,
+     "writeMs": 0.7,
+     "output": "ALTER TABLE\nTime: 0.875 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 168,
+     "ms": 1259,
+     "readMs": 0.5,
+     "writeMs": 0.7,
+     "output": "ALTER TABLE\nTime: 1258.962 ms (00:01.259)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 114432,
+     "ms": 76.1,
+     "readMs": 2.2,
+     "writeMs": 2.2,
+     "output": "BEGIN\nTime: 0.093 ms\nDROP TRIGGER\nTime: 0.511 ms\nALTER TABLE\nTime: 0.220 ms\nALTER TABLE\nTime: 0.136 ms\nALTER TABLE\nTime: 0.275 ms\nALTER TABLE\nTime: 0.214 ms\nALTER TABLE\nTime: 0.142 ms\nALTER TABLE\nTime: 0.071 ms\nALTER TABLE\nTime: 0.069 ms\nNOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index \"orders_id_new_idx\" to \"orders_pkey\"\nALTER TABLE\nTime: 0.270 ms\nALTER SEQUENCE\nTime: 0.368 ms\nALTER TABLE\nTime: 0.305 ms\nCOMMIT\nTime: 73.398 ms"
+    }
+   ]
+  },
+  {
+   "version": 19,
+   "rows": 10000000,
+   "full": "19.0",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 1,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 44808,
+     "ms": 0.9,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.911 ms"
+    },
+    {
+     "locks": {},
+     "rewrites": false,
+     "logBytes": 52112,
+     "ms": 1.4,
+     "readMs": 0.4,
+     "writeMs": 0.5,
+     "output": "CREATE FUNCTION\nTime: 1.438 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareRowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 14152,
+     "ms": 0.6,
+     "readMs": 0.5,
+     "writeMs": 1.5,
+     "output": "CREATE TRIGGER\nTime: 0.631 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 7277238448,
+     "ms": 124815.7,
+     "readMs": 3.4,
+     "writeMs": 112.7,
+     "output": "DO\nTime: 124815.678 ms (02:04.816)"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 1880282600,
+     "ms": 4884.9,
+     "readMs": 1.5,
+     "writeMs": 5,
+     "output": "CREATE INDEX\nTime: 4884.947 ms (00:04.885)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 51416,
+     "ms": 0.7,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.712 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 168,
+     "ms": 1230.1,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 1230.102 ms (00:01.230)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 81072,
+     "ms": 66.4,
+     "readMs": 2.3,
+     "writeMs": 2.3,
+     "output": "BEGIN\nTime: 0.110 ms\nDROP TRIGGER\nTime: 0.538 ms\nALTER TABLE\nTime: 0.210 ms\nALTER TABLE\nTime: 0.138 ms\nALTER TABLE\nTime: 0.249 ms\nALTER TABLE\nTime: 0.173 ms\nALTER TABLE\nTime: 0.131 ms\nALTER TABLE\nTime: 0.064 ms\nALTER TABLE\nTime: 0.065 ms\nNOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index \"orders_id_new_idx\" to \"orders_pkey\"\nALTER TABLE\nTime: 0.287 ms\nALTER SEQUENCE\nTime: 0.286 ms\nALTER TABLE\nTime: 0.331 ms\nCOMMIT\nTime: 63.840 ms"
+    }
+   ]
+  }
+ ]
+}

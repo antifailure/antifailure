@@ -1,0 +1,161 @@
+{
+ "hash": "f1a968fa1708b4e6",
+ "ran": "2027-01-01",
+ "names": {
+  "23502": "not_null_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  null value in column \"name\" of relation \"users\" violates not-null constraint\nDETAIL:  Failing row contains (1, null, admin).",
+    "code": "23502",
+    "from": "ExecConstraints, execMain.c"
+   },
+   {
+    "out": "ERROR:  null value in column \"role\" of relation \"users\" violates not-null constraint\nDETAIL:  Failing row contains (2, Ada, null).",
+    "code": "23502",
+    "from": "ExecConstraints, execMain.c"
+   },
+   {
+    "out": " id | name |  role  \n----+------+--------\n  3 | Ada  | member\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  null value in column \"id\" of relation \"users_copy\" violates not-null constraint\nDETAIL:  Failing row contains (null, Grace, member).",
+    "code": "23502",
+    "from": "ExecConstraints, execMain.c"
+   },
+   {
+    "out": "DROP TABLE\nCREATE TABLE\n id |  role  \n----+--------\n  1 | member\n(1 row)\n\nINSERT 0 1"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  null value in column \"name\" of relation \"users\" violates not-null constraint\nDETAIL:  Failing row contains (1, null, admin).",
+    "code": "23502",
+    "from": "ExecConstraints, execMain.c"
+   },
+   {
+    "out": "ERROR:  null value in column \"role\" of relation \"users\" violates not-null constraint\nDETAIL:  Failing row contains (2, Ada, null).",
+    "code": "23502",
+    "from": "ExecConstraints, execMain.c"
+   },
+   {
+    "out": " id | name |  role  \n----+------+--------\n  3 | Ada  | member\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  null value in column \"id\" of relation \"users_copy\" violates not-null constraint\nDETAIL:  Failing row contains (null, Grace, member).",
+    "code": "23502",
+    "from": "ExecConstraints, execMain.c"
+   },
+   {
+    "out": "DROP TABLE\nCREATE TABLE\n id |  role  \n----+--------\n  1 | member\n(1 row)\n\nINSERT 0 1"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  null value in column \"name\" of relation \"users\" violates not-null constraint\nDETAIL:  Failing row contains (1, null, admin).",
+    "code": "23502",
+    "from": "ExecConstraints, execMain.c"
+   },
+   {
+    "out": "ERROR:  null value in column \"role\" of relation \"users\" violates not-null constraint\nDETAIL:  Failing row contains (2, Ada, null).",
+    "code": "23502",
+    "from": "ExecConstraints, execMain.c"
+   },
+   {
+    "out": " id | name |  role  \n----+------+--------\n  3 | Ada  | member\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  null value in column \"id\" of relation \"users_copy\" violates not-null constraint\nDETAIL:  Failing row contains (null, Grace, member).",
+    "code": "23502",
+    "from": "ExecConstraints, execMain.c"
+   },
+   {
+    "out": "DROP TABLE\nCREATE TABLE\n id |  role  \n----+--------\n  1 | member\n(1 row)\n\nINSERT 0 1"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  null value in column \"name\" of relation \"users\" violates not-null constraint\nDETAIL:  Failing row contains (1, null, admin).",
+    "code": "23502",
+    "from": "ReportNotNullViolationError, execMain.c"
+   },
+   {
+    "out": "ERROR:  null value in column \"role\" of relation \"users\" violates not-null constraint\nDETAIL:  Failing row contains (2, Ada, null).",
+    "code": "23502",
+    "from": "ReportNotNullViolationError, execMain.c"
+   },
+   {
+    "out": " id | name |  role  \n----+------+--------\n  3 | Ada  | member\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  null value in column \"id\" of relation \"users_copy\" violates not-null constraint\nDETAIL:  Failing row contains (null, Grace, member).",
+    "code": "23502",
+    "from": "ReportNotNullViolationError, execMain.c"
+   },
+   {
+    "out": "DROP TABLE\nCREATE TABLE\n id |  role  \n----+--------\n  1 | member\n(1 row)\n\nINSERT 0 1"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  null value in column \"name\" of relation \"users\" violates not-null constraint\nDETAIL:  Failing row contains (1, null, admin).",
+    "code": "23502",
+    "from": "ReportNotNullViolationError, execMain.c"
+   },
+   {
+    "out": "ERROR:  null value in column \"role\" of relation \"users\" violates not-null constraint\nDETAIL:  Failing row contains (2, Ada, null).",
+    "code": "23502",
+    "from": "ReportNotNullViolationError, execMain.c"
+   },
+   {
+    "out": " id | name |  role  \n----+------+--------\n  3 | Ada  | member\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  null value in column \"id\" of relation \"users_copy\" violates not-null constraint\nDETAIL:  Failing row contains (null, Grace, member).",
+    "code": "23502",
+    "from": "ReportNotNullViolationError, execMain.c"
+   },
+   {
+    "out": "DROP TABLE\nCREATE TABLE\n id |  role  \n----+--------\n  1 | member\n(1 row)\n\nINSERT 0 1"
+   }
+  ]
+ }
+}

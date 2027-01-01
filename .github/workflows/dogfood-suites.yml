@@ -46,8 +46,8 @@ jobs:
     # had not finished both in 40 minutes.
     name: dogfood, our own test suites
     runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
-    # Above the 80 minutes `af ci` is given, so that it can still write its report.
-    timeout-minutes: 100
+    # Above the 45 minutes `af ci` is given, so that it can still write its report.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,7 +71,6 @@ jobs:
           cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
           cache-dependency-path: |
             web/package-lock.json
-            runner/package-lock.json
             www/package-lock.json
             console/package-lock.json
 
@@ -79,13 +78,11 @@ jobs:
         timeout-minutes: 10
         run: tools/ci/apt-network.sh && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq zsh
 
-      - name: Install the packages and the browser
+      - name: Install the packages
         timeout-minutes: 15
         run: |
           npm --prefix web ci --no-audit --no-fund
           npm --prefix console ci --no-audit --no-fund
-          npm --prefix runner ci --no-audit --no-fund
-          cd runner && ../tools/ci/install-browser.sh
 
       - name: Build the binary under test
         run: go build -o bin/af ./engine/cmd/af
@@ -98,7 +95,7 @@ jobs:
         env:
           PLANTED_BUG: ${{ inputs.plant }}
         run: |
-          bin/af -C tools/dogfood/suites ci --timeout 80m \
+          bin/af -C tools/dogfood/suites ci --timeout 45m \
             --report "$GITHUB_WORKSPACE/dogfood-report.md" \
             --report-json "$GITHUB_WORKSPACE/dogfood-report.json"
 

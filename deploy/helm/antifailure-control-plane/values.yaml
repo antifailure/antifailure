@@ -108,11 +108,9 @@ config:
   # who reaches the inner one directly gets to write the entry this count
   # attributes to the outer one.
   trustedProxyHops: 1
-  # How many MiB of uploaded run recordings each organization may keep. They
-  # are stored in the control plane's own database, so raise this only with
-  # the database's storage. A value that is not a whole number from 1 to
-  # 1048576 stops the process at startup.
-  artifactOrgQuotaMib: 256
+  # Zero selects the default, 256 MiB in Postgres or the plan with a claim.
+  # Set 1 to 1048576 MiB to give every organization the same limit.
+  artifactOrgQuotaMib: 0
   # Drop event partitions older than this many whole months. Empty keeps
   # everything, which is the default because retention is an operator's
   # decision and not a chart's.
@@ -513,3 +511,7 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 topologySpreadConstraints: []
+
+recordings:
+  # Mount an existing claim at /recordings. More than one replica needs ReadWriteMany.
+  existingClaim: ""

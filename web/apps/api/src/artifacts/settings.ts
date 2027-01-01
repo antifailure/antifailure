@@ -15,7 +15,8 @@
 import { z } from 'zod'
 import { sql } from '@antifailure/db'
 import { orgProcedure, audit, type OrgContext } from '../trpc.ts'
-import { DEFAULT_ORG_QUOTA_BYTES } from './routes.ts'
+import { DEFAULT_PLAN } from '../limits.ts'
+import { recordingLimit } from './quota.ts'
 
 export const MIN_RETENTION_DAYS = 1
 export const MAX_RETENTION_DAYS = 365
@@ -23,6 +24,8 @@ export const MAX_RETENTION_DAYS = 365
 interface SettingsRow extends Record<string, unknown> {
   enabled: boolean
   retention_days: number
+  plan: string
+  next_expiry: Date | string | null
   used: string
   kept: string
 }
@@ -33,7 +36,8 @@ export const artifactSettings = {
     const c = ctx as OrgContext
     return c.pool.withTenant(c.tenant, async (db) => {
       const rows = await db.execute<SettingsRow>(sql`
-        SELECT o.artifact_uploads_enabled AS enabled,
+        SELECT o.plan, (SELECT min(expires_at) FROM artifacts WHERE retained) AS next_expiry,
+               o.artifact_uploads_enabled AS enabled,
                o.artifact_retention_days AS retention_days,
                (SELECT coalesce(sum(a.size_bytes), 0) FROM artifacts a WHERE a.retained)::text AS used,
                (SELECT count(*) FROM artifacts a WHERE a.retained)::text AS kept
@@ -47,7 +51,9 @@ export const artifactSettings = {
         // gets NaN from the next field it treats the same way.
         usedBytes: Number(row?.used ?? 0),
         kept: Number(row?.kept ?? 0),
-        quotaBytes: c.artifactQuotaBytes ?? DEFAULT_ORG_QUOTA_BYTES,
+        nextExpiry: row?.next_expiry ? new Date(row.next_expiry).toISOString() : null,
+        ...await recordingLimit(db, c.clock.now(), c.actor.orgId, row?.plan ?? DEFAULT_PLAN,
+          c.artifactStores?.writer.backend ?? 'postgres', c.artifactQuotaBytes),
         minRetentionDays: MIN_RETENTION_DAYS,
         maxRetentionDays: MAX_RETENTION_DAYS,
       }

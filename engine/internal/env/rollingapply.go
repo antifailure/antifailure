@@ -101,7 +101,14 @@ func (o *Orchestrator) migrateUnder(
 	}
 	c, cancel := context.WithTimeout(ctx, migrateLimit)
 	defer cancel()
-	applied, err := o.applyPending(c, s, in.Set, up.branch, up.direct, up.applied)
+	apply := func() ([]insights.Migration, error) {
+		return o.applyPending(c, s, in.Set, up.branch, up.direct, up.applied)
+	}
+	if in.Around != nil {
+		plain := apply
+		apply = func() ([]insights.Migration, error) { return in.Around(plain) }
+	}
+	applied, err := apply()
 	if err != nil {
 		return blocked("while the previous release was running, " + err.Error())
 	}
@@ -202,8 +209,18 @@ func notAppliedHere(err error, shared bool) error {
 	if shared {
 		said = report.SharedMigrationError(said)
 	}
-	return errors.New(report.NotApplied + said)
+	return &notAppliedError{said: report.NotApplied + said, cause: err}
 }
+
+// notAppliedError keeps the cause for a caller that asks whose fault it was. Its text is
+// the only part that may be shown.
+type notAppliedError struct {
+	said  string
+	cause error
+}
+
+func (e *notAppliedError) Error() string { return e.said }
+func (e *notAppliedError) Unwrap() error { return e.cause }
 
 // recorded is what the project's tool says is on the previous release's branch.
 func recorded(ctx context.Context, up *stagedRelease, tool insights.Tool) (map[string]bool, error) {

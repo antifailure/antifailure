@@ -1,0 +1,126 @@
+{
+ "hash": "db870f0307716c40",
+ "ran": "2027-01-01",
+ "names": {
+  "42P16": "invalid_table_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  column \"country\" is in a primary key",
+    "code": "42P16",
+    "from": "ATExecDropNotNull, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": " attname | attnotnull \n---------+------------\n country | t\n product | t\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1\nINSERT 0 1\n product | country | rate \n---------+---------+------\n book    | DE      |    7\n book    | FR      |    5\n book    |         |   19\n(3 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  column \"country\" is in a primary key",
+    "code": "42P16",
+    "from": "ATExecDropNotNull, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": " attname | attnotnull \n---------+------------\n country | t\n product | t\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1\nINSERT 0 1\n product | country | rate \n---------+---------+------\n book    | DE      |    7\n book    | FR      |    5\n book    |         |   19\n(3 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  column \"country\" is in a primary key",
+    "code": "42P16",
+    "from": "ATExecDropNotNull, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": " attname | attnotnull \n---------+------------\n country | t\n product | t\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1\nINSERT 0 1\n product | country | rate \n---------+---------+------\n book    | DE      |    7\n book    | FR      |    5\n book    |         |   19\n(3 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  column \"country\" is in a primary key",
+    "code": "42P16",
+    "from": "dropconstraint_internal, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": " attname | attnotnull \n---------+------------\n country | t\n product | t\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1\nINSERT 0 1\n product | country | rate \n---------+---------+------\n book    | DE      |    7\n book    | FR      |    5\n book    |         |   19\n(3 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  column \"country\" is in a primary key",
+    "code": "42P16",
+    "from": "dropconstraint_internal, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": " attname | attnotnull \n---------+------------\n country | t\n product | t\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1\nINSERT 0 1\n product | country | rate \n---------+---------+------\n book    | DE      |    7\n book    | FR      |    5\n book    |         |   19\n(3 rows)"
+   }
+  ]
+ }
+}

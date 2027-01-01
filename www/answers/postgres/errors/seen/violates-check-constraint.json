@@ -1,0 +1,40 @@
+{
+ "hash": "2a94a81295c9ece5",
+ "ran": "2027-01-01",
+ "names": {
+  "23514": "check_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  new row for relation \"products\" violates check constraint \"price_positive\"\nDETAIL:  Failing row contains (2, 1, 0).",
+    "code": "23514",
+    "from": "ExecConstraints, execMain.c"
+   },
+   {
+    "out": "      conname       |         rule         \n--------------------+----------------------\n price_positive     | CHECK ((price > 0))\n stock_not_negative | CHECK ((stock >= 0))\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  new row for relation \"products\" violates check constraint \"stock_not_negative\"\nDETAIL:  Failing row contains (1, -2, null).",
+    "code": "23514",
+    "from": "ExecConstraints, execMain.c"
+   },
+   {
+    "out": " stock \n-------\n     3\n(1 row)\n\nUPDATE 1"
+   },
+   {
+    "out": "INSERT 0 1"
+   }
+  ]
+ }
+}
