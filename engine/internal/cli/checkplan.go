@@ -87,17 +87,8 @@ func planOnly(m *schema.Manifest, only []string) (checkPlan, error) {
 	return p, nil
 }
 
-// planForChange is what a change calls for. The application always runs: the one
-// change that needs nothing has been answered by nothingToCheckOnDisk before.
-//
-// It leaves a part out only when every file of the change was classified and
-// none of them can reach that part. A change that could not be read, one with a
-// file no rule knows, and one to antifailure.yaml itself run everything.
-//
-// So does one with a file that was called a test, documentation or a pipeline
-// file, unless it is plain prose. A folder name is enough to be called that, and
-// src/test/handler.ts can be a part of the application.
-func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) checkPlan {
+// CI uses the same starting order as af test, but never drops checks based on the diff.
+func changeFocus(m *schema.Manifest, profile *change.Profile) (map[change.Surface]bool, bool, []string) {
 	touched := map[change.Surface]bool{}
 	// unknown is a change that nobody read in full, so nothing is left out for it.
 	unknown := profile == nil || profile.Everything
@@ -111,9 +102,8 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 		}
 	}
 	all := unknown || touched[change.SurfaceManifest]
-	calls := func(c change.Check) bool { return all || profile.Selects(c) }
 
-	p := checkPlan{App: true}
+	var priority []string
 	if !all {
 		files := map[string]bool{}
 		for _, f := range profile.Facts {
@@ -126,12 +116,29 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 			route, _, _ := strings.Cut(w.StartPath, "?")
 			for _, part := range strings.Split(route, "/") {
 				if w.Independent && part != "" && files[part] {
-					p.Priority = append(p.Priority, w.Name)
+					priority = append(priority, w.Name)
 					break
 				}
 			}
 		}
 	}
+	return touched, all, priority
+}
+
+// planForChange is what a change calls for. The application always runs: the one
+// change that needs nothing has been answered by nothingToCheckOnDisk before.
+//
+// It leaves a part out only when every file of the change was classified and
+// none of them can reach that part. A change that could not be read, one with a
+// file no rule knows, and one to antifailure.yaml itself run everything.
+//
+// So does one with a file that was called a test, documentation or a pipeline
+// file, unless it is plain prose. A folder name is enough to be called that, and
+// src/test/handler.ts can be a part of the application.
+func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) checkPlan {
+	touched, all, priority := changeFocus(m, profile)
+	calls := func(c change.Check) bool { return all || profile.Selects(c) }
+	p := checkPlan{App: true, Priority: priority}
 	// skip records a part this project has and this change does not call for. A
 	// part the project never set up is not something this run left out.
 	skip := func(check string, has bool, reason string) {
