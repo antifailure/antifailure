@@ -133,8 +133,11 @@ can be compared. Left unset, every runner generates its own.
 `database.source_url_env` chooses, such as `PRODUCTION_DATABASE_URL`. Add a
 secret of that name and the workflow passes it automatically, because the
 action reads the manifest and exports the variable it names. Nothing in the
-workflow file changes when the name does. Without it the check runs on an
-empty database, and the report says so at the top.
+workflow file changes when the name does. When the manifest names the variable
+and the secret is missing, the check stops with `AF-DB-016`, unless a masked
+copy for this project is already there. A new GitHub runner has none. To run
+without production, see
+[No production access?](/docs/concepts/goldens#no-production-access).
 
 `STRIPE_TEST_SECRET_KEY` is needed only when the manifest sets a host to
 `sandbox` mode. The action exports it as `STRIPE_SECRET_KEY`, which is the name
@@ -161,15 +164,22 @@ and a comment naming the reason, with `af init` as the next command.
 
 ## An empty database
 
-When `database.source_url_env` is unset, the report opens with this sentence:
+When the manifest sets neither `database.source_url_env` nor `database.seed`, the
+report says this near the top:
 
-> This ran on an empty database. database.source_url_env names nothing, so the
-> migrations built the schema and no production data was masked or branched.
-> Set `database.source_url_env: PRODUCTION_DATABASE_URL` and add that secret
-> to the repository.
+> **This ran on an empty database.** `antifailure.yaml` names no production
+> database and no seed command, so the migrations built the schema and it has no
+> rows. There are three ways to get rows. (1) Set `database.seed` to a command
+> that creates and fills the tables. (2) Set
+> `database.source_url_env: PRODUCTION_DATABASE_URL` and add that secret to the
+> repository. (3) On your machine, use the masked copy that a teammate
+> publishes: set `database.golden.storage` and `storage_url`, name that variable
+> without giving it a value, and run `af golden pull`. A CI runner needs the same
+> pull before the check.
 
-It is rendered before the workflow table. `af up` prints the same sentence on a
-workstation.
+It is rendered before the workflow table. `af up` prints the same words on a
+workstation. [No production access?](/docs/concepts/goldens#no-production-access)
+explains the first and the third way.
 
 ## Turn the integration on
 

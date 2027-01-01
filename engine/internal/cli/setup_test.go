@@ -67,6 +67,11 @@ type fakeSetup struct {
 	decideReasons map[string]string
 
 	goldenErr error
+	// here is the copy af up would use, and hereErr is why nobody could look.
+	here    *provider.GoldenVersion
+	hereErr error
+	// typed holds what the person answers to a visible question, by a part of it.
+	typed map[string]string
 
 	installErrs []error
 	remedyRan   []string
@@ -190,6 +195,10 @@ func (f *fakeSetup) deps() setupDeps {
 			}
 			return out, nil
 		},
+		usableCopy: func(context.Context) (*provider.GoldenVersion, error) {
+			f.call("look")
+			return f.here, f.hereErr
+		},
 		randomSecret: func() (string, error) {
 			f.call("random")
 			return f.randomValue, nil
@@ -264,6 +273,11 @@ func (f *fakeSetup) deps() setupDeps {
 		prompt: func(label string) (string, error) {
 			f.call("prompt")
 			f.prompts = append(f.prompts, label)
+			for part, answer := range f.typed {
+				if strings.Contains(label, part) {
+					return answer, nil
+				}
+			}
 			return "", nil
 		},
 		promptHidden: func(label string) (string, error) {

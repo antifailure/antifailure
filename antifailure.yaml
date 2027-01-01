@@ -434,6 +434,21 @@ workflows:
       - '"The basket was empty after paying."'
     tags: [smoke]
 
+  - name: read-what-masking-replaces
+    description: >-
+      As the owner, open masking for one repository and check that it lists the
+      columns that are replaced and the copies of the database that were made.
+    persona: owner
+    # The repository is named, because the page opens on the first by name and
+    # the other names are masked, so which one that is changes with the golden.
+    start_path: /masking?repo=preview%2Fstorefront
+    expect:
+      # One row of each table, both planted by personas.mjs. The headings are on
+      # the page whether or not anything is under them.
+      - '"buyer_email"'
+      - '"gv_storefront_copy"'
+    tags: [smoke]
+
   - name: invite-a-teammate
     description: >-
       As the owner, open the members page, type an email address into the

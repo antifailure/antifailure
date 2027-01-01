@@ -775,11 +775,13 @@ func TestRehearse_ALockThatWasGivenBackIsNotHeldUntilTheEnd(t *testing.T) {
 	db, done := requireDatabase(t, "insightsgivenback")
 	defer done()
 	r := rehearse(t, db, map[string]string{"001_block.sql": "DO $$ BEGIN " +
-		"LOCK TABLE orders IN ACCESS EXCLUSIVE MODE; RAISE EXCEPTION 'x'; " +
+		"LOCK TABLE orders IN ACCESS EXCLUSIVE MODE; PERFORM pg_sleep(0.3); RAISE EXCEPTION 'x'; " +
 		"EXCEPTION WHEN OTHERS THEN NULL; END $$;\nSELECT pg_sleep(1.2);\n"})
 	require.False(t, r.Failed, r.Error)
+	// The block has given the lock back before the sleep begins, so its time and the sleep
+	// both fit into the run. How long the block takes is up to the machine.
 	for _, l := range r.Locks {
-		require.LessOrEqual(t, l.HeldMS, 250.0, "%+v", l)
+		require.LessOrEqual(t, l.HeldMS, r.TotalMS-1200+clocks, "%+v", l)
 	}
 }
 

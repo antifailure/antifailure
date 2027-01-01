@@ -22,6 +22,7 @@ func (f Full) Explain() string {
 	}
 
 	if f.Rehearsal != nil {
+		b.WriteString(SlowText(f.Rehearsal.Slow))
 		b.WriteString(WaitsText(f.Rehearsal.Waits))
 	}
 

@@ -9,8 +9,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/antifailure/antifailure/engine/internal/env"
 )
 
 // spends takes an order below zero, and corrects it three seconds later.
@@ -26,8 +24,6 @@ printf 'content-type: text/plain\r\n\r\nspent\n'
 // because the copy replaces text that no masking rule names. On main both
 // commands passed it.
 func TestLive_ABreakThatHealedIsFoundByAfTestAndAfCI(t *testing.T) {
-	// Rows are for the person at the machine, and this may itself be a CI job.
-	env.InCI(func(k string) string { t.Setenv(k, ""); return "" })
 	s := newShop(t)
 	s.git("checkout", "-q", "main")
 	raw, err := os.ReadFile(filepath.Join(s.dir, "antifailure.yaml"))

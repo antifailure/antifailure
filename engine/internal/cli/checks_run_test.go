@@ -132,7 +132,7 @@ func TestCIChecksOnly_VerdictTable(t *testing.T) {
 			verdict: report.VerdictPass},
 		{name: "every check fails under ignore exits zero and does not say they passed",
 			results: []check.Result{fail("unit"), fail("lint")}, policy: schema.PolicyIgnore,
-			headline: "2 checks failed, and policy.check_failed does not count them.", verdict: report.VerdictPass},
+			headline: "2 checks failed, which policy.check_failed allows.", verdict: report.VerdictPass},
 		{name: "a timeout is a failure and fails under fail",
 			results: []check.Result{timedOut("slow")}, policy: schema.PolicyFail,
 			code: aferrors.AFAGT026, verdict: report.VerdictFail},

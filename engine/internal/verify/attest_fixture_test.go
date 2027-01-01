@@ -50,6 +50,7 @@ const attestationFixture = "attestation-signed.json"
 func fixedAttestation(t *testing.T) verify.Attestation {
 	t.Helper()
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x2a}, ed25519.SeedSize))
+	others, longer := int64(15000), true
 	report := verify.Report{
 		Scanner:     "antifailure/verify/2",
 		Engine:      "postgres",
@@ -90,6 +91,10 @@ func fixedAttestation(t *testing.T) verify.Attestation {
 			Columns:  []string{"public.users.magic_code"},
 			Unread:   []string{"public.gate_tokens"},
 			Missing:  []string{"app_logins"},
+		},
+		Limits: &verify.ProductionLimits{
+			Statement: verify.TimeLimit{MS: 30000, Source: "user", OthersMS: &others, SomeLonger: &longer},
+			Lock:      verify.TimeLimit{MS: 2000, Source: "database user", OthersMS: &others, SomeLonger: &longer},
 		},
 	}
 	a, err := verify.Sign(report, "gv_20260913120000000000_c47a6bd6", "c47a6bd655fef26e",
@@ -137,6 +142,9 @@ func TestTheFixtureSetsEveryFieldOfTheSignedShape(t *testing.T) {
 	require.NotEmpty(t, a.Report.Applied)
 	requireEveryField(t, "EmptiedSessions", reflect.ValueOf(*a.Report.Sessions))
 	requireEveryField(t, "TableRows", reflect.ValueOf(a.Report.Sessions.Tables[0]))
+	requireEveryField(t, "ProductionLimits", reflect.ValueOf(*a.Report.Limits))
+	requireEveryField(t, "TimeLimit", reflect.ValueOf(a.Report.Limits.Statement))
+	requireEveryField(t, "TimeLimit", reflect.ValueOf(a.Report.Limits.Lock))
 }
 
 func requireEveryField(t *testing.T, name string, v reflect.Value) {

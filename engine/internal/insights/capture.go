@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS af_insights_ddl (
   tag        text        NOT NULL,
   statement  text        NOT NULL,
   started_at timestamptz NOT NULL,
-  ended_at   timestamptz
+  ended_at   timestamptz,
+  own_limit  boolean
 );
 CREATE TABLE IF NOT EXISTS af_insights_rewrites (
   seq        bigserial PRIMARY KEY,
@@ -55,8 +56,9 @@ CREATE TABLE IF NOT EXISTS af_insights_rewrites (
 CREATE OR REPLACE FUNCTION af_insights_ddl_start() RETURNS event_trigger
 LANGUAGE plpgsql SET search_path FROM CURRENT AS $af$
 BEGIN
-  INSERT INTO af_insights_ddl (tag, statement, started_at)
-  VALUES (tg_tag, current_query(), clock_timestamp());
+  INSERT INTO af_insights_ddl (tag, statement, own_limit, started_at)
+  VALUES (tg_tag, current_query(), (SELECT source IN ('session', 'client')
+    FROM pg_catalog.pg_settings WHERE name = 'statement_timeout'), clock_timestamp());
 END;
 $af$;
 
@@ -110,6 +112,8 @@ type recordedDDL struct {
 	Statement string
 	MS        float64
 	Finished  bool
+	// OwnLimit means that the tool or the migration had set a statement_timeout.
+	OwnLimit bool
 }
 
 // capture reads what the triggers recorded.
@@ -172,7 +176,7 @@ func (c *capture) ddl(ctx context.Context) []recordedDDL {
 	rows, err := c.conn.Query(ctx, `
 SELECT tag, statement,
        COALESCE(EXTRACT(EPOCH FROM (ended_at - started_at)) * 1000, 0),
-       ended_at IS NOT NULL
+       ended_at IS NOT NULL, COALESCE(own_limit, false)
 FROM af_insights_ddl
 WHERE statement NOT LIKE '%af_insights_%'
 ORDER BY seq`)
@@ -183,7 +187,7 @@ ORDER BY seq`)
 	var out []recordedDDL
 	for rows.Next() {
 		var d recordedDDL
-		if err := rows.Scan(&d.Tag, &d.Statement, &d.MS, &d.Finished); err != nil {
+		if err := rows.Scan(&d.Tag, &d.Statement, &d.MS, &d.Finished, &d.OwnLimit); err != nil {
 			return out
 		}
 		out = append(out, d)
@@ -215,7 +219,12 @@ func (c *capture) timings(ctx context.Context) []StatementTiming {
 	recorded := c.ddl(ctx)
 	out := make([]StatementTiming, 0, len(recorded))
 	for i, d := range recorded {
+		limit := limitOfProduction
+		if d.OwnLimit {
+			limit = limitOfMigration
+		}
 		out = append(out, StatementTiming{
+			limit: limit,
 			Index: i + 1,
 			SQL:   normalise(d.Statement),
 			raw:   d.Statement,
