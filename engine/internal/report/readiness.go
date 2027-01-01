@@ -84,7 +84,7 @@ func (r Run) because(answer readiness) string {
 			}
 			parts = append(parts, plural(n, noun[0], noun[1])+" to fix")
 		}
-		return andList(parts) + "."
+		return strings.TrimSpace(andList(parts) + ". " + r.EvidenceSource())
 	}
 	const notAPass = " This is not a pass."
 	if r.Stopped != "" {

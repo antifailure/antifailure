@@ -182,4 +182,9 @@ func TestJourneyFailureEvidence(t *testing.T) {
 	require.NotContains(t, body, "status 0")
 	require.NotContains(t, body, "private")
 	require.Contains(t, body, "order-persisted")
+	require.Contains(t, body, "adapter-reported effects")
+	require.Contains(t, body, "direct database")
+	run.Findings = nil
+	run.Checks[0].Verdict = report.VerdictPass
+	require.Contains(t, run.Headline(), "adapter-reported effects")
 }
