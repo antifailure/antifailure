@@ -152,8 +152,15 @@ export async function runIOSPaths(options: Options): Promise<Result> {
         });
         if (!element) throw new Error('Button disappeared');
         await foreground();
-        await driver.click(element);
-        current = await screen(true);
+        try {
+          await driver.click(element);
+          current = await screen(true);
+        } catch {
+          if (await platform.ended?.(driver)) {
+            return { verdict: 'fail', detail: where + 'the app stopped running after the tap.' };
+          }
+          return { verdict: 'blocked', detail };
+        }
         screens.push(current.hash);
         if (path.screens[step + 1] && current.hash !== path.screens[step + 1]) {
           return { verdict: saved ? 'fail' : 'blocked', detail: where + 'screen after tap differs from the saved result.' };

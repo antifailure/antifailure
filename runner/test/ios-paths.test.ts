@@ -14,6 +14,7 @@ async function simulatedAppium(t: TestContext) {
   const state = {
     screen: (path: string[]) => result(secret),
     foreground: bundleId,
+    afterTap: 4,
     taps: [] as string[],
     starts: 0,
     quits: 0,
@@ -30,7 +31,10 @@ async function simulatedAppium(t: TestContext) {
       }
       if (req.url === '/session/s/execute/sync') {
         const { script, args } = JSON.parse(body);
-        if (script === 'mobile: activeAppInfo') return reply({ bundleId: state.foreground });
+        if (script === 'mobile: queryAppState') return reply(state.afterTap);
+        if (script === 'mobile: activeAppInfo') {
+          return reply({ bundleId: path.length && state.afterTap !== 4 ? 'other.app' : state.foreground });
+        }
         if (script === 'mobile: launchApp' && args[0].environment.AF_IOS_DISCOVERY === '1') {
           state.starts++;
           path = [];
@@ -177,4 +181,17 @@ test('simulated iOS: identical loading screens do not hide different final resul
   const changed = await runIOSPaths({ ...slow, replay: found.baseline });
   assert.equal(changed.verdict, 'fail');
   assert.match(changed.detail, /af-test-add.*after tap/);
+});
+
+test('simulated iOS: distinguish a stopped app after a tap from a switch to another app', async t => {
+  const { options, state } = await simulatedAppium(t);
+  state.screen = path => path.length ? result(secret) : button('af-test-open');
+  const found = await runIOSPaths(options);
+  assert.equal(found.verdict, 'recorded');
+  state.afterTap = 1;
+  const stopped = await runIOSPaths({ ...options, replay: found.baseline });
+  assert.equal(stopped.verdict, 'fail');
+  assert.match(stopped.detail, /af-test-open.*stopped running/);
+  state.afterTap = 3;
+  assert.equal((await runIOSPaths({ ...options, replay: found.baseline })).verdict, 'blocked');
 });
