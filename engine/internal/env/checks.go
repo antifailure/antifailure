@@ -104,6 +104,7 @@ func (o *Orchestrator) RunPlannedChecks(ctx context.Context, only []string, plan
 	r := o.checkRunner()
 	if db := o.opts.Manifest.Database; db != nil && db.Provider == schema.DBDocker {
 		r.ReadOutbox = o.readOutbox
+		r.ReadNotification = o.readNotification
 	}
 	r.Refused = append(r.Refused, baseNames...)
 	r.RefusedBy = base
