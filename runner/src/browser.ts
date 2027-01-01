@@ -522,7 +522,6 @@ export class Session {
   watchDialogs(): () => string | undefined {
     const page = this.#page;
     const document = this.#document;
-    const url = page.url();
     let question: string | undefined;
     const dismiss = (dialog: Dialog) => {
       const kind = dialog.type();
@@ -533,7 +532,7 @@ export class Session {
     page.on('dialog', dismiss);
     return () => {
       page.off('dialog', dismiss);
-      return document === this.#document && url === page.url() ? question : undefined;
+      return document === this.#document ? question : undefined;
     };
   }
 

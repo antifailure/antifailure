@@ -1725,7 +1725,7 @@ test('an evidence path is joined in the platform separator, not with a forward s
 test('a dismissed last-step question outweighs a planner claiming success', { timeout: 120_000 }, async () => {
   const server = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' });
-    res.end(`<button onclick="confirm('private message')">Delete</button>
+    res.end(`<button onclick="confirm('private message'); location.hash='delete'">Delete</button>
       <button onclick="prompt('private message')">Rename</button>
       <button onclick="confirm('leave'); location.href='/next'">Leave</button>
       <button onclick="alert('notice')">Notice</button>
