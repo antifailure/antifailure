@@ -1,4 +1,4 @@
-# How long does it take to understand a failing check?
+# How long does it take to see a result and explain a failure?
 
 On the first screen after sign-in, look for **See what failed**. It opens
 the exact run, even if another repository has the same pull request number.
@@ -14,44 +14,98 @@ then open the change to test. Return to the original tab to watch for
 a result, or go to **Runs**. You don't need to choose
 a plan. For other ways to run checks, use the options below the shortcut.
 
-## Record a trial
+## Record two separate trials
 
-Use one row per first-time participant. Use the same team size, access
-rights, starting repository and broken change on both systems. Start with
-clean teams, not a team with earlier results. Alternate which system goes
-first. Don't show these instructions to the participant.
+Use two different fixed groups of ten newcomers. Freeze both rosters before
+access. Never replace slow participants or pool groups. Keep anonymous notes
+locally, not in Git. Use one JSON array per group and run each separately:
 
-1. Time the wait for hosted access separately. Enter the seconds waited so
-   far and set `hosted` to null if the person hasn't signed in with access.
-2. Start a clock at sign-in. Record `result` when the person sees a check
-   of that change with an actual outcome. Don't count examples, a queued
-   run, or a setup error. Keep timing until they correctly describe the
-   broken action, what happened instead, and point to evidence in the run.
-   Enter that time as `explained`. Both times are seconds since sign-in.
-   Record any assistance, even a hint. Keep people who stop in the sample.
-3. Separately time hands-on work through the first result on each system.
-   Include installation, configuration and troubleshooting, not waiting.
-   For self-managed setup, start before installation. Use null for an
-   unreached result or explanation, or for an entire attempt not started.
-4. Keep anonymous observations locally. Don't commit the file. From the
-   repository root run `node console/test/setup-times.mjs < trials.json`.
+```sh
+node console/test/setup-times.mjs < onboarding.json
+node console/test/setup-times.mjs < setup.json
+```
 
-Example input (invented, not measured):
+These examples are invented and deliberately incomplete. They are not
+evidence that anyone met either target. Use seconds, not minutes. Use null
+for a milestone never reached or an attempt never started. Old rows with
+only a yes/no help flag need the original observation notes. Don't guess.
+
+Give everyone the same prompt: "Run this check on this change, show its
+recorded result, then explain what happened and where you saw it." Don't
+show the answer or these instructions. Use a known broken change and a
+check that passes on its parent. Verify the new run on the intended server,
+team, repository and change against the job output. Record first sight of
+the actual app verdict, not a click, example, old run, queue, setup error
+or local-only output. An app failure counts. Investigate unexpected passes
+before scoring. The calculator cannot verify evidence or matching for you.
+
+Allow normal UI and public docs. Record the first hint or other assistance
+received as `helpAt` on the same clock as `result`, or null for none.
+A request alone isn't help. Help at or before a milestone disqualifies it.
+Keep timing through retries. Set the same stop rule before starting, for
+example one hour per attempt or earlier abandonment. Record elapsed time,
+waits by cause, evidence, last step and reason for stopping in your notes.
+
+### Onboarding: two scores
+
+Use hosted first, with no prior exposure. Record request-to-access seconds
+as `accessWait`, including time so far if still waiting. Set `hosted` to
+null until signed in with access. Pending waits don't enter the wait median.
+Start the ten-minute clock at first successful sign-in with access. Let it
+run through reading, approvals, queues and builds. Record `result` and
+`explained` separately. A correct explanation names the action, expected
+and actual behavior, and evidence in the run. A later hint cannot undo an
+earlier unaided result.
 
 ```json
 [
   {
-    "participant": "A",
-    "accessWait": 1200,
-    "hosted": { "handsOn": 90, "result": 240, "explained": 320, "helped": false },
-    "selfManaged": { "handsOn": 600, "result": 900 }
+    "participant": "A", "group": "onboarding", "accessWait": 1200,
+    "hosted": { "result": 590, "explained": 600, "helpAt": 595 }
   }
 ]
 ```
 
-The ten-minute goal needs at least ten people with access. At least 80%
-must explain the failure without help. The setup comparison uses only
-completed pairs: divide the difference in median hands-on seconds by the
-self-managed median. The brief asks for 30% less time; the checklist asks
-for 95%. Report both with the sample size and unfinished attempts. A null
-outcome means there isn't enough information to decide.
+At 600 seconds inclusive, count unaided sightings (`metEightOfTen`) and
+correct unaided explanations (`metExplanationEightOfTen`) independently.
+Each needs eight of ten. Both decisions stay null until all ten sign in.
+Signed-in dropouts count against both unreached goals. The result median
+includes only observed results, even helped or late ones.
+
+### Setup: matched hands-on time
+
+Randomly assign five people to start on each system. Record actual order
+in `first` as `hosted` or `selfManaged`. Keep both attempts. Use clean
+teams without earlier runs or reused settings. Mark `comparable` true only
+after checking equivalent machines, network, caches, team size, permissions,
+base tools, revision, workflow, runner versions, trigger and verified
+endpoints. Provide the same app and test, not a preconfigured service.
+Don't compare a manual local run with hosted CI.
+
+For each attempt start before the first system-specific action, including
+sign-in or installation. Count active seconds through the verified result
+or stop as `handsOn`. Include reading, thinking, configuring the database,
+hostname, authentication, workflow and runner, reviewing changes and
+troubleshooting. Exclude only passive waits and breaks. Log non-overlapping
+intervals and count work during a build once. Use seconds since that
+attempt started for `result` and `helpAt`, not seconds since sign-in.
+
+```json
+[
+  {
+    "participant": "B", "group": "setup", "first": "selfManaged", "comparable": true,
+    "hosted": { "handsOn": 50, "result": 240, "helpAt": null },
+    "selfManaged": { "handsOn": 1000, "result": 1200, "helpAt": null }
+  }
+]
+```
+
+Report both medians from the same completed pairs, counts of missing,
+unfinished and helped attempts, and results by order from your notes.
+Savings are 100 times the difference in medians divided by the self-managed
+median. A zero or missing baseline gives no estimate. Unless all ten pairs
+are comparable, balanced five each way, complete, unaided through result
+and have positive active times, the estimate is descriptive only. Both
+decisions stay null. Otherwise compare before rounding: hosted median at
+most 70% of self-managed meets the 30% brief (`metBrief`); at most 5%
+meets the 95% checklist (`metChecklist`). Report only what this group did.

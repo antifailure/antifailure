@@ -12,52 +12,91 @@ function seconds(n) {
   return Number.isFinite(n) && n >= 0;
 }
 
-function validAttempt(a) {
-  return a === null || (a && seconds(a.handsOn) &&
-    (a.result === null || (seconds(a.result) && a.handsOn <= a.result)));
+function validAttempt(a, setup) {
+  return a === null || (a && (a.helpAt === null || seconds(a.helpAt)) &&
+    (a.result === null || seconds(a.result)) &&
+    (!setup || (seconds(a.handsOn) && (a.result === null || a.handsOn <= a.result))));
 }
 
-export function summarize(trials) {
+function unaided(attempt, time) {
+  return time !== null && (attempt.helpAt === null || attempt.helpAt > time);
+}
+
+function validRow(row) {
+  const { group, hosted, selfManaged } = row;
+  if (group === "setup") {
+    return validAttempt(hosted, true) && validAttempt(selfManaged, true) &&
+      typeof row.comparable === "boolean" && ["hosted", "selfManaged"].includes(row.first);
+  }
+  if (group !== "onboarding" || !seconds(row.accessWait) || selfManaged != null ||
+      !validAttempt(hosted, false)) return false;
+  return hosted === null || hosted.explained === null ||
+    (seconds(hosted.explained) && hosted.result !== null && hosted.explained >= hosted.result);
+}
+
+function onboarding(rows) {
+  const signed = rows.filter((row) => row.hosted);
+  const results = signed.filter(({ hosted }) => hosted.result !== null);
+  const within = (field) => signed.filter(({ hosted }) =>
+    unaided(hosted, hosted[field]) && hosted[field] <= 600).length;
+  const seen = within("result");
+  const explained = within("explained");
+  return {
+    signedIn: signed.length, waitingForAccess: rows.length - signed.length,
+    medianAccessWaitSeconds: median(signed.map((row) => row.accessWait)),
+    medianFirstResultSeconds: median(results.map((row) => row.hosted.result)),
+    unfinishedHosted: signed.length - results.length,
+    resultsUnaidedWithinTenMinutes: seen, explainedUnaidedWithinTenMinutes: explained,
+    metEightOfTen: signed.length === 10 ? seen >= 8 : null,
+    metExplanationEightOfTen: signed.length === 10 ? explained >= 8 : null,
+  };
+}
+
+function setupTimes(rows) {
+  const pairs = rows.filter(({ hosted, selfManaged }) =>
+    hosted && hosted.result !== null && selfManaged && selfManaged.result !== null);
+  const eligible = pairs.filter(({ hosted, selfManaged, comparable }) =>
+    comparable && hosted.handsOn > 0 && selfManaged.handsOn > 0 &&
+    unaided(hosted, hosted.result) && unaided(selfManaged, selfManaged.result));
+  const hostedFirst = rows.filter((row) => row.first === "hosted").length;
+  const ready = eligible.length === 10 && hostedFirst === 5;
+  const hosted = median(pairs.map((row) => row.hosted.handsOn));
+  const self = median(pairs.map((row) => row.selfManaged.handsOn));
+  const counts = (arm) => ({
+    notStarted: rows.filter((row) => !row[arm]).length,
+    unfinished: rows.filter((row) => row[arm]?.result === null).length,
+    helped: rows.filter((row) => {
+      const a = row[arm];
+      return a && a.helpAt !== null && (a.result === null || a.helpAt <= a.result);
+    }).length,
+  });
+  return {
+    hosted: counts("hosted"), selfManaged: counts("selfManaged"),
+    hostedFirst, selfManagedFirst: rows.length - hostedFirst,
+    completedPairs: pairs.length, unpaired: rows.length - pairs.length,
+    eligiblePairs: eligible.length, descriptiveOnly: !ready,
+    hostedMedianHandsOnSeconds: hosted, selfManagedMedianHandsOnSeconds: self,
+    reductionPercent: self ? 100 * (self - hosted) / self : null,
+    metBrief: ready ? hosted * 100 <= self * 70 : null,
+    metChecklist: ready ? hosted * 100 <= self * 5 : null,
+  };
+}
+
+export function summarize(rows) {
+  if (!Array.isArray(rows) || rows.length > 10) throw new Error("Use one fixed group of ten");
+  const group = rows[0]?.group;
+  const setup = group === "setup";
   const seen = new Set();
-  const waits = [], results = [], hostedTimes = [], selfTimes = [];
-  let signedIn = 0, explained = 0, unfinishedSelf = 0;
-  for (const [index, row] of trials.entries()) {
-    const { participant, accessWait, hosted, selfManaged } = row;
+  for (const [index, row] of rows.entries()) {
+    const participant = row?.participant;
     if (typeof participant !== "string" || !participant.trim() || seen.has(participant.trim()) ||
-        !seconds(accessWait) || !validAttempt(hosted) || !validAttempt(selfManaged) ||
-        (hosted && (typeof hosted.helped !== "boolean" ||
-          (hosted.explained !== null && (!seconds(hosted.explained) ||
-            hosted.result === null || hosted.explained < hosted.result))))) {
+        row.group !== group || !validRow(row)) {
       throw new Error(`Invalid or duplicate trial at row ${index + 1}`);
     }
     seen.add(participant.trim());
-    if (hosted) {
-      signedIn++;
-      waits.push(accessWait);
-      if (hosted.result !== null) results.push(hosted.result);
-      if (!hosted.helped && hosted.explained !== null && hosted.explained <= 600) explained++;
-    }
-    if (selfManaged && selfManaged.result === null) unfinishedSelf++;
-    if (hosted && hosted.result !== null && selfManaged && selfManaged.result !== null) {
-      hostedTimes.push(hosted.handsOn);
-      selfTimes.push(selfManaged.handsOn);
-    }
   }
-  const hostedMedian = median(hostedTimes);
-  const selfMedian = median(selfTimes);
-  const reduction = selfMedian ? 100 * (selfMedian - hostedMedian) / selfMedian : null;
-  return {
-    signedIn, waitingForAccess: trials.length - signedIn, medianAccessWaitSeconds: median(waits),
-    medianFirstResultSeconds: median(results), explainedUnaidedWithinTenMinutes: explained,
-    metEightOfTen: signedIn < 10 ? null : explained / signedIn >= 0.8,
-    unfinishedHosted: signedIn - results.length, unfinishedSelfManaged: unfinishedSelf,
-    selfManagedNotStarted: trials.filter((t) => !t.selfManaged).length,
-    completedPairs: hostedTimes.length, unpaired: trials.length - hostedTimes.length,
-    hostedMedianHandsOnSeconds: hostedMedian, selfManagedMedianHandsOnSeconds: selfMedian,
-    reductionPercent: reduction,
-    metBrief: reduction === null ? null : reduction >= 30,
-    metChecklist: reduction === null ? null : reduction >= 95,
-  };
+  if (!rows.length) return { metEightOfTen: null, metExplanationEightOfTen: null, metBrief: null, metChecklist: null };
+  return { group, participants: rows.length, ...(setup ? setupTimes(rows) : onboarding(rows)) };
 }
 
 if (import.meta.main) console.log(JSON.stringify(summarize(JSON.parse(readFileSync(0, "utf8"))), null, 2));

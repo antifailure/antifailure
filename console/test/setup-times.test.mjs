@@ -2,46 +2,111 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { summarize } from "./setup-times.mjs";
 
-const trial = {
-  participant: "a", accessWait: 900,
-  hosted: { handsOn: 5, result: 60, explained: 600, helped: false },
-  selfManaged: { handsOn: 100, result: 200 },
-};
+const attempt = { result: 600, explained: 600, helpAt: null };
+const onboarding = () => Array.from({ length: 10 }, (_, i) => ({
+  participant: String(i), group: "onboarding", accessWait: 10, hosted: { ...attempt },
+}));
+const setup = (handsOn = 50) => Array.from({ length: 10 }, (_, i) => ({
+  participant: String(i), group: "setup", comparable: true, first: i < 5 ? "hosted" : "selfManaged",
+  hosted: { handsOn, result: 900, helpAt: null },
+  selfManaged: { handsOn: 1000, result: 1200, helpAt: null },
+}));
 
-test("count explanations, not clicks, and keep access waits separate", () => {
-  const rows = Array.from({ length: 10 }, (_, i) => ({
-    ...trial, participant: String(i),
-    hosted: { ...trial.hosted, helped: i === 8, explained: i === 9 ? 601 : 600 },
-  }));
-  const report = summarize([...rows, { ...trial, hosted: null }]);
-  assert.equal(report.explainedUnaidedWithinTenMinutes, 8);
+test("seeing a verified result and explaining it are separate ten-minute decisions", () => {
+  const rows = onboarding();
+  rows[0].hosted = { ...attempt, result: 601, explained: 601 };
+  rows[1].hosted.helpAt = 600;
+  rows[2].hosted.explained = null;
+  let report = summarize(rows);
+  assert.equal(report.resultsUnaidedWithinTenMinutes, 8);
+  assert.equal(report.explainedUnaidedWithinTenMinutes, 7);
   assert.equal(report.metEightOfTen, true);
-  assert.equal(report.medianFirstResultSeconds, 60);
-  assert.equal(report.medianAccessWaitSeconds, 900);
-  assert.equal(report.waitingForAccess, 1);
-  assert.equal(report.metChecklist, true);
-});
-
-test("only completed pairs enter the medians, but a dropout still counts", () => {
-  const report = summarize([
-    trial,
-    { ...trial, participant: "b", hosted: { ...trial.hosted, handsOn: 55 } },
-    { ...trial, participant: "c", hosted: { ...trial.hosted, result: null, explained: null },
-      selfManaged: { handsOn: 500, result: 600 } },
-    { ...trial, participant: "d", selfManaged: { handsOn: 4, result: null } },
-  ]);
+  assert.equal(report.metExplanationEightOfTen, false);
+  rows[2].hosted.explained = 600;
+  assert.equal(summarize(rows).metExplanationEightOfTen, true);
+  rows[2].hosted = { ...attempt, result: null, explained: null };
+  report = summarize(rows);
+  assert.equal(report.metEightOfTen, false);
   assert.equal(report.unfinishedHosted, 1);
-  assert.equal(report.unfinishedSelfManaged, 1);
-  assert.equal(report.completedPairs, 2);
-  assert.equal(report.metEightOfTen, null);
-  assert.equal(report.reductionPercent, 70);
-  assert.equal(report.metBrief, true);
-  assert.equal(report.metChecklist, false);
 });
 
-test("missing baseline is not a win, and impossible observations are rejected", () => {
+test("a hint after the result only disqualifies the explanation; pending access stays separate", () => {
+  const rows = onboarding();
+  rows[0].hosted = { result: 590, helpAt: 595, explained: 600 };
+  rows[1].hosted = null;
+  rows[1].accessWait = 9999;
+  const report = summarize(rows);
+  assert.equal(report.resultsUnaidedWithinTenMinutes, 9);
+  assert.equal(report.explainedUnaidedWithinTenMinutes, 8);
+  assert.equal(report.waitingForAccess, 1);
+  assert.equal(report.medianAccessWaitSeconds, 10);
+  assert.equal(report.medianFirstResultSeconds, 600);
+  assert.equal(report.metEightOfTen, null);
+  assert.equal(report.metExplanationEightOfTen, null);
+});
+
+test("one helped pair and nine unfinished attempts cannot earn either target", () => {
+  const rows = setup();
+  rows[0].hosted.helpAt = 1;
+  for (const row of rows.slice(1)) row.selfManaged.result = null;
+  const report = summarize(rows);
+  assert.equal(report.completedPairs, 1);
+  assert.equal(report.eligiblePairs, 0);
+  assert.equal(report.hosted.helped, 1);
+  assert.equal(report.selfManaged.unfinished, 9);
+  assert.equal(report.reductionPercent, 95);
+  assert.equal(report.descriptiveOnly, true);
+  assert.equal(report.metBrief, null);
+  assert.equal(report.metChecklist, null);
+});
+
+test("only ten matched unaided pairs in balanced order can qualify", () => {
+  for (const change of [
+    (rows) => rows.pop(),
+    (rows) => { rows[0].first = "selfManaged"; },
+    (rows) => { rows[0].hosted.helpAt = 900; },
+    (rows) => { rows[0].selfManaged.helpAt = 1200; },
+    (rows) => { rows[0].hosted = null; },
+    (rows) => { rows[0].selfManaged = null; },
+    (rows) => { rows[0].hosted.handsOn = 0; },
+    (rows) => { rows[0].selfManaged.handsOn = 0; },
+    (rows) => { rows[0].comparable = false; },
+  ]) {
+    const rows = setup();
+    change(rows);
+    assert.equal(summarize(rows).metBrief, null);
+    assert.equal(summarize(rows).metChecklist, null);
+  }
+  const rows = setup();
+  for (const row of rows) row.selfManaged.handsOn = 0;
+  assert.equal(summarize(rows).reductionPercent, null);
+});
+
+test("compare unrounded paired medians at 95% and 30%", () => {
+  for (const [seconds, brief, checklist] of [[50,true,true],[51,true,false],[700,true,false],[701,false,false]]) {
+    const rows = setup(seconds);
+    rows[0].hosted.helpAt = 901;
+    const report = summarize(rows);
+    assert.equal(report.metBrief, brief);
+    assert.equal(report.metChecklist, checklist);
+  }
+  const rows = setup();
+  rows[0].hosted.handsOn = 100;
+  rows[1].hosted.handsOn = 60;
+  rows[2].hosted.result = null;
+  rows[3].selfManaged.result = null;
+  assert.equal(summarize(rows.slice(0, 4)).reductionPercent, 92);
+});
+
+test("reject duplicates, pooled groups, missing help records and impossible observations", () => {
+  const [a, b] = onboarding();
+  assert.throws(() => summarize([a, a]));
+  assert.throws(() => summarize([...onboarding(), { ...a, participant: "extra" }]));
+  assert.throws(() => summarize([b, setup()[0]]));
+  assert.throws(() => summarize([{ ...a, hosted: { ...attempt, explained: 599 } }]));
+  assert.throws(() => summarize([{ ...a, hosted: { ...attempt, helpAt: -1 } }]));
+  const rows = setup();
+  delete rows[0].selfManaged.helpAt;
+  assert.throws(() => summarize(rows));
   assert.equal(summarize([]).metChecklist, null);
-  assert.equal(summarize([{ ...trial, selfManaged: { handsOn: 0, result: 1 } }]).reductionPercent, null);
-  assert.throws(() => summarize([trial, trial]));
-  assert.throws(() => summarize([{ ...trial, hosted: { ...trial.hosted, explained: 59 } }]));
 });
