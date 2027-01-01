@@ -128,6 +128,8 @@ func TestHostedTasksDefaultToChange(t *testing.T) {
 	res = dispatchTasks(t, f, "")
 	require.Equal(t, "app", res.Check.Scope)
 	require.Contains(t, res.Detail, "no changed files")
+	require.Contains(t, res.Reproduce.Command, "--scope app")
+	require.Contains(t, res.Reproduce.Argv, "app")
 	require.True(t, f.didIt("migrations"))
 	f = newFakeCopy()
 	f.changeErr = errors.New("private-branch")
