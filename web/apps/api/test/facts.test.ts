@@ -84,6 +84,7 @@ test('every Go Run field has a reader or a reason to stay out', async () => {
   const body = /type Run struct \{([\s\S]*?)\n\}/.exec(source)?.[1]
   assert.ok(body)
   const omitted: Record<string, string> = {
+    RequiredBlocked: 'The count controls readiness. Each blocked task supplies its own gap.',
     Environment: 'Already stored alongside facts.',
     URL: 'Preview addresses expire and can carry credentials.',
     Branch: 'The pull request supplies the branch.',
@@ -314,4 +315,16 @@ test('a finding about one fault is counted once and leaves the others alone', ()
     assert.equal(facts.notChecked.length, broken ? 0 : 1)
     assert.equal(facts.broke.length, broken ? 1 : 0)
   }
+})
+
+test('named database checks show the observed result and required counts add no executions', () => {
+  const facts = factsOf({ requiredBlocked: 2, MustHappen: [
+    { Name: 'order', Happened: true }, { Name: 'receipt', Happened: false },
+    { Name: 'refund', Happened: false, Unavailable: true },
+  ] })
+  assert.deepEqual(facts.ran.map(item => [item.name, item.result]), [
+    ['order', 'pass'], ['receipt', 'fail'], ['refund', 'none'],
+  ])
+  assert.deepEqual(facts.broke.map(item => item.title), ['receipt'])
+  assert.ok(facts.notChecked.some(item => item.what === 'refund'))
 })

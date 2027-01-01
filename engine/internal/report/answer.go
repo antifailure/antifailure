@@ -131,8 +131,12 @@ func (r Run) Answer() Answer {
 			if len(about) == 1 {
 				n = max(g.n, 1)
 			}
+			says := g.says
+			if says == "" {
+				says = gapSays[g.kind]
+			}
 			out.Gaps = append(out.Gaps, Gap{
-				Kind: string(g.kind), Says: gapSays[g.kind], Count: n, Name: s.name, Reason: s.reason,
+				Kind: string(g.kind), Says: says, Count: n, Name: s.name, Reason: s.reason,
 			})
 		}
 	}

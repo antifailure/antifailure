@@ -131,7 +131,7 @@ func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, o
 	// journeys, each of which promises to rebuild its own copy.
 	checks := t.manifest.Checks
 	plan := check.Plan{Writes: t.serviceWrites(tasks)}
-	independent := len(checks) > 0 && !slices.ContainsFunc(checks, func(c schema.Check) bool { return !check.IsJourney(c.Args) })
+	independent := len(checks) > 0 && !slices.ContainsFunc(checks, func(c schema.Check) bool { return !check.IsJourney(c.Args) || check.FollowsOutbox(c.Args) })
 	if independent && byChange && t.plan.Checks == nil {
 		profile, err := o.Change(ctx, opts)
 		if err == nil {
