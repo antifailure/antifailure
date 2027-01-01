@@ -505,3 +505,19 @@ esac`
 	require.Contains(t, second.CacheNote, "Resumed 64")
 	require.Contains(t, second.Timeline[len(second.Timeline)-1].Why, "64 completed paths")
 }
+
+func TestWideJourneyYieldsToOldestSibling(t *testing.T) {
+	queue := make([]branch, maxPrefixes)
+	queue[0].path = []string{"submit"}
+	queue[1].path = []string{"reload"}
+	for depth := 1; depth <= 8; depth++ {
+		require.Len(t, queue[0].path, depth)
+		if depth > 1 {
+			require.Equal(t, "wait", queue[0].path[depth-1])
+		}
+		queue = queue[0].expand(queue[1:], nil, []string{"wait", "retry"})
+	}
+	require.Equal(t, []string{"reload"}, queue[0].path)
+	require.Len(t, queue, maxPrefixes+8)
+	require.Equal(t, []string{"submit", "retry"}, queue[maxPrefixes-1].path)
+}

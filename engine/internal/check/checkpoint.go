@@ -7,7 +7,7 @@ import (
 )
 
 // At most four full batches can contribute to one report. Rebuild the
-// breadth-first frontier in order, including completed siblings. Only
+// pending queue in order, including completed siblings. Only
 // unfinished runs can leave a checkpoint and every new call checks its
 // entire ancestry before contributing fresh evidence.
 const maxJourneyPrefixes = 4 * maxPrefixes
@@ -30,7 +30,7 @@ func (r *Runner) checkpoint(s Spec, files []inputFile, decision string) *checkpo
 	if !r.ReadCache || r.NoCache || !r.cacheOn() || len(s.Inputs) == 0 || s.Service != "" || s.Image != "" || r.envRefusal(s) != "" {
 		return nil
 	}
-	key := cacheKey(s, files, "journey-bfs-v3", r.envPrints(s))
+	key := cacheKey(s, files, "journey-turns-v4", r.envPrints(s))
 	name := s.Name
 	if decision != "" {
 		name = "decision:" + decision + ":" + name

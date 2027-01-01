@@ -11985,6 +11985,14 @@ For the allowed words and selection rules see ` + "`" + `engine/internal/check/j
 A run stops after 64 calls per check or at its timeout. The timeline
 counts completed paths separately from the calls that built them.
 
+When more than 64 branches are waiting, the engine follows the first
+allowed action for up to eight calls in a row, counting the current call.
+It then returns to the oldest waiting branch. This lets some paths finish
+without spending the whole run on one choice. Other branches stay pending.
+The pending count is not a count of all possible endings. After upgrading,
+start a new recording because the order can change and older checkpoints
+will not be used.
+
 To resume a local host check, list its adapter, settings and synthetic
 data in ` + "`" + `inputs` + "`" + `. For example, use ` + "`" + `inputs: [adapter.py, settings.json]` + "`" + `
 for the queue. After an interruption, repeat the same command in the

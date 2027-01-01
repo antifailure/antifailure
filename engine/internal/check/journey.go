@@ -28,6 +28,7 @@ type observation struct {
 type branch struct {
 	path   []string
 	before []observation
+	turn   int
 }
 
 // This order is also the tie breaker. Only these literals may enter argv
@@ -285,6 +286,25 @@ func selectionReason(o observation, next []string) string {
 
 const maxPrefixes = 64
 
+// Once the queue exceeds a batch, follow the preferred action toward an
+// ending. Yield after eight calls even if a path keeps offering more work.
+// All siblings keep their queue positions. Replaying the observations
+// rebuilds the same turns without consulting the remaining run budget.
+func (b branch) expand(frontier []branch, history []observation, next []string) []branch {
+	const turnLimit = 8
+	follow := len(frontier)+len(next) > maxPrefixes && b.turn+1 < turnLimit
+	for i, action := range next {
+		child := branch{path: append(slices.Clone(b.path), action), before: history}
+		if i == 0 && follow {
+			child.turn = b.turn + 1
+			frontier = slices.Insert(frontier, 0, child)
+		} else {
+			frontier = append(frontier, child)
+		}
+	}
+	return frontier
+}
+
 // A service journey can inspect the live effects of the tasks. Reorder
 // only the two offered reads. Never drop an alternative or override a
 // required action selected by nextActions.
@@ -476,11 +496,11 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			}
 			res.Timeline[len(res.Timeline)-1].Why += ". Next " + strings.Join(next, ", ") + " because " + reason
 			skipped += len(current.availableActions()) - len(next)
+			generated += len(next)
 			for _, action := range next {
-				generated++
 				distinct[action] = true
-				frontier = append(frontier, branch{append(slices.Clone(b.path), action), history})
 			}
+			frontier = b.expand(frontier, history, next)
 		}
 		if !restored && len(frontier) > 0 {
 			checkpoint.save(resumed+started-1, b.path, history[len(b.path)], deliveries)
