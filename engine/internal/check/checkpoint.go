@@ -109,6 +109,23 @@ func (c *checkpoint) save(index int, prefix savedPrefix) {
 	}
 }
 
+// Cancellation can race a replacement or removal. Check what the next
+// invocation can actually read, not just what this process tried to save.
+func (c *checkpoint) savedPrefixes() int {
+	if c == nil || !c.persisted || c.changed || c.writeFailed || len(c.saved) == 0 || len(c.saved) >= maxJourneyPrefixes {
+		return 0
+	}
+	old, status := readEntry(c.dir, c.entry.Name, c.entry.Repo, c.key)
+	if status != entryHit || old.Key != c.entry.Key {
+		return 0
+	}
+	data, err := json.Marshal(c.saved)
+	if err != nil || old.Prefixes != string(data) {
+		return 0
+	}
+	return len(c.saved)
+}
+
 func (c *checkpoint) clear() {
 	if c != nil {
 		forgetEntry(c.dir, c.entry.Name)

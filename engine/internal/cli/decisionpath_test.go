@@ -588,3 +588,25 @@ func TestRecoveryNotificationDifference(t *testing.T) {
 		require.NotContains(t, trace("private-value").difference(good), "private-value")
 	}
 }
+
+func TestDecisionPathInterrupted(t *testing.T) {
+	counts := &check.JourneyCounts{Stopped: true, Started: 19, Completed: 8, Pending: 73, SavedPrefixes: 18}
+	out := &checked{Checks: []check.Result{{Name: "earlier", Journey: &check.JourneyCounts{Pending: 1, Started: 3}}, {Name: "order", Journey: counts}}}
+	out.Run.Cleanup = &report.Cleanup{}
+	doc := ErrorDocument(interruptedDecision(out, false))
+	require.Equal(t, "AF-AGT-007", doc.Code)
+	require.NotZero(t, doc.ExitCode)
+	require.Contains(t, doc.Message, "order was interrupted")
+	require.Contains(t, doc.Message, "8 paths completed, 73 branches pending")
+	require.Contains(t, doc.NextStep, "18 calls")
+	require.Contains(t, doc.NextStep, "same command")
+	require.Contains(t, doc.NextStep, "only if")
+	out.Run.Cleanup.Error = "failed"
+	dirty := ErrorDocument(interruptedDecision(out, false))
+	require.Equal(t, "AF-RUN-030", dirty.Code)
+	require.NotContains(t, dirty.NextStep, "resume")
+	counts.SavedPrefixes = 0
+	restart := ErrorDocument(interruptedDecision(out, true))
+	require.Contains(t, restart.NextStep, "start again")
+	require.NotContains(t, restart.NextStep, "resume")
+}

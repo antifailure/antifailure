@@ -209,6 +209,8 @@ func TestJourneyResumeService(t *testing.T) {
 			specs := []Spec{{Name: "order", Service: "web", Command: "inspect", Args: []string{"--af-journey-v1"}, Timeout: time.Minute}}
 			stopped := r.RunPlanned(ctx, specs, plan)[0]
 			require.Equal(t, 1, stopped.Journey.Pending)
+			require.True(t, stopped.Journey.Stopped)
+			require.Equal(t, 2, stopped.Journey.SavedPrefixes)
 			fresh := &resumeService{fact: "single"}
 			r.Service = fresh
 			switch mode {
@@ -863,4 +865,41 @@ func TestRecoveryNotificationPerOrder(t *testing.T) {
 	got := r.journey(t.Context(), Spec{Name: "bank", Service: "web", Command: "inspect", Args: []string{"--af-journey-v1"}, Timeout: time.Minute}, Plan{verifyNotifications: true})
 	require.Equal(t, VerdictPass, got.Verdict, got.Detail)
 	require.Equal(t, 4, got.Journey.Completed)
+}
+
+func TestInterruptedJourneyRequiresReadableMatchingCheckpoint(t *testing.T) {
+	for _, mode := range []string{"missing", "corrupt", "replaced", "no browser", "invalid observation"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			service := &resumeService{fact: "single", malformed: mode == "invalid observation"}
+			r := Runner{Root: t.TempDir(), CacheDir: t.TempDir(), RepoID: "test", CacheKey: make([]byte, cacheKeySize), ReadCache: true, NoCache: true, Service: service}
+			plan := Plan{DecisionRun: "save", RebuildFrom: "browser"}
+			if mode == "no browser" {
+				plan.RebuildFrom = ""
+			}
+			spec := Spec{Name: "order", Service: "web", Command: "inspect", Args: []string{"--af-journey-v1"}, Timeout: time.Minute}
+			service.cancel = func() {
+				cancel()
+				if mode == "no browser" || mode == "invalid observation" {
+					return
+				}
+				c := r.checkpoint(spec, nil, plan)
+				require.NotNil(t, c)
+				path := entryPath(c.dir, c.entry.Name)
+				switch mode {
+				case "missing":
+					require.NoError(t, os.Remove(path))
+				case "corrupt":
+					require.NoError(t, os.WriteFile(path, []byte("bad"), 0600))
+				case "replaced":
+					c.entry.Key = "different"
+					require.NoError(t, c.write(c.entry))
+				}
+			}
+			got := r.RunPlanned(ctx, []Spec{spec}, plan)[0]
+			require.True(t, got.Journey.Stopped)
+			require.Zero(t, got.Journey.SavedPrefixes)
+		})
+	}
 }

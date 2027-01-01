@@ -223,6 +223,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	}
 	out := driveDecisions(ctx, e, target, m, plan, opts, guard)
 	if err := couldNotCheck(out); err != nil {
+		if out.UpErr == nil && out.stopped != nil && plan.part == nil {
+			return interruptedDecision(out, m.ChecksOnly())
+		}
 		return err
 	}
 	if out.Test != nil && out.Run.Exploration != nil {
@@ -553,6 +556,30 @@ func replayCoverage(out *checked) string {
 		}
 	}
 	return notes.String()
+}
+
+func interruptedDecision(out *checked, checksOnly bool) error {
+	for _, result := range out.Checks {
+		c := result.Journey
+		if c == nil || !c.Stopped {
+			continue
+		}
+		if clean := out.Run.Cleanup; !checksOnly && (clean == nil || clean.Error != "" || len(clean.Pending) > 0) {
+			failure := aferrors.Coded(aferrors.AFRUN030)
+			failure.Entry.Message = "Journey interrupted. Could not confirm removal of the app copy."
+			failure.Entry.NextStep = "Check the remaining resources and run 'af down' before trying again."
+			return failure
+		}
+		detail := fmt.Sprintf("Journey %s was interrupted. %d paths completed, %d branches pending. No decisions saved or compared.", result.Name, c.Completed, c.Pending)
+		failure := aferrors.Coded(aferrors.AFAGT007, "detail", detail)
+		failure.Entry.Message = "{detail}"
+		failure.Entry.NextStep = "No usable checkpoint confirmed. Check the declared inputs and local cache, then start again."
+		if c.SavedPrefixes > 0 {
+			failure.Entry.NextStep = fmt.Sprintf("Checkpoint saved for %d calls. Repeat the same command in the same checkout with unchanged inputs and cache. The engine will resume only if the checkpoint still matches and the fresh copy verifies earlier work.", c.SavedPrefixes)
+		}
+		return failure
+	}
+	return out.stopped
 }
 
 func decisionTarget(root string, m *schema.Manifest, e *Env) (liveTarget, error) {

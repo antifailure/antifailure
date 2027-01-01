@@ -816,6 +816,10 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		Skipped: skipped, Pending: len(frontier) + unverified,
 	}
 	if res.Journey.Pending > 0 {
+		res.Journey.Stopped = parent.Err() != nil && started+resumed > 0
+		if res.Journey.Stopped && plan.DecisionRun != "" && part == nil && storageStop == "" && unverified == 0 && started+resumed < maxJourneyPrefixes {
+			res.Journey.SavedPrefixes = checkpoint.savedPrefixes()
+		}
 		switch {
 		case service && checkpoint == nil:
 			res.Journey.Next = "Could not verify the fresh copy. Repeat to start over."
@@ -867,6 +871,9 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 
 // JourneyCounts distinguishes terminal paths from the calls needed to reach them.
 type JourneyCounts struct {
+	Stopped       bool `json:"-"`
+	SavedPrefixes int  `json:"-"`
+
 	Completed   int           `json:"completed"`
 	Actions     int           `json:"actions"`
 	Generated   int           `json:"generated"`
