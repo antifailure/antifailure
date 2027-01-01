@@ -309,20 +309,17 @@ test('an ios run with no workflows is refused rather than reported as passing', 
   assert.equal(stdout.trim(), '', 'a refused run still emitted a result document');
 });
 
-test('an android run is refused loudly, because no run has ever driven it', async () => {
-  // The scaffold's throw is a TRUE statement and a silent green is not, so a
-  // surface nobody has driven keeps the loud refusal however complete its code
-  // looks. This is what flips when somebody proves android, and it should flip
-  // in the same commit as the run that proves it.
+test('an Android run reaches the driver and names a missing SDK', async () => {
+  const sdk = mkdtempSync(join(tmpdir(), 'af-no-sdk-'));
   const { code, stderr } = await runMain({
     surface: 'android',
     base_url: 'http://unused.invalid',
     mobile: { id: 'dev.antifailure.probe' },
     workflows: [{ name: 'sign in', description: 'Sign in.', expect: ['Welcome'] }],
     personas: [],
-  });
+  }, { ...process.env, ANDROID_HOME: sdk });
   assert.notEqual(code, 0);
-  assert.match(stderr, /not implemented yet|NOT yet proven/);
+  assert.match(stderr, /Android SDK platform-tools/);
 });
 
 test('the addresses that a page check was shown go to the private pipe', { timeout: 120_000 }, async () => {

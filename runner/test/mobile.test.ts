@@ -1,14 +1,10 @@
 // The mobile surfaces: the XML scanner, the two platform normalizers, the
 // accessibility tree to snapshot adapter, and the refusals.
 //
-// The fixtures here are REAL page source, captured from an iOS Simulator and
-// an Android emulator driving examples/mobile-probe, not hand written XML that
-// happens to match what this code expects. That distinction is the whole value
-// of the file: two of the assertions below (the placeholder that reads as a
-// typed value, and the keyboard that reads as application controls) exist
-// because the real tree did something the invented one never would have.
+// The iOS tree is captured. The Android field examples below are synthetic.
 
 import { test } from 'node:test';
+import { checkSetup } from './platform-cases.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,8 +14,8 @@ import { snapshotFrom, type AxNode } from '../src/drivers/ax.ts';
 import { isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName } from '../src/drivers/mobile.ts';
 import { judgeAll } from '../src/workflow.ts';
 import { finalJudgement } from '../src/execute.ts';
-import { driverFor, surfaces } from '../src/drivers/driver.ts';
-import { androidPlatform } from '../src/drivers/android.ts';
+import { driverFor } from '../src/drivers/driver.ts';
+import { androidPlatform, emulatorSerial } from '../src/drivers/android.ts';
 import { iosPlatform, iosTargetFor } from '../src/drivers/ios.ts';
 import type { WebDriverSession } from '../src/drivers/webdriver.ts';
 import { readFileSync } from 'node:fs';
@@ -145,17 +141,7 @@ test('iOS static text reaches the snapshot text so an expectation can be judged 
   assert.match(iosSnapshot().text, /Welcome back/);
 });
 
-// Android, against a captured emulator tree.
-
-/** CONSTRUCTED, not captured, and labelled so deliberately.
- *
- *  The iOS fixture above is a real capture. This one is not: the emulator on
- *  the machine this was written on never finished booting, so no real tree was
- *  ever read from a device. It is built from the attribute set UiAutomator2
- *  documents, and it is the reason the android surface is not claimed as
- *  available. Replace it with a real capture in the same change that proves
- *  the surface, because the iOS capture is what found the defects that
- *  invented XML would never have shown. */
+// Synthetic Android fields cover states the shop does not have.
 const ANDROID_SOURCE = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 <hierarchy rotation="0">
   <android.widget.FrameLayout index="0" package="dev.antifailure.probe" class="android.widget.FrameLayout" text="" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focused="false">
@@ -378,14 +364,10 @@ test('a recording is playable only when it actually carries its index', async ()
 
 // The registry and the refusals.
 
-test('the registry knows the android surface, and android is not claimed as available', () => {
-  assert.deepEqual([...surfaces()].sort(), ['android', 'desktop', 'ios', 'terminal', 'web']);
-  // iOS has been driven end to end against the simulator, so it is available.
+test('the mobile drivers are available', () => {
   assert.equal(driverFor('ios').available, true);
-  // Android has NOT been driven end to end, so it is not claimed, however
-  // complete its code looks. See the note at the top of driver.ts.
-  assert.equal(driverFor('android').available, false);
-  assert.match(driverFor('android').summary, /NOT yet proven/);
+  assert.equal(driverFor('android').available, true);
+  assert.match(driverFor('android').summary, /UiAutomator2/);
 });
 
 test('a mobile run with no Appium server is blocked, never failed', async () => {
@@ -400,8 +382,7 @@ test('a mobile run with no Appium server is blocked, never failed', async () => 
     workflows: [{ name: 'anything', description: 'anything at all', expect: ['something'] }],
   });
   assert.equal(results.length, 1);
-  assert.equal(results[0]!.outcome.verdict, 'blocked');
-  assert.match(results[0]!.outcome.detail, /Appium/);
+  checkSetup(results[0]!.outcome, /Appium/);
 });
 
 test('a mobile run with nothing to drive is refused, never reported as passing', async () => {
@@ -782,4 +763,16 @@ test('a phone screen that loads into something to tap is driven, not judged', as
   } finally {
     server.close();
   }
+});
+
+test('Android picks only a ready emulator and never guesses between two', () => {
+  const phone = { serial: 'phone', state: 'device' };
+  const offline = { serial: 'emulator-5556', state: 'offline' };
+  const ready = { serial: 'emulator-5554', state: 'device' };
+  assert.equal(emulatorSerial([phone, offline]), undefined);
+  assert.throws(() => emulatorSerial([phone, ready], phone.serial), /mobile.device/);
+  assert.equal(emulatorSerial([phone, offline, ready]), ready.serial);
+  const both = [ready, { ...offline, state: 'device' }];
+  assert.throws(() => emulatorSerial(both), /mobile.device/);
+  assert.equal(emulatorSerial(both, offline.serial), offline.serial);
 });

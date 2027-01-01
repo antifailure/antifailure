@@ -33,7 +33,9 @@ interface Phone {
 }
 
 /** phone runs one workflow that presses Pay. */
-async function phone(t: TestContext, platform: MobilePlatform, before: string, at: Phone, press = 'Pay') {
+async function phone(t: TestContext, platform: MobilePlatform, before: string, at: Phone, press = 'Pay', expect = 'The order is on its way') {
+  const clicks: string[] = [];
+  let target = '';
   let pressed = false;
   const asked: unknown[] = [];
   const server = createServer((req, res) => {
@@ -43,8 +45,11 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
         res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ value }));
       if (req.url === '/status') return answer({ ready: true });
       if (req.url === '/session') return answer({ sessionId: 's' });
-      if (req.url === '/session/s/element') return answer({ 'element-6066-11e4-a52e-4f735466cecf': 'pay' });
-      if (req.url === '/session/s/element/pay/click') { pressed = true; return answer(null); }
+      if (req.url === '/session/s/element') {
+        target = JSON.parse(body).value;
+        return answer({ 'element-6066-11e4-a52e-4f735466cecf': 'pay' });
+      }
+      if (req.url === '/session/s/element/pay/click') { clicks.push(target); pressed = true; return answer(null); }
       if (req.url === '/session/s/source') {
         if (!pressed) return answer(before);
         return at.after.error ? answer({ error: 'unknown error', message: at.after.error }, 500) : answer(at.after.source);
@@ -65,9 +70,9 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
     serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
     artifacts: mkdtempSync(join(tmpdir(), 'af-mob-crash-')),
     settle: { budgetMs: 200, quietMs: 10 },
-    workflows: [{ name: 'pay', description: `Press ${press} and see the order.`, expect: ['The order is on its way'] }],
+    workflows: [{ name: 'pay', description: `Press ${press} and see the order.`, expect: [expect] }],
   });
-  return { ...r!.outcome, asked };
+  return { ...r!.outcome, asked, clicks };
 }
 
 const ios = iosPlatform({ udid: 'U', bundleId: 'com.example.shop' });
@@ -111,5 +116,23 @@ test('an app that starts again, or was asked to, has not crashed', async (t) => 
   for (const press of ['Restart to update', 'Save and exit', 'Log out']) {
     const asked = await phone(t, android, ANDROID(press), { after: { source: ANDROID('Phone') }, state: 1 }, press);
     assert.notEqual(asked.verdict, 'fail', `${press}: ${asked.detail}`);
+  }
+});
+
+test('Android presses the named button once even when the shop stays on screen', async t => {
+  // UiAutomator2 on Android 11, reduced to the shop buttons.
+  const shop = `<hierarchy>
+  <android.widget.Button class="android.widget.Button" text="Add another" clickable="true" enabled="true" />
+  <android.widget.Button class="android.widget.Button" text="Apply coupon" clickable="true" enabled="true" />
+  <android.widget.Button class="android.widget.Button" text="Choose pickup" clickable="true" enabled="true" />
+  <android.widget.Button class="android.widget.Button" text="Place order" clickable="true" enabled="true" />
+  <android.widget.Button class="android.widget.Button" text="Cancel order" clickable="true" enabled="true" />
+</hierarchy>`;
+  for (const label of ['Add another', 'Cancel order', 'Place order']) {
+    const result = await phone(t, android, shop, { after: { source: shop }, state: 4 }, label, '"Receipt"');
+    assert.equal(result.verdict, 'fail');
+    assert.ok(result.reproduction.includes('Press ' + label));
+    assert.match(result.detail, /"Receipt" was not found/);
+    assert.deepEqual(result.clicks, [android.locator(label).value]);
   }
 });

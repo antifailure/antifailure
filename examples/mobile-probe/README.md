@@ -13,10 +13,7 @@ app installs and launches, the accessibility tree comes back, a control is found
 by its accessible name, text is typed, a button is pressed, and the verdict is
 what it should be.
 
-The iOS half has been driven this way. The Android half builds and installs and
-has NOT been driven end to end, which is why the `android` surface is not marked
-available in `runner/src/drivers/driver.ts`. Driving it is what that flag is
-waiting on.
+The Android app also has a [shop for the emulator checks](#check-the-android-shop-on-an-emulator).
 
 ## What it shows
 
@@ -81,7 +78,7 @@ appium server --port 4723
 
 Then a job document naming the `ios` or `android` surface drives it. The
 `mobile` block says which device and which application; leaving the device out
-picks the booted simulator, or the attached Android device.
+picks the booted simulator, or the only running Android emulator.
 
 ```json
 {
@@ -97,3 +94,48 @@ picks the booted simulator, or the attached Android device.
 The first iOS run on a machine builds WebDriverAgent with `xcodebuild`, which
 takes minutes. Later runs reuse the build and take seconds. The driver's default
 timeout allows for it, because a short one reads exactly like a broken driver.
+
+## Check the Android shop on an emulator
+
+Use a disposable emulator, not a personal phone. The probe has no accounts,
+payments or database. Each button replaces the shop with a receipt. A switch
+on the test activity makes it show the wrong receipt after the same press.
+For example, **Place order** should show **Orders: 1**, not **Orders: 2**.
+
+Start Appium with UiAutomator2 on localhost port 4723. Set `ANDROID_HOME` to
+the SDK folder and put its platform tools on your path. With the emulator
+running, start in the repository root:
+
+```sh
+adb devices
+export ANDROID_SERIAL=emulator-5554  # use the serial from adb devices
+bash examples/mobile-probe/android/build.sh
+adb install examples/mobile-probe/android/build/probe.apk
+cd runner
+npm ci
+node --test test/android-emulator.ts
+node --test --test-name-pattern='no Appium server' test/mobile.test.ts
+```
+
+Each build signs the probe with a fresh key. If you rebuilt it, remove the
+old copy from the test emulator with `adb uninstall dev.antifailure.probe`
+before installing. This deletes the probe's data.
+
+The first test runs the same ten cases as the web test in three rounds.
+Each case restarts the app and opens the shop. Only setup uses adb to pick
+the version. Appium finds and presses the button by name. The test checks
+the reported step and the receipt, so a missing button cannot count as a
+caught bug. A correct run has 15 passes and 15 expected failures. The test
+prints the folder for any videos the emulator could record. The second test
+points to a port without Appium and checks for a blocked result.
+
+| Check | Written Android tests | Automatic discovery |
+| --- | --- | --- |
+| Find actions | Read the button names and press the requested one. | Not tested. |
+| Try alternatives | No other route is tried. | Not tested. |
+| Detect a problem | Check the exact receipt text. | Not tested. |
+| Explain it | Report the button and missing text. | Not tested. |
+| Replay it | Run the same case from a fresh shop and flag changes. | Not tested. |
+
+The Android driver runs written workflows. It does not explore an app from
+a goal or check what the shop saved in a database.

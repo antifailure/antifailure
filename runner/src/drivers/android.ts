@@ -1,4 +1,4 @@
-// The Android driver: drives an app on an emulator or a connected device
+// The Android driver: drives an app on an emulator
 // through its view hierarchy.
 //
 // An Android view hierarchy IS an accessibility tree: it is what TalkBack
@@ -32,15 +32,10 @@ import type { Locator, WebDriverSession } from './webdriver.ts';
 const run = promisify(execFile);
 
 export const android: SurfaceDriver = {
-  // false because no run has driven an application with this code end to end,
-  // not because the code is missing. `available` is a claim that a driver HAS
-  // BEEN DRIVEN, and the registry in driver.ts says the same thing; a test
-  // compares the two, because this declaration disagreeing with the registry
-  // is a claim nothing enforces until something reads this one.
   surface: 'android',
-  available: false,
+  available: true,
   summary:
-    'Drives an Android app on an emulator or a connected device through its view hierarchy, ' +
+    'Drives an Android app on an emulator through its view hierarchy, ' +
     'with Appium\'s UiAutomator2 driver. Needs an Android SDK and an Appium server with the ' +
     'uiautomator2 driver installed.',
 };
@@ -167,6 +162,22 @@ export async function devices(): Promise<readonly { serial: string; state: strin
     .sort((a, b) => (a.state === 'device' ? -1 : 0) - (b.state === 'device' ? -1 : 0));
 }
 
+const EMULATOR = /^emulator-\d+$/;
+
+export function emulatorSerial(
+  attached: Awaited<ReturnType<typeof devices>>, requested?: string,
+): string | undefined {
+  // Never install a repository's APK on a phone plugged into the host.
+  const ready = attached.filter(d => d.state === 'device' && EMULATOR.test(d.serial));
+  if (requested && !ready.some(d => d.serial === requested)) {
+    throw new Error('Start the Android emulator named by mobile.device. Check its serial with adb devices.');
+  }
+  if (!requested && ready.length > 1) {
+    throw new Error('Several Android emulators are running. Choose one with mobile.device.');
+  }
+  return requested ?? ready[0]?.serial;
+}
+
 /** avds lists the emulator images this machine can boot. */
 export async function avds(): Promise<readonly string[]> {
   const { stdout } = await run(join(sdkRoot(), 'emulator', 'emulator'), ['-list-avds']);
@@ -236,7 +247,7 @@ export async function bootEmulator(
   let serial: string | undefined;
   while (Date.now() < deadline) {
     if (!serial) {
-      serial = (await devices()).map((d) => d.serial).find((s) => !before.has(s));
+      serial = (await devices()).map(d => d.serial).find(s => EMULATOR.test(s) && !before.has(s));
     }
     if (serial) {
       if (await packageManagerReady(serial)) return serial;

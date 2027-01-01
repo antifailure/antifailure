@@ -16,7 +16,7 @@
 // thing on a web page and in an app, and the report does not have to explain
 // which surface produced which kind of verdict.
 
-import { judgeAll, DeterministicPlanner, freshIdentity, anchored,
+import { judgeAll, DeterministicPlanner, freshIdentity, anchored, namedControls,
   type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
 import { stays, finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
@@ -247,7 +247,19 @@ async function runOneMobile(
     let snapshot = (await patience.first(read)).snapshot;
 
     for (let step = 0; step < limit; step += 1) {
-      const action = await planner.next(workflow, snapshot, history);
+      // Android can still show the old buttons while a press takes effect.
+      // Prefer the requested action to a generic one like Place order, and
+      // let the screen settle instead of submitting the same action twice.
+      let choices = snapshot;
+      if (platform.surface === 'android' && !job.planner) {
+        const named = namedControls(workflow, snapshot);
+        if (named.length) {
+          const controls = named.filter(label => !history.some(
+            a => a.kind === 'click' && a.control.test(label)));
+          choices = { ...snapshot, controls };
+        }
+      }
+      const action = await planner.next(workflow, choices, history);
       history.push(action);
 
       if (action.kind === 'done') {
@@ -283,7 +295,9 @@ async function runOneMobile(
           snapshot = settled.snapshot;
           continue;
         }
-        stopped = withSettling(finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
+        const why = platform.surface === 'android' && pressed
+          ? `The last button pressed was "${pressed}".` : action.why;
+        stopped = withSettling(finalJudgement(workflow, settled.snapshot, why, steps), settled);
         break;
       }
 
@@ -385,7 +399,9 @@ async function runOneMobile(
   sink.agent(desc, 'ended', classified.verdict);
   return {
     workflow: workflow.name,
-    outcome: classified,
+    outcome: platform.surface === 'android' && classified.verdict === 'fail'
+      ? { ...classified, reproduction: [...steps.filter(step => !step.startsWith('Type ')), classified.detail] }
+      : classified,
     steps,
     evidence: { console: [], failed: [], ...(video ? { video } : {}) },
     durationMs: Date.now() - started,

@@ -33,7 +33,7 @@ import { runDesktop } from './drivers/desktop.ts';
 import { runMobile, type MobilePlatform } from './drivers/mobile.ts';
 import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './drivers/ios.ts';
 import {
-  androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent,
+  androidPlatform, avds, bootEmulator, devices, emulatorSerial, installApk, toolsPresent,
 } from './drivers/android.ts';
 import { gateAnswer, useGate } from './gate.ts';
 import { openAsOthers, type OthersReport } from './others.ts';
@@ -100,7 +100,7 @@ async function mobilePlatformFor(
     );
   }
 
-  let serial = doc.device ?? (await devices()).find((d) => d.state === 'device')?.serial;
+  let serial = emulatorSerial(await devices(), doc.device);
   if (!serial) {
     // Nothing attached, so boot one. Named by the job, or the only one
     // installed: a machine with a single emulator image does not need to be
@@ -109,11 +109,11 @@ async function mobilePlatformFor(
     const avd = doc.avd ?? (available.length === 1 ? available[0] : undefined);
     if (!avd) {
       throw new Error(
-        'no Android device or emulator is attached' +
+        'no Android emulator is running' +
         (available.length === 0
           ? ', and this machine has no emulator images to boot. Create one with avdmanager.'
           : `, and this machine has several images to choose from (${available.join(', ')}). ` +
-            'Name one with mobile.avd, or attach a device.'),
+            'Start the emulator you want to use.'),
       );
     }
     serial = await bootEmulator(avd);
