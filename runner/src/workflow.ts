@@ -75,7 +75,7 @@ export type Action =
    *  decisions: typing an answer and agreeing to a term are not the same act
    *  even when they are the same element to a selector. */
   | { readonly kind: 'check'; readonly field: RegExp; readonly why: string }
-  | { readonly kind: 'click'; readonly control: RegExp; readonly why: string }
+  | { readonly kind: 'click'; readonly control: RegExp; readonly linkOnly?: boolean; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
   | { readonly kind: 'stuck'; readonly why: string };

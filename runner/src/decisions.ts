@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { anchored, answerFor, namedControls, quotedParts, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
+import { anchored, answerFor, meetsAll, namedControls, quotedParts, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
 
 // Local to one workflow and agent. Keep neither page text nor answers. A
 // retry can repeat a choice, never a typed identity or a previous verdict.
@@ -19,13 +19,16 @@ export class ActionTree {
       return { kind: 'stuck', why: 'The form did not change after submission. Do not send it twice.' };
     }
 
-    const choice = await rules.next(task, page, history);
     const named = namedControls(task, page);
     if ((page.status ?? 0) >= 500) {
-      if (choice.kind === 'click' && named.some((name) =>
-        page.recoveryLinks?.includes(name) && choice.control.test(name))) return choice;
+      const link = named.find((name) => page.recoveryLinks?.includes(name) &&
+        !history.some((step) => step.kind === 'click' && step.control.test(name)));
+      if (link && !meetsAll(task.expect, page.text)) {
+        return { kind: 'click', control: anchored(link), linkOnly: true, why: 'Follow the link named in the task.' };
+      }
       return { kind: 'stuck', why: 'The server returned an error and there is no clear link to follow.' };
     }
+    const choice = await rules.next(task, page, history);
     let action = choice;
     if (choice.kind !== 'done' && prior?.state === state && prior.control &&
         page.controls.filter((name) => prior.control!.test(name)).length === 1) {
