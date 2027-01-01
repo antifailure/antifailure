@@ -786,8 +786,8 @@ func (r Run) Headline() string {
 		// The count rather than the first title, because a warning headline
 		// naming one of four findings reads as though there were one.
 		with := r.withWarnings()
-		if asked := len(r.asked()); warns == 0 && asked > 0 {
-			with = ", with " + plural(asked, "question to answer", "questions to answer")
+		if asked := len(r.asked()); len(r.warnings()) == 0 && asked > 0 {
+			with = ", with " + plural(asked, "question to answer", "questions to answer") + "."
 		}
 		if len(r.Workflows) == 0 && !r.checksStandIn() {
 			return "No tasks ran" + with
