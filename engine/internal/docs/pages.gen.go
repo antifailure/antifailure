@@ -12056,6 +12056,32 @@ outside a Git checkout the engine may be unable to list files for a
 repository check. Read the missing evidence in the report before deciding
 whether another run can help.
 
+### Follow delivery on the same copy
+
+The receipt example uses a PostgreSQL queue. The order handler commits
+synthetic order 37 and adds pending work for that order. A late retry
+adds a second item for the same order. The engine runs the declared
+service checks in order, so the receipt check can finish recovery before
+the delivery check starts.
+
+For a local Docker PostgreSQL copy, end a service check's arguments with
+` + "`" + `--af-follow-outbox --af-journey-v1` + "`" + `. Expose a view named
+` + "`" + `public.af_delivery_state` + "`" + ` with exactly one source row. Return a stable
+synthetic integer ` + "`" + `slot` + "`" + ` from 1 through 65535 and the ` + "`" + `pending` + "`" + ` and
+` + "`" + `delivered` + "`" + ` counts for that same slot. Use a test slot, never a customer
+identifier. The engine queries the view directly in a read-only
+transaction. It calls the service command with ` + "`" + `deliver SLOT` + "`" + ` for one
+pending item, then reads the view again. The command must process one
+item and wait for the result. Zero pending items leads to inspection
+without another delivery. One delivery is required. A different source,
+missing delivery or duplicate fails. An unreadable or ambiguous source,
+stalled queue or remaining work after 64 actions blocks the check.
+
+The decision file stores counts and a fingerprint of the slot. Replay
+rebuilds the copy and repeats the decisions. The view defines which
+queue and consumer the engine observes. Separate Redis probes have no
+implicit link to browser orders.
+
 ### Local checkout measurements
 
 At revision ` + "`" + `8d9ed8c3` + "`" + `, the checkout benchmark ran Chromium, a local

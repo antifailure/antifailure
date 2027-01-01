@@ -57,7 +57,16 @@ with tempfile.TemporaryDirectory() as directory:
             if case == "blind":
                 assert data["verdict"] == "blocked"
             steps = [s for s in data["follow"] if s["action"].startswith("order-receipt:")]
-            print(data["state"], steps, flush=True)
+            delivery = [s for s in data["follow"] if s["action"].startswith("order-delivery:")]
+            print(data["state"], steps, delivery, flush=True)
+            if case in ("working", "short"):
+                count = 2 if case == "short" else 1
+                assert [s["action"] for s in delivery] == ["order-delivery: deliver"] * count + ["order-delivery: inspect-worker"]
+                assert f"pending={count} delivered=0" in delivery[0]["why"]
+                assert f"pending=0 delivered={count}" in delivery[-1]["why"]
+                assert "duplicate delivery" in delivery[-1]["why"] if count == 2 else "(pass)" in delivery[-1]["why"]
+                assert "direct PostgreSQL" in delivery[-1]["why"]
+                assert "slot=37" not in path.read_text()
             if case == "short":
                 assert any("POST 504" in event for event in data["browser"]), data["browser"]
                 assert "no-row" in steps[0]["why"] and "committed" in steps[0]["why"]

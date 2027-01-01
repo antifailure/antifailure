@@ -82,6 +82,7 @@ func FromSchema(c schema.Check) Spec {
 
 // Result is the outcome of one check.
 type Result struct {
+	DirectOutbox     bool `json:",omitempty"`
 	DeliveryRequired bool `json:",omitempty"`
 	Timeline         []Step
 	Name             string
@@ -153,6 +154,7 @@ type ServiceExecer interface {
 
 // Runner runs checks against a repository.
 type Runner struct {
+	ReadOutbox func(context.Context) (Outbox, error)
 	// Root is the repository root. Every check's working directory must resolve
 	// inside it.
 	Root string
@@ -284,6 +286,8 @@ func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result 
 		switch {
 		case ctx.Err() != nil:
 			result = r.finish(s, outcome{blocked: "was not run: " + ctx.Err().Error()}, r.now())
+		case FollowsOutbox(s.Args):
+			result = r.followOutbox(ctx, s)
 		case IsJourney(s.Args):
 			r.NoCache = previous
 			result = r.journey(ctx, s, p)
