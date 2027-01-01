@@ -279,7 +279,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	var pathErr error
 	var copies *copyProgress
 	selection := plan.pathSelection
-	if selection != nil && selection.Collect && !blockedDelivery(out.Checks) {
+	// Compare discovery itself when the browser or expected write failed.
+	// Only a verified starting state can be repeated for isolated deliveries.
+	if selection != nil && selection.Collect && !blockedDelivery(out.Checks) && browserAnchor(out.Test) != "" && copyDataPresent(out, m) {
 		copies = &copyProgress{Pending: len(selection.Endings), Next: "Finish service exploration before confirming routes."}
 		if !pending {
 			var key string
