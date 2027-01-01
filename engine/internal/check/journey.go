@@ -15,9 +15,10 @@ import (
 // one observation per prefix, including the empty prefix. Never trust a
 // reconstructed state to be the one from which we selected an action.
 type observation struct {
-	Facts   []string `json:"facts"`
-	Offers  []string `json:"offers"`
-	Verdict string   `json:"verdict"`
+	ReadyActors []readyActor `json:"readyActors,omitempty"`
+	Facts       []string     `json:"facts"`
+	Offers      []string     `json:"offers"`
+	Verdict     string       `json:"verdict"`
 	// Synthetic slot numbers, never customer identifiers. The adapter owns
 	// their meanings and must keep the mapping stable across fresh copies.
 	State      map[string]uint16 `json:"state,omitempty"`
@@ -31,10 +32,10 @@ type branch struct {
 	turn   int
 }
 
-// This order is also the tie breaker. Only these literals may enter argv
+// This order is also the tie breaker. Only these literals or generated actor turns may enter argv
 // or a report. A reply cannot supply a shell command or a customer value.
 var actions = strings.Fields("inspect-write inspect-order inspect-worker inspect-payment inspect-views inspect-history retry deliver-duplicate advance-clock recover reload submit deliver save reserve-first reserve-second wait")
-var facts = strings.Fields("ready synthetic local row-present no-row timeout accepted committed missing duplicate single pending ordered reordered delayed delivered saved unchanged unavailable reserved rejected consistent inconsistent late recovered paid notified patient impatient simulate-pending")
+var facts = strings.Fields("ready synthetic local row-present no-row timeout accepted committed missing duplicate single pending ordered reordered delayed delivered saved unchanged unavailable reserved rejected consistent inconsistent late recovered paid notified patient impatient simulate-pending simulate-contention")
 
 // Keep built-in evidence rules first. Projects can bind additional
 // transitions to stable slots without exposing their labels or changing Go.
@@ -47,10 +48,13 @@ func actionOrder() []string {
 }
 
 var orderedActions = actionOrder()
-var stateFields = strings.Fields("actor permission goal personality tick pending seed response rule service job revision posts retries rows")
+var stateFields = strings.Fields("actor permission goal personality tick pending seed response rule service job revision posts retries rows owner")
 
 func (o observation) summary() string {
 	parts := slices.Clone(o.Facts)
+	for _, a := range o.ReadyActors {
+		parts = append(parts, fmt.Sprintf("actor=%d permitted=%t", a.Actor, a.Permitted))
+	}
 	for _, field := range stateFields {
 		if value, ok := o.State[field]; ok {
 			parts = append(parts, fmt.Sprintf("%s=%d", field, value))
@@ -127,6 +131,12 @@ func (o observation) valid() bool {
 	if len(o.Facts) == 0 || !validTokens(o.Facts, facts) || !validTokens(o.Offers, orderedActions) {
 		return false
 	}
+	if slices.Contains(o.Facts, contention) {
+		return len(o.Offers) == 0 && o.Verdict == "" && len(o.ReadyActors) <= 3
+	}
+	if len(o.ReadyActors) > 0 {
+		return false
+	}
 	if slices.Contains(o.Facts, "simulate-pending") {
 		_, permission := o.State["permission"]
 		return len(o.Facts) == 3 && slices.Contains(o.Facts, "pending") && slices.Contains(o.Facts, "unavailable") &&
@@ -164,7 +174,7 @@ func observe(body string, b branch) ([]observation, string) {
 			prev := b.before[i]
 			if (prev.RowEvents == nil) != (o.RowEvents == nil) || (prev.PostEvents == nil) != (o.PostEvents == nil) ||
 				!slices.Equal(prev.RowEvents, o.RowEvents) || !slices.Equal(prev.PostEvents, o.PostEvents) ||
-				!maps.Equal(prev.State, o.State) || prev.Verdict != o.Verdict || !slices.Equal(prev.Facts, o.Facts) || !slices.Equal(prev.Offers, o.Offers) {
+				!slices.Equal(prev.ReadyActors, o.ReadyActors) || !maps.Equal(prev.State, o.State) || prev.Verdict != o.Verdict || !slices.Equal(prev.Facts, o.Facts) || !slices.Equal(prev.Offers, o.Offers) {
 				return nil, fmt.Sprintf("copy changed at step %d", i)
 			}
 		}
@@ -184,6 +194,13 @@ func (o observation) availableActions() []string {
 // Rules restrict the available actions using evidence across the entire prefix.
 func nextActions(history []observation) ([]string, string) {
 	current := history[len(history)-1]
+	if slices.Contains(current.Facts, contention) {
+		turns := remainingTurns(history)
+		if turns[0] == "inspect-views" {
+			return turns, "all actors have replied, so compare their results with the saved owner"
+		}
+		return turns, "try each permitted actor who has not acted"
+	}
 	has := func(fact string) bool { return slices.Contains(current.Facts, fact) }
 	if has("simulate-pending") {
 		if !slices.Contains(history[0].Facts, "synthetic") || slices.Contains(history[0].Facts, "local") {
@@ -503,11 +520,18 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			}
 		}
 		current := history[len(b.path)]
+		var assessment string
+		if slices.Contains(history[0].Facts, contention) || slices.Contains(current.Facts, contention) {
+			current, assessment = assessContention(history, b.path)
+		}
 		label := "Start copy"
 		if len(b.path) > 0 {
 			label = strings.Join(b.path, " / ")
 		}
 		evidence := "adapter-reported effects, " + current.summary()
+		if assessment != "" {
+			evidence += ". " + assessment
+		}
 		if expected > 0 && current.Verdict != "" {
 			var why string
 			current.Verdict, why = current.once(int(expected))
@@ -558,7 +582,9 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				break // A validated stop must occupy its checkpoint slot.
 			}
 			res.Timeline[len(res.Timeline)-1].Why += ". Next " + strings.Join(next, ", ") + " because " + reason
-			skipped += len(current.availableActions()) - len(next)
+			if !slices.Contains(current.Facts, contention) {
+				skipped += len(current.availableActions()) - len(next)
+			}
 			generated += len(next)
 			for _, action := range next {
 				distinct[action] = true
