@@ -113,3 +113,8 @@ func TestOverlapRequiresLocalContention(t *testing.T) {
 	verdict, _ = unavailable.assess(make([]observation, 4), observation{Verdict: VerdictFail})
 	require.Equal(t, VerdictFail, verdict)
 }
+
+func TestOverlapWaitDirection(t *testing.T) {
+	require.Contains(t, overlapSQL, "a.pid=ANY(pg_blocking_pids(b.pid))")
+	require.Contains(t, overlapSQL, "b.pid=ANY(pg_blocking_pids(a.pid))")
+}

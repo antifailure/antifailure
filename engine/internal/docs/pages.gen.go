@@ -12188,6 +12188,19 @@ uses nor changes the checkpoint. Use only trusted local adapters with
 synthetic data. The file contains action names, fingerprints and the path
 result, not the adapter command or its output.
 
+A copied web task can also save one path. Select one local web workflow,
+one service journey and all its PostgreSQL delivery checks on the same
+service. Block or mock outside calls. Use app scope or a named feature.
+The default change scope requires a manifest at the Git root and a change
+owned entirely by that service, with no other required checks. Keep the
+same baseline and working tree, and save both files outside the repository.
+
+The recording first runs the full selection. It then repeats the chosen
+ending on a fresh copy to check its own browser actions, saved data and
+delivery results. A replay of the path runs only that choice. A replay of
+the full decisions still checks the other choices. Missing evidence prevents
+confirmation. The stored recipient check covers local records only.
+
 To require two simultaneous PostgreSQL writers, use a local host adapter
 with two permitted actors and end its arguments with
 ` + "`" + `--af-require-overlap --af-journey-v1` + "`" + `. Set ` + "`" + `AF_OVERLAP_PGDIR` + "`" + ` to the

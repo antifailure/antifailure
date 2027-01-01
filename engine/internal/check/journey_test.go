@@ -840,3 +840,27 @@ func TestRecoveryNotificationBeforeOverwrite(t *testing.T) {
 		}
 	}
 }
+
+type separateOrders struct{ recoveryService }
+
+func (s *separateOrders) Exec(ctx context.Context, service string, argv []string, dir string, timeout time.Duration) (ExecResult, error) {
+	result, err := s.recoveryService.Exec(ctx, service, argv, dir, timeout)
+	result.Output = strings.Replace(result.Output, `["submit"]`, `["submit","save"]`, 1)
+	return result, err
+}
+
+func TestRecoveryNotificationPerOrder(t *testing.T) {
+	service := &separateOrders{recoveryService{personality: "1"}}
+	read := func(context.Context) (Outbox, error) {
+		id := int64(37)
+		if len(service.path) > 0 && service.path[0] == "save" {
+			id++
+		}
+		n := Notification{Intended: "original", Actual: "original", Order: &id, Count: 1}
+		return Outbox{Slot: uint16(id), Delivered: 1, Notification: &n}, nil
+	}
+	r := Runner{Root: t.TempDir(), Service: service, ReadNotification: read}
+	got := r.journey(t.Context(), Spec{Name: "bank", Service: "web", Command: "inspect", Args: []string{"--af-journey-v1"}, Timeout: time.Minute}, Plan{verifyNotifications: true})
+	require.Equal(t, VerdictPass, got.Verdict, got.Detail)
+	require.Equal(t, 4, got.Journey.Completed)
+}

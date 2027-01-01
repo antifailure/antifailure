@@ -729,3 +729,8 @@ test('a named dropdown requires an explicit option', async () => {
   assert.equal(choice.value, 'France');
   assert.equal(choice.formIndex, 1);
 });
+
+test('an unquoted expected failure can appear beside a separate quoted action', () => {
+  const task = { ...review, expect: ['Network error "Retry"'] };
+  assert.equal(newPlatformError(task, page({ text: 'Network error.\nRetry' }), page()), false);
+});

@@ -113,7 +113,7 @@ SELECT CASE
    AND a.backend_xid<>b.backend_xid)
  THEN CASE WHEN EXISTS (SELECT FROM sessions a, sessions b
    WHERE a.application_name=:'first' AND b.application_name=:'second'
-   AND a.pid=ANY(pg_blocking_pids(b.pid))) THEN 'wait' ELSE 'both' END
+   AND (a.pid=ANY(pg_blocking_pids(b.pid)) OR b.pid=ANY(pg_blocking_pids(a.pid)))) THEN 'wait' ELSE 'both' END
  WHEN (SELECT count(DISTINCT pid) FROM writers)=1 THEN 'one'
  ELSE 'unknown' END;
 `
