@@ -37,6 +37,9 @@ func TestDecisionFileSameScreenMissingWrite(t *testing.T) {
 		require.NoError(t, err)
 		return f
 	}
+	out.Plan.Only = []string{private, "missing"}
+	require.Equal(t, report.VerdictBlocked, record().Verdict)
+	out.Plan.Only = []string{private}
 	path := filepath.Join(t.TempDir(), "run.json")
 	f := record()
 	require.NoError(t, f.write(path))
