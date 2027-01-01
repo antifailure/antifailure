@@ -384,6 +384,9 @@ async function runOneMobile(
   } catch (err) {
     outcome = { cause: 'runner-failure', detail: err instanceof Error ? err.message : String(err) };
   }
+  if (expired()) {
+    outcome = { cause: 'budget-exhausted', detail: `Android reached its budget.duration of ${budget} ms.` };
+  }
   try {
     // A phone whose application crashed shows its home screen, so what comes of it is
     // nothing to press or an error of the driver's, and neither says crash. The driver
@@ -404,9 +407,6 @@ async function runOneMobile(
     if (session) await session.quit();
   }
 
-  if (expired()) {
-    outcome = { cause: 'budget-exhausted', detail: `Android reached its budget.duration of ${budget} ms.` };
-  }
   const attempt: Attempt = {
     cause: outcome.cause,
     detail: outcome.detail,

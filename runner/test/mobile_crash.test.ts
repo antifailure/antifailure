@@ -31,6 +31,7 @@ interface Phone {
   /** back is at which question the app runs again. */
   readonly back?: number;
   readonly maxMs?: number;
+  readonly slowQuit?: boolean;
 }
 
 /** phone runs one workflow that presses Pay. */
@@ -45,7 +46,8 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
       const answer = (value: unknown, status = 200) =>
         res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ value }));
       if (req.url === '/status') return answer({ ready: true });
-      if (req.url === '/session' && at.maxMs) return setTimeout(() => answer({ sessionId: 's' }), 150);
+      if (req.url === '/session/s' && at.slowQuit) return setTimeout(() => answer(null), 600);
+      if (req.url === '/session' && at.maxMs && !at.slowQuit) return setTimeout(() => answer({ sessionId: 's' }), 150);
       if (req.url === '/session') return answer({ sessionId: 's' });
       if (req.url === '/session/s/element') {
         target = JSON.parse(body).value;
@@ -156,4 +158,12 @@ test('Android blocks a slow session instead of accepting a late result', async t
   assert.equal(result.verdict, 'blocked');
   assert.equal(result.cause, 'budget-exhausted');
   assert.deepEqual(result.clicks, []);
+});
+
+test('a slow Android session close cannot hide a wrong receipt', async t => {
+  const result = await phone(t, android, ANDROID('Place order'), {
+    after: { source: ANDROID('Orders: 2') }, state: 4, maxMs: 500, slowQuit: true,
+  }, 'Place order', '"Orders: 1"');
+  assert.equal(result.verdict, 'fail');
+  assert.equal(result.cause, 'expectation-not-met');
 });
