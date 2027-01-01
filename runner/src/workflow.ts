@@ -559,8 +559,13 @@ export function answerFor(workflow: Workflow, field: string): string | undefined
 export function goalChoice(label: string, page: Snapshot, history: readonly Action[]): Action | undefined {
   if (history.length) return { kind: 'done', why: 'Observed the result of the approved choice.' };
   const control = anchored(label);
-  if (page.ambiguous?.some(name => control.test(name)) || page.controls.filter(name => control.test(name)).length !== 1) return undefined;
+  if (!uniqueControl(page, control)) return undefined;
   return { kind: 'click', control, why: 'The opening screen offers the approved choice.' };
+}
+
+export function uniqueControl(page: Snapshot, control: RegExp): boolean {
+  return !page.ambiguous?.some(name => control.test(name))
+    && page.controls.filter(name => control.test(name)).length === 1;
 }
 
 export function anchored(name: string): RegExp {

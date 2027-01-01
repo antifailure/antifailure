@@ -155,7 +155,9 @@ export class DecisionPath {
 
   screen(page: Snapshot): boolean {
     // Keep the full screen out of the trace, including URLs and form values.
-    return this.#note(`screen ${fingerprint(JSON.stringify([route(page.url), page.title, page.text]))}`);
+    const state = [route(page.url), page.title, page.text];
+    if (page.ambiguous?.length) state.push(JSON.stringify(page.ambiguous));
+    return this.#note(`screen ${fingerprint(JSON.stringify(state))}`);
   }
 
   choose(action: Action, page?: Snapshot): boolean {

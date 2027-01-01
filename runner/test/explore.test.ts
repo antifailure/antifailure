@@ -290,7 +290,7 @@ test('a goal that is never visible is reported, and one that is is not', async (
   const arrives = new Site({
     '/': { title: 'Home', text: 'Home.', controls: ['Plans'], links: { Plans: '/plans' } },
     '/plans': {
-      title: 'Plans', text: 'Upgrade the workspace to the paid plan. Done.',
+      title: 'Plans', text: 'Upgrade the workspace to the paid plan. Done.', controls: ['Delivery'],
     },
   }, clock);
 
@@ -300,6 +300,7 @@ test('a goal that is never visible is reported, and one that is is not', async (
 
   const reached = await pursue(goal(), arrives, clock);
   assert.equal(reached.explorer.reached, true);
+  assert.ok(reached.explorer.missing.includes('Visible choices left untried across visited pages: 1.'));
   assert.ok(!kinds(reached.explorer.findings).includes('goal_unreached'));
 });
 
@@ -1115,4 +1116,40 @@ test('five discovered actions compare private receipts without declaring an expe
     assert.match(actual.at(-1)!, /^screen /);
     assert.notEqual(actual.at(-1), saved[actual.length - 1]);
   }
+});
+
+test('discovery stops before input on a duplicate Pay label', async () => {
+  async function visit(duplicate: boolean, expected?: readonly string[]) {
+    const path = new DecisionPath(expected);
+    const clock = new FakeClock();
+    const site = new Site({ '/': { title: 'Shop', text: 'Choose', controls: ['Pay'] } }, clock);
+    const read = site.snapshot.bind(site);
+    site.snapshot = async () => ({ ...await read(), ambiguous: duplicate ? ['Pay'] : [] });
+    let clicks = 0;
+    site.click = async () => { clicks++; };
+    const result = await pursue(goal(), site, clock, undefined, [], path);
+    if (duplicate) {
+      assert.ok(result.blocked);
+      assert.equal(result.taken, 0);
+      assert.equal(result.explorer.reached, false);
+    }
+    assert.equal(clicks, duplicate ? 0 : 1);
+    return path;
+  }
+  const single = await visit(false);
+  const duplicate = await visit(true);
+  assert.ok((await visit(true, single.events)).different);
+  assert.deepEqual((await visit(true, duplicate.events)).events, duplicate.events);
+});
+
+test('matching the goal words still reports untried choices', async () => {
+  const pages = {
+    start: { url: BASE + '/', controls: ['Delivery'], text: 'Upgrade the workspace to the paid plan.' },
+  };
+  const [result] = await explore({
+    baseURL: BASE, artifacts: '/nowhere', personas: [], goals: [goal()],
+    open: async () => new SiteSession({ pages }).asSession(),
+  });
+  assert.match(result!.outcome.detail, /matched the goal words on screen/);
+  assert.match(result!.outcome.detail, /left untried across visited pages: 1/);
 });
