@@ -870,6 +870,8 @@ test('Electron shop: five working and five broken flows, three times', async t =
         assert.ok(steps.some(step => step.includes(item.action)), steps.join('\n'));
         if (item.injectBug) {
           const replay = outcome.reproduction.join('\n');
+          assert.match(replay, /AF_BASE_URL/);
+          assert.ok(!replay.includes(baseURL));
           assert.ok(replay.includes(item.action) && replay.includes(item.expected), replay);
         }
       });
