@@ -923,12 +923,15 @@ async function driveOnAScreen(
     return [...shown.slice(1), current].map((text, frame) => {
       // A redraw can scroll a receipt without producing another one.
       const previous = new Map<string, number>();
-      for (const row of shown[frame]!.split('\n')) {
+      const rows = text.split('\n');
+      const prior = shown[frame]!.split('\n').map(row => row.trim());
+      // Reserve stationary rows before matching any that scrolled.
+      prior.forEach((key, index) => {
+        if (key && key !== rows[index]?.trim()) previous.set(key, (previous.get(key) ?? 0) + 1);
+      });
+      return rows.map((row, index) => {
         const key = row.trim();
-        previous.set(key, (previous.get(key) ?? 0) + 1);
-      }
-      return text.split('\n').map(row => {
-        const key = row.trim();
+        if (key && key === prior[index]) return '\uFFFC';
         const count = previous.get(key) ?? 0;
         if (!key || !count) return row;
         previous.set(key, count - 1);

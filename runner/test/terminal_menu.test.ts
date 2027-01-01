@@ -152,3 +152,11 @@ test('a moved receipt cannot skip the next menu', async t => {
   assert.equal(result.keys, '12');
   assert.notEqual(result.outcome.verdict, 'pass');
 });
+
+test('a new receipt above a stationary repeated line survives a redraw', async t => {
+  const result = await fixture(t, 'Order saved')([
+    '1. Open\n\nOrder', 'Order\nsaved\nOrder\n2. Index', '3. End',
+  ], ['Index']);
+  assert.equal(result.keys, '1');
+  assert.equal(result.outcome.verdict, 'pass', result.outcome.detail);
+});
