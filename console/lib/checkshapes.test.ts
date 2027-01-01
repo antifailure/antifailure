@@ -2,10 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   leftOutLine, RELATION_WORDS, runName, cellTitle, checkTitle, comparedWith, decidedIn, filterChecks, markTone, runHref, sinceLine, sortProblems,
-  stripRuns, stripSummary, turns,
+  stripRuns, stripSummary, turns, sourceLabel,
   type Changes, type CheckRow, type HistoryRun, type Mark,
   unconfirmedLine,
 } from "./checkshapes.ts";
+
+test("only a recorded source distinguishes a fresh check from a reused one", () => {
+  assert.equal(sourceLabel("ran"), "Ran this time");
+  assert.equal(sourceLabel("reused"), "Reused a saved result");
+  assert.equal(sourceLabel(null), "Source unknown");
+  assert.equal(sourceLabel(), "Source unknown");
+});
 
 const run = (over: Partial<HistoryRun> = {}): HistoryRun => ({
   id: "r1", listed: "row-1", branch: "main", commit: "abcdef1234", pullRequest: null, trigger: "push", ofBranch: true, ofPullRequest: false,

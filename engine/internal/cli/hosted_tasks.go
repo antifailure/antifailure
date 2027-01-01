@@ -120,8 +120,23 @@ func taskSummary(run report.Run) *workload.CheckSummary {
 	// Use the same keys as merge checks without sending findings, logs or rows.
 	observations := report.Run{Checks: run.Checks, Workflows: run.Workflows, Invariants: run.Invariants, Stopped: run.Stopped, Skipped: run.Skipped}
 	history := observations.History(report.HistoryOptions{})
+	// Only fixed labels travel in the history reason. Never include a
+	// command's output, or infer execution from duration or a missing result.
+	sources := make(map[string]string, len(run.Checks))
+	for _, c := range run.Checks {
+		switch {
+		case c.Cached:
+			sources[c.Name] = "Reused a saved result"
+		case c.Verdict == report.VerdictPass || c.Verdict == report.VerdictFail:
+			sources[c.Name] = "Ran this time"
+		}
+	}
 	for i := range history.Checks {
-		history.Checks[i].Reason = ""
+		c := &history.Checks[i]
+		c.Reason = ""
+		if c.Kind == "check" && c.Result != "none" {
+			c.Reason = sources[c.Name]
+		}
 	}
 	// Even Whole app omits merge-only findings. Never replace a full
 	// comparison baseline or imply that an unselected check was removed.

@@ -18,6 +18,7 @@ import {
   runName,
   sinceLine,
   sortProblems,
+  sourceLabel,
   stripRuns,
   stripSummary,
   unconfirmedLine,
@@ -394,9 +395,14 @@ export function RunChanges({ of }: { of: { runId: string } | { pr: number; commi
                 <details className="border-b border-rule px-4 py-3">
                   <summary className="cursor-pointer text-sm">Check results ({found.results.length})</summary>
                   <ul className="mt-2 divide-y divide-rule">
-                    {found.results.map(({ key, kind, name, result }) => (
+                    {found.results.map(({ key, kind, name, result, source }) => (
                       <li key={key} className="flex items-center justify-between gap-3 py-2 text-sm">
-                        <span className="break-words">{kind}: {name}</span>
+                        <span className="min-w-0 break-words">
+                          {kind}: {name}
+                          {kind === "check" ? (
+                            <span className="block text-[12px] text-dim">{sourceLabel(source)}</span>
+                          ) : null}
+                        </span>
                         <Badge tone={markTone(result)}>{markWord(result)}</Badge>
                       </li>
                     ))}

@@ -811,13 +811,19 @@ describe('the history of each check', {
     const bearer = await jobOf(repo, 1)
     const id = await drove(repo, envId, 1, 0, bearer)
     const outcomes = [
-      { key: 'check|ledger', kind: 'check', name: 'ledger', result: 'fail' },
-      { key: 'check|theme', kind: 'check', name: 'theme', result: 'pass' },
+      { key: 'check|fresh', kind: 'check', name: 'fresh', result: 'pass', source: 'ran' },
+      { key: 'check|ledger', kind: 'check', name: 'ledger', result: 'fail', source: 'ran' },
+      { key: 'check|old', kind: 'check', name: 'old', result: 'pass', source: null },
+      { key: 'check|theme', kind: 'check', name: 'theme', result: 'pass', source: 'reused' },
     ]
     await run(repo, { minute: 1, envId, only: 'finished', token: bearer, state: 'incomplete',
-      checks: outcomes.map((check) => ({ ...check, reason: 'private output' })) })
+      checks: outcomes.map(({ source, ...check }) => ({ ...check,
+        reason: source === 'ran' ? 'Ran this time' : source === 'reused' ? 'Reused a saved result' : 'private output',
+      })) })
     const saved = await changes({ runId: id })
     assert.deepEqual(saved.results.sort((a: Sent, b: Sent) => a.key.localeCompare(b.key)), outcomes)
+    const reloaded = await changes({ runId: id })
+    assert.deepEqual(reloaded.results.sort((a: Sent, b: Sent) => a.key.localeCompare(b.key)), outcomes)
     assert.deepEqual(saved.problems.map((p: Sent) => p.name), ['ledger'])
     assert.ok(!JSON.stringify(saved).includes('private output'))
     const page = await checks(repo)
