@@ -54,6 +54,10 @@ async function handle(c: Context, { pool, clock }: Options, view: View, caller: 
   const result = await pool.withTenant({ orgId, userId }, async (db) => {
     const access = await resolveEntitlements(db, now, { orgId, plan: plan ?? DEFAULT_PLAN })
     if (!access.boolean('change_record')) {
+      // The default Free preview is independent of a grant to require approvals.
+      if (view === 'list' && access.plan === 'free' && access.get('change_record')?.source === 'plan') {
+        return c.json(await preview(db))
+      }
       if (access.boolean('merge_rule')) {
         const id = c.req.param('id')
         if (view === 'record' && !caller.impersonating && id && uuid.test(id)) {
@@ -62,8 +66,6 @@ async function handle(c: Context, { pool, clock }: Options, view: View, caller: 
         }
         return refused(c, 402, 'Change history and exports are unavailable.')
       }
-      // Filters and cursors must never select a different free preview.
-      if (view === 'list') return c.json(await preview(db))
       return refused(c, 402, 'Change history and exports need the Team or Enterprise plan.')
     }
 
