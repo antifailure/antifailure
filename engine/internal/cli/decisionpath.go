@@ -42,6 +42,7 @@ const digest = "[a-f0-9]{64}"
 
 var browserEvent = regexp.MustCompile("^(task " + digest + " attempt [12]|open " + digest +
 	"|reply (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|OTHER) [1-5][0-9]{2} " + digest +
+	"|option " + digest +
 	"|fill (workflow-answer|known-field|required-field) " + digest +
 	"|check (required-radio|required-option|required-box) " + digest +
 	"|click (submit-form|named-control|progress-control|retry) " + digest +

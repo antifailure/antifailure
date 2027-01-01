@@ -103,6 +103,11 @@ export class DecisionPath {
     this.#replies.push(`reply ${verb} ${status} ${fingerprint(reduceURL(new URL(url).pathname, []))}`);
   };
 
+  readonly option = (value: string): boolean => {
+    this.#flush();
+    return this.#note(`option ${fingerprint(value)}`);
+  };
+
   choose(action: Action): boolean {
     this.#flush();
     const target = action.kind === 'click' ? action.control.source

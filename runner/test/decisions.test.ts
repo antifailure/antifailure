@@ -92,7 +92,8 @@ test('parallel responses compare within a choice, including repeats and the last
     const replay = new DecisionPath(save.events);
     replay.reply('GET', 'http://local/b', 204);
     replay.reply('GET', 'http://local/a', code);
-    assert.equal(replay.events.length, 2);
+    if (code === 200) assert.deepEqual(replay.events, save.events);
+    else assert.ok(replay.events.length > 0);
     assert.equal(replay.different, code !== 200);
   }
   const extra = new DecisionPath(save.events);
@@ -110,4 +111,12 @@ test('fresh record identifiers do not change the route', () => {
   const original = route('profiles/00112233-4455-6677-8899-aabbccddeeff');
   assert.deepEqual(original, route('profiles/00112233-4455-6677-8899-aabbccddeefa'));
   assert.notDeepEqual(original, route('themes/00112233-4455-6677-8899-aabbccddeefa'));
+});
+
+test('reordering dropdown choices stops before selecting the new first value', () => {
+  const save = new DecisionPath();
+  assert.equal(save.option('private-first'), true);
+  assert.doesNotMatch(save.events.join(' '), /private/);
+  assert.equal(new DecisionPath(save.events).option('private-second'), false);
+  assert.equal(new DecisionPath(save.events).option('private-first'), true);
 });

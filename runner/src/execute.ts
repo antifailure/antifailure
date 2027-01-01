@@ -568,7 +568,7 @@ async function runOne(
         const open = job.open ?? Session.open;
         opening = open({
           artifacts: job.artifacts,
-          ...(job.path ? { unrecorded: true, reply: job.path.reply } : {}),
+          ...(job.path ? { unrecorded: true, reply: job.path.reply, option: job.path.option } : {}),
           ...(deadline === undefined
             ? {}
             : { launchWithinMs: deadline - Date.now() + LAUNCH_GRACE_MS, stop: stopOpening.signal }),

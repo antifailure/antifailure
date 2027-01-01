@@ -481,6 +481,7 @@ export class Session {
   /** When this session's video began, on the clock performance.now reads.
    *  Undefined when that is not known closely enough. */
   #filmFrom: number | undefined;
+  #option: ((value: string) => boolean) | undefined;
   #unrecorded = false;
   /** What the egress rules kept this session from. */
   #refusals: Refusals | undefined;
@@ -571,6 +572,7 @@ export class Session {
     /** unrecorded makes no video, no trace and no picture, for a session that opens
      *  what belongs to somebody and would leave it in a file. */
     readonly unrecorded?: boolean;
+    readonly option?: (value: string) => boolean;
     readonly reply?: (method: string, url: string, status: number) => void;
     /** answered is called each time the application answers anything. */
     readonly answered?: () => void;
@@ -707,6 +709,7 @@ export class Session {
     }
     const session = new Session(browser, !host, context, page, options.artifacts, viewport);
     session.#filmFrom = options.unrecorded ? undefined : filmFrom;
+    session.#option = options.option;
     session.#unrecorded = options.unrecorded === true;
     session.#refusals = watchRefusals(context);
     if (options.application !== undefined) {
@@ -1130,7 +1133,8 @@ export class Session {
             return;
           }
           if (values.length === 0) throw new Error(`The dropdown ${field.source} offers no option to choose.`);
-          await found.selectOption(values[0]!, { timeout });
+          if (self.#option && !self.#option(values[0]!)) throw new Error('Saved option differs.');
+          await found.selectOption({ value: values[0]! }, { timeout });
         });
       },
       async has(field: RegExp, timeoutMs: number) {
