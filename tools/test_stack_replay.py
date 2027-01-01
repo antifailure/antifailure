@@ -244,7 +244,19 @@ class StackReplay(unittest.TestCase):
                     actions = [step["action"] for step in steps]
                     self.assertIn("pending=0 delivered=1", broken.read_text())
                     self.assertNotIn("synthetic-", broken.read_text())
-                    self.assertIn("Read query statistics after command checks", actions)
+                    if scope == "app":
+                        self.assertIn("Rehearse migrations", actions)
+                        self.assertEqual(json.loads(broken.read_text())["migration"], "none")
+                        try:
+                            ordinary = self.run_test(project, scope)
+                            self.assertEqual(ordinary.returncode, saved.returncode)
+                            phases = [step["phase"] for step in json.loads(ordinary.stdout)["phases"]]
+                            self.assertIn("db-insights", phases)
+                            self.assertNotIn("query-statistics", phases)
+                        finally:
+                            self.af(project, "down").check_returncode()
+                    else:
+                        self.assertIn("Read query statistics after command checks", actions)
                     self.assertEqual("Skip the optional traffic comparison" in actions, scope != "feature:order")
                     replay = self.run_test(project, scope, "--replay-decisions", str(baseline))
                     self.assertEqual(replay.returncode, 8, replay.stdout + replay.stderr)
