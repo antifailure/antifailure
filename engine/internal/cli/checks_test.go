@@ -187,7 +187,8 @@ func TestJourneyFailureEvidence(t *testing.T) {
 	run.Findings = nil
 	run.Checks[0].Verdict = report.VerdictPass
 	require.Contains(t, run.Headline(), "adapter-reported effects")
-	require.Equal(t, "Merge checks rely on adapter-reported effects", run.Answer().Says)
+	require.Equal(t, "Merge checks rely on adapter-reported effects", run.Recommendation())
+	require.Equal(t, "Ready to merge", run.Answer().Says)
 	require.Contains(t, run.Conclude(defaultGate()).EvidenceSource, "A matching report can miss an incorrect delivery.")
-	require.Contains(t, run.Markdown(), "### Antifailure: "+run.Answer().Says+"\n")
+	require.Contains(t, run.Markdown(), "### Antifailure: "+run.Recommendation()+"\n")
 }

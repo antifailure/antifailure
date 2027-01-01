@@ -99,7 +99,7 @@ var gapSays = map[gapKind]string{
 // disagree about one run.
 func (r Run) Answer() Answer {
 	said := r.readiness()
-	out := Answer{MayMerge: MayMergeUnknown, Says: r.heading(said)}
+	out := Answer{MayMerge: MayMergeUnknown, Says: string(said)}
 	switch said {
 	case ready:
 		out.MayMerge, out.Because = MayMergeYes, r.because(said)
