@@ -95,10 +95,10 @@ type fakeCopy struct {
 	older    []string
 	olderErr error
 	// seen is what each question was asked with.
-	seenOnly   []string
-	seenGolden string
-	seenChecks []string
-	fresh      bool
+	seenOnly                    []string
+	seenGolden                  string
+	seenChecks                  []string
+	fresh, noCache, checksFresh bool
 	// inUse is whether the run holds the copy for itself, and notNew is what the copy
 	// says about a database that could not be replaced.
 	inUse     bool
@@ -239,7 +239,7 @@ func (f *fakeCopy) lastStep() string {
 
 func (f *fakeCopy) EnvID() string                   { return "shop-1" }
 func (f *fakeCopy) MarkEphemeral(ttl time.Duration) { f.ephemeral = ttl }
-func (f *fakeCopy) MarkNoCache()                    {}
+func (f *fakeCopy) MarkNoCache()                    { f.noCache = true }
 func (f *fakeCopy) MarkFreshDatabase()              { f.fresh = true }
 
 func (f *fakeCopy) RegisterSecrets(context.Context, *redact.Redactor) []string { return nil }
@@ -431,6 +431,7 @@ func (f *fakeCopy) CompareStartRecords(_ context.Context, rev, golden string, _ 
 
 func (f *fakeCopy) RunChecks(_ context.Context, only []string) ([]check.Result, error) {
 	f.seenChecks = only
+	f.checksFresh = f.noCache
 	if f.checksErr != nil {
 		return nil, f.checksErr
 	}
@@ -2201,4 +2202,62 @@ func TestOrderReasonsUseOnlyPositionsAndKnownRanks(t *testing.T) {
 	require.Len(t, tree.run.Decisions, 1)
 	require.Contains(t, tree.run.Decisions[0].Why, "visited")
 	require.Contains(t, tree.run.Decisions[0].Why, "before this group")
+}
+
+func TestCIUsesChangePriorityWithoutDroppingChecks(t *testing.T) {
+	copyForProfile := func() *fakeCopy {
+		f := newFakeCopy("app/profile.go")
+		f.m.Workflows = []schema.Workflow{
+			{Name: "calendar", Independent: true, StartPath: "/calendar"},
+			{Name: "profile", Independent: true, StartPath: "/profile?tab=settings"},
+			{Name: "dependent", StartPath: "/profile"},
+		}
+		f.results = []env.WorkflowResult{passing("calendar"), passing("profile"), passing("dependent")}
+		return f
+	}
+	local := copyForProfile()
+	_, _, err := afTest(t, t.Context(), local, CheckOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"profile"}, local.seenTest.Priority)
+
+	for _, missingBase := range []bool{false, true} {
+		f := copyForProfile()
+		if missingBase {
+			f.changeErr = errors.New("no base ref")
+		}
+		out, err := afCI(t, t.Context(), f)
+		require.NoError(t, err)
+		if missingBase {
+			require.Empty(t, f.seenTest.Priority)
+		} else {
+			require.Equal(t, local.seenTest.Priority, f.seenTest.Priority)
+		}
+		require.Empty(t, f.seenTest.Only)
+		require.Equal(t, "app", out.Run.Scope)
+		require.True(t, f.didIt("masking"))
+		require.True(t, f.didIt("migrations"))
+	}
+}
+
+func TestCIUsesTaskResultsBeforeChecksAndTraffic(t *testing.T) {
+	for _, failure := range []bool{false, true} {
+		f := newFakeCopy("app/profile.go")
+		f.m.Checks = []schema.Check{{Name: "format", Inputs: []string{"app/**"}}}
+		if failure {
+			f.results[0].ServerErrors = []env.ServerError{{Page: "/private-value", Status: 503}}
+		}
+		out, files, err := ciReport(t, checkEnv(t, &bytes.Buffer{}), f)
+		if !failure {
+			require.NoError(t, err)
+		}
+		require.True(t, f.didIt("check format"))
+		require.Equal(t, failure, f.checksFresh)
+		for _, name := range []string{"comment", "report.json"} {
+			require.Equal(t, failure, strings.Contains(files[name], "Run checks without using saved passes"), name)
+		}
+		require.Equal(t, failure, slices.ContainsFunc(out.Plan.Skipped, func(s skippedPart) bool {
+			return s.Check == "traffic" && s.Why == "the app returned a server error"
+		}))
+		require.NotContains(t, fmt.Sprint(out.Run.Decisions), "private-value")
+	}
 }

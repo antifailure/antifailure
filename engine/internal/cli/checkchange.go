@@ -432,6 +432,22 @@ func runPhases(
 	if opts.planned != nil {
 		out.Plan = opts.planned(ctx)
 	}
+	// head is the commit that everything below reads, and empty when that is the
+	// files on disk. The copy of af ci is made from what is checked out, and there
+	// the branch is only a name.
+	head := ""
+	switch onDisk := opts.command == "af test" && opts.branch == ""; {
+	case onDisk:
+	case opts.command == "af ci":
+		head = o.CommitOf(ctx, "")
+		if slices.ContainsFunc(m.Workflows, func(w schema.Workflow) bool { return w.Independent && w.StartPath != "" }) {
+			if profile, err := o.Change(ctx, env.ChangeOptions{Head: head, Getenv: e.Getenv}); err == nil {
+				_, _, out.Plan.Priority = changeFocus(m, profile)
+			}
+		}
+	default:
+		head = o.CommitOf(ctx, opts.branch)
+	}
 	plan := out.Plan
 	tree := runTree{plan, run, m}
 	tree.start()
@@ -449,17 +465,6 @@ func runPhases(
 	}
 	if opts.fresh {
 		o.MarkFreshDatabase()
-	}
-	// head is the commit that everything below reads, and empty when that is the
-	// files on disk. The copy of af ci is made from what is checked out, and there
-	// the branch is only a name.
-	head := ""
-	switch onDisk := opts.command == "af test" && opts.branch == ""; {
-	case onDisk:
-	case opts.command == "af ci":
-		head = o.CommitOf(ctx, "")
-	default:
-		head = o.CommitOf(ctx, opts.branch)
 	}
 	if whole {
 		run.Unfinished = append(run.Unfinished, env.Unfinished(e.Redactor.String, o.ReadChange(ctx, head, head == ""))...)
