@@ -416,7 +416,7 @@ func secretPurpose(name string, m *schema.Manifest) string {
 	case name == "STRIPE_TEST_SECRET_KEY":
 		return "the test mode key the sandbox rule sends instead of the live one"
 	case m != nil && m.Database != nil && name == m.Database.SourceURLEnv:
-		return "the read only connection string the database copy is made from. Without it the database starts empty"
+		return "the read only connection string the database copy is made from. Without it the check stops, unless a copy for this project is already there"
 	}
 	return ""
 }

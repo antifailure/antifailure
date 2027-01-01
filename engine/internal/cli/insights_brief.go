@@ -121,6 +121,7 @@ func briefInsights(o *Output, full insights.Full) string {
 	}
 
 	if full.Rehearsal != nil {
+		b.WriteString(insights.SlowText(full.Rehearsal.Slow))
 		b.WriteString(insights.WaitsText(full.Rehearsal.Waits))
 	}
 

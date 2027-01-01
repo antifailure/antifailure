@@ -285,7 +285,7 @@ func (o *Orchestrator) pullWithin(ctx context.Context, s *session, version strin
 	rulesHash := attestedRulesHash(attestation)
 	// A pull scans the restored copy again, but never masks it again.
 	if a, ok := verify.ParseAttestation(attestation); ok && a.Verify() {
-		o.applied = a.Report.Applied
+		o.applied, o.limits = a.Report.Applied, a.Report.Limits
 	}
 	// The golden is signed again here, and what was emptied when it was made is known only
 	// to the attestation it came with.

@@ -16,9 +16,9 @@ function Record({ id }: { id: string }) {
   }, [id]);
   if (state.data) return <RecordView change={state.data} />;
   return (
-    <Page title="Change record">
+    // The way back is above the record, because what is under it waits for it.
+    <Page title="Change record" actions={<LinkButton href="/changes" variant="secondary">All changes</LinkButton>}>
       {state.error ? <ErrorState error={state.error} retry={state.reload} /> : <CardSkeleton />}
-      <LinkButton href="/changes" variant="secondary">All changes</LinkButton>
     </Page>
   );
 }

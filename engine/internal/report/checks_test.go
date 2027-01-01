@@ -62,7 +62,7 @@ func TestChecks_VerdictArithmetic(t *testing.T) {
 			},
 			wantVerdict:    report.VerdictWarn,
 			wantUnverified: false,
-			wantHeadline:   "Nothing failed, with 1 warning.",
+			wantHeadline:   "1 check failed, which policy.check_failed allows.",
 		},
 		{
 			name: "no workflows, one check failed at fail",
@@ -81,7 +81,7 @@ func TestChecks_VerdictArithmetic(t *testing.T) {
 			},
 			wantVerdict:    report.VerdictPass,
 			wantUnverified: false,
-			wantHeadline:   "The check passed.",
+			wantHeadline:   "1 check passed, and 1 check failed, which policy.check_failed allows.",
 		},
 		{
 			name:           "no workflows, one check blocked",
@@ -151,7 +151,7 @@ func TestChecks_VerdictArithmetic(t *testing.T) {
 			},
 			wantVerdict:    report.VerdictWarn,
 			wantUnverified: false,
-			wantHeadline:   "Nothing failed, with 1 warning.",
+			wantHeadline:   "1 check failed, which policy.check_failed allows.",
 		},
 		{
 			name: "a workflow that did not run is still a gap when a check passed",

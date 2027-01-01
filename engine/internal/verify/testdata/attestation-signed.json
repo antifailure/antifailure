@@ -104,11 +104,25 @@
       "missing": [
         "app_logins"
       ]
+    },
+    "production_limits": {
+      "statement_timeout": {
+        "ms": 30000,
+        "source": "user",
+        "others_ms": 15000,
+        "some_longer": true
+      },
+      "lock_timeout": {
+        "ms": 2000,
+        "source": "database user",
+        "others_ms": 15000,
+        "some_longer": true
+      }
     }
   },
   "golden": "gv_20260913120000000000_c47a6bd6",
   "rules_hash": "c47a6bd655fef26e",
   "provenance": "gp1-0123456789abcdef0123",
   "public_key": "GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=",
-  "signature": "VFOXYfmS1Zv6whdNn0WDGVdRKGogi3HymtRF7eOGd+T9qQVSAYALMmK9jGEK4Xmk/smkRpS+RaTUq3VCzIvnDQ=="
+  "signature": "g6uUgfqQo5np4KI+8ZbiQqMQujRf7FmEDKIfR3h49JfWfvDATbmQBgcJg43bxNM/U/xZBmnNGTHh8d0eT2TVDg=="
 }
