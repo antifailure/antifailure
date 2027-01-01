@@ -292,7 +292,8 @@ func (f decisionFile) difference(g decisionFile) string {
 		}
 		return fmt.Sprintf("follow-up %d action or reason changed", i+1)
 	}
-	if len(f.Follow) == 0 && len(g.Follow) > 0 && len(f.Browser) > 0 {
+	// An explicit empty list records a run that needed no follow-up.
+	if f.Follow == nil && len(g.Follow) > 0 && len(f.Browser) > 0 {
 		return fmt.Sprintf("follow-up 1: no saved follow-up evidence, current run recorded %d decisions. Save new decisions on the original checkout before comparing", len(g.Follow))
 	}
 	if len(f.Follow) != len(g.Follow) {

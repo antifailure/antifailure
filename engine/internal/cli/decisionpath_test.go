@@ -137,4 +137,6 @@ func TestReplayMissingFollowUpEvidence(t *testing.T) {
 	current := saved
 	current.Follow = []report.Decision{{Action: "private"}}
 	require.Contains(t, saved.difference(current), "no saved follow-up evidence")
+	saved.Follow = []report.Decision{}
+	require.Equal(t, "follow-up 1 missing or extra", saved.difference(current))
 }
