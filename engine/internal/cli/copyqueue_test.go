@@ -81,6 +81,11 @@ func TestCopyQueueThirdRoute(t *testing.T) {
 	diff := copyDifference(full.Routes, after)
 	require.Contains(t, diff, "isolated route 3")
 	require.Contains(t, diff, "expected wrong recipient, got matched")
+	var uncached copyProgress
+	uncached.run(paths, nil, "", "order-bank", opts, m, confirm)
+	require.Zero(t, uncached.Pending)
+	require.Equal(t, len(paths), uncached.Started)
+	require.Equal(t, full.Routes, uncached.Results)
 	var changed copyProgress
 	changed.run(paths, store, "changed", "order-bank", opts, m, func(*journeyFile) error { return errors.New("interrupted") })
 	require.Zero(t, changed.Resumed)

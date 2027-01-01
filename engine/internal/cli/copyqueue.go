@@ -44,7 +44,7 @@ func (p *copyProgress) run(paths []check.CompletedPath, store copyStore, key, ad
 	p.Resumed = len(p.Results)
 	p.Next = "Repeat the same command to check the next routes on fresh copies."
 	for _, path := range paths[p.Resumed:] {
-		if p.Started == copyBatch {
+		if key != "" && p.Started == copyBatch {
 			break
 		}
 		record := journeyFile{Scope: pathID(opts.Scope), Check: pathID(adapter), Path: path}
@@ -59,9 +59,9 @@ func (p *copyProgress) run(paths []check.CompletedPath, store copyStore, key, ad
 			break
 		}
 		p.Results = append(p.Results, record)
-		if len(p.Results) < len(paths) {
+		if key != "" && len(p.Results) < len(paths) {
 			body, err := json.Marshal(p.Results)
-			if key == "" || err != nil || len(body) > replay.MaxBytes || !store.SaveCopies(key, body) {
+			if err != nil || len(body) > replay.MaxBytes || !store.SaveCopies(key, body) {
 				p.Next = "No usable copy checkpoint. Enable the local cache on a stable checkout or split the journey."
 			}
 		}
