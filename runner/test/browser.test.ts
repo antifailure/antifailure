@@ -1828,6 +1828,21 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   assert.ok((await visit(filled.path.events)).path.different);
   assert.deepEqual(posts, ['/pickup']);
   const second = pickup.replace('/pickup', '/pickup2');
+  for (const disabled of [
+    second.replace('<button', '<button disabled'),
+    '<fieldset disabled>' + second + '</fieldset>',
+    second.replace('<button', '<button aria-disabled="true"'),
+  ]) {
+    for (choice of [disabled + pickup, pickup + disabled]) {
+      const fresh = await visit();
+      assert.equal(fresh.verdict, 'pass');
+      assert.deepEqual(posts, ['/pickup']);
+      const replay = await visit(fresh.path.events);
+      assert.equal(replay.verdict, 'pass');
+      assert.equal(replay.path.different, false);
+      assert.deepEqual(posts, ['/pickup']);
+    }
+  }
   for (choice of ['', pickup + second, second + pickup, pickup.replace('<button', '<button disabled')]) {
     for (const expected of [undefined, saved.path.events]) {
       const result = await visit(expected);
