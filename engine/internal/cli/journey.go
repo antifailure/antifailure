@@ -15,10 +15,18 @@ import (
 )
 
 // A filename or directory can prioritize a journey but never exclude a consumer.
-func affectedJourneys(profile *change.Profile, manifest *schema.Manifest, prefix string) []string {
+func checkImpact(profile *change.Profile, manifest *schema.Manifest, prefix string) (priority []string, fresh map[string]bool) {
+	fresh = map[string]bool{}
+
 	if profile == nil || profile.Truncated {
-		return nil
+		for _, c := range manifest.Checks {
+			if cacheableCommand(c) {
+				fresh[c.Name] = true
+			}
+		}
+		return nil, fresh
 	}
+	unbound := map[string]bool{}
 	parts := map[string]bool{}
 	paths := map[string]bool{}
 	dependencies := map[string][]string{}
@@ -34,10 +42,19 @@ func affectedJourneys(profile *change.Profile, manifest *schema.Manifest, prefix
 		// Git reports paths from the repository root. Check inputs and
 		// feature directories start at the manifest.
 		file, inside := strings.CutPrefix(file, prefix)
-		if !inside {
+		if !inside || file == "" || paths[file] {
 			return
 		}
 		paths[file] = true
+		surface := change.SurfaceOf(file, manifest)
+		owners := change.DeploymentOwners(file, surface, manifest)
+		queue = append(queue, owners...)
+		if len(owners) == 0 {
+			switch surface {
+			case change.SurfaceInfrastructure, change.SurfaceSchema, change.SurfaceConfig, change.SurfaceManifest:
+				unbound[file] = true
+			}
+		}
 		for _, part := range strings.Split(file, "/") {
 			stem, _, _ := strings.Cut(path.Base(part), ".")
 			parts[stem] = true
@@ -45,26 +62,50 @@ func affectedJourneys(profile *change.Profile, manifest *schema.Manifest, prefix
 	}
 	for _, fact := range profile.Facts {
 		add(fact.Path)
-		if fact.Surface == change.SurfaceService && fact.Subject != "" {
+		if prefix == "" && fact.Surface == change.SurfaceService && fact.Subject != "" {
 			queue = append(queue, fact.Subject)
 		}
 	}
 	for _, file := range profile.Unclassified {
 		add(file)
 	}
+	// A check can bind a file outside a service directory to that service.
+	direct := map[string]bool{}
+	for _, c := range manifest.Checks {
+		for file := range paths {
+			if !changedInput(c.Inputs, file) {
+				continue
+			}
+			direct[c.Name] = true
+			if c.Service != "" {
+				delete(unbound, file)
+			}
+		}
+		if direct[c.Name] && c.Service != "" {
+			queue = append(queue, c.Service)
+		}
+	}
 	// A consumer also needs its other dependencies. Do this in two
 	// passes so a shared dependency does not pull in every unrelated
 	// sibling that happens to use it.
 	downstream := reachableServices(queue, consumers)
 	affected := reachableServices(downstream, dependencies)
-	var names []string
+
 	for _, c := range manifest.Checks {
 		feature, _, _ := strings.Cut(c.Name, "-")
-		if parts[feature] || slices.Contains(affected, c.Service) || changedInput(c.Inputs, paths) {
-			names = append(names, c.Name)
+		reached := slices.Contains(affected, c.Service) || direct[c.Name]
+		if parts[feature] || reached {
+			priority = append(priority, c.Name)
+		}
+		if cacheableCommand(c) && (reached || len(unbound) > 0 || len(profile.Unclassified) > 0) {
+			fresh[c.Name] = true
 		}
 	}
-	return names
+	return priority, fresh
+}
+
+func cacheableCommand(c schema.Check) bool {
+	return len(c.Inputs) > 0 && !check.IsJourney(c.Args)
 }
 
 func reachableServices(start []string, edges map[string][]string) []string {
@@ -84,12 +125,10 @@ func reachableServices(start []string, edges map[string][]string) []string {
 	return services
 }
 
-func changedInput(patterns []string, paths map[string]bool) bool {
+func changedInput(patterns []string, file string) bool {
 	for _, pattern := range patterns {
-		for file := range paths {
-			if matches, _ := check.InputMatches(pattern, file); matches {
-				return true
-			}
+		if matches, _ := check.InputMatches(pattern, file); matches {
+			return true
 		}
 	}
 	return false
@@ -132,16 +171,29 @@ func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, o
 	checks := t.manifest.Checks
 	plan := check.Plan{Writes: t.serviceWrites(tasks)}
 	independent := len(checks) > 0 && !slices.ContainsFunc(checks, func(c schema.Check) bool { return !check.IsJourney(c.Args) || check.FollowsOutbox(c.Args) })
-	if independent && byChange && t.plan.Checks == nil {
+	if byChange && t.plan.Checks == nil && (independent || slices.ContainsFunc(checks, cacheableCommand)) {
 		profile, err := o.Change(ctx, opts)
-		if err == nil {
-			prefix, _ := projectgit.Output(ctx, root, "rev-parse", "--show-prefix")
-			plan.Priority = affectedJourneys(profile, t.manifest, strings.TrimRight(string(prefix), "\r\n"))
+		if err != nil {
+			profile = nil
 		}
-		if len(plan.Priority) == 0 {
-			t.choose("Run all journeys", "no declared input, feature or service identified a narrower starting point, so run every declared journey in order")
-		} else {
-			t.choose("Start with "+strings.Join(plan.Priority, ", "), "the change reaches these features, inputs or dependent services and other journeys may consume their results")
+		prefix, _ := projectgit.Output(ctx, root, "rev-parse", "--show-prefix")
+		priority, fresh := checkImpact(profile, t.manifest, strings.TrimRight(string(prefix), "\r\n"))
+		plan.Fresh = fresh
+		if independent {
+			plan.Priority = priority
+			if len(plan.Priority) == 0 {
+				t.choose("Run all journeys", "no declared input, feature or service identified a narrower starting point, so run every declared journey in order")
+			} else {
+				t.choose("Start with "+strings.Join(plan.Priority, ", "), "the change reaches these features, inputs or dependent services and other journeys may consume their results")
+			}
+		} else if len(fresh) > 0 {
+			var names []string
+			for _, c := range checks {
+				if fresh[c.Name] {
+					names = append(names, c.Name)
+				}
+			}
+			t.choose("Run without saved passes: "+strings.Join(names, ", "), "the change reaches these checks or its effects could not be narrowed to a service")
 		}
 	}
 	remaining := map[string]bool{}

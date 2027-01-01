@@ -6,6 +6,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -40,4 +42,58 @@ func TestJourneyDependenciesOfConsumers(t *testing.T) {
 	}
 	p := &change.Profile{Facts: []change.Fact{{Surface: change.SurfaceService, Subject: "gateway"}}}
 	require.Equal(t, []string{"records", "receipt"}, affectedJourneys(p, m, ""))
+}
+
+func TestHeadlessDownstreamChecks(t *testing.T) {
+	m := &schema.Manifest{
+		Services: []schema.Service{
+			{Name: "queue", Path: "workers/queue", Kind: schema.ServiceWorker},
+			{Name: "sender", Path: "workers/sender", Kind: schema.ServiceWorker, DependsOn: []string{"queue"}},
+			{Name: "audit", Path: "audit", DependsOn: []string{"sender"}},
+			{Name: "other", Path: "other"},
+		},
+		Checks: []schema.Check{
+			{Name: "unrelated", Service: "other"},
+			{Name: "log", Service: "audit"},
+			{Name: "publish", Service: "queue", Inputs: []string{"infra/**", "config/**", "migrations/**"}},
+			{Name: "deliver", Service: "sender"},
+		},
+	}
+	for _, file := range []string{"infra/main.tf", "config/limits.yaml", "migrations/001.sql", "workers/queue/main.go", "workers/queue/scale.tf"} {
+		for _, prefix := range []string{"", "apps/mail/"} {
+			p := change.Analyze(change.Options{Manifest: m, Files: []change.File{{Path: prefix + file}}})
+			require.Equal(t, []string{"log", "publish", "deliver"}, affectedJourneys(p, m, prefix), prefix+file)
+		}
+	}
+	p := change.Analyze(change.Options{Manifest: m, Files: []change.File{{Path: "workers/queue/main.go"}}})
+	require.Empty(t, affectedJourneys(p, m, "apps/mail/"))
+}
+
+func affectedJourneys(profile *change.Profile, m *schema.Manifest, prefix string) []string {
+	priority, _ := checkImpact(profile, m, prefix)
+	return priority
+}
+
+func TestHeadlessCommandChange(t *testing.T) {
+	f := newFakeCopy("infra/broker.tf")
+	f.m = &schema.Manifest{
+		Services: []schema.Service{
+			{Name: "queue", Path: "queue", Kind: schema.ServiceWorker},
+			{Name: "sender", Path: "sender", Kind: schema.ServiceWorker, DependsOn: []string{"queue"}},
+		},
+		Checks: []schema.Check{
+			{Name: "unrelated", Command: "true", Inputs: []string{"other/**"}},
+			{Name: "publish", Service: "queue", Command: "true", Inputs: []string{"infra/**"}},
+			{Name: "deliver", Service: "sender", Command: "true", Inputs: []string{"sender/**"}},
+		},
+	}
+	tree := runTree{manifest: f.m, run: &report.Run{}}
+	_, err := tree.executeChecks(t.Context(), f, t.TempDir(), env.ChangeOptions{}, true, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"check unrelated", "check publish", "check deliver"}, f.calls)
+	require.Equal(t, "Run without saved passes: publish, deliver", tree.run.Decisions[0].Action)
+	for _, p := range []*change.Profile{nil, {Truncated: true}, change.Analyze(change.Options{Files: []change.File{{Path: "migrations/001.sql"}}})} {
+		_, fresh := checkImpact(p, f.m, "")
+		require.Equal(t, map[string]bool{"unrelated": true, "publish": true, "deliver": true}, fresh)
+	}
 }
