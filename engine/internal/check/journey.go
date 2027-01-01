@@ -305,15 +305,15 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 				frontier = append(frontier, branch{append(slices.Clone(b.path), action), history})
 			}
 		}
-		if !restored && interrupted == 0 && len(frontier) > 0 {
-			checkpoint.save(b.path, current)
+		if !restored && len(frontier) > 0 {
+			checkpoint.save(resumed+started-1, b.path, current)
 		}
 	}
 	if resumed > 0 {
 		res.CacheNote = fmt.Sprintf("Resumed %d recorded prefixes including completed paths. Each new copy rechecks its own prefix.", resumed)
 		res.Timeline = append([]Step{{"Resume journey", res.CacheNote}}, res.Timeline...)
 	}
-	if ctx.Err() == nil && (len(frontier) == 0 || interrupted > 0) {
+	if ctx.Err() == nil && len(frontier) == 0 {
 		checkpoint.clear()
 	}
 	res.Duration = r.now().Sub(start)

@@ -40,7 +40,7 @@ func (r *Runner) checkpoint(s Spec, files []inputFile) *checkpoint {
 	old, status := readEntry(c.dir, s.Name, r.RepoID, r.CacheKey)
 	if status == entryHit && old.Key == key && json.Unmarshal([]byte(old.Prefixes), &c.saved) == nil && len(c.saved) < maxJourneyPrefixes {
 		for _, prefix := range c.saved {
-			if !prefix.Result.valid() || prefix.Result.Verdict == VerdictBlocked {
+			if !prefix.Result.valid() {
 				c.saved = nil
 				break
 			}
@@ -64,9 +64,9 @@ func (c *checkpoint) restore(index int, b branch) ([]observation, bool) {
 }
 
 // Write after each validated prefix so even a killed process leaves an atomic
-// checkpoint. Never save a gap or shift a sibling across a gap.
-func (c *checkpoint) save(path []string, o observation) {
-	if c == nil || len(c.saved) >= maxJourneyPrefixes-1 {
+// checkpoint. A reported block is evidence. Missing output leaves a hole.
+func (c *checkpoint) save(index int, path []string, o observation) {
+	if c == nil || index != len(c.saved) || index >= maxJourneyPrefixes-1 {
 		return
 	}
 	c.saved = append(c.saved, savedPrefix{Path: path, Result: o})

@@ -202,32 +202,42 @@ esac`
 }
 
 func TestJourneyResumeAcrossBudget(t *testing.T) {
+	for _, verdict := range []string{VerdictFail, VerdictBlocked} {
+		t.Run(verdict, func(t *testing.T) { resumeAcrossBudget(t, verdict) })
+	}
+}
+
+func resumeAcrossBudget(t *testing.T, verdict string) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX adapter")
 	}
 	root := t.TempDir()
 	// Eight choices at each of two levels need 73 calls. The first
-	// completed path fails. The remaining nine calls must preserve it.
+	// completed path fails or blocks. The remaining nine calls must preserve it.
 	script := `node='{"facts":["ready"],"offers":["option-1","option-2","option-3","option-4","option-5","option-6","option-7","option-8"]}'
 echo call >> calls
 case "$#" in
 1) echo "[$node]" ;;
 2) echo "[$node,$node]" ;;
 3) verdict=pass
-   if test "$2/$3" = option-1/option-1; then verdict=fail; fi
+   if test "$2/$3" = option-1/option-1; then verdict=` + verdict + `; fi
    printf '[%s,%s,{"facts":["ready"],"verdict":"%s"}]' "$node" "$node" "$verdict" ;;
 esac`
 	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte(script), 0600))
 	r := Runner{Root: root, CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
 	s := Spec{Name: "orders", Command: "sh", Args: []string{"adapter", "--af-journey-v1"}, Inputs: []string{"adapter"}, Timeout: time.Minute}
 	first := r.Run(t.Context(), []Spec{s})[0]
-	require.Equal(t, VerdictFail, first.Verdict)
+	require.Equal(t, verdict, first.Verdict)
 	require.Contains(t, first.Timeline[len(first.Timeline)-1].Why, "9 pending")
 	second := r.Run(t.Context(), []Spec{s})[0]
-	require.Equal(t, VerdictFail, second.Verdict)
+	require.Equal(t, verdict, second.Verdict)
 	require.Equal(t, first.Detail, second.Detail)
 	require.Contains(t, second.CacheNote, "Resumed 64")
-	require.Contains(t, second.Timeline[len(second.Timeline)-1].Why, "64 completed paths")
+	completed := "64 completed paths"
+	if verdict == VerdictBlocked {
+		completed = "63 completed paths"
+	}
+	require.Contains(t, second.Timeline[len(second.Timeline)-1].Why, completed)
 	calls, err := os.ReadFile(filepath.Join(root, "calls"))
 	require.NoError(t, err)
 	require.Equal(t, 73, strings.Count(string(calls), "call\n"))
