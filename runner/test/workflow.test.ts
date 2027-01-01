@@ -583,3 +583,18 @@ test('missing or ambiguous opening choices cannot fall through to checkout', asy
     if (action.kind === 'stuck') assert.equal(action.missingControl, true);
   }
 });
+
+test('opening labels allow a purpose and keep the named submit after filling', async () => {
+  const create = await next({ ...review, description: 'Press New Document to start writing.' },
+    page({ controls: ['New Document'] }));
+  assert.equal(create.kind, 'click');
+  const task = { ...review, description: 'Press Save.' };
+  const form = { controls: ['Continue', 'Save'], submits: ['Continue', 'Save'] };
+  const fill = await next(task, page({ ...form, fields: [
+    { name: 'Title', type: 'text', required: true, filled: false },
+  ] }));
+  assert.equal(fill.kind, 'fill');
+  const save = await next(task, page(form), [fill]);
+  assert.equal(save.kind, 'click');
+  if (save.kind === 'click') assert.match('Save', save.control);
+});
