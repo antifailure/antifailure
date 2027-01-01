@@ -33,9 +33,9 @@ androidjar="${platform_dir}android.jar"
 for tool in aapt2 d8 zipalign apksigner; do
   [ -x "$buildtools/$tool" ] || blocked "Install Android SDK build-tools with $tool."
 done
-for tool in javac keytool; do
-  command -v "$tool" >/dev/null || blocked "Install a JDK and put $tool on PATH."
-done
+# macOS provides launchers even when there is no JDK.
+javac -version >/dev/null 2>&1 || blocked "Install a JDK and put a working javac on PATH."
+keytool -help >/dev/null 2>&1 || blocked "Install a JDK and put a working keytool on PATH."
 command -v zip >/dev/null || blocked "Install zip and put it on PATH."
 
 # The output folder is the caller's: `build.sh ~/Desktop` used to delete the

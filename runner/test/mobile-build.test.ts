@@ -50,7 +50,7 @@ test('missing Xcode blocks the probe, but a compiler error does not', { skip: pr
 });
 
 test('Android names the missing dependency even when the SDK is empty', { skip: process.platform === 'win32' }, t => {
-  const { build, sdk } = fixture(t);
+  const { build, sdk, root } = fixture(t);
   build('android', /ANDROID_HOME/);
   mkdirSync(sdk);
   build('android', /build-tools/i);
@@ -65,4 +65,10 @@ test('Android names the missing dependency even when the SDK is empty', { skip: 
     symlinkSync('/bin/bash', join(tools, cmd));
   }
   build('android', /javac/);
+  for (const cmd of ['javac', 'keytool']) {
+    writeFileSync(join(root, cmd), '#!/bin/bash\nexit 1\n', { mode: 0o755 });
+  }
+  build('android', /javac/);
+  writeFileSync(join(root, 'javac'), '#!/bin/bash\nexit 0\n');
+  build('android', /keytool/);
 });
