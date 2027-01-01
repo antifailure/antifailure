@@ -36,6 +36,12 @@ You can also name individual tasks or checks. **Overall checks** shows the
 scope and why the engine chose the work. A browser pass does not cancel a
 failed database check.
 
+Open a saved run and expand **Check results** to see which checks ran and
+which reused a saved result. **Source unknown** means the run did not say.
+Repeating the scope does not replay saved decisions. Changed files and saved
+results can change which checks run. Tasks does not replace the full merge
+checks used for comparison.
+
 The console sends `agents` without a run ID. An empty selection means
 `--scope change`. The other selections are `scope:app`, `scope:feature:NAME`,
 or a list of names separated by commas. The result file includes the command

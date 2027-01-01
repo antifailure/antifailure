@@ -182,9 +182,6 @@ When there is none, it starts one and removes it at the end.`),
 			reporter.Finish(cmd.Context(), res)
 			if res.Check != nil {
 				c := res.Check
-				if res.State != workload.StateSucceeded {
-					c.History.Complete = false
-				}
 				o.ReportTaskPlan(cmd.Context(), env.TaskPlan{
 					ID: c.AgentRunID, Scope: taskScopeLabel(c.Scope, plan.Select), Verdict: res.Verdict, Summary: c.Detail, Started: res.StartedAt, History: c.History,
 					Repeat: repeatTasks(c.Scope, plan.Select),
@@ -798,7 +795,7 @@ func repeatTasks(scope string, names []string) string {
 	if len(choice) > 1024 {
 		choice = "the same selection as the original run (too long to list here)"
 	}
-	return "In Runs, start Tasks on the same app copy. Choose " + choice + "."
+	return "In Runs, select a live copy of the same branch or create one if needed. Start Tasks and choose " + choice + "."
 }
 
 // Alerts match the workflow name. A narrower pass cannot clear a broader

@@ -120,11 +120,29 @@ func taskSummary(run report.Run) *workload.CheckSummary {
 	// Use the same keys as merge checks without sending findings, logs or rows.
 	observations := report.Run{Checks: run.Checks, Workflows: run.Workflows, Invariants: run.Invariants, Stopped: run.Stopped, Skipped: run.Skipped}
 	history := observations.History(report.HistoryOptions{})
-	for i := range history.Checks {
-		history.Checks[i].Reason = ""
+	// Only fixed labels travel in the history reason. Never include a
+	// command's output, or infer execution from duration or a missing result.
+	sources := make(map[string]string, len(run.Checks))
+	for _, c := range run.Checks {
+		switch {
+		case c.Cached:
+			sources[c.Name] = "Reused a saved result"
+		case c.Verdict == report.VerdictPass || c.Verdict == report.VerdictFail:
+			sources[c.Name] = "Ran this time"
+		}
 	}
-	if len(run.Unfinished) > 0 || len(run.Workflows) < run.Declared {
-		history.Complete = false
+	for i := range history.Checks {
+		c := &history.Checks[i]
+		c.Reason = ""
+		if c.Kind == "check" && c.Result != "none" {
+			c.Reason = sources[c.Name]
+		}
+	}
+	// Even Whole app omits merge-only findings. Never replace a full
+	// comparison baseline or imply that an unselected check was removed.
+	history.Complete = false
+	if history.Reason == "" {
+		history.Reason = "Tasks reports only the selected checks, not the full merge checks."
 	}
 	s := &workload.CheckSummary{Scope: run.Scope, Verdict: verdict, History: history}
 	s.Detail = fmt.Sprintf("Scope: %s. Tasks: %d. Checks: %d. Data rules: %d. Decisions: %d.", run.Scope, len(run.Workflows), len(run.Checks), len(run.Invariants), len(run.Decisions))

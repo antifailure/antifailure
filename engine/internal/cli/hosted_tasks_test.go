@@ -166,17 +166,24 @@ func TestHostedScopesHaveSeparateAlerts(t *testing.T) {
 func TestHostedTaskComparison(t *testing.T) {
 	s := taskSummary(report.Run{Checks: []report.Check{
 		{Name: "ledger", Verdict: "fail", Command: "private command", Detail: "private log"},
-		{Name: "theme", Verdict: "pass"},
+		{Name: "theme", Verdict: "pass", Cached: true, CachedSHA: "private commit"},
+		{Name: "fresh", Verdict: "pass"},
 		{Name: "unknown", Verdict: "blocked", Detail: "private reason"},
 	}, Invariants: []report.Invariant{{Name: "balance", Rows: [][]string{{"private record"}}}}})
 	b, err := json.Marshal(s.History)
 	require.NoError(t, err)
 	require.NotContains(t, string(b), "private")
+	sources := map[string]string{}
 	results := map[string]string{}
 	for _, c := range s.History.Checks {
 		results[c.Name] = c.Result
+		sources[c.Name] = c.Reason
 	}
-	require.Equal(t, map[string]string{"ledger": "fail", "theme": "pass", "unknown": "none", "balance": "fail"}, results)
+	require.Equal(t, map[string]string{"fresh": "Ran this time", "theme": "Reused a saved result", "ledger": "Ran this time", "unknown": "", "balance": ""}, sources)
+	require.Equal(t, map[string]string{"fresh": "pass", "ledger": "fail", "theme": "pass", "unknown": "none", "balance": "fail"}, results)
+	require.False(t, s.History.Complete)
+	require.Contains(t, s.History.Reason, "selected checks")
+	require.Contains(t, repeatTasks("app", nil), "create one")
 	require.Contains(t, repeatTasks("app", nil), "Whole app")
 	require.Contains(t, repeatTasks("change", nil), "This change")
 	require.Contains(t, repeatTasks("feature:profile", nil), "One feature and enter profile")
