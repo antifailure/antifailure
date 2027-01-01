@@ -155,7 +155,8 @@ type ServiceExecer interface {
 
 // Runner runs checks against a repository.
 type Runner struct {
-	ReadOutbox func(context.Context) (Outbox, error)
+	ReadOutbox       func(context.Context) (Outbox, error)
+	ReadNotification func(context.Context) (Outbox, error)
 	// Root is the repository root. Every check's working directory must resolve
 	// inside it.
 	Root string

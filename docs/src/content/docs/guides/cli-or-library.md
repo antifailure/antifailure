@@ -526,6 +526,28 @@ records for the selected order. The view defines which
 queue and consumer the engine observes. Separate Redis probes have no
 implicit link to browser orders.
 
+To check a stored notification as well as the counts, replace
+`--af-follow-outbox` with `--af-follow-notification`. Use a disposable
+copy with one synthetic order and a notification table dedicated to that
+order. Keep the same queue view and worker. The engine also reads two
+ordinary PostgreSQL tables without row security or inheritance:
+
+- `public.orders(id, recipient)` holds the source order.
+- `public.notifications(id, recipient)` holds the notifications. Here
+  `id` is the order slot in both tables. Use a nonempty synthetic text
+  key for each recipient.
+
+The engine reads the intended recipient before calling the worker.
+It checks the entire destination table, so a row for another order
+cannot disappear behind a filter. A wrong order or recipient fails
+even if the view reports one delivery. Missing keys or unreadable tables
+block verification. Count checks still work without these tables.
+
+Replay compares the result of the match, not the recipient keys.
+If both keys change together between runs, replay cannot tell.
+The project writes both tables. The engine checks their stored rows
+directly, not whether a message reached an outside provider or inbox.
+
 Browser discovery records observed outcomes for comparison. A matching
 screen and a verified order write can still hide a lost or repeated
 receipt. Configure the delivery check to require that evidence. For

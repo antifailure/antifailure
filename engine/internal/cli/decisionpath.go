@@ -594,6 +594,21 @@ func deliveryObservation(reason string) string {
 
 var outboxView = regexp.MustCompile(`^direct PostgreSQL outbox event=[a-f0-9]{64} pending=[0-9]{1,19} delivered=[0-9]{1,19} view=([a-f0-9]{64})(?:,| )`)
 
+var notificationResult = regexp.MustCompile(`, notification=(matched|wrong order|wrong recipient|changed target|duplicate delivery|missing delivery|pending|unverified|count mismatch)(?:,| [(])`)
+
+func notificationObservation(reason string) string {
+	if reason == "order or notification evidence unavailable (blocked)" {
+		return "unverified"
+	}
+	if !outboxView.MatchString(reason) {
+		return ""
+	}
+	if m := notificationResult.FindStringSubmatch(reason); m != nil {
+		return m[1]
+	}
+	return "counts only"
+}
+
 var outboxCounts = regexp.MustCompile(`^direct PostgreSQL outbox event=[a-f0-9]{64} (pending=[0-9]{1,19} delivered=[0-9]{1,19})(?:,| )`)
 
 var workerFact = regexp.MustCompile(`^(single|duplicate|missing)(?:, job=([0-9]{1,5}))?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
@@ -622,6 +637,11 @@ func (f decisionFile) incompleteWrites(g decisionFile) string {
 		}
 		if strings.HasPrefix(b.Before, "count-only:") || strings.HasPrefix(b.Observed, "count-only:") {
 			return fmt.Sprintf("expected write %d: only counts available above 20000 rows, row comparison incomplete", i+1)
+		}
+	}
+	for i, step := range g.Follow {
+		if notificationObservation(step.Why) == "unverified" {
+			return fmt.Sprintf("notification at follow-up %d: order or recipient evidence unavailable", i+1)
 		}
 	}
 	return ""
@@ -694,6 +714,10 @@ func (f decisionFile) difference(g decisionFile) string {
 		oldCounts, newCounts := outboxCounts.FindStringSubmatch(before.Why), outboxCounts.FindStringSubmatch(after.Why)
 		if oldCounts != nil && newCounts != nil && oldCounts[1] != newCounts[1] {
 			return fmt.Sprintf("PostgreSQL view at follow-up %d: expected %s, got %s", i+1, oldCounts[1], newCounts[1])
+		}
+		oldNotification, newNotification := notificationObservation(before.Why), notificationObservation(after.Why)
+		if oldNotification != "" && newNotification != "" && oldNotification != newNotification {
+			return fmt.Sprintf("notification at follow-up %d: expected %s, got %s", i+1, oldNotification, newNotification)
 		}
 		worker := strings.HasSuffix(after.Action, ": inspect-worker") || strings.HasSuffix(after.Action, " / inspect-worker")
 		if before.Action == after.Action && worker {
