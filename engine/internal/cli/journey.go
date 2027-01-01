@@ -174,6 +174,10 @@ const remainingChecksReason = "an earlier check failed or could not supply evide
 func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, opts env.ChangeOptions, byChange bool, tasks *env.TestReport) ([]check.Result, error) {
 	// Mixed manifests can depend on command order. Only move independent
 	// journeys, each of which promises to rebuild its own copy.
+	if t.plan.pathAnchor != "" && browserAnchor(tasks) != t.plan.pathAnchor {
+		t.plan.pathSelection.Difference = "browser or expected write changed before the service journey"
+		return nil, nil
+	}
 	checks := t.manifest.Checks
 	plan := check.Plan{Part: t.plan.part, OfferParts: t.plan.offerParts, Path: t.plan.pathSelection, DecisionRun: t.plan.decisionRun, Writes: t.serviceWrites(tasks)}
 	if plan.DecisionRun != "" && !t.manifest.ChecksOnly() {

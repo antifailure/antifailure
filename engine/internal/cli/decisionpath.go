@@ -161,7 +161,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		plan.decisionRun = pathID(fmt.Sprintf("%s\x00%s\x00%d\x00%s", abs, baseline, opts.Attempts, opts.Scope))
 	}
 	_, selectionErr := selectedAdapter(m, plan)
-	plan.offerParts = selectionErr == nil && save != "" && plan.decisionRun != "" && journey.save == ""
+	plan.offerParts = m.ChecksOnly() && selectionErr == nil && save != "" && plan.decisionRun != "" && journey.save == ""
 	if journey.part != "" {
 		selections := strings.SplitN(journey.part, "/", 3)
 		target := &plan.part
@@ -176,8 +176,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		}
 	}
 	root := repoRoot(path)
-	offline := func(string) string { return "" }
-	o, err := env.New(env.Options{Root: root, Manifest: m, Branch: "path-" + rand.Text(), Clock: e.Clock, Redactor: e.Redactor, Secrets: secrets.NewChain(), Getenv: offline})
+	target, err := decisionTarget(root, m, e)
 	if err != nil {
 		return err
 	}
@@ -187,8 +186,16 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		if err != nil {
 			return replayError(err)
 		}
+		if !m.ChecksOnly() {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
+			defer cancel()
+		}
 		if journey.read != "" {
-			return replayJourney(ctx, e, o, adapter, opts.Scope, journey.read)
+			if !m.ChecksOnly() {
+				return replayCopiedJourney(ctx, e, target, m, plan, opts, adapter, journey.read)
+			}
+			return replayJourney(ctx, e, target.Orchestrator, adapter, opts.Scope, journey.read)
 		}
 		a, err := filepath.Abs(save)
 		b, other := filepath.Abs(journey.save)
@@ -197,9 +204,8 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		}
 		plan.pathSelection = &check.PathSelection{Number: journey.number}
 	}
-	target := liveTarget{Orchestrator: o, getenv: offline, workingTree: true}
 	if opts.Scope == "change" {
-		profile, _ := target.Change(ctx, env.ChangeOptions{Getenv: offline})
+		profile, _ := target.Change(ctx, env.ChangeOptions{Getenv: target.getenv})
 		selected := planForChange(m, os.DirFS(root), profile)
 		plan.Priority = selected.Priority
 		if !m.ChecksOnly() {
@@ -240,17 +246,36 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		}
 	}
 	var pathNote string
+	var pathErr error
 	if selection := plan.pathSelection; selection != nil {
-		if pending && selection.Saved == nil {
+		switch {
+		case pending && selection.Saved == nil:
 			pathNote = "No path saved: the selected journey has not completed"
-		} else if selection.Saved == nil || !selection.Saved.Valid() {
-			return replayError(fmt.Errorf("no such completed path to save"))
-		} else {
+		case selection.Saved == nil || !selection.Saved.Valid():
+			if m.ChecksOnly() {
+				return replayError(fmt.Errorf("no such completed path to save"))
+			}
+			pathNote = "No path saved: the requested ending is missing or unverified"
+			pathErr = silent(aferrors.Coded(aferrors.AFAGT007, "detail", pathNote))
+		default:
 			record := journeyFile{Format: "single-journey-v1", Scope: pathID(opts.Scope), Check: pathID(adapter), Path: *selection.Saved}
+			if !m.ChecksOnly() {
+				pathErr = record.confirmCopy(ctx, e, root, m, plan, opts, out)
+				if pathErr != nil {
+					pathNote = "No path saved: the isolated copy could not verify this ending"
+					break
+				}
+			}
 			if err := writeDecisionFile(journey.save, record); err != nil {
 				return replayError(err)
 			}
 			pathNote = "Saved one completed path only. Path result: " + record.Path.Verdict
+			if record.Copy != nil {
+				pathNote += ". Isolated copy result: " + record.Copy.Verdict
+				if record.Copy.Verdict == report.VerdictFail {
+					pathErr = replayExit(&replay.Report{Verdict: "FAIL"})
+				}
+			}
 		}
 	}
 	result := "Saved decisions"
@@ -366,6 +391,12 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	}
 	if part != nil && got.Verdict == report.VerdictFail {
 		return replayExit(&replay.Report{Verdict: "FAIL"})
+	}
+	if pathErr != nil {
+		if got.Verdict == report.VerdictFail {
+			return replayExit(&replay.Report{Verdict: "FAIL"})
+		}
+		return pathErr
 	}
 	if pending {
 		if err := ciExit(out.Run); err != nil {
@@ -510,6 +541,12 @@ func replayCoverage(out *checked) string {
 		}
 	}
 	return notes.String()
+}
+
+func decisionTarget(root string, m *schema.Manifest, e *Env) (liveTarget, error) {
+	offline := func(string) string { return "" }
+	o, err := env.New(env.Options{Root: root, Manifest: m, Branch: "path-" + rand.Text(), Clock: e.Clock, Redactor: e.Redactor, Secrets: secrets.NewChain(), Getenv: offline})
+	return liveTarget{Orchestrator: o, getenv: offline, workingTree: true}, err
 }
 
 func driveDecisions(ctx context.Context, e *Env, o checkTarget, m *schema.Manifest, p checkPlan, opts CheckOptions, guard *env.DecisionPath) *checked {

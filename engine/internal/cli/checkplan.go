@@ -27,6 +27,7 @@ type checkPlan struct {
 	part           *check.JourneyPart
 	offerParts     bool
 	pathSelection  *check.PathSelection
+	pathAnchor     string
 	Scope, Feature string
 	Priority       []string
 	// App is what drives the running application: the workflows, the exploration,
