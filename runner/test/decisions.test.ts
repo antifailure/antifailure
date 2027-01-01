@@ -146,3 +146,9 @@ test('parallel reply sorting preserves the links between redirect hops', () => {
   }
   assert.notDeepEqual(chain(['start', 'a', 'b', 'end']), chain(['start', 'b', 'a', 'end']));
 });
+
+test('a repeated dropdown label cannot stand in for the chosen value', () => {
+  const save = new DecisionPath();
+  save.option('00112233-4455-6677-8899-aabbccddeeff', 'Dark', false);
+  assert.equal(new DecisionPath(save.events).option('00112233-4455-6677-8899-aabbccddeefa', 'Dark', false), false);
+});

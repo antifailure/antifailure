@@ -103,9 +103,9 @@ export class DecisionPath {
     this.#replies.push(`reply ${verb} ${status} ${fingerprint(JSON.stringify([from ? route(from) : null, route(url)]))}`);
   };
 
-  readonly option = (value: string, label = ''): boolean => {
+  readonly option = (value: string, label = '', unique = true): boolean => {
     this.#flush();
-    const stable = label && looksMinted(value) ? null : value;
+    const stable = unique && label && looksMinted(value) ? null : value;
     return this.#note(`option ${fingerprint(JSON.stringify([stable, label]))}`);
   };
 
