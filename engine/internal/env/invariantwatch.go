@@ -238,6 +238,11 @@ func (w *invariantWatch) stop() invariant.Watched {
 // askAfterWorkflows asks everything once more and joins it with what the watch
 // saw. This is the only part of a run that looks at the data.
 func (o *Orchestrator) askAfterWorkflows(ctx context.Context, r *TestReport, w *invariantWatch) {
+	o.askFinal(ctx, r, w, nil)
+}
+
+// A discovery baseline measures new writes but has no continuous samples.
+func (o *Orchestrator) askFinal(ctx context.Context, r *TestReport, w *invariantWatch, baseline *InvariantsBefore) {
 	seen := w.stop()
 	finalAt := time.Now()
 	summary, err := o.askRules(ctx)
@@ -273,7 +278,9 @@ func (o *Orchestrator) askAfterWorkflows(ctx context.Context, r *TestReport, w *
 		}
 	default:
 		expected := seen.Expected
-		if w == nil {
+		if baseline != nil {
+			expected = baseline.expected
+		} else if w == nil {
 			expected = invariant.ExpectAnyRow(must)
 		}
 		connect, done, err := o.invariantConnector(ctx)
