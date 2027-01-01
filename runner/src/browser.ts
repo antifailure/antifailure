@@ -1361,7 +1361,7 @@ export class Session {
           submitForms.set(name, {
             owner: unique ? 'id:' + id : 'index:' + index,
             index,
-            skipsValidation: el.formNoValidate || (el.form.noValidate && /\bdraft\b/i.test(name)),
+            skipsValidation: el.formNoValidate || el.form.noValidate,
           });
           const method = el.hasAttribute('formmethod') ? el.formMethod : el.form.method;
           const destination = el.hasAttribute('formaction') ? el.formAction : el.form.action;

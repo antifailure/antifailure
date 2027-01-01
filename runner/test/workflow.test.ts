@@ -637,3 +637,18 @@ test('a draft uses only the supplied answers for its own form', async () => {
   }
   assert.equal((await next(task, screen, [fill])).kind, 'click');
 });
+
+test('custom validation keeps required answers and lets the application decide on uploads', async () => {
+  const task = { ...review, description: 'Press Send application.' };
+  const screen = page({
+    controls: ['Send application'], submits: ['Send application'],
+    submitForms: { 'Send application': { index: 0, skipsValidation: true } },
+    fields: [
+      { name: 'Resume', type: 'file', formIndex: 0, required: true, filled: false },
+      { name: 'Email', type: 'email', formIndex: 0, required: true, filled: false },
+    ],
+  });
+  const fill = await next(task, screen);
+  assert.equal(fill.kind, 'fill');
+  assert.equal((await next(task, screen, [fill])).kind, 'click');
+});

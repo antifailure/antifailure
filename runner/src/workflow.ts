@@ -304,9 +304,12 @@ export class DeterministicPlanner implements Planner {
         formIndex = form.index;
         // For a draft, supply only explicit answers. Guessing would change
         // the unfinished work the user asked to save.
-        const fields = snapshot.fields.filter(field =>
-          field.formIndex === formIndex && (!form.skipsValidation ||
-            (field.type !== 'file' && answerFor(workflow, field.name) !== undefined)));
+        const draft = /\bdraft\b/i.test(submit);
+        const fields = snapshot.fields.filter(field => {
+          if (field.formIndex !== formIndex) return false;
+          if (!form.skipsValidation) return true;
+          return field.type !== 'file' && (!draft || answerFor(workflow, field.name) !== undefined);
+        });
         snapshot = { ...snapshot, fields };
       } else if (!snapshot.submits.includes(submit)) {
         return opening;

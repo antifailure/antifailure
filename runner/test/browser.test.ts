@@ -502,7 +502,7 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
     await session.page().goto(`${baseURL}/`);
     const seen = await session.snapshot();
     assert.deepEqual(seen.submits, ['Apply', 'Submit invitation']);
-    assert.equal(seen.submitForms?.Apply?.skipsValidation, false);
+    assert.equal(seen.submitForms?.Apply?.skipsValidation, true);
     await session.page().check(/^Agree$/, 3);
     assert.equal((await session.snapshot()).title, 'Second');
     await session.page().fill(/^Email$/, 'a@example.test', 1);
@@ -1822,7 +1822,7 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   assert.ok(!JSON.stringify(filled.path.events).includes('private-marker'));
   choice = choice.replace('private-marker', 'different-nonempty');
   assert.equal((await visit(filled.path.events)).path.different, false);
-  choice = choice.replace('<button', '<button onclick="this.form.elements.profile.value=String()">');
+  choice = choice.replace('<button', '<button onclick="this.form.elements.profile.value=String()"');
   assert.ok((await visit(filled.path.events)).path.different);
   assert.deepEqual(posts, ['/pickup']);
   const second = pickup.replace('/pickup', '/pickup2');
