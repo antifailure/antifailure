@@ -1086,3 +1086,26 @@ test('a missing named opening button blocks a written desktop task', async () =>
   assert.match(path.events.at(-1)!, /^platform missing-control [a-f0-9]{64}$/);
   assert.deepEqual(surface.acted, []);
 });
+
+test('two enabled Pay controls block before input even with identical receipts', async () => {
+  const { snapshotFrom } = await import('../src/drivers/ax.ts');
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const button = { role: 'button', name: 'Pay' };
+  async function visit(count: number, expected?: readonly string[]) {
+    const path = new DecisionPath(expected);
+    const first = snapshotFrom({ role: 'window', name: '', children: Array.from({ length: count }, () => ({ ...button })) },
+      { title: 'Shop', url: 'app://shop' });
+    const surface = scripted([first, screen({ text: 'Receipt ready' })]);
+    const [result] = await runDesktop({
+      app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, path,
+      workflows: [{ name: 'pay', description: 'Press Pay.', control: 'Pay', expect: ['"Receipt ready"'] }],
+    });
+    assert.equal(surface.acted.length, count === 1 ? 1 : 0);
+    assert.equal(result!.outcome.verdict, count === 1 ? 'pass' : 'blocked');
+    return path;
+  }
+  const single = await visit(1);
+  const duplicate = await visit(2);
+  assert.ok((await visit(2, single.events)).different);
+  assert.deepEqual((await visit(2, duplicate.events)).events, duplicate.events);
+});

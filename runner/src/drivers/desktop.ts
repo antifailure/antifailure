@@ -34,7 +34,7 @@
 
 import {
   DeterministicPlanner, freshIdentity,
-  goalChoice, type Action, type Planner, type Snapshot, type Workflow,
+  goalChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
 import { finalJudgement, stepsExhausted, unlessLost, type WorkflowResult } from '../execute.ts';
 import { classify, failingAttempt, type Attempt, type Cause } from '../verdict.ts';
@@ -311,7 +311,7 @@ async function attemptOnce(
     const action = workflow.control
       ? goalChoice(workflow.control, snapshot, history)
       : await planner.next(workflow, snapshot, history);
-    if (!action) {
+    if (!action || (action.kind === 'click' && !uniqueControl(snapshot, action.control))) {
       job.path?.platform('desktop', 'choice', snapshot.controls, 'unavailable');
       return { cause: 'environment-incomplete', detail: 'No unique approved control on the opening screen.' };
     }

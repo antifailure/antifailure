@@ -39,7 +39,7 @@ import { leadsOut, saysOf, SIGN_OUT } from './names.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { Seeded } from './random.ts';
 import {
-  chosen, failureSentence, freshIdentity, identityValueFor, judge, keywords,
+  chosen, failureSentence, freshIdentity, identityValueFor, judge, keywords, uniqueControl,
   type Identity, type Snapshot,
 } from './workflow.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
@@ -1189,6 +1189,11 @@ export async function pursue(
       break;
     }
 
+    if (move.kind === 'click' && !uniqueControl(before, anchor(move.control))) {
+      exhausted = true;
+      record('No unique control for the selected action.', before.url);
+      break;
+    }
     let sameAddress = false;
     if (move.kind === 'click' && surface.sameAddress) {
       sameAddress = await surface.sameAddress(move.control).catch(() => false);

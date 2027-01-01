@@ -17,7 +17,7 @@
 // which surface produced which kind of verdict.
 
 import { judgeAll, DeterministicPlanner, freshIdentity, anchored, namedControls,
-  goalChoice, type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
+  goalChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
 import { stays, finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { readFile } from 'node:fs/promises';
@@ -290,7 +290,7 @@ async function runOneMobile(
         : choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
         ? await planner.next(workflow, choices, history, true)
         : await planner.next(workflow, choices, history);
-      if (!action) {
+      if (!action || (action.kind === 'click' && !uniqueControl(snapshot, action.control))) {
         job.path?.platform(platform.surface, 'choice', snapshot.controls, 'unavailable');
         stopped = { cause: 'environment-incomplete', detail: 'No unique approved control on the opening screen.' };
         break;

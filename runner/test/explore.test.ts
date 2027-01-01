@@ -1116,3 +1116,22 @@ test('five discovered actions compare private receipts without declaring an expe
     assert.notEqual(actual.at(-1), saved[actual.length - 1]);
   }
 });
+
+test('discovery stops before input on a duplicate Pay label', async () => {
+  async function visit(duplicate: boolean, expected?: readonly string[]) {
+    const path = new DecisionPath(expected);
+    const clock = new FakeClock();
+    const site = new Site({ '/': { title: 'Shop', text: 'Choose', controls: ['Pay'] } }, clock);
+    const read = site.snapshot.bind(site);
+    site.snapshot = async () => ({ ...await read(), ambiguous: duplicate ? ['Pay'] : [] });
+    let clicks = 0;
+    site.click = async () => { clicks++; };
+    await pursue(goal(), site, clock, undefined, [], path);
+    assert.equal(clicks, duplicate ? 0 : 1);
+    return path;
+  }
+  const single = await visit(false);
+  const duplicate = await visit(true);
+  assert.ok((await visit(true, single.events)).different);
+  assert.deepEqual((await visit(true, duplicate.events)).events, duplicate.events);
+});
