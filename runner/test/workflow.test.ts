@@ -618,11 +618,11 @@ test('a missing Continue to review your order never selects Continue', async () 
   assert.equal((await next(task, page({ controls: ['Continue'] }))).kind, 'stuck');
 });
 
-test('a custom validated submit uses the supplied answers for its own form', async () => {
-  const task = { ...review, description: 'Press Send application.', answers: { Email: 'a@example.test' } };
+test('a draft uses only the supplied answers for its own form', async () => {
+  const task = { ...review, description: 'Press Save draft.', answers: { Email: 'a@example.test' } };
   const screen = page({
-    controls: ['Send application'], submits: ['Send application'],
-    submitForms: { 'Send application': { index: 1, skipsValidation: true } },
+    controls: ['Save draft'], submits: ['Save draft'],
+    submitForms: { 'Save draft': { index: 1, skipsValidation: true } },
     fields: [
       { name: 'Phone', type: 'text', formIndex: 1, required: true, filled: false },
       { name: 'Resume', type: 'file', formIndex: 1, required: true, filled: false },

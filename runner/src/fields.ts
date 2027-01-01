@@ -262,7 +262,7 @@ export async function findField(
 
     const late = Date.now() >= deadline;
     if (best !== undefined && read[best.at]!.behind) {
-      const drawn = needs.formIndex === undefined && await findDrawn(page, wanted, use);
+      const drawn = await findDrawn(page, wanted, use, needs.formIndex);
       if (drawn) {
         void letGo(handles);
         return drawn;
@@ -277,7 +277,7 @@ export async function findField(
       }
     } else {
       closeSince = undefined;
-      const drawn = needs.formIndex === undefined && await findDrawn(page, wanted, use);
+      const drawn = await findDrawn(page, wanted, use, needs.formIndex);
       if (drawn) {
         void letGo(handles);
         return drawn;
@@ -296,9 +296,10 @@ const DRAWN: Record<Use, string> = {
 };
 
 /** findDrawn returns a field that is none of the browser's own, by its label. */
-async function findDrawn(page: PWPage, wanted: RegExp, use: Use): Promise<Found | undefined> {
+async function findDrawn(page: PWPage, wanted: RegExp, use: Use, formIndex?: number): Promise<Found | undefined> {
+  const scope = formIndex === undefined ? page : page.locator('form').nth(formIndex);
   for (const pattern of [new RegExp(`^${EDGE}(?:${body(wanted)})${EDGE}$`, wanted.flags), new RegExp(body(wanted), wanted.flags)]) {
-    const found = page.getByLabel(pattern).and(page.locator(DRAWN[use])).filter({ visible: true }).first();
+    const found = scope.getByLabel(pattern).and(scope.locator(DRAWN[use])).filter({ visible: true }).first();
     if (await found.count().catch(() => 0) === 0) continue;
     const handle = await found.elementHandle({ timeout: 500 }).catch(() => null);
     if (handle) return handle as Found;

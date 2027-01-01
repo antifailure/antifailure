@@ -575,7 +575,7 @@ export class Session {
     readonly unrecorded?: boolean;
     readonly option?: (value: string, label: string, unique: boolean) => boolean;
     readonly onWrite?: () => void;
-    readonly reply?: (method: string, url: string, status: number, from?: string, batch?: number) => void;
+    readonly reply?: (method: string, url: string, status: number, from?: string, batch?: number, filled?: readonly boolean[]) => void;
     /** answered is called each time the application answers anything. */
     readonly answered?: () => void;
   }): Promise<Session> {
@@ -742,7 +742,18 @@ export class Session {
         // A write flushes earlier replies but does not separate two
         // outstanding reads whose replies both arrive after it.
         if (r.request().method() === 'GET') batch++;
-        options.reply(r.request().method(), r.url(), r.status(), r.request().redirectedFrom()?.url(), started.get(r.request()) ?? batch);
+        const request = r.request();
+        const type = request.headers()['content-type']?.split(';')[0]?.trim().toLowerCase();
+        // Observe what left the page after submit handlers ran. Neither
+        // field names nor their contents cross the decision boundary.
+        let filled: boolean[] | undefined;
+        if (type === 'application/x-www-form-urlencoded' && request.method() === 'POST') {
+          const body = request.postData();
+          if (body !== null && body.length <= 65536) {
+            filled = Array.from(new URLSearchParams(body).values(), value => value.length > 0);
+          }
+        }
+        options.reply(request.method(), r.url(), r.status(), request.redirectedFrom()?.url(), started.get(request) ?? batch, filled);
       }
       if (r.status() >= 400) session.#noteLacking(r.request(), refusedByGate(r));
     });
@@ -1321,7 +1332,7 @@ export class Session {
       const out: string[] = [];
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
-      const submitForms = new Map<string, { index: number; skipsValidation: boolean }>();
+      const submitForms = new Map<string, { index: number; owner: string; skipsValidation: boolean }>();
       const also = new Map<string, string[]>();
       const links = new Map<string, string>();
       let unnamed = 0;
@@ -1344,9 +1355,13 @@ export class Session {
         else ambiguous.add(name);
         if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
             (el.type === 'submit' || el.type === 'image') && el.form) {
+          const index = Array.from(document.forms).indexOf(el.form);
+          const id = el.form.id;
+          const unique = id && Array.from(document.forms).filter(form => form.id === id).length === 1;
           submitForms.set(name, {
-            index: Array.from(document.forms).indexOf(el.form),
-            skipsValidation: el.formNoValidate || el.form.noValidate,
+            owner: unique ? 'id:' + id : 'index:' + index,
+            index,
+            skipsValidation: el.formNoValidate || (el.form.noValidate && /\bdraft\b/i.test(name)),
           });
           const method = el.hasAttribute('formmethod') ? el.formMethod : el.form.method;
           const destination = el.hasAttribute('formaction') ? el.formAction : el.form.action;
@@ -1413,7 +1428,8 @@ export class Session {
       title: await pw.title().catch(unlessSilent('')),
       fields,
       controls: interactive.controls,
-      submitForms: interactive.submitForms,
+      submitForms: Object.fromEntries(Object.entries(interactive.submitForms).map(([name, form]) =>
+        [name, { ...form, owner: createHash('sha256').update(form.owner!).digest('hex') }])),
       submissions: Object.fromEntries(Object.entries(interactive.submissions).map(([name, target]) =>
         [name, createHash('sha256').update(target).digest('hex')])),
       ...(interactive.ambiguous.length ? { ambiguous: interactive.ambiguous } : {}),

@@ -74,7 +74,7 @@ test('a new run compares reasons and stops before a changed action without savin
   saved.reply('GET', 'http://localhost:3000/profile?private', 200);
   assert.ok(saved.choose(fill));
   assert.doesNotMatch(JSON.stringify(saved.events), /private|secret|profile/);
-  for (const change of [{ reason: 'required-field' }, { field: /new/ }, { value: 'new' }]) {
+  for (const change of [{ reason: 'required-field' }, { field: /new/ }, { formIndex: 2 }, { value: 'new' }]) {
     const fresh = new DecisionPath(saved.events);
     assert.ok(fresh.begin(task, 1));
     fresh.reply('GET', 'http://localhost:5000/profile', 200);
@@ -188,4 +188,11 @@ test('serial reads cannot change order and the first mismatch stops later choice
   assert.equal(replay.begin(task, 2), false);
   assert.equal(replay.events.length, 1);
   assert.match(replay.events[0]!, /^reply GET 204 /);
+});
+
+test('replay stops before filling a different form with the same field label', () => {
+  const fill = { kind: 'fill', field: /^Email$/, value: 'private', why: 'answer', formIndex: 0 } as const;
+  const saved = new DecisionPath();
+  assert.ok(saved.choose(fill));
+  assert.equal(new DecisionPath(saved.events).choose({ ...fill, formIndex: 1 }), false);
 });

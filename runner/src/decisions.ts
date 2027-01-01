@@ -108,10 +108,12 @@ export class DecisionPath {
       && this.#note(`open ${fingerprint(task.startPath ?? '/')}`);
   }
 
-  readonly reply = (method: string, url: string, status: number, from?: string, batch = 0): void => {
+  readonly reply = (method: string, url: string, status: number, from?: string, batch = 0, filled?: readonly boolean[]): void => {
     const verb = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER';
     if (this.different || this.observed.length > 2048) return;
-    const event = `reply ${verb} ${status} ${fingerprint(JSON.stringify([from ? route(from) : null, route(url)]))}`;
+    const evidence: unknown[] = [from ? route(from) : null, route(url)];
+    if (filled?.length) evidence.push(filled);
+    const event = `reply ${verb} ${status} ${fingerprint(JSON.stringify(evidence))}`;
     // Only reads started before any response in this group can commute.
     if (verb !== 'GET' || from || (status >= 300 && status < 400)) {
       this.#note(event);
@@ -145,10 +147,16 @@ export class DecisionPath {
   choose(action: Action, page?: Snapshot): boolean {
     let target = action.kind === 'click' ? action.control.source
       : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
+    if ((action.kind === 'fill' || action.kind === 'check') && action.formIndex !== undefined) {
+      const form = Object.values(page?.submitForms ?? {}).find(entry => entry.index === action.formIndex);
+      target = JSON.stringify([target, form?.owner ?? action.formIndex]);
+    }
     if (action.kind === 'click' && page?.submissions) {
       const name = page.controls.find(label => action.control.test(label));
       if (name && Object.hasOwn(page.submissions, name)) {
-        target = JSON.stringify([target, page.submissions[name]]);
+        const owner = page.submitForms?.[name];
+        target = JSON.stringify(owner ? [target, page.submissions[name], owner.owner ?? owner.index, owner.skipsValidation]
+          : [target, page.submissions[name]]);
       }
     }
     return this.#note(`${action.kind} ${action.reason ?? 'unknown'}${target ? ' ' + fingerprint(target) : ''}`);

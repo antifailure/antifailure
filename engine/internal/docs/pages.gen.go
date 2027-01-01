@@ -18010,6 +18010,17 @@ stop at that click and need a fresh recording. A script can choose a
 different destination at runtime. In that case the first evidence may
 be a reply after the request has already reached the copy.
 
+The local timeline numbers forms in page order. Replay checks which form
+owns a field before filling it. A unique form ID lets that form move on
+the page. Without one, replay uses its position, so reordering forms can
+require a fresh recording.
+
+For URL-encoded POST requests up to 65,536 characters, the reply comparison
+includes which fields were empty in submission order. This can reveal a
+script clearing a field before submission. It cannot distinguish two
+different nonempty answers or check the contents of a file upload.
+Use a separate check for the saved result.
+
 Each command starts and removes its own copy. Use ` + "`" + `--scope app` + "`" + ` for all web
 tasks, or ` + "`" + `--scope change` + "`" + ` to give affected tasks priority. The file cannot
 supply commands or answers. The runner chooses again and stops before taking
@@ -18024,6 +18035,10 @@ leaves the goal ` + "`" + `unverified` + "`" + `. Only a task with an explicit e
 prove the receipt was wrong. Changing dates or other live text can also
 change a screen. Keep the file private. Someone who knows the rest of a
 screen could guess a short value by comparing fingerprints.
+
+An advisory ` + "`" + `af explore` + "`" + ` command can exit zero with a blocked goal.
+Check each goal's result and whether it was reached. A plain ` + "`" + `af test` + "`" + `
+without decision flags needs a written task for a browser verdict.
 
 After a task sends a write and receives a reply, the browser stops automatic
 attempts on failure. A timeout can arrive after the write took effect. Use
