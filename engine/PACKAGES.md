@@ -25,6 +25,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/cli` implements the command surface.
 - `engine/internal/clock` provides the only source of time the engine is allowed to use.
 - `engine/internal/cloudchange` says what a change to the cloud setup files would do to the real thing: Terraform, Kubernetes YAML and kustomize.
+- `engine/internal/codehost` reads what a CI system says about the pull request it started a job for.
 - `engine/internal/codewords` gathers the names and the short values a project's code writes.
 - `engine/internal/controlplane` talks to a self-hosted or hosted control plane.
 - `engine/internal/coverage` builds a static inventory of the routes an application exposes: its pages, its API endpoints and its scheduled crons.

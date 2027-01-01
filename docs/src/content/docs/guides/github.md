@@ -338,6 +338,43 @@ buys you nothing: the Docker daemon, the registry login and the network are
 already on the machine, and self-hosted is the ordinary shape here because an
 environment needs a daemon and a golden.
 
+### On another CI system
+
+The policy also applies on GitLab CI, Bitbucket Pipelines, Azure Pipelines and
+Jenkins. They do not all tell a job the same about forks:
+
+| System | What the job is told | What counts as a fork |
+| --- | --- | --- |
+| GitLab CI | A merge request pipeline names the project the code comes from | Another project than the one the merge request goes to, or none named |
+| Bitbucket Pipelines | Nothing. Bitbucket starts no pipeline for a pull request from a fork | Nothing, because no such job runs |
+| Azure Pipelines | A pull request run says whether it is from a fork | A run that says yes or says nothing. A run that somebody starts by hand for `refs/pull/<number>/merge` says nothing |
+| Jenkins | A multibranch project names the fork in `CHANGE_FORK`, when its branch source reports one | A pull request with `CHANGE_FORK`. One without it counts as your own |
+
+On Jenkins, two things are yours to set up:
+
+- **Look at whether your branch source reports forks.** Open a pull request from a
+  fork and print `CHANGE_FORK` in the job. If it is empty, remove the behaviour that
+  discovers pull requests from forks from the branch source, or set `CHANGE_FORK`
+  to the name of the fork yourself.
+- **Do not build forks in a job that is not part of a multibranch project.** Such a
+  job has no `CHANGE_ID`, so Antifailure sees no pull request there and the policy
+  does not apply.
+
+The label cannot approve a pull request there, because none of these systems tells
+a job which commit the label was given to. With `label`, the check stays red. To
+have the code checked, look at it and push its commits to a branch of your own
+repository.
+
+The policy is read from the target branch that the job fetched from the repository
+the pull request goes to. When that branch is not in the checkout, the policy is
+`label`. It is also `label` when a GitLab pipeline runs in the fork's project, because
+`origin` is the fork there.
+
+On Jenkins, Antifailure compares the address of `origin` with the address of the pull
+request. When it cannot tell that both are the same repository, the policy is `label`
+too. That is always so for Azure Repos, and for a GitLab that is served below a path
+and cloned over ssh.
+
 ### The policy is read from the base branch
 
 Your manifest is in your repository, so on a fork pull request the checked out

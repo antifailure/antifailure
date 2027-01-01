@@ -144,3 +144,15 @@ func TestPublic_KeepsNoEscapedSegment(t *testing.T) {
 		require.Equal(t, want, Public(in))
 	}
 }
+
+func TestPage_LeavesOutWhatNamesOneRecord(t *testing.T) {
+	for in, want := range map[string]string{
+		"/": "/", "/reports": "/reports", "/orders/12": "/orders/:id", "/orders/12/edit?tab=1": "/orders/:id/edit",
+		"/customers/Jane-Doe-1984-02-11": "/customers/:id", "/people/a@b.test": "/people/:id", "/v/:token": "/v/:id",
+		"/api/v2/oauth2": "/api/v2/oauth2", "/customers/M%C3%BCller": "/customers/:id",
+	} {
+		if got := Page(in); got != want {
+			t.Errorf("Page(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

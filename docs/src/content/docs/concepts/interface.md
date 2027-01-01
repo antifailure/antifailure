@@ -255,10 +255,12 @@ The report says which of them it was.
 
 When no file that git tracks differs from the base, and there is no new one, no
 page is reached. In a pipeline this needs the name of the branch the change goes
-to. GitHub gives it for a pull request, in `GITHUB_BASE_REF`. Elsewhere, set that
-variable to the target branch in the pipeline of the merge request, and only
-there, and fetch the branch. Without it the base would be a guess, and defects
-count as they do for any other change.
+to. It is known for a pull request on GitHub Actions, GitLab CI, Bitbucket
+Pipelines, Azure Pipelines and Jenkins. On another system, set `AF_BASE_BRANCH` to
+the target branch in the pipeline of the pull request, and only there.
+`GITHUB_BASE_REF` still works for that too. The branch has to be fetched. Without
+the name the base would be a guess, and defects count as they do for any other
+change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
 

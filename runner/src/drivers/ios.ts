@@ -26,7 +26,7 @@ import { stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { NotImplementedError, type SurfaceDriver } from './driver.ts';
 import { fromIOS } from './axsource.ts';
-import { isPlayable, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
+import { isPlayable, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
 import type { AxLocation, AxNode } from './ax.ts';
 import type { Locator, WebDriverSession } from './webdriver.ts';
 
@@ -129,6 +129,10 @@ export function iosPlatform(target: IOSTarget): MobilePlatform {
 
     async record(into: string): Promise<Recorder | undefined> {
       return startRecording(target.udid, `${into}.mov`);
+    },
+
+    async ended(session: WebDriverSession): Promise<boolean> {
+      return await session.execute('mobile: queryAppState', [{ bundleId: target.bundleId }]) === NOT_RUNNING;
     },
 
     async restart(session: WebDriverSession): Promise<void> {

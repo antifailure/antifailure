@@ -215,8 +215,8 @@ A result answered from a record is always shown as cached with when it ran.
 
 Reads are on by default on your own machine. They are off in CI, and when the run
 judges a pull request. CI is any of the usual markers, such as `CI`, `GITHUB_ACTIONS`
-or `GITLAB_CI`, and a pull request is a run with `GITHUB_BASE_REF` set or a
-`pull_request` event. Writes happen everywhere, so the next run on a branch can use
+or `GITLAB_CI`, and a pull request is a run whose CI system names the branch it
+goes to, or a `pull_request` event. Writes happen everywhere, so the next run on a branch can use
 them. Set `AF_CHECK_CACHE=1` to turn reads on explicitly, including in CI. Only do
 that where the checks run code you trust. A check that runs as the same user can read
 the signing key, and then it can forge a pass. Set `AF_CHECK_CACHE=0` to turn reads

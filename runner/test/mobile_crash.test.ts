@@ -1,0 +1,115 @@
+// A phone app that crashes under a workflow has failed. The phone goes on answering
+// with its home screen, so the run found nothing to press, or an error of the
+// driver's, and reported something other than a crash. The driver is asked whether the
+// app is still running.
+//
+// No phone is involved: these drive the shipped loop and the shipped platforms against
+// a stand in for the Appium server.
+
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runMobile, type MobilePlatform } from '../src/drivers/mobile.ts';
+import { iosPlatform } from '../src/drivers/ios.ts';
+import { androidPlatform } from '../src/drivers/android.ts';
+
+const IOS = (button: string) => `<?xml version="1.0" encoding="UTF-8"?><AppiumAUT>
+<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="A" label="A" enabled="true" x="0" y="0" width="400" height="800">
+<XCUIElementTypeButton type="XCUIElementTypeButton" name="${button}" label="${button}" enabled="true" x="16" y="400" width="120" height="44"/>
+</XCUIElementTypeApplication></AppiumAUT>`;
+const ANDROID = (button: string) => `<?xml version="1.0" encoding="UTF-8"?><hierarchy>
+<android.widget.Button class="android.widget.Button" text="${button}" enabled="true" clickable="true" bounds="[0,0][100,50]"/></hierarchy>`;
+
+interface Phone {
+  /** after is what the screen is once the button was pressed. */
+  readonly after: { readonly source?: string; readonly error?: string };
+  /** state is what the driver says of the app then: 1 is not running, 4 in front. */
+  readonly state: number;
+  /** back is at which question the app runs again. */
+  readonly back?: number;
+}
+
+/** phone runs one workflow that presses Pay. */
+async function phone(t: TestContext, platform: MobilePlatform, before: string, at: Phone, press = 'Pay') {
+  let pressed = false;
+  const asked: unknown[] = [];
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; }).on('end', () => {
+      const answer = (value: unknown, status = 200) =>
+        res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ value }));
+      if (req.url === '/status') return answer({ ready: true });
+      if (req.url === '/session') return answer({ sessionId: 's' });
+      if (req.url === '/session/s/element') return answer({ 'element-6066-11e4-a52e-4f735466cecf': 'pay' });
+      if (req.url === '/session/s/element/pay/click') { pressed = true; return answer(null); }
+      if (req.url === '/session/s/source') {
+        if (!pressed) return answer(before);
+        return at.after.error ? answer({ error: 'unknown error', message: at.after.error }, 500) : answer(at.after.source);
+      }
+      if (req.url === '/session/s/execute/sync') {
+        const { script, args } = JSON.parse(body) as { script: string; args: unknown[] };
+        if (script !== 'mobile: queryAppState') return answer(null);
+        asked.push(args[0]);
+        return answer(pressed ? (at.back && asked.length >= at.back ? 4 : at.state) : 4);
+      }
+      return answer(null);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const [r] = await runMobile({
+    platform: { ...platform, record: async () => undefined },
+    serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    artifacts: mkdtempSync(join(tmpdir(), 'af-mob-crash-')),
+    settle: { budgetMs: 200, quietMs: 10 },
+    workflows: [{ name: 'pay', description: `Press ${press} and see the order.`, expect: ['The order is on its way'] }],
+  });
+  return { ...r!.outcome, asked };
+}
+
+const ios = iosPlatform({ udid: 'U', bundleId: 'com.example.shop' });
+const android = androidPlatform({ serial: 'S', appPackage: 'com.example.shop' } as Parameters<typeof androidPlatform>[0]);
+
+test('an iOS app that crashed to the home screen has failed', async (t) => {
+  const r = await phone(t, ios, IOS('Pay'), { after: { source: IOS('Calendar') }, state: 1 });
+  assert.equal(r.verdict, 'fail', r.detail);
+  assert.equal(r.cause, 'application-error');
+  assert.match(r.detail, /is no longer running/);
+  assert.deepEqual(r.asked[0], { bundleId: 'com.example.shop' }); assert.ok(r.asked.length > 2, 'asked again');
+});
+
+test('an app the driver can no longer read because it crashed has failed', async (t) => {
+  const r = await phone(t, ios, IOS('Pay'), {
+    after: { error: "The application under test with bundle id 'com.example.shop' is not running, possibly crashed" }, state: 1,
+  });
+  assert.equal(r.verdict, 'fail', r.detail);
+});
+
+test('an Android app that crashed to the launcher has failed', async (t) => {
+  const r = await phone(t, android, ANDROID('Pay'), { after: { source: ANDROID('Phone') }, state: 1 });
+  assert.equal(r.verdict, 'fail', r.detail);
+  assert.deepEqual(r.asked[0], { appId: 'com.example.shop' });
+});
+
+test('an app that is running while the driver fails is not blamed', async (t) => {
+  const r = await phone(t, ios, IOS('Pay'), { after: { error: 'The driver lost its helper' }, state: 4 });
+  assert.equal(r.verdict, 'blocked', r.detail);
+  assert.equal(r.detail, 'The driver lost its helper');
+});
+
+test('an app that is running with nothing to say is unverified as before', async (t) => {
+  const r = await phone(t, ios, IOS('Pay'), { after: { source: IOS('Calendar') }, state: 4 });
+  assert.equal(r.verdict, 'unverified', r.detail);
+});
+
+test('an app that starts again, or was asked to, has not crashed', async (t) => {
+  const again = await phone(t, android, ANDROID('Pay'), { after: { source: ANDROID('Phone') }, state: 1, back: 3 });
+  assert.notEqual(again.verdict, 'fail', again.detail);
+  for (const press of ['Restart to update', 'Save and exit', 'Log out']) {
+    const asked = await phone(t, android, ANDROID(press), { after: { source: ANDROID('Phone') }, state: 1 }, press);
+    assert.notEqual(asked.verdict, 'fail', `${press}: ${asked.detail}`);
+  }
+});

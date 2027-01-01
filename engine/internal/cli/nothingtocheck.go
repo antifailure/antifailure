@@ -12,6 +12,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/ghevent"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
@@ -80,21 +81,43 @@ func nothingToCheckOnDisk(ctx context.Context, e *Env) string {
 	if pr, err := ghevent.Read(e.Getenv); (err != nil || pr != nil) && nothingToCheck(ctx, e) == "" {
 		return ""
 	}
-	root := gitRoot(e.WorkDir)
-	name, err := change.ResolveBase(ctx, root, e.Getenv)
-	if err != nil {
+	if !onlyProseOnDisk(ctx, e, e.Getenv) {
 		return ""
+	}
+	// Another CI system can name a target that is not the default branch. The result
+	// stays with the commit there too, so the change also has to be prose from the
+	// branch that is taken when no system names one.
+	// AF_BASE_BRANCH names one on a system that is not read.
+	named := func(job codehost.Job) bool { return job.Known() || e.Getenv(codehost.BaseBranchEnv) != "" }
+	if job := codehost.Read(e.Getenv); named(job) && job.System != codehost.GitHubActions && job.Base != "" {
+		unnamed := func(name string) string {
+			if name == "GITHUB_BASE_REF" {
+				return e.Getenv(name)
+			}
+			return ""
+		}
+		if !onlyProseOnDisk(ctx, e, unnamed) {
+			return ""
+		}
+	}
+	return nothingButProse
+}
+
+// onlyProseOnDisk reports whether the files on disk differ from the base branch that
+// getenv names in nothing but prose that no check reads.
+func onlyProseOnDisk(ctx context.Context, e *Env, getenv func(string) string) bool {
+	root := gitRoot(e.WorkDir)
+	name, err := change.ResolveBase(ctx, root, getenv)
+	if err != nil {
+		return false
 	}
 	base, err := projectgit.Output(ctx, root, "rev-parse", "--verify", "--quiet", name+"^{commit}")
 	if err != nil {
-		return ""
+		return false
 	}
 	files, ok := changedProse(ctx, root, strings.TrimSpace(string(base)), true)
-	if !ok || mayBeRead(ctx, e, root, files) ||
-		hasReader(ctx, change.Source{Root: projectFolder(e, root), WorkingTree: true, Getenv: e.Getenv}) {
-		return ""
-	}
-	return nothingButProse
+	return ok && !mayBeRead(ctx, e, root, files) &&
+		!hasReader(ctx, change.Source{Root: projectFolder(e, root), WorkingTree: true, Getenv: getenv})
 }
 
 // hasReader reports whether one of the checks that read the change itself wants a
