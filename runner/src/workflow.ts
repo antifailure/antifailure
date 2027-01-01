@@ -275,13 +275,16 @@ export class DeterministicPlanner implements Planner {
   async next(
     workflow: Workflow, snapshot: Snapshot, history: readonly Action[],
   ): Promise<Action> {
-    const target = /^(?:press|click|tap)\s+([^.!?\n]+)(?:[.!?]|$)/i.exec(workflow.description.trim())?.[1]
-      ?.trim().replace(/^["']|["']$/g, '');
+    const instruction = /^(?:press|click|tap)\s+([^.!?\n]+)(?:[.!?]|$)/i.exec(workflow.description.trim())?.[1]
+      ?.trim();
+    const quoted = instruction?.match(/^(["'])(.+?)\1(?:\s+to\s+.+)?$/i);
+    const target = quoted?.[2] ?? instruction;
     let opening: Action | undefined;
     if (target && history.every(action => action.kind === 'fill' || action.kind === 'check')) {
-      // Prefer a literal label (including "to"). Otherwise allow a trailing purpose.
-      const label = snapshot.controls.some(name => anchored(target).test(name))
-        ? target : target.split(/\s+to\s+/i, 1)[0]!;
+      // Keep "to" in labels like Send to review. Only strip an explicit
+      // purpose clause after trying the entire unquoted label.
+      const label = quoted || snapshot.controls.some(name => anchored(target).test(name))
+        ? target : target.replace(/\s+to\s+(?:start|begin|finish)\s+\w+ing\b.*$/i, '');
       opening = goalChoice(label, snapshot, []);
       if (!opening) {
         return {
