@@ -70,12 +70,12 @@ package main
 import (
 	"bufio"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/tools/internal/nextbuild"
 )
 
 // rule is one unconditional Tailwind utility: the property it sets and the byte
@@ -85,65 +85,12 @@ type rule struct {
 	at   int
 }
 
-// exemption is one deliberately kept pair, with the reason it is deliberate.
+// exemption is one deliberately kept pair, validated when read.
 type exemption struct {
 	dead   string
 	winner string
-	reason string
 	line   int
 	used   bool
-}
-
-// nextApps names every Next application in the tree, by looking for the config
-// file that makes one, rather than by holding a list.
-//
-// A list would have the same shape as the bug this change closes: a claim
-// about the repository that nothing checks. The day a third application is
-// added, a list keeps the gate passing and stops it meaning anything. Reading
-// the tree cannot go stale.
-func nextApps(root string) []string {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		for _, name := range []string{"next.config.ts", "next.config.js", "next.config.mjs"} {
-			if _, err := os.Stat(filepath.Join(root, e.Name(), name)); err == nil {
-				out = append(out, e.Name())
-				break
-			}
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// prerendered returns every .html under dir, at any depth.
-//
-// This used to be three fixed globs at one, two and three path segments, which
-// was correct for the site it was written against and silently wrong for
-// anything deeper. The admin console nests four segments, as in
-// admin/customers/users/organization, so a fixed depth list would have walked
-// past the pages this gate was extended to cover and reported a clean run over
-// files it never opened. A walk cannot go out of date when somebody adds a
-// directory.
-func prerendered(dir string) []string {
-	var out []string
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if !d.IsDir() && strings.HasSuffix(path, ".html") {
-			out = append(out, path)
-		}
-		return nil
-	})
-	sort.Strings(out)
-	return out
 }
 
 func main() {
@@ -173,7 +120,7 @@ func run(root string) (int, string) {
 	elements := 0
 	files := 0
 
-	found := nextApps(root)
+	found := nextbuild.Apps(root)
 	if len(found) == 0 {
 		fmt.Fprintf(&b, "classcheck: no Next application found. Each one is a directory with a next.config file, and each needs `npm run build` before this gate has anything to read.\n")
 		return 1, b.String()
@@ -181,7 +128,7 @@ func run(root string) (int, string) {
 
 	for _, app := range found {
 		cssFiles, _ := filepath.Glob(filepath.Join(root, app, ".next", "static", "chunks", "*.css"))
-		htmlFiles := prerendered(filepath.Join(root, app, ".next", "server", "app"))
+		htmlFiles := nextbuild.Prerendered(filepath.Join(root, app, ".next", "server", "app"))
 
 		if len(cssFiles) == 0 || len(htmlFiles) == 0 {
 			fmt.Fprintf(&b, "classcheck: no built application under %s/.next. Build it first:\n\n    (cd %s && npm run build)\n\n", app, app)
@@ -209,7 +156,7 @@ func run(root string) (int, string) {
 				fmt.Fprintf(&b, "classcheck: %s: %v\n", f, err)
 				return 1, b.String()
 			}
-			for _, attr := range classAttrs(string(src)) {
+			for attr := range nextbuild.ClassAttrs(string(src)) {
 				elements++
 				toks := strings.Fields(attr)
 				byProp := map[string][]int{}
@@ -251,7 +198,7 @@ func run(root string) (int, string) {
 						continue
 					}
 					findings = append(findings, finding{
-						file: rel(root, f), dead: toks[last], winner: toks[winner], prop: prop, sample: sample(attr),
+						file: nextbuild.Rel(root, f), dead: toks[last], winner: toks[winner], prop: prop, sample: sample(attr),
 					})
 				}
 			}
@@ -269,7 +216,7 @@ func run(root string) (int, string) {
 	var stale []string
 	for _, e := range exempt {
 		if !e.used {
-			stale = append(stale, fmt.Sprintf("%s:%d %s loses to %s", rel(root, exemptPath), e.line, e.dead, e.winner))
+			stale = append(stale, fmt.Sprintf("%s:%d %s loses to %s", nextbuild.Rel(root, exemptPath), e.line, e.dead, e.winner))
 		}
 	}
 
@@ -312,30 +259,12 @@ func markExempt(ex []*exemption, dead, winner string) bool {
 	return false
 }
 
-func rel(root, p string) string {
-	r, err := filepath.Rel(root, p)
-	if err != nil {
-		return p
-	}
-	return r
-}
-
 func sample(attr string) string {
 	a := strings.Join(strings.Fields(attr), " ")
 	if len(a) > 150 {
 		a = a[:150] + "..."
 	}
 	return a
-}
-
-var classAttrRe = regexp.MustCompile(`class="([^"]*)"`)
-
-func classAttrs(html string) []string {
-	var out []string
-	for _, m := range classAttrRe.FindAllStringSubmatch(html, -1) {
-		out = append(out, m[1])
-	}
-	return out
 }
 
 // parseCSS records every unconditional single-class rule and the property it
@@ -558,7 +487,6 @@ func readExemptions(path string) ([]*exemption, error) {
 		out = append(out, &exemption{
 			dead:   strings.TrimSpace(parts[0]),
 			winner: strings.TrimSpace(parts[1]),
-			reason: strings.TrimSpace(parts[2]),
 			line:   n,
 		})
 	}
