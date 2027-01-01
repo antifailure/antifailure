@@ -213,8 +213,8 @@ export async function runTerminal(job: TerminalJob): Promise<WorkflowResult[]> {
   }
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
-    if (job.path && !job.path.platform('terminal', 'goal', workflow.name, workflow.control, workflow.command, workflow.args, workflow.input, workflow.screen, workflow.expect, workflow.never)) break;
     results.push(await runOneTerminal(workflow, job, sink));
+    if (job.path?.different) break;
   }
   return results;
 }
@@ -241,14 +241,18 @@ async function runOneTerminal(
 
   sink.agent(desc, 'connecting');
   const invocation = [workflow.command, ...(workflow.args ?? [])].join(' ');
-  record(`Run ${invocation}`, 'spawn');
+  const changed = job.path && !job.path.platform('terminal', 'goal', workflow.name, workflow.control,
+    workflow.command, workflow.args, workflow.input, workflow.screen, workflow.expect, workflow.never);
+  if (!changed) record(`Run ${invocation}`, 'spawn');
 
   const cwd = workflow.cwd ?? job.cwd;
-  const outcome = workflow.screen
+  const outcome: Outcome = changed
+    ? { cause: 'runner-failure', detail: 'The configured terminal goal changed before launch.', output: '' }
+    : workflow.screen
     ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, job.hide, job.path)
     : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record, job.hide);
 
-  job.path?.platform('terminal', 'result', outcome.cause, outcome.output);
+  if (!changed) job.path?.platform('terminal', 'result', outcome.cause, outcome.output);
   const attempt: Attempt = {
     cause: outcome.cause,
     detail: outcome.detail,
