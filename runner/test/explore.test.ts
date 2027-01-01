@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeClock } from '../src/clock.ts';
+import { run } from '../src/execute.ts';
 import {
   explore, pursue, allKinds, destructive, outsideApplication, reproduction, signature,
   type Goal, type Kind, type Move, type Surface,
@@ -926,7 +927,40 @@ test('the browser half never reads an outside page, so its text is not kept as e
   assert.ok(read.length > 0 && read.every((u) => u.startsWith(BASE)), read.join(' '));
   assert.deepEqual(x!.visited, ['/']);
   assert.ok(x!.missing.some((m) => m.includes(' leads to github.com, which is not part of ')), x!.missing.join(' | '));
-  assert.match(x!.outcome.detail, /did not judge whether the goal was reached/);
+  assert.match(x!.outcome.detail, /did not confirm the goal/);
+});
+
+test('a completed exploration is not a receipt check', async () => {
+  const action = 'Apply coupon';
+  const expected = 'Total: 18';
+  for (const receipt of [expected, 'Total: 20']) {
+    const pages = {
+      start: { url: `${BASE}/`, controls: [action], transitions: { [action]: 'receipt' } },
+      receipt: { url: `${BASE}/receipt`, text: receipt },
+    };
+    const job = {
+      baseURL: BASE, artifacts: '/nowhere', personas: [],
+      open: async () => new SiteSession({ pages }).asSession(),
+    };
+    const [visit] = await explore({
+      ...job, goals: [goal({ goal: expected, focus: action })],
+    });
+    assert.ok(visit);
+    assert.ok(visit.visited.includes('/receipt'));
+    assert.equal(visit.outcome.verdict, 'pass');
+    assert.equal(visit.outcome.cause, 'explored');
+    assert.equal(visit.reached, receipt === expected);
+    assert.match(visit.outcome.detail, receipt === expected
+      ? /matched the goal/ : /did not confirm the goal/);
+    assert.match(visit.outcome.detail, /A pass means exploration finished/);
+
+    const [check] = await run({
+      ...job, attempts: 1,
+      workflows: [{ name: 'discount', description: action, expect: [`"${expected}"`] }],
+    });
+    assert.equal(check?.outcome.verdict, receipt === expected ? 'pass' : 'fail');
+    assert.equal(check?.outcome.cause, receipt === expected ? 'succeeded' : 'expectation-not-met');
+  }
 });
 
 test('a focus decides which control is pressed first', async () => {

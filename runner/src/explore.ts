@@ -1562,17 +1562,16 @@ class Environment extends Error {}
 
 function summarise(explorer: Explorer, steps: number): string {
   const n = explorer.findings.length;
-  const reached = explorer.reached
-    ? 'reached the goal'
+  const pages = explorer.visited.length;
+  const result = explorer.reached
+    ? 'Page text matched the goal.'
     : explorer.findings.some((f) => f.kind === 'goal_unreached')
-      ? 'did not reach the goal'
-      : 'did not judge whether the goal was reached';
-  if (n === 0) {
-    return `Explored ${explorer.visited.length} pages in ${steps} steps and ${reached}, ` +
-      `with nothing to report.`;
-  }
-  return `Explored ${explorer.visited.length} pages in ${steps} steps, ${reached}, and found ` +
-    `${n} ${n === 1 ? 'thing' : 'things'} worth looking at.`;
+      ? 'The browser did not reach the goal.'
+      : 'The browser did not confirm the goal.';
+  const findings = n ? ` Found ${n} ${n === 1 ? 'issue' : 'issues'} to review.` : '';
+  return `${result} Explored ${pages} ${pages === 1 ? 'page' : 'pages'} in ` +
+    `${steps} ${steps === 1 ? 'step' : 'steps'}.${findings} ` +
+    'A pass means exploration finished. Use a workflow expectation to verify the result.';
 }
 
 /** reproduction turns the journey into steps somebody can follow.

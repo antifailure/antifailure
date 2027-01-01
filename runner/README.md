@@ -14,6 +14,13 @@ echo '{"base_url":"http://127.0.0.1:46000","artifacts":"/tmp/af","workflows":[..
   | node --experimental-strip-types src/main.ts
 ```
 
+## Browser goals and required results
+
+For `goals`, a `pass` with cause `explored` means the browser finished exploring.
+`reached` says whether page text matched the goal at any point. It does not
+prove an action produced the right result. To require a receipt, put an
+expectation such as `"expect": ["\"Total: 18\""]` on a workflow instead.
+
 ## No build step
 
 Node runs the TypeScript directly by stripping the types. That rules out
