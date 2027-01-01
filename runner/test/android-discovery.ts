@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { adbPath, androidPlatform } from '../src/drivers/android.ts';
 import { mobileSnapshot } from '../src/drivers/mobile.ts';
 import { ping, WebDriverSession } from '../src/drivers/webdriver.ts';
@@ -49,11 +50,16 @@ test('Android shop: discover buttons, then replay each from a fresh start', asyn
       });
       assert.ok(element);
       await session.click(element);
-      const receipt = await screen();
-      // The activity title stays visible on both screens.
+      // The activity title stays visible. Android may return a partial
+      // tree during the transition, so wait for the receipt, not another tap.
       const before = new Set(shop.text.split('\n'));
-      const added = receipt.text.split('\n').filter(line => line && !before.has(line));
-      if (!receipt.controls.length && added.length === 1) return added[0]!;
+      const deadline = Date.now() + 5000;
+      do {
+        const receipt = await screen();
+        const added = receipt.text.split('\n').filter(line => line && !before.has(line));
+        if (!receipt.controls.length && added.length === 1) return added[0]!;
+        await delay(150);
+      } while (Date.now() < deadline);
     } catch {
       // Appium errors can contain the locator or the entire screen.
       assert.fail('Blocked: could not open the shop, press the saved button or read the result');
