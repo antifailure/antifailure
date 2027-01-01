@@ -359,7 +359,7 @@ func (o *Orchestrator) rolling(
 	} else {
 		set := insights.MigrationSet{Tool: r.Tool}
 		if r.Tool != insights.ToolCommand {
-			set = insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest)
+			set = r.Files(os.DirFS(o.opts.Root), o.opts.Manifest)
 		}
 		result = o.rollingCheck(ctx, s, rollingInputs{
 			Config: rc, Golden: golden, Statements: d.statements,
@@ -537,6 +537,11 @@ func (o *Orchestrator) rehearsalBranch(
 // A setting that could not be read counts as a production database, because then
 // nothing is left out.
 func (o *Orchestrator) baseMigrations(ctx context.Context, set insights.MigrationSet) *insights.Base {
+	return o.migrationsAt(ctx, set, o.previousRef(insights.DefaultRollingAgainst))
+}
+
+// migrationsAt is the same for any commit.
+func (o *Orchestrator) migrationsAt(ctx context.Context, set insights.MigrationSet, ref string) *insights.Base {
 	if !set.SQLAvailable() {
 		return nil
 	}
@@ -545,7 +550,6 @@ func (o *Orchestrator) baseMigrations(ctx context.Context, set insights.Migratio
 	unreadable := func(why string) *insights.Base {
 		return &insights.Base{Production: production, Unreadable: o.opts.Redactor.String(why)}
 	}
-	ref := o.previousRef(insights.DefaultRollingAgainst)
 	if ref == "" {
 		return unreadable("no commit is shared with a base branch here. In GitHub Actions, " +
 			"set fetch-depth: 0 on actions/checkout")

@@ -50,7 +50,7 @@ func shownPath(p string) string {
 // Missed compares the change with the files actually run. A repeatable
 // that Flyway has already applied is never an illegal edit.
 func (s MigrationSet) Missed(changed []string, r *Rehearsal) []SkippedMigration {
-	missed := s.missed(changed, r)
+	missed := s.missed(changed, r, r != nil && !s.runsUndo(r.applied))
 	for i := range missed {
 		missed[i].Path = shownPath(missed[i].Path)
 	}
@@ -58,9 +58,10 @@ func (s MigrationSet) Missed(changed []string, r *Rehearsal) []SkippedMigration 
 }
 
 // NotRun are the migration files of this change that are not among those that ran, with
-// the names that may be shown.
-func (s MigrationSet) NotRun(changed []string, ran []Migration) (out []string) {
-	for _, f := range s.missed(changed, nil) {
+// the names that may be shown. applied is the history of that copy. A file that only undoes a
+// migration is not one of them where it is left out: see UndoDoubt and UndoBrought.
+func (s MigrationSet) NotRun(changed []string, ran []Migration, applied map[string]bool) (out []string) {
+	for _, f := range s.missed(changed, nil, !s.runsUndo(applied)) {
 		if !slices.ContainsFunc(ran, func(m Migration) bool { return m.Path == f.Path }) {
 			out = append(out, shownPath(f.Path))
 		}
@@ -68,18 +69,22 @@ func (s MigrationSet) NotRun(changed []string, ran []Migration) (out []string) {
 	return out
 }
 
-func (s MigrationSet) missed(changed []string, r *Rehearsal) []SkippedMigration {
+func (s MigrationSet) missed(changed []string, r *Rehearsal, leavesOut bool) []SkippedMigration {
 	// An external command can read any SQL file, without telling us which.
 	if r != nil && (r.Applier != "" && r.Applier != "sql" || r.Recorded != nil && !r.Unmoved) {
 		return nil
 	}
 	reasons := s.fileReasons(r)
+	// The numbered files in a directory with any other name are migrations when there is a
+	// history of them.
+	history := r != nil && hasHistory(r.applied)
 	var missed []SkippedMigration
 	for _, p := range changed {
-		if !s.migrationPath(p) || s.shipped[p] {
+		why, known := reasons[p]
+		mine := s.migrationPath(p) || history && path.Dir(p) == s.Dir && path.Ext(p) == ".sql" && leadingDigits(path.Base(p)) != ""
+		if !mine || s.shipped[p] || !known && leavesOut && s.undoes(p) {
 			continue
 		}
-		why, known := reasons[p]
 		if !known {
 			why = UncheckedFile
 		}

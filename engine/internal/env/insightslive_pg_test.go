@@ -229,6 +229,28 @@ func (r *liveRig) manifest(yaml string) {
 	r.db.golden.Provenance = prov.digest()
 }
 
+// released gives the release that runs today other migrations, and the copy what they made.
+func (r *liveRig) released(files map[string]string, history string) {
+	r.t.Helper()
+	r.repo.git("checkout", "-q", "main")
+	r.repo.git("rm", "-q", "migrations/0001_orders.sql")
+	r.write(files)
+	r.repo.git("checkout", "-q", "-B", "work")
+	if history != "" {
+		_, err := r.pool.Exec(r.t.Context(), "CREATE TABLE orders (id int, note text); "+history)
+		require.NoError(r.t, err)
+	}
+}
+
+// write commits files in migrations.
+func (r *liveRig) write(files map[string]string) {
+	r.t.Helper()
+	for name, sql := range files {
+		r.repo.write("migrations/"+name, sql)
+	}
+	r.repo.commit()
+}
+
 // change commits a migration on the branch.
 func (r *liveRig) change(sql string) {
 	r.t.Helper()
@@ -386,6 +408,68 @@ func TestInsightsLive_WhatNobodyKnowsIsNotAPass(t *testing.T) {
 	got := r.run(LiveOptions{})
 	require.Equal(t, migratelive.Nothing, got.Status, got.Answer)
 	require.Empty(t, r.rt.ups)
+}
+
+// What undoes a migration does not run on a deploy with a tool, and it can with a script.
+func TestInsightsLive_WhatUndoesAMigration(t *testing.T) {
+	const create, add = "CREATE TABLE orders (id int, note text);\n", "ALTER TABLE orders ADD COLUMN paid boolean;\n"
+	const up1, down1, up2, down2 = "0001_orders.up.sql", "0001_orders.down.sql", "0002_change.up.sql", "0002_change.down.sql"
+	const byName = "CREATE TABLE schema_migrations (name text); INSERT INTO schema_migrations VALUES "
+	const mayRun = "What undoes a migration was not run, and nothing here shows that your deploy leaves it out: "
+	lines := func(up, down string) string { return "-- migrate:up\n" + up + "-- migrate:down\n" + down }
+	both := map[string]string{up2: add, down2: "ALTER TABLE orders DROP COLUMN IF EXISTS paid;\n"}
+	for name, c := range map[string]struct {
+		release map[string]string
+		history string
+		change  map[string]string
+		status  migratelive.Status
+		applied string
+		why     string
+	}{
+		"golang-migrate leaves it out": {map[string]string{up1: create, down1: "DROP TABLE orders;"},
+			"CREATE TABLE schema_migrations (version bigint, dirty boolean); INSERT INTO schema_migrations VALUES (1, false)", both,
+			migratelive.Passed, up2, ""},
+		"a part of the file, and no history": {map[string]string{"0001_orders.sql": lines(create, "DROP TABLE orders;\n")}, "",
+			map[string]string{"0002_change.sql": lines(add, "ALTER TABLE orders DROP COLUMN note;\n")},
+			migratelive.NoResult, "0002_change.sql", mayRun + "0002_change.sql and 1 more."},
+		"a script sends the whole file": {map[string]string{"0001_orders.sql": "-- migrate:up\n" + create}, byName + "('0001_orders.sql')",
+			map[string]string{"0002_change.sql": lines(add, "ALTER TABLE orders DROP COLUMN paid;\n")},
+			migratelive.NoResult, "0002_change.sql", "A migration ran together with the part that undoes it: 0002_change.sql, because"},
+		"a script runs every file": {map[string]string{up1: create}, byName + "('" + up1 + "')", both,
+			migratelive.Passed, down2 + " " + up2, ""},
+		"a script that passed over one": {map[string]string{up1: create, down1: "DROP TABLE orders;"}, byName + "('" + up1 + "')", both,
+			migratelive.NoResult, up2, mayRun + down2 + "."},
+		"nothing else is new": {map[string]string{up1: create}, byName + "('" + up1 + "')", map[string]string{down1: "DROP TABLE orders;"},
+			migratelive.NoResult, "", mayRun + down1 + "."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newLiveRig(t)
+			r.released(c.release, c.history)
+			r.write(c.change)
+			got := r.run(LiveOptions{})
+			reasons := strings.Join(got.Reasons, "\n")
+			require.Equalf(t, c.status, got.Status, "%s %s", got.Answer, reasons)
+			require.Equal(t, c.applied, strings.Join(got.Applied, " "))
+			require.Contains(t, reasons, c.why)
+			if c.why == "" {
+				require.Empty(t, got.Reasons)
+			}
+			require.NotContains(t, reasons, "did not run")
+		})
+	}
+}
+
+// The advice for a migration that removes a column is wrong when only its undo part does.
+func TestInsightsLive_ARemovalInTheUndoPartIsNotTheMigrations(t *testing.T) {
+	r := newLiveRig(t)
+	r.released(map[string]string{"0001_orders.sql": "-- migrate:up\n"}, "CREATE TABLE schema_migrations (version varchar); INSERT INTO schema_migrations VALUES ('0001')")
+	r.write(map[string]string{"0002_change.sql": "-- migrate:up\nCREATE SCHEMA archive;\nALTER TABLE orders SET SCHEMA archive;\n" +
+		"-- migrate:down\nALTER TABLE archive.orders DROP COLUMN note;\n"})
+	got := r.run(LiveOptions{})
+	require.Equal(t, migratelive.Failed, got.Status, got.Answer)
+	require.Len(t, got.Failed, 1)
+	require.False(t, got.Removed)
+	require.Empty(t, got.Reasons, "dbmate keeps this history, so its deploy leaves that part out")
 }
 
 func TestInsightsLive_AStoppedRunLeavesNothing(t *testing.T) {
@@ -618,7 +702,7 @@ func TestInsightsLive_AFileNameThatIsHiddenStillRan(t *testing.T) {
 
 	// One that did not run is told, and without its name.
 	set := insights.Locate(os.DirFS(r.repo.root), r.o.opts.Manifest)
-	require.Equal(t, []string{"migrations/(name hidden)"}, notRun(set, []string{"migrations/0002_größe.sql"}, nil))
+	require.Equal(t, []string{"migrations/(name hidden)"}, notRun(set, []string{"migrations/0002_größe.sql"}, nil, nil))
 }
 
 func TestInsightsLive_AStartPageThatIsNotSafeIsNotOpened(t *testing.T) {

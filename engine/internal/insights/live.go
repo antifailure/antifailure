@@ -110,7 +110,7 @@ func (w *LiveWatch) Finish(ctx context.Context, files []Migration) Watched {
 	// not have to give them the name that it was told. Neither does a file that sets one, or
 	// that opens a session from inside the database.
 	ours := len(files) > 0 && !w.opensSessions(ctx) && !slices.ContainsFunc(files, func(m Migration) bool {
-		return ownSession.MatchString(m.SQL)
+		return ownSession.MatchString(m.body())
 	})
 	if len(files) > 0 {
 		ran = fromFiles(files, ran)
@@ -145,7 +145,7 @@ func removes(ran []StatementTiming) bool {
 // has for some of them.
 func fromFiles(files []Migration, timed []StatementTiming) (out []StatementTiming) {
 	for _, m := range files {
-		for _, st := range Split(m.Name, m.SQL) {
+		for _, st := range m.Statements() {
 			one := StatementTiming{Migration: m.Name, Index: st.Index, SQL: normalise(st.SQL), raw: st.SQL}
 			if i := slices.IndexFunc(timed, func(t StatementTiming) bool { return sameSQL(t.raw, st.SQL) }); i >= 0 {
 				one.MS = timed[i].MS

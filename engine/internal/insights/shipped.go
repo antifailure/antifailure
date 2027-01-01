@@ -1,6 +1,7 @@
 package insights
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -71,12 +72,16 @@ func (b *Base) split(all []Migration, exists func(string) bool) (old, fresh []Mi
 // applyShipped builds the base branch's schema on an empty copy. It returns what
 // the report has to say about that, or nothing when the copy is not empty.
 func applyShipped(ctx context.Context, t *Target) (note string, err error) {
-	if t.Base == nil || t.Base.Production || !t.Set.SQLAvailable() {
+	if !t.Set.SQLAvailable() {
 		return "", nil
 	}
 	empty, err := holdsNoTable(ctx, t.Conn)
 	if err != nil || !empty {
 		// Not known to be empty, so everything pending stays new.
+		return "", nil
+	}
+	t.Set.startedEmpty = true
+	if t.Base == nil || t.Base.Production {
 		return "", nil
 	}
 	if t.Base.Unreadable != "" {
@@ -128,10 +133,7 @@ func (s MigrationSet) sharedVersion(m Migration) string {
 	if s.Tool != ToolSQLDir {
 		return m.Version
 	}
-	if digits := leadingDigits(m.Name); len(digits) >= 3 {
-		return digits
-	}
-	return m.Name
+	return cmp.Or(leadingDigits(m.Name), m.Name)
 }
 
 // findClashes marks each new file that carries the version of another one. The
@@ -146,6 +148,9 @@ func (t *Target) findClashes() {
 	known := t.Base != nil && t.Base.Unreadable == ""
 	t.Set.clashes = map[string]string{}
 	t.Set.clashesAreNew = known
+	if known {
+		t.Set.base = t.Base
+	}
 	for v, files := range byVersion {
 		for i, m := range files {
 			if v == "" || len(files) < 2 || known && t.Base.has(m) {
@@ -163,10 +168,10 @@ func (t *Target) findClashes() {
 // onlyByVersion reports whether the history holds this file's version and nothing
 // that names the file itself.
 func (s MigrationSet) onlyByVersion(m Migration, applied map[string]bool) bool {
-	if s.Tool == ToolSQLDir && (applied[m.Version] || applied[m.Name] || applied[stem(m.Name)]) {
-		return false
+	if s.Tool != ToolSQLDir {
+		return applied[m.Version]
 	}
-	return applied[s.sharedVersion(m)]
+	return numberRecorded(m, applied) && !nameRecorded(m, applied)
 }
 
 // clashNote says that two files share a version, or nothing. A plain directory

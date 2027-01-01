@@ -22,6 +22,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/migratelive"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -99,6 +100,9 @@ func (o *Orchestrator) live(ctx context.Context, s *session, opts LiveOptions) m
 	}
 
 	set, old := insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest), insights.Locate(os.DirFS(tree), m)
+	// Both have to pick the same files on the copy, and a script of the project decides that.
+	base := o.migrationsAt(ctx, set, ref)
+	set, old = set.OnBase(base), old.OnBase(base)
 	files, unlisted := o.changedFiles(ctx)
 	if done := nothingNew(set, old, files, unlisted); done != nil {
 		return *done
@@ -133,13 +137,15 @@ func (o *Orchestrator) live(ctx context.Context, s *session, opts LiveOptions) m
 	var seen migratelive.Measured
 	var ran []insights.Migration
 	var broke error
-	moved := false
+	var applied map[string]bool
+	undo, moved := "", false
 	stopped := o.migrateUnder(ctx, s, up, rollingInputs{
 		Set: set,
 		// Nothing was rehearsed, so there is no list of what the tool has to record. Whether
 		// it recorded anything is asked under the traffic.
 		Rehearsal: &insights.Rehearsal{Tool: set.Tool, Recorded: map[string]bool{}, Unmoved: true},
 		Around: func(apply func() ([]insights.Migration, error)) ([]insights.Migration, error) {
+			applied, undo = undoDoubt(ctx, set, up.direct)
 			seen, moved, broke = o.underTraffic(ctx, up, set.Tool, keep, cmp.Or(opts.settle, liveSettle),
 				func() ([]insights.Migration, error) {
 					var err error
@@ -168,6 +174,10 @@ func (o *Orchestrator) live(ctx context.Context, s *session, opts LiveOptions) m
 	}
 	doubt := func(format string, args ...any) { r.Reasons = append(r.Reasons, fmt.Sprintf(format, args...)) }
 
+	if undo != "" {
+		doubt("%s.", undo)
+	}
+
 	fault := false
 	if broke != nil {
 		fault, _ = insights.MigrationStopped(broke)
@@ -187,7 +197,7 @@ func (o *Orchestrator) live(ctx context.Context, s *session, opts LiveOptions) m
 	case stopped != nil:
 		doubt("%s.", stop(stopped.Reason))
 	}
-	if other := notRun(set, files, ran); len(other) > 0 {
+	if other := notRun(set, files, ran, applied); len(other) > 0 {
 		doubt("These migrations of this change did not run: %s.", strings.Join(other, ", "))
 	}
 	if unlisted != "" {
@@ -244,9 +254,11 @@ func nothingNew(set, old insights.MigrationSet, files []string, unlisted string)
 	} else if set.Tool != insights.ToolNone {
 		return nil // only its own command knows
 	}
-	switch other := notRun(set, files, nil); {
+	switch other := notRun(set, files, nil, nil); {
 	case len(other) > 0:
 		return &migratelive.Result{Reasons: []string{"This change has migrations that Antifailure cannot run: " + strings.Join(other, ", ") + "."}}
+	case set.UndoBrought(files) != "":
+		return &migratelive.Result{Reasons: []string{capital(set.UndoBrought(files)) + "."}}
 	case insights.TouchesMigrationCode(files):
 		return &migratelive.Result{Reasons: []string{"This change touches migration code, and no migration was found that Antifailure can run."}}
 	case unlisted != "":
@@ -256,13 +268,39 @@ func nothingNew(set, old insights.MigrationSet, files []string, unlisted string)
 		Answer: "This change brings no migration that the release of today does not have."}
 }
 
+// undoDoubt reads the history on the copy, and says whether a deploy may run another part of
+// the files than this run does. Without a history, or when it cannot be read, all of them run.
+func undoDoubt(ctx context.Context, set insights.MigrationSet, url secrets.Value) (map[string]bool, string) {
+	if !set.SQLAvailable() {
+		return nil, ""
+	}
+	conn, err := connectCopy(ctx, url.Reveal(), "the database copy used to test the previous release")
+	if err != nil {
+		return nil, capital(set.UndoDoubt(set.Pending(nil), nil))
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	applied, err := set.Applied(ctx, conn)
+	if err != nil {
+		applied = nil
+	}
+	return applied, capital(set.UndoDoubt(set.Pending(applied), applied))
+}
+
+// capital begins a sentence with a note.
+func capital(note string) string {
+	if note == "" {
+		return ""
+	}
+	return strings.ToUpper(note[:1]) + note[1:]
+}
+
 // notRun are the migration files of this change that did not run. A command decides for
 // itself what it runs, so nothing is known about its files.
-func notRun(set insights.MigrationSet, files []string, ran []insights.Migration) []string {
+func notRun(set insights.MigrationSet, files []string, ran []insights.Migration, applied map[string]bool) []string {
 	if !set.SQLAvailable() && set.Tool != insights.ToolNone {
 		return nil
 	}
-	return set.NotRun(files, ran)
+	return set.NotRun(files, ran, applied)
 }
 
 // barred reports whether the manifest says that a load run may not open this page. What a

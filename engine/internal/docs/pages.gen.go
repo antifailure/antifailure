@@ -2407,6 +2407,10 @@ can tell who did it, and the answer is ` + "`" + `7` + "`" + `. A command that i
 tool also keeps no list of its migrations that Antifailure can read, because nobody can tell that
 the command changed anything.
 
+The answer is also ` + "`" + `7` + "`" + ` when the whole file ran together with the part that undoes it, or when
+nothing shows whether your deploy runs what undoes a migration. [Where the migrations are
+found](#where-the-migrations-are-found) lists these cases.
+
 The outgoing calls of that release follow the same [egress rules](/docs/concepts/egress) as in
 every other run. The copy and everything else is removed at the end.
 
@@ -2512,9 +2516,53 @@ A full read of a table smaller than ` + "`" + `large_table_rows` + "`" + ` is no
 | Supabase CLI | ` + "`" + `supabase/migrations/*.sql` + "`" + ` | ` + "`" + `supabase_migrations.schema_migrations.version` + "`" + ` |
 | Drizzle | the directory beside ` + "`" + `meta/_journal.json` + "`" + ` | the newest ` + "`" + `created_at` + "`" + ` in ` + "`" + `drizzle.__drizzle_migrations` + "`" + `, or the table ` + "`" + `drizzle.config` + "`" + ` names |
 | Flyway | ` + "`" + `db/migration` + "`" + `, ` + "`" + `sql` + "`" + `, or ` + "`" + `src/main/resources/db/migration` + "`" + ` | ` + "`" + `flyway_schema_history.version` + "`" + ` |
-| A plain SQL directory | ` + "`" + `migrations` + "`" + `, ` + "`" + `db/migrations` + "`" + `, ` + "`" + `sql/migrations` + "`" + `, or any directory of numbered files such as ` + "`" + `0042_add_index.sql` + "`" + ` | ` + "`" + `schema_migrations` + "`" + ` or ` + "`" + `migrations` + "`" + ` |
-| A directory you set | ` + "`" + `database.migrations.dir` + "`" + ` | ` + "`" + `database.migrations.table` + "`" + `, or the same two tables |
+| golang-migrate, sqlx | the same directories as plain SQL | ` + "`" + `schema_migrations.version` + "`" + `, ` + "`" + `_sqlx_migrations.version` + "`" + ` |
+| dbmate, goose, sql-migrate, node-pg-migrate | the same directories as plain SQL | ` + "`" + `schema_migrations.version` + "`" + `, ` + "`" + `goose_db_version.version_id` + "`" + `, ` + "`" + `gorp_migrations.id` + "`" + `, ` + "`" + `pgmigrations.name` + "`" + ` |
+| Plain SQL | ` + "`" + `migrations` + "`" + `, ` + "`" + `db/migrations` + "`" + `, ` + "`" + `sql/migrations` + "`" + `, or any directory of numbered files such as ` + "`" + `0042_add_index.sql` + "`" + ` | ` + "`" + `schema_migrations` + "`" + ` or ` + "`" + `migrations` + "`" + ` |
+| A directory you set | ` + "`" + `database.migrations.dir` + "`" + ` | ` + "`" + `database.migrations.table` + "`" + `, or the tables of the three rows above |
 | Rails, Django, Alembic, Knex | the tool runs in the service's image | the tool's own history table |
+
+Plain SQL runs in the order of the file names. With golang-migrate, sqlx, goose, sql-migrate
+and node-pg-migrate the number in front decides, as in the tools, so ` + "`" + `10_items` + "`" + ` comes after
+` + "`" + `9_users` + "`" + `. Antifailure recognizes a tool by its lines in the files, which the next paragraph
+names, and otherwise by its history table. A script of your own with a history goes by name,
+whatever the files say. Without lines and without a history, it goes by number when every
+numbered file ends in ` + "`" + `.up.sql` + "`" + ` or ` + "`" + `.down.sql` + "`" + `. In a directory you set, the names always
+decide.
+
+What undoes a migration does not run, because a deploy does not run it either. That is the
+part of a file below dbmate's ` + "`" + `-- migrate:down` + "`" + `, goose's ` + "`" + `-- +goose Down` + "`" + `, sql-migrate's
+` + "`" + `-- +migrate Down` + "`" + ` or node-pg-migrate's ` + "`" + `-- Down Migration` + "`" + `, a file that ends in ` + "`" + `.down.sql` + "`" + `
+when the same migration has one that ends in ` + "`" + `.up.sql` + "`" + `, or a file such as ` + "`" + `U2__orders.sql` + "`" + ` in
+one of the Flyway directories above. The lines count only when every numbered file in the
+directory has the line for the way forward, such as ` + "`" + `-- migrate:up` + "`" + `, and the history table, if
+there is one, has exactly the columns of that same tool. Otherwise the whole file runs, and the
+report says so. sqlx and golang-migrate, for example, send a file with dbmate's lines whole.
+
+To a script of your own such a line is a comment, and a ` + "`" + `.down.sql` + "`" + ` may be a file like any
+other. So with a history table that is not exactly the one of golang-migrate or sqlx, a
+` + "`" + `.down.sql` + "`" + ` runs too, unless your script has passed over one: the base branch has both files of
+a migration, and the history holds only the one that ends in ` + "`" + `.up.sql` + "`" + `.
+
+Sometimes nothing shows whether your deploy runs what undoes a migration. Then it is left out,
+and the report names the file and does not say "ready to merge". That is so when
+
+- your script has a history table and the base branch cannot be read,
+- your script writes only numbers down, which does not say which of the two files has run,
+- your script has passed over a ` + "`" + `.down.sql` + "`" + `, and your change adds or edits one. The old file can
+  also be merged and not deployed yet, and then the next deploy runs both,
+- node-pg-migrate keeps the history, because how it is started decides about a ` + "`" + `.down.sql` + "`" + `,
+- the copy has tables and no history of migrations, although each of these tools keeps one,
+- the copy has a second history next to the one of the tool, or another table with the names of
+  your files in it, also as part of a path, so the one of the tool can be a leftover,
+- there is no history, your change adds a ` + "`" + `.down.sql` + "`" + `, and the directory also has numbered
+  files that end in neither ` + "`" + `.up.sql` + "`" + ` nor ` + "`" + `.down.sql` + "`" + `,
+- there is no history, and your change adds the project's first ` + "`" + `.down.sql` + "`" + `, for a migration
+  that the base branch already has.
+
+Antifailure sends the SQL itself, so it does not notice when the tool would refuse a file.
+goose and node-pg-migrate, for example, refuse a new file whose number is lower than one
+that has run.
 
 Without a production database, your copy starts empty, so it has no history. Antifailure
 then applies the migrations that your base branch already has first, and tests only the
@@ -29389,8 +29437,9 @@ replayed in filename order, each statement timed, and nothing is inferred.
 ` + "`" + `table` + "`" + ` names the ledger the script records applied files in, so the pending
 set against a branch is computed the way the script computes it. A file counts
 as applied when its name, its stem or its leading number appears in the
-table's ` + "`" + `name` + "`" + `, ` + "`" + `version` + "`" + `, ` + "`" + `filename` + "`" + `, ` + "`" + `migration` + "`" + ` or ` + "`" + `id` + "`" + ` column. Left unset,
-` + "`" + `schema_migrations` + "`" + ` and ` + "`" + `migrations` + "`" + ` are tried, and a branch with neither is
+table's ` + "`" + `name` + "`" + `, ` + "`" + `version` + "`" + `, ` + "`" + `filename` + "`" + `, ` + "`" + `migration` + "`" + `, ` + "`" + `version_id` + "`" + ` or ` + "`" + `id` + "`" + ` column.
+Left unset, ` + "`" + `schema_migrations` + "`" + `, ` + "`" + `migrations` + "`" + ` and the tables of goose, sqlx,
+sql-migrate and node-pg-migrate are tried, and a branch with none of them is
 reported as one where every file is pending. ` + "`" + `format` + "`" + ` has one value, ` + "`" + `sql` + "`" + `,
 and it is the default.
 
@@ -31568,7 +31617,7 @@ Where the project's own SQL migrations live, for a project whose migrate command
 | --- | --- | --- | --- |
 | ` + "`" + `dir` + "`" + ` | string | **yes** | Directory of .sql files, relative to the repository root, applied in filename order. A directory of numbered files such as 0042_add_index.sql is also recognised without this key when no tool is; declaring it removes the guess. Max length 512. |
 | ` + "`" + `format` + "`" + ` | ` + "`" + `sql` + "`" + ` | no | How the files are read. Only sql exists. Defaults to ` + "`" + `sql` + "`" + `. |
-| ` + "`" + `table` + "`" + ` | string | no | The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename or migration column. Unset, schema_migrations and migrations are tried. Max length 128, matches ` + "`" + `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$` + "`" + `. |
+| ` + "`" + `table` + "`" + ` | string | no | The ledger table the project's runner records applied files in, so the rehearsal computes the pending set the way the runner would: a file is applied when its name, its stem or its leading number appears in the table's name, version, filename, migration, version_id or id column. Unset, schema_migrations, migrations and the tables of goose, sqlx, sql-migrate and node-pg-migrate are tried. Max length 128, matches ` + "`" + `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$` + "`" + `. |
 
 ## Mobile application
 
