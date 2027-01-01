@@ -12445,7 +12445,7 @@ Each check ends in one of three verdicts:
 | --- | --- | --- |
 | ` + "`" + `pass` + "`" + ` | The command exited with its ` + "`" + `expect_exit` + "`" + `, which is ` + "`" + `0` + "`" + ` unless set. | No. |
 | ` + "`" + `fail` + "`" + ` | The command exited with another status, or it ran past its ` + "`" + `timeout` + "`" + `. | Yes. The run fails with AF-AGT-026, exit code 8. |
-| ` + "`" + `blocked` + "`" + ` | The command could not run, because it is not installed, ran no tests, or says it could not reach Docker while ` + "`" + `af` + "`" + ` could not reach it either. Nothing was learned about the change. | It is no failure of the change, and it is no pass. The run fails with AF-AGT-007 unless ` + "`" + `policy.unevaluated` + "`" + ` is ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + `. If every check is blocked and there are no ` + "`" + `workflows` + "`" + `, ` + "`" + `policy.workflows_unverified` + "`" + ` has to be ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` too. |
+| ` + "`" + `blocked` + "`" + ` | The command could not run, because it is not installed, ran no tests, or ends by saying it could not reach Docker while ` + "`" + `af` + "`" + ` could not reach it either. Nothing was learned about the change. | It is no failure of the change, and it is no pass. The run fails with AF-AGT-007 unless ` + "`" + `policy.unevaluated` + "`" + ` is ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + `. If every check is blocked and there are no ` + "`" + `workflows` + "`" + `, ` + "`" + `policy.workflows_unverified` + "`" + ` has to be ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` too. |
 
 ` + "`" + `policy.check_failed` + "`" + ` decides what a ` + "`" + `fail` + "`" + ` does to the pull request. It
 defaults to ` + "`" + `fail` + "`" + `. Set it to ` + "`" + `warn` + "`" + ` to record a failing check without blocking
@@ -29978,9 +29978,9 @@ The [` + "`" + `policy` + "`" + `](#policy) key that decides what a failing chec
 to ` + "`" + `fail` + "`" + `, and takes ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `fail` + "`" + `. A check that timed out is a
 failure. One that could not start or that ran no tests is ` + "`" + `blocked` + "`" + `, and
 ` + "`" + `unevaluated` + "`" + ` decides what that does. If every check is blocked and there are no
-` + "`" + `workflows` + "`" + `, ` + "`" + `workflows_unverified` + "`" + ` decides too. A command that says it could not
-reach Docker is ` + "`" + `blocked` + "`" + ` only when ` + "`" + `af` + "`" + ` cannot reach Docker either. Otherwise it
-is a failure.
+` + "`" + `workflows` + "`" + `, ` + "`" + `workflows_unverified` + "`" + ` decides too. A command that ends by
+saying it could not reach Docker is ` + "`" + `blocked` + "`" + ` only when ` + "`" + `af` + "`" + ` cannot reach Docker
+either. Otherwise, and when it reports anything after that, it is a failure.
 
 ## ` + "`" + `desktop` + "`" + `
 

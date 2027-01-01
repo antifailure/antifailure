@@ -408,9 +408,9 @@ The [`policy`](#policy) key that decides what a failing check does. It defaults
 to `fail`, and takes `ignore`, `warn` or `fail`. A check that timed out is a
 failure. One that could not start or that ran no tests is `blocked`, and
 `unevaluated` decides what that does. If every check is blocked and there are no
-`workflows`, `workflows_unverified` decides too. A command that says it could not
-reach Docker is `blocked` only when `af` cannot reach Docker either. Otherwise it
-is a failure.
+`workflows`, `workflows_unverified` decides too. A command that ends by
+saying it could not reach Docker is `blocked` only when `af` cannot reach Docker
+either. Otherwise, and when it reports anything after that, it is a failure.
 
 ## `desktop`
 
