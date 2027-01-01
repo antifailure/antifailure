@@ -2171,3 +2171,13 @@ func TestCopyDecidesWhetherToMeasureTraffic(t *testing.T) {
 	require.Empty(t, tree.afterTasks(&env.TestReport{}, false).skipTraffic)
 	require.Empty(t, tree.afterTasks(&env.TestReport{Results: []env.WorkflowResult{{Requests: []env.ObservedRequest{{Method: "POST"}}}}}, false).skipTraffic)
 }
+
+func TestFeatureRefreshesChangedServices(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.up = true
+	f.older = []string{"web"}
+	f.results = []env.WorkflowResult{passing("pay")}
+	_, _, err := afTest(t, t.Context(), f, CheckOptions{Scope: "feature:pay"})
+	require.NoError(t, err)
+	require.True(t, f.didIt("up"))
+}
