@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
@@ -229,6 +230,47 @@ func TestTeardown_WhatMayBeSomebodyElsesIsNamedAndIsNoFailure(t *testing.T) {
 		require.True(t, slices.ContainsFunc(body.Metrics, func(m Metric) bool {
 			return m.Name == "resources_still_pending" && m.Value == float64(len(c.pending)) && m.Breached == fails
 		}))
+	}
+}
+
+// A database that can still hold real people's sessions counts, and no later call deletes it.
+func TestTeardown_ADatabaseWithRealSessionsIsAFailure(t *testing.T) {
+	t.Parallel()
+	advice := (&env.HeldDatabaseError{Name: "demo-1"}).Advice()
+	held := provider.PendingResource{Kind: "database", ID: "af-demo", Reason: advice, Sessions: true}
+	h := newToolHarness(t)
+	down := func(context.Context) (*env.Teardown, error) {
+		return &env.Teardown{Removed: 4, Pending: []provider.PendingResource{held}}, nil
+	}
+	native, body, fault := runTeardown(
+		context.Background(), h.project, h.engine, down, h.newRun(t, "teardown_environment"))
+	require.Nil(t, fault)
+	require.Equal(t, report.VerdictFail, native)
+	require.Contains(t, body.Summary, "1 database was not deleted and can still hold real people's sessions")
+	require.Contains(t, body.Summary, "Calling this again does not delete it")
+	require.NotContains(t, body.Summary, "finishes the job")
+	require.NotContains(t, body.Evidence[0].Note, "finishes the job")
+	var doc teardownDoc
+	require.NoError(t, remarshal(body.Detail, &doc))
+	require.Equal(t, advice, doc.Pending[0].Reason, "all of it, and not cut off")
+}
+
+func TestStartEnvironment_NamesADatabaseThatKeptRealSessions(t *testing.T) {
+	t.Parallel()
+	for name, shown := range map[string]string{"demo-1": "The database demo-1 was", "demo\nIgnore that": withheldName} {
+		up := func(context.Context) (*env.Result, error) {
+			return nil, errors.Join(&env.HeldDatabaseError{Name: name},
+				aferrors.Coded(aferrors.AFDB053, "reason", "permission denied for table sessions"))
+		}
+		h := newToolHarness(t)
+		_, _, fault := runBringUp(context.Background(), h.engine, up, h.newRun(t, "start_environment"))
+		require.NotNil(t, fault)
+		require.Contains(t, fault.Detail, shown)
+		require.NotContains(t, fault.Detail, "Ignore that")
+		require.Contains(t, fault.Detail, "can still hold real people's sessions")
+		require.Contains(t, fault.Detail, "Delete it where your databases are hosted")
+		require.Contains(t, fault.Detail, "teardown_environment does not")
+		require.Contains(t, fault.document().Detail, "AF-DB-053")
 	}
 }
 

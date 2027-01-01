@@ -46,8 +46,8 @@ jobs:
     # had not finished both in 40 minutes.
     name: dogfood, our own test suites
     runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
-    # Above the 70 minutes `af ci` is given, so that it can still write its report.
-    timeout-minutes: 90
+    # Above the 80 minutes `af ci` is given, so that it can still write its report.
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,7 +98,7 @@ jobs:
         env:
           PLANTED_BUG: ${{ inputs.plant }}
         run: |
-          bin/af -C tools/dogfood/suites ci --timeout 70m \
+          bin/af -C tools/dogfood/suites ci --timeout 80m \
             --report "$GITHUB_WORKSPACE/dogfood-report.md" \
             --report-json "$GITHUB_WORKSPACE/dogfood-report.json"
 

@@ -40,6 +40,7 @@ var recordedAt = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 type unrecordedProject struct {
 	mu       sync.Mutex
 	branches map[string]string // id to name
+	named    bool              // a read of one branch answers as the listing does
 	// statusCode, when not zero, is what a read of one branch answers, which
 	// is the wait for ready that follows a create.
 	statusCode int
@@ -120,6 +121,16 @@ func (up *unrecordedProject) serve(w http.ResponseWriter, r *http.Request) {
 		if up.statusCode != 0 {
 			w.WriteHeader(up.statusCode)
 			_, _ = w.Write([]byte(`{"id":"x","message":"the status could not be read"}`))
+			return
+		}
+		if id := strings.TrimPrefix(r.URL.Path, collection+"/"); up.named {
+			name, there := up.branches[id]
+			if !there {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			parent := map[bool]string{true: "br-gold"}[id != "br-root"]
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "name": name, "parentID": parent})
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": strings.TrimPrefix(r.URL.Path, collection+"/"),

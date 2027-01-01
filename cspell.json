@@ -43,6 +43,7 @@
     "tfsec",
     "netem",
     "qdisc",
+    "Laravel",
     "retag",
     "azurepg",
     "backtab",

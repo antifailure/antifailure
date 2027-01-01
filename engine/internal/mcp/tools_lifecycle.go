@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -112,6 +113,17 @@ func runBringUp(
 	eng.Phase(ctx, runID, "building the services and making the database")
 
 	res, err := up(ctx)
+	if held := (*env.HeldDatabaseError)(nil); errors.As(err, &held) {
+		// The name is what a person needs, so it is said here. In the cause it is held back.
+		told := *held
+		told.Name, _ = safeIdentifier(held.Name)
+		return "", nil, &Fault{
+			Code: FaultSafetyUnavailable,
+			Detail: "The app copy was removed, because real people's sessions could not be removed from its database. " +
+				told.Advice() + " A person has to do that. teardown_environment does not.",
+			wrapped: err,
+		}
+	}
 	if err != nil {
 		return "", nil, &Fault{
 			Code: FaultSafetyUnavailable,
@@ -166,7 +178,8 @@ func newTeardownTool(p *Project, eng *Engine, down tearDown) *Tool {
 			"here. Any other name is refused. If you do not know it, call " +
 			"describe_environment. If one thing cannot be deleted, it still tries the " +
 			"rest. It then lists what is left, and the run is a FAIL. What this checkout may " +
-			"not have made is listed too, stays, and is no FAIL. It returns a run_id " +
+			"not have made is listed too, stays, and is no FAIL, unless it is a database that " +
+			"can still hold real people's sessions. It returns a run_id " +
 			"at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
@@ -253,8 +266,11 @@ func runTeardown(
 		}
 	}
 
-	cleanup := &report.Cleanup{Removed: td.Removed}
+	cleanup, held := &report.Cleanup{Removed: td.Removed}, 0
 	for _, pending := range td.Pending {
+		if pending.Sessions {
+			held++
+		}
 		cleanup.Pending = append(cleanup.Pending, pending.Kind+" "+pending.ID)
 		if pending.Unproven {
 			cleanup.Unproven++
@@ -262,7 +278,7 @@ func runTeardown(
 	}
 	note := "Run af down for the full list of what is left. Antifailure remembers it, " +
 		"so a later call finishes the job."
-	if cleanup.Unproven > 0 {
+	if cleanup.Unproven+held > 0 {
 		note = "Run af down for the full list of what is left."
 	}
 
@@ -295,7 +311,7 @@ func runTeardown(
 	case warn > 0:
 		native = report.VerdictWarn
 	}
-	body.Summary = teardownSummary(td, native, cleanup.Unproven)
+	body.Summary = teardownSummary(td, native, cleanup.Unproven, held)
 	return native, body, nil
 }
 
@@ -321,7 +337,8 @@ func teardownFinding(c *report.Cleanup, p report.Policy) *report.Finding {
 			"%d of the resources this app copy created may still be there. The detail of this "+
 				"result names them.", len(c.Pending)),
 		Fix: "Call teardown_environment again when the database provider can be reached, or " +
-			"run af down. Antifailure remembers what is left.",
+			"run af down. Antifailure remembers what is left. A database that the detail tells " +
+			"a person to delete stays until somebody does.",
 	}
 }
 
@@ -370,7 +387,7 @@ func describeTeardown(td *env.Teardown) *teardownDoc {
 	return doc
 }
 
-func teardownSummary(td *env.Teardown, native string, unproven int) string {
+func teardownSummary(td *env.Teardown, native string, unproven, held int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Removed %d %s. ", td.Removed, plural(td.Removed, "resource", "resources"))
 	if len(td.Pending) == 0 {
@@ -383,16 +400,21 @@ func teardownSummary(td *env.Teardown, native string, unproven int) string {
 				"The detail names it and says what a person can do. Calling this again does not delete it. ",
 			unproven, plural(unproven, "resource was", "resources were"))
 	}
-	left := len(td.Pending) - unproven
-	if left == 0 {
-		return strings.TrimSpace(b.String())
+	if held > 0 {
+		fmt.Fprintf(&b,
+			"%d %s not deleted and can still hold real people's sessions. The detail names it and says "+
+				"what a person has to do. Calling this again does not delete it. ",
+			held, plural(held, "database was", "databases were"))
 	}
-	fmt.Fprintf(&b,
-		"%d %s still listed and could not be removed, so the app copy is not fully gone. "+
-			"Antifailure remembers what is left. Call this again when the database "+
-			"provider can be reached, and it finishes the job. ",
-		left, plural(left, "resource is", "resources are"))
-	if native == report.VerdictPass {
+	left := len(td.Pending) - unproven - held
+	if left > 0 {
+		fmt.Fprintf(&b,
+			"%d %s still listed and could not be removed, so the app copy is not fully gone. "+
+				"Antifailure remembers what is left. Call this again when the database "+
+				"provider can be reached, and it finishes the job. ",
+			left, plural(left, "resource is", "resources are"))
+	}
+	if left+held > 0 && native == report.VerdictPass {
 		b.WriteString("policy.cleanup in antifailure.yaml does not count that as a problem.")
 	}
 	return strings.TrimSpace(b.String())

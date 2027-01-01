@@ -190,6 +190,8 @@ type LoadCompareResult struct {
 	// BaselineTornDown reports the base environment was removed. False with no
 	// error is a leak the caller names, with the exact command to finish it.
 	BaselineTornDown bool
+	// Leftover is what of it was not removed, and why.
+	Leftover []Leftover
 	// BaselineRounds and CandidateRounds are each side's rounds before they
 	// were pooled, in round order, so that round k of each is a pair sent the
 	// same request sequence back to back. The per route change and its
@@ -364,13 +366,8 @@ func (o *Orchestrator) LoadCompare(
 	baseEnv, upErr := baseline.Up(ctx)
 	if !opts.Keep {
 		defer func() {
-			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-			defer cancel()
-			if td, downErr := baseline.Down(c); downErr == nil {
-				result.BaselineTornDown = true
-				progress("the base app copy is torn down, " +
-					plural(td.Removed, "resource", "resources") + " removed")
-			}
+			result.Leftover = removeBase(ctx, baseline, "the base app copy", loadBaselineSuffix, progress)
+			result.BaselineTornDown = len(result.Leftover) == 0
 		}()
 	}
 	if upErr != nil {

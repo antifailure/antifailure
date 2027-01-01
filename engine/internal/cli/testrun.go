@@ -265,13 +265,14 @@ type testDocument struct {
 }
 
 type findingJSON struct {
-	Rule   string `json:"rule"`
-	Level  string `json:"level"`
-	Older  bool   `json:"older,omitempty"`
-	Title  string `json:"title"`
-	Where  string `json:"where,omitempty"`
-	Detail string `json:"detail,omitempty"`
-	Fix    string `json:"fix,omitempty"`
+	Rule    string `json:"rule"`
+	Level   string `json:"level"`
+	Older   bool   `json:"older,omitempty"`
+	Title   string `json:"title"`
+	Where   string `json:"where,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+	Fix     string `json:"fix,omitempty"`
+	FixLine string `json:"fix_line,omitempty"`
 }
 
 // ownFindings leaves out what the rows above already say.
@@ -461,6 +462,7 @@ func documentOf(rep *env.TestReport, out *checked, clean func(string) string) te
 	for _, f := range ownFindings(out.Run) {
 		doc.Findings = append(doc.Findings, findingJSON{
 			Rule: f.Rule, Level: string(f.Level), Older: f.Older, Title: f.Title, Where: f.Where, Detail: f.Says(), Fix: f.Fix,
+			FixLine: f.FixLine,
 		})
 	}
 	if answered(out) {
@@ -593,6 +595,9 @@ func printFindings(e *Env, findings []report.Finding) {
 			}
 			if f.Fix != "" {
 				e.Out.Printf("      %s\n", e.Out.S(StyleDim, e.Out.Wrap(f.Fix, 6)))
+			}
+			if f.FixLine != "" {
+				e.Out.Printf("      %s\n", f.FixLine)
 			}
 		}
 	}

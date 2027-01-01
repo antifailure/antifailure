@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/moby/moby/client"
@@ -99,6 +100,18 @@ func (o *Orchestrator) reconcile(ctx context.Context, s *session, envID string, 
 	// they can act on and "the network shop-main-a1b2 is still recorded"
 	// tells them where to look.
 	for _, e := range result.Errors {
+		var held *HeldDatabaseError
+		if errors.As(e, &held) {
+			// Named once, also when destroyDatabase had another reason for it.
+			if !slices.ContainsFunc(td.Pending, func(p provider.PendingResource) bool {
+				return p.Sessions && strings.HasPrefix(p.Reason, held.Advice())
+			}) {
+				td.Pending = append(td.Pending, provider.PendingResource{
+					Kind: "database", ID: held.Name, Reason: held.Error(), Sessions: true,
+				})
+			}
+			continue
+		}
 		var not notProvenError
 		if errors.As(e, &not) {
 			// The app copy's own database was named by destroyDatabase just now.
@@ -106,6 +119,13 @@ func (o *Orchestrator) reconcile(ctx context.Context, s *session, envID string, 
 				td.Pending = append(td.Pending, provider.PendingResource{
 					Kind: "database", ID: envID, Reason: not.Error(), Unproven: true,
 				})
+			}
+			continue
+		}
+		var kept *leftDatabase
+		if errors.As(e, &kept) {
+			if !slices.ContainsFunc(td.Pending, func(p provider.PendingResource) bool { return p.Reason == kept.Error() }) {
+				td.Pending = append(td.Pending, provider.PendingResource{Kind: "database", ID: kept.Name, Reason: kept.Error()})
 			}
 			continue
 		}
@@ -212,11 +232,12 @@ func (o *Orchestrator) databaseDeleters(reg *journal.Registry, s *session) *jour
 		var left *provider.LeftAloneError
 		switch {
 		case !errors.As(err, &left):
-			return err
 		case rec.Found():
-			return nil // it was never this checkout's, and destroyDatabase named it just now
+			err = nil // it was never this checkout's, and destroyDatabase named it just now
+		default:
+			err = mayBeOurs(left.Names) // the record stays open until the database is gone
 		}
-		return mayBeOurs(left.Names) // the record stays open until the database is gone
+		return o.stillHeld(ctx, s, envID, err)
 	})
 	reg.Register(s.dbProv.Name(), journal.KindDatabaseCopy, destroy)
 	reg.Register(s.dbProv.Name(), journal.KindDatabaseBranch, destroy)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/golden"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
@@ -78,13 +80,27 @@ func (o *Orchestrator) publishGolden(
 		defer cancel()
 		// Removed whether or not the upload worked. A branch that outlives the
 		// publish is a copy of the data nobody is watching.
-		_ = o.dropCopy(c, s, branch)
+		o.dropAndSay(c, s, branch)
 	}()
 
 	// The dump is taken from this branch, so its mail provider comes off first.
 	// The deferred destroy above removes the branch on refusal.
 	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
 		return merr
+	}
+	// What is published can be restored by anybody who reads the store.
+	done, err := o.emptySessions(ctx, s, branch, nil)
+	if err != nil {
+		return err
+	}
+	// Here a name without a table is only said, because a migration can make the table
+	// later. Whoever pulls this copy trusts it, and does not see that.
+	if len(done.Missing) > 0 {
+		return aferrors.Coded(aferrors.AFDB053, "reason", "the copy was not published, because "+
+			strings.Join(sessionLines(personas.EmptiedSessions{Missing: done.Missing, Alike: done.Alike}), "; "))
+	}
+	if len(done.Views) > 0 {
+		return aferrors.Coded(aferrors.AFDB053, "reason", "the copy was not published, because a stored view was "+viewsNotCleaned(done.Views))
 	}
 
 	url, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
@@ -271,8 +287,14 @@ func (o *Orchestrator) pullWithin(ctx context.Context, s *session, version strin
 	if a, ok := verify.ParseAttestation(attestation); ok && a.Verify() {
 		o.applied = a.Report.Applied
 	}
+	// The golden is signed again here, and what was emptied when it was made is known only
+	// to the attestation it came with.
+	o.goldenSessions = attestedSessions(attestation)
+	if o.goldenSessions == nil {
+		o.progress(goldenSaysNothing)
+	}
 
-	gv, err := s.dbProv.RefreshGolden(ctx, provider.GoldenSpec{
+	gv, err := o.makeGolden(ctx, s, provider.GoldenSpec{
 		Version: databaseVersion(o.opts.Manifest),
 		// The rules hash the attestation records, so that a pulled golden is
 		// comparable with one refreshed here under the same rules and shows up
@@ -400,6 +422,16 @@ func attestedRulesHash(attestation string) string {
 		return doc.RulesHash
 	}
 	return "published"
+}
+
+// attestedSessions reads what was emptied when a golden was made, and nil where its
+// attestation does not say.
+func attestedSessions(attestation string) *personas.EmptiedSessions {
+	var att verify.Attestation
+	if err := json.Unmarshal([]byte(attestation), &att); err != nil {
+		return nil
+	}
+	return att.Report.Sessions
 }
 
 // countingReader counts what went past, for the report.

@@ -2,6 +2,7 @@ package report
 
 import (
 	"reflect"
+	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/redact"
@@ -38,5 +39,17 @@ var asWritten = map[redact.Field]bool{
 // Redacted returns a copy of the run with its text passed through clean. Call
 // it before Markdown, Comment or an encoder. See redact.Copy.
 func (r Run) Redacted(clean func(string) string) Run {
-	return redact.Copy(r, clean, asWritten)
+	out := redact.Copy(r, clean, asWritten)
+	for i, original := range r.Findings {
+		f := &out.Findings[i]
+		if f.FixLine != original.FixLine && strings.Contains(original.FixLine, "antifailure: ") {
+			page := "https://antifailure.dev/docs/concepts/insights#records-before-and-after-the-migration"
+			if strings.HasPrefix(original.FixLine, "#") {
+				page = "https://antifailure.dev/docs/concepts/cloud-setup#when-it-is-meant-to-happen"
+			}
+			f.FixLine = ""
+			f.Fix = "The name was redacted. See " + page
+		}
+	}
+	return out
 }

@@ -19,6 +19,10 @@ func NewWithFixtureRoles(opts Options) (*Provider, error) {
 	return p, err
 }
 
+func SetLoginCatalogForTest(p *Provider, lookup func(context.Context, *sql.DB) ([]string, error)) {
+	p.loginCatalog = lookup
+}
+
 func ReadCustomerLoginsForTest(ctx context.Context, db *sql.DB) ([]string, error) {
 	return customerLogins(ctx, db)
 }

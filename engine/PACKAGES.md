@@ -42,6 +42,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/db/pgcopy` holds the Postgres operations every database provider needs.
 - `engine/internal/db/pgurl` is the database provider for a Postgres nobody wrote a provider for.
 - `engine/internal/db/supabase` implements the database provider backed by Supabase.
+- `engine/internal/db/triggers` keeps the application's own triggers and rules from running while rows of a copy are rewritten or removed.
 - `engine/internal/db/xata/fakexata` is a Xata control plane that answers on localhost, backed by a real Postgres.
 - `engine/internal/db/xata` is the database provider for Xata.
 - `engine/internal/dbsecurity` is the security check family for database-security regressions in a migration: row level security disabled, a policy made permissive, a grant broadened to everyone, a tenant scoping column dropped, or a role handed an attribute that bypasses every policy.

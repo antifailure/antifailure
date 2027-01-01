@@ -256,6 +256,72 @@ func refreshMaterializedViews(ctx context.Context, conn *pgx.Conn, emptied func(
 		return failed(fmt.Errorf("masking: reading the materialized views after masking: %s", sqlState(err)),
 			"the materialized views")
 	}
+	return refreshViews(ctx, conn, views, reads, emptied, failed)
+}
+
+// RefreshViewsOver fills the materialized views again that read one of these tables,
+// straight or through other views. The rows of the tables were removed after the copy was
+// masked, and a view still holds what they were.
+//
+// A view that calls a function of the application can reach a table through it, and nothing
+// says so. The function is not run here, and the view keeps its rows. One that can store the
+// planner's statistics has their old values, its own among them, so filling it again proves
+// nothing. Both are returned by name when they have rows. A refresh of the masked copy fills
+// all views.
+//
+// Then the planner's statistics of the tables and the views are taken again, and what still
+// can hold a value is an error.
+func RefreshViewsOver(ctx context.Context, conn *pgx.Conn, tables []uint32) (unsure []string, err error) {
+	if len(tables) == 0 {
+		return nil, nil
+	}
+	views, reads, err := describeViews(ctx, conn)
+	if err != nil {
+		return nil, fmt.Errorf("reading the materialized views: %s", sqlState(err))
+	}
+	// A view can name a partition of such a table, or what it is a partition of.
+	var family []uint32
+	if err := conn.QueryRow(ctx, `WITH RECURSIVE down AS (SELECT unnest($1::oid[]) AS o UNION SELECT i.inhrelid FROM pg_inherits i JOIN down ON i.inhparent = o),
+		up AS (SELECT o FROM down UNION SELECT i.inhparent FROM pg_inherits i JOIN up ON i.inhrelid = o)
+		SELECT array_agg(o) FROM up`, tables).Scan(&family); err != nil {
+		return nil, fmt.Errorf("reading the materialized views: %s", sqlState(err))
+	}
+	some := map[int64]bool{}
+	for _, oid := range family {
+		some[int64(oid)] = true
+	}
+	over := reaching(views, reads, some)
+	var doubted []matView
+	for _, v := range views {
+		if over[v.oid] {
+			family = append(family, uint32(v.oid))
+		}
+		if v.populated && (v.calls && !over[v.oid] || v.statistics != "") {
+			doubted = append(doubted, v)
+		}
+	}
+	// One without rows stays in the list, because another can need it for a moment.
+	views = slices.DeleteFunc(views, func(v matView) bool { return v.populated && !over[v.oid] })
+	if err := refreshViews(ctx, conn, views, reads, func([]matView) error { return nil }, func(err error, _ string) error {
+		return fmt.Errorf("%w. It can hold the sessions that were removed from the tables it reads: drop that view on the source, "+
+			"or leave it without rows there (REFRESH MATERIALIZED VIEW ... WITH NO DATA)", err)
+	}); err != nil {
+		return nil, err
+	}
+	for _, v := range doubted {
+		rows := true // One that cannot be read counts as having some.
+		if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM "+qualifiedName(v.schema, v.name)+")").Scan(&rows); err != nil || rows {
+			unsure = append(unsure, v.String())
+		}
+	}
+	return unsure, renewStatisticsOf(ctx, conn, family)
+}
+
+// refreshViews is refreshMaterializedViews for some of them.
+func refreshViews(
+	ctx context.Context, conn *pgx.Conn, views []matView, reads map[int64][]int64,
+	emptied func([]matView) error, failed func(err error, at string) error,
+) error {
 	empty := func(v matView) error {
 		if _, err := conn.Exec(ctx, "REFRESH MATERIALIZED VIEW "+qualifiedName(v.schema, v.name)+" WITH NO DATA"); err != nil {
 			return failed(fmt.Errorf("masking: the materialized view %s could not be emptied (%s), so it may still hold rows "+
