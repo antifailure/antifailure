@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -659,6 +661,7 @@ func (o *Orchestrator) applierFor(
 		Progress: o.progress,
 		Share:    o.shareLog,
 	}
+	applier.Alone = o.alone(s, applier.Owner)
 	// A provider whose branches are local containers has to put this one on a
 	// network with the migration, because its connection string points at the
 	// host's loopback and that is the container itself from inside.
@@ -667,6 +670,14 @@ func (o *Orchestrator) applierFor(
 		applier.DatabaseRef = branch.ProviderRef
 	}
 	return applier, "", nil
+}
+
+// alone reports whether no other run can use what belongs to this owner and environment:
+// the owner is one folder, and this session holds its lock. In CI the owner is the
+// repository. The previous release is in a temporary folder that has no lock of its own.
+func (o *Orchestrator) alone(s *session, owner *dockerutil.Owner) bool {
+	return owner.Folder != nil && ciRepository(o.getenv) == "" && s.lock != nil &&
+		s.lock.Path() == filepath.Join(o.opts.Root, StateDir, o.envID+".lock")
 }
 
 // migratingService is the service whose migrate command builds the schema.
@@ -762,6 +773,7 @@ func (o *Orchestrator) branchGolden(
 	if err != nil {
 		return "", "", err
 	}
+	found := false
 	for _, r := range inventory {
 		if r.EnvID != o.envID {
 			continue
@@ -769,6 +781,10 @@ func (o *Orchestrator) branchGolden(
 		if v := r.Labels["golden"]; v != "" {
 			return v, "", nil
 		}
+		found = true
+	}
+	if !found {
+		return "", "no app copy of this branch has a database here", nil
 	}
 	return "", "this provider does not record which golden the environment's database " +
 		"came from", nil

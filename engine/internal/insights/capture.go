@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS af_insights_ddl (
   tag        text        NOT NULL,
   statement  text        NOT NULL,
   started_at timestamptz NOT NULL,
-  ended_at   timestamptz
+  ended_at   timestamptz,
+  session    text        NOT NULL DEFAULT current_setting('application_name')
 );
 CREATE TABLE IF NOT EXISTS af_insights_rewrites (
   seq        bigserial PRIMARY KEY,
@@ -110,6 +111,8 @@ type recordedDDL struct {
 	Statement string
 	MS        float64
 	Finished  bool
+	// Session is the name of the session that sent it.
+	Session string
 }
 
 // capture reads what the triggers recorded.
@@ -173,7 +176,7 @@ func (c *capture) ddl(ctx context.Context) []recordedDDL {
 	rows, err := c.conn.Query(ctx, `
 SELECT tag, statement,
        COALESCE(EXTRACT(EPOCH FROM (ended_at - started_at)) * 1000, 0),
-       ended_at IS NOT NULL
+       ended_at IS NOT NULL, session
 FROM af_insights_ddl
 WHERE statement NOT LIKE '%af_insights_%'
 ORDER BY seq`)
@@ -184,7 +187,7 @@ ORDER BY seq`)
 	var out []recordedDDL
 	for rows.Next() {
 		var d recordedDDL
-		if err := rows.Scan(&d.Tag, &d.Statement, &d.MS, &d.Finished); err != nil {
+		if err := rows.Scan(&d.Tag, &d.Statement, &d.MS, &d.Finished, &d.Session); err != nil {
 			return out
 		}
 		out = append(out, d)
@@ -221,6 +224,8 @@ func (c *capture) timings(ctx context.Context) []StatementTiming {
 			SQL:   normalise(d.Statement),
 			raw:   d.Statement,
 			MS:    d.MS,
+
+			session: d.Session,
 		})
 	}
 	return out
