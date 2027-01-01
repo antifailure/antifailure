@@ -18011,9 +18011,11 @@ different destination at runtime. In that case the first evidence may
 be a reply after the request has already reached the copy.
 
 The local timeline numbers forms in page order. Replay checks which form
-owns a field before filling it. A unique form ID lets that form move on
-the page. Without one, replay uses its position, so reordering forms can
-require a fresh recording.
+owns a field before filling it. A stable, unique form ID lets that form move
+on the page. For missing, repeated or apparently generated IDs such as a
+UUID, replay uses the form position. Reordering those forms can require
+a fresh recording. Record again to check form ownership and submitted
+fields if your saved decisions predate these checks.
 
 For URL-encoded POST requests up to 65,536 characters, the reply comparison
 includes which fields were empty in submission order. This can reveal a
@@ -18035,6 +18037,11 @@ leaves the goal ` + "`" + `unverified` + "`" + `. Only a task with an explicit e
 prove the receipt was wrong. Changing dates or other live text can also
 change a screen. Keep the file private. Someone who knows the rest of a
 screen could guess a short value by comparing fingerprints.
+
+Chromium can go back and try another choice. It can also stop as soon as
+the goal words appear. Each platform goal allows one input, even if the
+result falls short. If Pickup and Delivery both matter, give each its own
+goal and expectation. A matching replay covers only the choices tried.
 
 An advisory ` + "`" + `af explore` + "`" + ` command can exit zero with a blocked goal.
 Check each goal's result and whether it was reached. A plain ` + "`" + `af test` + "`" + `
