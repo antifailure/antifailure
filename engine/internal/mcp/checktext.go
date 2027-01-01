@@ -237,8 +237,13 @@ func matching(p *regexp.Regexp, s string) string {
 }
 
 func checkFindingText(f report.Finding) ruleText {
-	if f.Rule == gate.RuleMigrationNotChecked {
+	if f.Rule == gate.RuleMigrationNotChecked || f.Rule == gate.RuleRecordLoss || f.Rule == gate.RuleRecordRewrite {
 		return ruleText(findingMigrationWords(f))
+	}
+	if f.FixLine != "" {
+		if fix := cloudFix(f.Rule, f.FixLine); fix != "" {
+			return ruleText{securityTitle(f.Rule, "cloud_setup"), fix}
+		}
 	}
 	text, _ := textFor(f.Rule)
 	return text

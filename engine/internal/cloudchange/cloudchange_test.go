@@ -591,7 +591,8 @@ func TestAnIntendedChange(t *testing.T) {
 
 	found, _ := change(t, all, files{aws: without}).check()
 	require.Len(t, found, 1)
-	require.Contains(t, found[0].Fix, "add this line to a setup file in infra/aws in the same change: "+strings.TrimSpace(line))
+	require.Contains(t, found[0].Fix, "add this line to a setup file in infra/aws in the same change.")
+	require.Equal(t, strings.TrimSpace(line), found[0].FixLine)
 	found, _ = change(t, all, files{aws: without + line}).check()
 	require.Len(t, found, 1)
 	require.Equal(t, string(Intended), found[0].Rule)
@@ -1014,4 +1015,18 @@ func TestALinkIsNotFollowed(t *testing.T) {
 	p.git("commit", "-q", "-m", "link")
 	found, _ = p.check()
 	named(found)
+}
+
+func TestCloudCommentSurvivesALongAddress(t *testing.T) {
+	address := strings.Repeat("module.stack.", 45) + "aws_dynamodb_table.sessions"
+	c := comparison{found: map[string]*problem{"table": {rule: DataLoss, address: address, places: []string{"infra/aws"}}}}
+	body := (report.Run{Findings: c.findings()}).Comment()
+	require.Contains(t, body, "\n`# antifailure: intended data_loss "+address+"`\n")
+}
+
+func TestCloudAddressThatCannotBeDeclared(t *testing.T) {
+	c := comparison{found: map[string]*problem{"bucket": {rule: DataLoss, address: "bucket.a b", places: []string{"."}}}}
+	body := (report.Run{Findings: c.findings()}).Comment()
+	require.Contains(t, body, "https://antifailure.dev/docs/concepts/cloud-setup#when-it-is-meant-to-happen")
+	require.NotContains(t, body, "antifailure: intended")
 }

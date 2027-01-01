@@ -140,6 +140,9 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			case insights.RecordLoss:
 				f.Rule, f.Level, f.Fix = RuleRecordLoss, p.MigrationFailed, "Keep the original records until you have verified the replacement."
 			}
+			if c.Fix != "" {
+				f.Fix, f.FixLine = c.Fix, c.FixLine
+			}
 			out = append(out, f)
 		}
 		if len(r.RecordsUnread) > 0 && p.Unevaluated != report.LevelIgnore {
