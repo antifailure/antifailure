@@ -1207,7 +1207,7 @@ export class Session {
         const names = await found.evaluate(buttonsBeside).catch(() => []);
         return names.some((name) => control.test(name));
       },
-      async click(control: RegExp, linkOnly = false) {
+      async click(control: RegExp, linkOnly = false, buttonOnly = false) {
         // noWaitAfter, because the wait after a press is settled and quiet
         // below, and Playwright's own wait for "scheduled navigations to
         // finish" is one that can never end. A link to a host the environment
@@ -1231,6 +1231,11 @@ export class Session {
             return;
           }
           const button = pw.getByRole('button', { name: control, disabled: false });
+          if (buttonOnly) {
+            if (await button.count() !== 1) throw new Error('Expected one enabled button.');
+            await button.click({ timeout: 10_000, noWaitAfter: true });
+            return;
+          }
           if (await button.count() > 0) {
             await button.first().click({ timeout: 10_000, noWaitAfter: true });
             return;
