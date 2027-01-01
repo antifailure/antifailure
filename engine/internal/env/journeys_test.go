@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/personality"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -189,4 +190,69 @@ func TestJourneyFromBrowserToNewView(t *testing.T) {
 			require.Equal(t, []ServerError{{Page: "/guide/gardens", Status: 503}}, report.Results[0].ServerErrors)
 		})
 	}
+}
+
+func TestActorBranchesFromObservedNavigation(t *testing.T) {
+	runner := requireRunner(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/guide":
+			fmt.Fprint(w, `<nav><a href="/guide/maps">Maps</a><a href="/guide/places">Places</a>
+    <a href="/guide/lakes">Lakes</a><a href="/guide/trails">Trails</a></nav>`)
+		case "/guide/maps":
+			fmt.Fprint(w, "<h1>Map ready</h1>")
+		case "/guide/places":
+			fmt.Fprint(w, "<h1>Places</h1>")
+		case "/guide/trails":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			fmt.Fprint(w, `<nav><a href="/guide/gardens">Gardens</a></nav>`)
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		id       string
+		explicit bool
+		want     []Journey
+	}{
+		{"explorer", true, []Journey{{1, 0, 503, viewDigest("/guide/trails")}, {1, 0, 200, viewDigest("/guide/places")}}},
+		{"goal_oriented", true, []Journey{{1, 0, 200, viewDigest("/guide/places")}, {1, 0, 503, viewDigest("/guide/trails")}}},
+		{"explorer", false, []Journey{{1, 0, 200, viewDigest("/guide/places")}}},
+	} {
+		m := guideManifest(t, "")
+		if !tc.explicit {
+			m.Load.SafeRoutes = nil
+		}
+		o := orchestratorFor(t, t.TempDir(), m)
+		div := personality.Resolve(&schema.Diversity{Enabled: true}, []personality.WorkflowRef{{Name: "guide", Personality: tc.id}}, "fixed")
+		for range 2 {
+			job := runnerJob{Runner: runner, BaseURL: server.URL, Artifacts: filepath.Join(t.TempDir(), "artifacts"), WorkDir: o.opts.Root, Workflows: o.workflowDocs(nil), Personas: o.personaDocs(nil), Attempts: 1, Headless: true, Diversity: &div}
+			report, err := o.driveTasks(t.Context(), job, true)
+			require.NoError(t, err)
+			require.Equal(t, 1, report.Passed, "%+v", report.Results)
+			require.Equal(t, tc.id, report.Results[0].Personality)
+			require.Equal(t, tc.want, report.Journeys)
+			require.Equal(t, tc.explicit, len(report.Results[0].ServerErrors) > 0)
+			t.Logf("%s explicit section: %t, branches: %v", tc.id, tc.explicit, report.Journeys)
+		}
+	}
+}
+
+func TestActorBranchesShareBudget(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer server.Close()
+	o := orchestratorFor(t, t.TempDir(), guideManifest(t, ""))
+	task := workflowDoc{Name: "guide", Alternatives: true, DiscoverViews: true, Description: "Read Places.", StartPath: "/guide"}
+	var report TestReport
+	for _, id := range []string{"explorer", "goal_oriented"} {
+		result := WorkflowResult{Workflow: "guide", Personality: id, Alternatives: []string{"places", "trails", "gardens", "parks", "hotels", "trains", "buses", "museums", "galleries"}}
+		result.Outcome.Verdict = "pass"
+		report.Results = append(report.Results, result)
+	}
+	o.followJourneys(t.Context(), server.URL, []workflowDoc{task}, &report)
+	require.Len(t, report.Journeys, journeyLimit)
+	require.Equal(t, Journey{1, 0, 204, viewDigest("/guide/trails")}, report.Journeys[0])
+	require.Equal(t, Journey{2, 0, 204, viewDigest("/guide/places")}, report.Journeys[1])
 }

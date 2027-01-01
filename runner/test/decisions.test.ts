@@ -286,3 +286,26 @@ test('an adviser can supply a number for the opening form without changing its o
   assert.equal(action.formIndex, 1);
   assert.equal(action.value, '42');
 });
+
+test('discover only distinct visible navigation inside the permitted section', async () => {
+  const tree = new ActionTree('http://127.0.0.1:8000');
+  const goal = { ...task, startPath: '/guide', description: 'Read Maps.', discoverViews: true };
+  const view = {
+    ...page, url: 'http://127.0.0.1:8000/guide', submits: [],
+    controls: ['Maps', 'Trails', 'Places', 'Elsewhere'],
+    ambiguous: ['Places'],
+    navigation: [
+      { name: 'Maps', path: '/guide/maps' },
+      { name: 'Trails', path: '/guide/trails' },
+      { name: 'Places', path: '/guide/places' },
+      { name: 'Hidden', path: '/guide/hidden' },
+      { name: 'Elsewhere', path: '/other/elsewhere' },
+    ],
+  };
+  await tree.next(goal, view, [], rules);
+  assert.deepEqual([...tree.alternatives], ['trails']);
+  await tree.next(goal, { ...view, status: 403 }, [], rules);
+  assert.equal(tree.alternatives.size, 0);
+  await tree.next({ ...goal, discoverViews: false }, view, [], rules);
+  assert.equal(tree.alternatives.size, 0);
+});

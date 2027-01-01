@@ -418,3 +418,62 @@ func TestCheckpointPreservesConsumerEvidence(t *testing.T) {
 		c.clear()
 	}
 }
+
+func TestSimulatedPendingFreshCopies(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("needs Python 3")
+	}
+	root := t.TempDir()
+	app, err := os.ReadFile("../../../examples/stack-journeys/adapter.py")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter.py"), app, 0600))
+	spec := Spec{Name: "bank", Command: "python3", Args: []string{"adapter.py", "bank", "--af-journey-v1"}, Timeout: time.Minute}
+	for _, tc := range []struct {
+		personality, permission int
+		first, verdict          string
+	}{
+		{1, 1, "retry", VerdictFail}, {2, 1, "wait", VerdictFail}, {1, 0, "wait", VerdictPass}, {2, 0, "wait", VerdictPass},
+	} {
+		body, err := json.Marshal(map[string]any{"permission": tc.permission, "personality": tc.personality, "idempotent": false, "observable": true})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(root, "settings.json"), body, 0600))
+		var saved []Step
+		for range 2 {
+			runner := Runner{Root: root}
+			got := runner.Run(t.Context(), []Spec{spec})[0]
+			require.Equal(t, tc.verdict, got.Verdict, "%+v", got)
+			require.Equal(t, "submit / "+tc.first, got.Timeline[2].Action)
+			if tc.permission == 0 {
+				require.Contains(t, got.Timeline[1].Why, "cannot retry")
+				require.Contains(t, got.Timeline[len(got.Timeline)-1].Why, "1 alternatives skipped")
+				for _, step := range got.Timeline {
+					require.NotContains(t, step.Action, "retry")
+				}
+			} else {
+				require.Contains(t, got.Detail, "retry / recover / inspect-payment")
+				require.Contains(t, got.Timeline[len(got.Timeline)-1].Why, "2 completed paths")
+			}
+			if saved != nil {
+				require.Equal(t, saved, got.Timeline)
+			}
+			saved = got.Timeline
+		}
+	}
+}
+
+func TestSimulatedPendingNeedsEvidence(t *testing.T) {
+	delay := observation{Facts: []string{"unavailable", "pending", "simulate-pending"}, State: map[string]uint16{"actor": 1, "goal": 1, "pending": 1, "permission": 1, "personality": 2}}
+	require.True(t, delay.valid())
+	for key, value := range delay.State {
+		delete(delay.State, key)
+		require.False(t, delay.valid(), key)
+		delay.State[key] = value
+	}
+	root := observation{Facts: []string{"synthetic"}, Offers: []string{"submit"}}
+	for _, history := range [][]observation{{delay}, {root, delay, delay}, {{Facts: []string{"synthetic", "local"}}, delay}} {
+		actions, _ := nextActions(history)
+		require.Empty(t, actions)
+	}
+	delay.Offers = []string{"retry"}
+	require.False(t, delay.valid())
+}

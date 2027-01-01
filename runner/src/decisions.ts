@@ -19,6 +19,7 @@ export class ActionTree {
   ): Promise<Action> {
     const state = createHash('sha256').update(JSON.stringify(page)).digest('hex');
     const index = history.length;
+    if (index === 0) this.alternatives.clear();
     const prior = this.#choices[index];
     if (prior?.state !== state) this.#choices.length = index;
     const previous = this.#choices[index - 1];
@@ -61,10 +62,17 @@ export class ActionTree {
         action = { ...choice, value: suggestion.value };
       }
     }
-    if (index === 0) this.alternatives.clear();
     if (this.#copy && page.url.startsWith(this.#copy + '/') && page.navigation && (page.status ?? 200) < 400) {
-      for (const name of named) {
-        if (this.alternatives.size >= 8) break;
+      // Only a section explicitly marked safe may contribute unnamed views.
+      const candidates = new Set(named);
+      if (task.discoverViews) {
+        for (const link of page.navigation) candidates.add(link.name);
+      }
+      for (const name of candidates) {
+        if (this.alternatives.size >= (task.discoverViews ? 32 : 8)) break;
+        const exact = anchored(name);
+        if (page.controls.filter(label => exact.test(label)).length !== 1 ||
+            page.ambiguous?.some(label => exact.test(label)) || page.submits.some(label => exact.test(label))) continue;
         if (action.kind === 'click' && action.control.test(name)) continue;
         const slug = name.trim().toLowerCase().replace(/ +/g, '-');
         const links = page.navigation.filter((link) => link.name === name);
