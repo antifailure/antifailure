@@ -18,6 +18,7 @@ const PAGES: Record<string, string> = {
   '/404': '<script src="/shared.js"></script><script>say("The answer was HTTP 404")</script>', '/500': '<script src="/shared.js"></script><script>say("The answer was HTTP 500")</script>',
   '/here': '<script src="/shared.js"></script><script>menu(1)</script>', '/there': '<script src="/shared.js"></script><script>list(1)</script>',
   '/x1': '<script src="/shared.js"></script><script>one()</script>', '/x2': '<script src="/shared.js"></script><script>two()</script>',
+  '/old': '<script src="/shared.js?v=1"></script><script>menu(12)</script>', '/new': '<script src="/shared.js?v=2"></script><script>menu(12)</script>',
   '/p1': inline, '/p2': inline,
   '/bare': '<script>setTimeout(()=>{throw "The list is empty"})</script>', '/bare-too': '<script>setTimeout(()=>{throw "The list is empty"})</script>',
 };
@@ -33,7 +34,7 @@ function first(){helper()}
 function second(){helper()}
 const one=()=>setTimeout(first,0);const two=()=>setTimeout(second,0);`;
 const app = createServer((q, r) => {
-  if (q.url === '/shared.js') { r.writeHead(200, { 'content-type': 'text/javascript' }).end(SHARED); return; }
+  if (q.url?.split('?')[0] === '/shared.js') { r.writeHead(200, { 'content-type': 'text/javascript' }).end(SHARED); return; }
   r.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html lang="en"><head><title>Shop</title><link rel="icon" href="data:,"></head><body><h1>Shop</h1>${PAGES[q.url!] ?? ''}</body></html>`);
 });
 before(async () => { browser = await chromium.launch(); await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); url = `http://127.0.0.1:${(app.address() as AddressInfo).port}`; });
@@ -65,6 +66,7 @@ test('one shared error keeps every affected page even under one route', async ()
 test('two errors are never the same', { timeout: 120_000 }, async () => {
   for (const [name, one, two] of [
     ['other words from one place', '/words', '/other'], ['another status', '/404', '/500'], ['the same words from another place', '/here', '/there'],
+    ['two versions of one script', '/old', '/new'],
     ['one helper that two parts call', '/x1', '/x2'], ['a script of each page, whose names differ in a number only', '/p1', '/p2'],
   ] as const) { const [a, b] = await both(one, two); assert.ok(a && b, name); assert.notEqual(a, b, name); }
 });
