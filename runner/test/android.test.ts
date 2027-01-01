@@ -292,3 +292,12 @@ await keeper.install('emulator-5554', 'probe.apk');
   assert.ok(runner.kill('SIGKILL'));
   assert.equal(await waitFor('order', 'remove'), 'install\nremove\n');
 });
+
+test('a row locator matches the same normalized child words as its label', () => {
+  const row = fromAndroid(`<hierarchy><a class="android.view.View" clickable="true">
+    <b text="Pay   the
+  bill"/><c content-desc="with    card"/></a></hierarchy>`);
+  const control = [...walk(row)].find(({ node }) => node.name === 'Pay the bill with card');
+  assert.match(control?.node.ref ?? '', /normalize-space\(@text\)=['"]Pay the bill['"]/);
+  assert.match(control?.node.ref ?? '', /normalize-space\(@content-desc\)=['"]with card['"]/);
+});

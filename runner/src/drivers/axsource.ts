@@ -404,7 +404,7 @@ function wordsInside(el: XmlElement): string[] {
   return el.children.filter((child) => !pressable(child) && (child.attrs['package'] ?? owner) === owner).flatMap((child) => {
     if (androidRole(child.attrs['class'] ?? child.tag, false, false) === 'textbox') return [];
     const own = (child.attrs['content-desc'] ?? '').trim() || (child.attrs['text'] ?? '').trim();
-    return own ? [own] : wordsInside(child);
+    return own ? [own.replace(/[ \t\r\n]+/g, ' ')] : wordsInside(child);
   });
 }
 
