@@ -499,7 +499,7 @@ test('saved decisions replay only a currently approved link across fresh ports',
       gate: { proxy: 'http://127.0.0.1:1', own: [host] },
       workflows: [{ name: 'capacity', description: 'Find the private capacity.', expect: ['"Seats 5"'] }],
     }, {
-      ...process.env, ANTHROPIC_API_KEY: '', OPENAI_API_KEY: 'local-stub', OPENAI_BASE_URL: 'http://' + stub,
+      ...process.env, ANTHROPIC_API_KEY: '', OPENAI_API_KEY: 'AF_FAKE_LOCAL_STUB', OPENAI_BASE_URL: 'http://' + stub,
       AF_DECISION_LINKS: setting, AF_MODEL_CASSETTE: '',
     });
     assert.doesNotMatch(stdout + stderr, /private capacity|private explanation|View seats/);
