@@ -23,3 +23,14 @@ for (const stream of ['stdout', 'stderr']) {
     assert.equal(forbidden!.outcome.verdict, 'fail', forbidden!.outcome.detail);
   });
 }
+
+test('a forbidden startup message fails even when the menu never appears', async () => {
+  const [result] = await runTerminal({
+    workflows: [{
+      name: 'startup', command: execPath, args: ['-e', 'console.log("FATAL")'],
+      control: 'Pickup', screen: { rows: 24, cols: 80 }, expect: ['Ready'], never: ['FATAL'],
+    }],
+  });
+  assert.equal(result!.outcome.verdict, 'fail', result!.outcome.detail);
+  assert.equal(result!.outcome.cause, 'expectation-not-met');
+});

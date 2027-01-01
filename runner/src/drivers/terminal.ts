@@ -1006,6 +1006,12 @@ async function driveOnAScreen(
   if (path?.different) {
     return { cause: 'runner-failure', detail: 'The recorded screen changed before the next key.', output: transcript };
   }
+  // A forbidden string on any screen the program drew, or in any byte it wrote,
+  // is a failure whatever else is true, including a budget that ran out: what
+  // was seen was seen.
+  if (forbidden !== undefined) {
+    return { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'screen'), output: transcript };
+  }
   if (workflow.control && (!key || ranOutOfTime || !stepsSent)) {
     return { cause: 'environment-incomplete', detail: 'Could not select a unique approved menu entry.', output: transcript };
   }
@@ -1013,12 +1019,6 @@ async function driveOnAScreen(
     return { cause: 'page-unreadable', detail: 'Observed a menu result without a required expectation.', output: transcript };
   }
   const drew = size.rows + ' by ' + size.cols;
-  // A forbidden string on any screen the program drew, or in any byte it wrote,
-  // is a failure whatever else is true, including a budget that ran out: what
-  // was seen was seen.
-  if (forbidden !== undefined) {
-    return { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'screen'), output: transcript };
-  }
   const verdict = judgeAll(workflow.expect, transcript);
   if (verdict === 'met' && watching && ranOutOfTime) {
     // Met wins on its own because more output can only add to a transcript.
