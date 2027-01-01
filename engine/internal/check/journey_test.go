@@ -82,3 +82,16 @@ func TestMalformedSiblingDoesNotHideFailure(t *testing.T) {
 	require.Equal(t, VerdictFail, got.Verdict)
 	require.Contains(t, got.Detail, "wait")
 }
+
+func TestJourneyCommandFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	r := Runner{Root: t.TempDir()}
+	for _, script := range []string{"echo private; exit 7", "kill -TERM $$", "sleep 5"} {
+		got := r.Run(t.Context(), []Spec{{Command: "sh", Args: []string{"-c", script, "--af-journey-v1"}, Timeout: 300 * time.Millisecond}})[0]
+		require.Equal(t, VerdictFail, got.Verdict)
+		require.Empty(t, got.Output)
+		require.NotContains(t, got.Detail, "private")
+	}
+}

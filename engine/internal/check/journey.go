@@ -143,9 +143,9 @@ func selectionReason(o observation, next []string) string {
 
 const maxPrefixes = 64
 
-func (r *Runner) journey(ctx context.Context, s Spec) Result {
+func (r *Runner) journey(parent context.Context, s Spec) Result {
 	start := r.now()
-	ctx, cancel := context.WithTimeout(ctx, s.Timeout)
+	ctx, cancel := context.WithTimeout(parent, s.Timeout)
 	defer cancel()
 	if s.ExpectExit != 0 || len(s.Inputs) > 0 {
 		return r.finish(s, outcome{blocked: "journeys require zero exit status and no cache inputs"}, start)
@@ -174,10 +174,24 @@ func (r *Runner) journey(ctx context.Context, s Spec) Result {
 		request.Args = append(slices.Clone(s.Args), b.path...)
 		started++
 		raw := r.runOne(ctx, request)
-		if raw.blocked != "" || raw.signal != "" || raw.timedOut || raw.exitCode != 0 || ctx.Err() != nil {
+		if parent.Err() != nil {
 			interrupted++
-			gap("adapter did not finish successfully")
+			gap("journey cancelled")
 			break
+		}
+		if ctx.Err() != nil {
+			raw = outcome{timedOut: true}
+		}
+		if raw.blocked != "" || raw.signal != "" || raw.timedOut || raw.exitCode != 0 {
+			interrupted++
+			// Preserve normal command semantics without reporting adapter output.
+			raw.output, raw.seam, raw.setupNote = "", "", ""
+			failure := r.finish(s, raw, start)
+			if failure.Verdict == VerdictFail && res.Verdict != VerdictFail {
+				res.Verdict, res.Detail, res.ExitCode = failure.Verdict, failure.Detail, failure.ExitCode
+			}
+			gap(failure.Detail)
+			continue
 		}
 		history, why := observe(raw.output, b)
 		if why != "" {
