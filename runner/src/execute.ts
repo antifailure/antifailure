@@ -915,7 +915,7 @@ export function interruptedSequence(
 ): AttemptResult | undefined {
   const pending = pendingPlatformLabel(workflow, snapshot, history);
   if ((snapshot.status ?? 0) >= 400) return finalJudgement(workflow, snapshot, '', taken);
-  if (history.some(a => a.kind === 'click') && !workflow.expect.some(expectsFailure)
+  if (history.some(a => a.kind === 'click')
       && (pending || judgeAll(workflow.expect, snapshot.text) === 'met')
       && newPlatformError(workflow, snapshot, opening)) {
     return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };

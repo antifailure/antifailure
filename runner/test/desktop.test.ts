@@ -1224,3 +1224,16 @@ test('an existing banner cannot mask a new connection failure', async () => {
   });
   assert.equal(result!.outcome.cause, 'expectation-not-met');
 });
+
+test('an expected decline cannot excuse a separate outage', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], text: 'Unexpected error.' }),
+    screen({ controls: [], text: 'Payment declined.\nCould not reach the server.' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'review', description: 'Review basket then Finalize purchase.', expect: ['"Payment declined"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'expectation-not-met');
+});

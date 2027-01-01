@@ -594,7 +594,7 @@ export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Sn
     // A payment status can be an entry in the history the user requested.
     if (/\bpayment (failed|declined)\b/i.test(line) && workflow.expect.some(e => /\bhistory\b/i.test(e))
         && judgeAll(workflow.expect, page.text) === 'met') return false;
-    return true;
+    return !workflow.expect.some(e => expectsFailure(e) && judge(e, line) === 'met');
   });
 }
 
