@@ -181,11 +181,9 @@ dropped_old=$(( $(jq 'length' "$HISTORY") + new_ok - $(jq 'length' "$TMP/usable.
 # is not counted. The probe writes one batch per run with a single timestamp
 # and the workflow serialises its own runs, so that does not happen; it is
 # recorded here because it is the assumption that would have to break.
-jq -n --slurpfile old "$DAILY" --slurpfile rows "$TMP/usable.json" \
+jq -L "$HERE" -n --slurpfile old "$DAILY" --slurpfile rows "$TMP/usable.json" \
   --argjson days "$KEEP_DAILY_DAYS" --argjson now "$NOW_EPOCH" '
-  def ok: if has("ok") and ((.ok | type) == "boolean") then .ok
-          elif has("ready") and ((.ready | type) == "boolean") then .ready
-          else false end;
+  include "status";
 
   ($rows[0]) as $rows
   | ($old[0] // {}) as $prev
@@ -201,7 +199,7 @@ jq -n --slurpfile old "$DAILY" --slurpfile rows "$TMP/usable.json" \
             | map({ id: .[0]._id,
                     day: (.[0].checked_at | fromdateiso8601 | strftime("%Y-%m-%d")),
                     checks: length,
-                    ok: (map(if ok then 1 else 0 end) | add) })) as $added
+                    ok: (map(select(readingOk)) | length) })) as $added
 
   | (($stored + $added) | group_by([.id, .day])
        | map({ id: .[0].id, day: .[0].day,
@@ -222,7 +220,7 @@ cp "$TMP/merged.json" "$HISTORY"
 cp "$TMP/daily.json" "$DAILY"
 jq -c '.days' "$TMP/daily.json" > "$TMP/days.json"
 
-jq -r -n -f "$PAGE_JQ" \
+jq -L "$HERE" -r -n -f "$PAGE_JQ" \
   --argjson now "$NOW_EPOCH" \
   --slurpfile targets "$TARGETS" \
   --slurpfile history "$TMP/merged.json" \
@@ -233,7 +231,7 @@ jq -r -n -f "$PAGE_JQ" \
   --arg generated "$GENERATED" \
   > "$OUT/index.html"
 
-jq -r -n -f "$FEED_JQ" \
+jq -L "$HERE" -r -n -f "$FEED_JQ" \
   --argjson now "$NOW_EPOCH" \
   --slurpfile targets "$TARGETS" \
   --slurpfile history "$TMP/merged.json" \
