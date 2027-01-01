@@ -1,4 +1,4 @@
-package mysql
+package datastore
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 )
+
+var testServer = ServerSpec{Engine: "mysql", Image: "acme/db:17", Port: 3306, PasswordVariable: "MYSQL_ROOT_PASSWORD"}
 
 // The daemon accepts the pull and says further on that it failed.
 func TestAPullThatFailsSaysWhatTheRegistrySaid(t *testing.T) {
@@ -25,7 +27,7 @@ func TestAPullThatFailsSaysWhatTheRegistrySaid(t *testing.T) {
 	cli, err := client.New(client.WithHost(daemon.URL), client.WithAPIVersion("1.44"))
 	require.NoError(t, err)
 	defer func() { _ = cli.Close() }()
-	require.EqualError(t, ensureImage(context.Background(), cli, "acme/db:17"), "datastore.mysql: pull acme/db:17: toomanyrequests: slow down")
+	require.EqualError(t, testServer.ensureImage(context.Background(), cli), "datastore.mysql: pull acme/db:17: toomanyrequests: slow down")
 }
 
 // An image that no registry has is said at once. Only a name that another af has
@@ -47,7 +49,7 @@ func TestOnlyAnotherAfIsWaitedFor(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = cli.Close() }()
 	find := func() error {
-		_, err := findOrCreate(context.Background(), cli, LocalServerOptions{Name: "af-test", PortFrom: 52000}, func(string) {})
+		_, err := testServer.findOrCreate(context.Background(), cli, LocalServerOptions{Name: "af-test", PortFrom: 52000})
 		return err
 	}
 	err = find()

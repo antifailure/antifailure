@@ -1,4 +1,4 @@
-package clickhouse
+package datastore
 
 import (
 	"context"
@@ -16,19 +16,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 )
 
-// These drive createLocalServer against a daemon that is not Docker, because
-// the defect they hold is a RACE, and a race against a real daemon is a test
-// that passes on every machine except the one where it matters. The fake loses
-// the race on purpose, every time, which is the only way to prove what happens
-// after it.
-//
-// The live suite beside this still runs against a real ClickHouse in CI. These
-// do not replace it. They cover the one thing it cannot reach on demand: the
-// moment a port the allocator called free turns out to be held by somebody
-// else, which on main was 2 of 25 runs and poisoned all ten live tests each
-// time.
-
-// fakeDaemon answers the calls createLocalServer makes, and nothing else.
+// The fake daemon can reliably take a port between allocation and binding.
 type fakeDaemon struct {
 	t *testing.T
 
@@ -128,7 +116,7 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 			d.refuse(w, http.StatusInternalServerError, fmt.Sprintf(
 				"driver failed programming external connectivity on endpoint %s (%s): "+
 					"Bind for 127.0.0.1:%s failed: port is already allocated",
-				LocalServerName, id, port))
+				"af-test", id, port))
 			return
 		}
 		d.started = append(d.started, id)
@@ -166,7 +154,7 @@ func TestCreateLocalServerTakesAnotherPortWhenItLosesTheRace(t *testing.T) {
 	// One assertion, because the fake makes the others redundant: a port it
 	// refused stays refused, so a retry that asked for the same number again
 	// would fail here too, and so would a start that was not retried at all.
-	require.NoError(t, createLocalServer(context.Background(), cli, LocalServerOptions{PortFrom: freeRange}),
+	require.NoError(t, testServer.createLocalServer(context.Background(), cli, LocalServerOptions{PortFrom: freeRange}),
 		"one lost port race failed the whole start, which is what failed ten live tests on main")
 }
 
@@ -174,7 +162,7 @@ func TestCreateLocalServerRemovesAContainerThatLostTheRace(t *testing.T) {
 	d, cli := newFakeDaemon(t)
 	d.lose = 1
 
-	_ = createLocalServer(context.Background(), cli, LocalServerOptions{PortFrom: freeRange})
+	_ = testServer.createLocalServer(context.Background(), cli, LocalServerOptions{PortFrom: freeRange})
 	require.Contains(t, d.removed, "c1",
 		"the container that could not start was left behind holding the name and a dead port, "+
 			"which is the state every later test in the package failed on")
@@ -186,7 +174,7 @@ func TestCreateLocalServerDoesNotRetryAFailureThatIsNotAPort(t *testing.T) {
 	d, cli := newFakeDaemon(t)
 	d.failStart = "OCI runtime create failed: no such file or directory"
 
-	err := createLocalServer(context.Background(), cli, LocalServerOptions{PortFrom: freeRange})
+	err := testServer.createLocalServer(context.Background(), cli, LocalServerOptions{PortFrom: freeRange})
 	require.ErrorContains(t, err, "OCI runtime create failed")
 	require.Len(t, d.ports, 1,
 		"a start failure that has nothing to do with a port was retried, which spends three "+
@@ -197,7 +185,7 @@ func TestCreateLocalServerLeavesNothingBehindWhenStartFailsForAnotherReason(t *t
 	d, cli := newFakeDaemon(t)
 	d.failStart = "OCI runtime create failed: no such file or directory"
 
-	_ = createLocalServer(context.Background(), cli, LocalServerOptions{PortFrom: freeRange})
+	_ = testServer.createLocalServer(context.Background(), cli, LocalServerOptions{PortFrom: freeRange})
 	require.Empty(t, d.live,
 		"a container that failed to start for any reason poisons the fixed name for the next caller")
 }
@@ -206,7 +194,7 @@ func TestCreateLocalServerStopsAfterItsRetriesAndSaysWhy(t *testing.T) {
 	d, cli := newFakeDaemon(t)
 	d.lose = 1000
 
-	err := createLocalServer(context.Background(), cli, LocalServerOptions{PortFrom: freeRange})
+	err := testServer.createLocalServer(context.Background(), cli, LocalServerOptions{PortFrom: freeRange})
 	require.True(t, dockerutil.IsPortTaken(err),
 		"after the retries run out the error should still say a port was taken, got: %v", err)
 	require.Len(t, d.ports, dockerutil.PortRetries+1,

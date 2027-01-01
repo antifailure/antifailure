@@ -2,7 +2,10 @@ package datastore_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -101,6 +104,7 @@ func TestLocalServerThatAnotherRunStartedIsKept(t *testing.T) {
 						"NetworkSettings":{"Ports":{"1/tcp":[{"HostIp":"127.0.0.1","HostPort":"1"}]}}}`)(w, r)
 				},
 				"POST /containers/create": func(w http.ResponseWriter, r *http.Request) {
+					checkServerConfig(t, name, r)
 					creates.Add(1)
 					say(http.StatusCreated, `{"Id":"c1","Warnings":[]}`)(w, r)
 				},
@@ -124,6 +128,40 @@ func TestLocalServerThatAnotherRunStartedIsKept(t *testing.T) {
 			require.Zero(t, removals.Load(), "a server that another run had started was removed")
 			require.EqualValues(t, 1, creates.Load())
 		})
+	}
+}
+
+func checkServerConfig(t *testing.T, name string, r *http.Request) {
+	t.Helper()
+	var body struct {
+		Image      string
+		Env, Cmd   []string
+		Labels     map[string]string
+		HostConfig struct {
+			PortBindings map[string][]struct{ HostIP string }
+		}
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		t.Error(err)
+		return
+	}
+	image, port, password := mysql.LocalServerImage, "3306/tcp", "MYSQL_ROOT_PASSWORD="
+	if name == "clickhouse" {
+		image, port, password = clickhouse.LocalServerImage, "8123/tcp", "CLICKHOUSE_PASSWORD="
+		if !slices.Contains(body.Cmd, "--access_control_improvements.table_engines_require_grant=true") ||
+			!slices.Contains(body.Env, "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1") {
+			t.Error("missing ClickHouse access settings")
+		}
+	} else if !slices.Contains(body.Cmd, "--log-bin-trust-function-creators=1") {
+		t.Error("missing MySQL function creation setting")
+	}
+	bindings := body.HostConfig.PortBindings[port]
+	if body.Image != image || body.Labels[dockerutil.LabelKind] != name+"-server" ||
+		len(bindings) != 1 || bindings[0].HostIP != "127.0.0.1" {
+		t.Errorf("wrong image, label or loopback binding for %s", name)
+	}
+	if len(body.Env) == 0 || !strings.HasPrefix(body.Env[0], password) || body.Env[0] == password {
+		t.Errorf("missing admin password for %s", name)
 	}
 }
 
