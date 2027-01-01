@@ -242,6 +242,9 @@ describe('the home page', () => {
     const moved = JSON.parse(source('public/staticwebapp.config.json')).routes.filter((r: { route: string }) => r.route.startsWith('/docs/compare'))
     const pagesNow = ['/compare', ...written.map((name) => `/compare/${name}`)]
     assert.deepEqual(moved.map((r: { route: string; redirect: string }) => `${r.route} ${r.redirect}`).sort(), pagesNow.flatMap((to) => [`/docs${to} ${to}`, `/docs${to}.md ${to}.md`]).sort())
+    // the name and the drawing come first, and the text stands under them
+    const order = ['<h1>{title}</h1>', '<Versus ', '<p>{lead}</p>'].map((part) => source('components/pages/compare/comparison.jsx').indexOf(part))
+    assert.ok(order[0]! > 0 && order[0]! < order[1]! && order[1]! < order[2]!, `title, drawing, text: ${order}`)
     // each has its two drawings, and they stand still so that the page is quick
     for (const name of [...written, 'index'])
       for (const side of ['them', 'us']) assert.doesNotMatch(source(`content/compare/drawings/${name}-${side}.svg`), /<style|<animate|animation|<script/, `${name}-${side}`)
