@@ -586,6 +586,18 @@ export function pendingPlatformLabel(
   return labels[clicks.length];
 }
 
+export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Snapshot): boolean {
+  const split = /\n+|(?<=[.!?])\s+/;
+  const original = new Set(opening.text.split(split).map(line => line.trim()));
+  return page.text.split(split).some(line => {
+    if (original.has(line.trim()) || !failureSentence(line)) return false;
+    // A payment status can be an entry in the history the user requested.
+    if (/\bpayment (failed|declined)\b/i.test(line) && workflow.expect.some(e => /\bhistory\b/i.test(e))
+        && judgeAll(workflow.expect, page.text) === 'met') return false;
+    return true;
+  });
+}
+
 export async function nextPlatformChoice(
   workflow: Workflow, page: Snapshot, history: readonly Action[], planner: Planner,
 ): Promise<Action | undefined> {

@@ -1211,3 +1211,16 @@ test('payment history can contain a past decline', async () => {
   });
   assert.equal(result!.outcome.cause, 'succeeded');
 });
+
+test('an existing banner cannot mask a new connection failure', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], text: 'Unexpected error.' }),
+    screen({ controls: [], text: 'Unexpected error.\nCould not reach the server.' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'review', description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'expectation-not-met');
+});
