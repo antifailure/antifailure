@@ -309,3 +309,10 @@ test('discover only distinct visible navigation inside the permitted section', a
   await tree.next({ ...goal, discoverViews: false }, view, [], rules);
   assert.equal(tree.alternatives.size, 0);
 });
+
+test('a later recovery link cannot replace the required opening action', async () => {
+  const failed = { ...page, controls: ['Orders'], status: 500, recoveryLinks: ['Orders'] };
+  const action = await new ActionTree().next({ ...task, description: 'Click Pay. Open Orders.' }, failed, [], rules);
+  assert.equal(action.kind, 'stuck');
+  assert.ok(action.missingControl);
+});

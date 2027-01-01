@@ -1222,7 +1222,7 @@ export class Session {
             const target = (await pw.evaluateHandle<Element>(withNames(({ name, enabled }, source: string, flags: string) => {
               const pattern = new RegExp(source, flags);
               const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')]
-                .filter((el) => enabled(el) && el.checkVisibility() && pattern.test(name(el)));
+                .filter((el) => enabled(el) && el.checkVisibility({ visibilityProperty: true }) && pattern.test(name(el)));
               const link = links[0];
               return links.length === 1 && link && link.origin === location.origin &&
                 !link.hasAttribute('download') ? link : null;
@@ -1248,6 +1248,13 @@ export class Session {
           PRESSABLE, control.source, control.flags))).asElement();
           if (meant) {
             await meant.click({ timeout: 10_000, noWaitAfter: true });
+            return;
+          }
+          // A submitter can still be awaiting validation. Wait for that
+          // button instead of falling through to a heading with its name.
+          const pending = pw.getByRole('button', { name: control });
+          if (await pending.count() > 0) {
+            await pending.click({ timeout: 10_000, noWaitAfter: true });
             return;
           }
           // Falls back to anything with that accessible name, which covers the

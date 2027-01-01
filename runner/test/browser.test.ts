@@ -1883,3 +1883,21 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   assert.equal(restored.verdict, 'pass');
   assert.deepEqual(restored.path.events, saved.path.events);
 });
+
+test('sign in waits for validation when a heading has the same name', async () => {
+  const app = createServer((_, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<h1>Sign in</h1><button disabled onclick="document.title='submitted'">Sign in</button>
+      <script>setTimeout(() => document.querySelector('button').disabled = false, 800)</script>`);
+  });
+  const origin = await listen(app);
+  const session = await Session.open({ artifacts: mkdtempSync(join(tmpdir(), 'af-signin-')) });
+  try {
+    await session.page().goto(origin);
+    await session.page().click(/^Sign in$/);
+    assert.equal((await session.snapshot()).title, 'submitted');
+  } finally {
+    await session.close('signin');
+    app.close();
+  }
+});
