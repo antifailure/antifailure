@@ -116,21 +116,40 @@ export function factsOf(report: unknown) {
     })
   }
 
-  const checkRows = list(run.Checks)
-  let namedFailures = 0
-  for (const value of checkRows) {
-    const check = object(value)
-    if (check?.Verdict === 'fail' && text(check.Name)) namedFailures++
+  let checksReported = false
+
+  // The engine emits a single finding for all failed checks. Expand it at
+  // its policy level, keeping the summary if any details are missing.
+  function* findings() {
+    for (const value of list(run.Findings)) {
+      const item = object(value)
+      if (item?.Rule !== 'check_failed' || item.not_checked === true ||
+          (item.Level !== 'fail' && item.Level !== 'warn')) {
+        yield item
+        continue
+      }
+      if (checksReported) continue
+      checksReported = true
+      const names: string[] = []
+      for (const row of list(run.Checks)) {
+        const check = object(row)
+        const name = check?.Verdict === 'fail' && text(check.Name)
+        if (name) add(names, name)
+      }
+      if (names.length < (count(item.Count) || 1)) {
+        yield item
+        continue
+      }
+      for (const name of names) yield { Rule: 'check', Level: item.Level, Title: name, older: item.older }
+    }
   }
-  let checkLevel: 'fail' | 'warn' | null = 'fail'
 
   function record(kind: Kind, name: string, word: unknown, reason: string | null = '') {
     const result = word === 'pass' || word === 'fail' || word === 'flaky' ? word : 'none'
     add(ran, { kind, name, result })
     if (result === 'none' && reason !== null) gap(name, reason)
-    if (result === 'fail' && (kind === 'workflow' || kind === 'check' || kind === 'invariant')) {
-      const level = kind === 'check' ? checkLevel : 'fail'
-      if (level) add(broke, { rule: kind, title: name, level, count: 1 })
+    if (result === 'fail' && (kind === 'workflow' || (kind === 'check' && !checksReported) || kind === 'invariant')) {
+      add(broke, { rule: kind, title: name, level: 'fail', count: 1 })
     }
   }
 
@@ -183,8 +202,7 @@ export function factsOf(report: unknown) {
   const summaries = new Map<string, string>()
   const failed = new Set<Kind>()
   const unchecked = new Set<Kind>()
-  for (const value of list(run.Findings)) {
-    const item = object(value)
+  for (const item of findings()) {
     const rule = text(item?.Rule)
     const title = text(item?.Title) || rule
     if (!item || !title) {
@@ -215,15 +233,6 @@ export function factsOf(report: unknown) {
       continue
     }
     if (kind && (item.Level === 'fail' || rule === 'migration_failed')) failed.add(kind)
-    // One finding sets the policy for all failed checks. Keep the summary
-    // instead of the individual issues if the report omits any names.
-    if (rule === 'check_failed' && (item.Level === 'fail' || item.Level === 'warn')) {
-      if (namedFailures >= (count(item.Count) || 1)) {
-        checkLevel = item.Level
-        continue
-      }
-      checkLevel = null
-    }
     if (item.Level === 'fail' || item.Level === 'warn') {
       add(broke, { rule, title, level: item.Level, count: count(item.Count) ?? 1 })
     } else if (item.Level !== 'ignore') cut = true
@@ -233,7 +242,7 @@ export function factsOf(report: unknown) {
   let checks = 0
   let flaky = 0
   for (const [kind, values] of [
-    ['workflow', run.Workflows], ['check', checkRows], ['invariant', run.Invariants],
+    ['workflow', run.Workflows], ['check', run.Checks], ['invariant', run.Invariants],
   ] as const) {
     for (const value of list(values)) {
       const item = object(value)
