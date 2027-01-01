@@ -1,3 +1,4 @@
+import { DecisionPath } from '../src/decisions.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeClock } from '../src/clock.ts';
@@ -1088,4 +1089,30 @@ test('an exploration does not reach a different order count', async () => {
   assert.match(note ?? '', /Seen on no page: 3\.$/); assert.deepEqual(more, []);
   assert.match(goalNote((await shows('Show 30 orders and 3.5 stars')).missing)[0] ?? '', /Seen on no page: 3\.$/);
   assert.equal((await shows('Show 3 orders')).reached, true);
+});
+
+test('five discovered actions compare private receipts without declaring an expectation', async () => {
+  const actions = ['Discount', 'Delivery', 'Quantity', 'Checkout', 'Cancel'];
+  const visit = async (changed?: string, expected?: string[]) => {
+    const clock = new FakeClock();
+    const path = new DecisionPath(expected);
+    const screens: Record<string, Screen> = {
+      '/': { title: 'Shop', text: 'Choose', controls: actions,
+        links: Object.fromEntries(actions.map(action => [action, '/' + action])) },
+    };
+    for (const action of actions) {
+      screens['/' + action] = { title: 'Receipt', text: 'Private ' + (action === changed ? 'other' : action) };
+    }
+    await pursue(goal(), new Site(screens, clock), clock, undefined, [], path);
+    return path.events;
+  };
+  const saved = await visit();
+  assert.equal(saved.filter(event => event.startsWith('discover click')).length, 5);
+  assert.doesNotMatch(JSON.stringify(saved), /Private|Checkout|Discount/);
+  assert.deepEqual(await visit(undefined, saved), saved);
+  for (const action of actions) {
+    const actual = await visit(action, saved);
+    assert.match(actual.at(-1)!, /^screen /);
+    assert.notEqual(actual.at(-1), saved[actual.length - 1]);
+  }
 });

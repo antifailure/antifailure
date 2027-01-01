@@ -1075,6 +1075,7 @@ export async function pursue(
   goal: Goal, surface: Surface, clock: Clock = systemClock,
   onStep: (text: string, url: string) => void = () => {},
   secrets: readonly string[] = [],
+  path?: ExploreJob['path'],
 ): Promise<Pursuit> {
   const explorer = new Explorer(goal, secrets);
   const journey: Move[] = [];
@@ -1115,6 +1116,7 @@ export async function pursue(
     return fresh.length > 0 ? 'stayed' : 'no';
   };
   const open = async (url: string): Promise<boolean> => {
+    if (path && !path.discover('goto', url)) throw new Error('Exploration decisions differ.');
     try {
       await surface.goto(url);
       return true;
@@ -1164,6 +1166,7 @@ export async function pursue(
     if (await left(await address(), lastURL)) continue;
     const before = step === 0 ? await settled(await surface.snapshot()) : await surface.snapshot();
     if (await left(before.url, lastURL)) continue;
+    if (step === 0 && path && !path.screen(before)) break;
     lastURL = before.url;
     if (step === 0) explorer.answered(before, step);
     explorer.lacks(elsewhere().lacking);
@@ -1197,6 +1200,7 @@ export async function pursue(
       continue;
     }
 
+    if (path && move.kind !== 'goto' && !path.discover(move.kind, move.kind === 'click' ? move.control : move.field)) break;
     const windows = elsewhere().windows;
     const at = clock.monotonicMs();
     const control = move.kind === 'click' ? move.control : undefined;
@@ -1239,6 +1243,7 @@ export async function pursue(
     const after = await settled(read);
     if (await left(after.url, before.url, control)) continue;
     explorer.lacks(elsewhere().lacking);
+    if (path && !path.screen(after)) break;
     explorer.answered(after, step, control);
     explorer.settle(move, before, after, took, step, sameAddress, elsewhere().windows > windows);
     lastURL = after.url;
@@ -1250,6 +1255,7 @@ export async function pursue(
 
 /** Everything an exploration run needs. */
 export interface ExploreJob {
+  readonly path?: import('./decisions.ts').DecisionPath;
   readonly baseURL: string;
   readonly artifacts: string;
   readonly goals: readonly Goal[];
@@ -1285,6 +1291,7 @@ export async function explore(job: ExploreJob): Promise<Exploration[]> {
   }
   const out: Exploration[] = [];
   for (const goal of job.goals) {
+    if (job.path && !job.path.goal(goal.name, goal.seed, goal.goal)) break;
     out.push(await exploreOne(job, goal));
   }
   return out;
@@ -1333,6 +1340,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       artifacts: job.artifacts,
       ...(job.headless === undefined ? {} : { headless: job.headless }),
       application: job.baseURL,
+      ...(job.path ? { unrecorded: true, reply: job.path.reply } : {}),
       live: { sink, agent: desc.id },
       answered: () => { backAgain(seen, who); },
       ...(goal.viewport
@@ -1401,7 +1409,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
         text: scrubReported(text, secrets),
         url: reduceURL(url, secrets),
       }),
-      secrets,
+      secrets, job.path,
     );
     attempt = {
       cause: 'explored',
