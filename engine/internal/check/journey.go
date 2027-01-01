@@ -257,6 +257,10 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 			var why string
 			history, why = observe(raw.output, b)
 			if why != "" {
+				// The copy could not confirm its ancestry. Never use that
+				// frontier again, even if we exhaust the batch below.
+				checkpoint.clear()
+				checkpoint = nil
 				interrupted++
 				gap(why)
 				continue
