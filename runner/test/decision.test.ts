@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cart, checkout } from '../src/checkout.ts';
-import { compare, executePath, generate } from '../src/decision.ts';
+import { Coverage, compare, executePath, generate } from '../src/decision.ts';
 
 test('the same seed selects the same distinct leaves without replacement', () => {
   const sample = generate(cart, checkout, 'checkout', 100);
@@ -79,4 +79,32 @@ test('failed traces can be reproduced without treating a fix as a match', async 
     action: choice.action, result: choice.reply ? approved.expected : buy.expected,
   }));
   assert.deepEqual(compare(saved, fixed), { actions: true, states: false, outcome: false });
+});
+
+test('changing only the reply does not add a click sequence', async () => {
+  const coverage = new Coverage();
+  for (const reply of ['Bank unavailable', 'Service busy', 'Service busy']) {
+    const failure = pay.find(b => b.choice.reply === reply)!;
+    const cancel = checkout(failure.expected).find(b => b.choice.action === 'Cancel')!;
+    const steps = [buy, failure, cancel];
+    let index = 0;
+    coverage.record(await executePath({ id: 1, steps }, cart, checkout, async choice => ({
+      action: choice.action, result: steps[index++]!.expected,
+    })));
+  }
+  assert.equal(coverage.counts().distinctClickSequences, 1);
+  assert.equal(coverage.counts().distinctPathsWithReplies, 2);
+});
+
+test('pilot sample has 60 click sequences across 1000 paths with replies', () => {
+  const coverage = new Coverage();
+  for (const path of generate(cart, checkout, 'checkout-pilot', 1000).paths) {
+    const steps = path.steps.map(branch => ({
+      ...branch, action: branch.choice.action, result: branch.expected,
+      checks: { action: true, screen: true, database: true },
+    }));
+    coverage.record({ steps, outcome: steps.at(-1)!.result.screen });
+  }
+  assert.equal(coverage.counts().distinctClickSequences, 60);
+  assert.equal(coverage.counts().distinctPathsWithReplies, 1000);
 });

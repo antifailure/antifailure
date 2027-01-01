@@ -158,3 +158,20 @@ A failed check can be replayed too. A repeated failure may match the saved
 trace but still returns a nonzero exit code. Each repeat replaces the report
 with results so far, including interruptions. A missing trace, interruption
 or mismatch also makes the command exit unsuccessfully.
+
+### How many different things did the shopper do?
+
+The summary counts passing cases two ways. Both ignore case IDs, failed
+checks and interrupted runs. `distinctClickSequences` counts ordered lists
+of buttons actually clicked. `distinctPathsWithReplies` also includes the
+simulated reply at each step. For example, a busy service and an unavailable
+bank can both lead to **Buy 1, Place order, Cancel**. That is one click
+sequence but two paths with replies.
+
+| Sample | Distinct click sequences | Distinct paths with replies |
+| --- | ---: | ---: |
+| 100 cases, seed `checkout` | 35 | 100 |
+| 1,000 cases, seed `checkout-pilot` | 60 | 1,000 |
+
+The 1,524 possible paths also include replies. They are not 1,524 ways
+to click through checkout.

@@ -112,3 +112,21 @@ export function compare(saved: Trace, replay: Trace) {
     outcome: saved.outcome === replay.outcome,
   };
 }
+
+export class Coverage {
+  #clicks = new Set<string>();
+  #paths = new Set<string>();
+
+  record(trace: Trace) {
+    if (trace.outcome === 'failed') return;
+    this.#clicks.add(JSON.stringify(trace.steps.map(step => step.action)));
+    this.#paths.add(JSON.stringify(trace.steps.map(step => [step.action, step.choice.reply])));
+  }
+
+  counts() {
+    return {
+      distinctClickSequences: this.#clicks.size,
+      distinctPathsWithReplies: this.#paths.size,
+    };
+  }
+}

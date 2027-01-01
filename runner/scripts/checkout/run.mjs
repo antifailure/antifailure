@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from 'playwright';
 import { cart, checkout } from '../../src/checkout.ts';
-import { compare, executePath, generate } from '../../src/decision.ts';
+import { Coverage, compare, executePath, generate } from '../../src/decision.ts';
 
 const html = readFileSync(new URL('app.html', import.meta.url), 'utf8');
 const [mode, directory, seed = 'checkout'] = process.argv.slice(2);
@@ -55,6 +55,7 @@ async function run(page, path) {
 async function batch(context) {
   mkdirSync(directory, { recursive: true });
   const { possible, paths } = generate(cart, checkout, seed, mode === 'pilot' ? 1000 : 100);
+  const coverage = new Coverage();
   const counts = { seed, possible, generated: paths.length, executed: 0, interrupted: 0, completed: 0, failed: 0 };
   save('paths', paths);
   for (const path of paths) {
@@ -63,15 +64,16 @@ async function batch(context) {
       const trace = await run(await context.newPage(), path);
       save('case-' + path.id, { path, trace });
       counts.completed++;
+      coverage.record(trace);
       if (trace.outcome === 'failed') counts.failed++;
     } catch (error) {
       counts.interrupted++;
       save('case-' + path.id, { path, error: error.message });
     }
-    save('summary', counts);
+    save('summary', { ...counts, ...coverage.counts() });
     if (counts.interrupted >= 3) break;
   }
-  console.log(counts);
+  console.log({ ...counts, ...coverage.counts() });
   if (counts.interrupted || counts.failed) process.exitCode = 1;
 }
 
