@@ -65,6 +65,14 @@ test('one shared error keeps every affected page even under one route', async ()
   assert.deepEqual(all.map((f) => f.url), pages.map((page) => url + page));
   assert.ok(all[0]!.same && all.every((f) => f.same === all[0]!.same));
 });
+test('each filter address reaches the engine for its own ignore rules', async () => {
+  const m = await thrown('/a');
+  const views = ['sort=date&page=2', 'page=2&sort=date', 'page=3&sort=date'];
+  const all = found(views.map((query) => ({ ...m, o: { ...m.o, url: m.o.url + '?' + query } })));
+  assert.equal(all.length, views.length);
+  assert.equal(new Set(all.map((f) => f.same)).size, 1);
+});
+
 test('a direct check cannot answer for a shared error during a visit', async () => {
   const { o } = await thrown('/a');
   const all = found([

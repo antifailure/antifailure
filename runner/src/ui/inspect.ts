@@ -17,7 +17,7 @@ import type { Viewport } from '../explore.ts';
 import { reduceURL, hideCut, scrubReported } from '../observe.ts';
 import { hasLoaded, runCondition, STILL_LOADING, type Patience } from './conditions.ts';
 import { askAll, lookTwice, oneError, question, THROWN, type Answer, type Ask, type AskRun, type Looked, type Met, moved, type Origin, type Standing, type Twice } from './asked.ts';
-import { arrive, errorPage, fewer, hear, mapFlows, PATIENT, template, type FlowMap, type FlowState } from './map.ts';
+import { arrive, fewer, hear, mapFlows, PATIENT, template, type FlowMap, type FlowState } from './map.ts';
 import { population, describeUser, drawUser, walkAs, type Crowd } from './population.ts';
 import { focusWalk, probe } from './probe.ts';
 import { stress } from './stress.ts';
@@ -727,7 +727,7 @@ const WHOLE_PAGE: ReadonlySet<string> = new Set(['blank_page']);
 export function merge(found: readonly Found[], asking?: { readonly at: string; readonly seed: string }): UIFinding[] {
   const by = new Map<string, Found[]>();
   // Two pages can share a route. Keep each reportable address until the engine lists them.
-  const page = (o: UIObservation) => asking && THROWN.has(o.kind) ? errorPage(o.url) : template(o.url);
+  const page = (o: UIObservation) => asking && THROWN.has(o.kind) ? o.url : template(o.url);
   for (const f of found) { const k = [f.o.kind, page(f.o), WHOLE_PAGE.has(f.o.kind) ? '' : f.o.control ?? '', f.condition ?? ''].join('|'); by.set(k, [...(by.get(k) ?? []), f]); }
   // An error that names an order has another number each time, and was a finding and a
   // question to the target branch each time. On one page it is one.
