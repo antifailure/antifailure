@@ -3881,7 +3881,9 @@ A column that other tables reference can be masked in two cases:
 ` + "`" + `RESTRICT` + "`" + `, ` + "`" + `SET NULL` + "`" + `, keys over several columns, and children with a different
 rule are refused. You can make the constraint cascade, leave the rows out, or write
 a ` + "`" + `preserve` + "`" + ` rule. An integer or UUID key that nothing recognizes as personal is
-kept.
+kept. A primary key also needs a transform that
+[keeps values unique](/docs/reference/transforms#uniqueness), and no transform for
+integers does.
 
 After masking, Antifailure checks every affected foreign key for rows that lost
 their parent.
@@ -31925,6 +31927,11 @@ This paragraph said otherwise about both of them, one at a time. It is checked
 against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
+
+No transform gives an integer primary key a new number. Keep the key, and
+every column that points at it, with ` + "`" + `preserve` + "`" + `. The number says nothing about
+the person on its own, but anyone who can read production can look it up there.
+For a key of type ` + "`" + `uuid` + "`" + `, ` + "`" + `uuid_remap` + "`" + ` writes a new one.
 
 When a value is a JSON object or list, ` + "`" + `phone` + "`" + `, ` + "`" + `string_fpe` + "`" + ` and ` + "`" + `postcode` + "`" + ` change the
 text and the numbers inside it, and it stays valid JSON. ` + "`" + `null` + "`" + `, ` + "`" + `true` + "`" + ` and ` + "`" + `false` + "`" + ` stay.
