@@ -10,6 +10,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/replay"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
@@ -163,4 +164,17 @@ func TestDecisionBlockedBeforeAction(t *testing.T) {
 	run := report.Run{Findings: []report.Finding{{Rule: ruleWorkflowsUnverified, Level: report.LevelFail}}, Workflows: []report.Workflow{{Verdict: report.VerdictBlocked}}}
 	require.Equal(t, report.VerdictBlocked, decisionVerdict(run))
 	require.Error(t, ciExit(run))
+}
+
+func TestDecisionGoalWithBlockedService(t *testing.T) {
+	var goal explore.Exploration
+	goal.Outcome.Verdict = report.VerdictPass
+	events := []string{"goal " + pathID("shop")}
+	out := &checked{pathStart: 1, Test: &env.TestReport{PathEvents: events, ObservedBrowser: events},
+		Run: report.Run{Cleanup: &report.Cleanup{}, Decisions: []report.Decision{{Action: "Explore"}},
+			Exploration: &report.Exploration{Declared: []string{"shop"}, Results: []explore.Exploration{goal}},
+			Checks:      []report.Check{{Verdict: report.VerdictBlocked}}}}
+	f, err := decisionRecord(out, 1)
+	require.NoError(t, err)
+	require.Equal(t, report.VerdictBlocked, f.Verdict)
 }
