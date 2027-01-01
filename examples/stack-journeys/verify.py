@@ -49,10 +49,22 @@ def run(binary, feature, mode):
         return capture, metrics
 
 
+def comparable(step):
+    # Older traces carry the same observation without the source label.
+    if step is None:
+        return None
+    why = step["why"]
+    for prefix in ("simulation, ", "local HTTP, ", ""):
+        label = prefix + "adapter-reported effects, "
+        if why.startswith(label):
+            return dict(step, why=prefix + why[len(label):])
+    return step
+
+
 def compare(expected, actual):
     for index, (before, after) in enumerate(itertools.zip_longest(
             expected["decisions"], actual["decisions"])):
-        if before != after:
+        if comparable(before) != comparable(after):
             raise ValueError(f"First different decision {index}: {before} -> {after}")
     for key in ("verdict", "exit", "inputs"):
         if actual[key] != expected[key]:
