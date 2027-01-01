@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import LINKS from "@/constants/links";
 import { SPOKESPERSON } from "@/components/pages/case-studies/agentrail-facts";
-import { Board, Cell, Go, Section, Spec } from "@/components/stack/kit";
+import { Board, Cell, Go, Section } from "@/components/stack/kit";
 import { Explain, Watch } from "@/components/home/bridge/Explain";
 import { AgentChat } from "./AgentChat";
 import { CopyCommand } from "./CopyCommand";

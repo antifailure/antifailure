@@ -31,22 +31,6 @@
 .hm .ptop > .plate {
   margin-top: clamp(36px, 4vw, 64px);
 }
-.hm .calm {
-  align-self: flex-start;
-  min-height: 34px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--pg-ink-2);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-}
-.hm .calm:hover {
-  color: var(--pg-ink);
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-}
 
 /* ---------- a section ---------- */
 .hm .part {
@@ -97,33 +81,8 @@
   font-size: clamp(16px, 1.25vw, 18px);
   line-height: 1.45;
 }
-.hm .in-code,
-.hm .cell .spec code {
+.hm .in-code {
   font-size: 14px;
-}
-.hm .in .cell .spec,
-.hm.in .cell .spec {
-  flex: none;
-  display: block;
-}
-.hm.in .spec li {
-  height: auto;
-  min-height: 46px;
-  align-items: center;
-  padding-block: 9px;
-  font-size: 16px;
-  line-height: 1.4;
-  white-space: normal;
-}
-.hm.in .spec span {
-  text-align: right;
-}
-.hm.in .spec b {
-  overflow-wrap: anywhere;
-}
-.hm .cell .calm {
-  order: 4;
-  margin-top: 8px;
 }
 .hm .shell {
   margin: 0;
@@ -319,9 +278,6 @@
   .hm .two.lean {
     grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   }
-  .hm .two.lean .cell .fig {
-    height: clamp(300px, 27vw, 460px);
-  }
   .hm .steps {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
@@ -362,9 +318,6 @@
   }
   .hm .steps li:not(:nth-child(3n + 1)) {
     border-left: 1px solid var(--pg-line-2);
-  }
-  .hm.in .cell .fig {
-    height: clamp(250px, 72vw, 440px);
   }
   .hm .shell {
     font-size: 14px;
@@ -410,19 +363,8 @@
 }
 
 /* ---------- corrections of the home page's own rules, for boards that hold more words ---------- */
-.hm.in .cell > .spec:first-child,
-.hm.in .cell > .fig:first-child {
-  margin-top: 0 !important;
-}
-.hm.in .spec b {
-  flex: 0 0 auto;
-  max-width: 62%;
-}
 .hm.in .cell .mode.after {
   margin: 26px 0 0 !important;
-}
-.hm.in .cell .mode.after + .spec {
-  margin-top: 10px !important;
 }
 .hm .shell .cmd-row,
 .hm .shell b {

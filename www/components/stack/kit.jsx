@@ -1,7 +1,6 @@
 import Link from 'next/link';
 
 import { Shot } from '@/components/home/stack/Shot';
-import { StackMotion } from '@/components/home/stack/StackMotion';
 import '@/components/home/stack/stack.css';
 import '@/components/stack/kit.css';
 import '@/components/pages/request-demo/demo.css';
@@ -16,7 +15,6 @@ import '@/components/pages/request-demo/demo.css';
 export const StackPage = ({ children }) => (
   <div className="hm in">
     {children}
-    <StackMotion />
   </div>
 );
 
@@ -81,27 +79,6 @@ export const Fit = ({ id = /** @type {string | undefined} */ (undefined), title,
     </div>
     <Shot name={shot} alt={alt} first={first} sizes="(max-width: 860px) 88vw, 460px" />
   </article>
-);
-
-/** Rows of a name and what it is. */
-export const Spec = ({ rows }) => (
-  <ul className="spec">
-    {rows.map(([name, value]) => (
-      <li key={name}>
-        <b>{name}</b>
-        <span>{value}</span>
-      </li>
-    ))}
-  </ul>
-);
-
-/** A drawing of the app and its copy; motion.js fills it. */
-export const Picture = ({ name }) => <div className="fig" data-pic={name} data-cms-skip aria-hidden="true" />;
-
-export const PauseMotion = () => (
-  <button className="calm" type="button" data-calm-toggle data-cms-skip>
-    Pause motion
-  </button>
 );
 
 export const Points = ({ items }) => (
