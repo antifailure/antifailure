@@ -449,10 +449,11 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				checkpoint = nil
 				interrupted++
 				gap(why)
-				if service {
+				if verifying {
 					frontier = append([]branch{b}, frontier...)
 					break
 				}
+				service = false
 				continue
 			}
 			if verifying {

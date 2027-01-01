@@ -151,15 +151,19 @@ func TestJourneyStateAffectsReplay(t *testing.T) {
 }
 
 type resumeService struct {
-	calls  int
-	cancel context.CancelFunc
-	fact   string
+	calls     int
+	cancel    context.CancelFunc
+	fact      string
+	malformed bool
 }
 
 func (*resumeService) ImageDigest(context.Context, string) (string, error) { return "image", nil }
 
 func (s *resumeService) Exec(_ context.Context, _ string, argv []string, _ string, _ time.Duration) (ExecResult, error) {
 	s.calls++
+	if s.malformed && s.calls == 2 {
+		return ExecResult{Output: "invalid"}, nil
+	}
 	const root = `{"facts":["ready"],"offers":["wait","retry"]}`
 	body := root
 	if len(argv) > 2 {
@@ -178,6 +182,18 @@ func TestJourneyResumeAfterFailure(t *testing.T) {
 	require.Equal(t, anchor, afterService("browser", failure))
 	failure.Journey.Interrupted++
 	require.Empty(t, afterService("browser", failure))
+}
+
+func TestJourneyMalformedServiceSibling(t *testing.T) {
+	service := &resumeService{fact: "single", malformed: true}
+	r := Runner{Root: t.TempDir(), CacheDir: t.TempDir(), RepoID: "test", CacheKey: make([]byte, cacheKeySize), ReadCache: true, NoCache: true, Service: service}
+	plan := Plan{DecisionRun: "save", RebuildFrom: "browser"}
+	specs := []Spec{{Name: "order", Service: "web", Command: "inspect", Args: []string{"--af-journey-v1"}, Timeout: time.Minute}}
+	got := r.RunPlanned(t.Context(), specs, plan)[0]
+	require.Equal(t, VerdictBlocked, got.Verdict)
+	require.Equal(t, 3, service.calls)
+	require.Equal(t, 1, got.Journey.Completed)
+	require.Equal(t, 1, got.Journey.Interrupted)
 }
 
 func TestJourneyResumeService(t *testing.T) {
