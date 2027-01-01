@@ -681,17 +681,21 @@ func firstEvent(name string, a, b []string) string {
 						return fmt.Sprintf("platform event %d: Appium is now ready", i+1)
 					}
 					goal := 0
-					for _, event := range b[:i+1] {
+					control := "opening control"
+					for index, event := range b[:i+1] {
 						if strings.HasPrefix(event, "platform goal ") {
 							goal++
+							control = "opening control"
+						} else if index < i && strings.HasPrefix(event, "platform choice ") {
+							control = "next control"
 						}
 					}
 					if goal > 0 {
 						if strings.HasPrefix(b[i], "platform missing-control ") {
-							return fmt.Sprintf("platform event %d: configured goal %d, opening control missing or ambiguous before click", i+1, goal)
+							return fmt.Sprintf("platform event %d: configured goal %d, %s missing or ambiguous before click", i+1, goal, control)
 						}
 						if strings.HasPrefix(a[i], "platform missing-control ") && strings.HasPrefix(b[i], "platform choice ") {
-							return fmt.Sprintf("platform event %d: configured goal %d, opening control now available", i+1, goal)
+							return fmt.Sprintf("platform event %d: configured goal %d, %s now available", i+1, goal, control)
 						}
 						for _, stage := range []string{"goal", "choice", "result", "setup"} {
 							if strings.HasPrefix(b[i], "platform "+stage+" ") {

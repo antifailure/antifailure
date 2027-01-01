@@ -324,6 +324,10 @@ func TestMissingOpeningControlDifference(t *testing.T) {
 	missing := []string{goal, "platform missing-control " + pathID("missing")}
 	require.Equal(t, "platform event 2: configured goal 1, opening control missing or ambiguous before click", firstEvent("browser", healthy, missing))
 	require.Contains(t, firstEvent("browser", missing, healthy), "opening control now available")
+	both := []string{goal, healthy[1], healthy[1]}
+	partial := []string{goal, healthy[1], missing[1]}
+	require.Contains(t, firstEvent("browser", both, partial), "next control missing")
+	require.Contains(t, firstEvent("browser", partial, both), "next control now available")
 }
 
 func TestSubmissionEvidenceDifference(t *testing.T) {
