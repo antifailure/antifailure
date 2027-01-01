@@ -9,8 +9,7 @@ sh examples/checkout/run.sh duplicate
 The demo installs the browser and any missing test dependencies. Chromium clicks
 **Place order** once. The page says **Order confirmed**. Look for “saved 2 orders
 instead of one” in the output. The test passes only if the checkout report rejects
-that change. Use the demo command above, not the general `af ci` command in the
-report, to repeat the example.
+that change.
 
 Run `sh examples/checkout/run.sh` for the full comparison. The command prints
 the folder where it saves each report. It starts one temporary Postgres server

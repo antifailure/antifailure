@@ -64,6 +64,8 @@ type Run struct {
 	Declared int
 	// DeclaredRules includes the database rules a stopped run never reached.
 	DeclaredRules int `json:",omitempty"`
+	// ReplayCommand replaces af ci for runs started by a separate test harness.
+	ReplayCommand string `json:",omitempty"`
 	Invariants    []Invariant
 	// Findings are what the run noticed about the change that is not a
 	// workflow or an invariant: migration locks, rewrites, lint, plans, query

@@ -167,7 +167,7 @@ func (r Run) problemSection() string {
 	}
 	for _, i := range r.Invariants {
 		if i.Violated() {
-			b.WriteString(violated(i, r.sinceCheck(historyInvariant, i.Name)))
+			b.WriteString(r.violated(i, r.sinceCheck(historyInvariant, i.Name)))
 			fmt.Fprintf(&b, "- See it again: %s\n\n", r.rerun())
 		}
 	}
@@ -190,10 +190,14 @@ const ruleCheckFailed = "check_failed"
 
 // rerun is how to see a problem again when nothing more exact is known.
 func (r Run) rerun() string {
-	if r.Commit == "" {
-		return "run `af ci`."
+	cmd := "`af ci`"
+	if r.ReplayCommand != "" {
+		cmd = codeSpan(r.ReplayCommand)
 	}
-	return fmt.Sprintf("check out %s and run `af ci`.", codeSpan(short(r.Commit)))
+	if r.Commit == "" {
+		return "run " + cmd + "."
+	}
+	return fmt.Sprintf("check out %s and run %s.", codeSpan(short(r.Commit)), cmd)
 }
 
 // gapSection is what was not looked at, kept apart from what failed so the two
@@ -470,7 +474,7 @@ func traceLine(trace string) string {
 // violated is one invariant that does not hold, with the rows that break it. The
 // rows are the diagnosis, and a reader who has to run the query to get them has
 // been told there is a problem and not what it is.
-func violated(i Invariant, since string) string {
+func (r Run) violated(i Invariant, since string) string {
 	var b strings.Builder
 	if i.TimedOut {
 		// Says how long it was asked for and how often, so a reader can tell a
@@ -492,7 +496,11 @@ func violated(i Invariant, since string) string {
 		fmt.Fprintf(&b, "The database said: %s\n\n", prose(i.WatchError))
 	}
 	if i.WithheldRows > 0 {
-		b.WriteString(i.RowSummary() + "\n\n")
+		if r.ReplayCommand != "" {
+			b.WriteString(i.rowCountSentence() + "\n\n")
+		} else {
+			b.WriteString(i.RowSummary() + "\n\n")
+		}
 	} else {
 		b.WriteString(evidenceTable(i))
 	}
@@ -501,11 +509,15 @@ func violated(i Invariant, since string) string {
 
 // RowSummary describes the sample without treating the sample size as a total.
 func (i Invariant) RowSummary() string {
+	return i.rowCountSentence() + " Run `af ci` locally on this commit to see the rows."
+}
+
+func (i Invariant) rowCountSentence() string {
 	count := plural(RowCount(i.Rows, i.WithheldRows), "row", "rows")
 	if i.More {
 		count = "more than " + count
 	}
-	return "The query returned " + count + ". Run `af ci` locally on this commit to see the rows."
+	return "The query returned " + count + "."
 }
 
 // invariantSection is the invariants that held. The others are above the fold.

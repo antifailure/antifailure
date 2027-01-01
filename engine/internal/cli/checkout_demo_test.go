@@ -91,6 +91,9 @@ func runCheckout(t *testing.T, admin *pgx.Conn, setup []byte, scenario string, n
 	out := runChangeCheck(ctx, e, f, f.m, checkOptions{
 		command: "af ci", plan: plan, throwaway: true, fresh: true, oneAtATime: true,
 		report: func(r report.Run) {
+			// The test provider has no permanent address or route inventory.
+			r.URL, r.Coverage = "", nil
+			r.ReplayCommand = "sh examples/checkout/run.sh " + scenario
 			writeReport(e, r, filepath.Join(dir, "report.md"), filepath.Join(dir, "report.json"))
 		},
 	})
@@ -102,6 +105,9 @@ func runCheckout(t *testing.T, admin *pgx.Conn, setup []byte, scenario string, n
 		require.Equal(t, "ready", out.Run.Conclusion.Answer)
 	case "duplicate":
 		require.Error(t, ciEnd(e, out))
+		require.Contains(t, term.String(), "sh examples/checkout/run.sh duplicate")
+		require.NotContains(t, term.String(), "`af ci`")
+		require.NotContains(t, term.String(), "127.0.0.1:1")
 		require.Equal(t, "not_ready", out.Run.Conclusion.Answer)
 		require.Equal(t, report.VerdictPass, out.Run.Workflows[0].Verdict)
 		require.Equal(t, [][]string{{"2"}}, out.Run.Invariants[0].Rows)
@@ -186,7 +192,7 @@ func checkoutCopy(t *testing.T, admin *pgx.Conn, f *fakeCopy, scenario string, c
 			rule := &f.asked.Invariants[0]
 			if rule.Violated() {
 				require.Len(t, rule.Rows, 1)
-				rule.Note = fmt.Sprintf("Checkout showed success, but the database saved %s orders instead of one. To repeat this demo, run sh examples/checkout/run.sh %s from the repository root with Docker, Go and Node installed.", rule.Rows[0][0], scenario)
+				rule.Note = fmt.Sprintf("Checkout showed success, but the database saved %s orders instead of one. Run the command below from the antifailure/antifailure repository root with Docker running, Go 1.26 and Node 24 installed.", rule.Rows[0][0])
 			}
 		}
 	}
