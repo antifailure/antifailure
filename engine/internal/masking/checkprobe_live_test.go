@@ -1081,10 +1081,10 @@ CREATE TABLE organizations (
 	slug text NOT NULL CONSTRAINT organizations_slug_shape CHECK (slug ~ '^[a-z0-9][a-z0-9-]{0,62}$')
 );
 INSERT INTO organizations (id, slug) VALUES (1, 'my-org');
+INSERT INTO organizations SELECT i, 'item-'||i FROM generate_series(2,60) i;
 `
 
-// TestProbe_LowercaseSlug verifies that an unmatched column "slug" with a
-// non-enumerating CHECK constraint gets a Problem (no candidate passes).
+// A lowercase slug stays lowercase after the keyed replacement.
 func TestProbe_LowercaseSlug(t *testing.T) {
 	ctx := context.Background()
 	conn, done := openLiveDatabase(t, lowercaseSlugDDL)
@@ -1108,14 +1108,8 @@ func TestProbe_LowercaseSlug(t *testing.T) {
 	}
 	require.NotNil(t, slugAssign, "organizations.slug assignment not found")
 
-	// The column "slug" is not matched by any default rule (username is matched, not slug).
-	// It is unmatched, NOT NULL, with a non-enumerating CHECK constraint, so it is
-	// no longer copied unchanged: the candidates are tried and free_text, whose
-	// lowercase output fits the slug shape, is proven and used.
 	require.False(t, slugAssign.Unmatched, "column should not be unmatched")
-	// Which candidate wins depends on the random probe key (free_text may or may
-	// not stay lowercase), so either proven candidate is right.
-	require.Contains(t, []string{"free_text", "hash_hex"}, slugAssign.Transform)
+	require.Equal(t, "string_remap:shape", slugAssign.Transform)
 	require.True(t, slugAssign.ChecksProven, "checks proven")
 	require.Empty(t, slugAssign.Problem, "no problem: a candidate passed")
 

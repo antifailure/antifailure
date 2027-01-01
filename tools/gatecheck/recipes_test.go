@@ -328,7 +328,7 @@ func typecheckTree(t *testing.T) (dir, bin string) {
 		"www/tsconfig.json", "www/package-lock.json", "www/scripts/cms-snapshot.mjs",
 		"console/tsconfig.json", "docs/tsconfig.json", "examples/next-app/tsconfig.json",
 		"ee/web/audit/tsconfig.json", "ee/web/features/tsconfig.json", "ee/web/rbac/tsconfig.json",
-		"ee/web/scim/tsconfig.json", "ee/web/sso/tsconfig.json",
+		"ee/web/record/tsconfig.json", "ee/web/scim/tsconfig.json", "ee/web/sso/tsconfig.json",
 	} {
 		full := filepath.Join(dir, path)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -366,8 +366,8 @@ func TestTypecheckWritesTheSnapshotWwwImportsBeforeCompilingWww(t *testing.T) {
 	if !ok {
 		t.Fatalf("a tree with no snapshot yet failed its typecheck:\n%s", out)
 	}
-	if !strings.Contains(out, "typecheck: 1 projects typechecked, 8 checked by another gate") {
-		t.Errorf("the recipe passed without compiling www and excusing the other eight:\n%s", out)
+	if !strings.Contains(out, "typecheck: 1 projects typechecked, 9 checked by another gate") {
+		t.Errorf("the recipe passed without compiling www and excusing the other nine:\n%s", out)
 	}
 }
 

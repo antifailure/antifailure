@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -91,19 +92,20 @@ func TestRecordExact(t *testing.T) {
 	defer done()
 	const seed = "CREATE TABLE t(id int PRIMARY KEY,note text); INSERT INTO t SELECT i,'x' FROM generate_series(1,50002)i; UPDATE t SET note=NULL WHERE id=50002;"
 	const p = "CREATE TABLE live(i int) PARTITION BY LIST(i);CREATE TABLE archive(i int) PARTITION BY LIST(i);CREATE TABLE part PARTITION OF live DEFAULT;INSERT INTO live VALUES(1);"
+	const noKey = "Not checked: changed values in public.t, because there is no primary key."
 	for _, c := range []struct{ name, setup, sql, want string }{
 		{"move", p, "ALTER TABLE live DETACH PARTITION part;ALTER TABLE archive ATTACH PARTITION part DEFAULT", "Not checked: public.live, because it is or was a partition"},
 		{"attach", "CREATE TABLE live(i int) PARTITION BY LIST(i);CREATE TABLE part AS SELECT 1 i", "ALTER TABLE live ATTACH PARTITION part DEFAULT", "Not checked: public.part, because it is or was a partition"},
-		{"swap", seed, "UPDATE t SET id=-1 WHERE id=1; UPDATE t SET id=1 WHERE id=50002; UPDATE t SET id=50002 WHERE id=-1", ""},
+		{"swap", seed, "UPDATE t SET id=-1 WHERE id=1; UPDATE t SET id=1 WHERE id=50002; UPDATE t SET id=50002 WHERE id=-1", "1 value in column note of public.t was changed to another value."},
 		{"widen", "CREATE TABLE t(amount int); INSERT INTO t VALUES(1)", "ALTER TABLE t ALTER amount TYPE bigint; INSERT INTO t VALUES(2)", ""},
 		{"last", seed, "UPDATE t SET note=NULL WHERE id=50001", "column note of public.t has 1 fewer filled value"},
-		{"count", "CREATE TABLE t AS SELECT 1 i,'x'::text s", "INSERT INTO t VALUES(2,NULL); UPDATE t SET s=NULL", ""},
+		{"count", "CREATE TABLE t AS SELECT 1 i,'x'::text s", "INSERT INTO t VALUES(2,NULL); UPDATE t SET s=NULL", noKey},
 		{"rebuild", seed, "CREATE TABLE tmp AS TABLE t;DROP TABLE t;ALTER TABLE tmp RENAME TO t", ""},
 		{"swap_tables", seed + ";CREATE TABLE t_next AS TABLE t", "DROP TABLE t;ALTER TABLE t_next RENAME TO t", ""},
 		{"swap_fewer", seed + ";CREATE TABLE t_next AS SELECT * FROM t LIMIT 2", "DROP TABLE t;ALTER TABLE t_next RENAME TO t", "50002 before, 2 after"},
 		{"fewer", seed, "CREATE TABLE tmp AS SELECT * FROM t LIMIT 2;DROP TABLE t;ALTER TABLE tmp RENAME TO t", "50002 before, 2 after"},
 		{"late", seed, "UPDATE t SET note=NULL WHERE id=50000 OR id=50001", "column note of public.t has 2 fewer filled values"},
-		{"empty_text", "CREATE TABLE t(s text); INSERT INTO t VALUES('x')", "UPDATE t SET s=''", ""},
+		{"empty_text", "CREATE TABLE t(s text); INSERT INTO t VALUES('x')", "UPDATE t SET s=''", noKey},
 		{"sql_null", "CREATE TABLE t(s text); INSERT INTO t VALUES('')", "UPDATE t SET s=NULL", "column s of public.t has 1 fewer filled value"},
 		{"json_null", "CREATE TABLE t(s jsonb);INSERT INTO t VALUES('null')", "UPDATE t SET s=NULL", "column s of public.t has 1 fewer filled value"},
 	} {
@@ -112,7 +114,7 @@ func TestRecordExact(t *testing.T) {
 			require.NoError(t, err)
 			r := rehearse(t, db, map[string]string{"001_change.sql": c.sql})
 			got := r.RecordSummary()
-			if r.Failed || !strings.Contains(got, c.want) || c.want == "" && got != "" || strings.Contains(got, "sampled") || strings.Contains(got, "partition") && strings.Contains(got, "Failure:") {
+			if r.Failed || !strings.Contains(got, c.want) || c.want == "" && got != "" || c.want == noKey && got != noKey+"\n" || strings.Contains(got, "sampled") || strings.Contains(got, "partition") && strings.Contains(got, "Failure:") {
 				t.Fatal("wrong count verdict")
 			}
 		})
@@ -153,7 +155,7 @@ func TestRecordCountWhileTheLoginsAreLocked(t *testing.T) {
 	}{"in another database": {other.conn, false}, "in this database": {db.watch, true}} {
 		tx, err := c.conn.Begin(ctx)
 		require.NoError(t, err)
-		_, err = tx.Exec(ctx, "UPDATE orders SET note=note WHERE id=1; LOCK TABLE pg_catalog.pg_authid IN ACCESS EXCLUSIVE MODE")
+		_, err = tx.Exec(ctx, "UPDATE orders SET note=note WHERE id=1; "+lockLogins)
 		require.NoError(t, err)
 		counted, busy := insights.CountsRecords(ctx, db.conn, time.Second)
 		require.NoError(t, tx.Rollback(ctx))
@@ -279,4 +281,59 @@ func TestRecordCountAfterTheMigrationChangedWhoMayRead(t *testing.T) {
 			require.Contains(t, got, "set policy.unevaluated to warn for this change.")
 		})
 	}
+}
+
+func TestGoMigrationLocksAndData(t *testing.T) {
+	db, done := requireDatabase(t, "reader_command")
+	defer done()
+	fs := fstest.MapFS{"internal/database/migrations.go": file("package database\nvar steps []func() error\n")}
+	m := &schema.Manifest{Services: []schema.Service{{Name: "web", Migrate: "/reader -migrate"}}}
+	full, err := insights.Run(t.Context(), insights.Options{
+		Config: insights.Configure(nil), Branch: db.conn, Limit: 5,
+		Rehearsal: &insights.Target{
+			Conn: db.conn, Watch: db.watch, URL: db.url, Set: insights.Locate(fs, m),
+			Applier: &opaqueApplier{url: db.url, sql: []string{
+				"BEGIN", "LOCK TABLE orders IN ACCESS EXCLUSIVE MODE",
+				"DELETE FROM orders WHERE id=7", "SELECT pg_sleep(0.5)", "COMMIT",
+			}},
+		},
+	})
+	require.NoError(t, err)
+	r := full.Rehearsal
+	require.NotNil(t, r)
+	require.False(t, r.Failed, r.Error)
+	require.True(t, r.External)
+	require.NotEmpty(t, r.Locks)
+	require.Contains(t, r.RecordSummary(), "lost 1 record")
+	require.Contains(t, full.Missing, insights.NoMigrationFiles)
+	require.NotContains(t, full.Explain(), "nothing pending")
+	findings, migration := afgate.MigrationFindings(full, afreport.Configure(nil))
+	require.Nil(t, migration.PendingCount())
+	require.True(t, slices.ContainsFunc(findings, func(f afreport.Finding) bool { return f.Rule == afgate.RuleRecordLoss }))
+	run := afreport.Run{Migration: migration, Findings: findings, Workflows: []afreport.Workflow{{Name: "home", Verdict: afreport.VerdictPass}}}
+	require.Contains(t, run.Markdown(), "Migration command tried")
+	require.NotContains(t, run.Markdown(), "nothing pending")
+}
+
+func TestMissingMigrationCommandIsNotAPass(t *testing.T) {
+	const reason = "The migration checks did not run because no service declares a migrate command."
+	full := insights.Full{Blocked: []string{reason}, Missing: []string{reason}}
+	findings, migration := afgate.MigrationFindings(full, afreport.Configure(nil))
+	require.Len(t, findings, 1)
+	require.True(t, findings[0].NotChecked)
+	require.Equal(t, reason, findings[0].Title)
+	require.NotContains(t, migration.Notes, reason)
+	require.Nil(t, migration.PendingCount())
+
+	// An application without migrations has nothing to check, so it still gets a yes.
+	none := insights.Full{Blocked: []string{insights.NoMigrations}, Missing: []string{insights.NoMigrations}}
+	findings, migration = afgate.MigrationFindings(none, afreport.Configure(nil))
+	require.Empty(t, findings)
+	require.Contains(t, migration.Notes, insights.NoMigrations)
+
+	// It does not hide another reason beside it.
+	none.Blocked = append(none.Blocked, reason)
+	findings, _ = afgate.MigrationFindings(none, afreport.Configure(nil))
+	require.Len(t, findings, 1)
+	require.Equal(t, reason, findings[0].Title)
 }

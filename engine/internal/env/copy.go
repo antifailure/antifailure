@@ -66,7 +66,7 @@ type RunningCopy struct {
 // RunningCopy reads it. It takes no lock, as Status takes none.
 func (o *Orchestrator) RunningCopy(ctx context.Context) (RunningCopy, error) {
 	var c RunningCopy
-	if o.opts.Manifest.Database != nil {
+	if o.opts.Manifest.HasPostgres() {
 		s, err := o.openReading(ctx)
 		if err != nil {
 			return c, err
@@ -436,7 +436,7 @@ func (o *Orchestrator) imagesOnDisk(ctx context.Context) (map[string]string, err
 	}
 	s := &session{}
 	var platform *provider.ServiceEnv
-	if o.opts.Manifest.Database != nil {
+	if o.opts.Manifest.HasPostgres() {
 		if s, err = o.openReading(ctx); err != nil {
 			return nil, err
 		}

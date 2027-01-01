@@ -26,6 +26,8 @@ import (
 // rather than skipped.
 type Ignore struct {
 	rules []ignoreRule
+	// Exact paths added for a generated source stage in a release build.
+	inputs map[string]bool
 }
 
 type ignoreRule struct {
@@ -162,6 +164,16 @@ func globToRegexp(p string) string {
 // .dockerignore that excludes node_modules and then re-includes
 // !node_modules/.keep is read in order, and the exception is later.
 func (ig *Ignore) Excluded(p string, isDir bool) (bool, string) {
+	if ig.inputs != nil {
+		// The archive is already filtered. Sending the packaging ignore
+		// file would let the builder filter the sources out a second time.
+		if p == ".dockerignore" {
+			return true, "*"
+		}
+		if ig.inputs[p] {
+			return false, ""
+		}
+	}
 	if alwaysSent[p] {
 		return false, ""
 	}
@@ -309,7 +321,7 @@ var GeneratedBuildExcludes = []string{
 // the directory rules they could reach into, which is how
 // GeneratedBuildExcludes is ordered and why it is the only list passed here.
 func (ig *Ignore) With(patterns ...string) (*Ignore, error) {
-	out := &Ignore{rules: make([]ignoreRule, 0, len(patterns)+len(ig.rules))}
+	out := &Ignore{rules: make([]ignoreRule, 0, len(patterns)+len(ig.rules)), inputs: ig.inputs}
 	for _, p := range patterns {
 		r, err := compileIgnore(p)
 		if err != nil {
@@ -327,6 +339,18 @@ func (ig *Ignore) Patterns() []string {
 	out := make([]string, 0, len(ig.rules))
 	for _, r := range ig.rules {
 		out = append(out, r.pattern)
+	}
+	return out
+}
+
+// WithReleaseInputs adds exact source files to a binary packaging context.
+// Keep parent directories traversable without admitting their other files.
+func (ig *Ignore) WithReleaseInputs(files []string) *Ignore {
+	out := &Ignore{rules: ig.rules, inputs: make(map[string]bool)}
+	for _, file := range files {
+		for p := file; p != "." && !out.inputs[p]; p = path.Dir(p) {
+			out.inputs[p] = true
+		}
 	}
 	return out
 }

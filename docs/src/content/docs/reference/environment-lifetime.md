@@ -133,8 +133,7 @@ would have destroyed it runs there and reads the lease there, so the extension
 takes effect. What it does not yet do is tell the control plane: the expiry
 shown for an environment in the console is the one it was created with, and an
 extension does not move it. The environment lives, the console is behind. This
-is a known gap rather than a design decision, and it is recorded in
-`docs/plan/STATUS.md`.
+is a known gap rather than a design decision.
 
 If an environment genuinely needs longer, raise `runtime.max_ttl` in the
 manifest. That is a deliberate, reviewable change to the repository, which is

@@ -254,6 +254,18 @@ func (d *ownedDB) expectedOf(envID string) (string, bool) {
 	return e.hash, e.ok
 }
 
+// BranchByRef looks for a stored branch by its reference.
+func (d *ownedDB) BranchByRef(_ context.Context, b provider.Branch, _ string) (provider.BranchState, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, ex := range d.existing {
+		if ex.Branch.ProviderRef == b.ProviderRef {
+			return provider.BranchState{There: true, Name: b.ProviderRef}, nil
+		}
+	}
+	return provider.BranchState{}, nil
+}
+
 // Destroy removes the branch and its rows, and counts the call.
 func (d *ownedDB) Destroy(_ context.Context, b provider.Branch) error {
 	d.mu.Lock()

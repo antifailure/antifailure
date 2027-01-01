@@ -59,7 +59,7 @@ func TestDeferredKeyOptionsMatchAcrossGoldenCallSites(t *testing.T) {
 		}
 	}
 	sort.Strings(executorFuncs)
-	require.Equal(t, []string{"MaskApply", "maskDatabase"}, executorFuncs,
+	require.Equal(t, []string{"applyUnmasked", "maskDatabase"}, executorFuncs,
 		"a new executor in golden.go must be added here, with the planner option matching it")
 }
 

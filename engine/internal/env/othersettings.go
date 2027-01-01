@@ -38,7 +38,7 @@ func (o *Orchestrator) settingsUnlike(ctx context.Context, rev string, ownSeed b
 	}
 	text, ok, _ := change.FileAtRef(ctx, root, rev, prefix+manifest.FileName)
 	if !ok {
-		if listed, err := manifestListedAtRef(ctx, root, rev, prefix); err == nil && !listed {
+		if absent, err := absentAtRef(ctx, root, rev, prefix+manifest.FileName); err == nil && absent {
 			return "the base branch has no " + manifest.FileName
 		}
 		return unread
@@ -121,7 +121,7 @@ func givenToBoth(m *schema.Manifest, file, rel string) bool {
 		}
 	}
 	var commands []string
-	if m.Database != nil {
+	if m.HasPostgres() && m.Database != nil {
 		rules := manifest.DefaultMaskingRules
 		if m.Database.MaskingRules != "" {
 			rules = m.Database.MaskingRules

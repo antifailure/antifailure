@@ -1,0 +1,95 @@
+// Not MIT. Covered by the Antifailure Enterprise License; see ee/LICENSE.md.
+
+import {
+  DEFAULT_PLAN, permits, resolveEntitlements,
+  type Clock, type Context, type Extension, type ExtensionRoute, type RouteCaller,
+} from '@antifailure/api'
+import { appendAudit, type Pool } from '@antifailure/db'
+import { csv, filters, page, preview, record, uuid } from './changes.ts'
+
+interface Options {
+  pool: Pool
+  clock: Clock
+  log?: (line: string) => void
+}
+
+type View = 'list' | 'record' | 'json' | 'csv'
+
+export function recordExtension(options: Options): Extension {
+  function route(path: string, view: View): ExtensionRoute {
+    return {
+      method: 'GET', path: '/enterprise/changes' + path,
+      permission: view === 'csv' || view === 'json' ? 'data.export' : 'environments.view',
+      limit: {
+        key: 'ip', rate: view === 'csv' ? 0.5 : 4, burst: view === 'csv' ? 5 : 25,
+        reason: 'Allow a person to page through changes and limit repeated downloads of the history.',
+      },
+      handler: async (c, caller) => {
+        try {
+          return await handle(c, options, view, caller)
+        } catch {
+          options.log?.(`Could not read change records for the ${view} request.`)
+          return refused(c, 500, 'Could not read the change records. Try again.')
+        }
+      },
+    }
+  }
+  return { name: 'record', routes: [
+    route('', 'list'), route('/export.csv', 'csv'), route('/:id/export', 'json'), route('/:id', 'record'),
+  ] }
+}
+
+function refused(c: Context, status: 400 | 402 | 404 | 500, detail: string) {
+  return c.json({ error: detail, detail }, status)
+}
+
+async function handle(c: Context, { pool, clock }: Options, view: View, caller: RouteCaller) {
+  const { orgId, role, userId, label, plan } = caller
+  const canExport = await permits({ orgId, role, userId, permission: 'data.export' })
+  const now = clock.now()
+  return pool.withTenant({ orgId, userId }, async (db) => {
+    const access = await resolveEntitlements(db, now, { orgId, plan: plan ?? DEFAULT_PLAN })
+    if (!access.boolean('change_record')) {
+      // Filters and cursors must never select a different free preview.
+      if (view === 'list') return c.json(await preview(db))
+      return refused(c, 402, 'Change history and exports need the Team or Enterprise plan.')
+    }
+
+    async function audit(id: string | null, rows: number, truncated: boolean) {
+      await appendAudit(db, {
+        orgId, actorUserId: userId, actorLabel: label, origin: 'web', occurredAt: now,
+        action: 'changes.exported', targetType: id ? 'pull_request' : 'organization',
+        targetId: id ?? orgId, detail: { format: view, rows, truncated },
+      })
+    }
+
+    if (view === 'list' || view === 'csv') {
+      const query = c.req.query()
+      if (view === 'csv') {
+        delete query.cursor
+        delete query.limit
+      }
+      const filter = filters(query)
+      if (typeof filter === 'string') return refused(c, 400, filter)
+      if (view === 'list') return c.json({ entitled: true, canExport, ...await page(db, filter) })
+
+      const { rows, next } = await page(db, filter, 10_000)
+      const truncated = next !== null
+      await audit(null, rows.length, truncated)
+      c.header('X-Antifailure-Truncated', String(truncated))
+      c.header('Content-Disposition', 'attachment; filename="changes.csv"')
+      c.header('Content-Type', 'text/csv; charset=utf-8')
+      return c.body(csv(rows))
+    }
+
+    const id = c.req.param('id')
+    if (!id || !uuid.test(id)) return refused(c, 400, 'Use the change ID from the list.')
+    const change = await record(db, id)
+    if (!change) return refused(c, 404, 'This change could not be found.')
+    if (view === 'record') return c.json({ ...change, canExport })
+
+    await audit(id, 1, false)
+    c.header('Content-Disposition', `attachment; filename="change-${id}.json"`)
+    return c.json({ version: 1, exportedAt: now.toISOString(), exportedBy: { userId, label }, ...change })
+  })
+}

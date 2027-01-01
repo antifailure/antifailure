@@ -28,7 +28,7 @@ import (
 // else, which on main was 2 of 25 runs and poisoned all ten live tests each
 // time.
 
-// fakeDaemon answers the four calls createLocalServer makes, and nothing else.
+// fakeDaemon answers the calls createLocalServer makes, and nothing else.
 type fakeDaemon struct {
 	t *testing.T
 
@@ -86,6 +86,9 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/json"):
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "sha256:fake"})
 
+	case r.Method == http.MethodGet && path == "/containers/json":
+		_, _ = w.Write([]byte("[]"))
+
 	case r.Method == http.MethodPost && path == "/containers/create":
 		// The name is unique, as it is on a real daemon. This is what turns a
 		// container left behind by a failed attempt into the failure CI saw.
@@ -130,6 +133,15 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		d.started = append(d.started, id)
 		w.WriteHeader(http.StatusNoContent)
+
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/json"):
+		// Asked before a removal. None of these ever ran.
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/json")
+		if _, there := d.live[id]; !there {
+			d.refuse(w, http.StatusNotFound, "No such container: "+id)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"Id": id, "State": map[string]string{"StartedAt": "0001-01-01T00:00:00Z"}})
 
 	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/containers/"):
 		id := strings.TrimPrefix(path, "/containers/")

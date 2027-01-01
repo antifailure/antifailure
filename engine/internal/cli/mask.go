@@ -160,6 +160,17 @@ func verifyFailure(report verify.Report) error {
 	return nil
 }
 
+// printScan is shared by both verify commands, refresh and pull.
+func printScan(env *Env, rep verify.Report, label string) {
+	if why := rep.NothingToScan(); why != "" {
+		env.Out.Println("  " + why)
+	} else {
+		env.Out.Status(SymbolOK, label, fmt.Sprintf("%d columns across %d tables, %d rows sampled",
+			rep.Columns, rep.Tables, rep.RowsSampled))
+	}
+	printVerifyCoverage(env, rep)
+}
+
 // printVerifyCoverage says what the scan did not read and what masking left
 // alone, after the verdict line of every command that verifies.
 //
@@ -308,9 +319,11 @@ Reads your database schema and writes masking.yaml, with one rule per column. It
 uses this app copy's database when one is running, and your source database
 otherwise.
 
-A column it recognizes, such as an email address, gets a matching rule. A column
-it does not recognize gets a rule that empties it, until you choose something
-else. Numbers, times and identifiers get no rule and are copied unchanged.
+A column it recognizes, such as an email address, gets a matching rule.
+Other Postgres text can be scrambled in place if a sample looks like codes
+and passes the privacy checks. Length, punctuation and equal rows stay
+visible. Use nullify to empty a nullable column.
+Numbers, times and UUIDs usually keep their values.
 
 It does not replace an existing masking.yaml unless you add --force.
 `),
@@ -594,9 +607,10 @@ func newMaskApplyCommand(env *Env) *cobra.Command {
 		Use:   "apply",
 		Short: "Mask the data in this app copy's database",
 		Long: strings.TrimSpace(`
-Overwrites the data in this app copy's database with fake values. This cannot
-be undone. It only changes the app copy's database, so it is a good place to try
-your rules. Use 'af mask preview' to see the result without writing.
+Overwrites an unmasked branch with fake values. This cannot be undone.
+A branch made from a masked copy is refused. Masking twice can bring back
+original values. Use 'af mask plan' and 'af mask preview' to try rules.
+Run 'af golden refresh' to use them on a fresh copy.
 `),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -663,10 +677,7 @@ copied unchanged because no rule covered them.`),
 			}
 
 			if report.Clean() {
-				env.Out.Status(env.Out.S(StyleGood, SymbolOK), "clean",
-					fmt.Sprintf("%d columns across %d tables, %d rows sampled",
-						report.Columns, report.Tables, report.RowsSampled))
-				printVerifyCoverage(env, report)
+				printScan(env, report, "clean")
 				return nil
 			}
 

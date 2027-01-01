@@ -44,7 +44,7 @@ func (r *setupRun) summaryWorks(m *schema.Manifest, s *setupSummary) {
 	case !r.downed && r.alreadyUp != "":
 		s.Works = append(s.Works, "The app copy is up: "+r.alreadyUp)
 	}
-	if m != nil && len(m.Personas) > 0 {
+	if m != nil && len(m.Personas) > 0 && (m.HasPostgres() || !noPersonaSignsIn(m.Personas)) {
 		names := make([]string, 0, len(m.Personas))
 		for _, p := range m.Personas {
 			names = append(names, p.Name)
@@ -55,7 +55,7 @@ func (r *setupRun) summaryWorks(m *schema.Manifest, s *setupSummary) {
 	case r.goldenInfo != nil:
 		s.Works = append(s.Works, fmt.Sprintf("The database copy %s, made in this run: %d rows across %d tables",
 			r.goldenInfo.Version, r.goldenInfo.Rows, r.goldenInfo.Tables))
-	case r.stage("a golden").state == StageDone:
+	case m.HasPostgres() && r.stage("a golden").state == StageDone:
 		s.Works = append(s.Works, "The database copy: "+r.stage("a golden").detail)
 	}
 	if r.report != nil {
@@ -77,7 +77,7 @@ func (r *setupRun) summaryAssumed(m *schema.Manifest, s *setupSummary) {
 			}
 		}
 	}
-	if m != nil && m.Database != nil && m.Database.SourceURLEnv == "" {
+	if m.HasPostgres() && m.Database != nil && m.Database.SourceURLEnv == "" {
 		s.Assumed = append(s.Assumed, "database.source = no: app copies start from the schema alone, with no copy of production")
 	}
 	if r.maskWritten != nil && len(r.maskWritten.Automatic) > 0 {

@@ -1,10 +1,10 @@
 // Command coverage enforces the per-package coverage thresholds in the build
 // plan's C.5, which is gate G4.
 //
-// G4 was the one mandatory gate with nothing behind it. docs/plan/STATUS.md
-// carried a coverage column quoting a percentage per package, and no command
-// computed those numbers and no gate compared them to a threshold, so they were
-// a claim rather than a measurement. Several were already below the floor the
+// G4 was the one mandatory gate with nothing behind it. A document
+// quoted a coverage percentage per package, and no command computed those
+// numbers and no gate compared them to a threshold, so they were a claim
+// rather than a measurement. Several were already below the floor the
 // plan sets, which is what an unenforced number does over time.
 //
 // It reads a coverage profile rather than running the tests itself. Producing

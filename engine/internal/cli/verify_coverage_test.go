@@ -1,13 +1,20 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/verify"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // The JSON every verifying command prints, and the error it exits with. Four
@@ -67,4 +74,97 @@ func TestVerifyFailure_ASkipAloneDoesNotPanic(t *testing.T) {
 	require.Equal(t, aferrors.AFMSK011, codeOf(t, err))
 	require.Contains(t, err.Error(), "public.blobs.payload")
 	require.NoError(t, verifyFailure(verify.Report{}))
+}
+
+func TestScanOutput(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		rep  verify.Report
+		why  string
+	}{
+		{"no text", verify.Report{Tables: 1}, "Nothing to scan. The database copy has no text columns."},
+		{"no rows", verify.Report{Tables: 1, Columns: 2}, "Nothing to scan. No rows were read from the text columns."},
+		{"read", verify.Report{Tables: 1, Columns: 2, RowsSampled: 3}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rep := c.rep
+			rep.Scanner, rep.FinishedAt = "af-verify", time.Unix(1, 0)
+			var printed bytes.Buffer
+			e := testEnv()
+			e.Out = NewOutput(&printed, &printed)
+			e.Out.Width = 140
+			run := report.Run{Workflows: []report.Workflow{{Name: "open", Verdict: report.VerdictPass}}}
+			run.Verification = reportScan(e, &run, rep)
+			require.Empty(t, run.Notes)
+			require.Nil(t, maskingFinding(run.Verification, defaultGate()))
+			require.NoError(t, ciExit(run))
+			require.NoError(t, verifyFailure(rep))
+			doc := refreshJSON(e, &env.GoldenResult{Verified: true, Report: rep}, nil)
+			require.True(t, doc.Verified)
+			checkJSON := func(value any, clean, columns, rows string) {
+				t.Helper()
+				data, err := json.Marshal(value)
+				require.NoError(t, err)
+				var fields map[string]any
+				require.NoError(t, json.Unmarshal(data, &fields))
+				require.Equal(t, true, fields[clean])
+				require.Equal(t, float64(rep.Columns), fields[columns])
+				require.Equal(t, float64(rep.RowsSampled), fields[rows])
+			}
+			checkJSON(run.Verification, "Clean", "Columns", "RowsSampled")
+			checkJSON(doc.Verify, "clean", "columns", "rows_sampled")
+			check := func(got, success string) {
+				t.Helper()
+				if c.why == "" {
+					require.Contains(t, got, success)
+					require.NotContains(t, got, "Nothing to scan")
+					return
+				}
+				require.Contains(t, got, c.why)
+				require.NotContains(t, got, success)
+				require.NotContains(t, got, "did not pass")
+			}
+			check(printed.String(), "scan passed")
+			if c.why != "" {
+				require.Equal(t, "  "+c.why+"\n", printed.String())
+			}
+			check(run.Markdown(), "passed the scan")
+			for _, label := range []string{"clean", "verified"} {
+				printed.Reset()
+				printScan(e, rep, label)
+				check(printed.String(), label)
+				if c.why != "" {
+					require.NotContains(t, printed.String(), SymbolOK+" ")
+				}
+				require.Contains(t, printed.String(), "columns copied unchanged")
+			}
+			raw, err := json.Marshal(verify.Attestation{Report: rep})
+			require.NoError(t, err)
+			g := provider.GoldenVersion{Verified: true, Attestation: string(raw)}
+			state := goldenScanState(e, g.Verified, rep)
+			stage := goldenState(e, &schema.Manifest{Database: &schema.Database{}}, t.TempDir(), goldenFinding{checked: true, usable: &g})
+			if c.why == "" {
+				require.Equal(t, "verified", state)
+			} else {
+				require.Equal(t, "nothing to scan", state)
+				require.Contains(t, stage.detail, c.why)
+			}
+		})
+	}
+}
+
+func TestScanRefusalsOutrankEmptyCounts(t *testing.T) {
+	for _, rep := range []verify.Report{
+		{Skipped: []string{"public.orders.note: permission denied"}},
+		{Findings: []verify.Finding{{Table: "users", Column: "token", Detector: verify.DetectorUnreadSensitive}}},
+	} {
+		v, _ := verificationOf(rep)
+		require.False(t, v.Clean)
+		require.False(t, verifyJSON(rep).Clean)
+		require.Empty(t, v.NothingToScan())
+		require.Empty(t, rep.NothingToScan())
+		require.NotNil(t, maskingFinding(v, defaultGate()))
+		require.Error(t, verifyFailure(rep))
+		require.Contains(t, (report.Run{Verification: v}).Markdown(), "did not pass the scan")
+	}
 }

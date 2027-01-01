@@ -3,8 +3,10 @@ package env
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -89,14 +91,16 @@ func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Re
 	}
 	// The base manifest is read only when a selected check declares env, so a
 	// check that asks for nothing never starts git.
-	var base []string
+	var base map[string]string
 	var baseReason string
 	if specsDeclareEnv(specs) {
-		base, baseReason = o.baseSecretNames(ctx)
+		base, baseReason = o.baseSecretNames(ctx, specs)
 	}
-	o.registerCheckSecrets(specs, base)
+	baseNames := slices.Sorted(maps.Keys(base))
+	o.registerCheckSecrets(specs, baseNames)
 	r := o.checkRunner()
-	r.Refused = append(r.Refused, base...)
+	r.Refused = append(r.Refused, baseNames...)
+	r.RefusedBy = base
 	r.EnvBlocked = baseReason
 	return r.Run(ctx, specs), nil
 }

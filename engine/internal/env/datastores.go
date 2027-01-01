@@ -529,13 +529,20 @@ func (o *Orchestrator) refreshDatastore(
 	if err != nil {
 		return DatastoreGolden{}, err
 	}
-	o.progress(fmt.Sprintf(
-		"the datastore %s safe database copy %s holds %d rows across %d tables. It passed the scan of "+
-			"%d columns", h.decl.Name, gv.ID, masked.Rows, masked.Tables, report.Columns))
+	o.progress(storeScanSummary(h.decl.Name, gv.ID, masked, report))
 	return DatastoreGolden{
 		Name: h.decl.Name, Version: gv.ID, Rows: masked.Rows,
 		Tables: masked.Tables, Columns: report.Columns, Empty: source.IsZero(),
 	}, nil
+}
+
+func storeScanSummary(name, version string, masked maskedStore, report verify.Report) string {
+	scan := report.NothingToScan()
+	if scan == "" {
+		scan = fmt.Sprintf("It passed the scan of %d columns.", report.Columns)
+	}
+	return fmt.Sprintf("The datastore %s copy %s holds %d rows across %d tables. %s",
+		name, version, masked.Rows, masked.Tables, scan)
 }
 
 // maskedStore is what masking one store's candidate did, in the terms the

@@ -15,6 +15,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
@@ -201,10 +202,11 @@ func (a *ContainerApplier) Apply(
 	progress("rehearsing the migrations in " + a.Image)
 	created, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config: &container.Config{
-			Image:  a.Image,
-			Env:    env,
-			Cmd:    []string{"sh", "-lc", a.Command},
-			Labels: a.Owner.Mark(dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC())),
+			Image:      a.Image,
+			Env:        env,
+			Cmd:        hostshell.ImageCommand(a.Command),
+			Entrypoint: []string{""},
+			Labels:     a.Owner.Mark(dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC())),
 		},
 		HostConfig: hostCfg,
 		Name:       name,
@@ -219,6 +221,9 @@ func (a *ContainerApplier) Apply(
 	}()
 
 	if _, err := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+		if missing := hostshell.ShellError(err.Error()); missing != nil {
+			return nil, missing
+		}
 		return nil, fmt.Errorf("insights: start the rehearsal container: %w", err)
 	}
 
@@ -235,7 +240,10 @@ func (a *ContainerApplier) Apply(
 		if share == nil {
 			share = redact.Log
 		}
-		return nil, fmt.Errorf("the migration command exited %d: %s", code, share(lastLines(ctx, cli, created.ID)))
+		log := lastLines(ctx, cli, created.ID)
+		err := fmt.Errorf("the migration command exited %d: %s", code, share(log))
+		// Read codes before redaction can cut off a second error.
+		return nil, resourceResult(ctx, url, err, printedResource(log), probeResource)
 	}
 	// The applier does not know what it ran; the server does.
 	return nil, nil

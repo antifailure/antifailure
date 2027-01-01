@@ -64,3 +64,15 @@ type notAGCSStore struct{}
 func (*notAGCSStore) Error() string {
 	return "golden: this store is not the gcs store, so there is no object URL to build"
 }
+
+// AnswerForTest lets answer take the place of the network for an Azure or a Google store.
+func AnswerForTest(s Store, answer http.RoundTripper) {
+	switch store := s.(type) {
+	case *azureStore:
+		store.client = &http.Client{Transport: answer}
+	case *gcsStore:
+		store.client = &http.Client{Transport: answer}
+	default:
+		panic("golden: this store is neither Azure nor Google")
+	}
+}

@@ -302,8 +302,8 @@ jobs:
         # `.antifailure/logs`, and the path is worth stating rather than
         # copying. dogfood.yml uploads `.antifailure/events`, which is where
         # the log lived before `attachEventLog` was removed, and telemetry's
-        # FileSink has written to `logs` since. STATUS.md records that same
-        # wrong path being fixed inside tools/dogfood, where it had silently
+        # FileSink has written to `logs` since. The same wrong
+        # path was once fixed inside tools/dogfood, where it had silently
         # killed every check downstream of the stream; the copy in the workflow
         # was not fixed with it, and `if-no-files-found: warn` is why nobody
         # noticed a record that recorded nothing.

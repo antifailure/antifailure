@@ -43,7 +43,11 @@ import (
 func (o *Orchestrator) Fidelity(ctx context.Context) (fidelity.Inventory, error) {
 	// An observation, so no lock. The runtime is opened by observeRuntime on
 	// its own, and the database provider is all this session is for.
-	s, err := o.openReading(ctx)
+	open := o.openState
+	if o.opts.Manifest.HasPostgres() {
+		open = o.openReading
+	}
+	s, err := open(ctx)
 	if err != nil {
 		return fidelity.Inventory{}, err
 	}
@@ -51,7 +55,9 @@ func (o *Orchestrator) Fidelity(ctx context.Context) (fidelity.Inventory, error)
 
 	obs := fidelity.Observation{EnvID: o.envID, Manifest: o.opts.Manifest}
 	o.observeRuntime(ctx, &obs)
-	o.observeDatabase(ctx, s, &obs)
+	if o.opts.Manifest.HasPostgres() {
+		o.observeDatabase(ctx, s, &obs)
+	}
 	o.observeDatastores(ctx, s, &obs)
 	o.observeStances(ctx, s, &obs)
 	o.observeHosts(&obs)
@@ -251,6 +257,9 @@ func attestationOf(goldens []provider.GoldenVersion, version string) (attested b
 		if !a.Verify() {
 			return false, "the attestation on golden " + version +
 				" does not match its own signature, so it was changed after it was signed"
+		}
+		if why := a.Report.NothingToScan(); why != "" {
+			return true, why + " The signature matches."
 		}
 		out := fmt.Sprintf(
 			"%d columns read back over %d rows sampled, signed and still matching its signature",

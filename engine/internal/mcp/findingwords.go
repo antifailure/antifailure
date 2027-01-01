@@ -86,6 +86,7 @@ var chaosWords = map[string]ruleWords{
 // linter have a title of their own, so they need only a fix.
 var migrationWords = map[string]ruleWords{
 	gate.RuleRecordLoss:    {"The migration lost records or left a column with fewer filled values.", "Keep the original data until the replacement has been verified."},
+	gate.RuleRecordRewrite: {"The migration changed values that were filled.", "Ask the person if these values were meant to change."},
 	gate.RuleRecordRemoval: {"The migration file says this is intended.", "Confirm the removal was intentional."},
 	gate.RuleMigrationFailed: {"The migrations failed on a test copy of the database.",
 		"Fix the statement that failed. It could fail the same way in production."},
@@ -174,6 +175,12 @@ var migrationTitles = map[string]*regexp.Regexp{
 // The gate uses the same rule for a skipped file and a refused statement.
 // Only the file has a location. Never repeat the location or detail as advice.
 func findingMigrationWords(f report.Finding) ruleWords {
+	if f.Rule == gate.RuleMigrationNotChecked && f.NotChecked {
+		if stop := insights.InterruptionFor(f.Title); stop != "" {
+			_, fix := stop.Advice()
+			return ruleWords{f.Title, fix}
+		}
+	}
 	if f.Rule == gate.RuleMigrationNotChecked && f.Where != "" {
 		if f.Detail == string(insights.AlreadyApplied) {
 			return ruleWords{"The database already recorded a migration that changed.", "Write a new migration instead of changing an old one."}
@@ -181,7 +188,31 @@ func findingMigrationWords(f report.Finding) ruleWords {
 		return ruleWords{"A migration file was not checked.", "Check the file with the migration tool for its database."}
 	}
 	words, _ := wordsForMigration(f.Rule)
+	if (f.Rule == gate.RuleRecordLoss || f.Rule == gate.RuleRecordRewrite) && f.FixLine != "" {
+		// Rebuild the line only for names this server already allows.
+		line := "-- antifailure: removes records from " + f.Where + " because <reason>"
+		if _, ok := safeIdentifier(f.Where); ok && line == f.FixLine && resultRedactor.String(line) == line {
+			words.do = "If this is intended, add this line to the migration (in a code file, behind its comment sign).\n" + line
+		} else {
+			words.do += " Run 'af ci' in a terminal to see the line for an intended removal."
+		}
+	}
 	return words
+}
+
+var cloudAddress = regexp.MustCompile(`^[A-Za-z0-9_./:-]{1,120}$`)
+
+// Only the kind of this finding and a plain resource address can go to an agent.
+func cloudFix(rule, line string) string {
+	kind, ok := strings.CutPrefix(rule, "security.cloud_setup.")
+	if !ok || !ruleNamePattern.MatchString(kind) || len(kind) > 40 {
+		return ""
+	}
+	address, ok := strings.CutPrefix(line, "# antifailure: intended "+kind+" ")
+	if !ok || address == "" || matching(cloudAddress, address) != address {
+		return "Run 'af ci' in a terminal to see the line for an intended change."
+	}
+	return "If this is intended, add this line to a setup file in the folder named by 'af ci'.\n" + line
 }
 
 // waitTitle marks the second shape of the lock rule.
@@ -295,7 +326,7 @@ func amcheckSays(s string) string {
 
 // Both agent tools must use the same fixed descriptions for record checks.
 func init() {
-	for _, rule := range []string{gate.RuleRecordLoss, gate.RuleRecordRemoval} {
+	for _, rule := range []string{gate.RuleRecordLoss, gate.RuleRecordRemoval, gate.RuleRecordRewrite} {
 		ruleTexts[rule] = ruleText(migrationWords[rule])
 	}
 }

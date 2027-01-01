@@ -87,6 +87,13 @@ type File struct {
 	AddedLines []AddedLine
 	// LinesTruncated reports that AddedLines is not all of them.
 	LinesTruncated bool
+	// RemovedLines are the lines the diff takes away, for a file that a check
+	// reads or read before. RemovedCut reports that not all of them are here.
+	RemovedLines []RemovedLine
+	RemovedCut   bool
+	// Gone says what became of a file whose contents no code review reads any
+	// more, though its contents are still there under another name.
+	Gone string
 	// TooLarge reports that the contents were too many to keep.
 	TooLarge bool
 	// Kind is what the file is, and empty when that is not known.
@@ -101,13 +108,21 @@ type File struct {
 	Hides   bool
 
 	// LeftOut is source that no check reads, a test by its name. Accepted is a
-	// submodule that the base's manifest takes as it comes. Aside is a file read
+	// submodule, or a file that cannot be read, that the base's manifest takes as
+	// it comes. Aside is a file read
 	// for what it is, in a folder that no rule calls code.
 	LeftOut, Accepted, Aside bool
 	// MayWait reports a file whose folder or name says test or document. When the
 	// review has no room for one, the application's own code was still read. The
 	// build, the pipeline and a script without an ending are Aside and not this.
 	MayWait bool
+	// MayLack reports a file that the project accepts at this path when the review
+	// has no room for it. It is read like any other when there is room.
+	MayLack bool
+
+	// Script and WasScript report a first line that starts with #!, now and before
+	// the change.
+	Script, WasScript bool
 
 	// LinksTo is the file that a link leads to, when the checks read that file in
 	// its place. It is empty for a link that somebody has to look at.
@@ -118,16 +133,24 @@ type File struct {
 	Opaque bool
 
 	// blob is git's name for the contents, oldBlob for those before the change,
-	// and unseen a file that git lists and the diff did not show. script and
-	// wasScript report a first line that starts with #!.
-	blob, oldBlob             string
-	unseen, script, wasScript bool
+	// and unseen a file that git lists and the diff did not show.
+	blob, oldBlob string
+	unseen        bool
+	// wasKind is what the base has at this path, and empty when it has nothing.
+	// wasUnreadable reports that it is a file that nobody could read there either.
+	wasKind       Kind
+	wasUnreadable bool
 	// link is git's name for where a link leads.
 	link string
 	// edited reports a submodule with edits in it that are in no commit.
 	edited bool
-	// was are the readers of a renamed file under the name it had.
-	was []Reader
+	// was are the readers of a renamed file under the name it had, and gone what
+	// the code review read there and reads nowhere now.
+	was  []Reader
+	gone *File
+	// wasBinary reports a removed line that is not text. In git's order the text
+	// of Windows is one as well.
+	wasBinary bool
 }
 
 // forRules are the added lines that the content rules read.
@@ -766,6 +789,9 @@ func everythingReason(p *Profile) string {
 func available(c Check, m *schema.Manifest) (bool, string) {
 	if m == nil {
 		return false, "no manifest was loaded, so nothing about this check is configured"
+	}
+	if (c == CheckMigration || c == CheckMasking) && !m.HasPostgres() {
+		return false, "this app runs without a Postgres copy"
 	}
 	switch c {
 	case CheckEnvironment:

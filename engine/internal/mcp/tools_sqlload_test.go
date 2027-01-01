@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
@@ -18,6 +19,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/sqlload"
 	"github.com/antifailure/antifailure/engine/internal/state"
+	"github.com/antifailure/antifailure/engine/internal/testutil/fakes"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -404,6 +406,49 @@ func TestSQLWorkloadMetrics_ReportTheErrorRateBesideTheLimitItWasJudgedBy(t *tes
 			require.False(t, m.Breached)
 		}
 	}
+}
+
+func TestSQLWorkloadStatementPasswords(t *testing.T) {
+	const login = "SELECT id FROM users WHERE password = $1"
+	conn := fakes.PgRows(t, func(sql string) [][]fakes.AnswerSpec {
+		switch {
+		case strings.Contains(sql, "FROM pg_stat_statements"):
+			row := func(id, text string) []fakes.AnswerSpec {
+				return []fakes.AnswerSpec{
+					{Type: pgtype.Int8OID, Value: id}, {Type: pgtype.TextOID, Value: text},
+					{Type: pgtype.Int8OID, Value: "10"}, {Type: pgtype.Float8OID, Value: "5"},
+				}
+			}
+			return [][]fakes.AnswerSpec{
+				row("1", "ALTER USER test_role PASSWORD 'test_secret'"),
+				row("2", "SELECT dblink_connect('password=test_secret')"),
+				row("3", login),
+			}
+		case strings.Contains(sql, "FROM pg_prepared_statements"):
+			return [][]fakes.AnswerSpec{{{Type: pgtype.TextArrayOID, Value: "{text}"}}}
+		}
+		return nil
+	})
+	mix, err := sqlload.Derive(t.Context(), conn, sqlload.DeriveOptions{})
+	require.NoError(t, err)
+	send := func(context.Context, sqlWorkloadRequest) (sqlWorkloadOutcome, error) {
+		out := sqlOutcome()
+		out.Result.Source, out.Result.Refused = mix.Source, mix.Refused
+		return out, nil
+	}
+	h := newToolHarness(t)
+	_, body, fault := runSQLWorkload(t.Context(), sqlProject(), h.engine, send,
+		h.newRun(t, "run_sql_workload"), sqlWorkloadRequest{}, "")
+	require.Nil(t, fault)
+	data, err := json.Marshal(body)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "test_secret")
+	require.Contains(t, string(data), "ALTER USER test_role PASSWORD '[redacted]'")
+	require.Contains(t, string(data), "SELECT dblink_connect('[redacted]')")
+	require.Len(t, mix.Transactions, 1)
+	require.Equal(t, login, mix.Transactions[0].Statements[0].SQL)
+	require.Len(t, mix.Refused, 2)
+	require.Equal(t, sqlload.RefusedCredential, mix.Refused[1].Code)
 }
 
 func TestDescribeSQLWorkload_ReportsRefusedStatementsRatherThanHidingThem(t *testing.T) {

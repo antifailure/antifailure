@@ -365,3 +365,76 @@ func TestEvaluateTransform_NoChecks(t *testing.T) {
 	require.Equal(t, 0, fake.(*fakeProberWithRowwise).evaluateCalls)
 	require.Equal(t, 0, fake.(*fakeProberWithRowwise).rowwiseCalls)
 }
+
+func TestShapeProofIncludesTheWritersFallback(t *testing.T) {
+	a := masking.Assignment{Table: tableOf("public", "tiles", textCol("serial")), Column: textCol("serial"), Transform: shapeMode}
+	key := testKey(t)
+	fallback := apply(t, shapeMode, masking.Column{Link: shapeMode}, "sample text")
+	require.Regexp(t, "^[a-z]{16}$", fallback)
+	single := masking.Check{Name: "size", Columns: []string{"serial"}}
+	multi := masking.Check{Name: "row_size", Columns: []string{"serial", "width"}}
+	for _, tc := range []struct {
+		name    string
+		checks  []masking.Check
+		paired  bool
+		outputs int
+	}{
+		{"column", []masking.Check{single}, false, 161},
+		{"table", []masking.Check{multi}, true, 1},
+		{"both", []masking.Check{single, multi}, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFakeProber(true).(*fakeProberWithRowwise)
+			p.evaluateResult.OK, p.rowwiseResult.OK = true, true
+			// Fill the output cap before the extra value is added.
+			var inputs []*string
+			for _, code := range reviewCodes(200) {
+				inputs = append(inputs, &code)
+			}
+			result, err := masking.EvaluateTransform(t.Context(), p, a, a.Table, a.Column, tc.checks, shapeMode, inputs, key, false)
+			require.NoError(t, err)
+			require.True(t, result.OK)
+			require.Equal(t, tc.paired, p.rowwiseCalls > 0)
+			require.Len(t, p.evaluateValues, tc.outputs)
+			require.Contains(t, p.evaluateValues, &fallback)
+			require.Equal(t, tc.checks[len(tc.checks)-1], p.evaluateChecks[0])
+		})
+	}
+}
+
+func TestShapeRejectionUsesTheOrdinaryTextDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name, want               string
+		nullable, domain, accept bool
+	}{
+		{"optional", "nullify", true, false, false},
+		{"required", "free_text", false, false, false},
+		{"optional_domain", "nullify", true, true, false},
+		{"required_domain", "free_text", false, true, false},
+		{"fits", shapeMode, true, false, true},
+		{"fits_domain", shapeMode, true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := textCol("serial")
+			c.Nullable, c.Domain = tc.nullable, tc.domain
+			table := tableOf("public", "tiles", c)
+			if !tc.domain {
+				table.Checks = []masking.Check{{Name: "width", Columns: []string{"serial"}, Definition: "CHECK (length(serial) <= 10)"}}
+			}
+			for _, rules := range [][]masking.Rule{nil, {{Column: "serial", Transform: shapeMode, SatisfiesChecks: true}}} {
+				p := sampling(reviewCodes(200)...)
+				p.decide = func(values []*string, _ bool) (masking.CheckResult, error) {
+					for _, v := range values {
+						if v != nil && len(*v) > 10 && !tc.accept {
+							return masking.CheckResult{Rejected: 1, Total: len(values)}, nil
+						}
+					}
+					return masking.CheckResult{OK: true, Total: len(values)}, nil
+				}
+				got, plan := planWithSample(t, p, rules, table)
+				require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+				require.Equal(t, tc.want, got["tiles.serial"].Transform)
+			}
+		})
+	}
+}

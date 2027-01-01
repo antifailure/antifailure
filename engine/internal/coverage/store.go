@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
 )
 
 // This file keeps a Report on disk between the run that produced it and the
@@ -59,7 +61,7 @@ func Save(path string, r Report) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close coverage report %s: %w", tmpName, err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := privatefs.Replace(tmpName, path); err != nil {
 		return fmt.Errorf("move coverage report into place at %s: %w", path, err)
 	}
 	committed = true

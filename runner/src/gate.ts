@@ -18,6 +18,8 @@ export interface GateDoc {
   readonly proxy: string;
   /** The engine opens a separate pipe for same-origin page visits. */
   readonly pages?: string;
+  /** The same pipe also takes the addresses with an id that a person was shown. */
+  readonly seen?: boolean;
   /** username and password are new for each run. Whoever cannot say them is not this
    *  browser, and is refused. */
   readonly username?: string;
@@ -93,6 +95,14 @@ export function ownAddress(url: string): boolean {
   return current.own.includes(`${u.hostname.toLowerCase()}:${u.port || (/^(?:https|wss):$/.test(u.protocol) ? '443' : '80')}`);
 }
 
+/** insideApp is whether an address belongs to the application at origin: the same
+ *  origin, or one the engine names as its own. Without a gate only the first counts. */
+export function insideApp(origin: string, url: string): boolean {
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  return /^https?:$/.test(u.protocol) && (u.origin === origin || (current !== undefined && ownAddress(url)));
+}
+
 /** refusedByGate is whether an answer is the gate's own refusal. An application can
  *  send the same header, so it is not believed from the application's address or from
  *  its service worker. The sidecar takes it off what others answer. */
@@ -135,6 +145,12 @@ export function names(error: string, script: string): boolean {
   if (!m) return false;
   const name = m[1] === '$' ? 'jquery' : m[1]!.toLowerCase();
   return name.length > 1 && script.toLowerCase().includes(name);
+}
+
+/** tellEngine writes to the private pipe, and not to stdout, which a caller may keep. */
+export function tellEngine(lines: readonly object[]): void {
+  if (!current?.seen) return;
+  try { for (const line of lines) writeSync(3, JSON.stringify(line) + '\n'); } catch { /* The engine closed the pipe. */ }
 }
 
 // Only the workflow job receives a private pipe. Read cookies after

@@ -2,7 +2,7 @@
 // having run nothing. The second half runs the real scripts on a small folder of tests.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -68,10 +68,10 @@ function folder(files: Record<string, string>): string {
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, 'test', name), text);
   return dir;
 }
+// This test runs inside a test run, and its marks would make the inner one a part of it.
+const inherited = { ...process.env };
+for (const k of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'AF_RUNNER_PART', 'AF_RUNNER_PART_REPORT']) delete inherited[k];
 function run(dir: string, script: string, args: string[], env: Record<string, string> = {}): { status: number | null; said: string } {
-  const inherited = { ...process.env };
-  // This test runs inside a test run, and its marks would make the inner one a part of it.
-  for (const k of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'AF_RUNNER_PART', 'AF_RUNNER_PART_REPORT']) delete inherited[k];
   const r = spawnSync(process.execPath, [join(scripts, script), ...args], { cwd: dir, env: { ...inherited, ...env }, encoding: 'utf8' });
   return { status: r.status, said: r.stdout + r.stderr };
 }
@@ -132,6 +132,39 @@ test('the times are written by a run, for every file in it', () => {
   assert.deepEqual(Object.keys(seconds), ['test/a.test.mjs', 'test/slow.test.mjs']);
   assert.ok(seconds['test/slow.test.mjs']! >= 1.2 && seconds['test/slow.test.mjs']! < 30, JSON.stringify(seconds));
   assert.ok(seconds['test/a.test.mjs']! < seconds['test/slow.test.mjs']!, JSON.stringify(seconds));
+});
+
+test('no result is lost, however slowly the results are read', { timeout: 120_000 }, async () => {
+  const long = "import { test } from 'node:test'; for (let i = 0; i < 200; i++) test(i + ' ' + 'x'.repeat(2000), () => {});";
+  const dir = folder(Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`t${i}.test.mjs`, long])));
+  const child = spawn(process.execPath, [join(scripts, 'part.mjs'), pattern], { cwd: dir, env: inherited, stdio: ['ignore', 'pipe', 'inherit'] });
+  const ended = new Promise<number | null>((ok) => { child.on('close', ok); });
+  let said = '';
+  // A piece can end inside the three bytes of a tick.
+  child.stdout.setEncoding('utf8');
+  // Every piece is taken a moment late, so the pipe is full when the run is over.
+  child.stdout.on('data', (piece: string) => { said += piece; child.stdout.pause(); setTimeout(() => child.stdout.resume(), 5); });
+  assert.equal(await ended, 0, said.slice(-2000));
+  assert.equal(said.match(/^. \d+ x{2000} /gm)?.length, 3200);
+  assert.match(said.slice(-2000), /tests 3200\b/);
+});
+
+test('a file whose results were cut off is red and says so', () => {
+  // cork holds back what is written after it, so on every machine it is still waiting at the end.
+  const r = run(folder({ 'a.test.mjs': passes('a'), 'b.test.mjs': `${passes('b')} process.stdout.cork();` }), 'part.mjs', [pattern]);
+  assert.match(r.said, /a ran/); assert.doesNotMatch(r.said, /b ran/);
+  assert.equal(r.status, 1, r.said);
+  assert.match(r.said, /bytes of the results were never written/);
+});
+
+test('a run whose own output was cut off is red and says so', () => {
+  const dir = folder({ 'a.test.mjs': passes('a') });
+  // Only the run that collects the results holds back, not the files and not part.mjs.
+  writeFileSync(join(dir, 'hold.cjs'), "if (process.execArgv.includes('--test') && !process.env.NODE_TEST_CONTEXT) process.stdout.cork();");
+  const r = run(dir, 'part.mjs', [pattern], { NODE_OPTIONS: '--require ./hold.cjs' });
+  assert.doesNotMatch(r.said, /a ran/);
+  assert.equal(r.status, 1, r.said);
+  assert.match(r.said, /bytes of the results were never written/);
 });
 
 test('on Windows two files run beside each other, and elsewhere as many as Node wants', () => {

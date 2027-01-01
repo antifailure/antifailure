@@ -383,9 +383,8 @@ function driveThroughAPipe(
     };
     // Each finished output line is a step, which is what makes the terminal
     // cast live: a watcher sees the program's output as it prints.
-    const onChunk = (chunk: Buffer) => {
+    const onChunk = (text: string) => {
       if (settled) return;
-      const text = chunk.toString('utf8');
       if (output.length + text.length > MAX_OUTPUT_CHARS) {
         // Stopped the way the time budget stops it, and judged the same way:
         // a forbidden string already printed is a fact, and anything else is
@@ -409,8 +408,9 @@ function driveThroughAPipe(
       carry = lines.pop() ?? '';
       for (const each of lines) outputLine(each);
     };
-    child.stdout?.on('data', onChunk);
-    child.stderr?.on('data', onChunk);
+    // A piece can end inside a letter of several bytes, on either stream.
+    child.stdout?.setEncoding('utf8').on('data', onChunk);
+    child.stderr?.setEncoding('utf8').on('data', onChunk);
 
     const timer = setTimeout(() => {
       stopGroup(child);

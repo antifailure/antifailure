@@ -108,6 +108,14 @@ type upSummary struct {
 	Personas int
 }
 
+func summarizeUp(res *env.Result, m *schema.Manifest) *upSummary {
+	missing := env.UntestedServices(res.Services)
+	return &upSummary{
+		Untested: append(untestedProviders(m), missing...), EnvID: res.EnvID, URL: res.URL,
+		Services: len(res.Services) - len(missing), Personas: res.Personas,
+	}
+}
+
 // setupBrowserError is the runner install's refusal when chromium is installed
 // but cannot start. Remedy is the probe's own sentence, which may name a command.
 type setupBrowserError struct {
@@ -207,7 +215,7 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 			if err != nil {
 				return nil, err
 			}
-			return &upSummary{Untested: untestedProviders(m), EnvID: res.EnvID, URL: res.URL, Services: len(res.Services), Personas: res.Personas}, nil
+			return summarizeUp(res, m), nil
 		},
 		status: func(ctx context.Context) (*env.Result, error) {
 			o, err := orch()
@@ -405,6 +413,9 @@ func draftFacts(out *initOutcome) []string {
 	}
 	blocked := 0
 	if out.Res != nil && out.Res.Draft != nil {
+		if !out.Res.Draft.HasPostgres() {
+			lines = append(lines, sqliteNote)
+		}
 		for _, rule := range out.Res.Draft.Egress.Rules {
 			if rule.Mode == schema.ModeBlock {
 				blocked++
@@ -430,8 +441,8 @@ func (r *setupRun) database(ctx context.Context) (setupOutcome, error) {
 	if m == nil {
 		return setupOutcome{}, errors.New("setup: antifailure.yaml could not be read after it was written")
 	}
-	if m.Database == nil {
-		return setupOutcome{state: stepDone, detail: "no database block, so there is no database to copy"}, nil
+	if !m.HasPostgres() {
+		return setupOutcome{state: stepSkipped, detail: "no Postgres database to copy"}, nil
 	}
 	if name := m.Database.SourceURLEnv; name != "" {
 		return r.sourceValue(ctx, name, stepDone, "source "+name+" is named in antifailure.yaml")
@@ -571,7 +582,8 @@ func (r *setupRun) values(ctx context.Context) (setupOutcome, error) {
 			notes = append(notes, m.Name+" made for you")
 			made++
 		case kindDatabase:
-			need, err := r.askHidden(m.Name, "the database provider's API key", providerKeyDocs(m.Name), "")
+			docs := aferrors.Lookup(aferrors.AFSEC001).DocsURL()
+			need, err := r.askHidden(m.Name, "the database provider's API key", docs, "")
 			if err != nil {
 				return setupOutcome{}, err
 			}
@@ -659,17 +671,11 @@ func sandboxProblem(name, value string) string {
 	return ""
 }
 
-// providerKeyDocs is where a provider's key is made, from the catalog entry the
-// AF-SEC-001 error carries.
-func providerKeyDocs(name string) string {
-	return aferrors.Coded(aferrors.AFSEC001, "names", name).DocsURL()
-}
-
 // masking writes masking.yaml when it is not there, then answers every column
 // the plan refuses. Nothing is decided for a column by default.
 func (r *setupRun) masking(ctx context.Context) (setupOutcome, error) {
 	m := r.loadManifest()
-	if m == nil || m.Database == nil || m.Database.SourceURLEnv == "" {
+	if !m.HasPostgres() || m.Database.SourceURLEnv == "" {
 		return setupOutcome{state: stepSkipped, detail: "no source is named, so there is no schema to write rules from"}, nil
 	}
 	out := setupOutcome{state: stepOK}
@@ -827,7 +833,10 @@ func mergeUndecided(open, more []maskingUndecided) []maskingUndecided {
 // source means there is nothing to copy, so af up builds the first golden itself.
 func (r *setupRun) golden(ctx context.Context) (setupOutcome, error) {
 	m := r.loadManifest()
-	if m == nil || m.Database == nil || m.Database.SourceURLEnv == "" {
+	if m != nil && !m.HasPostgres() {
+		return setupOutcome{state: stepSkipped, detail: "no database to copy"}, nil
+	}
+	if m == nil || m.Database.SourceURLEnv == "" {
 		return setupOutcome{state: stepSkipped, detail: "no source is named, so af up makes the first database copy from the schema"}, nil
 	}
 	if s := r.stage("a golden"); s.state == StageDone {

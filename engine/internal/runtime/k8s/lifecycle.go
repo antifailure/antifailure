@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -245,11 +247,10 @@ func (r *Runtime) runStanceJob(
 		if got.Status.Succeeded > 0 {
 			return nil
 		}
-		if got.Status.Failed > 0 {
-			return aferrors.Coded(aferrors.AFRUN005, "service", role,
-				"code", strconv.Itoa(r.jobExitCode(ctx, namespace, obj.Name)))
-		}
-		if time.Now().After(deadline) {
+		if got.Status.Failed > 0 || time.Now().After(deadline) {
+			if failure := r.jobFailure(ctx, namespace, obj.Name, role, got.Status.Failed > 0); failure != nil {
+				return failure
+			}
 			return aferrors.Coded(aferrors.AFRUN004, "service", role,
 				"timeout", r.readyWait.Round(time.Second).String(),
 				"health", "the stance job never finished")
@@ -483,8 +484,24 @@ func (r *Runtime) startService(
 ) (provider.RunningService, error) {
 	running := provider.RunningService{Name: s.Name, Kind: s.Kind}
 
+	if len(s.PublicURLNames) > 0 {
+		if r.domain == "" {
+			return running, aferrors.Coded(aferrors.AFRUN040, "detail", "Set an ingress domain to publish "+s.Name+".")
+		}
+		s.Env = maps.Clone(s.Env)
+		if s.Env == nil {
+			s.Env = map[string]secrets.Value{}
+		}
+		for _, key := range s.PublicURLNames {
+			s.Env[key] = secrets.New("http://" + r.hostFor(spec.EnvID, s.Name))
+		}
+	}
 	if s.Migrate != "" {
-		if err := r.runMigration(ctx, spec, s, namespace, resolverIP, progress); err != nil {
+		if err := spec.RunMigration(ctx, s, func(command string) error {
+			step := s
+			step.Migrate = command
+			return r.runMigration(ctx, spec, step, namespace, resolverIP, progress)
+		}); err != nil {
 			return running, err
 		}
 	}
@@ -525,6 +542,7 @@ func (r *Runtime) startService(
 	want := s.Instances()
 	running.Instances = want
 	if s.Port > 0 {
+		checking := time.Now()
 		if err := r.waitForPods(ctx, namespace, map[string]string{
 			LabelService: s.Name,
 		}, want, timeout, s.Name); err != nil {
@@ -535,6 +553,7 @@ func (r *Runtime) startService(
 				return running, aferrors.Coded(aferrors.AFRUN004, "service", s.Name, "timeout", timeout.Round(time.Second).String(), "health", err.Error())
 			}
 		}
+		running.HealthWait = time.Since(checking)
 		running.Ready = true
 		running.State = "running"
 		return running, nil
@@ -624,6 +643,9 @@ func (r *Runtime) waitForWorkerInstances(
 		completed := 0
 		var identities []string
 		for _, pod := range pods.Items {
+			if missing := podShellError(pod); missing != nil {
+				return missing
+			}
 			if code, ok := exitCodeOf(pod); ok && code != 0 {
 				return aferrors.Coded(aferrors.AFRUN005,
 					"service", s.Name, "code", strconv.Itoa(code))
@@ -703,12 +725,10 @@ func (r *Runtime) runMigration(
 		if got.Status.Succeeded > 0 {
 			return nil
 		}
-		if got.Status.Failed > 0 {
-			code := r.jobExitCode(ctx, namespace, job.Name)
-			return aferrors.Coded(aferrors.AFRUN005,
-				"service", s.Name, "code", strconv.Itoa(code))
-		}
-		if time.Now().After(deadline) {
+		if got.Status.Failed > 0 || time.Now().After(deadline) {
+			if failure := r.jobFailure(ctx, namespace, job.Name, s.Name, got.Status.Failed > 0); failure != nil {
+				return failure
+			}
 			return aferrors.Coded(aferrors.AFRUN004,
 				"service", s.Name, "timeout", r.readyWait.Round(time.Second).String(),
 				"health", "the migration never finished")
@@ -737,7 +757,7 @@ func (r *Runtime) runMigration(
 // So a Job left under the name is deleted and this waits for it to be gone
 // before creating its own. In the foreground, which keeps the Job until its
 // pods have gone: a Job deleted the default way leaves its pods behind, still
-// carrying the job-name label that jobExitCode finds a pod by.
+// carrying the job-name label that jobFailure finds a pod by.
 //
 // A Job this environment did not make is refused and left alone, for the
 // reason a namespace or a secret that is not ours is. Its status was read as
@@ -825,27 +845,44 @@ func (r *Runtime) awaitEarlierOneShot(ctx context.Context, namespace string, job
 	return nil
 }
 
-// jobExitCode reads what a one shot Job's container exited with.
-//
-// Named for the Job rather than for the migration since a migration stopped
-// being the only one. Nothing in it was ever migration specific: it finds the
-// pod by the label Kubernetes puts on every Job's pods and reads the
-// terminated state.
-func (r *Runtime) jobExitCode(ctx context.Context, namespace, job string) int {
+// A missing executable can leave a Job waiting without an exit code.
+func (r *Runtime) jobFailure(ctx context.Context, namespace, job, role string, failed bool) error {
 	pods, err := r.cli.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: "job-name=" + job,
 	})
-	if err != nil {
-		return 1
-	}
-	for _, pod := range pods.Items {
-		for _, cs := range pod.Status.ContainerStatuses {
-			if cs.State.Terminated != nil {
-				return int(cs.State.Terminated.ExitCode)
+	code := 1
+	if err == nil {
+		for _, pod := range pods.Items {
+			if missing := podShellError(pod); missing != nil {
+				return missing
+			}
+			if exit, ok := exitCodeOf(pod); ok && exit != 0 {
+				code = exit
 			}
 		}
 	}
-	return 1
+	if !failed {
+		return nil
+	}
+	return aferrors.Coded(aferrors.AFRUN005, "service", role, "code", strconv.Itoa(code))
+}
+
+func podShellError(pod corev1.Pod) error {
+	for _, cs := range pod.Status.ContainerStatuses {
+		if w := cs.State.Waiting; w != nil {
+			if err := hostshell.ShellError(w.Message); err != nil {
+				return err
+			}
+		}
+		for _, end := range []*corev1.ContainerStateTerminated{cs.State.Terminated, cs.LastTerminationState.Terminated} {
+			if end != nil && (end.Reason == "StartError" || end.Reason == "ContainerCannotRun") {
+				if err := hostshell.ShellError(end.Message); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // confirmStarted reports a service that has already exited rather than
@@ -883,6 +920,9 @@ func (r *Runtime) waitForPods(
 		}
 		ready, total := 0, len(pods.Items)
 		for _, pod := range pods.Items {
+			if missing := podShellError(pod); missing != nil {
+				return missing
+			}
 			if code, ok := exitCodeOf(pod); ok && code != 0 {
 				return aferrors.Coded(aferrors.AFRUN005, "service", what, "code", strconv.Itoa(code))
 			}

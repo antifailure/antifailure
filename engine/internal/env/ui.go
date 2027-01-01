@@ -36,6 +36,7 @@ type uiDoc struct {
 	Changed []string `json:"changed,omitempty"`
 	Routes  []string `json:"routes,omitempty"`
 	MaxMs   int64    `json:"maxMs"`
+	MoreMs  int64    `json:"moreMs,omitempty"`
 	// WorkflowStarts are the addresses the project's workflows start from. The
 	// runner asks them when "/" is missing, to tell an application that only
 	// answers with data from one whose home page is broken.
@@ -45,8 +46,20 @@ type uiDoc struct {
 	// Outage is where the runner asks for the database to be stopped. Nil when
 	// this runtime has no container to stop, and the runner reports the gap.
 	Outage *outageDoc `json:"outage,omitempty"`
+	// Asks are findings to look for again. Then nothing else is inspected.
+	Asks []uiinspect.Question `json:"asks,omitempty"`
+	// Again is where the runner asks for this change to be looked at again, and
+	// Twice makes a run that second look.
+	Again *outageDoc `json:"again,omitempty"`
+	Twice bool       `json:"twice,omitempty"`
+	// WrongAnswers has wrong answers typed into the forms and the taken ones returned.
+	WrongAnswers bool `json:"wrongAnswers,omitempty"`
+	// Refusals are such answers, for the version before the change. Then nothing else
+	// is looked at.
+	Refusals []uiinspect.Question `json:"refusals,omitempty"`
 }
 
+// outageDoc is a place on this machine where the runner asks for something.
 type outageDoc struct {
 	URL   string `json:"url"`
 	Token string `json:"token"`
@@ -74,20 +87,38 @@ func (o *Orchestrator) inspects(opts TestOptions) (bool, []coverage.Route) {
 	return false, routes
 }
 
+// inspectionSeed decides who the simulated people are and what they do.
+const inspectionSeed = "ui"
+
+// inspectionTime gives each open service a share of half the time left.
+// Keep the same divisor as they finish, or the later ones spend the other half.
+func inspectionTime(ui *schema.UI, now, deadline time.Time, services int) (maxMs, moreMs int64, err error) {
+	if ui != nil && ui.Duration != "" {
+		limit, err := manifest.ParseDuration(ui.Duration)
+		return limit.Milliseconds(), 0, err
+	}
+	target, err := manifest.ParseDuration(manifest.DefaultUIDuration)
+	if err != nil {
+		return 0, 0, err
+	}
+	limit, err := manifest.ParseDuration(manifest.DefaultUILimit)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !deadline.IsZero() {
+		share := max(0, deadline.Sub(now)) / 2 / time.Duration(services)
+		limit = min(limit, share)
+	}
+	target = min(target, limit)
+	return target.Milliseconds(), (limit - target).Milliseconds(), nil
+}
+
 // inspectUI maps and inspects the interface of one web service, from the change
 // outward. The first one has no name here.
 func (o *Orchestrator) inspectUI(
-	ctx context.Context, runner string, base jobDocument, service string, routes []coverage.Route,
+	ctx context.Context, runner string, base jobDocument, service string, routes []coverage.Route, services int,
 ) (*uiinspect.Report, error) {
-	duration := manifest.DefaultUIDuration
-	if ui := o.opts.Manifest.UI; ui != nil && ui.Duration != "" {
-		duration = ui.Duration
-	}
-	limit, err := manifest.ParseDuration(duration)
-	if err != nil {
-		return nil, err
-	}
-	doc := uiDoc{Seed: "ui", MaxMs: limit.Milliseconds()}
+	doc := uiDoc{Seed: inspectionSeed}
 	for _, r := range routes {
 		if r.Kind == coverage.KindPage {
 			doc.Routes = append(doc.Routes, r.Pattern)
@@ -99,6 +130,9 @@ func (o *Orchestrator) inspectUI(
 	var note string
 	doc.Changed, note = uiinspect.ChangedRoutes(o.opts.Root, extent.files, routes)
 
+	// A check can be dropped in the service that answers, so the routes are those of all.
+	doc.WrongAnswers = extent.unread == "" && !extent.same && uiinspect.TouchesServer(o.opts.Root, o.opts.Manifest, extent.files,
+		coverage.Enumerate(o.opts.Root, o.opts.Manifest, coverage.DefaultDetectors()...).Routes)
 	if service == "" {
 		// The workflows run at the first web service and say nothing of another.
 		doc.WorkflowStarts = webStarts(o.workflowDocs(nil))
@@ -125,6 +159,12 @@ func (o *Orchestrator) inspectUI(
 	base.Workflows, base.Terminal, base.Diversity, base.Live = nil, nil, nil, ""
 	base.UI = &doc
 	began := time.Now()
+	deadline, _ := ctx.Deadline()
+	maxMs, moreMs, err := inspectionTime(o.opts.Manifest.UI, began, deadline, services)
+	if err != nil {
+		return nil, err
+	}
+	doc.MaxMs, doc.MoreMs = maxMs, moreMs
 	out, err := o.invokeRunner(ctx, runner, base)
 	if err != nil {
 		return nil, err
@@ -217,42 +257,63 @@ func (o *Orchestrator) InspectInterface(ctx context.Context, opts TestOptions) (
 	if !inspect {
 		return nil, nil, nil
 	}
-	return o.inspectApps(ctx, func(ctx context.Context, service string, routes []coverage.Route) (*uiinspect.Report, error) {
-		return o.runInspection(ctx, opts, service, routes)
-	})
+	was := &targetBranch{of: o, opts: opts}
+	defer was.close(ctx)
+	return o.inspectApps(ctx, func(ctx context.Context, service string, routes []coverage.Route, services int) (*uiinspect.Report, error) {
+		return o.runInspection(ctx, opts, service, routes, services)
+	}, was.ask, was.askRefused)
 }
 
 // runInspection inspects one web service, or the one a run opens when it has no name.
 func (o *Orchestrator) runInspection(
-	ctx context.Context, opts TestOptions, service string, routes []coverage.Route,
+	ctx context.Context, opts TestOptions, service string, routes []coverage.Route, services int,
 ) (*uiinspect.Report, error) {
-	status, err := o.Status(ctx)
+	doc, err := o.inspectionJob(ctx, opts, service, routes)
 	if err != nil {
 		return nil, err
+	}
+	rep, err := o.inspectUI(ctx, opts.RunnerPath, doc, service, routes, services)
+	if rep != nil {
+		rep.VisitorOnly = o.people.VisitorOnly()
+	}
+	return rep, err
+}
+
+// inspectionJob is what the runner is told of one web service and who signs in.
+func (o *Orchestrator) inspectionJob(
+	ctx context.Context, opts TestOptions, service string, routes []coverage.Route,
+) (doc jobDocument, err error) {
+	status, err := o.Status(ctx)
+	if err != nil {
+		return doc, err
 	}
 	address, signIn, err := whereToInspect(status, service, routes)
 	if err != nil {
-		return nil, err
+		return doc, err
 	}
 	provisioned, err := o.ProvisionPersonas(ctx)
 	if err != nil {
-		return nil, err
+		return doc, err
 	}
 	artifacts := filepath.Join(o.opts.Root, StateDir, "artifacts", o.envID)
 	if err := os.MkdirAll(artifacts, 0o755); err != nil {
-		return nil, err
+		return doc, err
 	}
-	return o.inspectUI(ctx, opts.RunnerPath, documentFor(runnerJob{
-		BaseURL: address, Artifacts: artifacts, Personas: signIn(o.personaDocs(provisioned)),
+	people := signIn(o.personaDocs(provisioned))
+	if provisioned.VisitorOnly() {
+		people = nil
+	}
+	return documentFor(runnerJob{
+		BaseURL: address, Artifacts: artifacts, Personas: people,
 		WorkDir: o.opts.Root, Headless: !opts.Headed,
-	}, selfPath()), service, routes)
+	}, selfPath()), nil
 }
 
 // openOutageGate listens for the runner to ask for the database to be stopped
 // and started. The address is loopback and the token is new each time, so
 // nothing else on this machine can ask.
 func (o *Orchestrator) openOutageGate(ctx context.Context) (*outageDoc, func()) {
-	if runtimeProvider(o.opts.Manifest) != schema.RuntimeLocal {
+	if !o.opts.Manifest.HasPostgres() || runtimeProvider(o.opts.Manifest) != schema.RuntimeLocal {
 		return nil, nil
 	}
 	cli, err := dockerutil.Client()
@@ -327,15 +388,6 @@ func (o *Orchestrator) databaseAnswers(ctx context.Context) error {
 // whatever is still broken. It takes the breaking as a function so that its
 // promise, that nothing is left broken, is proved without a daemon.
 func serveOutage(breakIt func(context.Context) (func(context.Context) error, error)) (*outageDoc, func() error, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return nil, nil, err
-	}
-	token := hex.EncodeToString(raw)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, nil, err
-	}
 	var mu sync.Mutex
 	var undo func(context.Context) error
 	closed := false
@@ -353,11 +405,7 @@ func serveOutage(breakIt func(context.Context) (func(context.Context) error, err
 		undo = nil
 		return nil
 	}
-	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			http.Error(w, "refused", http.StatusUnauthorized)
-			return
-		}
+	at, end, err := listenToRunner(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		var err error
@@ -377,16 +425,41 @@ func serveOutage(breakIt func(context.Context) (func(context.Context) error, err
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
-	})}
-	go func() { _ = srv.Serve(ln) }()
-	return &outageDoc{URL: "http://" + ln.Addr().String(), Token: token}, func() error {
-		_ = srv.Close()
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return at, func() error {
+		end()
 		// The lock waits for a break still in progress, whose undo is needed.
 		mu.Lock()
 		defer mu.Unlock()
 		closed = true
 		return mend()
 	}, nil
+}
+
+// listenToRunner answers the runner on a loopback address with a token that is new
+// each time, so nothing else on this machine can ask.
+func listenToRunner(answer http.HandlerFunc) (*outageDoc, func(), error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, nil, err
+	}
+	token := hex.EncodeToString(raw)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, nil, err
+	}
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+			http.Error(w, "refused", http.StatusUnauthorized)
+			return
+		}
+		answer(w, r)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	return &outageDoc{URL: "http://" + ln.Addr().String(), Token: token}, func() { _ = srv.Close() }, nil
 }
 
 // selfPath is this binary, which the runner calls back for the inbox. Empty

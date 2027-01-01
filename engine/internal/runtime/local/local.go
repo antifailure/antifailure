@@ -144,7 +144,7 @@ func New(opts Options) (*Runtime, error) {
 	}
 	return &Runtime{
 		cli: cli, clock: opts.Clock, redactor: opts.Redactor, getenv: opts.Getenv,
-		ports:        dockerutil.NewPortAllocator(opts.PortFrom),
+		ports:        dockerutil.NewPortAllocator(opts.PortFrom, cli.ContainerList),
 		readyTimeout: opts.ReadyTimeout,
 		ttl:          opts.TTL,
 		owner:        opts.Owner,
@@ -326,6 +326,7 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	// until every step has finished, so reading the slots below needs no lock.
 	results := make([]provider.RunningService, len(order))
 	reported := make([]bool, len(order))
+	peers := make([][]startupPeer, len(order))
 	// The scheduler waits for each dependency before either callback.
 	// Its result is then final, even if it did not start.
 	skip := func(i int) bool {
@@ -351,6 +352,9 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 			var coded *aferrors.Error
 			if aferrors.As(err, &coded) {
 				reason = coded.Message()
+				if coded.Fields["blocked_host"] != "" {
+					reason += " " + coded.NextStep()
+				}
 				if coded.Code() == aferrors.AFRUN040 {
 					reason = coded.Fields["detail"]
 				}
@@ -375,11 +379,31 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 			if skip(i) {
 				return nil
 			}
-			running, err := r.launchService(ctx, spec, order[i], nets, proxyIP, journal, progress)
+			peers[i] = make([]startupPeer, order[i].Instances())
+			running, err := r.launchService(ctx, spec, order[i], nets, proxyIP, journal, progress, peers[i])
 			results[i], reported[i] = running, true
 			return finish(i, err)
 		},
 	})
+	// A worker passes its initial check as soon as the process exists.
+	// It can still exit while the web service is starting.
+	if startErr == nil {
+		for i, svc := range order {
+			if !results[i].Ready || svc.Kind != "worker" {
+				continue
+			}
+			for _, peer := range peers[i] {
+				if _, err := r.confirmStillRunning(ctx, svc, peer.id); err != nil {
+					detail := r.lastLogLines(ctx, peer.id)
+					results[i].Ready, results[i].State, results[i].Detail = false, "exited", detail
+					if err := finish(i, r.explainStop(ctx, spec.EnvID, svc, peer, detail, err)); err != nil && startErr == nil {
+						startErr = err
+					}
+					break
+				}
+			}
+		}
+	}
 	// Assembled in the dependency order, as the serial start did, so the list
 	// says the same thing whichever way the services raced. A service that was
 	// never reached is not in it, because nothing was started for it.

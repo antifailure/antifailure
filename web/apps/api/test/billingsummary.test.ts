@@ -183,7 +183,7 @@ describe('one organization s billing summary', { skip: hasDatabase ? false : 'no
     // Revocation is three columns or none. Two of them is refused by
     // entitlement_overrides_revocation, which is this migration's own rule that
     // a withdrawal must say who and why, exactly as a grant must.
-    await grant('retentionDays', {
+    await grant('goldens', {
       revoked_at: new Date('2026-02-01T00:00:00.000Z'),
       revoked_by_label: 'an operator',
       revoked_reason: 'withdrawn',
@@ -201,7 +201,7 @@ describe('one organization s billing summary', { skip: hasDatabase ? false : 'no
 
     const s = await summary(org.orgId)
     const features = s!.overrides.map((o) => o.feature)
-    assert.ok(!features.includes('retentionDays'), 'a revoked grant is still being reported')
+    assert.ok(!features.includes('goldens'), 'a revoked grant is still being reported')
     assert.ok(!features.includes('apiRateMultiplier'), 'an expired grant is still being reported')
     // The live one from the previous test is still there, so this is not
     // passing by reporting nothing at all.

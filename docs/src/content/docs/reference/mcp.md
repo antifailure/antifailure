@@ -741,7 +741,7 @@ Shows how personal data is masked, without changing any data. Choose with
 
 | `question` | What it answers |
 | --- | --- |
-| `plan` | What masking would do to each column, and which columns no rule covers. Those columns would be copied unmasked. |
+| `plan` | What masking would do to each column. It lists columns without a rule and counts how many would be copied unchanged. |
 | `sample` | Whether the rules change a few real rows. It fails when a sampled column kept its value. |
 | `verify` | Whether anything in the data still looks real. A column it could not read makes the result `INCONCLUSIVE`. |
 | `cross_store` | Whether one person gets the same fake identity in every database you declare. |
@@ -757,7 +757,9 @@ found.
 ### `apply_data_masking`
 
 **This cannot be undone.** It overwrites the data in this environment with masked
-values. It does not change production.
+values. It does not change production. It refuses a branch made from an
+already masked copy. Use `inspect_data_masking` to try rules and
+`af golden refresh` to make a fresh copy.
 
 It needs `acknowledge_irreversible`, which has exactly one accepted value. If the
 plan has unresolved problems, the call is refused and nothing is written. It

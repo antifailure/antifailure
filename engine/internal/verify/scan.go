@@ -17,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/antifailure/antifailure/engine/internal/personas"
 )
 
 // Verification reads back every column of every table and looks for anything
@@ -177,6 +179,12 @@ type Report struct {
 	// Kept names the columns that hold what production holds and are not plainly
 	// harmless.
 	Kept []KeptColumn `json:"kept,omitempty"`
+	// Applied records the original decisions, before the scan reads the replacements.
+	// See PackApplied.
+	Applied string `json:"applied,omitempty"`
+	// Sessions says which tables that hold sign ins were emptied before this golden
+	// was published, and which were left. Nil for one made before that was done.
+	Sessions *personas.EmptiedSessions `json:"sessions,omitempty"`
 }
 
 // ReplacedKeys says how many different keys inside the JSON of a column were replaced,
@@ -234,6 +242,19 @@ func (r Report) CoverageRecorded() bool {
 // cannot read a column is a scan whose answer is "I do not know", and the whole
 // design of this package is that not knowing fails rather than passes.
 func (r Report) Clean() bool { return len(r.Findings) == 0 && len(r.Skipped) == 0 }
+
+// NothingToScan explains an empty sample. A refusal always takes precedence.
+func (r Report) NothingToScan() string {
+	switch {
+	case !r.Clean():
+		return ""
+	case r.Columns == 0:
+		return "Nothing to scan. The database copy has no text columns."
+	case r.RowsSampled == 0:
+		return "Nothing to scan. No rows were read from the text columns."
+	}
+	return ""
+}
 
 // DefaultSampleSize is how many rows per column are read.
 //

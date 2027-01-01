@@ -63,10 +63,12 @@ type PolicyKey string
 // added here without a reader is a key that does nothing, which is the shape
 // this repository keeps shipping by accident.
 type Policy struct {
-	LockWarnMS       float64
-	LockFailMS       float64
-	MigrationFailed  Level
-	MigrationRewrite Level
+	ExplicitMigrationLint    bool
+	ExplicitMigrationRewrite bool
+	LockWarnMS               float64
+	LockFailMS               float64
+	MigrationFailed          Level
+	MigrationRewrite         Level
 	// RollingCompatibility is the previous release breaking on the migrated
 	// database.
 	RollingCompatibility Level
@@ -135,7 +137,7 @@ type Policy struct {
 	// project learns to ignore both.
 	ChaosUnverified Level
 	// UI is what a defect in the interface does to the check when the change can
-	// reach it. One it cannot reach was there before, and is a warning.
+	// reach it. One it cannot reach is a warning without a comparison.
 	UI Level
 	// ServiceCrash is a service that ended by itself or logged a crash while
 	// the environment was in use. What the base does as well is a warning.
@@ -231,6 +233,8 @@ func Configure(in *schema.Policy) Policy {
 			*dst = l
 		}
 	}
+	p.ExplicitMigrationLint = in.MigrationLint != "" && !in.DefaultMigrationLint
+	p.ExplicitMigrationRewrite = in.MigrationRewrite != "" && !in.DefaultMigrationRewrite
 	set(&p.MigrationFailed, in.MigrationFailed)
 	set(&p.MigrationRewrite, in.MigrationRewrite)
 	set(&p.RollingCompatibility, in.RollingCompatibility)
@@ -345,6 +349,9 @@ type Finding struct {
 	// and not something that was looked at and is wrong. The report then never
 	// says ready to merge, at any level.
 	NotChecked bool `json:"not_checked,omitempty"`
+	// Older says the target branch showed the same problem in this run.
+	// Keep it in the report without counting it against the change.
+	Older bool `json:"older,omitempty"`
 	// NewHere says that this run measured the base branch too, and that the base did
 	// not do this. The history of the checks knows a finding by its rule and place
 	// only, so it takes another crash of the same service for this one. Such a
@@ -368,6 +375,8 @@ type Finding struct {
 	Quoted string `json:",omitempty"`
 	// Fix is what to write instead, when there is something to write.
 	Fix string
+	// FixLine is a literal line to copy after the instructions in Fix.
+	FixLine string `json:",omitempty"`
 	// Count is how many things this finding covers: hosts, resources,
 	// thresholds. It is on the finding rather than recomputed from Where,
 	// because the error code that names the exit needs it and splitting a
@@ -393,28 +402,31 @@ func findingRank(l Level) int {
 	}
 }
 
-// Counts returns how many findings sit at each level.
+// Counts returns how many findings at each level count towards the verdict.
 func (r Run) Counts() (fail, warn int) {
 	for _, f := range r.Findings {
 		switch f.Level {
 		case LevelFail:
 			fail++
 		case LevelWarn:
-			warn++
+			if !f.Older {
+				warn++
+			}
 		}
 	}
 	return fail, warn
 }
 
-// Worst returns the highest ranked finding, or false when there is none worth
-// reporting. It is what names the exit code.
+// Worst names the exit code, so it considers only findings that count. At one level,
+// what was found wrong comes before what nobody could tell.
 func (r Run) Worst() (Finding, bool) {
 	best, found := Finding{}, false
 	for _, f := range r.Findings {
-		if f.Level == LevelIgnore {
+		if f.Level == LevelIgnore || f.Level == LevelWarn && f.Older {
 			continue
 		}
-		if !found || findingRank(f.Level) < findingRank(best.Level) {
+		if !found || findingRank(f.Level) < findingRank(best.Level) ||
+			f.Level == best.Level && couldNotLook(best) && !couldNotLook(f) {
 			best, found = f, true
 		}
 	}

@@ -129,6 +129,7 @@ func normalize(m *schema.Manifest, root string) {
 	for i := range m.Services {
 		normalizeService(&m.Services[i])
 	}
+	requireAddressedServices(m)
 	normalizeDatabase(m)
 	normalizeDatastores(m)
 	normalizeEgress(m)
@@ -283,6 +284,9 @@ func normalizeService(s *schema.Service) {
 }
 
 func normalizeDatabase(m *schema.Manifest) {
+	if !m.HasPostgres() {
+		return
+	}
 	if m.Database == nil {
 		m.Database = &schema.Database{}
 	}
@@ -381,6 +385,9 @@ func normalizeDatastores(m *schema.Manifest) {
 		d.SourceURLEnv = strings.TrimSpace(d.SourceURLEnv)
 	}
 
+	if !m.HasPostgres() {
+		return
+	}
 	primary := -1
 	for i := range m.Datastores {
 		if m.Datastores[i].Name == schema.PrimaryDatastore {
@@ -509,10 +516,6 @@ func normalizeDesktop(m *schema.Manifest) {
 }
 
 func normalizeWorkflows(m *schema.Manifest) {
-	firstPersona := ""
-	if len(m.Personas) > 0 {
-		firstPersona = m.Personas[0].Name
-	}
 	for i := range m.Workflows {
 		w := &m.Workflows[i]
 		if len(w.Personas) > 0 {
@@ -526,8 +529,8 @@ func normalizeWorkflows(m *schema.Manifest) {
 			if w.Persona == "" {
 				w.Persona = w.Personas[len(w.Personas)-1]
 			}
-		} else if w.Persona == "" {
-			w.Persona = firstPersona
+		} else if w.Persona == "" && len(m.Personas) > 0 {
+			m.DefaultWorkflowPersona(w)
 		}
 		// Filled in rather than left empty, so that every reader downstream
 		// gets a value and none of them has to decide what an absence means.
@@ -638,7 +641,10 @@ func normalizeOracle(m *schema.Manifest) {
 	if o.Database == nil {
 		o.Database = &schema.OracleDatabase{}
 	}
-	setTrue(&o.Database.Enabled)
+	if o.Database.Enabled == nil {
+		enabled := m.HasPostgres()
+		o.Database.Enabled = &enabled
+	}
 	if o.Database.MaxRows == 0 {
 		o.Database.MaxRows = DefaultOracleMaxRows
 	}
@@ -694,20 +700,16 @@ func normalizeExplore(m *schema.Manifest) {
 	}
 }
 
-// DefaultUIDuration is how long the interface is inspected for. Short enough to
-// sit in front of a merge, and spent on what the change touches first.
+// DefaultUIDuration is the target. Page checks may run up to DefaultUILimit.
 const DefaultUIDuration = "3m"
+const DefaultUILimit = "12m"
 
-// normalizeUI fills the block in, because a manifest that says nothing about
-// the interface still has it inspected.
+// normalizeUI leaves duration empty. Even an explicit 3m is a limit.
 func normalizeUI(m *schema.Manifest) {
 	if m.UI == nil {
 		m.UI = &schema.UI{}
 	}
 	setTrue(&m.UI.Enabled)
-	if m.UI.Duration == "" {
-		m.UI.Duration = DefaultUIDuration
-	}
 }
 
 func normalizeFidelity(m *schema.Manifest) {
@@ -829,6 +831,12 @@ func normalizePolicy(m *schema.Manifest) {
 		if *v == "" {
 			*v = def
 		}
+	}
+	if p.MigrationLint == "" {
+		p.DefaultMigrationLint = true
+	}
+	if p.MigrationRewrite == "" {
+		p.DefaultMigrationRewrite = true
 	}
 	level(&p.MigrationFailed, schema.PolicyFail)
 	level(&p.MigrationRewrite, schema.PolicyWarn)
@@ -1091,6 +1099,39 @@ func normalizeAuth(m *schema.Manifest) {
 		}
 		if a.Table.Email == "" {
 			a.Table.Email = "email"
+		}
+	}
+}
+
+// Older drafts can still call a service optional after giving its
+// address to the application. Do not add scheduler edges for URLs:
+// two services can call each other after both have started.
+func requireAddressedServices(m *schema.Manifest) {
+	byName := map[string]*schema.Service{}
+	var todo []string
+	for i := range m.Services {
+		s := &m.Services[i]
+		byName[s.Name] = s
+		if !s.Optional {
+			for _, v := range s.Env {
+				if host := schema.AddressHost(v.Value); host != "" {
+					todo = append(todo, host)
+				}
+			}
+		}
+	}
+	for len(todo) > 0 {
+		s := byName[todo[0]]
+		todo = todo[1:]
+		if s == nil || !s.Optional {
+			continue
+		}
+		s.Optional = false
+		todo = append(todo, s.DependsOn...)
+		for _, v := range s.Env {
+			if host := schema.AddressHost(v.Value); host != "" {
+				todo = append(todo, host)
+			}
 		}
 	}
 }

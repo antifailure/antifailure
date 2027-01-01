@@ -1135,11 +1135,12 @@ policy:
   # This is an availability smoke with no timing baseline. An observed error
   # rate breach must fail dogfood rather than leave a warning beside success.
   load_regression: fail
-  # The search for leaked keys only warns about these four, or ignores them, for
-  # a project that has not chosen. The check it replaces here failed on all four.
+  # The search for leaked keys only warns about these five, or ignores them, for
+  # a project that has not chosen. The check it replaces here failed on all of them.
   security:
     security.secret_exposure.private_key_in_test: fail
     security.secret_exposure.in_untouched_test: fail
+    security.secret_exposure.private_key_untouched: fail
     security.secret_exposure.public_identifier: fail
     security.secret_exposure.not_checked: fail
 
@@ -1268,6 +1269,18 @@ infrastructure:
 # The longer walks end by themselves, so a fast machine does not take the 24.
 ui:
   duration: 24m
+
+# The code review reads this file when it has room, and it is larger than one call to
+# the model may be. When it finds no room, the review may go without it: the test
+# TestTheGeneratedFileIsWhatTheGeneratorMakes in tools/proxysrc makes the file again and
+# compares every byte, so nothing can stand in it that is not in the sources it is made
+# from, and those are reviewed as the files they are. The required check "engine" runs
+# that test. If the test goes, this entry goes too.
+change:
+  rules:
+    - path: engine/internal/proxyimage/sources.gen.go
+      surface: dependency
+      note: packaged by tools/proxysrc, whose test compares the whole file
 
 github:
   mode: actions

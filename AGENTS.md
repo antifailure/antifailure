@@ -21,6 +21,7 @@ before the change merges. The program is called `af`. A test checks every path a
 | `ee/` | The enterprise edition, under its own license. Nothing outside `ee/` may import it. |
 | `tools/` | The checks and generators. The comment at the top of each main.go says what it does. |
 | `deploy/`, `infra/` | How the hosted control plane is built, deployed and configured. |
+| `.changes/` | Old release notes, frozen, for the changelog page. `.ignore` keeps them and the largest generated files out of searches. |
 
 ## Ten common jobs
 

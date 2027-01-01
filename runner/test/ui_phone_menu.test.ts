@@ -5,16 +5,22 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chromium, type Browser } from 'playwright';
+import { ranOut } from '../src/ui/control.ts';
 import { goTo } from '../src/ui/map.ts';
 
 const LINKS = '<a href="/">Home</a> <a href="/runs">Runs</a>';
 const LOOK = '<style>nav.side{display:block} .burger{display:none} @media (max-width:600px){nav.side{display:none} .burger{display:inline-block}}</style>';
 const toggle = `const m=document.getElementById('m');m.hidden=!m.hidden;this.setAttribute('aria-expanded',String(!m.hidden))`;
+// The page is busy from the moment its menu button is about to be pressed.
+const busy = (ms: number) => `<header><button class=burger aria-expanded=false aria-controls=m onclick="${toggle}">Menu</button></header><nav id=m hidden>${LINKS}</nav>
+  <script>const o=new MutationObserver(()=>{o.disconnect();setTimeout(()=>{const t=Date.now();while(Date.now()-t<${ms});},0)});o.observe(document.querySelector('.burger'),{attributes:true,attributeFilter:['data-af-at']})</script>`;
 const menus: Record<string, string> = {
   named: `<button class=burger onclick="document.getElementById('m').hidden=false">Open the menu</button><div id=m hidden>${LINKS}</div>`,
   // Three lines and no word, after one that opens something else.
   drawn: `<header><button class=burger aria-expanded=false aria-label="Notifications" onclick="void 0">!</button>
     <button class=burger aria-expanded=false aria-controls=m aria-label="Toggle" onclick="${toggle}">=</button></header><nav id=m hidden>${LINKS}</nav>`,
+  slow: busy(4_000),
+  stuck: busy(13_500),
   none: '<button class=burger>Help</button>',
   // Each is about a menu, and pressing one changes it.
   harmful: ['Delete menu', 'Publish menu', 'Remove from menu'].map((n) => `<header><button type=button class=burger onclick="fetch('/pressed',{method:'POST'})">${n}</button></header>`).join(''),
@@ -50,6 +56,12 @@ test('a page is reached on a phone through the menu its link is in', async () =>
 });
 test('a menu that has no word on it is opened too', async () => {
   assert.equal(await walk('drawn', 390), true);
+});
+test('a menu that opens slowly is waited for', async () => {
+  assert.equal(await walk('slow', 390), true);
+});
+test('a menu that did not open in time is said to be late, and no link to be missing', async () => {
+  await assert.rejects(walk('stuck', 390), (e: Error) => ranOut(e) && !/is not on the page/.test(e.message));
 });
 test('on a laptop nothing is opened, since the link is there', async () => {
   assert.equal(await walk('named', 1280), true);

@@ -2,8 +2,8 @@
 #
 # A manifest of its own beside the one at the root, because together they do not
 # fit on one machine: the suites took 27 minutes and the environment's checks were
-# cut off at 40. The job "dogfood, our own test suites" in dogfood.yml runs this
-# one, at the same time as the other:
+# cut off at 40. The job "dogfood, our own test suites" in dogfood-suites.yml runs this
+# one:
 #
 #   bin/af -C tools/dogfood/suites ci --report suites-report.md
 #
@@ -16,8 +16,9 @@ checks:
   - name: runner-tests
     description: The runner's own test suite passes.
     command: ./runner.sh
-    # The limit ci.yml gives the same suite.
-    timeout: 25m
+    # ci.yml runs the same tests in parts. Here they run in one piece, which took between
+    # 36 and 39 minutes.
+    timeout: 50m
 
   - name: control-plane-tests
     description: The tests of the control plane and its packages pass, against a real Postgres.
@@ -29,6 +30,11 @@ checks:
     description: The enterprise module's own tests pass, against a real Postgres.
     command: ./enterprise.sh
     timeout: 20m
+
+  - name: enterprise-web
+    description: The enterprise web packages pass their tests, and the community ones do not use them.
+    command: ./enterprise-web.sh
+    timeout: 15m
 
   - name: website-tests
     description: The website and its API pass their tests, and no link on the built site is broken.
@@ -43,6 +49,7 @@ checks:
   - name: gate-tests
     description: The gates' own tests pass.
     command: ./gates.sh
+    env: [PLANTED_BUG]
     timeout: 10m
 
   - name: edition-boundary
@@ -54,3 +61,8 @@ checks:
     description: The console's own unit tests pass.
     command: ./console.sh
     timeout: 5m
+
+# A pull request from a fork runs too, for the reasons given at fork_policy in the
+# manifest at the root. The two change together.
+github:
+  fork_policy: always

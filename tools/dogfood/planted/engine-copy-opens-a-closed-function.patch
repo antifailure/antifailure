@@ -1,0 +1,15 @@
+A function that production closed to everybody can be called by every role in the copy, so a missing right is not noticed.
+
+diff --git a/engine/internal/db/pgcopy/grants.go b/engine/internal/db/pgcopy/grants.go
+index 85862ee70..d3c32a632 100644
+--- a/engine/internal/db/pgcopy/grants.go
++++ b/engine/internal/db/pgcopy/grants.go
+@@ -242,7 +242,7 @@ func requiredGrants(ctx context.Context, conn secrets.Value, names, excludeSchem
+ 			SELECT h.kind, h.schema, h.name, h.col, h.sig, h.target, h.privilege_type,
+ 			       coalesce(r.rolname, 'PUBLIC'), h.is_grantable, h.reset
+ 			FROM held h
+-			LEFT JOIN pg_roles r ON r.oid = h.grantee
++			JOIN pg_roles r ON r.oid = h.grantee
+ 			WHERE (h.grantee = 0 OR r.rolname = ANY ($2::text[]))
+ 			  AND h.target IS NOT NULL
+ 			ORDER BY h.ord, h.kind, h.schema, h.name, h.col, h.sig, r.rolname, h.privilege_type`,

@@ -46,6 +46,12 @@ export const ROLE_PERMISSIONS: Record<string, readonly string[]> = {
   viewer: ["environments.view", "audit.read", "account.close", "workloads.view"],
 };
 
+/** The roles this person can give, and whose holders they can change: none that can do more than their own. */
+export function rolesToGive(role: string | null | undefined): string[] {
+  return Object.keys(ROLE_PERMISSIONS).filter((one) =>
+    ROLE_PERMISSIONS[one].every((permission) => may(role, permission)));
+}
+
 export function may(role: string | null | undefined, permission: string): boolean {
   return (ROLE_PERMISSIONS[role ?? ""] ?? []).includes(permission);
 }

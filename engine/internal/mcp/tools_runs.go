@@ -69,7 +69,7 @@ func newGetRunTool(p *Project, store *Store, last readLastCheck) *Tool {
 			id, _ := args["run_id"].(string)
 			cursor, _ := args["evidence_cursor"].(string)
 			if id == "" {
-				return lastCheckResult(ctx, last)
+				return lastCheckResult(ctx, last, cursor)
 			}
 
 			run, fault := store.Get(ctx, call.Caller, p.ID, id)

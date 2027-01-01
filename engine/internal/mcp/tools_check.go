@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -174,7 +176,7 @@ func runCheckChange(
 
 // foundNothing reports a run that has nothing to say beside its error.
 func foundNothing(run report.Run) bool {
-	return len(run.Workflows)+len(run.Checks)+len(run.Invariants)+len(run.Findings) == 0
+	return run.Stopped == "" && len(run.Workflows)+len(run.Checks)+len(run.Invariants)+len(run.Findings) == 0
 }
 
 // describeChange turns the report into the short answer, and into the engine
@@ -237,6 +239,16 @@ func describeChange(run report.Run, stopped error) (string, *ResultBody) {
 		answer.URL = localURL(run.URL)
 	}
 	answer.Next = nextAfterCheck(answer, findings)
+	if said.MayMerge == report.MayMergeUnknown {
+		for _, f := range run.Findings {
+			if stop := insights.InterruptionFor(f.Title); f.NotChecked && stop != "" {
+				_, fix := stop.Advice()
+				answer.Why = f.Title
+				answer.Next = append([]string{fix}, answer.Next...)
+				break
+			}
+		}
+	}
 	switch {
 	case strings.HasPrefix(run.Skipped, report.NothingNeeded):
 		answer.Next = []string{"Tell the person that this change needed no check and that nothing was checked. Do not report this as a pass."}
@@ -308,7 +320,9 @@ func nextAfterCheck(a changeAnswer, findings FindingPage) []string {
 	switch a.MayMerge {
 	case report.MayMergeYes:
 		next = append(next, "Nothing here stops the merge.")
-		if findings.Total > 0 {
+		if len(findings.more) > 0 || slices.ContainsFunc(findings.Items, func(f Finding) bool { return f.Older }) {
+			next = append(next, "Read the findings. Those marked older were also on the target branch.")
+		} else if findings.Total > 0 {
 			next = append(next, "Read the warnings in findings.")
 		}
 	case report.MayMergeNo:
@@ -366,7 +380,7 @@ func changeFindings(run report.Run) FindingPage {
 	for _, f := range run.Findings {
 		text := checkFindingText(f)
 		in = append(in, report.Finding{
-			Rule: checkedRule(f.Rule), Level: checkedLevel(f.Level), Count: f.Count, NotChecked: f.NotChecked,
+			Rule: checkedRule(f.Rule), Level: checkedLevel(f.Level), Count: f.Count, NotChecked: f.NotChecked, Older: f.Older,
 			Title: text.says, Fix: text.do, Where: placeOf(f.Rule, f.Where), Detail: faultDetail(f, exitOf(f, run.Checks)),
 		})
 	}

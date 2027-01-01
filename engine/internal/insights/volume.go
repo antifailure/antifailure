@@ -46,6 +46,56 @@ type Extrapolation struct {
 	Sentence string `json:"sentence"`
 }
 
+// sourceRows checks the snapshot even for locks too short to extrapolate.
+// The sampler has no schema names. Two tables with one name prove nothing.
+func (target *Target) sourceRows(r *Rehearsal, profile *volume.Profile) map[string]int64 {
+	if !target.FullSource || len(target.Set.shipped) != 0 || r.values == nil {
+		return nil
+	}
+	before := r.values.was
+	if before == nil || before.busy {
+		return nil
+	}
+	locked := make(map[string]bool)
+	for _, l := range r.Locks {
+		locked[l.Table] = true
+	}
+	rows := make(map[string]int64)
+	seen := make(map[string]bool)
+	for _, t := range before.tables {
+		if !locked[t.name] {
+			continue
+		}
+		if seen[t.name] {
+			delete(rows, t.name)
+			continue
+		}
+		seen[t.name] = true
+		if !t.counted || t.count <= 0 || t.partition {
+			continue
+		}
+		if profile != nil {
+			table, why := profile.FindRelname(t.name)
+			if why != "" || table.Name != t.schema+"."+t.name || table.Rows <= 0 || table.Rows > t.count {
+				continue
+			}
+		}
+		rows[t.name] = t.count
+	}
+	// One count before all the files cannot describe a table that a file
+	// emptied or replaced. Include cascades, even if it was filled again.
+	for _, st := range r.Statements {
+		words := tokens(st.raw)
+		if words.start("TRUNCATE") || words.start("DROP", "TABLE") || words.start("DELETE") ||
+			words.start("MERGE") || words.start("WITH") && words.has("DELETE") {
+			for _, name := range st.FileTables {
+				delete(rows, name)
+			}
+		}
+	}
+	return rows
+}
+
 // Extrapolate states what the rehearsal's lock timings would be at
 // production's row counts.
 //

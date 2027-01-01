@@ -108,6 +108,7 @@ type sampler struct {
 	// waits looks at the same moments for who has to wait.
 	waits *waitLog
 
+	fileTables map[string]bool
 	// file is when the newest migration file began, with waited as it was then, and
 	// longest how long one file ran without its waits.
 	file       time.Time
@@ -226,6 +227,29 @@ func (s *sampler) nextFile() {
 		s.longest = max(s.longest, now.Sub(s.file)-(s.waited-s.waitedThen))
 	}
 	s.file, s.waitedThen = now, s.waited
+	s.fileTables = make(map[string]bool)
+}
+
+// noteTable runs with the sampler locked. The lock query also sees indexes.
+// The wait log knows which tables were there before the change.
+func (s *sampler) noteTable(table string) {
+	if s.fileTables != nil && s.waits != nil {
+		if _, exists := s.waits.before[table]; exists {
+			s.fileTables[table] = true
+		}
+	}
+}
+
+// tablesInFile takes a snapshot before the sampler moves on to the next file.
+func (s *sampler) tablesInFile() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var names []string
+	for name := range s.fileTables {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // longestFile is how long the longest migration file ran.
@@ -488,6 +512,7 @@ func (s *sampler) sample(ctx context.Context, periodic bool) bool {
 		return false
 	}
 	for _, l := range seen {
+		s.noteTable(l.table)
 		hold, ok := s.holds[l.table]
 		if !ok {
 			hold = &LockHold{Table: l.table}

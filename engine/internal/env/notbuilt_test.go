@@ -229,3 +229,26 @@ func TestOptionalMissingCodeCannotProveAPass(t *testing.T) {
 	o.markNotBuilt(report, []provider.RunningService{{Name: "web", Kind: "web", URL: "http://web.test"}, {Name: "side", State: provider.NotStarted}})
 	require.Equal(t, 1, report.Unverified)
 }
+
+func TestHelperCoverage(t *testing.T) {
+	for _, state := range []string{"running", provider.NotStarted} {
+		t.Run(state, func(t *testing.T) {
+			o := &Orchestrator{opts: Options{Root: shopRepo(t, nil), Manifest: &schema.Manifest{
+				Services:  []schema.Service{builtFrom("web", schema.ServiceWeb, ""), builtFrom("jobs", schema.ServiceWorker, "")},
+				Workflows: []schema.Workflow{{Name: "home"}},
+			}}}
+			report := passingReport("home")
+			o.markNotBuilt(report, []provider.RunningService{
+				{Name: "jobs", Kind: "worker", State: state},
+				{Name: "web", Kind: "web", URL: "http://web.test", State: "running"},
+			})
+			require.Equal(t, 1, report.Passed)
+			if state == provider.NotStarted {
+				require.Contains(t, strings.Join(report.Notes, " "), "jobs did not start")
+				require.Contains(t, strings.Join(report.Notes, " "), "not checked")
+			} else {
+				require.Empty(t, report.Notes)
+			}
+		})
+	}
+}

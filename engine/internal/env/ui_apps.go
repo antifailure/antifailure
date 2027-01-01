@@ -25,7 +25,9 @@ import (
 // the outside world is still compared like with like. The base is never inspected,
 // and what an inspection asks for is read after that comparison is made.
 func (o *Orchestrator) inspectApps(
-	ctx context.Context, inspect func(ctx context.Context, service string, routes []coverage.Route) (*uiinspect.Report, error),
+	ctx context.Context, inspect func(ctx context.Context, service string, routes []coverage.Route, services int) (*uiinspect.Report, error),
+	askBefore func(ctx context.Context, service string, routes []coverage.Route, rep *uiinspect.Report, blocking []int),
+	askRefused func(ctx context.Context, service string, routes []coverage.Route, rep *uiinspect.Report, taken []int),
 ) (*uiinspect.Report, []report.Finding, error) {
 	inv := coverage.Enumerate(o.opts.Root, o.opts.Manifest, coverage.DefaultDetectors()...)
 	files, read := o.changedPaths(ctx, len(o.opts.Manifest.Services) > 1)
@@ -33,10 +35,23 @@ func (o *Orchestrator) inspectApps(
 	if len(apps) == 0 {
 		apps = []uiinspect.App{{Open: true}}
 	}
+	type inspected struct {
+		service string
+		routes  []coverage.Route
+		rep     *uiinspect.Report
+		err     error
+	}
+	var all []inspected
 	var reps []*uiinspect.Report
 	var findings []report.Finding
 	var errs []error
 	var closed []string
+	services := 0
+	for _, app := range apps {
+		if app.Open {
+			services++
+		}
+	}
 	policy := report.Configure(o.opts.Manifest.Policy)
 	for _, app := range apps {
 		if !app.Open {
@@ -54,7 +69,7 @@ func (o *Orchestrator) inspectApps(
 		if service == inv.Opened {
 			service = ""
 		}
-		rep, err := inspect(ctx, service, inv.RoutesOf(app.Service))
+		rep, err := inspect(ctx, service, inv.RoutesOf(app.Service), services)
 		if rep != nil && rep.Verdict == "skipped" && app.Unlisted && len(rep.Findings) == 0 {
 			closed = append(closed, fmt.Sprintf("The pages of %s were not opened: %s.", app.Service, uiinspect.AnswersData))
 			continue
@@ -65,14 +80,33 @@ func (o *Orchestrator) inspectApps(
 		// Once, here, so that a terminal, a pull request and an agent asking over
 		// MCP are all handed the same clean words.
 		rep.Redact(o.hide)
-		found := uiinspect.Findings(rep, o.opts.Manifest.UI, policy)
+		// Only what would fail the check is worth asking the target branch about.
+		if blocking := uiinspect.Blocking(rep, o.opts.Manifest.UI, policy); len(blocking) > 0 && askBefore != nil {
+			askBefore(ctx, service, inv.RoutesOf(app.Service), rep, blocking)
+		}
+		all = append(all, inspected{service, inv.RoutesOf(app.Service), rep, err})
+	}
+	// After the questions of every service, so that nothing here can cost one of them its
+	// answer.
+	if askRefused != nil {
+		asking, done, ok := refusedContext(ctx)
+		for _, a := range all {
+			if taken := uiinspect.Takable(a.rep, o.opts.Manifest.UI, policy); ok && len(taken) > 0 {
+				askRefused(asking, a.service, a.routes, a.rep, taken)
+			}
+		}
+		done()
+	}
+	for _, a := range all {
+		found := uiinspect.Findings(a.rep, o.opts.Manifest.UI, policy)
 		for i := range found {
-			found[i].Title = uiinspect.TitleIn(service, found[i].Title)
+			found[i].Title = uiinspect.TitleIn(a.service, found[i].Title)
 		}
-		if service != "" && err != nil {
-			err = fmt.Errorf("%s: %w", service, err)
+		err := a.err
+		if a.service != "" && err != nil {
+			err = fmt.Errorf("%s: %w", a.service, err)
 		}
-		reps, findings, errs = append(reps, rep), append(findings, found...), append(errs, err)
+		reps, findings, errs = append(reps, a.rep), append(findings, found...), append(errs, err)
 	}
 	joined := uiinspect.Join(reps)
 	if joined != nil {

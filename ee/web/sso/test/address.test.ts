@@ -191,7 +191,7 @@ for (const installation of installations) {
       })
 
       it('spends a recovery code and audits the address the trusted proxy saw', async () => {
-        const issued = await issueSession(h.pool, h.clock, { userId: org.ownerUserId, orgId: null })
+        const issued = await issueSession(h.pool, h.clock, { userId: org.ownerUserId, orgId: null, method: 'github' })
 
         const response = await h.request('/sso/break-glass', {
           method: 'POST',

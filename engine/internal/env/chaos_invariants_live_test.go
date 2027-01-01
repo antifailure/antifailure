@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"strconv"
 	"testing"
@@ -133,12 +132,15 @@ func chaosInvDatabase(t *testing.T, cli *client.Client, envID string) string {
 	require.NoError(t, err)
 	port := l.Addr().(*net.TCPAddr).Port
 	require.NoError(t, l.Close())
+	port, err = dockerutil.NewPortAllocator(port, cli.ContainerList).Free(ctx)
+	require.NoError(t, err)
 
+	labels := dockerutil.Managed("branch", envID, time.Now())
 	hostPort := network.MustParsePort("5432/tcp")
 	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:  chaosInvImage,
-			Labels: dockerutil.Managed("branch", envID, time.Now()),
+			Labels: labels,
 			Env: []string{
 				"POSTGRES_PASSWORD=" + chaosInvPass,
 				"POSTGRES_USER=" + chaosInvUser,
@@ -154,9 +156,7 @@ func chaosInvDatabase(t *testing.T, cli *client.Client, envID string) string {
 			Cmd:        []string{chaosInvOnce},
 		},
 		HostConfig: &container.HostConfig{
-			PortBindings: network.PortMap{hostPort: []network.PortBinding{{
-				HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(port),
-			}}},
+			PortBindings:  dockerutil.LoopbackBinding(labels, hostPort, port),
 			RestartPolicy: container.RestartPolicy{Name: "no"},
 			ShmSize:       256 << 20,
 		},

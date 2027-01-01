@@ -181,7 +181,7 @@ func (f *FileStore) Save(values map[string]string) error {
 	if err := privatefs.WriteFile(tmp, blob); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, f.path); err != nil {
+	if err := privatefs.Replace(tmp, f.path); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}

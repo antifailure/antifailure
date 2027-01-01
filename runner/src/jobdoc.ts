@@ -11,10 +11,12 @@ import type { ResolvedDiversity } from './personality.ts';
 import type { Goal } from './explore.ts';
 import type { UIJobDoc } from './ui/types.ts';
 import type { AccessObjectDoc } from './access.ts';
+import type { OthersDoc } from './others.ts';
 import type { GateDoc } from './gate.ts';
 import type { Surface } from './drivers/driver.ts';
 import type { TerminalWorkflow } from './drivers/terminal.ts';
 import type { DesktopApp } from './drivers/desktop.ts';
+import type { PagesDoc } from './pages/read.ts';
 
 export interface JobDocument {
   readonly base_url: string;
@@ -52,6 +54,10 @@ export interface JobDocument {
    *  arrives as null or is absent, and either means no access probing, which is
    *  every run that has not declared access fixtures. */
   readonly accessProbes?: readonly AccessObjectDoc[] | null;
+  /** pages asks what the pages of this copy say. */
+  readonly pages?: PagesDoc | null;
+  /** others asks for the first user's addresses to be opened as somebody else. */
+  readonly others?: OthersDoc | null;
   /** af is the path to the engine binary, used to read the inbox. Absent
    *  means no inbox, and a workflow needing one is blocked rather than
    *  failed. */

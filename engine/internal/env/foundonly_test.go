@@ -135,7 +135,10 @@ func (f *guardFixture) requireNamed(t *testing.T, name string) {
 type emptied struct{ provider.Database }
 
 func (emptied) Inventory(context.Context) ([]provider.Resource, error) { return nil, nil }
-func (emptied) Destroy(context.Context, provider.Branch) error         { return nil }
+func (emptied) BranchByRef(context.Context, provider.Branch, string) (provider.BranchState, error) {
+	return provider.BranchState{}, nil
+}
+func (emptied) Destroy(context.Context, provider.Branch) error { return nil }
 
 // cancelledDB is a run that is cancelled while its provider makes the database.
 type cancelledDB struct {

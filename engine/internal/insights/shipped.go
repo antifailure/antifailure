@@ -182,3 +182,9 @@ func (s MigrationSet) clashNote(applied map[string]bool) string {
 	}
 	return ""
 }
+
+func (t *Target) shippedFailure(err error) *Rehearsal {
+	r := &Rehearsal{Tool: t.Set.Tool, Applier: t.Applier.Name(), Pending: t.Set.Pending(nil)}
+	r.stop(err)
+	return r
+}

@@ -129,6 +129,42 @@ func TestCI_ALeakedKeyIsReportedWhenTheEnvironmentCannotStart(t *testing.T) {
 	require.Contains(t, printed, run.Stopped, "the reason the environment stopped is still printed")
 }
 
+// The code reviewer is not shown a file made to hold secrets, because this check reads
+// it. So it has to, when the change brings such a file.
+func TestCI_AKeyInAFileMadeToHoldSecretsIsFoundInAChange(t *testing.T) {
+	dir := t.TempDir()
+	for _, step := range []struct{ name, body string }{
+		{"antifailure.yaml", "version: 1\nname: shop\nchecks:\n  - name: unit\n    command: \"true\"\n"},
+		{".env.production", "A=1\nTOKEN=gh" + "p_" + plantedSecret + "\n"},
+	} {
+		if step.name == "antifailure.yaml" {
+			out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", "main").CombinedOutput()
+			require.NoError(t, err, string(out))
+		} else {
+			out, err := exec.Command("git", "-C", dir, "checkout", "-qb", "change").CombinedOutput()
+			require.NoError(t, err, string(out))
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, step.name), []byte(step.body), 0o600))
+		for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", step.name}} {
+			out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+			require.NoError(t, err, string(out))
+		}
+	}
+	js := filepath.Join(t.TempDir(), "report.json")
+	var out bytes.Buffer
+	code := Execute(context.Background(), []string{"ci", "--report-json", js}, Options{
+		Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
+		Getenv: func(k string) string { return map[string]string{"GITHUB_BASE_REF": "main"}[k] },
+		Clock:  clock.New(), WorkDir: dir,
+	})
+	raw, err := os.ReadFile(js)
+	require.NoError(t, err, out.String())
+	var run report.Run
+	require.NoError(t, json.Unmarshal(raw, &run))
+	require.Equal(t, []string{".env.production:2"}, leaked(run))
+	require.Equal(t, int(aferrors.ExitVerification), code)
+}
+
 // Which files a change touches is read from git, on a real branch: a mark in one
 // of them is a warning that somebody has to look at, and one anywhere else is a
 // note.
@@ -327,6 +363,52 @@ func TestCI_AnOldKeyInATestIsAWarningOnlyInAPullRequestIntoTheDefaultBranch(t *t
 	git("checkout", "-q", "change")
 	require.Len(t, strings.Fields(git("merge-base", "--all", tip, "HEAD")), 2, "otherwise it shows nothing")
 	require.Equal(t, fails, rules(into("main", tip)), "it depends on which commit is counted from")
+}
+
+// A server that is there for tests often has a private key in its settings. Nothing in
+// that key says whether it is used, and it used to stop every change, a harmless one as well.
+func TestAfTest_APrivateKeyThatWasThereBeforeIsAWarning(t *testing.T) {
+	const manifest = "version: 1\nname: shop\nchecks:\n  - name: unit\n    command: \"true\"\n"
+	key := "-----BEGIN " + "PRIVATE KEY-----\n" + strings.Repeat(plantedSecret, 4) + "\n-----END " + "PRIVATE KEY-----\n"
+	base := map[string]string{"antifailure.yaml": manifest, "lib.js": "x\n", "oidc/settings.pem": key, "README.md": "# r\n"}
+	ci := map[string]string{"CI": "true"}
+	for name, c := range map[string]struct {
+		change map[string]*string
+		env    map[string]string
+		ready  bool
+		onMain bool
+	}{
+		"another file changed":      {map[string]*string{"lib.js": to("y\n")}, nil, true, false},
+		"the key's file changed":    {map[string]*string{"oidc/settings.pem": to(key + "\n")}, nil, false, false},
+		"the change brings a key":   {map[string]*string{"new.pem": to(key)}, nil, false, false},
+		"in CI, of no pull request": {map[string]*string{"lib.js": to("y\n")}, ci, false, false},
+		"committed to main itself":  {map[string]*string{"new.pem": to(key)}, nil, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := changedRepo(t, base, c.change)
+			if c.onMain {
+				out, err := exec.Command("git", "-C", dir, "checkout", "-q", "-B", "main").CombinedOutput()
+				require.NoError(t, err, string(out))
+			}
+			var out bytes.Buffer
+			Execute(context.Background(), []string{"test"}, Options{Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
+				Getenv: func(k string) string {
+					if k == "PATH" {
+						return os.Getenv(k)
+					}
+					return c.env[k]
+				}, Clock: clock.New(), WorkDir: dir})
+			printed := unwrapped(out.String())
+			require.NotContains(t, printed, plantedSecret)
+			if c.ready {
+				require.Contains(t, printed, "Ready to merge")
+				require.Contains(t, printed, "warn A private key is written in a file that this change does not touch.")
+				return
+			}
+			require.Contains(t, printed, "Not ready to merge")
+			require.Contains(t, printed, "fail A live key is written in a file in the repository.")
+		})
+	}
 }
 
 // Whoever opens a pull request can push a tag with the name of its branch. At the

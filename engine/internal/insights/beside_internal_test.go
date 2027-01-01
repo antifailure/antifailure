@@ -55,8 +55,16 @@ func TestCounts_WhatCannotBeCountedIsAnError(t *testing.T) {
 		_, err := after.Since(before)
 		require.ErrorContains(t, err, "dropped some of its query counts", name)
 	}
+	// Nothing was asked before, so no count can go down.
+	fresh, forgot := counts(t, 0), counts(t, 60)
+	fresh.reset, forgot.reset = at(-100), at(30)
+	_, err := forgot.Since(fresh)
+	require.ErrorContains(t, err, "dropped some of its query counts")
+	forgot.reset = fresh.reset
+	_, err = forgot.Since(fresh)
+	require.NoError(t, err, "no query at all is an answer too")
 	hidden := func(calls int64) Query { return Query{Text: "<insufficient privilege>", Calls: calls} }
-	_, err := counts(t, 60, hidden(3), hidden(4)).Since(counts(t, 0, hidden(3), hidden(3)))
+	_, err = counts(t, 60, hidden(3), hidden(4)).Since(counts(t, 0, hidden(3), hidden(3)))
 	require.ErrorContains(t, err, "may not read")
 	w, err := counts(t, 60, hidden(3), Query{Text: "SELECT * FROM a", Calls: 1}).Since(counts(t, 0, hidden(3)))
 	require.NoError(t, err, "whoever made the copy asked that before")

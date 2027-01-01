@@ -163,6 +163,12 @@ login on both sides, so installing the App on that account afterwards **adopts**
 the organization the signup made rather than creating a second one beside it.
 Environments, audit chain and plan survive the step.
 
+Somebody who installs the App for a company instead gets the same result. If they
+administer that GitHub organization and have recorded no repository yet, their
+unused organization becomes the company's. They stay signed in to it, and it keeps
+its plan and its members. If they already use it, the company gets an organization
+of its own.
+
 All three are needed. The allowlist is a closed door, self serve signup is what
 makes an open one lead somewhere, and the installation check is what makes both
 safe.
@@ -318,7 +324,9 @@ knowing before you use it:
 
 A link expires after fourteen days. An invitation stays good after the person
 who sent it has left, because it was authorised when it was sent, and the record
-keeps their name as it was at the time. Accepting adds the account that is
+keeps their name as it was at the time. The exception is an invitation as owner:
+whoever sent it has to be an owner when it is accepted, and otherwise an owner
+has to send a new one. Accepting adds the account that is
 signed in, which is not necessarily the address the invitation was sent to: the
 token is the proof and the address is a label.
 

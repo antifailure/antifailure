@@ -7,12 +7,27 @@ export function saysFailure(text: string): boolean {
   return FAILURE.test(text.replace(/\u2019/g, "'").replace(NOT_FAILURE, ' '));
 }
 
+/** saysItBroke is the part of saysFailure that nobody writes on purpose: something did not
+ *  load, or there was an error. "We couldn't find any" is an answer, and "You can't see
+ *  invoices" is a rule. */
+const BROKE = /\b(?:failed to (?:load|fetch|get|retrieve)|(?:load|fetch)(?:ing)? failed|(?:could ?n[o']t|could not|can(?:no|')t|unable to|did(?: not|n't)) (?:be )?(?:load|fetch|retrieve)(?:ed|d)?|problem (?:loading|fetching)|went wrong|error)\b/i;
+export const saysItBroke = (text: string): boolean => BROKE.test(text.replace(/\u2019/g, "'").replace(NOT_FAILURE, ' '));
+
 /** saysRefused is a page turning down what somebody entered, which is not the
  *  application failing: the person is asked to change something. */
 const REFUSED = /\b(?:invalid|not (?:valid|allowed|right|correct|recogni[sz]ed)|incorrect|must (?:be|begin|start|contain|have|only|not)|only (?:letters|numbers|digits)|is required|please (?:enter|provide|check|use)|does ?n[o']t match|do not match|don't match|unsupported characters?)\b/i;
 export function saysRefused(text: string): boolean {
   const t = text.replace(/\u2019/g, "'");
   return REFUSED.test(t) || saysFailure(t);
+}
+
+/** LENGTH is a refusal in the words of a single field. */
+const LENGTH = /\b(?:(?:enter|provide|use|choose|type|give|specify|select) (?:a |an |your |the )?(?:valid|real|correct)|too (?:short|long|small|large|low|high|many characters)|at (?:least|most) \d+|(?:can(?:no|')t|can not|must not|may not|should not) be (?:empty|blank|negative|left)|(?:is|are) (?:missing|not a (?:valid|real)))\b/i;
+/** saysInvalid is a page turning down what was entered and nothing else. A page that says
+ *  that something went wrong has not looked at the answer, so that is not enough here. */
+export function saysInvalid(text: string): boolean {
+  const t = text.replace(/\u2019/g, "'");
+  return REFUSED.test(t) || LENGTH.test(t);
 }
 
 const SUCCESS = /(?<!\b(?:not|never|un|be|been|isn't|wasn't|yet) ?)\b(?:saved|sent|submitted|created|updated|placed|added|completed|confirmed|success(?:ful(?:ly)?)?|thank you|thanks|all set|done|you're in)\b/i;

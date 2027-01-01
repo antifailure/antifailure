@@ -164,7 +164,7 @@ func TestTeardownLooksThroughTheAccountOnlyForABranchThisCheckoutBegan(t *testin
 func TestOnlyACreateThatMadeNothingIsClosedWhenItFails(t *testing.T) {
 	for code, made := range map[aferrors.Code]bool{
 		aferrors.AFDB004: false, aferrors.AFDB006: false, aferrors.AFDB051: false, aferrors.AFMSK001: false,
-		aferrors.AFDB002: true,
+		aferrors.AFDB002: true, aferrors.AFDB052: true,
 	} {
 		require.Equal(t, !made, refusedBeforeMaking(aferrors.Coded(code, "test")), code)
 	}
@@ -358,4 +358,27 @@ func TestADatastoreCopyFromOldDefaultsIsNotCalledSomebodyElses(t *testing.T) {
 			require.Contains(t, coded.NextStep(), next)
 		}
 	}
+}
+
+// Somebody writes database.provider: none while an app copy with a hosted
+// database is up. That database still costs money after af down.
+func TestTeardownDoesNotForgetADatabaseFromBeforeProviderNone(t *testing.T) {
+	ctx := context.Background()
+	o, s, _, _ := emptySourceFixture(t, nil)
+	o.opts.Manifest.Database = &schema.Database{Provider: schema.DBNone}
+	s.dbProv = nil
+	require.ErrorIs(t, o.destroyDatabase(ctx, s, o.envID), errNoBranchMadeHere)
+
+	rec, err := s.journal.Intent(ctx, o.envID, "neon", journal.KindDatabaseBranch, o.envID, nil)
+	require.NoError(t, err)
+	require.NoError(t, s.journal.Commit(ctx, rec.ID, "br-777"))
+	err = o.destroyDatabase(ctx, s, o.envID)
+	require.NotErrorIs(t, err, errNoBranchMadeHere)
+	require.ErrorContains(t, err, "neon from before database.provider was none")
+	require.NoError(t, s.journal.Compensated(ctx, rec.ID))
+
+	_, err = s.journal.Intent(ctx, o.envID, "docker", journal.KindDatabaseBranch, o.envID, nil)
+	require.NoError(t, err)
+	require.NoError(t, o.findEarlierDatabase(ctx, s, o.envID))
+	require.Equal(t, "docker", s.dbProv.Name(), "a local one is removed without asking")
 }

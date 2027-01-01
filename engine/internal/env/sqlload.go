@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/sqlload"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -271,9 +269,9 @@ func ResolveSQLLoad(cfg *schema.LoadSQL, opts SQLLoadOptions) *SQLLoadPlan {
 
 // deriveSQLMix reads the mix from pg_stat_statements on the environment.
 func (o *Orchestrator) deriveSQLMix(ctx context.Context, cfg *schema.LoadSQL, url string) (*sqlload.Mix, error) {
-	conn, err := pgx.Connect(ctx, url)
+	conn, err := connectCopy(ctx, url, "the app copy's database")
 	if err != nil {
-		return nil, aferrors.Wrap(err, aferrors.AFDB004, "env", o.envID)
+		return nil, err
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 

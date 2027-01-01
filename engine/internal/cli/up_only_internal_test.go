@@ -112,3 +112,11 @@ func TestOnlyServices_AFirstEverUpOnlyInjectsTheDerivedCronSecret(t *testing.T) 
 	bare.Services = narrowed.Services[:1]
 	require.Empty(t, env.CronSources(&bare, root, "env-first"))
 }
+
+func TestOnlyServicesIncludesAddressedStore(t *testing.T) {
+	m := onlyManifest()
+	m.Services[0].Env = []schema.EnvVar{{Name: "MONGO_URL", Value: "mongodb://agent-1:27017/db"}, {Name: "OTHER", Value: "http://outside.test"}}
+	_, kept, err := onlyServices(m, []string{"web"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"web", "api", "agent-1", "inngest", "indexer"}, kept)
+}

@@ -94,7 +94,8 @@ func newReviewChangeTool(p *Project, run reviewRunner) *Tool {
 		Description: "Have an AI model review your current diff and return the bugs it found " +
 			"in the lines you added. Call it while you edit, because it needs no app copy " +
 			"and builds nothing. It uses your AI model key, so each call sends your " +
-			"changed files to that provider. It looks for mistakes such as an off-by-one, " +
+			"changed files to that provider, a large change in up to four requests. It " +
+			"looks for mistakes such as an off-by-one, " +
 			"a nil value, a dropped error, a missed edge case, or new code that nothing " +
 			"calls. Each finding has a rule, a category, a level, a description, a fix " +
 			"and a file:line. An empty review is normal for a small, correct change. A " +
@@ -191,7 +192,7 @@ func reviewProjection(res review.Result, meta reviewMeta) any {
 		// different facts and only one of them is a clean bill. The wording
 		// matches the CLI's so the fix a caller is told is the same one.
 		notes = append(notes, "code review skipped: no model key is set. Set one with 'af "+
-			"model set' to look for bugs in the lines that the change adds.")
+			"model set' to look for bugs in the lines that the change adds and removes.")
 		return map[string]any{
 			"kind": "review_findings",
 			"summary": "There is code in this change, but no model key is set, so the " +
@@ -220,8 +221,9 @@ func reviewProjection(res review.Result, meta reviewMeta) any {
 		if !res.Incomplete {
 			summary = "No review ran, so this says nothing about the change: the code " +
 				"reviewer was given no added lines to read. That happens for a pure " +
-				"deletion, a rename or a binary file, and for a change larger than the " +
-				"reviewer reads. The notes say which."
+				"deletion, a rename or a binary file, for a change larger than the " +
+				"reviewer reads, and for files that were kept back because of the secrets " +
+				"in them. The notes say which."
 		}
 		return map[string]any{
 			"kind":           "review_findings",

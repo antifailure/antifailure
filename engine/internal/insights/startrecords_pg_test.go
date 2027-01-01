@@ -2,6 +2,7 @@ package insights_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func TestReadRecordsWaitsForAnAppThatStillMigrates(t *testing.T) {
 	failed := later(1500*time.Millisecond, "DELETE FROM orders WHERE id <= 7")
 	after := insights.ReadRecords(ctx, db.conn, 0)
 	require.NoError(t, <-failed)
-	r := insights.CompareStarts(three, after, nil)
+	r := insights.CompareStarts(three, after, nil, nil)
 	require.Len(t, r.Records, 1)
 	require.Equal(t, insights.RecordLoss, r.Records[0].Kind)
 	require.Contains(t, r.Records[0].Detail, "public.orders lost 7 records")
@@ -39,7 +40,7 @@ func TestReadRecordsWaitsForAnAppThatStillMigrates(t *testing.T) {
 	failed = later(5*time.Second, "DELETE FROM orders WHERE id <= 14")
 	after = insights.ReadRecords(ctx, db.conn, 7*time.Second)
 	require.NoError(t, <-failed)
-	require.Contains(t, insights.CompareStarts(three, after, nil).Records[0].Detail, "lost 14 records")
+	require.Contains(t, insights.CompareStarts(three, after, nil, nil).Records[0].Detail, "lost 14 records")
 }
 
 func TestReadRecordsOfATableThatNeverRests(t *testing.T) {
@@ -62,11 +63,19 @@ func TestReadRecordsOfATableThatNeverRests(t *testing.T) {
 			}
 		}
 	}()
-	after := insights.ReadRecords(ctx, db.conn, 0)
+	// A machine with no time left cannot count, and then the answer is "Not checked".
+	var r insights.Rehearsal
+	for range 3 {
+		after := insights.ReadRecords(ctx, db.conn, 0)
+		r = insights.CompareStarts([]*insights.Records{before, before, before}, after, nil, nil)
+		if len(r.Records) > 0 || !strings.Contains(strings.Join(r.RecordNotes, "\n"), "Not checked: ") {
+			break
+		}
+		t.Log("counting again: ", r.RecordNotes)
+	}
 	close(stop)
 	require.NoError(t, <-stopped)
-	r := insights.CompareStarts([]*insights.Records{before, before, before}, after, nil)
-	require.Len(t, r.Records, 1)
+	require.Len(t, r.Records, 1, r.RecordNotes)
 	require.Equal(t, insights.RecordMoving, r.Records[0].Kind)
 
 	ended, cancel := context.WithCancel(ctx)

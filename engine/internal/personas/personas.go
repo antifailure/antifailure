@@ -339,14 +339,7 @@ func (p PasswordPolicy) Validate(password string) error {
 // never executed.
 var ErrNoUsersTable = errors.New("no users table could be found")
 
-// NoAccountNeeded reports whether a provisioning failure is one a run can carry
-// on past.
-//
-// True for exactly one situation, and it is the situation where there was
-// nothing to do in the first place: nowhere to write an account, and no persona
-// that needs one written. Any other error, and any list holding a persona that
-// signs in, is fatal, because then the accounts really are missing and the
-// agents really will be refused.
+// NoAccountNeeded reports a missing table when nobody signs in.
 func NoAccountNeeded(err error, list []schema.Persona) bool {
 	if !errors.Is(err, ErrNoUsersTable) {
 		return false
@@ -367,11 +360,33 @@ func needsAccount(p schema.Persona) bool {
 
 // Result is what a provisioning run produced.
 type Result struct {
+	// Missing names the accounts that need a users table.
+	Missing map[string]bool
+	Reason  error
 	// Accounts are the personas that now exist, in manifest order.
 	Accounts []*Account
 	// Adapter names what provisioned them.
 	Adapter string
 }
+
+// WithoutTable keeps visitors available. Every other error stops the run.
+func WithoutTable(err error, list []schema.Persona) (*Result, error) {
+	if !errors.Is(err, ErrNoUsersTable) {
+		return nil, err
+	}
+	if NoAccountNeeded(err, list) {
+		return nil, nil
+	}
+	r := &Result{Missing: make(map[string]bool), Reason: err}
+	for _, p := range list {
+		if needsAccount(p) {
+			r.Missing[p.Name] = true
+		}
+	}
+	return r, nil
+}
+
+func (r *Result) VisitorOnly() bool { return r != nil && len(r.Missing) > 0 }
 
 // Account returns the named account, and whether it was provisioned.
 func (r *Result) Account(name string) (*Account, bool) {

@@ -120,6 +120,12 @@ func (o *Orchestrator) whyUnread(ctx context.Context) string {
 	return "it could not be compared with a base branch in this checkout"
 }
 
+// Unchanged reports that the application here is proven to be the target branch's.
+func (o *Orchestrator) Unchanged(ctx context.Context) bool {
+	same, _ := o.noDifference(ctx, o.headCommit(ctx))
+	return same
+}
+
 // noDifference reports that nothing at all differs from the base, and is false
 // whenever that is not proven. The commits are compared as whole trees, which
 // covers a file mode and a submodule. What is not committed counts as well,
@@ -127,14 +133,8 @@ func (o *Orchestrator) whyUnread(ctx context.Context) string {
 // git ignores is not part of any change and is not looked at. loose is the first
 // file in the way when only files that are not committed are.
 func (o *Orchestrator) noDifference(ctx context.Context, head string) (same bool, loose string) {
-	base, err := change.ResolveBase(ctx, o.opts.Root, o.getenv)
-	if err != nil || !o.isTheTarget(base) {
-		return false, ""
-	}
-	// One merge base. With several, being equal to one of them says nothing about
-	// what the merge brings in from the others.
-	from, err := o.askGit(ctx, "merge-base", "--all", head, base)
-	if err != nil || from == "" || strings.Contains(from, "\n") || o.onTheBase(ctx, base, from) {
+	from, why := o.beforeTheChange(ctx, head)
+	if why != "" {
 		return false, ""
 	}
 	was, err := o.askGit(ctx, "rev-parse", "--verify", from+"^{tree}")

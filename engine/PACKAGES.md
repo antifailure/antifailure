@@ -41,6 +41,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/db/pgcopy` holds the Postgres operations every database provider needs.
 - `engine/internal/db/pgurl` is the database provider for a Postgres nobody wrote a provider for.
 - `engine/internal/db/supabase` implements the database provider backed by Supabase.
+- `engine/internal/db/triggers` keeps the application's own triggers and rules from running while rows of a copy are rewritten or removed.
 - `engine/internal/db/xata/fakexata` is a Xata control plane that answers on localhost, backed by a real Postgres.
 - `engine/internal/db/xata` is the database provider for Xata.
 - `engine/internal/dbsecurity` is the security check family for database-security regressions in a migration: row level security disabled, a policy made permissive, a grant broadened to everyone, a tenant scoping column dropped, or a role handed an attribute that bypasses every policy.
@@ -58,7 +59,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/gate` turns what a rehearsal observed into findings ranked by the project's own policy.
 - `engine/internal/ghevent` reads the pull request GitHub Actions is running us for.
 - `engine/internal/golden` decides when a masked copy is refreshed and which old ones may be removed.
-- `engine/internal/hostshell` runs a command a manifest wrote, on the machine af runs on.
+- `engine/internal/hostshell` reads commands from the manifest for the host and the image.
 - `engine/internal/hud` holds the terminal dashboard's state.
 - `engine/internal/iac` reads a description of production out of infrastructure as code, by parsing it and by nothing else.
 - `engine/internal/insights` answers the questions a branch can answer without running the application at all.
@@ -73,8 +74,10 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/masking` rewrites a copy of production so that it is safe to hand to a preview environment, without making it useless.
 - `engine/internal/mcp` serves the engine's rehearsal primitives to a model over the Model Context Protocol.
 - `engine/internal/migratetools` says whether the image built for a service can run the service's migrate command.
+- `engine/internal/migrationtext` reads what a migration tool printed and keeps only the sentences of the database that hold no value.
 - `engine/internal/mockpack` answers a third-party API offline.
 - `engine/internal/model` is the key that drives the agents, on this machine.
+- `engine/internal/modelcall/modelcalltest` reads a prompt in a test.
 - `engine/internal/modelcall` is the one way from the engine and the proxy to a model provider, and it takes only text that went through a guard.
 - `engine/internal/oracle` compares two versions of the same application running against the same starting data, and reports what they did differently.
 - `engine/internal/personality` decides how each agent behaves, from a fixed catalogue and a seed, so that a run can be repeated.
@@ -94,11 +97,12 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/replay` owns local incident evidence and immutable replay experiments.
 - `engine/internal/report/reporttest` fills a report.Run for tests that have to reach every text in it, including a field that is added later.
 - `engine/internal/report` renders what a run found, for a person reading a pull request.
-- `engine/internal/review` is the static, model-backed code reviewer: it reads the lines a change ADDS and reports the concrete correctness defects a diff introduces.
+- `engine/internal/review` is the static, model-backed code reviewer: it reads the lines a change adds and takes away, and reports the concrete correctness defects that the diff introduces.
 - `engine/internal/runnerpath` answers one question in one place: where the agent runner might be.
 - `engine/internal/runtime/k8s` runs an environment as a namespace on a Kubernetes cluster.
 - `engine/internal/runtime/local` runs an environment as a set of Docker containers.
 - `engine/internal/runtime/logline` splits a container's log into lines with their times.
+- `engine/internal/samepage` compares what the same pages say in two copies of an application: the one with the change and the one without it, over the same data and as the same people.
 - `engine/internal/scheduler` decides which queued run starts next.
 - `engine/internal/secrets` holds the engine's secret material: where a credential is loaded from, how it is resolved, and the keyring it can be kept in.
 - `engine/internal/security/authz` is the authorization security check family: it decides whether a change let an identity reach a thing that only another identity should reach, by exercising the sanitized twin and reading the outcome.

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -326,9 +325,11 @@ func requireClickHouse(t *testing.T) *chServer {
 		dockerutil.Discard(rc)
 	}
 
-	port := freePort(t)
+	port, err := dockerutil.NewPortAllocator(freePort(t), cli.ContainerList).Free(ctx)
+	require.NoError(t, err)
 	name := fmt.Sprintf("af-mask-ch-%d", time.Now().UnixNano()%1e9)
 	const password = "af-masking-test"
+	labels := dockerutil.Managed("masking-test", name, time.Now())
 	httpPort := network.MustParsePort("8123/tcp")
 	resp, err := cli.ContainerCreate(ctx, dockerclient.ContainerCreateOptions{
 		Config: &container.Config{
@@ -340,7 +341,7 @@ func requireClickHouse(t *testing.T) *chServer {
 			// memory, and the two tests that came after them skipped with a
 			// timeout that said nothing about the cause. The cleanup below
 			// reports its own failure for the same reason.
-			Labels: dockerutil.Managed("masking-test", name, time.Now()),
+			Labels: labels,
 			Env: []string{
 				"CLICKHOUSE_PASSWORD=" + password,
 				"CLICKHOUSE_DB=af_masking",
@@ -348,12 +349,7 @@ func requireClickHouse(t *testing.T) *chServer {
 			ExposedPorts: network.PortSet{httpPort: struct{}{}},
 		},
 		HostConfig: &container.HostConfig{
-			PortBindings: network.PortMap{httpPort: []network.PortBinding{{
-				// Loopback only, which is what makes a fixed password
-				// acceptable: the server is unreachable from anywhere but
-				// this machine.
-				HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(port),
-			}}},
+			PortBindings:  dockerutil.LoopbackBinding(labels, httpPort, port),
 			RestartPolicy: container.RestartPolicy{Name: "no"},
 		},
 		Name: name,

@@ -5,9 +5,10 @@ import { startDefectApp, DEFECTS, type DefectApp } from './fixtures/uidefects/se
 import { limitCalls } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 import { find } from '../src/ui/control.ts';
-import { judgeUnderFailure, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
-import { newLines, saysEmpty, saysFailure, saysLoading, saysSuccess } from '../src/ui/words.ts';
+import { judgeUnderFailure, readState, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
+import { newLines, saysEmpty, saysFailure, saysItBroke, saysLoading, saysSuccess } from '../src/ui/words.ts';
 import { probe } from '../src/ui/probe.ts';
+import { emptyWindow, tabOf, windowOf } from './fixtures/window.ts';
 
 let browser: Browser;
 let broken: DefectApp;
@@ -16,8 +17,8 @@ before(async () => { [browser, broken, healthy] = await Promise.all([chromium.la
 after(async () => { await Promise.all([browser.close(), broken.close(), healthy.close()]); });
 
 const open = async () => {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  const pw = await context.newPage(); limitCalls(pw);
+  const context = await emptyWindow(browser, { viewport: { width: 1280, height: 800 } });
+  const pw = await tabOf(context); limitCalls(pw);
   const watch = await Watch.attach(context, pw);
   return { pw, watch, close: () => context.close() };
 };
@@ -85,11 +86,29 @@ test('the judge, on plain readings', () => {
   assert.deepEqual(judge(at(healthyPage.text, { busy: true })), ['stuck_loading']);
 });
 
+test('each place that still loads is a part of the finding', async () => {
+  const { c, pw } = await windowOf(browser);
+  try {
+    const parts = async (html: string) => {
+      await pw.setContent(`<!doctype html><body>${html}`); const after = await readState(pw);
+      const [f] = judgeUnderFailure({ ...after, text: 'Orders and people, all of them', busy: false }, { before: after, after: { ...after, text: after.text.includes('Loading') ? after.text : 'Orders' }, failed: [{ method: 'GET', path: '/api' }], hung: false }, 'x');
+      assert.equal(f?.kind, 'stuck_loading'); return f.parts ?? [];
+    };
+    const spins = '<div class="spinner" style="width:20px;height:20px"></div>';
+    const one = await parts(`<main><section>${spins}</section><section>Rows</section></main>`); const other = await parts(`<main><section>People</section><section>${spins}</section></main>`); const both = await parts(`<main><section>${spins}</section><section>${spins}</section></main>`);
+    assert.equal(one.length, 1); assert.notDeepEqual(one, other); assert.deepEqual(both, [...one, ...other]);
+    assert.deepEqual(await parts('<p>Loading people</p><p>Loading rows</p>'), ['Loading people', 'Loading rows']);
+    assert.deepEqual(await parts('<p>Loading people</p><p>Please wait</p>'), ['Please wait', 'Loading people']);
+  } finally { await c.close(); }
+});
+
 test('words, on both sides', () => {
   const yes = (f: (t: string) => boolean, ...t: string[]) => t.forEach((s) => assert.ok(f(s), s));
   const no = (f: (t: string) => boolean, ...t: string[]) => t.forEach((s) => assert.ok(!f(s), s));
   yes(saysFailure, 'We couldn\u2019t load that', 'Something went wrong', 'Try again', 'Error 500', 'You are offline', 'Not saved');
   no(saysFailure, 'No errors', '0 errors found', 'Failed payments', 'Profile saved.', 'Orders');
+  yes(saysItBroke, 'We couldn\u2019t load that', 'Failed to load orders', 'Loading failed', 'Something went wrong', 'An error occurred', 'Orders cannot be loaded', 'Error 500');
+  no(saysItBroke, 'We couldn\u2019t find any orders', 'You can\u2019t see invoices', 'No errors', 'Failed payments', 'Not available', 'Try again', 'Orders');
   yes(saysSuccess, 'Profile saved.', 'Thank you!', 'Order placed', 'Successfully updated');
   no(saysSuccess, 'Unsaved changes', 'Not saved', 'Could not be saved. Try again', 'Not yet sent', 'Save');
   yes(saysLoading, 'Loading...', 'Orders\nLoading orders...\nHome', 'Please wait', 'Saving\u2026');
@@ -133,7 +152,7 @@ test('almost nothing on the page, and whose doing that is', () => {
 test('a page that says it is loading is looked at until it says something else', { timeout: 120_000 }, async () => {
   const kinds = async (late: number | undefined) => {
     const r = await runCondition({ url: 'http://app.test/', condition: 'api_error', seed: 's', open: async () => {
-      const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
+      const { c, pw } = await windowOf(browser); limitCalls(pw);
       await pw.route('http://app.test/**', (x) => (x.request().url().includes('/api') ? x.fulfill({ contentType: 'application/json', body: '{}' }) : x.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,"><main id="m" role="status">Loading</main><script>fetch('/api/me').then((r)=>{if(r.ok)m.textContent='Choose how you want to begin. '.repeat(12);else ${late === undefined ? '0' : `setTimeout(()=>{m.textContent='We could not load how you may begin. Wait a moment and try again.'},${late})`}})</script>` })));
       return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
     } });
@@ -148,7 +167,7 @@ test('a page that says it is loading is looked at until it says something else',
 test('a page on its way to another is not a blank one', { timeout: 120_000 }, async () => {
   const kinds = async (then: string) => {
     const r = await runCondition({ url: 'http://app.test/', condition: 'api_error', seed: 's', open: async () => {
-      const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
+      const { c, pw } = await windowOf(browser); limitCalls(pw);
       const html = (body: string) => ({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,">${body}` });
       await pw.route('http://app.test/**', (x) => {
         const { pathname } = new URL(x.request().url());

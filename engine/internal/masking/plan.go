@@ -56,7 +56,7 @@ type TablePlan struct {
 }
 
 // Rows is the estimated row count for this table.
-func (tp TablePlan) Rows() int64 { return tp.Table.Rows }
+func (tp TablePlan) Rows() int64 { return max(tp.Table.Rows, 0) }
 
 // AddressWidth is how many values address one row: one per primary key column,
 // or one ctid for a table with none. A chunk's first AddressWidth columns are
@@ -136,6 +136,9 @@ func BuildPlan(tables []Table, assignments []Assignment, rulesHash string) Plan 
 			// resume and no way to be sure every row was covered exactly once.
 			// The table is still masked, in one statement, and the plan says
 			// so rather than pretending it was chunked.
+			tp.ChunkSize = 0
+		}
+		if tp.swapsTextKeys() {
 			tp.ChunkSize = 0
 		}
 		plan.Tables = append(plan.Tables, tp)
@@ -281,7 +284,9 @@ func (p Plan) Explain() string {
 		for _, c := range t.Reviewed {
 			explainColumn(&b, c, reviewedNote)
 		}
-		if t.ChunkSize > 0 {
+		if t.swapsTextKeys() {
+			fmt.Fprintf(&b, "  %-24s about %d rows in one transaction to swap indexed text values\n", "", t.Rows())
+		} else if t.ChunkSize > 0 {
 			fmt.Fprintf(&b, "  %-24s about %d rows in %d chunks\n", "", t.Rows(), t.Chunks())
 		} else {
 			fmt.Fprintf(&b, "  %-24s about %d rows in one statement (no primary key to chunk on)\n",

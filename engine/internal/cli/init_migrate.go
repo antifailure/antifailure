@@ -33,6 +33,7 @@ func dropUnrunnableMigrations(fsys fs.FS, m *schema.Manifest) []string {
 		}
 		g := gaps[0]
 		m.Services[i].Migrate = ""
+		m.Services[i].CreateIfEmpty = ""
 		note := fmt.Sprintf(
 			"No migrate command was written for %s. Detection found `%s`, but it runs %s, which %s does not contain, "+
 				"so af up would refuse it before building (AF-BLD-013). Each app copy makes its database from the database copy, which "+

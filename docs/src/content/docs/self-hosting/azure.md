@@ -454,6 +454,10 @@ The bootstrap job is idempotent and applies whatever is outstanding.
 az containerapp job start -n afcp-bootstrap -g af-cp-centralus
 ```
 
+If your installation has a company directory connected, read
+[what to check before migration 0058](/docs/enterprise/scim#before-you-upgrade-an-installation-that-has-a-directory)
+first.
+
 ### Upgrade and rollback, the manual path
 
 `deploy/cd/deploy.sh` already does most of this: migrate first, start the new

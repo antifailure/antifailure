@@ -37,7 +37,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [reload]);
 
-  return <Ctx.Provider value={state}>{children}</Ctx.Provider>;
+  return <Ctx.Provider key={state.data?.orgId ?? "unscoped"} value={state}>{children}</Ctx.Provider>;
 }
 
 /** The session, from the provider. Throws rather than silently refetching if a

@@ -11,7 +11,7 @@ check.
 | Verdict | Means | Exit code |
 | --- | --- | --- |
 | `pass` | Everything asked, nothing found. | 0 |
-| `warn` | A real finding about this change that does not stop the merge. | 0 |
+| `warn` | Something is worth a look and does not stop the merge. | 0 |
 | `flaky` | A workflow passed only sometimes. | 0 |
 | `blocked` | The runner or the environment could not evaluate something. | 0, unless every workflow was |
 | `unverified` | A workflow ran and proved nothing either way. | 0, unless every workflow was |
@@ -77,11 +77,19 @@ policy:
 That reports the fact and exits zero, and the choice is in the manifest where
 somebody can see it, rather than being a silence nobody chose.
 
-## Warn is a real finding
+## A warning does not stop the merge
 
-`warn` is the middle level: something true about this change that is not worth
-blocking a merge over. A migration that rewrites a table of four hundred rows
+`warn` is the middle level: something is worth a look, and not worth blocking a
+merge over. A migration that rewrites a table of four hundred rows
 is worth a line in the comment and is not worth stopping a release for.
+
+The report lists a page problem under **Older problems** when the same check
+finds it on that page on the target branch too. It does not count as a warning
+or affect the verdict.
+
+This change is not always the cause of a warning. A page can move only now and then, or
+the target branch could not be asked about it. The warning then says how often it showed
+on each side, or why nobody could compare it.
 
 Which findings warn and which fail is yours to set. Nothing about the split is
 hardcoded.
@@ -122,7 +130,17 @@ the verdict.
 | `egress_surprise` | The app copy tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. A host that the base branch calls in the same way only gives a warning. It still counts when your change also edits `antifailure.yaml`, when it is an address and not a name, or when a service runs a published image without `external: true`. Names that are reserved for tests, such as `shop.test` and `example.com`, are listed and never count. |
 | `masking` | The environment's own branch read back with something in it that still parses as real data. |
 | `cleanup` | Teardown left a resource behind. |
-| `review` | The static code reviewer read the change's added lines and flagged a correctness defect. It defaults to `warn` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
+| `review` | The static code reviewer read the lines the change adds and removes and flagged a correctness defect. It defaults to `warn` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
+
+A migration that rewrites a table or sets no `lock_timeout` gives no warning when
+the copy showed that it is quick. That needs a complete copy of your source
+database, a count of the rows in every table it locked, and locks held for less
+than half of the lower limit in `migration_lock`. With the default limits that is
+250 milliseconds. The report then lists the statement with its time. A copy that
+a `seed` command filled, or that holds only part of the rows, proves nothing about
+production, so the warning stays. A large table without a `lock_timeout` keeps its
+warning too. If you set `migration_rewrite` or `migration_lint` yourself, your
+level always applies.
 
 A level this file does not list is refused when the manifest is read, rather
 than quietly treated as the weakest one. A manifest that said `block` and

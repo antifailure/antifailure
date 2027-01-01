@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -321,4 +323,34 @@ test('an android run is refused loudly, because no run has ever driven it', asyn
   });
   assert.notEqual(code, 0);
   assert.match(stderr, /not implemented yet|NOT yet proven/);
+});
+
+test('the addresses that a page check was shown go to the private pipe', { timeout: 120_000 }, async () => {
+  // No link leads to the receipt. Only the button asks for it.
+  const server = createServer((q, r) => {
+    const say = (status: number, type: string, body: string, headers = {}) => { r.writeHead(status, { 'content-type': type, ...headers }); r.end(body); };
+    const page = (body: string) => `<!doctype html><html lang="en"><head><title>Shop</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"></head><body>${body}</body></html>`;
+    if (q.url === '/login') return say(200, 'text/html', page('<form onsubmit="document.cookie=\'sid=1\';location.href=\'/\';return false"><label>Email <input type="email" name="email"></label><label>Password <input type="password" name="password"></label><button type="submit">Sign in</button></form>'));
+    if (!q.headers.cookie?.includes('sid=1')) return say(302, 'text/plain', '', { location: '/login' });
+    if (q.url === '/') return say(200, 'text/html', page('<h1>Home</h1><button onclick="fetch(\'/api/receipts/88\').then((x)=>x.json()).then((j)=>{o.textContent=j.item});fetch(\'/api/gone/7\')">Show the receipt</button><button>Sign out</button><p id="o" role="status"></p>'));
+    if (q.url === '/api/receipts/88') return say(200, 'application/json', '{"item":"Phone case"}');
+    return say(404, 'application/json', '{}');
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  try {
+    const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const child = spawn(process.execPath, ['--experimental-strip-types', main], { stdio: ['pipe', 'pipe', 'ignore', 'pipe'] });
+    let told = '';
+    child.stdout!.resume();
+    child.stdio[3]!.on('data', (c: Buffer) => { told += c.toString(); });
+    child.stdin!.end(JSON.stringify({
+      artifacts: mkdtempSync(join(tmpdir(), 'af-runner-seen-')), headless: true, base_url: `http://${host}`, workflows: null,
+      gate: { proxy: 'http://127.0.0.1:9', own: [host], seen: true },
+      personas: [{ name: 'buyer', email: 'b@example.test', login: 'password', password: 'pw', signInPath: '/login' }],
+      ui: { seed: 's', users: 0, maxWalks: 1, maxMs: 40_000 },
+    }));
+    await new Promise((done) => child.on('close', done));
+    const seen = told.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as unknown);
+    assert.deepEqual(seen, [{ seen: { persona: 'buyer', path: '/api/receipts/88', data: true } }]);
+  } finally { server.closeAllConnections(); server.close(); }
 });

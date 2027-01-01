@@ -117,7 +117,7 @@ func loadPolicy(env *Env) (*schema.Manifest, *policy.Engine, error) {
 		// A manifest that validates but will not compile is a bug in the
 		// validator, not in the user's file, so it is reported as one rather
 		// than as a configuration error they are supposed to fix.
-		return nil, nil, aferrors.Wrap(err, aferrors.AFMAN002, "detail", err.Error())
+		return nil, nil, aferrors.Wrap(err, aferrors.AFMAN002, "path", path, "detail", err.Error())
 	}
 	return m, eng, nil
 }
@@ -569,6 +569,8 @@ type DecisionJSON struct {
 	// carrying a key nobody meant to use" has nothing else to read.
 	Emulator string `json:"emulator,omitempty"`
 	KeyID    string `json:"key_id,omitempty"`
+	// Peer is the address inside the app copy that a refused call came from.
+	Peer string `json:"peer,omitempty"`
 	// Duration is how long the request took, WaitedMs how much of that the
 	// policy itself held it for, and Limit that rate in words. Without the
 	// last two, a request the policy deliberately slowed reads as an
@@ -684,7 +686,7 @@ func decisionDoc(d local.Decision) DecisionJSON {
 		Substituted: d.Substituted, Synthesized: d.Synthesized,
 		Pack: d.Pack, Fixture: d.Fixture,
 		RequestBytes: d.RequestBytes, RequestType: d.RequestType,
-		Emulator: d.Emulator, KeyID: d.KeyID,
+		Emulator: d.Emulator, KeyID: d.KeyID, Peer: d.Peer,
 		Duration: d.Duration, WaitedMs: d.WaitedMs, Limit: d.Limit,
 		Via: d.Via, HostOnly: d.HostOnly, Stream: d.Stream, Seq: d.Seq,
 		Browser: d.Browser, Credential: d.Credential,

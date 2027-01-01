@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
 )
 
 // maxWhyRunes is the longest reason a decision may carry. A rule's why is
@@ -25,9 +27,8 @@ const maxWhyRunes = 400
 // the file is without claiming af mask init wrote it.
 const decideHeader = `# Masking rules. https://antifailure.dev/docs/concepts/masking
 #
-# Each rule says why. Edit freely, and 'af mask plan' shows the result column
-# by column. A column no rule names is emptied by default and listed by the
-# plan, so this file cannot go stale silently.
+# Run 'af mask plan' to see what happens to each column. Antifailure
+# checks ordinary words and standard codes again on each Postgres copy.
 #
 # Numbers, times and identifiers are not listed: nothing is done to them.
 
@@ -330,7 +331,7 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("masking: close the temporary file for %s: %w", path, err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := privatefs.Replace(tmpName, path); err != nil {
 		return fmt.Errorf("masking: replace %s: %w", path, err)
 	}
 	return nil

@@ -23,7 +23,7 @@ import (
 // that step and says so. What is here is a harness that runs the day there is
 // one, written while the reasoning behind it was in front of somebody, rather
 // than under time pressure on the day the account arrives. It is not evidence
-// about the adapter and STATUS.md does not claim it is.
+// about the adapter.
 //
 // To run it, provision the project and the two service accounts with
 // testdata/gcp-live/setup.sh, which prints the one variable this needs:

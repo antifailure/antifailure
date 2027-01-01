@@ -7,7 +7,9 @@
 
 import type { Page as PWPage } from 'playwright';
 import { UI_KINDS, type Reading, type Severity, type UIKind, type UIObservation } from './types.ts';
+import { alikeOnPage, same } from './asked.ts';
 import { placeholderIn, rawErrorIn } from './leak.ts';
+import { howMany, others, partsOfAll, type Spot } from './spots.ts';
 
 /** One problem as the page reported it. where is a CSS path, so the same
  *  element can be recognised after its text has changed. */
@@ -17,11 +19,18 @@ export interface RawProblem {
   readonly where: string;
   readonly other?: string;
   readonly severity?: Severity;
+  /** parts are what else the problem stands for. See UIObservation. */
+  readonly parts?: readonly string[];
+  /** all are the things a problem stands for when it names only the first. */
+  readonly all?: readonly Spot[];
   readonly n: Readonly<Record<string, number | string>>;
 }
 interface RawPage {
   readonly problems: readonly RawProblem[];
-  readonly texts: readonly { readonly text: string; readonly where: string }[];
+  /** el is the same number for two texts of one element. */
+  readonly texts: readonly { readonly text: string; readonly where: string; readonly el: number }[];
+  /** controls are there when one of them has a problem that is counted. */
+  readonly controls: readonly Spot[];
   readonly unmeasuredContrast: number;
   readonly skippedMoving: number;
   readonly truncatedLists: readonly string[];
@@ -105,8 +114,10 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
     }
     return { ...w, holder };
   };
+  // The page as a whole is not called by its text. One changed sentence would make the
+  // same problem of the target branch another one, and this one new.
   const push = (kind: UIKind, e: Element, n: RawProblem['n'], more: Partial<RawProblem> = {}) =>
-    problems.push({ kind, name: nameOf(e) || e.tagName.toLowerCase(), where: where(e), n, ...more });
+    problems.push({ kind, name: (e === document.body ? '' : nameOf(e)) || e.tagName.toLowerCase(), where: where(e), n, ...more });
 
   // Every visible run of text, with the boxes its lines really occupy.
   const runs: { node: Text; el: Element; rects: DOMRect[] }[] = [];
@@ -355,7 +366,8 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
     };
     const over = (f: number[], b: number[], alpha = f[3]!) => [0, 1, 2].map((i) => f[i]! * alpha + b[i]! * (1 - alpha));
     const light = (c: number[]) => { const [r, g, b] = c.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
-    const pairs = new Map<string, { el: Element; ratio: number; need: number; count: number }>();
+    const words = (e: Element) => /\p{L}{3}/u.test(e.textContent ?? '') || e.matches('input, textarea, select');
+    const pairs = new Map<string, { el: Element; ratio: number; need: number; count: number; barely: Element[] }>();
     // Text on its way in is faint for a moment on purpose.
     const fading = document.getAnimations().filter((a) => a.playState === 'running').flatMap((a) => (a.effect instanceof KeyframeEffect && a.effect.target ? [a.effect.target] : []));
     // What is typed in a field is text as well, and no part of the page's own.
@@ -381,10 +393,11 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
       const need = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700) ? 3 : 4.5;
       if (ratio >= need - 0.005) continue;
       const key = `${fg.map(Math.round)}|${bg.map(Math.round)}|${need}`;
-      const seen = pairs.get(key);
-      if (seen) seen.count++; else pairs.set(key, { el, ratio, need, count: 1 });
+      const seen = pairs.get(key) ?? { el, ratio, need, count: 0, barely: [] };
+      seen.count++; pairs.set(key, seen);
+      if (ratio < 2 && seen.barely.length < 200 && words(el)) seen.barely.push(el);
     }
-    let faint: { el: Element; ratio: number; need: number; count: number } | undefined; let places = 0; let shades = 0;
+    let faint: { el: Element; ratio: number; need: number; count: number } | undefined; let places = 0; let shades = 0; const barely: Element[] = [];
     for (const p of pairs.values()) {
       // A picture placed behind the text by position rather than by nesting is
       // a background this arithmetic never saw.
@@ -393,13 +406,17 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
       const behind = document.elementsFromPoint(r.left + Math.min(r.width / 2, 20), r.top + r.height / 2)
         .some((b) => !b.contains(p.el) && !p.el.contains(b) && (/^(IMG|VIDEO|CANVAS|PICTURE|svg)$/.test(b.tagName) || css(b).backgroundImage !== 'none' || rgba(css(b).backgroundColor)[3]! > 0));
       if (behind) { unmeasuredContrast += p.count; continue; }
-      places += p.count; shades++;
+      places += p.count; shades++; barely.push(...p.barely);
       // The one named is the hardest to read among the words. A faint mark is
       // decoration more often than it is something to read.
-      const words = (e: Element) => /\p{L}{3}/u.test(e.textContent ?? '') || e.matches('input, textarea, select');
       if (!faint || (words(p.el) && !words(faint.el)) || (words(p.el) === words(faint.el) && p.ratio < faint.ratio)) faint = p;
     }
-    if (faint) push('low_contrast', faint.el, { ratio: Math.round(faint.ratio * 100) / 100, needed: faint.need, places, shades }, { severity: faint.ratio < 2 && (faint.el.matches('input, textarea, select') || /\p{L}{3}/u.test(faint.el.textContent ?? '')) ? 'defect' : 'advice' });
+    // The name comes first, on a line of its own, for whoever has to say which one it is.
+    // Rows of one list are one place, whichever rows a person has today. A few texts
+    // are each a place of their own.
+    const spots = barely.map((el) => ({ el, at: where(el).replace(/:nth-of-type\(\d+\)/g, '') }));
+    const parts = [...new Set(spots.map((s) => (spots.filter((x) => x.at === s.at).length > 3 ? `rows ${s.at}` : `${nameOf(s.el)}\n${s.at}`)))];
+    if (faint) push('low_contrast', faint.el, { ratio: Math.round(faint.ratio * 100) / 100, needed: faint.need, places, shades }, { severity: faint.ratio < 2 && words(faint.el) ? 'defect' : 'advice', ...(parts.length > 0 ? { parts } : {}) });
     scrollTo({ left: home.x, top: home.y, behavior: 'instant' });
 
     for (const img of document.images) {
@@ -453,13 +470,15 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
       // contents has that problem reported already, by what sticks out.
       if (innerWidth > screen.width * 1.5 && !/width\s*=\s*device-width|initial-scale/i.test(meta)) push('not_sized_for_phones', document.body, { pageWidth: innerWidth, phoneWidth: screen.width });
       else if (/user-scalable\s*=\s*(?:no|0)|maximum-scale\s*=\s*1(?:\.0*)?(?![\d.])/i.test(meta)) push('zoom_locked', document.body, { viewport: meta.slice(0, 120) });
+      const unseen: HTMLElement[] = [];
       for (const e of document.querySelectorAll<HTMLElement>('button, a[href], [role=button]')) {
         if (!e.checkVisibility() || e.checkVisibility({ opacityProperty: true }) || e.closest('[aria-hidden=true], [inert]')) continue;
         if (arriving.some((t) => t?.contains(e))) continue;
         const r = e.getBoundingClientRect(); const name = nameOf(e);
         // Skip links wait for the keyboard, off the page.
-        if (r.width >= 16 && r.height >= 16 && r.right > 0 && r.bottom > 0 && name && !/^skip/i.test(name)) { push('hidden_until_hover', e, {}); break; }
+        if (r.width >= 16 && r.height >= 16 && r.right > 0 && r.bottom > 0 && name && !/^skip/i.test(name)) unseen.push(e);
       }
+      if (unseen.length > 0) push('hidden_until_hover', unseen[0]!, {}, { all: unseen.map((e) => ({ name: nameOf(e), where: where(e) })) });
     }
 
     for (const e of controls) if (!nameOf(e) && !off(e) && e.matches('button, a[href], input, select, textarea, [role]')) push('unnamed_control', e, {});
@@ -479,16 +498,18 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
     }
   }
 
+  const els = new Map<Element, number>(); for (const { el } of runs) if (!els.has(el)) els.set(el, els.size);
   return {
+    controls: problems.some((p) => /^control_/.test(p.kind)) ? all.slice(0, 300).map((e) => ({ name: nameOf(e) || e.tagName.toLowerCase(), where: where(e) })) : [],
     problems, unmeasuredContrast, skippedMoving, truncatedLists: lists,
     texts: o.geometryOnly ? [] : runs.filter((r) => !r.el.closest('code, pre, kbd, samp, textarea, [contenteditable]'))
-      .map((r) => ({ text: r.node.nodeValue!.trim().slice(0, 2000), where: where(r.el) })),
+      .map((r) => ({ text: r.node.nodeValue!.trim().slice(0, 2000), where: where(r.el), el: els.get(r.el)! })),
   };
 }
 
 const q = (s: string) => `"${s}"`;
 const SAY: Partial<Record<UIKind, (p: RawProblem) => { detail: string; fix: string }>> = {
-  page_overflow: (p) => ({ detail: `The page is ${p.n['pageWidth']}px wide in a ${p.n['windowWidth']}px window, so it scrolls sideways. ${q(p.name)} sticks out furthest.${p.n['font'] ? ' It has so little room that this depends on the font: it was measured with the one this machine has in place of yours.' : ''}`, fix: 'Let that element shrink or wrap, or give it a scrolling box of its own.' }),
+  page_overflow: (p) => ({ detail: `The page is ${p.n['pageWidth']}px wide in a ${p.n['windowWidth']}px window, so it scrolls sideways. ${p.name === 'body' ? '' : `${q(p.name)} sticks out furthest.`}${p.n['font'] ? ' It has so little room that this depends on the font: it was measured with the one this machine has in place of yours.' : ''}`, fix: 'Let that element shrink or wrap, or give it a scrolling box of its own.' }),
   text_clipped: (p) => ({ detail: `${q(p.name)} is cut off: ${p.n['hiddenPx']}px of its ${p.n['axis']} is hidden, with nothing showing that there is more.`, fix: 'Let the text wrap or the box grow, or shorten it with an ellipsis and a way to read the rest.' }),
   text_truncated: (p) => ({ detail: `${q(p.name)} is shortened with an ellipsis and the full text is not available anywhere on the element.`, fix: 'Put the full text in a title or a tooltip, or give it room.' }),
   text_overlap: (p) => ({ detail: `${q(p.name)} is printed on top of ${q(p.other ?? '')}, across ${p.n['widthPx']} by ${p.n['heightPx']}px.`, fix: 'Give both of them space in the layout instead of a fixed position.' }),
@@ -501,7 +522,7 @@ const SAY: Partial<Record<UIKind, (p: RawProblem) => { detail: string; fix: stri
   control_unreachable: (p) => ({ detail: `${q(p.name)} is past the edge of the box it is in and nothing scrolls to it, so it cannot be used on this screen.`, fix: 'Let the box scroll or grow, or place it where it is not cut.' }),
   not_sized_for_phones: (p) => ({ detail: `On a phone this page is laid out ${p.n['pageWidth']}px wide and shrunk to ${p.n['phoneWidth']}px, so everything is tiny.`, fix: 'Add a viewport meta tag with width=device-width.' }),
   zoom_locked: () => ({ detail: 'The page stops people from zooming in on a phone, which some need to read it.', fix: 'Remove user-scalable=no and maximum-scale from the viewport tag.' }),
-  hidden_until_hover: (p) => ({ detail: `${q(p.name)} is invisible until a mouse is over it, and a phone has no mouse, so nobody there knows it exists.`, fix: 'Show it on touch screens.' }),
+  hidden_until_hover: (p) => ({ detail: `${q(p.name)} is invisible until a mouse is over it, and a phone has no mouse, so nobody there knows it exists.${others(p.all ?? [])}`, fix: 'Show it on touch screens.' }),
   small_target: (p) => ({ detail: `${q(p.name)} is ${p.n['width']} by ${p.n['height']}px on a touch screen, with another control next to it.`, fix: 'Make it at least 24 by 24px, or move its neighbours away.' }),
 };
 
@@ -509,8 +530,27 @@ function observation(p: RawProblem, url: string): UIObservation {
   const said = SAY[p.kind]!(p);
   return {
     kind: p.kind, severity: p.severity ?? UI_KINDS[p.kind], url, control: p.name,
-    confidence: 'high', ...said, measured: { ...p.n, element: p.where },
+    confidence: 'high', ...said, measured: { ...p.n, element: p.where }, ...(p.parts ? { parts: p.parts } : p.all ? { parts: partsOfAll(p.all) } : {}),
   };
+}
+
+/** COUNTED are the kinds that one page can have many times under one name. */
+const COUNTED: ReadonlySet<UIKind> = new Set<UIKind>(['raw_error', 'placeholder_text', 'control_covered', 'control_unreachable', 'text_clipped']);
+/** counted says of each finding how often this page shows it. */
+function counted(found: readonly UIObservation[], raw: RawPage, elOf: ReadonlyMap<UIObservation, number>): UIObservation[] {
+  const groups = new Map<string, UIObservation[]>();
+  for (const o of found) if (COUNTED.has(o.kind)) { const k = alikeOnPage(o); groups.set(k, [...(groups.get(k) ?? []), o]); }
+  const many = new Map<UIObservation, ReturnType<typeof howMany>>();
+  for (const all of groups.values()) {
+    const first = all[0]!; const where = (o: UIObservation) => String(o.measured['element']); const at = same(where(first)); const named = first.kind === 'text_clipped';
+    // Two texts of one element are one row.
+    const mine = [...new Map(all.map((o) => [elOf.get(o) ?? o, where(o)])).values()];
+    const like = first.kind.startsWith('control_') ? raw.controls.filter((c) => c.name === first.control)
+      : [...new Map(raw.texts.filter((t) => !named || t.text.replace(/\s+/g, ' ').slice(0, 80) === first.control).map((t) => [t.el, t])).values()];
+    const n = howMany(all.length, mine, like.map((x) => x.where).filter((x) => same(x) === at));
+    for (const o of all) many.set(o, n);
+  }
+  return found.map((o) => { const n = many.get(o); return n ? { ...o, many: n } : o; });
 }
 
 async function read(pw: PWPage, touch: boolean, geometryOnly: boolean): Promise<RawPage> {
@@ -534,7 +574,7 @@ export async function probeGeometry(pw: PWPage): Promise<Reading> {
 export async function probe(pw: PWPage, o: { readonly touch: boolean }): Promise<Reading> {
   const url = pw.url();
   const raw = await read(pw, o.touch, false);
-  const observations = raw.problems.map((p) => observation(p, url));
+  const observations = raw.problems.map((p) => observation(p, url)); const elOf = new Map<UIObservation, number>();
   for (const t of raw.texts) {
     const leaked = rawErrorIn(t.text);
     const value = leaked ? undefined : placeholderIn(t.text);
@@ -544,18 +584,20 @@ export async function probe(pw: PWPage, o: { readonly touch: boolean }): Promise
         detail: `The page shows an internal error to the person reading it: ${q(leaked)}.`,
         fix: 'Log the error and tell the person what happened and what to do, in their words.', measured: { element: t.where },
       });
+      elOf.set(observations.at(-1)!, t.el);
     } else if (value) {
       observations.push({
         kind: 'placeholder_text', severity: 'defect', url, control: t.text.slice(0, 80), confidence: 'high',
         detail: `The page shows ${q(value)} where a value should be, in ${q(t.text.slice(0, 80))}.`,
         fix: 'Handle the missing value before it is printed.', measured: { element: t.where },
       });
+      elOf.set(observations.at(-1)!, t.el);
     }
   }
   const missing = raw.truncatedLists.map((l) => `Did not check ${l} on ${url}.`);
   if (raw.unmeasuredContrast > 0) missing.push(`Contrast was not measured for ${raw.unmeasuredContrast} pieces of text on ${url}: a picture, a gradient or a blend is behind them.`);
   if (raw.skippedMoving > 0) missing.push(`${raw.skippedMoving} pieces of text on ${url} sit in a moved or animated box and were not checked for being cut.`);
-  return { observations, missing };
+  return { observations: counted(observations, raw, elOf), missing };
 }
 
 /** focusWalk presses Tab through the page the way a keyboard user does. */

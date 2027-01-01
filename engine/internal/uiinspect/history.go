@@ -85,6 +85,10 @@ func historyOf(r *Report, cfg *schema.UI, policy report.Policy) (checks []report
 		made[0].Title = TitleIn(r.Service, made[0].Title)
 		c := row(f)
 		c.Result, c.Of = report.HistoryResult(made[0].Level), &made[0]
+		if made[0].Older {
+			// History needs the same key and result to tell when the problem goes away.
+			c.Title = "Older problem. " + c.Title
+		}
 		checks = append(checks, c)
 	}
 	for _, f := range known {

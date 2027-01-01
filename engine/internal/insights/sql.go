@@ -29,13 +29,21 @@ func Split(migration, body string) []Statement {
 }
 
 func splitStatements(migration, body string, comment func(string)) []Statement {
+	return scanStatements(migration, body, comment, nil)
+}
+
+// end receives the byte offset of each terminating semicolon, or EOF.
+func scanStatements(migration, body string, comment func(string), end func(int)) []Statement {
 	var out []Statement
 	var cur strings.Builder
-	emit := func() {
+	emit := func(at int) {
 		text := strings.TrimSpace(cur.String())
 		cur.Reset()
 		if text == "" {
 			return
+		}
+		if end != nil {
+			end(at)
 		}
 		out = append(out, Statement{Migration: migration, Index: len(out) + 1, SQL: text})
 	}
@@ -91,14 +99,14 @@ func splitStatements(migration, body string, comment func(string)) []Statement {
 				i++
 			}
 		case c == ';':
-			emit()
+			emit(i)
 			i++
 		default:
 			cur.WriteByte(c)
 			i++
 		}
 	}
-	emit()
+	emit(len(body))
 	return out
 }
 

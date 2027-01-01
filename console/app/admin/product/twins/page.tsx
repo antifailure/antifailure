@@ -1,5 +1,6 @@
 "use client";
 
+import { scanStatus } from "@/lib/masking";
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -237,20 +238,17 @@ const COLUMNS = [
   {
     key: "golden",
     header: "Database copy",
-    cell: (t: Twin) =>
-      t.goldenVersion === null ? (
+    cell: (t: Twin) => {
+      const scan = scanStatus(t.goldenVerified);
+      return t.goldenVersion === null ? (
         <span className="text-dim">None named</span>
       ) : (
         <span className="flex flex-wrap items-center gap-1.5">
           <span className="break-words font-mono text-[12px]">{t.goldenVersion}</span>
-          {t.goldenVerified === true ? <Badge tone="pass">scan passed</Badge> : null}
-          {t.goldenVerified === false ? <Badge tone="warn">scan not passed</Badge> : null}
-          {/* Null is a third answer: the twin names a version this control
-              plane has no row for. Saying "unverified" there would be a
-              guess about somebody's data. */}
-          {t.goldenVerified === null ? <Badge tone="neutral">no record</Badge> : null}
+          <Badge tone={scan.tone}>{scan.label}</Badge>
         </span>
-      ),
+      );
+    },
   },
   {
     key: "runs",

@@ -56,18 +56,22 @@ func (o *Orchestrator) RunChaos(ctx context.Context, gate report.Policy) (*Chaos
 		return nil, err
 	}
 
-	s, err := o.openReading(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer s.close()
-	url, err := o.branchURL(ctx, s)
-	if err != nil {
-		return nil, err
+	var url string
+	if m.HasPostgres() {
+		s, err := o.openReading(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer s.close()
+		branch, err := o.branchURL(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		url = branch.Reveal()
 	}
 
 	for _, declared := range m.Chaos.Faults {
-		entry, proof := o.runOneFault(ctx, inj, url.Reveal(), declared, m.Chaos.CrashRecovery)
+		entry, proof := o.runOneFault(ctx, inj, url, declared, m.Chaos.CrashRecovery)
 		run.Report.Faults = append(run.Report.Faults, entry)
 		run.Findings = append(run.Findings, ChaosFindings(entry, proof, gate)...)
 	}

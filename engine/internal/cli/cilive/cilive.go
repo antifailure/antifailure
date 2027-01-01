@@ -14,6 +14,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
 // Manifest is a page and a worker. Its name is Name, which a test replaces, because two
@@ -62,12 +63,20 @@ const (
 	HealthyAccount = "#!/bin/sh\nprintf 'content-type: text/plain\\r\\n\\r\\nsign in first\\n'\n"
 )
 
+// Finding is the part of a finding that these tests read.
+type Finding struct {
+	Rule, Level, Title, Detail, Quoted, Where string
+	NotChecked                                bool `json:"not_checked"`
+}
+
 // Report is the part of a report that these tests read.
 type Report struct {
-	Findings []struct {
-		Rule, Level, Title, Detail, Quoted, Where string
-		NotChecked                                bool `json:"not_checked"`
-	} `json:"findings"`
+	Findings    []Finding           `json:"findings"`
+	PageChanges []report.PageChange `json:"page_changes"`
+	Unfinished  []report.Unfinished `json:"unfinished"`
+	Conclusion  *report.Conclusion  `json:"conclusion"`
+	Notes       []string
+	Workflows   []report.Workflow
 }
 
 // Buffer is a writer that a goroutine of the run and the test can both touch.

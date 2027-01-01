@@ -218,18 +218,67 @@ func LoadWithSource(path string) (*schema.Manifest, []byte, error) {
 // root is the repository root that paths are confined to. Passing an empty
 // root skips confinement, which only the schema example tests do.
 func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
+	m, doc, err := decode(data, displayPath)
+	if err != nil {
+		return nil, err
+	}
+	normalize(m, root)
+	if problems := validate(m, doc, root); len(problems) > 0 {
+		sort.SliceStable(problems, func(i, j int) bool {
+			if problems[i].Line != problems[j].Line {
+				return problems[i].Line < problems[j].Line
+			}
+			return problems[i].Path < problems[j].Path
+		})
+		problems = capProblems(problems)
+		return nil, &Errors{Path: displayPath, Problems: problems}
+	}
+	return m, nil
+}
+
+// ReadSecretEnvNames is SecretEnvNames of manifest bytes that need not be valid.
+//
+// Parse also looks for the files a manifest names, so what it says about one of
+// another commit depends on the files of this one. Here only the bytes count: a
+// manifest gives its names as long as it is YAML with the fields of a manifest.
+func ReadSecretEnvNames(data []byte, displayPath string) ([]string, error) {
+	m, _, err := decode(data, displayPath)
+	if err != nil {
+		return nil, err
+	}
+	normalize(m, "")
+	return SecretEnvNames(m), nil
+}
+
+// ReadCheckEnvNames returns the names that the checks of a manifest list in env. The
+// bytes need not be a valid manifest, as for ReadSecretEnvNames.
+func ReadCheckEnvNames(data []byte, displayPath string) ([]string, error) {
+	m, _, err := decode(data, displayPath)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, c := range m.Checks {
+		names = append(names, c.Env...)
+	}
+	return names, nil
+}
+
+// decode reads manifest bytes and nothing else. The document comes with it for the
+// line numbers of what validate finds.
+func decode(data []byte, displayPath string) (*schema.Manifest, *yaml.Node, error) {
 	if len(data) > MaxSize {
-		return nil, aferrors.Coded(aferrors.AFMAN005,
+		return nil, nil, aferrors.Coded(aferrors.AFMAN005,
 			"path", displayPath, "limit", humanBytes(MaxSize))
 	}
 
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, aferrors.Coded(aferrors.AFMAN002,
+		return nil, nil, aferrors.Coded(aferrors.AFMAN002,
 			"path", displayPath, "detail", cleanYAMLError(err))
 	}
 	if doc.Kind == 0 {
-		return nil, &Errors{Path: displayPath, Problems: []Problem{{
+		return nil, nil, &Errors{Path: displayPath, Problems: []Problem{{
 			Message: "antifailure.yaml is empty.",
 			Hint:    "Run 'af init' to generate one from your repository.",
 		}}}
@@ -246,17 +295,17 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 		// aliases. The decoder below expands them, so passing an unscanned
 		// document to it would defeat the check entirely. A document this
 		// large is not a manifest, so refusing is both safe and correct.
-		return nil, &Errors{Path: displayPath, Problems: []Problem{{
+		return nil, nil, &Errors{Path: displayPath, Problems: []Problem{{
 			Message: fmt.Sprintf("antifailure.yaml has more than %d nodes.", maxNodes),
 			Hint:    "antifailure.yaml describes services. It does not contain them. This is almost always a generated or checked in file that does not belong here.",
 		}}}
 	}
 	if aliasProblem != nil {
-		return nil, &Errors{Path: displayPath, Problems: []Problem{*aliasProblem}}
+		return nil, nil, &Errors{Path: displayPath, Problems: []Problem{*aliasProblem}}
 	}
 	budget = maxNodes
 	if p := checkDepth(&doc, "", 0, &budget); p != nil {
-		return nil, &Errors{Path: displayPath, Problems: []Problem{*p}}
+		return nil, nil, &Errors{Path: displayPath, Problems: []Problem{*p}}
 	}
 
 	// The version is read before anything else, so that a manifest from a
@@ -270,10 +319,10 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 		// the assumption is recorded as a warning by the caller.
 		version = schema.ManifestVersion
 	case version > schema.ManifestVersion:
-		return nil, aferrors.Coded(aferrors.AFMAN003,
+		return nil, nil, aferrors.Coded(aferrors.AFMAN003,
 			"path", displayPath, "found", strconv.Itoa(version))
 	case version < 1:
-		return nil, &Errors{Path: displayPath, Problems: []Problem{{
+		return nil, nil, &Errors{Path: displayPath, Problems: []Problem{{
 			Line: line(versionNode), Column: col(versionNode), Path: "version",
 			Message: fmt.Sprintf("The schema version must be %d.", schema.ManifestVersion),
 		}}}
@@ -287,10 +336,10 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 		if len(problems) == 0 {
 			problems = []Problem{{Message: cleanYAMLError(err)}}
 		}
-		return nil, &Errors{Path: displayPath, Problems: problems}
+		return nil, nil, &Errors{Path: displayPath, Problems: problems}
 	}
 	if err := afterManifest(dec, displayPath); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	m.Version = version
 	// Recorded before normalize, which fills defaults in: ChecksOnly reads the
@@ -301,23 +350,16 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 	}
 	m.SetDeclaredKeys(keys)
 	for i, s := range m.Services {
+		for j, v := range s.Env {
+			if v.Value == "" && declaredAt(&doc, fmt.Sprintf("services[%d].env[%d].value", i, j)) {
+				s.Env[j].SetLiteral("")
+			}
+		}
 		if n := nodeAt(&doc, fmt.Sprintf("services[%d].port", i)); n != nil && s.Port > 0 {
 			m.Services[i].PortGuessed = n.LineComment == portNote(s.Port)
 		}
 	}
-
-	normalize(&m, root)
-	if problems := validate(&m, &doc, root); len(problems) > 0 {
-		sort.SliceStable(problems, func(i, j int) bool {
-			if problems[i].Line != problems[j].Line {
-				return problems[i].Line < problems[j].Line
-			}
-			return problems[i].Path < problems[j].Path
-		})
-		problems = capProblems(problems)
-		return nil, &Errors{Path: displayPath, Problems: problems}
-	}
-	return &m, nil
+	return &m, &doc, nil
 }
 
 // afterManifest refuses a file that holds a second YAML document.
@@ -592,9 +634,9 @@ var knownKeys = []string{
 	"invariants", "insights", "change", "explore", "fidelity",
 	"load", "policy", "runtime", "github", "infrastructure", "stacks", "workspace", "var_files",
 	"path", "kind", "build", "command", "port", "health_path", "health_timeout", "optional",
-	"env", "replicas", "resources", "schedule", "method", "migrate", "depends_on",
+	"env", "replicas", "resources", "schedule", "method", "create_if_empty", "migrate", "depends_on",
 	"strategy", "dockerfile", "target", "context", "image", "external", "args", "allow_hosts",
-	"required", "sandbox", "value", "from", "scope", "cpu", "memory",
+	"required", "sandbox", "value", "from", "public_url", "scope", "cpu", "memory",
 	"provider", "source_url_env", "url_env", "masking_rules", "golden", "subset", "seed",
 	// What the Postgres a golden is built in actually is. `image` is already
 	// above, because a service build declares one too, and one flat list is
@@ -664,7 +706,7 @@ var knownKeys = []string{
 	"ttl", "max_ttl", "idle_sleep", "domain", "namespace_prefix", "kubeconfig_context",
 	"requires", "targets",
 	"comment", "fork_policy", "teardown_on",
-	"adapter", "token_env", "url", "connection", "table", "sessions", "password",
+	"adapter", "token_env", "url", "connection", "table", "sessions", "keep_sessions", "password",
 	"schema", "id", "json", "timestamps", "min_length", "symbols", "forbid",
 	// These four were declared in schemas/manifest.v1.json and missing here,
 	// so a typo of any of them got no suggestion. Found by the drift test,

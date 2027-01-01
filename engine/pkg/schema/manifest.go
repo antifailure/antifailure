@@ -117,9 +117,11 @@ type Service struct {
 	// Method is the HTTP method a platform cron sends to health_path. Only a
 	// cron service declares it, and empty means GET, which is what Vercel
 	// crons send.
-	Method    string   `json:"method,omitempty" yaml:"method,omitempty"`
-	Migrate   string   `json:"migrate,omitempty" yaml:"migrate,omitempty"`
-	DependsOn []string `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
+	Method string `json:"method,omitempty" yaml:"method,omitempty"`
+	// CreateIfEmpty runs before Migrate only on a branch without user tables.
+	CreateIfEmpty string   `json:"create_if_empty,omitempty" yaml:"create_if_empty,omitempty"`
+	Migrate       string   `json:"migrate,omitempty" yaml:"migrate,omitempty"`
+	DependsOn     []string `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
 	// PortGuessed records a comment from init. It is not a setting.
 	PortGuessed bool `json:"-" yaml:"-"`
 }
@@ -227,10 +229,13 @@ type EnvVar struct {
 	Name string `json:"name" yaml:"name"`
 	// Required defaults to true. The pointer distinguishes "not set, so use
 	// the default" from "explicitly set to false", which a bare bool cannot.
-	Required *bool  `json:"required,omitempty" yaml:"required,omitempty"`
-	Sandbox  bool   `json:"sandbox,omitempty" yaml:"sandbox,omitempty"`
-	Value    string `json:"value,omitempty" yaml:"value,omitempty"`
-	From     string `json:"from,omitempty" yaml:"from,omitempty"`
+	Required   *bool  `json:"required,omitempty" yaml:"required,omitempty"`
+	Sandbox    bool   `json:"sandbox,omitempty" yaml:"sandbox,omitempty"`
+	Value      string `json:"value,omitempty" yaml:"value,omitempty"`
+	emptyValue bool
+	From       string `json:"from,omitempty" yaml:"from,omitempty"`
+	// PublicURL is resolved after the runtime publishes this service.
+	PublicURL bool `json:"public_url,omitempty" yaml:"public_url,omitempty"`
 	// Scope says whose value this is. Empty is the environment's: every
 	// service that declares the name and reads it from the same place gets
 	// the same value. ScopeService is this service's own, stored under
@@ -806,6 +811,9 @@ type Auth struct {
 	// Sessions are extra tables holding sessions or tokens, emptied so that
 	// no real session survives into a branch.
 	Sessions []string `json:"sessions,omitempty" yaml:"sessions,omitempty"`
+	// KeepSessions are tables that look like they hold sessions and do not. They are
+	// never emptied.
+	KeepSessions []string `json:"keep_sessions,omitempty" yaml:"keep_sessions,omitempty"`
 	// Password shapes the generated password for an application whose rules
 	// are stricter than the generator's.
 	Password *PasswordRules `json:"password,omitempty" yaml:"password,omitempty"`
@@ -1978,6 +1986,10 @@ func AllPolicyLevels() []PolicyLevel {
 // one level, so that the answer to "why did this fail" is always a key in this
 // block rather than a rule somebody has to read Go to find.
 type Policy struct {
+	// Normalization fills omitted levels with warn. Only an omitted level
+	// lets the gate treat a measured short lock as advice.
+	DefaultMigrationLint    bool `json:"-" yaml:"-"`
+	DefaultMigrationRewrite bool `json:"-" yaml:"-"`
 	// MigrationLock is how long a migration may hold a lock on a table.
 	MigrationLock *LockPolicy `json:"migration_lock,omitempty" yaml:"migration_lock,omitempty"`
 	// MigrationFailed is a migration that did not apply to a branch with
@@ -2040,7 +2052,7 @@ type Policy struct {
 	// is a broken invariant instead and does not come here.
 	InvariantHealed PolicyLevel `json:"invariant_healed,omitempty" yaml:"invariant_healed,omitempty"`
 	// Review is a finding from the static code reviewer, the LLM-backed lane
-	// that reads the change's added lines for correctness defects. It defaults
+	// that reads the lines the change adds and removes for correctness defects. It defaults
 	// to warn rather than fail, because the reviewer is probabilistic and must
 	// not block a merge on a model's say-so; raise it to fail once the project
 	// trusts it.
@@ -2075,6 +2087,18 @@ type Policy struct {
 	// engine knows and this file does not, so a manifest may set a key ahead of
 	// the family that reads it.
 	Security map[string]PolicyLevel `json:"security,omitempty" yaml:"security,omitempty"`
+}
+
+// MarshalYAML keeps an omitted policy omitted when af writes the manifest back.
+func (p Policy) MarshalYAML() (any, error) {
+	type plain Policy
+	if p.DefaultMigrationLint && p.MigrationLint == PolicyWarn {
+		p.MigrationLint = ""
+	}
+	if p.DefaultMigrationRewrite && p.MigrationRewrite == PolicyWarn {
+		p.MigrationRewrite = ""
+	}
+	return plain(p), nil
 }
 
 // LockPolicy is the two thresholds on how long a migration held a lock.

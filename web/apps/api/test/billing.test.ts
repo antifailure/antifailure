@@ -35,6 +35,8 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { sql } from 'drizzle-orm'
+import { FakeClock } from '../src/clock.ts'
+import { planPrices } from '../src/billing/prices.ts'
 import type { Billing } from '../src/billing/index.ts'
 import {
   handleStripeDelivery,
@@ -427,6 +429,115 @@ describe('the configuration', () => {
     // And the plan that DOES have a price still resolves, so this is not
     // passing by refusing everything.
     assert.equal(planForPrice(config, 'price_1'), 'team')
+  })
+})
+
+describe('prices shown before checkout', () => {
+  const price = {
+    id: 'price_team', active: true, unit_amount: 1250, currency: 'usd',
+    recurring: { interval: 'month', interval_count: 1 },
+  }
+  const quote = { amount: 1250, currency: 'usd', interval: 'month', intervalCount: 1 }
+
+  it('reads a price by id with the shape the Stripe pack creates', async () => {
+    const { billing, pack } = await stripeAgainstMockPack()
+    const created = pack.answer('api.stripe.com', 'POST', '/v1/prices', 'currency=usd&unit_amount=1250')
+    assert.ok(created)
+    const { id } = JSON.parse(created.body) as { id: string }
+    const requests: string[] = []
+    billing.config.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      requests.push(`${init?.method ?? 'GET'} ${url.pathname}`)
+      return new Response(created.body)
+    }
+    assert.deepEqual(await billing.client.getPrice(id), {
+      id, active: true, unitAmount: 1250, currency: 'usd', interval: 'month', intervalCount: 1,
+    })
+    assert.deepEqual(requests, [`GET /v1/prices/${id}`])
+  })
+
+  it('returns null for an unknown price', async () => {
+    const { billing } = await stripeAgainstMockPack({
+      fetch: async () => new Response('{}', { status: 404 }),
+    })
+    assert.equal(await billing.client.getPrice('price_missing'), null)
+  })
+
+  it('never rounds a tiered or fractional amount into a quote', async () => {
+    for (const fields of [
+      { billing_scheme: 'tiered', unit_amount: null },
+      { unit_amount: 12.5 },
+      { unit_amount: null, unit_amount_decimal: '12.5' },
+      { unit_amount: 12, unit_amount_decimal: '12.5' },
+    ]) {
+      const { billing } = await stripeAgainstMockPack({
+        fetch: async () => Response.json({ ...price, ...fields }),
+      })
+      assert.equal(await billing.client.getPrice(price.id), null)
+    }
+  })
+
+  it('skips inactive and one-time prices without caching either', async () => {
+    const clock = new FakeClock()
+    const answers = [{ ...price, active: false }, { ...price, recurring: null }, price]
+    const { billing } = await stripeAgainstMockPack({
+      prices: { team: price.id },
+      fetch: async () => Response.json(answers.shift()),
+    })
+    const read = () => planPrices(billing, ['team'], clock)
+    assert.deepEqual(await read(), {})
+    assert.deepEqual(await read(), {})
+    assert.deepEqual(await read(), { team: quote })
+  })
+
+  it('shares a pending read and refreshes after ten minutes on the context clock', async () => {
+    const clock = new FakeClock()
+    let calls = 0
+    const { billing } = await stripeAgainstMockPack({
+      prices: { team: price.id },
+      fetch: async () => {
+        calls += 1
+        return Response.json({ ...price, unit_amount: '1250' })
+      },
+    })
+    const read = () => planPrices(billing, ['team'], clock)
+    assert.deepEqual(await Promise.all([read(), read()]), [{ team: quote }, { team: quote }])
+    clock.advance(599_999)
+    assert.deepEqual(await read(), { team: quote })
+    assert.equal(calls, 1)
+    clock.advance(1)
+    assert.deepEqual(await read(), { team: quote })
+    assert.equal(calls, 2)
+  })
+
+  it('keeps the other plan, aborts a stalled read at three seconds and retries it', async (t) => {
+    const clock = new FakeClock()
+    let attempts = 0
+    let aborted = false
+    const { billing } = await stripeAgainstMockPack({
+      prices: { team: price.id, enterprise: 'price_ent' },
+      fetch: async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input))
+        if (url.pathname === '/v1/prices/price_team') return Response.json(price)
+        attempts += 1
+        if (attempts === 1) {
+          init?.signal?.addEventListener('abort', () => { aborted = true })
+          return new Promise<Response>(() => {})
+        }
+        return Response.json({ ...price, id: 'price_ent' })
+      },
+    })
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const read = () => planPrices(billing, ['team', 'enterprise'], clock)
+    const pending = read()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    t.mock.timers.tick(2_999)
+    assert.equal(aborted, false)
+    t.mock.timers.tick(1)
+    assert.deepEqual(await pending, { team: quote })
+    assert.equal(aborted, true)
+    assert.deepEqual(await read(), { team: quote, enterprise: quote })
+    assert.equal(attempts, 2)
   })
 })
 
@@ -1645,6 +1756,37 @@ describe('billing', { skip: hasDatabase ? false : 'no Postgres at AF_TEST_DATABA
     await dropOrg(h.admin, o.orgId)
   })
 
+  it('current still answers when Stripe is down and retries the missing price on the next read', async () => {
+    const requested: string[] = []
+    const stripe = await stripeAgainstMockPack({
+      fetch: async (input) => {
+        requested.push(new URL(input instanceof Request ? input.url : String(input)).pathname)
+        if (requested.length === 1) throw new Error('offline')
+        return Response.json({
+          id: 'price_enterprise_afmock', active: true, unit_amount: 4200, currency: 'eur',
+          recurring: { interval: 'year', interval_count: '1' },
+        })
+      },
+    })
+    const api = await startApi({ stripe: stripe.billing, hostedRequiredPlan: 'enterprise' })
+    try {
+      const read = async () => {
+        const { status, body } = await callProcedure(api, owner, 'subscriptions.current', 'query', {})
+        assert.equal(status, 200, JSON.stringify(body))
+        return (body as { result: { data: Record<string, unknown> } }).result.data
+      }
+      const offline = await read()
+      assert.deepEqual(offline.plans, ['enterprise'])
+      assert.deepEqual(offline.prices, {})
+      const prices = { enterprise: { amount: 4200, currency: 'eur', interval: 'year', intervalCount: 1 } }
+      assert.deepEqual((await read()).prices, prices)
+      assert.deepEqual((await read()).prices, prices)
+      assert.deepEqual(requested, Array(2).fill('/v1/prices/price_enterprise_afmock'))
+    } finally {
+      await api.close()
+    }
+  })
+
   it('current reports the plan, the subscription and the card without any secret', async () => {
     const { status, body } = await callProcedure(h, owner, 'subscriptions.current', 'query', {})
     assert.equal(status, 200, JSON.stringify(body))
@@ -1681,8 +1823,9 @@ describe('billing', { skip: hasDatabase ? false : 'no Postgres at AF_TEST_DATABA
 
     const read = await callProcedure(plain, session, 'subscriptions.current', 'query', {})
     assert.equal(read.status, 200, JSON.stringify(read.body))
-    const data = (read.body as { result: { data: { configured: boolean } } }).result.data
+    const data = (read.body as { result: { data: Record<string, unknown> } }).result.data
     assert.equal(data.configured, false)
+    assert.deepEqual(data.prices, {})
 
     const charge = await callProcedure(plain, session, 'subscriptions.checkout', 'mutation', {
       plan: 'team',

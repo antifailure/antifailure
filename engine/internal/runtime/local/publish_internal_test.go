@@ -365,9 +365,26 @@ func TestCreateKeepsImageArgs(t *testing.T) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	require.Equal(t, [][]string{s.Args, {"/bin/sh", "-c", "apply"}}, d.cmds)
+	require.Equal(t, [][]string{s.Args, {"apply"}}, d.cmds)
 	require.Nil(t, d.entrypoints[0])
+	require.Equal(t, []string{""}, d.entrypoints[1])
 	before := r.serviceFingerprint(spec, s, "", "")
 	s.Args[1] = "other"
 	require.NotEqual(t, before, r.serviceFingerprint(spec, s, "", ""))
+}
+
+func TestServerAndMigrationWithoutAShell(t *testing.T) {
+	d := newForwarderDaemon(t, 0)
+	r := runtimeForPublishing(t)
+	s := provider.ServiceSpec{Name: "web", Image: "reader", Command: "reader -serve", Migrate: "reader -migrate", CreateIfEmpty: "./create db"}
+	for _, override := range []string{"", s.CreateIfEmpty, s.Migrate, "reader $MODE"} {
+		_, err := r.create(t.Context(), provider.EnvSpec{EnvID: "reader"}, s, networks{inner: "inner"}, "10.0.0.2", "web", override, "", nil)
+		require.NoError(t, err)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	require.Equal(t, [][]string{{"reader", "-serve"}, {"./create", "db"}, {"reader", "-migrate"}, {"/bin/sh", "-c", "reader $MODE"}}, d.cmds)
+	for _, entry := range d.entrypoints {
+		require.Equal(t, []string{""}, entry)
+	}
 }

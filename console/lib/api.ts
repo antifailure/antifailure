@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, readError, trpcResponse } from "@/lib/wire";
 import { isCurrentResponse } from "@/lib/session-freshness";
+import { decodeOrganizations, type Organization } from "@/lib/organizations";
 import { latestWins } from "@/lib/latest";
 
 export { ApiError } from "@/lib/wire";
@@ -37,6 +38,8 @@ export interface Session {
   signedIn: boolean;
   label?: string;
   orgId?: string | null;
+  orgSlug?: string | null;
+  organizations?: Organization[];
   role?: string | null;
   csrfToken?: string;
   /** The ways in this deployment offers, when signed out. Absent from an
@@ -284,7 +287,10 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[] = []) {
 
 /** The signed-in session, or the absence of one. */
 export function useSession() {
-  return useApi<Session>(() => rest<Session>("/auth/session", { cache: "no-store" }), []);
+  return useApi<Session>(async () => {
+    const session = await rest<Session>("/auth/session", { cache: "no-store" });
+    return { ...session, organizations: decodeOrganizations(session.organizations) };
+  }, []);
 }
 
 /**

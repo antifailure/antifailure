@@ -336,6 +336,7 @@ func TestGate_ALeftoverThatMayBeSomebodyElsesDoesNotFailTheChange(t *testing.T) 
 	e := &Env{Redactor: redact.New()}
 	maybe := provider.PendingResource{Kind: "database", ID: "af-1", Reason: "af may have made the database demo-1", Unproven: true}
 	sure := provider.PendingResource{Kind: "volume", ID: "v", Reason: "no answer"}
+	held := provider.PendingResource{Kind: "database", ID: "af-1", Reason: "The database demo-1 can still hold real people's sessions", Sessions: true}
 	for _, c := range []struct {
 		left  []provider.PendingResource
 		twin  []env.Leftover
@@ -344,6 +345,8 @@ func TestGate_ALeftoverThatMayBeSomebodyElsesDoesNotFailTheChange(t *testing.T) 
 		{[]provider.PendingResource{maybe}, nil, false},
 		{nil, []env.Leftover{{Line: "database demo-1", Unproven: true}}, false},
 		{[]provider.PendingResource{maybe, sure}, nil, true},
+		{[]provider.PendingResource{held}, nil, true},
+		{[]provider.PendingResource{maybe, held}, nil, true},
 		{[]provider.PendingResource{maybe}, []env.Leftover{{Line: "volume v"}}, true},
 	} {
 		td := &env.Teardown{Pending: c.left}
@@ -403,6 +406,22 @@ func TestGate_AVerificationThatCouldNotRunIsNotAFinding(t *testing.T) {
 		Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
 	require.Equal(t, report.VerdictPass, r.Verdict())
 	require.Contains(t, r.Markdown(), "The app copy's database was not scanned for personal data")
+}
+
+// A disk that stumbled once was reported as a change that leaks real data in 0 columns.
+func TestAColumnThatCouldNotBeReadIsNoRealDataAndNoPass(t *testing.T) {
+	v := &report.Verification{Columns: 84, Unread: []string{"public.entries.title"}}
+	f := maskingFinding(v, defaultGate())
+	require.NotNil(t, f)
+	require.True(t, f.NotChecked)
+	require.Equal(t, report.LevelFail, f.Level, "real data may be there")
+	require.Error(t, ciExit(report.Run{Findings: []report.Finding{*f}}))
+	require.Contains(t, f.Title, "1 column of the app copy's database could not be read")
+	require.Contains(t, f.Detail, "public.entries.title")
+	v.Findings = []string{"public.people.email looks like an address"}
+	f = maskingFinding(v, defaultGate())
+	require.False(t, f.NotChecked, "what was seen counts, whatever else could not be read")
+	require.Equal(t, report.LevelFail, f.Level)
 }
 
 func TestGate_ACleanVerificationSaysWhatItCovered(t *testing.T) {

@@ -241,7 +241,7 @@ const hold = (pw: PWPage, act: (route: Route) => Promise<void>) => ofTheBrowser(
 async function works(pw: PWPage): Promise<boolean> { const s = await readState(pw); return s.busy || saysLoading(s.text); }
 const NOT_COME = `what a press sends did not come within ${LATE / 1_000} seconds`;
 /** listed names them, the first twenty of very many. */
-const listed = (names: readonly string[]) => { const some = names.slice(0, 20).map((n) => `"${n}"`); const last = names.length > 20 ? `${names.length - 20} more` : some.pop()!; return some.length > 0 ? `${some.join(', ')} and ${last}` : last; };
+export const listed = (names: readonly string[]) => { const some = names.slice(0, 20).map((n) => `"${n}"`); const last = names.length > 20 ? `${names.length - 20} more` : some.pop()!; return some.length > 0 ? `${some.join(', ')} and ${last}` : last; };
 /** Unkept is a control that is named with the others of its kind, in one line. */
 class Unkept extends Error {}
 /** cameBy waits for what a press sends. Most presses send nothing, so it is over soon,
@@ -263,7 +263,7 @@ async function cameBy(pw: PWPage, name: string, unkept: Set<string>, came: () =>
   return true;
 }
 
-export interface SweepRun { readonly open: () => Promise<Watched>; readonly url: string; readonly seed: string; readonly maxControls?: number; readonly enter?: (pw: PWPage) => Promise<void> }
+export interface SweepRun { readonly open: () => Promise<Watched>; readonly url: string; readonly seed: string; readonly maxControls?: number; /** only narrows it to what is asked about. */ readonly only?: { readonly controls: ReadonlySet<string>; readonly hurried: boolean; readonly search: boolean }; readonly enter?: (pw: PWPage) => Promise<void> }
 
 export async function sweep(o: SweepRun): Promise<Reading> {
   const observations: UIObservation[] = [];
@@ -281,7 +281,11 @@ export async function sweep(o: SweepRun): Promise<Reading> {
     return false;
   });
   const cap = o.maxControls ?? 25;
-  const chosen = safe.filter((c) => !c.away).slice(0, cap);
+  const all = safe.filter((c) => !c.away);
+  const choices = all.slice(0, cap).filter((c) => c.role === 'button' && !c.form).slice(0, 8);
+  // What is asked about is pressed wherever it stands on the page. Two choices in a hurry
+  // are pressed by themselves first, because that tells which of them ask something.
+  const chosen = (o.only ? all.filter((c) => o.only!.controls.has(c.name) || (o.only!.hurried && choices.includes(c))) : all).slice(0, cap);
   if (safe.length > cap) missing.push(`Only the first ${cap} of ${safe.length} controls on ${o.url} were pressed.`);
 
   const endless = new Set<string>();
@@ -375,7 +379,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
   // on the screen has to be about the second.
   try {
     const asks = new Map<string, Listed[]>();
-    const some = chosen.filter((c) => c.role === 'button' && !c.form).slice(0, 8);
+    const some = o.only && !o.only.hurried ? [] : choices;
     const paths = await inBatches(some, 4, (c) => visit(async ({ pw }) => {
       let got: string | undefined; let any = false;
       pw.on('request', (r) => { if (!/^(?:fetch|xhr)$/.test(r.resourceType())) return; any = true; if (r.method() === 'GET') got ??= new URL(r.url()).pathname.replace(/[^/]*\d[^/]*/g, '#'); });
@@ -433,7 +437,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
     missing.push(`Could not try ${listed(before)} before another choice ${notTwice.size > 0 ? not : work(before)}`);
   }
 
-  for (const index of found.searches) {
+  for (const index of o.only && !o.only.search ? [] : found.searches) {
     try {
       // A word from the page whose first letters find something else. Where the two
       // find the same, an answer that comes too late looks like the right one.

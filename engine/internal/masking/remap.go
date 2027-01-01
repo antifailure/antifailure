@@ -22,11 +22,19 @@ func init() {
 // row by row, so a rule that is one to one on paper stops the run partway when
 // it writes "de" over "us" before "de" was rewritten. Both go away when there is
 // enough choice. A value too short to have it becomes a longer one.
-type stringRemapTransform struct{}
+type stringRemapTransform struct{ shape bool }
 
-func (stringRemapTransform) Name() string { return "string_remap" }
+func (t stringRemapTransform) Name() string {
+	if t.shape {
+		return shapeRemap
+	}
+	return "string_remap"
+}
 
-func (stringRemapTransform) Describe() string {
+func (t stringRemapTransform) Describe() string {
+	if t.shape {
+		return shapeWhy
+	}
 	return "Replaces every letter and digit of a string with another of the same kind, so a unique column stays unique. A string of up to about 12 characters becomes 16 letters, because a short one could meet a value that is already there. So does one whose punctuation makes it read as an email address or a card number."
 }
 
@@ -73,9 +81,24 @@ func blockOf(r rune) (runeBlock, bool) {
 	return runeBlock{}, false
 }
 
-func (stringRemapTransform) Apply(k *Key, c Column, in *string) (*string, error) {
+func (t stringRemapTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if nullOK(in) || *in == "" {
 		return in, nil
+	}
+	sub := k.Sub(c)
+	if t.shape {
+		if out, ok := safeShape(sub, *in, c.codePrefix); ok {
+			return str(out), nil
+		}
+		// Always use string_remap's short replacement here, even for a long
+		// outlier. Its punctuation or script could identify the original.
+		// Every code has a digit. This alphabet has none.
+		stream := newPRFStream(sub, *in)
+		out := remapLetters(stream)
+		for c.codePrefix != "" && strings.HasPrefix(out, strings.ToLower(c.codePrefix)) {
+			out = remapLetters(stream)
+		}
+		return str(out), nil
 	}
 	runes := []rune(*in)
 	choice := 0.0
@@ -84,10 +107,10 @@ func (stringRemapTransform) Apply(k *Key, c Column, in *string) (*string, error)
 			choice += math.Log2(float64(b.last-b.first) + 1)
 		}
 	}
+	stream := newPRFStream(sub, *in)
 	if choice < remapBits {
-		runes = []rune(strings.Repeat("a", remapShort))
+		return str(remapLetters(stream)), nil
 	}
-	stream := newPRFStream(k.Sub(c), *in)
 	draw := func(like []rune) string {
 		out := make([]rune, len(like))
 		for i, r := range like {
@@ -103,7 +126,19 @@ func (stringRemapTransform) Apply(k *Key, c Column, in *string) (*string, error)
 			return str(out), nil
 		}
 	}
-	return str(draw([]rune(strings.Repeat("a", remapShort)))), nil
+	return str(remapLetters(stream)), nil
+}
+
+func remapLetters(stream *prfStream) string {
+	var out [remapShort]byte
+	for i := range out {
+		out[i] = 'a' + byte(stream.intn(26))
+	}
+	// A 16-letter outlier could otherwise draw its own spelling.
+	if string(out[:]) == stream.input {
+		out[0] = 'a' + (out[0]-'a'+1)%26
+	}
+	return string(out[:])
 }
 
 // looksReal reports a value the scan of the finished copy would take for real

@@ -28,7 +28,6 @@ import (
 // internal/journal opens with "records every external resource before it is
 // created, so that a crash at any instant leaves the system recoverable" and
 // calls the compensating deletion "the rule the whole product rests on".
-// STATUS.md lists it proven at 95 percent with crash injection at every step.
 //
 // It was written and never read. Journal.Replay had zero callers in the engine,
 // journal.NewRegistry had zero, so there was no deleter registry for a replay

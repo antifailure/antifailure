@@ -361,6 +361,61 @@ func TestCheckOwn_AFileMadeMeanwhileIsNotTakenForAnotherSpelling(t *testing.T) {
 	require.FileExists(t, filepath.Join(dir, FileName))
 }
 
+// Windows answers "Access is denied" for a file that another process is
+// removing. It stopped two commands that ran at once.
+func TestCheckOwn_AFileBeingRemovedIsNotUnreadable(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		refuses func(asked int) bool
+		says    string
+	}{
+		{"gone a moment later", func(asked int) bool { return asked <= 3 }, ""},
+		{"refuses for good", func(int) bool { return true }, "it could not be read"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, dir := project(t)
+			lock := filepath.Join(dir, "generated.env.lock")
+			write(t, lock)
+			real := lstat
+			t.Cleanup(func() { lstat = real })
+			asked := 0
+			lstat = func(path string) (os.FileInfo, error) {
+				if filepath.Base(path) != filepath.Base(lock) {
+					return real(path)
+				}
+				asked++
+				if tt.refuses(asked) {
+					return nil, &os.PathError{Op: "CreateFile", Path: path, Err: os.ErrPermission}
+				}
+				_ = os.Remove(path)
+				return real(path)
+			}
+			err := CheckOwn(context.Background(), dir)
+			require.Greater(t, asked, 1, "the refusal was not arranged, so this checks nothing")
+			if tt.says == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.says)
+		})
+	}
+}
+
+// Its name left the listing first, and the file itself a moment later.
+func TestSpelledAs_AFileBeingRemovedIsNotAnotherSpelling(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "generated.env.lock")
+	real := lstat
+	t.Cleanup(func() { lstat = real })
+	asked := 0
+	lstat = func(path string) (os.FileInfo, error) {
+		if asked++; asked <= 8 {
+			return nil, &os.PathError{Op: "CreateFile", Path: path, Err: os.ErrPermission}
+		}
+		return real(path)
+	}
+	require.True(t, spelledAs(context.Background(), path, nil))
+}
+
 // A repository chooses its file names, and a terminal obeys some characters.
 func TestOpen_ANameThatATerminalWouldObeyIsNotPrinted(t *testing.T) {
 	if runtime.GOOS == "windows" {

@@ -30,48 +30,70 @@ import (
 // The author GitHub gives everything the job's own token writes.
 const actionsBot = "github-actions[bot]"
 
-// The step that leaves the comment, found by the write it makes rather than by
-// a name, so renaming the job or the step does not quietly turn this off.
+// commentStep is the script both jobs run, with the names that they give it.
 func commentStep(t *testing.T) workflowStep {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "dogfood.yml"))
+	script, err := os.ReadFile("comment.sh")
 	if err != nil {
-		t.Fatalf("could not read the workflow: %v", err)
+		t.Fatal(err)
 	}
-	var workflow struct {
-		Jobs map[string]workflowJob `yaml:"jobs"`
+	return workflowStep{Run: string(script)}
+}
+
+// Dogfood and our own test suites each leave the comment when they end. Nothing else
+// writes one, and both wait for each other.
+func TestBothJobsLeaveTheCommentInTheSameWay(t *testing.T) {
+	if info, err := os.Stat("comment.sh"); err != nil || info.Mode()&0o111 == 0 {
+		t.Errorf("a runner cannot start comment.sh: %v, %v", info.Mode(), err)
 	}
-	if err := yaml.Unmarshal(body, &workflow); err != nil {
-		t.Fatalf("could not parse the workflow: %v", err)
-	}
-	var found []workflowStep
-	for _, job := range workflow.Jobs {
-		for _, s := range job.Steps {
-			if strings.Contains(s.Run, "issues/$PR/comments") {
-				found = append(found, s)
+	for file, want := range map[string]struct{ job, after string }{
+		"dogfood.yml": {"comment", "dogfood"}, "ci.yml": {"own-suites-comment", "suites"}, "dogfood-suites.yml": {},
+	} {
+		body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var workflow struct {
+			Jobs map[string]struct {
+				Concurrency struct {
+					Group  string `yaml:"group"`
+					Cancel bool   `yaml:"cancel-in-progress"`
+				} `yaml:"concurrency"`
+				Steps []workflowStep `yaml:"steps"`
+			} `yaml:"jobs"`
+		}
+		if err := yaml.Unmarshal(body, &workflow); err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for name, job := range workflow.Jobs {
+			for _, s := range job.Steps {
+				if strings.TrimSpace(s.Run) != "tools/dogfood/comment.sh" {
+					continue
+				}
+				found++
+				if name != want.job {
+					t.Errorf("%s: %s leaves the comment as well", file, name)
+				}
+				if job.Concurrency.Group != "dogfood-comment-${{ github.run_id }}" || job.Concurrency.Cancel {
+					t.Errorf("%s: both jobs can write the comment at the same time: %+v", file, job.Concurrency)
+				}
+				// The script finds its own comment by the author, and that author is right
+				// only for the job's own token. Any other would leave a new one every time.
+				for key, value := range map[string]string{
+					"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "AFTER": want.after,
+					"PR": "${{ github.event.pull_request.number }}", "DRAFT": "${{ github.event.pull_request.draft }}",
+				} {
+					if s.Env[key] != value {
+						t.Errorf("%s: the script is given %s %q, want %q (it writes as %s)", file, key, s.Env[key], value, actionsBot)
+					}
+				}
 			}
 		}
+		if want.job != "" && found != 1 {
+			t.Errorf("%s: %d steps leave the comment", file, found)
+		}
 	}
-	if len(found) != 1 {
-		t.Fatalf("%d steps in dogfood.yml write a comment on the pull request and this test knows "+
-			"how to run exactly one. Give each of them a case here", len(found))
-	}
-	step := found[0]
-	if strings.Contains(step.Run, "${{") {
-		t.Fatal("the step that leaves the dogfood comment pastes an expression into its script, " +
-			"which this test runs as written and so would not be running what the runner runs. " +
-			"Pass the value through env")
-	}
-	// The step tells its own comment from anybody else's by the author, and
-	// that author is right only for the job's own token. A personal token or
-	// an app's would write as somebody else, the step would never find its own
-	// comment again, and every push would leave another one.
-	if tok := step.Env["GH_TOKEN"]; tok != "${{ secrets.GITHUB_TOKEN }}" && tok != "${{ github.token }}" {
-		t.Fatalf("the step that leaves the dogfood comment writes with GH_TOKEN %q, and it looks for "+
-			"its own comment as %s, which is the author of what the job's own token writes and of "+
-			"nothing else. Use the job's token, or change the author the step looks for", tok, actionsBot)
-	}
-	return step
 }
 
 type prComment struct {
@@ -160,6 +182,7 @@ echo '{}'
 		"PR":                "7",
 		"GH_TOKEN":          "not-a-token",
 		"DRAFT":             "false",
+		"AFTER":             "suites",
 		"RUN_URL":           "https://github.com/acme/shop/actions/runs/1",
 		"AF_TEST_COMMENTS":  listFile,
 		"AF_TEST_WRITES":    writes,
@@ -291,5 +314,22 @@ func TestTheCommentSaysWhatOurOwnSuitesDid(t *testing.T) {
 	step.Run = report + commentStep(t).Run
 	if _, body = commentWrites(t, step, nil); !strings.Contains(body, "They did not get far enough to report") {
 		t.Errorf("the suites reported nothing and the comment does not say so:\n%s", body)
+	}
+
+	// Either can end first. Each says what is there, and nothing that the other one may
+	// still prove wrong.
+	const suites = "mkdir -p suites\necho 'runner-tests failed' > suites/dogfood-report.md\n"
+	for _, c := range []struct{ name, before, want, not string }{
+		{"dogfood ends first", "AFTER=dogfood\n" + report, "They have left no report yet", "did not get far enough"},
+		{"dogfood ends last", "AFTER=dogfood\n" + report + suites, "runner-tests failed", "no report"},
+		{"the suites end first", suites, "It is still\nrunning", "failure of the pipeline"},
+		{"the suites end last", report + suites, "the environment is fine", "no report"},
+		{"dogfood left nothing", "AFTER=dogfood\n", "failure of the pipeline", "still\nrunning"},
+	} {
+		step.Run = c.before + commentStep(t).Run
+		_, body = commentWrites(t, step, nil)
+		if !strings.Contains(body, c.want) || strings.Contains(body, c.not) {
+			t.Errorf("%s: the comment must say %q and not %q:\n%s", c.name, c.want, c.not, body)
+		}
 	}
 }

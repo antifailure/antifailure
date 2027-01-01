@@ -94,6 +94,7 @@ WORKDIR /app/ee/web
 COPY ee/web/package.json ee/web/package-lock.json ./
 COPY ee/web/features/package.json ./features/
 COPY ee/web/rbac/package.json ./rbac/
+COPY ee/web/record/package.json ./record/
 COPY ee/web/audit/package.json ./audit/
 COPY ee/web/sso/package.json ./sso/
 COPY ee/web/scim/package.json ./scim/
@@ -192,6 +193,7 @@ COPY --from=eedeps /app/ee/web/node_modules ./node_modules
 COPY ee/web/package.json ./
 COPY ee/web/features ./features
 COPY ee/web/rbac ./rbac
+COPY ee/web/record ./record
 COPY ee/web/audit ./audit
 COPY ee/web/sso ./sso
 COPY ee/web/scim ./scim

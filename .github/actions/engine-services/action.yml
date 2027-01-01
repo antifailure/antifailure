@@ -31,7 +31,7 @@ runs:
     # database still fails.
     #
     # Installing the matching client is exactly what that message tells a
-    # person to do, and STATUS.md records the same thing: a golden refresh
+    # person to do: a golden refresh
     # from a Postgres 17 source needs a 17 client, and the runners ship 16.
     # toolFor already looks in /usr/lib/postgresql/*/bin, which is where
     # this puts it.

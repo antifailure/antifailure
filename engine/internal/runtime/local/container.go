@@ -20,7 +20,9 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/internal/proxyimage"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
@@ -77,7 +79,12 @@ func (r *Runtime) migrateService(
 	if !spec.MigrationDatabaseURL.IsZero() {
 		migrateSpec.DatabaseURL = spec.MigrationDatabaseURL
 	}
-	if err := r.runOnce(ctx, migrateSpec, s, nets, proxyIP, s.Migrate, journal); err != nil {
+	if err := spec.RunMigration(ctx, s, func(cmd string) error {
+		if cmd == s.CreateIfEmpty {
+			return r.runOnceAs(ctx, migrateSpec, s, nets, proxyIP, cmd, s.Name+"-create", s.Name+" table creation", []string{s.Name}, journal)
+		}
+		return r.runOnce(ctx, migrateSpec, s, nets, proxyIP, cmd, journal)
+	}); err != nil {
 		return provider.RunningService{
 			Name: s.Name, Kind: s.Kind, State: "migration failed", Detail: err.Error(),
 		}, err
@@ -118,6 +125,7 @@ func (r *Runtime) launchService(
 	proxyIP string,
 	journal func(string, string) error,
 	progress func(string),
+	peers []startupPeer,
 ) (provider.RunningService, error) {
 	want := s.Instances()
 	running := provider.RunningService{Name: s.Name, Kind: s.Kind}
@@ -132,6 +140,16 @@ func (r *Runtime) launchService(
 			// dropping the id would leave the failure findable only by label
 			// and its logs unread.
 			ids = append(ids, id)
+			if err == nil {
+				peer, cpu, memory := r.startupInfo(ctx, id, nets.inner)
+				peers[ordinal-1] = peer
+				if peer.ip != "" {
+					running.GatewayPeers = append(running.GatewayPeers, peer.ip)
+				}
+				if ordinal == 1 {
+					running.CPUMillis, running.MemoryBytes = cpu, memory
+				}
+			}
 		}
 		if err != nil {
 			// Reported with the instances that did come up rather than with
@@ -151,7 +169,6 @@ func (r *Runtime) launchService(
 	running.ContainerID = ids[0]
 	running.Instances = want
 	running.State = "running"
-	running.CPUMillis, running.MemoryBytes = r.appliedResources(ctx, ids[0])
 
 	// The service itself is on a network with no route out, which is also a
 	// network the host cannot publish a port from. A forwarder on both sides
@@ -180,18 +197,21 @@ func (r *Runtime) launchService(
 	if timeout <= 0 {
 		timeout = r.readyTimeout
 	}
-	for _, id := range ids {
+	checking := r.clock.Now()
+	for i, id := range ids {
 		if err := r.waitReady(ctx, s, id, hostPort, timeout, progress); err != nil {
+			running.State, running.URL = "not ready", ""
 			running.Detail = r.lastLogLines(ctx, id)
-			return running, err
+			return running, r.explainStop(ctx, spec.EnvID, s, peers[i], running.Detail, err)
 		}
 	}
+	running.HealthWait = r.clock.Since(checking)
 	running.Ready = true
 	switch {
 	case running.URL != "" && want > 1:
-		progress(fmt.Sprintf("%s: ready at %s, %d instances", s.Name, running.URL, want))
+		progress(fmt.Sprintf("%s: listening at %s, %d instances", s.Name, running.URL, want))
 	case running.URL != "":
-		progress(fmt.Sprintf("%s: ready at %s", s.Name, running.URL))
+		progress(fmt.Sprintf("%s: listening at %s", s.Name, running.URL))
 	case want > 1:
 		progress(fmt.Sprintf("%s: ready, %d instances", s.Name, want))
 	default:
@@ -263,8 +283,8 @@ func (r *Runtime) startInstance(
 		return created, err
 	}
 	if _, err := r.cli.ContainerStart(ctx, created, client.ContainerStartOptions{}); err != nil {
-		return created, aferrors.Wrap(err, aferrors.AFRUN040,
-			"detail", fmt.Sprintf("starting %s: %v", instanceLabel(s.Name, ordinal, want), err))
+		return created, startupDiagnostic(aferrors.Wrap(err, aferrors.AFRUN040,
+			"detail", fmt.Sprintf("starting %s: %v", instanceLabel(s.Name, ordinal, want), err)), err.Error())
 	}
 	return created, nil
 }
@@ -331,17 +351,16 @@ func (r *Runtime) create(
 		Labels: labels,
 		Env:    r.envList(spec, s),
 	}
-	switch {
-	case overrideCmd != "":
-		cfg.Cmd = []string{"/bin/sh", "-c", overrideCmd}
-		// A migration must not inherit an entrypoint that starts the server,
-		// or it runs the application instead of the migration and reports
-		// success when it is killed.
-		cfg.Entrypoint = []string{}
-	case s.Command != "":
-		cfg.Cmd = []string{"/bin/sh", "-c", s.Command}
-		cfg.Entrypoint = []string{}
-	default:
+	command := overrideCmd
+	if command == "" {
+		command = s.Command
+	}
+	if command != "" {
+		cfg.Cmd = hostshell.ImageCommand(command)
+		// An empty list inherits the image entrypoint. A single empty
+		// string clears it so a migration cannot start the server.
+		cfg.Entrypoint = []string{""}
+	} else {
 		cfg.Cmd = s.Args
 	}
 
@@ -488,18 +507,13 @@ func (r *Runtime) startIngress(
 		return 0, err
 	}
 
-	// Falling back to allocating one here keeps a caller that did not reserve
-	// working.
-	hostPort, reserved := r.publicPort(spec, s.Name)
+	preferred, _ := r.publicPort(spec, s.Name)
 	for attempt := 0; ; attempt++ {
-		if !reserved {
-			var err error
-			hostPort, err = r.ports.Free()
-			if err != nil {
-				return 0, err
-			}
+		hostPort, err := r.ports.Prefer(ctx, preferred)
+		if err != nil {
+			return 0, err
 		}
-		err := r.createIngress(ctx, spec, s, nets, name, hostPort, within)
+		err = r.createIngress(ctx, spec, s, nets, name, hostPort, within)
 		if err == nil {
 			// Written back so that the caller's own record of the address, and
 			// every service created after this one, name the port the daemon
@@ -518,7 +532,7 @@ func (r *Runtime) startIngress(
 		if attempt >= dockerutil.PortRetries {
 			return 0, err
 		}
-		reserved = false
+		preferred = 0
 	}
 }
 
@@ -560,13 +574,7 @@ func (r *Runtime) createIngress(
 		},
 		HostConfig: &container.HostConfig{
 			RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
-			PortBindings: network.PortMap{port: []network.PortBinding{{
-				// Loopback only. Publishing on every interface would put an
-				// environment holding a copy of production data on whatever
-				// network the laptop happens to be joined to, which for a
-				// laptop is a coffee shop.
-				HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(hostPort),
-			}}},
+			PortBindings:  dockerutil.LoopbackBinding(labels, port, hostPort),
 		},
 		NetworkingConfig: &network.NetworkingConfig{
 			EndpointsConfig: map[string]*network.EndpointSettings{nets.edge: {}},
@@ -677,6 +685,9 @@ func (r *Runtime) envList(spec provider.EnvSpec, s provider.ServiceSpec) []strin
 		// one of them and an application that does needs no change at all.
 		vars["PUBLIC_URL"] = public
 		vars["BASE_URL"] = public
+		for _, name := range s.PublicURLNames {
+			vars[name] = public
+		}
 	}
 	// The environment's own address, which is a different question from this
 	// service's.
@@ -905,8 +916,8 @@ func (r *Runtime) runOnceAs(
 	}
 
 	if _, err := r.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
-		return aferrors.Wrap(err, aferrors.AFRUN040,
-			"detail", fmt.Sprintf("starting the %s: %v", role, err))
+		return startupDiagnostic(aferrors.Wrap(err, aferrors.AFRUN040,
+			"detail", fmt.Sprintf("starting the %s: %v", role, err)), err.Error())
 	}
 	code, waitErr := dockerutil.AwaitExit(ctx, r.cli, id)
 	if waitErr != nil {
@@ -915,11 +926,48 @@ func (r *Runtime) runOnceAs(
 	}
 	if code != 0 {
 		output = r.lastLogLines(ctx, id)
-		return aferrors.Coded(aferrors.AFRUN005,
+		return startupDiagnostic(aferrors.Coded(aferrors.AFRUN005,
 			"service", role,
-			"code", strconv.FormatInt(code, 10)+"\n"+output)
+			"code", strconv.FormatInt(code, 10)+"\n"+output), output)
 	}
 	return nil
+}
+
+// The daemon can reject the executable or report the error in its log.
+func startupDiagnostic(err error, detail string) error {
+	var e *aferrors.Error
+	if !aferrors.As(err, &e) {
+		return err
+	}
+	if code, _, _ := strings.Cut(e.Fields["code"], "\n"); e.Code() == aferrors.AFRUN005 && code == "127" {
+		if program := dockerutil.MissingProgram(detail); program != "" {
+			e.Fields["program"] = program
+			e.Entry.Message = "Service {service} could not find {program}. It exited with code {code}."
+			e.Entry.NextStep = "Install the missing program in the image or change the start command."
+			if program == "make" {
+				e.Entry.NextStep = "Install make in the image or change the start command."
+			}
+			return err
+		}
+	}
+	if e.Code() == aferrors.AFRUN040 {
+		if missing := hostshell.ShellError(detail); missing != nil {
+			return missing
+		}
+	}
+	if !strings.Contains(detail, "exec format error") {
+		return err
+	}
+	switch e.Code() {
+	case aferrors.AFRUN005:
+		e.Entry.Message = "Service {service} needs an executable for the Docker host's processor (exec format error)."
+	case aferrors.AFRUN040:
+		e.Fields["detail"] += ". Check that the executable matches the Docker host's processor."
+	default:
+		return err
+	}
+	e.Entry.NextStep = "Choose a compatible image or rebuild its entrypoint."
+	return err
 }
 
 // oneShotLabel is stamped on the container of a command that runs to
@@ -1063,6 +1111,10 @@ func (r *Runtime) waitReady(
 			failure := aferrors.Coded(aferrors.AFRUN004,
 				"service", s.Name, "timeout", timeout.Round(time.Second).String(),
 				"health", health)
+			if health == "/" {
+				failure.Entry.Message = "Service {service} did not become ready within {timeout}. Its opening page did not answer."
+				failure.Entry.NextStep = "Check the service port and its logs with af logs {service}."
+			}
 			if hint != "" {
 				failure.Entry.Message += " " + hint
 			}
@@ -1103,15 +1155,7 @@ func ask(ctx context.Context, hc, page *http.Client, healthPath string, hostPort
 		path = "/" + path
 	}
 	target := fmt.Sprintf("http://127.0.0.1:%d%s", hostPort, path)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := hc.Do(req)
-	if err == nil && airgap.LeadsInside(resp) {
-		_ = resp.Body.Close()
-		resp, err = page.Do(req.Clone(ctx))
-	}
+	resp, err := serviceResponse(ctx, hc, page, target)
 	if err != nil {
 		// A service that speaks something other than HTTP still counts as
 		// ready once it holds a connection, so the port is tried directly
@@ -1171,14 +1215,11 @@ func (r *Runtime) confirmStillRunning(ctx context.Context, s provider.ServiceSpe
 		return "", nil
 	}
 	return "", aferrors.Coded(aferrors.AFRUN005,
-		"service", s.Name, "code", strconv.Itoa(insp.Container.State.ExitCode))
+		"service", s.Name, "code", strconv.Itoa(insp.Container.State.ExitCode), "finished", insp.Container.State.FinishedAt)
 }
 
-// maxLogLines is what is kept from a failed service.
-//
-// The tail, because a stack trace ends with the line that matters and a
-// framework's startup banner does not.
-const maxLogLines = 40
+// Read past the frames. The orchestrator shortens the log after redaction.
+const maxLogLines = 256
 
 // lastLogLines reads the end of a container's output, redacted.
 func (r *Runtime) lastLogLines(ctx context.Context, id string) string {
@@ -1198,7 +1239,7 @@ func (r *Runtime) lastLogLines(ctx context.Context, id string) string {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return ""
 	}
-	return r.redactor.String(stripDockerLogFraming(string(body)))
+	return r.redactor.Blob(redact.PlainText(stripDockerLogFraming(string(body))))
 }
 
 // stripDockerLogFraming removes the eight byte header Docker prefixes each log

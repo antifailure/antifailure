@@ -49,7 +49,7 @@ var unknownRule = ruleText{"A check found a problem that this tool has no descri
 // ruleTexts are the rules outside the families below.
 var ruleTexts = map[string]ruleText{
 	gate.RuleMigrationFailed: {"The migrations failed on a test copy of the database.",
-		"Run 'af insights' in a terminal to read the database's message, then fix the migration."},
+		"Run 'af ci' in a terminal to read the database's message, then fix the migration."},
 	gate.RuleMigrationNotChecked: {"A migration was not checked.", "Run 'af insights' in a terminal to see why."},
 	gate.RuleRecordNotChecked: {"Nobody could check whether the migrations lost records.",
 		"Run the check again. If it comes back, run 'af insights' in a terminal to see which tables and why."},
@@ -197,8 +197,9 @@ func textFor(rule string) (ruleText, bool) {
 // The names and places that may stand beside a sentence.
 var (
 	// branchPattern and commitPattern are a git branch and a commit.
-	branchPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,99}$`)
-	commitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	branchPattern     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,99}$`)
+	commitPattern     = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	migrationLocation = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,200}(?::[0-9]+| statement [0-9]+)?$`)
 	// routePattern is a route, with or without a method, or a file with a line.
 	// It has no other space, no query and no @, so it is not a sentence and not
 	// an address.
@@ -234,8 +235,13 @@ func matching(p *regexp.Regexp, s string) string {
 }
 
 func checkFindingText(f report.Finding) ruleText {
-	if f.Rule == gate.RuleMigrationNotChecked {
+	if f.Rule == gate.RuleMigrationNotChecked || f.Rule == gate.RuleRecordLoss || f.Rule == gate.RuleRecordRewrite {
 		return ruleText(findingMigrationWords(f))
+	}
+	if f.FixLine != "" {
+		if fix := cloudFix(f.Rule, f.FixLine); fix != "" {
+			return ruleText{securityTitle(f.Rule, "cloud_setup"), fix}
+		}
 	}
 	text, _ := textFor(f.Rule)
 	return text
@@ -244,6 +250,9 @@ func checkFindingText(f report.Finding) ruleText {
 // placeOf is where a finding is. A route or a file is accepted only from the
 // families whose place is one. For every other rule it has to be a list of names.
 func placeOf(rule, where string) string {
+	if rule == gate.RuleMigrationFailed {
+		return matching(migrationLocation, where)
+	}
 	if rule == gate.RuleMigrationNotChecked {
 		return matching(migrationFile, where)
 	}
@@ -268,6 +277,10 @@ var gapTexts = map[string]ruleText{
 		"tasks, data rules, pages and the security checks.",
 		"Open read_service_logs or check_prerequisites with find_tools, fix the start, then check again."},
 	report.GapUnfinished: {"A check started and did not finish.", "Check again. " + readInTerminal},
+	report.GapNotCompared: {"Nobody knows whether this change made the problems on the pages, because they " +
+		"were not looked for on the target branch.",
+		"Look at each problem and decide whether this change made it. Checking again without a new " +
+			"change gives the same answer. " + readInTerminal},
 	report.GapNeverRan: {"A task listed under workflows in antifailure.yaml never ran.",
 		"Look at the other entries for what stopped the run, then check again."},
 	report.GapNoWorkflow: {"Nothing used the application, because antifailure.yaml lists no " +

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/antifailure/antifailure/engine/internal/redact"
 )
 
 // Counts is how often a database had run each statement at one moment.
@@ -26,6 +28,9 @@ type Counts struct {
 	// hidden is how many calls came from database users whose statements this one
 	// may not read.
 	hidden int64
+	// reset is when the server last forgot all its counts. It is zero when the
+	// server cannot say, as before Postgres 14.
+	reset  time.Time
 	tables map[string]table
 }
 
@@ -82,6 +87,7 @@ SELECT query, sum(calls)::bigint, sum(total_exec_time)::float8,
        sum(shared_blks_hit + shared_blks_read)::bigint
 FROM pg_stat_statements
 WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+  AND strpos(query, '/* af_own_password */') = 0
 GROUP BY query
 LIMIT $1`, countDepth+1)
 	if err != nil {
@@ -97,6 +103,9 @@ LIMIT $1`, countDepth+1)
 	c, err := countsOf(recorded, at)
 	if err != nil {
 		return Counts{}, err
+	}
+	if err := conn.QueryRow(ctx, "SELECT stats_reset FROM pg_stat_statements_info").Scan(&c.reset); err != nil {
+		c.reset = time.Time{}
 	}
 	c.tables, err = readTables(ctx, conn)
 	return c, err
@@ -140,13 +149,14 @@ func countsOf(recorded []Query, at time.Time) (Counts, error) {
 			c.hidden += q.Calls
 			continue
 		}
+		q.Text = redact.PostgresStatement(q.Text)
 		key := shapeOf(q.Text)
 		if !explainable(key) || catalogRead.MatchString(key) {
 			continue
 		}
 		sum, seen := c.statements[key]
 		if !seen {
-			sum.Text = normalise(q.Text)
+			sum.Text = compactStatement(q.Text)
 		}
 		sum.Calls += q.Calls
 		sum.TotalMs += q.TotalMs
@@ -165,9 +175,14 @@ func (c Counts) Since(earlier Counts) (Work, error) {
 	if c.hidden > earlier.hidden {
 		return Work{}, errors.New("this database user may not read the queries that another user ran")
 	}
+	dropped := errors.New("the database dropped some of its query counts while the tasks ran")
+	// A new copy has no counts yet that could go down. Only the time tells it.
+	if !c.reset.Equal(earlier.reset) {
+		return Work{}, dropped
+	}
 	for key, before := range earlier.statements {
 		if c.statements[key].Calls < before.Calls {
-			return Work{}, errors.New("the database dropped some of its query counts while the tasks ran")
+			return Work{}, dropped
 		}
 	}
 	for key, q := range c.statements {

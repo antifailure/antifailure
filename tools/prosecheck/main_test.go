@@ -88,7 +88,7 @@ func TestTheRealDocumentsAreClean(t *testing.T) {
 	// unread while this test was green: `docs/src/content/docs` is what Astro
 	// renders, so it looked like the documentation, and the ADRs, the RFCs and
 	// the design notes beside it belonged to no list at all.
-	for _, tree := range []string{"docs/src/content/docs/", "docs/plan/", "docs/adr/"} {
+	for _, tree := range []string{"docs/src/content/docs/", "docs/design/", "docs/adr/"} {
 		if !reaches(files, tree) {
 			t.Errorf("%s is reached by nothing, so its prose is checked by nothing", tree)
 		}
@@ -275,7 +275,7 @@ func TestDocumentationMarkdownOutsideTheContentCollectionIsInScope(t *testing.T)
 	write(t, root, "www/README.md", "Site prose.\n")
 	write(t, root, "www/page.tsx", "export const ok = 1;\n")
 	write(t, root, "docs/src/content/docs/page.md", "Rendered documentation.\n")
-	write(t, root, "docs/plan/notes/dogfood.md",
+	write(t, root, "docs/design/notes/a-note.md",
 		"This is the dead code shape \u2014 the parts are all there.\n")
 	write(t, root, "docs/adr/0001-language-choices.md",
 		"One runtime -- and nothing else was considered.\n")
@@ -284,7 +284,7 @@ func TestDocumentationMarkdownOutsideTheContentCollectionIsInScope(t *testing.T)
 	if err := run(root, &out); err == nil {
 		t.Fatalf("documentation Markdown outside the collection was read by nothing:\n%s", out.String())
 	}
-	for _, want := range []string{"docs/plan/notes/dogfood.md:1", "docs/adr/0001-language-choices.md:1"} {
+	for _, want := range []string{"docs/design/notes/a-note.md:1", "docs/adr/0001-language-choices.md:1"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("%s was not reported:\n%s", want, out.String())
 		}

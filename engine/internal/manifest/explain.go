@@ -30,6 +30,19 @@ func Explain(m *schema.Manifest, width int) string {
 	if width <= 0 {
 		width = textwrap.DefaultWidth
 	}
+	// A service's facts hang under a gutter as wide as the longest name it
+	// leaves room for, which reads well at eighty columns and leaves nothing
+	// at forty: twenty three columns of gutter against a forty column terminal
+	// is a margin with a fragment in it. Narrow it rather than letting every
+	// line overflow.
+	gut := 20
+	if width < 60 {
+		gut = 2
+	}
+	return explainServices(m, width, gut) + explainDatabase(m, width) + explainSettings(m, width, gut)
+}
+
+func explainServices(m *schema.Manifest, width, gut int) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "Application  %s\n", m.Name)
@@ -39,15 +52,6 @@ func Explain(m *schema.Manifest, width int) string {
 	b.WriteString("Services\n")
 	if len(m.Services) == 0 {
 		b.WriteString("  none\n")
-	}
-	// A service's facts hang under a gutter as wide as the longest name it
-	// leaves room for, which reads well at eighty columns and leaves nothing
-	// at forty: twenty three columns of gutter against a forty column terminal
-	// is a margin with a fragment in it. Narrow it rather than letting every
-	// line overflow.
-	gut := 20
-	if width < 60 {
-		gut = 2
 	}
 	for _, s := range m.Services {
 		port := "no port"
@@ -103,6 +107,9 @@ func Explain(m *schema.Manifest, width int) string {
 		if s.Schedule != "" {
 			fmt.Fprintf(&b, "  %-*s schedule %s\n", gut, "", s.Schedule)
 		}
+		if s.CreateIfEmpty != "" {
+			fmt.Fprintf(&b, "  %-*s create tables if empty %s\n", gut, "", value(s.CreateIfEmpty, gut+26, width))
+		}
 		if s.Migrate != "" {
 			fmt.Fprintf(&b, "  %-*s migrate %s\n", gut, "", value(s.Migrate, gut+11, width))
 		}
@@ -110,6 +117,9 @@ func Explain(m *schema.Manifest, width int) string {
 			names := make([]string, 0, len(s.Env))
 			for _, e := range s.Env {
 				n := e.Name
+				if e.PublicURL {
+					n += " (this service's public URL)"
+				}
 				if e.Sandbox {
 					n += " (sandbox)"
 				}
@@ -133,6 +143,14 @@ func Explain(m *schema.Manifest, width int) string {
 	}
 	b.WriteString("\n")
 
+	return b.String()
+}
+
+func explainDatabase(m *schema.Manifest, width int) string {
+	if !m.HasPostgres() {
+		return "Database\n  No Postgres copy.\n\n"
+	}
+	var b strings.Builder
 	d := m.Database
 	b.WriteString("Database\n")
 	fmt.Fprintf(&b, "  provider     %s, Postgres %d\n", d.Provider, d.Version)
@@ -201,6 +219,11 @@ func Explain(m *schema.Manifest, width int) string {
 	}
 	b.WriteString("\n")
 
+	return b.String()
+}
+
+func explainSettings(m *schema.Manifest, width, gut int) string {
+	var b strings.Builder
 	b.WriteString("Egress\n")
 	fmt.Fprintf(&b, "  default      %s\n", value(string(m.Egress.Default), 15, width))
 	fmt.Fprintf(&b, "  IPv6         %s\n", value(enabledWord(m.Egress.AllowIPv6), 15, width))
@@ -369,15 +392,17 @@ func Explain(m *schema.Manifest, width int) string {
 		b.WriteString("\n")
 	}
 
-	b.WriteString("Insights\n")
-	fmt.Fprintf(&b, "  rehearsal    %s\n", value(enabledWord(deref(m.Insights.MigrationRehearsal)), 15, width))
-	fmt.Fprintf(&b, "  regression   %s, above %.1fx and %.0f ms\n",
-		enabledWord(deref(m.Insights.QueryRegression)), m.Insights.RegressionFactor, m.Insights.RegressionMinMS)
-	fmt.Fprintf(&b, "  plan diff    %s\n", value(enabledWord(deref(m.Insights.PlanDiff)), 15, width))
-	if r := m.Insights.RollingCompatibility; r != nil {
-		fmt.Fprintf(&b, "  rolling      %s, against %s\n", r.When, r.Against)
+	if m.HasPostgres() {
+		b.WriteString("Insights\n")
+		fmt.Fprintf(&b, "  rehearsal    %s\n", value(enabledWord(deref(m.Insights.MigrationRehearsal)), 15, width))
+		fmt.Fprintf(&b, "  regression   %s, above %.1fx and %.0f ms\n",
+			enabledWord(deref(m.Insights.QueryRegression)), m.Insights.RegressionFactor, m.Insights.RegressionMinMS)
+		fmt.Fprintf(&b, "  plan diff    %s\n", value(enabledWord(deref(m.Insights.PlanDiff)), 15, width))
+		if r := m.Insights.RollingCompatibility; r != nil {
+			fmt.Fprintf(&b, "  rolling      %s, against %s\n", r.When, r.Against)
+		}
+		b.WriteString("\n")
 	}
-	b.WriteString("\n")
 
 	// Only the keys that stop a merge, and the lock thresholds. The full
 	// block is ten lines of "warn" and this section exists so that somebody
@@ -507,6 +532,18 @@ func Explain(m *schema.Manifest, width int) string {
 		for _, g := range m.Explore.Goals {
 			fmt.Fprintf(&b, "  %-24s as %-14s seed %s, up to %d steps\n",
 				g.Name, g.Persona, g.Seed, g.Budget.Steps)
+		}
+	}
+
+	if ui := m.UI; ui != nil {
+		b.WriteString("\nInterface\n")
+		switch {
+		case !deref(ui.Enabled):
+			b.WriteString("  off\n")
+		case ui.Duration != "":
+			fmt.Fprintf(&b, "  limit        %s\n", ui.Duration)
+		default:
+			fmt.Fprintf(&b, "  time         %s\n", value(DefaultUIDuration+", up to "+DefaultUILimit+" to finish page checks", 15, width))
 		}
 	}
 
@@ -670,7 +707,12 @@ func Summary(m *schema.Manifest) string {
 	if len(parts) == 0 {
 		parts = append(parts, "no services")
 	}
-	out := fmt.Sprintf("%s: %s, %s database", m.Name, strings.Join(parts, ", "), m.Database.Provider)
+	out := fmt.Sprintf("%s: %s", m.Name, strings.Join(parts, ", "))
+	if m.HasPostgres() {
+		out += fmt.Sprintf(", %s database", m.Database.Provider)
+	} else {
+		out += ", no Postgres copy"
+	}
 	if n := len(m.Workflows); n > 0 {
 		out += fmt.Sprintf(", %d %s", n, plural("workflow", n))
 	}

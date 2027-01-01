@@ -5,7 +5,7 @@
 // plain readings and no browser, because a database the engine really stopped is
 // judged by the same rules as a request this file refused.
 
-import type { Page as PWPage, Request } from 'playwright';
+import type { Locator, Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { freshIdentity, identityValueFor } from '../workflow.ts';
 import { click, controls, find, waiting } from './control.ts';
@@ -21,6 +21,8 @@ export interface PageState {
   readonly text: string;
   /** busy is a spinner, a skeleton or aria-busy, which say loading in no words. */
   readonly busy: boolean;
+  /** waits is where on the page something still loads. */
+  readonly waits?: readonly string[];
   readonly fields: Readonly<Record<string, string>>;
 }
 export interface ActionState {
@@ -53,14 +55,15 @@ export function judgeUnderFailure(healthy: PageState, act: ActionState, what: st
   const first = act.failed.find((f) => MUTATING.test(f.method)) ?? act.failed[0]!;
   const request = `${first.method} ${first.path}`;
   const said = act.name ? `Pressing "${act.name}"` : 'Opening the page';
-  const add = (kind: UIObservation['kind'], detail: string, fix: string, confidence: 'high' | 'medium' = 'high') => out.push({
+  const add = (kind: UIObservation['kind'], detail: string, fix: string, confidence: 'high' | 'medium' = 'high', parts: readonly string[] = []) => out.push({
     kind, severity: kind === 'no_timeout' ? 'advice' : 'defect', url: healthy.url, ...(act.name ? { control: act.name } : {}),
-    confidence, detail, fix, measured: { request, failure: what },
+    confidence, detail, fix, measured: { request, failure: what }, ...(parts.length > 0 ? { parts } : {}),
   });
   const appeared = newLines(act.name ? before.text : healthy.text, text);
   // "Loading invoices" is a state when it is only there while something is wrong,
   // and a title when it is always there.
-  const loading = after.busy || saysLoading(text) || (!act.name && /^(?:loading|fetching|searching)\b/im.test(newLines(healthy.text, text)))
+  const states = act.name ? [] : newLines(healthy.text, text).split('\n').filter((l) => /^(?:loading|fetching|searching)\b/i.test(l));
+  const loading = after.busy || saysLoading(text) || states.length > 0
     // A button that now says what it is doing: "Paying", "Placing the order".
     || (!!act.name && !text.split('\n').some((l) => l.trim() === act.name) && /^\p{Lu}\p{Ll}+ing\b[\p{L} ]{0,24}(?:\.{3}|\u2026)?$/mu.test(appeared));
   // A leaked error is the page saying something, badly. It is reported as what
@@ -79,13 +82,13 @@ export function judgeUnderFailure(healthy: PageState, act: ActionState, what: st
     add('false_success', `${said} said "${line(appeared, saysSuccess)}" when ${request} had failed because ${what}. The person leaves believing it worked.`, 'Check the response before saying it worked.');
   } else if (loading && !told) {
     if (act.hung) add('no_timeout', `${said} was still loading after 12 seconds because ${what}, with nothing said and no way out.`, 'Give the request a time limit and offer to try again.');
-    else add('stuck_loading', `${request} failed because ${what}, and 10 seconds later the page still says it is loading. It will say so forever.`, 'Handle the failed request: stop the loading state and say what happened.');
+    else add('stuck_loading', `${request} failed because ${what}, and 10 seconds later the page still says it is loading. It will say so forever.`, 'Handle the failed request: stop the loading state and say what happened.', 'high', [...new Set([...text.split('\n').map((l) => l.trim()).filter(saysLoading), ...states, ...(after.waits ?? [])])]);
   } else if (!told && !act.hung && saysEmpty(appeared) && !saysEmpty(healthy.text)) {
-    add('false_empty', `${request} failed because ${what}, and the page says "${line(appeared, saysEmpty)}". A failure is being shown as having no data.`, 'Tell the two apart: an empty answer is empty, a failed one is an error.');
+    add('false_empty', `${request} failed because ${what}, and the page says "${line(appeared, saysEmpty)}". A failure is being shown as having no data.`, 'Tell the two apart: an empty answer is empty, a failed one is an error.', 'high', appeared.split('\n').filter(saysEmpty));
   } else if (act.name && !told && !act.hung && appeared === '' ) {
     add('silent_failure', `${said} failed (${request}, because ${what}) and nothing on the page changed or said so.`, 'Say that it failed and what to do next.');
   } else if (!act.name && !told && !act.hung && newLines(text, healthy.text).length > 0) {
-    add('silent_failure', `${request} failed because ${what}. Part of the page is missing and nothing says so: "${newLines(text, healthy.text).split('\n')[0]!.slice(0, 80)}".`, 'Say which part could not be loaded.', 'medium');
+    add('silent_failure', `${request} failed because ${what}. Part of the page is missing and nothing says so: "${newLines(text, healthy.text).split('\n')[0]!.slice(0, 80)}".`, 'Say which part could not be loaded.', 'medium', newLines(text, healthy.text).split('\n').slice(0, 40));
   }
 
   // Beside whichever of those held, because losing what somebody typed is a
@@ -110,9 +113,11 @@ export async function readState(pw: PWPage): Promise<PageState> {
       // A ticked box is an answer like any other, and so is a choice in a list.
       if (name) fields[name] = /^(?:checkbox|radio)$/.test(e.type) ? (e.checked ? 'chosen' : '') : e.value;
     }
-    const busy = [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"]:not([aria-valuenow]), [class*="spinner" i], [class*="skeleton" i]')]
-      .some((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 0);
-    return { text: document.body.innerText, busy, fields };
+    // The place in letters, because a number in a place is taken for a count.
+    const place = (e: Element): string => { const up: string[] = []; for (let c: Element | null = e; c && c !== document.body && up.length < 8; c = c.parentElement) up.unshift(`${c.tagName.toLowerCase()}-${[...(c.parentElement?.children ?? [])].indexOf(c).toString(2).replace(/0/g, 'o').replace(/1/g, 'l')}`); return `something that loads\n${up.join(' ')}`; };
+    const waits = [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"]:not([aria-valuenow]), [class*="spinner" i], [class*="skeleton" i]')]
+      .filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 0).map(place);
+    return { text: document.body.innerText, busy: waits.length > 0, waits, fields };
   }).catch(unlessSilent({ text: '', busy: false, fields: {} }));
   return { url: pw.url(), ...got };
 }
@@ -191,6 +196,11 @@ async function doables(pw: PWPage): Promise<Doable[]> {
  *  value at once, so this is only ever spent on a machine that is very busy,
  *  where giving up sooner sends an empty form and calls it a filled one. */
 const SLOW = 5_000;
+/** canTake is whether a field that took no value takes any. A machine that was too slow to
+ *  fill it in can be too slow for this question as well, and no answer is not a no. Only a
+ *  field that is read only, or that is not there any more, has nothing to wait for. */
+const canTake = (f: Locator): Promise<boolean> =>
+  f.isEditable({ timeout: SLOW }).catch(async () => (await f.count().catch(() => 1)) > 0);
 
 /** dayFor is a day the field takes: the fifteenth of a month, which moves to the
  *  fourteenth or the sixteenth and never to another month when a time zone is
@@ -233,7 +243,8 @@ export async function fillForm(pw: PWPage, seed: string): Promise<string[]> {
         // Nobody can type into a closed drawer, also when a component stands in it.
         const inert = (x: Element): boolean => { const root = x.getRootNode(); return !!x.closest('[inert]') || (root instanceof ShadowRoot && inert(root.host)); };
         return { type: e.tagName === 'SELECT' ? 'select' : e.type, name: (e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? e.placeholder ?? e.name ?? '').trim(), value: e.value, required: e.required, digits: /^(?:numeric|decimal)$/.test(e.inputMode) && e.autocomplete !== 'one-time-code' && !/code|card|post|zip|phone|account/i.test(`${e.name} ${e.labels?.[0]?.textContent ?? ''}`), off: e.disabled || e.readOnly || inert(e), shows: e.placeholder ?? '', min: e.min ?? '', max: e.max ?? '',
-        hint: `${(e.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' ')} ${e.placeholder ?? ''}` }; });
+        hint: `${(e.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' ')} ${e.placeholder ?? ''}` }; })
+        .catch((e: unknown) => { if (e instanceof PageSilent) late.push('unknown'); throw e; });
       if (info.off) continue;
       if (info.type === 'checkbox' || info.type === 'radio') { if (info.required) await f.check({ timeout: SLOW }); continue; }
       if (info.value || /^(?:hidden|submit|button|file|image|reset|range|color)$/.test(info.type)) continue;
@@ -243,7 +254,7 @@ export async function fillForm(pw: PWPage, seed: string): Promise<string[]> {
       const given = /(?:for example|for instance|e\.g\.|such as|example:)[,:]? +["\u201c]?([^\n,;"\u201d]{2,40}?)["\u201d]?(?:\.?(?: |$)(?=[A-Z]|$)|[,;\n]|$)/i.exec(info.hint)?.[1]?.replace(/\.$/, '')
         ?? (/code|coupon|voucher|promo/i.test(info.name) ? /\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{5,14}\b/.exec(info.hint)?.[0] : undefined);
       await f.fill(typed[info.type] ?? given ?? (info.digits ? '3' : undefined) ?? (info.type === 'text' && shortName(info.shows) ? 'antifailure-test' : undefined) ?? identityValueFor(info.name || info.type, identity) ?? 'Antifailure test', { timeout: SLOW }).catch(async (e: unknown) => {
-        if (e instanceof PageSilent || (e instanceof Error && e.name === 'TimeoutError' && await f.isEditable({ timeout: SLOW }).catch(() => false))) late.push(await f.evaluate((e) => e.closest('[data-af-form]')?.getAttribute('data-af-form') ?? 'none').catch(() => 'unknown'));
+        if (e instanceof PageSilent || (e instanceof Error && e.name === 'TimeoutError' && await canTake(f))) late.push(await f.evaluate((e) => e.closest('[data-af-form]')?.getAttribute('data-af-form') ?? 'none').catch(() => 'unknown'));
         throw e;
       });
     } catch (e) {

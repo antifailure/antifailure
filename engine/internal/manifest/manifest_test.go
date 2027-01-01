@@ -67,6 +67,21 @@ func TestParse_MinimalManifestValidates(t *testing.T) {
 	require.Len(t, m.Services, 1)
 }
 
+func TestOnlyAWrittenUIDurationIsALimit(t *testing.T) {
+	m := mustParse(t, minimal)
+	require.Empty(t, m.UI.Duration)
+	require.Contains(t, manifest.Explain(m, 100), "3m, up to 12m to finish page checks")
+	body, err := yaml.Marshal(m.UI)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "duration")
+
+	m = mustParse(t, minimal+"ui: {duration: 3m}\n")
+	require.Equal(t, "3m", m.UI.Duration)
+	require.Contains(t, strings.Join(strings.Fields(manifest.Explain(m, 100)), " "), "Interface limit 3m")
+	_, err = parse(t, minimal+"ui: {duration: 0s}\n")
+	require.Contains(t, messages(problems(t, err)), "ui.duration")
+}
+
 // The single most important validation rule. A typo that is silently ignored
 // produces an environment that is subtly not what the user asked for, and they
 // find out in production.
@@ -1322,4 +1337,46 @@ func TestOptionalServiceRules(t *testing.T) {
 	require.Contains(t, messages(problems(t, err)), `main web service "web"`)
 	_, err = parse(t, minimal+"    depends_on: [helper]\n"+side)
 	require.Contains(t, messages(problems(t, err)), `"web" needs "helper"`)
+}
+
+func TestServiceWithoutDatabase(t *testing.T) {
+	require.True(t, (&schema.Manifest{}).HasPostgres())
+	for _, block := range []string{"", "database: {}\n", "database: {provider: none}\n"} {
+		m := mustParse(t, minimal+block)
+		postgres := !strings.Contains(block, "none")
+		require.Equal(t, postgres, m.HasPostgres(), block)
+		require.Equal(t, postgres, strings.Contains(manifest.Summary(m), "docker database"))
+		require.Equal(t, !postgres, strings.Contains(manifest.Explain(m, 0), "No Postgres copy."))
+		if postgres {
+			require.Equal(t, schema.DBDocker, m.Database.Provider)
+			require.Len(t, m.Datastores, 1)
+			require.Equal(t, schema.PrimaryDatastore, m.Datastores[0].Name)
+		} else {
+			require.Equal(t, &schema.Database{Provider: schema.DBNone}, m.Database)
+			require.Empty(t, m.Datastores)
+		}
+	}
+}
+
+func TestNoPostgresConflicts(t *testing.T) {
+	const none = "database:\n  provider: none\n"
+	for _, c := range []struct{ field, body string }{
+		{"services[0].create_if_empty", minimal + "    create_if_empty: bin/create\n    migrate: bin/migrate\n" + none},
+		{"database.seed", minimal + none + "  seed: bin/seed\n"},
+		{"database.source_url_env", minimal + none + "  source_url_env: SOURCE_URL\n"},
+		{"invariants", minimal + none + "invariants:\n  - {name: paid, sql: 'SELECT id FROM orders'}\n"},
+		{"datastores[0].name", minimal + none + "datastores:\n  - {name: primary, engine: postgres, stance: golden}\n"},
+		{"datastores[0].from", withStore + "    provider: external\n    stance: derived\n    from: primary\n    rebuild: {service: web, command: bin/reindex}\n" + none},
+	} {
+		t.Run(c.field, func(t *testing.T) {
+			ps := problems(t, mustFail(t, c.body))
+			require.Len(t, ps, 1)
+			require.Equal(t, c.field, ps[0].Path)
+			require.Contains(t, ps[0].Message, "database.provider is none")
+			require.Empty(t, ps[0].Hint)
+		})
+	}
+	m := mustParse(t, withStore+"    stance: golden\n"+none)
+	require.Len(t, m.Datastores, 1)
+	require.Equal(t, "events", m.Datastores[0].Name)
 }

@@ -672,10 +672,9 @@ func checkPinnedImage(root string, out io.Writer) error {
 	return nil
 }
 
-// publishedDocs lists the pages a customer reads. docs/plan is deliberately
-// absent: it is this project's own working notes, it discusses the wrong pin
-// as a known problem, and a gate that failed on a note describing a defect
-// would teach people to stop writing the notes down.
+// publishedDocs lists the pages a customer reads. Internal
+// documents are absent: a note can discuss a wrong pin as a known problem, and
+// failing on one would teach people to stop writing it down.
 func publishedDocs(root string) ([]string, error) {
 	docs := []string{"README.md"}
 	dir := filepath.Join(root, "docs", "src", "content", "docs")

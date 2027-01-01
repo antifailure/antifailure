@@ -9,6 +9,1036 @@ package docs
 // that the answer an agent reads over MCP is the documentation for the
 // build it is talking to rather than whatever is on the website today.
 var Pages = map[string]string{
+	"compare/autosana.md": `---
+title: Antifailure vs Autosana
+description: Autosana tests phone apps and websites in plain English. Antifailure also builds the copy of your app, with safe data, that the tests run on.
+sidebar:
+  label: Autosana
+  order: 13
+---
+
+**The short answer.** Autosana tests phone apps and websites. You write the test in plain
+English, and an AI agent does the steps. You give it a phone app or a web address.
+Antifailure also builds the place to test: a temporary copy of your app and its data. It
+then tests your pages, your database changes and your speed there.
+
+## Side by side
+
+| | Autosana | Antifailure |
+| --- | --- | --- |
+| What you write | Tests in plain English. Its GitHub bot can also write them from your change | Tasks in plain English. Many checks need nothing written |
+| Where it runs | At a web address you set, or on a phone app you upload | On a new copy of your app that it makes and deletes |
+| The data | Whatever is in the environment. Your own scripts can set it up first | A copy of your real Postgres data, with personal details replaced |
+| Phone apps | iPhone and Android, on virtual or real phones | iPhone, in the simulator on a Mac |
+| Browsers | Chrome, Firefox, Edge, WebKit and Chromium | Chromium |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Its own site says it is not a load testing tool | Sends traffic and shows which pages get slower |
+| Price | Free to start, then you pay for what you use | Free and open source on your own machines |
+
+## Why choose Antifailure over Autosana
+
+- It tests a web app together with the database behind it.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- It makes a new copy of your app for each change, so nobody shares an old test environment.
+
+## Use both
+
+They fit together. [Start a copy of your app](/docs/getting-started/quickstart) with
+` + "`" + `af up` + "`" + `. Then run your Autosana web tests on the same computer, against the address of the
+copy.
+
+## Where this comes from
+
+These facts come from Autosana's own pages on [websites](https://docs.autosana.ai/web-testing),
+[phones](https://docs.autosana.ai/real-device-testing),
+[its GitHub bot](https://docs.autosana.ai/github-integration),
+[setup scripts](https://docs.autosana.ai/hooks),
+[load testing](https://autosana.ai/blogs/best-load-testing-tools),
+[recent changes](https://autosana.ai/product-updates) and
+[prices](https://autosana.ai/pricing). We checked them on December 28, 2026. "Not in its docs" means
+that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/coderabbit.md": `---
+title: Antifailure vs CodeRabbit
+description: CodeRabbit reviews your code and can also run your app. Antifailure runs your app on a safe copy of your real data and times database changes.
+sidebar:
+  label: CodeRabbit
+  order: 2
+---
+
+**The short answer.** CodeRabbit reads each code change and writes comments on it. Its newer
+tool, Verify, also starts your app and uses it the way a person would. Antifailure starts a
+copy of your app too, and fills it with a safe copy of your real data. It also times your
+database changes and sends traffic to the copy.
+
+## Side by side
+
+| | CodeRabbit | Antifailure |
+| --- | --- | --- |
+| Reading the code | Its main job. Works on pull requests, in your editor and at the command line | Optional. Needs your own AI key |
+| Running the app | Verify starts it and uses it, mostly in a browser | Starts a copy and uses it in a browser |
+| Where it runs | On CodeRabbit's servers. Companies with 500 or more seats can run the reviews on their own | On your machine, in GitHub Actions or on your own Kubernetes |
+| The data | Test data that your own script loads. Its docs say to avoid real personal data | A copy of your real Postgres data, with personal details replaced |
+| Database changes | Reads the file and warns about risky ones, such as those that lock a table | Runs them on the copy. Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs | Sends traffic and shows which pages get slower |
+| Price | New customers pay for each review, from $1. Verify is billed by use | Free and open source on your own machines |
+
+## Why choose Antifailure over CodeRabbit
+
+- It tests on a copy of your real data, with personal details replaced.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- It sends traffic to the copy and shows which pages get slower.
+
+## Use both
+
+They fit together. CodeRabbit comments on the code, and Antifailure tests it on a copy of
+your data. Both can [report on the same pull request](/docs/getting-started/pull-requests) in
+GitHub.
+
+## Where this comes from
+
+CodeRabbit's own pages on [Verify](https://docs.coderabbit.ai/verify), [setting it
+up](https://docs.coderabbit.ai/verify/setup), [its
+results](https://docs.coderabbit.ai/verify/results) and [database
+files](https://docs.coderabbit.ai/tools/squawk). Also its pages on [where it
+works](https://docs.coderabbit.ai/platforms/overview), [hosting it
+yourself](https://docs.coderabbit.ai/self-hosted/overview) and
+[prices](https://www.coderabbit.ai/pricing). We checked them on December 29, 2026. "Not in
+its docs" means that we looked and did not find it. If something here is wrong or old, [tell
+us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/cypress.md": `---
+title: Antifailure vs Cypress
+description: Cypress runs browser tests against an app that you start. Antifailure also builds the copy of your app and data, and can run your Cypress tests there.
+sidebar:
+  label: Cypress
+  order: 11
+---
+
+**The short answer.** Cypress runs browser tests against an app that you have already
+started. You write them in code, or as steps in plain English. Antifailure also builds the
+place to test: a temporary copy of your app and its data. It then tests your pages, your
+database changes and your speed there. It can run your Cypress tests too.
+
+## Side by side
+
+| | Cypress | Antifailure |
+| --- | --- | --- |
+| What you write | Tests in JavaScript or TypeScript, or steps in plain English | Tasks in plain English. Many checks need nothing written |
+| Where it runs | On your machine or a build server. You start your app first | On a new copy of your app that it makes and deletes |
+| The data | You fill and reset the database yourself | A copy of your real Postgres data, with personal details replaced |
+| Browsers | Chrome, Edge and Firefox. WebKit, the engine in Safari, is experimental | Chromium |
+| Phones | Web pages at phone size. It does not run on native phone apps | iPhone, in the simulator on a Mac |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Its docs say it is not built for speed tests | Sends traffic and shows which pages get slower |
+| Price | The app is free and open source. Its cloud has free and paid plans | Free and open source on your own machines |
+
+## Why choose Antifailure over Cypress
+
+- You do not have to build and refill a test database by hand.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- Each change gets its own copy of the app, which is deleted afterwards.
+
+## Use both
+
+They fit together. Add your Cypress tests to Antifailure as a
+[check](/docs/reference/manifest#checks), which is one command that passes or fails. It
+can run in its own container, with the address of the copied database.
+
+## Where this comes from
+
+Cypress's own pages on [what it does](https://docs.cypress.io/app/get-started/why-cypress),
+[its limits](https://docs.cypress.io/app/references/trade-offs),
+[browsers](https://docs.cypress.io/app/references/launching-browsers),
+[starting your app](https://docs.cypress.io/app/core-concepts/best-practices),
+[AI features](https://docs.cypress.io/cloud/features/cypress-ai-features),
+[phones, speed tests and cost](https://docs.cypress.io/app/faq) and
+[plans](https://www.cypress.io/pricing), checked on December 28, 2026. "Not in its docs"
+means that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/gitguardian.md": `---
+title: Antifailure vs GitGuardian
+description: GitGuardian finds leaked keys and passwords in your code and its history. Antifailure tests each change on a temporary copy of your app.
+sidebar:
+  label: GitGuardian
+  order: 18
+---
+
+**The short answer.** GitGuardian finds leaked keys and passwords. It looks in your code,
+in every old version of it, and in tools such as Slack and Jira. It goes much deeper there
+than Antifailure, which has a small key check. Antifailure makes a temporary copy of your
+app and its data, and tests each change there.
+
+## Side by side
+
+| | GitGuardian | Antifailure |
+| --- | --- | --- |
+| What it looks for | Leaked keys and passwords | What a change breaks or slows down, and leaked keys |
+| Kinds of keys | More than 500, and passwords too | Private keys, and live keys from 11 companies |
+| Old versions of your code | Reads the full git history, up to a size set by your plan | Reads the files as they are now |
+| Outside your code | Slack, Jira and Confluence, mostly on paid plans, and public GitHub | Not checked |
+| Testing the app | Not in its docs | Agents do tasks in a real browser, from plain English |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs | Sends traffic and shows which pages get slower |
+| Price | Free for up to 25 developers, then a price on request | Free and open source on your own machines |
+
+## Why choose Antifailure over GitGuardian
+
+- It uses your app, and shows if a change breaks something your customers do.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- One report covers the app, the database and new leaked keys.
+
+## Use both
+
+They fit together. GitGuardian looks through your history and your other tools.
+Antifailure does its own [key check](/docs/concepts/leaked-keys) on every run, so the same
+key may show up in both reports.
+
+## Where this comes from
+
+GitGuardian's own pages on
+[kinds of keys](https://docs.gitguardian.com/secrets-detection/secrets-detection-engine/quick_start),
+[git history](https://docs.gitguardian.com/internal-monitoring/integrate-sources/monitored-perimeter),
+[other tools](https://docs.gitguardian.com/self-hosting/management/application-management/non-vcs-sources),
+[plans](https://docs.gitguardian.com/platform/user-account/plan-usage),
+[public GitHub](https://docs.gitguardian.com/public-monitoring/sources/github),
+[keys that still work](https://docs.gitguardian.com/secrets-detection/customize-detection/validity-checks),
+[its command line tool](https://github.com/GitGuardian/ggshield) and
+[prices](https://www.gitguardian.com/pricing), checked on December 28, 2026. "Not in its
+docs" means that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/greptile.md": `---
+title: Antifailure vs Greptile
+description: Greptile reviews your code and can also run your app. Antifailure runs your app on a safe copy of your real data and times database changes.
+sidebar:
+  label: Greptile
+  order: 4
+---
+
+**The short answer.** Greptile reads each code change with the rest of your code in mind, and
+comments on it. Its TREX tool also starts your app and uses it the way a person would.
+Antifailure starts a copy of your app too, and fills it with a safe copy of your real data.
+It also times your database changes and sends traffic to the copy.
+
+## Side by side
+
+| | Greptile | Antifailure |
+| --- | --- | --- |
+| Reading the code | Its main job. Uses a map of all your code | Optional. Needs your own AI key |
+| Running the app | TREX starts it, uses it and gives you a video | Starts a copy, uses it and gives you a video |
+| What it can use | Web apps, desktop apps and command line tools | Web apps, desktop apps, command line tools and iPhone apps |
+| Where it runs | Reviews run in Greptile's cloud, or on your servers with an Enterprise license | On your machine, in GitHub Actions or on your own Kubernetes |
+| The data | Whatever your own script loads, or a private service you connect | A copy of your real Postgres data, with personal details replaced |
+| Database changes | Ranked as critical risk. Lock times: Not in its docs | Runs them on the copy. Shows which ones lock a table or slow a query |
+| Traffic | Described in its blog. Not in its docs | Sends traffic and shows which pages get slower |
+| Price | $1 for each credit. A Base review takes 1 credit and a TREX run takes 3 | Free and open source on your own machines |
+
+## Why choose Antifailure over Greptile
+
+- It tests on a copy of your real data, with personal details replaced.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- It sends traffic to the copy and shows which pages get slower.
+
+## Use both
+
+They fit together. Greptile comments on the code, and Antifailure tests it on a copy of your
+data. Both can [report on the same pull request](/docs/getting-started/pull-requests) in
+GitHub.
+
+## Where this comes from
+
+Greptile's own pages on [its
+reviews](https://www.greptile.com/docs/code-review/key-features),
+[TREX](https://www.greptile.com/docs/trex/overview), [setting up
+TREX](https://www.greptile.com/docs/trex/environments) and [what TREX can
+use](https://www.greptile.com/trex). Also its pages on [private
+services](https://www.greptile.com/changelog), [risk
+levels](https://www.greptile.com/docs/code-review/auto-approve-prs) and
+[traffic](https://www.greptile.com/blog/automating-code-validation), and on [where it
+works](https://www.greptile.com/docs/integrations/code-providers), [hosting it
+yourself](https://www.greptile.com/docs/self-hosting/deployment-options) and
+[prices](https://www.greptile.com/pricing). We checked them on December 28, 2026. "Not in
+its docs" means that we looked and did not find it. If something here is wrong or old, [tell
+us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/index.md": `---
+title: All comparisons
+description: How Antifailure differs from 19 other tools, such as CodeRabbit, Momentic and Neon. Each page says what both do and why you would choose Antifailure.
+sidebar:
+  label: All comparisons
+  order: 1
+---
+
+**The short answer.** Most tools look at one part of your app: its code, its pages, its data
+or its speed. Antifailure makes a temporary copy of your whole app, with a safe copy of your
+data. It tests each change there before your customers see it.
+
+Each page below puts Antifailure beside one other tool. It says what both do, and why
+you would choose Antifailure.
+
+## Tools that review your code
+
+- [CodeRabbit](/docs/compare/coderabbit)
+  Comments on each code change. Can also start your app and use it
+- [Greptile](/docs/compare/greptile)
+  Comments on each change with the rest of your code in mind. Can also start your app
+
+## Tools that test your app like a person would
+
+- [Momentic](/docs/compare/momentic)
+  Tests an app that is already running, from steps in plain English
+- [QA Wolf](/docs/compare/qa-wolf)
+  Writes and runs tests for web, phone and desktop apps. You can pay its engineers to do it
+- [Meticulous](/docs/compare/meticulous)
+  Records people using your app, and plays the visits back after a change
+- [mabl](/docs/compare/mabl)
+  A hosted tool for testing web pages, phone apps and APIs
+- [Autosana](/docs/compare/autosana)
+  Tests phone apps and websites, from steps in plain English
+
+## Tools for writing your own tests
+
+- [Playwright](/docs/compare/playwright)
+  Browser tests in code, in three browser families
+- [Cypress](/docs/compare/cypress)
+  Browser tests against an app that you have already started
+- [Selenium](/docs/compare/selenium)
+  Lets your code control a real browser, in many languages
+- [Puppeteer](/docs/compare/puppeteer)
+  A code library that controls Chrome or Firefox
+- [k6](/docs/compare/k6)
+  Sends traffic to an app and measures how it holds up
+
+## Tools for test data and test copies
+
+- [Neon](/docs/compare/neon)
+  Hosts Postgres databases, and copies one in seconds
+- [Signadot](/docs/compare/signadot)
+  Tests a changed service inside your Kubernetes cluster
+- [Tonic](/docs/compare/tonic)
+  Makes safe test data, from your real data or from nothing
+- [LocalStack](/docs/compare/localstack)
+  Imitates cloud services, such as Amazon S3, on your own machine
+- [Testcontainers](/docs/compare/testcontainers)
+  Starts the real tools that a test needs, such as a database
+
+## Tools that look for security problems
+
+- [Snyk](/docs/compare/snyk)
+  Looks for security problems in your code, your packages and your setup files
+- [GitGuardian](/docs/compare/gitguardian)
+  Finds leaked keys and passwords, also in old versions of your code
+
+## How we compare
+
+We wrote these pages, so check what matters to you. Each one links to the other company's own
+pages and says when we looked at them. The names belong to their owners. If something is wrong
+or old, [tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/k6.md": `---
+title: Antifailure vs k6
+description: k6 sends as much traffic as you want to an app and measures it. Antifailure makes a copy of your app first, then checks speed, pages and data.
+sidebar:
+  label: k6
+  order: 14
+---
+
+**The short answer.** k6 is a load testing tool from Grafana. You write a script, and
+it sends traffic to an address you give it. Antifailure also builds the place to test:
+a temporary copy of your app and its data. It then tests your speed, your pages and
+your database changes there.
+
+## Side by side
+
+| | k6 | Antifailure |
+| --- | --- | --- |
+| What you write | Scripts in JavaScript. You can also record them in k6 Studio | Tasks in plain English. Many checks need nothing written |
+| Where the traffic goes | To an address you set | To a copy of your app that it made, and nowhere else |
+| How much traffic | Up to 1 million simulated users at once in Grafana Cloud | Up to the rate your live app gets, for up to 15 minutes |
+| The data | Test data that you write or load from a file | A copy of your real Postgres data, with personal details replaced |
+| Before and after | Compares two runs of the same script, in Grafana Cloud | Sends the same traffic to your change and to the version before it |
+| Browser tests | Scripts for Chrome and browsers built on it | An agent does your tasks in Chromium, with a video |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Price | Free and open source. Grafana Cloud is free up to a monthly limit | Free and open source on your own machines |
+
+## Why choose Antifailure over k6
+
+- It shows if one change made a page slower, before you merge it.
+- It makes the safe copy of your app that the traffic goes to.
+- It checks your pages and your database changes in the same run.
+
+## Use both
+
+They fit together. [Start a copy of your app](/docs/getting-started/quickstart) with
+` + "`" + `af up` + "`" + `. Then run your k6 script on the same computer, against the address of the copy.
+For everyday changes, the [load test in Antifailure](/docs/concepts/load) may be enough.
+
+## Where this comes from
+
+Grafana's own pages on [what k6 does](https://github.com/grafana/k6),
+[Grafana Cloud k6](https://grafana.com/products/cloud/performance-load-testing-k6/),
+[comparing runs](https://grafana.com/docs/grafana-cloud/testing/k6/analyze-results/test-comparison/),
+[test data](https://grafana.com/docs/k6/latest/examples/data-parameterization/),
+[browser tests](https://grafana.com/docs/k6/latest/using-k6-browser/) and
+[prices](https://grafana.com/pricing/), checked on December 28, 2026. "Not in its docs"
+means that we looked in the k6 docs and did not find it. If something here is wrong or
+old, [tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/localstack.md": `---
+title: Antifailure vs LocalStack
+description: LocalStack imitates cloud services such as Amazon S3 on your machine. Antifailure copies your whole app to test it, and can run LocalStack inside.
+sidebar:
+  label: LocalStack
+  order: 19
+---
+
+**The short answer.** These tools do different jobs, and they work well together.
+LocalStack imitates cloud services, such as Amazon S3, on your own machine. Antifailure
+makes a temporary copy of your app and its data, and tests each change there. It can run
+LocalStack inside that copy.
+
+## Side by side
+
+| | LocalStack | Antifailure |
+| --- | --- | --- |
+| What it stands in for | Cloud services from Amazon and Snowflake, with Azure in preview | Your own app and its main database |
+| Amazon services | More than 30 on the free plan, more than 110 on the Ultimate plan | Nine, through LocalStack |
+| Other companies | Stand-ins for Stripe, Slack, Plaid and others, in beta | Stand-ins for services such as Stripe. Other calls are blocked unless you allow them |
+| A copy for each change | Can open a preview for each pull request, on paid plans with GitHub Actions | Makes a new copy, tests it and deletes it |
+| The data | What you put in it, or a snapshot you saved | A copy of your real Postgres data, with personal details replaced |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Account | Needed, also on the free plan | Not needed |
+| Price | Free for non-commercial use. Paid plans for business use | Free and open source on your own machines |
+
+## Why choose Antifailure over LocalStack
+
+- It tests your whole app on each change, with its pages and its data.
+- It makes a safe copy of your real Postgres data.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+
+## Use both
+
+[Antifailure can start LocalStack for you](/docs/guides/aws), and your app keeps its
+normal Amazon addresses. It runs the last free community version, which needs no account
+and gets no more updates. That covers nine services, such as S3 and SQS. For others, such
+as Lambda, use LocalStack by itself.
+
+## Where this comes from
+
+LocalStack's own pages on [plans](https://docs.localstack.cloud/aws/licensing/),
+[accounts](https://docs.localstack.cloud/aws/getting-started/auth-token/),
+[the move to one version](https://blog.localstack.cloud/the-road-ahead-for-localstack/),
+[Azure](https://blog.localstack.cloud/localstack-for-azure-public-preview/),
+[Snowflake](https://docs.localstack.cloud/snowflake/),
+[other companies](https://docs.localstack.cloud/aws/quickstart-library/app-emulators-quickstart/),
+[previews](https://docs.localstack.cloud/aws/tutorials/ephemeral-application-previews/)
+and [snapshots](https://docs.localstack.cloud/aws/capabilities/state-management/cloud-pods/),
+and its [archived project](https://github.com/localstack/localstack), checked on
+December 28, 2026. "Not in its docs" means that we looked and did not find it. If
+something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/mabl.md": `---
+title: Antifailure vs mabl
+description: mabl tests web pages, phone apps and APIs that are already running. Antifailure also builds the copy of your app, with safe data, to test on.
+sidebar:
+  label: mabl
+  order: 12
+---
+
+**The short answer.** mabl is a hosted tool for testing web pages, phone apps and APIs. An
+API is how two programs talk to each other. You give mabl the address of an app that is
+already running. Antifailure also builds the place to test: a temporary copy of your app
+and its data. It then tests your pages, your database changes and your speed there.
+
+## Side by side
+
+| | mabl | Antifailure |
+| --- | --- | --- |
+| What you write | A description in plain English, or steps you record by clicking | Tasks in plain English. Many checks need nothing written |
+| Where it runs | At an address you set, from its cloud or your computer | On a new copy of your app that it makes and deletes |
+| The data | Whatever is in the environment. A test can add and remove rows | A copy of your real Postgres data, with personal details replaced |
+| Phone apps | iPhone and Android | iPhone, in the simulator on a Mac |
+| Browsers | Chrome, Edge, Firefox and WebKit, the engine behind Safari | Chromium |
+| Database changes | Not in its docs. A test can run your own database queries | Shows which ones lock a table or slow a query |
+| Traffic | Load tests that reuse your browser and API tests | Sends traffic shaped like production and shows which pages get slower |
+| Price | A yearly plan with credits for cloud runs. Runs on your computer are free. 14 day trial | Free and open source on your own machines |
+
+## Why choose Antifailure over mabl
+
+- It makes a new copy of your app for each change, so nobody shares an old test environment.
+- It tests on data that looks real, with personal details replaced.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+
+## Use both
+
+They fit together. [Start a copy of your app](/docs/getting-started/quickstart) with
+` + "`" + `af up` + "`" + `. Then run your mabl tests on the same computer with mabl's command line tool. Give
+it the address of the copy.
+
+## Where this comes from
+
+These facts come from mabl's own pages on [prices](https://www.mabl.com/pricing),
+[browsers](https://help.mabl.com/hc/en-us/articles/17750883682964-Multibrowser-support),
+[phones](https://help.mabl.com/hc/en-us/articles/25267348403348-Mobile-device-and-OS-support),
+[database queries](https://help.mabl.com/hc/en-us/articles/27563301153428-How-to-test-with-database-queries),
+[load tests](https://help.mabl.com/hc/en-us/articles/19078248319636-Performance-testing-overview)
+and [running tests on your computer](https://help.mabl.com/hc/en-us/articles/19084071554452-Triggering-tests-from-the-mabl-CLI).
+We checked them on December 28, 2026. "Not in its docs" means that we looked and did not find it. If
+something here is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues)
+and we will fix it.
+`,
+	"compare/meticulous.md": `---
+title: Antifailure vs Meticulous
+description: Meticulous plays recorded visits back and shows what changed on the page. Antifailure tests your pages, server and database on a safe copy.
+sidebar:
+  label: Meticulous
+  order: 7
+---
+
+**The short answer.** Meticulous records people using your app. When the code changes, it
+plays those visits back and shows you what looks different. Antifailure makes a temporary
+copy of your app and its data. It then tests your pages, your database changes and your
+speed there.
+
+## Side by side
+
+| | Meticulous | Antifailure |
+| --- | --- | --- |
+| What you write | Nothing. The tests come from recorded visits | Tasks in plain English. Many checks need nothing written |
+| Where it runs | On Meticulous's servers | On your machine, in GitHub Actions or on your own Kubernetes |
+| How a page looks | Compares pictures from before and after the change | Can look for known mistakes, such as text that is cut off |
+| Your server | By default, its replies come from the recording. Database queries can be recorded too | Runs for real in the copy |
+| The data | Whatever was in the recorded visits. Passwords are hidden, and you can hide more | A copy of your real Postgres data, with personal details replaced |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs. A beta check flags pages that load more code or make more requests | Sends traffic and shows which pages get slower |
+
+## Why choose Antifailure over Meticulous
+
+- Your own server and a copy of your database run during the test.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- Your data can stay on your own machines.
+
+## Use both
+
+They look at different things. Meticulous shows what changed on the page. Antifailure shows
+what a [database change](/docs/concepts/insights) or [more traffic](/docs/concepts/load) does
+to your app.
+
+## Where this comes from
+
+Meticulous's own pages on [how it works](https://www.meticulous.ai/how-it-works), [recorded
+replies](https://app.meticulous.ai/docs/concepts/network-recording-and-patching), [hiding
+data](https://app.meticulous.ai/docs/session-recording/redaction) and [where tests
+run](https://app.meticulous.ai/docs/frameworks/nextjs/app-router). Also its news on
+[recording the server and checking page
+speed](https://app.meticulous.ai/changelog/2026-07-06). We checked them on December 28,
+2026. "Not in its docs" means that we looked and did not find it. If something here is wrong
+or old, [tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/momentic.md": `---
+title: Antifailure vs Momentic
+description: Momentic tests web, phone and Mac apps with AI. Antifailure also builds the copy of your app, with safe data, that the tests run on.
+sidebar:
+  label: Momentic
+  order: 3
+---
+
+**The short answer.** Momentic tests an app that is already running. You write the steps in
+plain English, or let its AI tester, Mo, look for bugs by itself. Antifailure also builds the
+place to test: a temporary copy of your app and its data. It then tests your pages, your
+database changes and your speed there.
+
+## Side by side
+
+| | Momentic | Antifailure |
+| --- | --- | --- |
+| What you write | Test steps in plain English, or nothing with Mo | Tasks in plain English. Many checks need nothing written |
+| Where it runs | On a web address or phone app you give it, from its cloud or your computer | On a new copy of your app that it makes and deletes |
+| The data | Whatever is in the environment you point it at | A copy of your real Postgres data, with personal details replaced |
+| Phone and desktop apps | iPhone, Android and Mac | iPhone in the simulator, Mac and Electron |
+| Browsers | Chromium and Chrome | Chromium |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs | Sends traffic and shows which pages get slower |
+| Price | Free plan with $50 of use a month. The next plan is $500 a month | Free and open source on your own machines |
+
+## Why choose Antifailure over Momentic
+
+- It makes a new copy of your app for each change, so nobody shares an old test environment.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- Your data can stay on your own machines.
+
+## Use both
+
+They fit together. [Start a copy of your app](/docs/getting-started/quickstart) with
+` + "`" + `af up` + "`" + `. Then run Momentic on the same computer, against the address of the copy.
+
+## Where this comes from
+
+Momentic's own pages on [Mo](https://momentic.ai/mo),
+[environments](https://momentic.ai/docs/configuration/environments),
+[running on your computer](https://momentic.ai/docs/running-tests/running-locally),
+[browsers](https://momentic.ai/docs/browsers),
+[Android](https://momentic.ai/android-testing) and
+[prices](https://momentic.ai/pricing), checked on December 28, 2026. "Not in its docs" means
+that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/neon.md": `---
+title: Antifailure vs Neon
+description: Neon hosts Postgres databases and copies one in seconds. Antifailure also runs your app on a copy, and shows what a change breaks.
+sidebar:
+  label: Neon
+  order: 5
+---
+
+**The short answer.** Neon hosts Postgres databases. It can copy one in seconds, and calls
+that copy a branch. Antifailure also runs your app on a copy of your data. It applies
+your database change there and says what broke. It can use Neon, or Postgres from
+somewhere else.
+
+## Side by side
+
+| | Neon | Antifailure |
+| --- | --- | --- |
+| What gets copied | Your Postgres database, plus the files, sign-in and functions you keep on Neon | Your app, the services it needs and its Postgres database |
+| Speed of a copy | Seconds, at any size | The first copy takes longer for a large database. Later ones are quick on Neon or Docker |
+| Personal data | A feature called data anonymization, in beta. You pick the columns to replace | Replaces personal details, then scans a sample. A copy that fails is refused |
+| Database changes | You run the change on a branch. Neon shows how the tables differ | Runs the change, and shows what locks a table or slows a query |
+| Testing your pages | Guides for running your own Playwright or Cypress tests | Does tasks in a real browser. Can run your own tests too |
+| Traffic | A guide for sending traffic with k6, a separate tool | Sends traffic and shows which pages get slower |
+| Where it runs | In Neon's cloud, on AWS | On your machine, in GitHub Actions or on your own Kubernetes |
+| Price | Free plan. Paid plans charge for what you use | Free and open source on your own machines |
+
+## Why choose Antifailure over Neon
+
+- It shows what a [database change](/docs/concepts/insights) breaks in your app.
+- Your Postgres stays where it is, and your data can stay on your own machines.
+- It scans every copy for personal data before a test can use it.
+
+## Use both
+
+They fit together. [Set Neon as the database](/docs/providers/neon) in ` + "`" + `antifailure.yaml` + "`" + `,
+and each copy of your app gets its own Neon branch. Antifailure replaces the personal
+data with [its own rules](/docs/concepts/masking), then runs your app and checks your
+change there.
+
+## Where this comes from
+
+Neon's own pages on [branches](https://neon.com/docs/introduction/branching),
+[what a branch holds](https://neon.com/docs/concepts/branch-your-backend),
+[data anonymization](https://neon.com/docs/workflows/data-anonymization),
+[comparing tables](https://neon.com/docs/guides/schema-diff),
+[browser tests](https://neon.com/guides/e2e-playwright-tests-with-neon-branching),
+[traffic](https://neon.com/guides/k6-load-test-neon-branching),
+[going back in time](https://neon.com/docs/postgres/backup-restore/branch-restore),
+[regions](https://neon.com/docs/introduction/regions) and
+[prices](https://neon.com/docs/introduction/plans), checked on December 28, 2026. If
+something here is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues)
+and we will fix it.
+`,
+	"compare/playwright.md": `---
+title: Antifailure vs Playwright
+description: Playwright runs browser tests that you write in code. Antifailure also builds a safe copy of your app and data, and can run those tests there.
+sidebar:
+  label: Playwright
+  order: 10
+---
+
+**The short answer.** Playwright is a tool for writing browser tests in code. It works in
+three browser families. Antifailure builds the place to test: a temporary copy of your app
+and its data. It then tests your pages, your database changes and your speed there. It
+uses Playwright to drive its own browser, and it can run your Playwright tests too.
+
+## Side by side
+
+| | Playwright | Antifailure |
+| --- | --- | --- |
+| What you write | Tests in code. Its AI agents can plan, write and repair them | Tasks in plain English. Many checks need nothing written |
+| Where it runs | At a web address you set. It can start your app's server first | On a new copy of your app that it makes and deletes |
+| The data | Yours to set up. Its docs say to control the data yourself | A copy of your real Postgres data, with personal details replaced |
+| Browsers | Chromium, Firefox and WebKit, the engine inside Safari | Chromium |
+| Phones | Copies phone screens and touch in a browser. Android support is experimental | iPhone, in the simulator on a Mac |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs | Sends traffic and shows which pages get slower |
+| Price | Free and open source | Free and open source on your own machines |
+
+## Why choose Antifailure over Playwright
+
+- It makes a new copy of your app for each change, so nobody shares an old test environment.
+- It shows what a [database change](/docs/concepts/insights) does before customers feel it.
+- It checks your pages before anyone has written a test for them.
+
+## Use both
+
+They fit together. Add your Playwright tests to Antifailure as a
+[check](/docs/reference/manifest#checks), which is one command that passes or fails. It
+can run in its own container, with the address of the copied database.
+
+## Where this comes from
+
+Playwright's own pages on [its test agents](https://playwright.dev/docs/test-agents),
+[browsers](https://playwright.dev/docs/browsers),
+[languages](https://playwright.dev/docs/languages),
+[starting a server](https://playwright.dev/docs/test-webserver),
+[test data](https://playwright.dev/docs/best-practices),
+[phone screens](https://playwright.dev/docs/emulation) and
+[Android](https://playwright.dev/docs/api/class-android), and
+[its license](https://github.com/microsoft/playwright/blob/main/LICENSE), checked on
+December 28, 2026. "Not in its docs" means that we looked and did not find it. If
+something here is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues)
+and we will fix it.
+`,
+	"compare/puppeteer.md": `---
+title: Antifailure vs Puppeteer
+description: Puppeteer is a code library that controls a browser. Antifailure makes a copy of your app, with safe data, and tests each change on it for you.
+sidebar:
+  label: Puppeteer
+  order: 16
+---
+
+**The short answer.** Puppeteer is a free code library from the Chrome team. You write
+JavaScript, and it controls a Chrome or Firefox browser. Antifailure is a testing tool.
+It makes a temporary copy of your app and its data. It tests your change there and tells
+you what broke.
+
+## Side by side
+
+| | Puppeteer | Antifailure |
+| --- | --- | --- |
+| What you write | Each step, in JavaScript | Tasks in plain English. Many checks need nothing written |
+| Where it runs | At any web address your script opens | On a new copy of your app that it makes and deletes |
+| Browsers | Chrome and Firefox | Chromium |
+| Phones | Can give the browser a phone's screen size | iPhone apps, in the simulator on a Mac |
+| Results | You add a test tool, such as Jest | One comment on the pull request in GitHub |
+| Video | You turn it on in your script | Recorded for each browser task |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Price | Free and open source | Free and open source on your own machines |
+
+## Why choose Antifailure over Puppeteer
+
+- You describe a task in plain English, and do not write a script for each page.
+- It makes a new copy of your app for each change, so nobody shares an old test environment.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+
+## Use both
+
+They fit together. [Start a copy of your app](/docs/getting-started/quickstart) with
+` + "`" + `af up` + "`" + `. Then run your Puppeteer scripts on the same computer, against the address of the
+copy. Antifailure can also run your test command for you, as a
+[check](/docs/reference/manifest#checks) that passes or fails.
+
+## Where this comes from
+
+Puppeteer's own pages on [what it does](https://pptr.dev/guides/what-is-puppeteer),
+[browsers](https://pptr.dev/supported-browsers),
+[phone sizes and video](https://pptr.dev/api/puppeteer.page),
+[test tools](https://pptr.dev/examples) and
+[common questions](https://pptr.dev/faq), and its
+[license](https://github.com/puppeteer/puppeteer/blob/main/LICENSE), checked on
+December 28, 2026. "Not in its docs" means that we looked and did not find it. If something here
+is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues) and we
+will fix it.
+`,
+	"compare/qa-wolf.md": `---
+title: Antifailure vs QA Wolf
+description: QA Wolf writes and runs tests for your app, with a team if you want one. Antifailure also builds the copy of your app that the tests run on.
+sidebar:
+  label: QA Wolf
+  order: 6
+---
+
+**The short answer.** QA Wolf writes and runs tests for web, phone and desktop apps. You
+provide the test site or the app. You can use its tool yourself, or pay its engineers to
+do the work. Antifailure also builds the place to test: a temporary copy of your app and
+its data. It then tests your pages, your database changes and your speed there.
+
+## Side by side
+
+| | QA Wolf | Antifailure |
+| --- | --- | --- |
+| Who writes the tests | You and its AI agent, or its engineers if you buy the managed service | You, in plain English. Many checks need nothing written |
+| Where it runs | At the address of a test site or preview that you set up | On a new copy of your app that it makes and deletes |
+| The data | Whatever is in the environment you prepare | A copy of your real Postgres data, with personal details replaced |
+| Phone and desktop apps | iPhone, Android, Windows, Mac and Electron | iPhone in the simulator, Mac and Electron |
+| Browsers | Chrome, Firefox and WebKit, the engine behind Safari | Chromium |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Load tests, on its enterprise plan | Sends traffic and shows which pages get slower |
+| Price | From $50 a month, billed yearly. You ask for a quote for the managed service | Free and open source on your own machines |
+
+## Why choose Antifailure over QA Wolf
+
+- It makes a safe place to test each change before it goes live.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- You can run everything on your own machines, without an account.
+
+## Use both
+
+They fit together. QA Wolf lets you export its web tests as Playwright code. Antifailure
+can run [your own test commands](/docs/reference/manifest#what-a-check-can-reach) on the
+copy it makes, and Playwright is one of them.
+
+## Where this comes from
+
+These facts come from QA Wolf's own pages on [prices](https://www.qawolf.com/pricing),
+[testing each deploy](https://docs.qawolf.com/triggers/deployments),
+[preparing an environment](https://docs.qawolf.com/prepare-environments-for-qa-wolf),
+[load tests](https://www.qawolf.com/education/playwright-load-testing) and
+[recent changes](https://www.qawolf.com/changelog). We checked them on December 28, 2026. "Not in its
+docs" means that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/selenium.md": `---
+title: Antifailure vs Selenium
+description: Selenium controls real browsers from code that you write. Antifailure builds a copy of your app with safe data, and can run your Selenium tests on it.
+sidebar:
+  label: Selenium
+  order: 15
+---
+
+**The short answer.** Selenium lets your code control a real browser, in many languages.
+Its project also has an early tool that lets coding agents do the same. Antifailure builds
+the place to test: a temporary copy of your app and its data. It then tests your pages,
+your database changes and your speed there. It can run your Selenium tests too.
+
+## Side by side
+
+| | Selenium | Antifailure |
+| --- | --- | --- |
+| What you write | Code in Java, Python, C#, Ruby, JavaScript or Kotlin | Tasks in plain English. Many checks need nothing written |
+| Where it runs | In a browser on your machine, or on many machines with Selenium Grid | On a new copy of your app that it makes and deletes |
+| The data | Yours to load. Its docs say not to use Selenium for that | A copy of your real Postgres data, with personal details replaced |
+| Browsers | Chrome, Firefox, Edge and Safari | Chromium |
+| Phones | For Safari on iPhone, its docs point to Appium, another project | iPhone, in the simulator on a Mac |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Its docs advise against using it for speed tests | Sends traffic and shows which pages get slower |
+| Price | Free and open source | Free and open source on your own machines |
+
+## Why choose Antifailure over Selenium
+
+- You describe a task in plain English and get a video of it being done.
+- Your tests get realistic data, without your customers' personal details.
+- It shows which pages a change makes slower.
+
+## Use both
+
+They fit together. Add your Selenium tests to Antifailure as a
+[check](/docs/reference/manifest#checks), which is one command that passes or fails. It
+can run in its own container, with the address of the copied database.
+
+## Where this comes from
+
+Selenium's own pages on [browsers and languages](https://www.selenium.dev/),
+[Selenium Grid](https://www.selenium.dev/documentation/grid/),
+[test data](https://www.selenium.dev/documentation/test_practices/encouraged/generating_application_state/),
+[speed tests](https://www.selenium.dev/documentation/test_practices/discouraged/performance_testing/),
+[Safari](https://www.selenium.dev/documentation/webdriver/browsers/safari/),
+[its tool for coding agents](https://github.com/SeleniumHQ/mcp) and
+[its license](https://github.com/SeleniumHQ/selenium/blob/trunk/LICENSE), checked on
+December 28, 2026. "Not in its docs" means that we looked and did not find it. If
+something here is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues)
+and we will fix it.
+`,
+	"compare/signadot.md": `---
+title: Antifailure vs Signadot
+description: Signadot tests the services you changed inside your Kubernetes cluster. Antifailure tests a separate copy of your app and its data for each change.
+sidebar:
+  label: Signadot
+  order: 8
+---
+
+**The short answer.** Signadot tests a change inside your Kubernetes cluster, the group
+of machines that runs your services. It starts the services you changed and shares the
+rest with a test environment you already have. It calls this a sandbox. Antifailure makes
+a separate copy of your app and its main database for each change. It tests that copy,
+then deletes it.
+
+## Side by side
+
+| | Signadot | Antifailure |
+| --- | --- | --- |
+| What it starts | The services you changed. The rest is shared | A copy of your app: its services and its main database |
+| Where it runs | In your Kubernetes cluster | On your machine with Docker, in GitHub Actions, or on Kubernetes |
+| The database | Shared by default. Can make a separate one, such as a Neon or Xata branch | A separate Postgres database for each copy |
+| Personal details | You choose the data. Its docs mention a cleaned copy of production | Replaced, then a sample is checked |
+| The tests | Runs your Playwright, Cypress and k6 tests. Coding agents can write checks too | Runs your tests. Agents also do tasks in plain English, in a real browser |
+| Database changes | Can run them on a separate database, with your own tests | Shows which ones lock a table or slow a query |
+| Traffic | Runs k6 load tests that you write | Sends traffic and shows which pages get slower |
+| Price | Free plan with 50 sandboxes a month. Business is $250 a month | Free and open source on your own machines |
+
+## Why choose Antifailure over Signadot
+
+- You do not need Kubernetes. [Docker on your machine](/docs/getting-started/quickstart) is
+  enough.
+- Each change gets a separate database, with personal details replaced.
+- It shows which [database changes](/docs/concepts/insights) will make customers wait.
+
+## Where this comes from
+
+Signadot's own pages on [sandboxes](https://www.signadot.com/docs/concepts/sandbox),
+[databases](https://www.signadot.com/docs/concepts/resources),
+[database changes](https://www.signadot.com/docs/tutorials/testing-database-schema-changes),
+[running tests](https://www.signadot.com/product/jobs/),
+[checks written by agents](https://www.signadot.com/product/plans/),
+[load tests](https://www.signadot.com/docs/tutorials/k6-load-testing),
+[working on a laptop](https://www.signadot.com/docs/reference/cli/local) and
+[prices](https://www.signadot.com/pricing/), checked on December 28, 2026. If something here
+is wrong or old, [tell us](https://github.com/antifailure/antifailure/issues) and we will
+fix it.
+`,
+	"compare/snyk.md": `---
+title: Antifailure vs Snyk
+description: Snyk looks for security problems in your code and packages. Antifailure tests each change on a temporary copy of your app, with safe data.
+sidebar:
+  label: Snyk
+  order: 17
+---
+
+**The short answer.** Snyk looks for security problems in your code, your packages and
+your setup files. It covers many more languages than Antifailure, and it keeps watching
+after you merge. Antifailure makes a temporary copy of your app and its data. It then
+tests whether the app still works after your change.
+
+## Side by side
+
+| | Snyk | Antifailure |
+| --- | --- | --- |
+| What it looks for | Security problems in code, packages, containers and setup files | What a change breaks or slows down, and some security problems |
+| Packages with known problems | Many languages, including Java, PHP, Ruby and .NET | JavaScript, Go and Python |
+| After you merge | Checks your packages again, every day by default | Checks when you start a run |
+| Attacks on a running app | A scanner and AI agents, at a web address you set | A few kinds of attack, on a copy that it makes and deletes |
+| Everyday tasks, such as signing up | Not in its docs | Agents do them in a real browser, from plain English |
+| Database changes | Not in its docs | Shows which ones lock a table or slow a query |
+| Traffic | Not in its docs | Sends traffic and shows which pages get slower |
+| Price | Free plan with a monthly limit on tests, then paid plans | Free and open source on your own machines |
+
+## Why choose Antifailure over Snyk
+
+- It uses your app, and shows if a change breaks something your customers do.
+- It runs your database changes on the copy and shows which ones will make customers wait.
+- It tests on a copy of your real data, with personal details replaced.
+
+## Use both
+
+They fit together. Let Snyk watch your code and packages, and let Antifailure try each
+change in a copy of your app. Antifailure also has its own, smaller
+[package check](/docs/concepts/vulnerable-packages).
+
+## Where this comes from
+
+Snyk's own pages on
+[languages](https://docs.snyk.io/supported-languages/supported-languages-package-managers-and-frameworks),
+[daily checks](https://docs.snyk.io/developer-tools/snyk-cli/commands/monitor),
+[pull requests with fixes](https://docs.snyk.io/scan-fix-and-prevent/fix/snyk-pull-or-merge-requests/enable-automatic-fix-prs),
+[its scanner](https://docs.snyk.io/scan-fix-and-prevent/scan-with-snyk/snyk-api-web),
+[its AI agents](https://snyk.io/evo/continuous-offensive-security/) and
+[prices](https://snyk.io/plans/), checked on December 28, 2026. "Not in its docs" means
+that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/testcontainers.md": `---
+title: Antifailure vs Testcontainers
+description: Testcontainers starts real databases and other tools for the tests you write in code. Antifailure tests a copy of your whole app, with safe data.
+sidebar:
+  label: Testcontainers
+  order: 20
+---
+
+**The short answer.** Testcontainers is a free library that you add to your test code. It
+starts the real tools a test needs, such as a database, and removes them when the test
+ends. Antifailure makes a temporary copy of your whole app and its data for each change.
+It then tests your pages, your database changes and your speed there.
+
+## Side by side
+
+| | Testcontainers | Antifailure |
+| --- | --- | --- |
+| What you write | Tests in Java, Go, .NET, Node.js, Python and other languages | Tasks in plain English. Many checks need nothing written |
+| What it starts | Databases, browsers, or anything else that runs in Docker | A copy of your app: its services and its main database |
+| The data | What your test or a setup script puts in | A copy of your real Postgres data, with personal details replaced |
+| Browsers | Chrome, Firefox and Edge, driven by your test code | Chromium, driven by an agent, with a video and the steps |
+| Database changes | Can apply them to a test database with your own tool | Shows which ones lock a table or slow a query |
+| Traffic | Can run k6 load tests that you write | Sends traffic and shows which pages get slower |
+| Where it runs | Where Docker runs, or on Testcontainers Cloud | On your machine with Docker, in GitHub Actions, or on Kubernetes |
+| Price | Free and open source. Paid Docker plans include minutes on Testcontainers Cloud | Free and open source on your own machines |
+
+## Why choose Antifailure over Testcontainers
+
+- It tests the whole app, with little or no test code to write.
+- It tests on [a safe copy of your real data](/docs/concepts/masking).
+- It shows which database changes will make customers wait.
+
+## Use both
+
+They do different jobs. Use Testcontainers for small tests while you write code. Use
+Antifailure to [check the whole app](/docs/getting-started/pull-requests) on each pull
+request.
+
+## Where this comes from
+
+Testcontainers' own pages on [how it works](https://testcontainers.com/getting-started/),
+[the tools it can start](https://testcontainers.com/modules/),
+[browsers](https://github.com/testcontainers/testcontainers-java/blob/main/docs/modules/webdriver_containers.md),
+[database setup](https://github.com/testcontainers/testcontainers-java/blob/main/docs/modules/databases/jdbc.md),
+[load tests](https://testcontainers.com/modules/k6/) and
+[prices](https://testcontainers.com/cloud/pricing/), checked on December 28, 2026. If
+something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
+	"compare/tonic.md": `---
+title: Antifailure vs Tonic
+description: Tonic makes safe test data for many kinds of database. Antifailure makes a safe copy of your Postgres data, then tests your whole app on it.
+sidebar:
+  label: Tonic
+  order: 9
+---
+
+**The short answer.** Tonic makes safe test data. It can replace the personal details in a
+copy of your real data, or make up new data. Antifailure also replaces personal details,
+as one step of a test. It starts a temporary copy of your app on that data. It then tests
+your pages, your database changes and your speed.
+
+## Side by side
+
+| | Tonic | Antifailure |
+| --- | --- | --- |
+| What you get | Safe data to test with | A report on your change, tested on a copy of your app |
+| Personal details | Tonic Structural finds and replaces them | Replaces them, scans a sample, and refuses a copy that fails |
+| Databases | Postgres, MySQL, Oracle, SQL Server, MongoDB, Snowflake and more | Postgres. Some others can be added, such as MySQL and ClickHouse |
+| Temporary databases | Not among the products on its price page | Makes one for each change, together with your app |
+| Stand-ins for outside services | Tonic Fabricate can make them from a description | Ready-made ones for services such as Stripe |
+| Testing your app | Not in its docs | Agents do tasks in plain English, in a real browser |
+| Database changes | Tells you when the tables in your source data change | Shows which ones lock a table or slow a query |
+| Price | Fabricate has a free plan, then $29 a month. Structural has a custom price | Free and open source on your own machines |
+
+## Why choose Antifailure over Tonic
+
+- It makes [safe data](/docs/concepts/masking), and then tests your app with it.
+- It tests each change on a new copy, and puts the result on the pull request.
+- It runs your Postgres database changes on the copy and shows which ones will make
+  customers wait.
+
+## Use both
+
+Tonic Structural can write its safe data to a Postgres database. Antifailure can then
+[copy that database](/docs/providers/pgurl) for each test. It still does its own scan for
+personal details.
+
+## Where this comes from
+
+Tonic's own pages on [Structural](https://www.tonic.ai/products/tonic-structural),
+[its databases](https://docs.tonic.ai/app/setting-up-your-database/data-connector-summary),
+[changes to tables](https://docs.tonic.ai/app/generation/schema-changes),
+[Fabricate](https://www.tonic.ai/products/fabricate),
+[stand-ins](https://docs.tonic.ai/fabricate/data-agent-tools/project-api/data-agent-mock-api),
+[Textual](https://www.tonic.ai/products/textual)
+and [prices](https://www.tonic.ai/pricing), checked on December 29, 2026. "Not in its docs"
+means that we looked and did not find it. If something here is wrong or old,
+[tell us](https://github.com/antifailure/antifailure/issues) and we will fix it.
+`,
 	"concepts/agents.md": `---
 title: User flow tests
 description: Describe a task in plain English, and an agent does it in a real browser and tells you if it worked.
@@ -378,7 +1408,7 @@ egress hooks.slack.com: an added line names hooks.slack.com, which no rule for
 outside calls matches, so the default of block applies
 ` + "`" + "`" + "`" + `
 
-Only added lines are read, and only in source, configuration and the manifest.
+For this, only added lines are read, and only in source, configuration and the manifest.
 A URL in a README is a link and not a call.
 
 ## Teaching it your layout
@@ -415,6 +1445,11 @@ report names them in one line.
 A ` + "`" + `Dockerfile` + "`" + `, a ` + "`" + `Makefile` + "`" + `, a workflow file and an executable text without that
 first line are not read by the code review.
 
+The code review also gets what a change takes away: the lines it removes, the
+files it deletes, and a file that moves to where no check reads it. A permission
+check that is gone is as much a change as a new line. Files that are only renamed
+are listed with both names.
+
 A list of packages, such as ` + "`" + `package.json` + "`" + ` or ` + "`" + `requirements.txt` + "`" + `, is read by the
 dependency check in any folder, whatever a rule calls it.
 
@@ -448,15 +1483,44 @@ read them. These are ordinary and hold nothing:
 Of a link, a pointer of Git LFS, a file too large to read or one with bytes that are
 not text, only the name says what it is. When the name does not say it, such as
 ` + "`" + `bin/tool` + "`" + ` or ` + "`" + `setup.bin` + "`" + `, the file can be a program, and it keeps the change from
-being ready. The name of a picture, a table or a document does say so. A link is let
+being ready. The name of a picture, a table, a SQLite database or a document does say
+so. A link is let
 go when a check reads the file it leads to.
+
+To keep such a file in your repository, such as a ` + "`" + `.jar` + "`" + `, take it as it comes with
+the same rule as for a submodule, by its exact path and in the ` + "`" + `antifailure.yaml` + "`" + ` of
+your base branch. The report shows the line to add. Source code, a migration and a
+list of packages that nobody can read cannot be taken this way. The rule counts for what your base branch
+has at that path. A new file is held once, and so is a file, a link, a pointer or a
+submodule that takes the place of another one of these, and so is text that becomes
+something nobody can read. A link or a pointer that you accept may lead somewhere
+else after a change.
 
 The pieces of a video that end in ` + "`" + `.ts` + "`" + ` have the ending of source code, and their
 bytes cannot be read. They keep a change from being ready.
 
-When a change is larger than the code review can read, your application's own
-code comes first. If only source in a folder of tests or documents is left over,
-the report names those files and the change can still be ready, up to 200 files.
+A change that is too large for one call to the model is reviewed in up to four
+parts, each a call that your model provider bills, and the report says how many
+there were. When a part gets no answer, the report names its files, and the change
+is not ready.
+
+Your application's own code comes first, then source in a folder of tests or
+documents, then files whose first lines say ` + "`" + `Code generated ... DO NOT EDIT` + "`" + `. If
+only source in a folder of tests or documents is left over, the report names it and
+the change can still be ready, up to 200 files. The generated line sets the order and
+nothing else: a file that has it and finds no room keeps the change from being ready,
+because anybody can write that line.
+
+To let one file go when it finds no room, such as a large one that your pipeline
+makes again and compares, name it with the same rule as a submodule, by its exact
+path and with ` + "`" + `surface: dependency` + "`" + ` in the ` + "`" + `antifailure.yaml` + "`" + ` of your base branch. It
+is still read when there is room, and the report names it when it was not. The rule
+does not count for a new file, for one that was moved to that path or away from it,
+or for one that a new link leads to.
+
+What is taken away has a limit of its own, about 120 KB in each part, so that a large
+file you delete takes no room from your new code. What does not fit in the last part
+is named, and the report then says that it could not tell.
 
 Three things a rule cannot do. It cannot assign ` + "`" + `service` + "`" + `, ` + "`" + `manifest` + "`" + `,
 ` + "`" + `masking` + "`" + `, ` + "`" + `egress` + "`" + `, ` + "`" + `auth` + "`" + `, ` + "`" + `database_config` + "`" + `, ` + "`" + `capacity` + "`" + ` or ` + "`" + `network_rule` + "`" + `.
@@ -518,7 +1582,7 @@ the same list as a comma separated string.
 Stated in the report itself, on every run, because a report that implies
 coverage it does not have is worse than no report:
 
-- It reads paths and added lines. It does not run the program, so a one line
+- The plan is made from paths and added lines. It does not run the program, so a one line
   change to a configuration default can change behaviour nothing here can see,
   and a thousand line refactor that changes nothing will still select every
   check its files touch.
@@ -528,7 +1592,8 @@ coverage it does not have is worse than no report:
   checked whether they will need a masking rule once they carry production
   data. The masking check reads the golden, not the diff.
 - A rename is classified by the new path, so moving a file between categories
-  changes the classification without changing a line of code.
+  changes the classification without changing a line of code. The code review is
+  still shown what the file held, when nothing reads it at the new path.
 - A binary file has no added lines to read.
 - Nothing in a run applies your infrastructure as code. The environment stands
   in for the runtime a Terraform change describes, so the checks it selects
@@ -1958,6 +3023,38 @@ A migrate command of your own commits when it wants, so a lock it holds only bri
 missed. When no sample saw a lock, the report says the locks were not observed. That does
 not mean that none was taken.
 
+### When a migration fails
+
+If a migration stops the app from starting, ` + "`" + `af ci` + "`" + ` and ` + "`" + `af test` + "`" + ` also start the previous
+version on the same masked data. There are three answers:
+
+- **Not ready to merge.** The previous version starts, and masking can't explain the error.
+  The default ` + "`" + `migration_failed` + "`" + ` policy blocks the merge with exit code ` + "`" + `8` + "`" + `.
+- **Could not tell, because of a masked value.** The migration may only fail because a
+  value was replaced. The report names the columns.
+- **Could not tell, because the copy stopped.** The test copy lost its connection or ran
+  out of space. The report says what stopped it and how to try again.
+
+Fetch the base branch and its history, or the previous version can't be started.
+
+What the check looks at depends on the error:
+
+| Error | What decides |
+| --- | --- |
+| Syntax error, missing table | The error alone. No masking check is needed. |
+| Value too long, number too large | The columns in the failing line of the migration file, or its tables when the columns aren't clear. |
+| Failed conversion, such as text to a number | Counts only when the hidden value can't be the reason. The report leaves the value out. |
+| New key, index or ` + "`" + `CHECK` + "`" + ` | The definition in the failing statement. An index on an expression, a subquery or a function that reads other data leaves the result open. |
+| No space, no memory, too many connections | Asked again in a new session. Only a limit that the server confirms counts as a problem of the copy. |
+
+A migration that raises one of those last errors itself still fails, and so does one that hits a
+timeout it set. When Postgres reports a limit that nobody can confirm, the stricter of
+` + "`" + `policy.migration_failed` + "`" + ` and ` + "`" + `policy.unevaluated` + "`" + ` applies, and the exit code isn't ` + "`" + `0` + "`" + ` even if both only
+warn.
+
+Locks measured before the failure still count. Records are compared for the files that
+finished. Query plans aren't compared on a copy that is only half migrated.
+
 ### Who has to wait
 
 The report says what nobody could do with a table, and for how long:
@@ -2017,10 +3114,32 @@ records before and after.
 ` + "`" + `af ci` + "`" + ` does this when your change touches a migration or a schema file, or when the database
 of your change is not the same as the one of the version before it. The records are counted before any
 workflow runs. Records that the old version also loses, each time it starts, do not count as a loss.
+What Antifailure removes itself, such as real sessions and the references to them, does not count either. Other values in the same table still do.
 
 A table with fewer records is a loss. So is a column with fewer filled values, and a filled column
 that is gone. When a table is still changing at the end of the count, a loss there is a warning,
-because the app may clean it up by itself. A value that changed or got shorter is not found.
+because the app may clean it up by itself.
+
+The filled values of each record are compared too, by primary key and inside the database. Two
+changes are a loss:
+
+- values that were emptied
+- values that were cut short because they are too long for the new type of their column
+
+Any other changed value is a question at the top of the report, "Did you mean to?", and does not fail
+the check. A clean up that makes values shorter is one of those. The same comparison runs in the
+migration rehearsal.
+
+Nothing is said about a column that the old version also changes at every start. The same is true
+when records only got new keys, or when a column got a longer text type, a number type that fits the
+same number, or ` + "`" + `jsonb` + "`" + ` for the same JSON. With other new types the report can ask although the value
+means the same, like text that became a time or a boolean. When two records exchanged their values,
+the report asks. When a trigger of the table writes the column, or when the table has another primary
+key now, the report says that the values were not checked.
+
+In a table without a primary key, af can only tell whether every old record is still there. If one is
+not, the report says that the values were not compared. When a very large table takes too long, only
+its first 100,000 records are compared, and the report says so. It never shows a value.
 
 A service without a port does not say when it is ready. With one of those, ` + "`" + `af ci` + "`" + ` counts for at least
 20 seconds after each start when your change touches the database schema, and for 5 seconds otherwise.
@@ -2149,6 +3268,15 @@ and does not say that the change is ready to merge.
 | ` + "`" + `never` + "`" + ` | Off. |
 
 A migration that the previous release already has does not count.
+
+An app can also run its own migrations with a command, and keep no migration files that
+Antifailure knows. Then the command runs first and the previous release starts afterwards.
+Antifailure looks for each statement in the code of both versions, to see which ones are
+new. If the previous release refuses to start on a newer database, the check is ` + "`" + `blocked` + "`" + `.
+If nobody could sign in, a pass covers only the pages without sign-in. When the previous
+release still names a column or table that you dropped, the check is then ` + "`" + `blocked` + "`" + ` too, and
+the report shows the files. The same goes for a stricter rule, such as ` + "`" + `NOT NULL` + "`" + `, because
+a visitor hardly writes anything.
 
 Risky means a dropped or renamed column or table, a dropped view, a type change, a new
 ` + "`" + `NOT NULL` + "`" + ` column with no default, a ` + "`" + `SET NOT NULL` + "`" + `, a dropped default, or a new
@@ -2326,7 +3454,8 @@ A web service is taken to be an API, and not opened, when no page of it is found
 folder has no template or component either. When it has one, the service is opened, and an
 answer that is data says that it has no pages. The first web service is never left out for
 this. A persona signs in to another service than the first only when its ` + "`" + `sign_in_path` + "`" + `
-is a page there. Each service opened has the full ` + "`" + `ui.duration` + "`" + `.
+is a page there. If you set ` + "`" + `ui.duration` + "`" + `, each service gets that much time.
+Otherwise, when the run has a deadline, the services share up to half the time left.
 
 **It leaves an application without pages alone.** When the start page is missing, it
 goes to the addresses your workflows start from, and then to a page found in your code.
@@ -2366,6 +3495,7 @@ claim about your own visitors.
 | On the screen | Text cut off, text printed over text, a page that scrolls sideways, a control something is covering, contrast too low to read, a broken image, ` + "`" + `undefined` + "`" + ` where a value goes, a layout that breaks with longer or larger text |
 | In use | A control that does nothing, a link to a page that is not there, a form sent twice by a double press, a search showing the answer to an earlier question, keyboard focus that is trapped or cannot be seen |
 | Signing in | A second factor that shows its own code or accepts any code, a password anybody behind you can read, a refused sign in that says nothing |
+| Wrong answers | A wrong answer that the server refused before your change and takes now |
 | On a phone | Something a laptop can reach and a phone cannot, a button that waits for a mouse to hover, a page never sized for phones, zooming turned off, a dialog taller than the screen with its buttons past the edge |
 | For other people | A name with an apostrophe or an accent refused, an address with a plus sign refused, a day that moves by one in another time zone, dark mode that cannot be read, a label that leads to the wrong field, pasting blocked |
 | Over time | A message gone before it can be read, an old error left beside a new success, fields emptied by one mistake, a button that never becomes available, a page that will not scroll after a dialog closes, an address that shows something else when it is opened again, a request asked over and over |
@@ -2376,13 +3506,158 @@ claim about your own visitors.
 | When things fail | "Saved" when it was not, loading forever, a failure shown as having no data, typed text that is lost, an internal error shown to a person, a page that does not come back |
 | After something else | Any of these on a page that is fine by itself |
 
+## The same page before and after your change
+
+` + "`" + `af ci` + "`" + ` runs the version before your change in a copy of its own, made from the same data.
+It opens the same pages in both, as the same people, and reads what they say. Every
+page is opened twice in each copy. What differs between two openings of one copy, such as
+the time or a key made by chance, is left out, and the report says how many places
+that were.
+
+Before the report tells a difference, both copies are opened once more, at the same time and
+after the workflows. It is told only when each copy still says what it said at first. A count of
+unread entries, or of the last few minutes, moves without any change, so it is left out.
+
+Your workflows run in both copies, and can change a number in both, such as a total after a
+new order. It is told when it is still wrong by the same amount or by the same factor. Any other
+number that moved is left out, and the report counts it.
+
+These are problems and fail the check:
+
+| Rule | What happened |
+| --- | --- |
+| ` + "`" + `ui.page_lost` + "`" + ` | A page that opened before answers with an error, closes the connection, or has almost no text and no new line. |
+| ` + "`" + `ui.list_emptied` + "`" + ` | A list that showed rows shows none, the page says that it failed to load or shows an error, and no table in the database has fewer rows. |
+
+A page with a problem is opened two more times, after the version before your change has
+answered. If it is well both times, the report only names it: an app that has just started
+can still be filling a cache or an index. If it is well one time of two, the report says
+that it could not tell.
+
+A page that was wrong in only one look of two is opened two more times as well. When it was
+almost empty, it gets three times as long to appear as before your change, 15 seconds at most.
+If it is well both times, the report names it as not compared.
+
+A list can also be empty without a word about a failure. A new filter looks the same as a
+list that broke. So the report names the page first and says that it could not tell if
+the change is ready to merge. To accept it, add kind ` + "`" + `list_emptied` + "`" + `, the page and a reason
+under ` + "`" + `ui.ignore` + "`" + `. A page with almost no text and a new line, such as "Please sign in", is
+told in the same way, with kind ` + "`" + `page_lost` + "`" + `.
+
+The report also says that it could not tell when a page gives no answer in time only with
+your change, when somebody can no longer sign in, or when the app asks for fewer requests
+(429) before each kind of page was opened once. When only more pages of the same kind are
+left, the report just says how many.
+With ` + "`" + `policy.ui` + "`" + ` set to ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + `, none of this holds the merge.
+
+A number that is different, or rows that are missing from a list, are a question and
+never fail the check. They stand first in the report: "The pages say something else
+than before this change. Did you mean to?", with the number before and now. A total you put right looks the same as
+one you broke, so only you can say. In a pull request the report shows
+numbers, counts and the names of columns that stand in your own files. Names and other text
+of a page stay in the report on your computer, and so do dates and numbers of more than
+seven digits, because they can be a birthday or a telephone.
+
+If a problem is meant, add its kind without ` + "`" + `ui.` + "`" + `, its page and a reason under ` + "`" + `ui.ignore` + "`" + `.
+
+The report says that the pages were not compared, and why, when your change alters the
+settings the copies run with, when a service runs an image that is not built here, or when
+the version before did not start. It also names pages and people it left out, because it opens
+pages for 90 seconds, one of each kind first, and signs in up to four people.
+
+It cannot find a number that was wrong before as well, a page that only a form leads
+to, a form that keeps a wrong value, a menu link that is gone, a list that now has more rows
+than before, or a mistake in how something looks.
+
 ## What fails the check
 
 A defect the change can reach fails it. A defect on a page the change does not
-reach was there before, so it is a warning, and so is anything smaller than a
+reach is a warning, and so is anything smaller than a
 defect. When files changed and none can be tied to a page, or the change could not
-be read, a defect still fails the check, and the report says that it may be older
-than the change.
+be read, every page counts as reached.
+
+Before a defect fails the check, it is looked for once more on the target branch. That
+is a second app copy, built from the commit your change began at, with the same
+` + "`" + `antifailure.yaml` + "`" + `, settings and masked data. It is started only when something would fail the
+check, or when your change [takes a wrong answer](#a-wrong-answer-that-is-no-longer-refused).
+It is removed afterwards.
+
+| The target branch | The check |
+| --- | --- |
+| Shows the same defect, on the same page and screen, in the same situation | Listed under [Older problems](/docs/concepts/verdicts#a-warning-does-not-stop-the-merge) |
+| Has no such page or control | Fails, and says that it is new |
+| Does not show it in two looks, and your change shows it in two more | Fails, and says that it is new |
+| Does not show it, and your change shows it in one of two more looks | Two more looks at the target branch decide. If it is not there either, something that does not work fails the check. Something that only looks wrong is a warning that says how often it showed on each side |
+| Does not show it, and your change does not show it again either | Something that does not work is listed under "Could not be checked". Something that only looks wrong is a warning that says how often it showed on each side |
+| Shows the same defect, and your change makes it a good deal worse | Counts as new |
+| Shows some of the things a finding names | Only the others count, and the report names them |
+| Could not be asked, or not within two minutes | Something that does not work is listed under "Could not be checked", so the check does not pass. Something that only looks wrong is a warning. Both say why |
+
+A check on the target branch can leave something out, such as a button whose two quick
+presses could not be compared, or a menu on a phone that could not be opened. Then nobody
+knows whether the defect is old, and it counts as one that could not be asked about. It is
+called neither old nor new.
+
+The first defect that is certain to be new ends the questions, because it fails the check
+by itself. Whatever was not compared by then is listed under "Could not be checked" with
+that reason. It is compared in the next run, once the new one is gone or ignored.
+
+A host that no egress rule names still gives a warning if the target branch asked for it
+too. When nothing differs from the target branch, every such host gives a warning.
+
+Nothing is let off when both sides would run what the change did, because then the target
+branch cannot say what it was like before. That is so when the change touches
+` + "`" + `antifailure.yaml` + "`" + ` or a file it names, a settings file such as ` + "`" + `.env` + "`" + ` or a pipeline, or
+the masking rules, and when a service runs a published image. Well known images that run
+beside an application, such as ` + "`" + `postgres` + "`" + `, ` + "`" + `redis` + "`" + ` or ` + "`" + `axllent/mailpit` + "`" + `, do not count. For
+any other image that this project does not make, set ` + "`" + `external: true` + "`" + ` under its build.
+
+Such defects are listed under "Could not be checked", because nobody knows whether your
+change made them. The report gives the reason once. When nothing else is wrong, its first line
+is "Could not tell if this is ready to merge", and the check does not pass. Look at each one
+and decide. The next run compares again if the reason is gone.
+
+A seed can use any file of your change, so what it does is tried. The seed as it was
+before the change fills two databases of its own, and the seed as it is now fills a third.
+They are compared with each other. This happens only when something would fail the check,
+and all three are removed afterwards. A seed that is one ` + "`" + `pg_restore` + "`" + ` of a file the change leaves alone
+needs no trial.
+
+- **The data is the same:** old defects are let off as described above.
+- **The data is not the same:** nothing is let off. The report says so and names the
+  tables.
+- **Nobody can tell:** nothing is let off, and the report says why. For example, the old
+  seed does not run, it starts a container, or the change touches a package file. A package
+  that comes from a folder of your project, with ` + "`" + `file:` + "`" + `, ` + "`" + `injected` + "`" + ` or a path in the lock file of Yarn 1, counts too.
+
+The tables, their rules and every row have to be the same. What is new in every run of the
+old seed, such as a random ID or the time, is compared by its kind: how long it is, whether
+it is empty, which rows share it, and how far a time is from the moment the seed ran. The
+words beside it, in a text or in JSON, have to be the same. When the seed picks words or
+short codes at random, nobody can tell, so give its random generator a fixed start value.
+No value of your data is written to a log or a report.
+
+Each of them may run for five minutes at most, and for less when the seed of your change was
+quick. An old script that has a fixed address in its text goes to that address again.
+
+A command that makes the personas, ` + "`" + `auth.seed` + "`" + `, is tried in the same way. On three copies of
+the data of this run, the command runs twice as it was before the change and once as it is
+now. When the accounts are the same, the target branch signs in with the old command, and
+its old defects are let off. When they are not, or nobody can tell, nothing is let off. That
+is so when the command fails there, for example because only your app makes the tables, when
+it writes nothing to the database, or when it takes longer than two minutes. An account in
+another service is not seen when the command writes to the database as well.
+
+Both commands must be able to run as they were. A Go program that was built from a module of
+this project and is installed elsewhere is the same for both versions, so nothing is let off.
+This is seen only when the command in ` + "`" + `antifailure.yaml` + "`" + ` names the program. One that a script
+starts, or one written in another language, is not noticed. Run it from its source, as in
+` + "`" + `go run ./cmd/seed` + "`" + `.
+
+Migrations that your app runs by itself do not count as a change of the data. When the
+seed runs a new migration, they do.
+
+The report says which of them it was.
 
 When no file that git tracks differs from the base, and there is no new one, no
 page is reached. In a pipeline this needs the name of the branch the change goes
@@ -2392,6 +3667,29 @@ there, and fetch the branch. Without it the base would be a guess, and defects
 count as they do for any other change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
+
+### A wrong answer that is no longer refused
+
+When your change touches code that runs on the server, one wrong answer at a time is typed into
+up to four fields of a form and sent. It is ` + "`" + `!` + "`" + ` in a field for an email address or for text, ` + "`" + `-1` + "`" + `
+in a field for a number, and nothing in a field that has to be filled in. It is sent even when the
+browser itself would refuse it, because the check on the server is the one that counts.
+
+Many forms rightly take anything. So up to six answers that were taken in each app are typed into
+the target branch too. The check fails only when the target branch refuses the same answer in the
+same field twice, and takes the right answer in between.
+
+In every other case the report says nothing about it. That is so when the target branch takes the
+answer too, when it has no such form or field, when it answers with an error, and when it could
+not be asked. The report also says nothing when it is not clear that a changed file runs on the
+server.
+
+When the target branch cannot say what it was like before, for example because your change touches
+` + "`" + `antifailure.yaml` + "`" + ` or the test data is not the same, it is not asked about wrong answers either, and
+the report says nothing about them.
+
+Fields for passwords, codes and payments are left out, and so is a form that deletes something. If
+your change means to take such an answer, add ` + "`" + `no_longer_refused` + "`" + ` under ` + "`" + `ui.ignore` + "`" + `.
 
 ## What it did not look at
 
@@ -2432,8 +3730,11 @@ ui:
       reason: The ticker is meant to run off the edge.
 ` + "`" + "`" + "`" + `
 
-` + "`" + `duration` + "`" + ` is three minutes unless you say otherwise, and it goes on the change
-first. An ignored finding still appears in the count. ` + "`" + `enabled: false` + "`" + ` turns the
+The inspection aims to finish in three minutes and can take up to twelve minutes
+in all if page checks are still open. If you set ` + "`" + `ui.duration` + "`" + `, that is the limit.
+Wrong answers add up to 45 seconds to it when your change touches code that runs on the server.
+
+An ignored finding still appears in the count. ` + "`" + `enabled: false` + "`" + ` turns the
 inspection off, and ` + "`" + `policy.ui: warn` + "`" + ` reports without failing. Naming workflows
 with the ` + "`" + `--only` + "`" + ` flag runs just those and skips it.
 
@@ -2887,7 +4188,8 @@ A key committed to a repository works for anyone who can read the repository,
 and it keeps working after the line is deleted. Every run reads every file git
 tracks, whatever the change touched, and fails when it finds one. There is
 nothing to set up. A key that was already in the code of a test is a warning in
-a pull request that does not touch it, because most of those are made up.
+a pull request that does not touch it, because most of those are made up. So is
+an old private key in any file, because nothing in it says what it opens.
 
 The report names the kind of key, the file and the lines. It never shows the key.
 
@@ -2927,6 +4229,7 @@ policy:
     security.secret_exposure.in_repository: fail
     security.secret_exposure.private_key_in_test: warn
     security.secret_exposure.in_untouched_test: warn
+    security.secret_exposure.private_key_untouched: warn
     security.secret_exposure.public_identifier: ignore
     security.secret_exposure.marked_as_test: warn
     security.secret_exposure.not_checked: warn
@@ -2943,6 +4246,11 @@ These are the defaults.
   and when the change cannot be read. So does a Google service account key, which
   names its account. Settings written as code, such as ` + "`" + `environment.test.ts` + "`" + `,
   count as code.
+- ` + "`" + `private_key_untouched` + "`" + ` is a private key outside the tests, in a file that the pull
+  request does not touch. Many projects keep one for a test server. If something
+  real trusts it, replace it. On the main branch in CI, and in a merge queue, it
+  counts as ` + "`" + `in_repository` + "`" + `. A key in settings that names its service, such as a
+  Stripe key, counts as ` + "`" + `in_repository` + "`" + ` everywhere.
 - ` + "`" + `public_identifier` + "`" + ` is a live value the provider treats as public: a Stripe
   publishable key, a Twilio account identifier, or the key field of a Firebase
   app configuration.
@@ -3301,15 +4609,10 @@ sidebar:
   order: 2
 ---
 
-Masking replaces the values that identify a person with made up ones. It keeps
-what your app depends on: formats, lengths, joins and unique values. Your tests
-then run on realistic data that belongs to nobody.
-
-Masking only changes the copy. Antifailure copies your production database once
-with ` + "`" + `pg_dump` + "`" + ` and never writes to it. After masking,
-[a scan](/docs/concepts/verification) looks for personal data that is left. It
-also reads the columns that a rule keeps, and refuses the copy when they hold names of
-people or street addresses.
+Antifailure reads production with ` + "`" + `pg_dump` + "`" + ` and replaces personal data only
+in the copy. Each column's rule decides what your tests can still check.
+[A scan](/docs/concepts/verification) looks for personal data left behind.
+It refuses the copy if kept columns hold names of people or street addresses.
 
 ## Set it up
 
@@ -3319,20 +4622,16 @@ af mask plan      # every column, the rule that matched, and why
 af golden refresh # make a masked copy with the rules
 ` + "`" + "`" + "`" + `
 
-To see your rules at work, start an environment and run ` + "`" + `af mask preview` + "`" + `. It shows a
-few rows before and after. **The values are printed as they are.**
+Read the draft in ` + "`" + `masking.yaml` + "`" + `. ` + "`" + `af mask plan` + "`" + ` refuses it until each column under
+**Needs your decision** has a rule.
 
-` + "`" + `af mask init` + "`" + ` drafts a rule for each column that looks personal, and for each
-column it does not recognize. Read the draft before you use it. Columns it cannot
-decide are printed under **Needs your decision**, and ` + "`" + `af mask plan` + "`" + ` refuses the
-file until each one has a rule.
+` + "`" + `af mask init` + "`" + ` leaves an existing ` + "`" + `masking.yaml` + "`" + ` alone. ` + "`" + `--force` + "`" + ` replaces it,
+including your edits. ` + "`" + `af init` + "`" + ` writes the same draft if it can reach the source.
 
-It does not overwrite an existing ` + "`" + `masking.yaml` + "`" + `. ` + "`" + `--force` + "`" + ` replaces the file, and
-you lose any rule you edited by hand. ` + "`" + `af init` + "`" + ` writes the same draft when it can
-reach your source database.
-
-To try rules on an environment that is already running, use ` + "`" + `af mask apply` + "`" + ` and
-then ` + "`" + `af mask verify` + "`" + `. ` + "`" + `apply` + "`" + ` permanently overwrites that environment's data.
+In a running environment, ` + "`" + `af mask preview` + "`" + ` shows a few rows before and after.
+**It prints the actual values.** Use ` + "`" + `af golden refresh` + "`" + ` for a fresh copy.
+` + "`" + `af mask apply` + "`" + ` permanently overwrites an unmasked branch. It refuses a
+masked branch because masking twice can bring back original values.
 
 ## Write a rule
 
@@ -3362,10 +4661,9 @@ rules:
 | ` + "`" + `satisfies_checks` + "`" + ` | ` + "`" + `true` + "`" + ` says you checked that the result passes the column's ` + "`" + `CHECK` + "`" + ` constraints. |
 | ` + "`" + `keep_keys` + "`" + ` | ` + "`" + `true` + "`" + ` says that the keys inside the JSON of this column are names of fields, not of people. They stay, and the values are still masked. Only for ` + "`" + `phone` + "`" + `, ` + "`" + `string_fpe` + "`" + ` and ` + "`" + `postcode` + "`" + `. |
 
-The most specific rule wins. When two of your rules are equally specific, the one that
-stands first in the file wins. A ` + "`" + `*` + "`" + ` in ` + "`" + `table` + "`" + ` does not make a rule less specific, and a
-` + "`" + `type` + "`" + ` makes it more specific. So put a rule for one column above the rules for many. Your
-rules always win over the built in ones.
+Your rules beat the built in rules. The most specific wins. A ` + "`" + `type` + "`" + ` adds
+specificity. A ` + "`" + `*` + "`" + ` in ` + "`" + `table` + "`" + ` does not reduce it. Ties go to the first rule,
+so put a rule for one column above rules for many.
 
 A rule for a table also covers the same columns in tables that inherit from it with
 ` + "`" + `INHERITS` + "`" + `, unless you write a rule for that table too. ` + "`" + `preserve` + "`" + ` is the exception.
@@ -3373,29 +4671,38 @@ It applies only to the table it names, because the tables below have rows of the
 
 ` + "`" + `af mask decide <schema.table.column> <transform> --why <reason>` + "`" + ` writes one rule for you.
 
-**A rule that matches no column is ignored without a message.** After you edit the
-file, run ` + "`" + `af mask plan` + "`" + ` and check that the column shows your transform. A typo
-such as ` + "`" + `emial` + "`" + ` leaves the real column without your rule.
+**A typo like ` + "`" + `emial` + "`" + ` can leave a column without your rule.** There is no
+warning. Run ` + "`" + `af mask plan` + "`" + ` and check the transform after each edit.
 
 ### Keep joins working
 
-Two columns joined by a foreign key must mask to the same value. Columns that use
-the same transform are linked by default, so this works with no ` + "`" + `link` + "`" + `. If you set
-` + "`" + `link` + "`" + `, set the same one on both sides:
+With ` + "`" + `string_remap:shape` + "`" + `, each column gets its own mapping. A declared
+foreign key links both columns, including along a chain. Matching names
+alone do not link columns. This prevents someone who knows one list of
+codes from reading a different list.
+
+If your app joins two columns without a foreign key, give both rules
+the same ` + "`" + `link` + "`" + ` in ` + "`" + `masking.yaml` + "`" + `. For example, a customer and its billing
+profile can share a code.
 
 ` + "`" + "`" + "`" + `yaml
-  - table: users
-    column: id
-    transform: uuid_remap
-    link: user
-  - table: orders
-    column: user_id
-    transform: uuid_remap
-    link: user
+rules:
+  - table: public.customers
+    column: code
+    transform: string_remap:shape
+    link: billing
+  - table: public.billing_profiles
+    column: customer_code
+    transform: string_remap:shape
+    link: billing
 ` + "`" + "`" + "`" + `
 
-If the two sides differ, ` + "`" + `af mask plan` + "`" + ` refuses a foreign key that does not cascade. A
-join with no foreign key returns nothing, and no error tells you why.
+**A link lets anyone with one list of codes read matching values in the
+other column.** A repeated key can also reveal how often a record is used.
+The plan refuses an explicit shape link if either sample has repeats.
+For foreign keys it checks each referencing column and can choose a different
+replacement for the whole key. Run ` + "`" + `af mask plan` + "`" + ` to see the decision.
+Other transforms still share a mapping by default.
 
 ### Mask Stripe and other provider ids
 
@@ -3445,13 +4752,11 @@ Masking plan
 same count appears in ` + "`" + `af mask apply` + "`" + `, ` + "`" + `af mask verify` + "`" + ` and ` + "`" + `af golden refresh` + "`" + `,
 and in the ` + "`" + `NO RULE` + "`" + ` column of ` + "`" + `af golden list` + "`" + `.
 
-This is what happens to a column that neither you nor a built in rule covers:
-
 | Column | What happens |
 | --- | --- |
-| Text that can be null, ` + "`" + `citext` + "`" + ` included | Emptied with ` + "`" + `nullify` + "`" + `. |
-| Text that cannot be null | Replaced with made up text of the same length. |
-| Text in a unique index, or that refers to another table | Replaced with ` + "`" + `string_remap` + "`" + `, so values stay unique and joins work. |
+| Postgres text, ` + "`" + `varchar` + "`" + `, ` + "`" + `char` + "`" + `, ` + "`" + `citext` + "`" + ` and domains over them | Some ordinary words and standard codes stay readable. Numbered codes can keep their format with ` + "`" + `string_remap:shape` + "`" + `. |
+| Long prose, sensitive column names, or too few distinct answers | Usually set to NULL where allowed. Otherwise replaced with made up text of the same length. |
+| Text in a unique index | Scrambled in place only when Postgres estimates at most 200,000 rows. With a larger or unknown estimate, ` + "`" + `string_remap` + "`" + ` can change the length and turn digits into letters. |
 | JSON | Replaced with empty JSON. |
 | A list of text | Each element is replaced with generated text. |
 | A list of JSON, ` + "`" + `bytea` + "`" + ` or another type that can hold text | Emptied. |
@@ -3463,13 +4768,95 @@ This is what happens to a column that neither you nor a built in rule covers:
 | A migration tool's own table, such as ` + "`" + `_prisma_migrations` + "`" + ` | The migration names are kept. Your app needs them to start. |
 | Anything else, such as a list of numbers or a point on a map | Copied unchanged, and counted. |
 
-Text is never copied without a rule. If no safe replacement exists, the plan names
-the column and refuses to run.
+A code has 1 to 12 digits. Before them it can have up to six letters, all
+uppercase or all lowercase, and one of ` + "`" + `-` + "`" + `, ` + "`" + `_` + "`" + `, ` + "`" + `/` + "`" + ` or ` + "`" + `#` + "`" + `. It can end with
+` + "`" + `-` + "`" + ` or ` + "`" + `/` + "`" + ` and 1 to 6 more digits. Only ASCII counts. Codes like ` + "`" + `100234` + "`" + `,
+` + "`" + `INV-0042` + "`" + `, ` + "`" + `2024/0017` + "`" + ` and ` + "`" + `ord_991-2` + "`" + ` keep their length and the positions
+of letters, digits and separators. A lone zero stays zero.
+
+With no rule of yours, a common business prefix like ` + "`" + `PO` + "`" + ` can stay if every
+numbered code in the whole column and its linked columns starts with those
+exact letters in the same case. A saved ` + "`" + `string_remap:shape` + "`" + ` rule still
+scrambles the letters too.
+
+In a column using this rule, other text and unsafe codes become 16 letters.
+File names and UUIDs written as text lose their format. A value like
+` + "`" + `PO-17-draft` + "`" + ` still breaks a cast to an integer. NULL stays NULL and an
+empty string stays empty. A user name like ` + "`" + `ann1984` + "`" + ` can fit the pattern,
+so give personal columns a rule of your own.
+
+The sample needs at least 30 rows with text and at least 98% codes.
+At most three prefixes are allowed, ignoring case and counting a missing
+prefix as one. A pattern seen fewer than five times is rare. At most 5% of
+codes may have rare patterns, or 20% in samples under 100 rows.
+
+At least half the answers must be distinct. No answer may occur in more
+than 10% of the rows. Counts ignore case and spaces at either end. Even
+answers of equal length can give away their meaning by how often they occur.
+
+The plan also checks column names against a fixed, mostly English list
+of sensitive words. It includes some German, French, Spanish, Italian,
+Portuguese and Dutch words. It cannot recognize every name. Built in rules
+also recognize ` + "`" + `phoneNumber` + "`" + ` and ` + "`" + `phonenumber` + "`" + ` for ` + "`" + `phone_number` + "`" + `.
+Use the actual column name in your own rules.
+
+The plan checks saved ` + "`" + `string_remap:shape` + "`" + ` rules again each time. If it
+cannot get a sample, it uses the more cautious replacement. Run
+` + "`" + `af mask plan` + "`" + ` to see why. A short list of status codes can stay when a
+` + "`" + `CHECK` + "`" + ` limits the column to those codes. A name alone cannot prove that.
+
+The rule needs room for 16 letters. Even if the sample contains only codes,
+the plan tests a 16-letter replacement against checks and domains.
+It skips range and list partition keys, exclusion constraints and columns
+or indexes with a nondeterministic collation. It also skips columns used
+by expression indexes, partial indexes, generated columns or checks local
+to a partition. A custom constraint trigger on updates rules out this
+format for the table.
+
+To hide even the length and repeats, empty a column that allows NULL. Add a
+rule like this to ` + "`" + `masking.yaml` + "`" + ` and run ` + "`" + `af golden refresh` + "`" + `.
+
+` + "`" + "`" + "`" + `yaml
+rules:
+  - table: public.orders
+    column: delivery_hint
+    transform: nullify
+    why: "The copy does not need delivery instructions."
+` + "`" + "`" + "`" + `
+
+Existing rules still apply. An old ` + "`" + `nullify` + "`" + ` rule keeps emptying the column
+until you change it.
+
+### Ordinary words
+
+Postgres columns can keep words like ` + "`" + `paid` + "`" + ` and ` + "`" + `pending` + "`" + `. Some words can
+also be names. They need a category as the last word of the column name.
+` + "`" + `payments.method` + "`" + ` can keep ` + "`" + `card` + "`" + ` and ` + "`" + `events.kind` + "`" + ` can keep ` + "`" + `view` + "`" + `.
+` + "`" + `label` + "`" + ` and ` + "`" + `state` + "`" + ` do not qualify. A state can be part of an address.
+
+Antifailure checks the whole column on each copy. It needs 1 to 60 distinct
+values besides NULL. Empty strings count. Other values can have up to 40
+characters and one to three listed English words. A space, ` + "`" + `_` + "`" + `, ` + "`" + `-` + "`" + `, ` + "`" + `.` + "`" + `
+or a capital can join words, as in ` + "`" + `partiallyRefunded` + "`" + `. One digit or unlisted
+word rules out the column. This check skips keys, columns in unique indexes
+and sensitive table or column names.
+
+**A name like Mark Card can pass in a category.** Mask it with a rule.
+
+### Standard codes
+
+Antifailure checks the whole column before keeping ` + "`" + `currency` + "`" + `,
+` + "`" + `currency_code` + "`" + ` or ` + "`" + `country_code` + "`" + `. Both ` + "`" + `usd` + "`" + ` and ` + "`" + `USD` + "`" + ` count. It checks up
+to 2,000 distinct values for ` + "`" + `timezone` + "`" + `, ` + "`" + `time_zone` + "`" + `, ` + "`" + `tz` + "`" + ` and ` + "`" + `locale` + "`" + `.
+More values, a failed check or an unknown code mean the usual text rules apply.
+
+**A valid ` + "`" + `country_code` + "`" + ` is kept even when it reveals a person's nationality.**
+To empty it, use ` + "`" + `transform: nullify` + "`" + ` on that column in ` + "`" + `masking.yaml` + "`" + ` if
+it allows NULL, then run ` + "`" + `af golden refresh` + "`" + `.
 
 ### If your app stops working on the masked copy
 
-Your app may need a real value in a column that no rule names, such as a status or
-a theme. The report then lists the columns that were replaced. To keep one:
+The report lists the columns that were replaced. To keep one:
 
 ` + "`" + "`" + "`" + `sh
 af mask decide public.orders.status preserve --why "a fixed list of states"
@@ -3480,22 +4867,17 @@ Keep a column only when it holds nothing about a person.
 
 ### Copies made by an earlier version
 
-Before this, text that cannot be null was copied unchanged. ` + "`" + `af` + "`" + ` does not use a copy
-made that way, and says so. Make a new one, then delete the old one, because it still
-holds that text:
+Older versions could leave personal text in the copy or empty a column
+that a migration needs to check. ` + "`" + `af` + "`" + ` refuses to branch those copies.
+Make a new copy before deleting the old one.
 
 ` + "`" + "`" + "`" + `sh
 af golden refresh
 af golden gc --yes
 ` + "`" + "`" + "`" + `
 
-An environment that is already running keeps its database, with the old text in it.
-Replace it with ` + "`" + `af down` + "`" + `, then ` + "`" + `af up` + "`" + `. A copy that you published to a store before
-this still holds the text too: publish a new one and delete the old one from the store.
-
-A text column named ` + "`" + `timezone` + "`" + `, ` + "`" + `time_zone` + "`" + `, ` + "`" + `tz` + "`" + `, ` + "`" + `locale` + "`" + `, ` + "`" + `currency` + "`" + `,
-` + "`" + `currency_code` + "`" + ` or ` + "`" + `country_code` + "`" + ` is kept only if every sampled value is a real
-time zone, locale, currency or country code.
+A running environment keeps its database. Replace it with ` + "`" + `af down` + "`" + `, then
+` + "`" + `af up` + "`" + `. If you use a store, publish a new copy and delete the old one there too.
 
 ## Columns the plan refuses
 
@@ -3515,8 +4897,8 @@ are never logged or shown.
 
 For a column with no rule of yours, Antifailure tries several transforms and keeps
 the first that passes. For a pattern such as ` + "`" + `accent ~ '^#[0-9a-fA-F]{6}$'` + "`" + `, it can
-write a transform named ` + "`" + `matches:<pattern>` + "`" + `. A column with a fixed list of allowed
-values is kept, unless a built in rule marks it as personal data.
+write a transform named ` + "`" + `matches:<pattern>` + "`" + `. A fixed list can be kept unless
+a built in rule or a sensitive word in the column name marks it as private.
 
 ### Foreign keys
 
@@ -3631,7 +5013,7 @@ without spaces, also in the same text.
   like that, it reaches nobody. But an Egyptian mobile number that has a ` + "`" + `+` + "`" + ` and lacks
   its country code can look the same, such as ` + "`" + `+1000123456` + "`" + ` for ` + "`" + `010 0012 3456` + "`" + `.
 
-**A copy that an older version made is still used.** A made up number in it can be
+**A running environment keeps its older copy.** A made up number in it can be
 somebody's real number, and the scan does not see it when it has spaces or no ` + "`" + `+` + "`" + `.
 Run ` + "`" + `af golden refresh` + "`" + ` once after the update. Every phone number in the copy then
 changes one time. When a project has more than one database, refresh all of them, so
@@ -3868,8 +5250,8 @@ You can copy paths from the report. A path that does not parse is refused.
 | Severity | Findings |
 | --- | --- |
 | Critical | A request your change did not answer. A status that became an error. A row your change did not write. JSON that no longer parses. |
-| Major | Another status in the same class. A missing field. A changed JSON type. A shorter list. A changed media type. A changed row. A missing table or column. |
-| Minor | A new field or row. A changed value. A reordered list. A changed header. An error that became a success. |
+| Major | Another status in the same class. A missing field. A changed JSON type. A shorter list. A changed media type. A changed row. A missing table or column. A changed column type. |
+| Minor | A new field, row, column or table. A changed value. A reordered list. A changed header. An error that became a success. |
 
 ## How rows are matched
 
@@ -4071,9 +5453,83 @@ the check does not run, even when a requirements file pulls that file in.
 
 ## Checking that one user cannot read another user's data
 
-` + "`" + `af ci` + "`" + ` opens an object that belongs to one persona as every other persona, and
-as a visitor who is not signed in. It fails the check when the object's own text
-comes back to somebody who should not have it.
+` + "`" + `af ci` + "`" + ` tries this without any setup when your pull request has a base branch and an
+account signs in. It opens the pages of a first user and collects the addresses
+with an id that those pages link to or call. It adds the ones that your workflows and the
+page checks were shown while that user was signed in, such as a download, or a call that
+only a button makes. Then it asks for each address as a second user, and as a visitor who
+is not signed in. It does this on the base branch and on your change, and compares the two:
+
+| Base branch | Your change | Result |
+| --- | --- | --- |
+| Refused every address of the kind | The first user's content is shown | The check fails |
+| Refused | One text of the first user is shown | A warning, because it can be a sentence of the page itself |
+| Refused | Shown to a second user who has another role | A warning, because that role may be allowed to |
+| Refused this one, and gave out another of the kind | Shown | A warning, because the record can be in another state on the two copies |
+| Gave no clear answer, such as an error or a page without content | Shown | A warning, because it is not sure that this is new |
+| Shown to the second user | Also shown | One line in the report, because it can be meant |
+| Shown to everybody | Also shown | Nothing, because the page is public |
+| Was not asked for this address | Shown to the second user | A warning, because it is not sure that this is new |
+| Refused visitors every other address of the kind, and was not asked for this one | Shown to everybody | A warning |
+| The address was not there, or the page had no content | Shown to everybody | One line in the report, because it can be a public page |
+
+It is only a warning, too, when a workflow of one of the two users ended differently on the
+two versions. Then the two copies can hold different records of that user.
+
+It asks for up to three addresses of each kind, and compares an address only when both
+versions were asked for it. When a kind has more addresses, one that only your change was
+asked for is one line in the report. The check stops after a minute, and the report says how many
+kinds were left.
+
+What every record says is not a user's content. The check opens another record of the
+first user, takes the ids out of both answers, and leaves out all that is in both. A single short word never counts. A number
+counts when it has three digits or more and the other record has another one. When nothing
+is left, or only a part comes back, the answer is unclear.
+
+Some pages are the same for every record and get the content with calls. Such a page is
+unclear, and those calls are asked for themselves. When there are more unclear kinds than clear ones, the report still
+says that access between users was not tested, and names the reasons.
+
+If you meant to open it, set the rule named in the report to ` + "`" + `warn` + "`" + ` under
+` + "`" + `policy.security` + "`" + `.
+
+Only reading is tested. The check sends ` + "`" + `GET` + "`" + ` requests to your own app inside its
+temporary copy, and presses no buttons itself. It does not try calls that send something, such
+as ` + "`" + `POST` + "`" + ` or GraphQL. It skips addresses that do something when they
+are opened, such as ` + "`" + `/logout` + "`" + ` or ` + "`" + `/deleteItem/12` + "`" + `, and the ones in ` + "`" + `load.unsafe_routes` + "`" + `. It also skips
+addresses without an id.
+
+The first user is the one in your test data who owns the most, if that user can sign in.
+Otherwise it is your first persona. The second user is another persona with the same
+role. When there is none, one is added to the copy's own database. An account is never
+added at a sign-in provider such as Clerk or Auth0, so there you need two personas.
+
+The report says that this was not tested, and why, when there was nothing to ask for. It
+says that it was not compared when the base copy did not finish or had other settings,
+or when every service runs a published image. A published image is the same code in both
+copies. When the two copies had to use different second users, only what a visitor can
+open is compared.
+
+A refusal counts only when the second user was let in. The check looks for one page or call that
+the second user can read and a visitor cannot, and asks for it again at the end. If there
+is none, the report says that the second user was not let in. A kind of address is unclear
+when that user gets the same refusal where there is no record and the first user does not. An
+account without a workspace is refused like that.
+
+A page can have sentences of its own, such as ` + "`" + `No comments yet` + "`" + `. So the check compares two
+records of the same kind. When the first user has only one, a finding is a warning, unless
+the page shows the e-mail address that this user signs in with.
+
+This check makes no video, screenshot or trace. The report shows an address without
+its ids. A part that only the first user was shown can be a name, so it is cut short, as
+in ` + "`" + `/clients/a.../invoices/:id` + "`" + `.
+
+### Naming an object yourself
+
+You can also name an object. ` + "`" + `af ci` + "`" + ` then opens it as every other persona, and as a
+visitor who is not signed in. It fails the check when the object's own text comes back to
+somebody who should not have it. It does not ask the base branch, so it also fails when
+the leak is older than your change.
 
 It needs at least one object to open, and two personas that sign in. One persona is
 enough when the object belongs to somebody else, such as ` + "`" + `owner: {user: "42"}` + "`" + `:
@@ -4100,9 +5556,8 @@ security:
 
 The canary is compared on your machine, and the report never repeats it.
 
-When a persona signs in and the manifest has no such object, or when only one
-account signs in and every object is its own, the report says under **Normal limits** that access between
-users was not tested, and gives the lines to add. It does not change the result.
+When access between users was not tested, the report says so under **Normal limits**
+and gives the lines to add. It does not change the result.
 A project whose personas all have ` + "`" + `login: none` + "`" + ` does not get that line.
 
 ## What the injection checks try
@@ -4682,7 +6137,7 @@ check.
 | Verdict | Means | Exit code |
 | --- | --- | --- |
 | ` + "`" + `pass` + "`" + ` | Everything asked, nothing found. | 0 |
-| ` + "`" + `warn` + "`" + ` | A real finding about this change that does not stop the merge. | 0 |
+| ` + "`" + `warn` + "`" + ` | Something is worth a look and does not stop the merge. | 0 |
 | ` + "`" + `flaky` + "`" + ` | A workflow passed only sometimes. | 0 |
 | ` + "`" + `blocked` + "`" + ` | The runner or the environment could not evaluate something. | 0, unless every workflow was |
 | ` + "`" + `unverified` + "`" + ` | A workflow ran and proved nothing either way. | 0, unless every workflow was |
@@ -4748,11 +6203,19 @@ policy:
 That reports the fact and exits zero, and the choice is in the manifest where
 somebody can see it, rather than being a silence nobody chose.
 
-## Warn is a real finding
+## A warning does not stop the merge
 
-` + "`" + `warn` + "`" + ` is the middle level: something true about this change that is not worth
-blocking a merge over. A migration that rewrites a table of four hundred rows
+` + "`" + `warn` + "`" + ` is the middle level: something is worth a look, and not worth blocking a
+merge over. A migration that rewrites a table of four hundred rows
 is worth a line in the comment and is not worth stopping a release for.
+
+The report lists a page problem under **Older problems** when the same check
+finds it on that page on the target branch too. It does not count as a warning
+or affect the verdict.
+
+This change is not always the cause of a warning. A page can move only now and then, or
+the target branch could not be asked about it. The warning then says how often it showed
+on each side, or why nobody could compare it.
 
 Which findings warn and which fail is yours to set. Nothing about the split is
 hardcoded.
@@ -4793,7 +6256,17 @@ the verdict.
 | ` + "`" + `egress_surprise` + "`" + ` | The app copy tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. A host that the base branch calls in the same way only gives a warning. It still counts when your change also edits ` + "`" + `antifailure.yaml` + "`" + `, when it is an address and not a name, or when a service runs a published image without ` + "`" + `external: true` + "`" + `. Names that are reserved for tests, such as ` + "`" + `shop.test` + "`" + ` and ` + "`" + `example.com` + "`" + `, are listed and never count. |
 | ` + "`" + `masking` + "`" + ` | The environment's own branch read back with something in it that still parses as real data. |
 | ` + "`" + `cleanup` + "`" + ` | Teardown left a resource behind. |
-| ` + "`" + `review` + "`" + ` | The static code reviewer read the change's added lines and flagged a correctness defect. It defaults to ` + "`" + `warn` + "`" + ` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
+| ` + "`" + `review` + "`" + ` | The static code reviewer read the lines the change adds and removes and flagged a correctness defect. It defaults to ` + "`" + `warn` + "`" + ` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
+
+A migration that rewrites a table or sets no ` + "`" + `lock_timeout` + "`" + ` gives no warning when
+the copy showed that it is quick. That needs a complete copy of your source
+database, a count of the rows in every table it locked, and locks held for less
+than half of the lower limit in ` + "`" + `migration_lock` + "`" + `. With the default limits that is
+250 milliseconds. The report then lists the statement with its time. A copy that
+a ` + "`" + `seed` + "`" + ` command filled, or that holds only part of the rows, proves nothing about
+production, so the warning stays. A large table without a ` + "`" + `lock_timeout` + "`" + ` keeps its
+warning too. If you set ` + "`" + `migration_rewrite` + "`" + ` or ` + "`" + `migration_lint` + "`" + ` yourself, your
+level always applies.
 
 A level this file does not list is refused when the manifest is read, rather
 than quietly treated as the weakest one. A manifest that said ` + "`" + `block` + "`" + ` and
@@ -6612,6 +8085,49 @@ AF_AUDIT_BENCHMARK_SYSLOG_ADDRESS=collector.example.com:6514 \
 Related: [licensing](/docs/enterprise/licensing),
 [policy](/docs/enterprise/policy), [compliance](/docs/enterprise/compliance).
 `,
+	"enterprise/change-record.md": `---
+title: Change records
+description: Find what ran on a pull request, which data it used, what broke and which checks had no answer.
+sidebar:
+  order: 12
+---
+
+Open **Changes** to see the latest pull request on Free. Team and Enterprise
+keep the full history with search and export. Every enterprise license includes
+this capability. The organization still needs a plan that includes history.
+
+Search by title, branch, author, commit prefix or pull request number such as
+` + "`" + `#12` + "`" + `. Open a change to see what broke, what went unchecked, which tasks ran
+and how the database copy was checked for personal data. A check that could
+not finish has no answer.
+
+**Older problems** lists what the target branch showed in the same run. This
+change did not cause those problems, so they stay out of what broke and out of
+the number of issues in the list.
+
+**What was not checked** includes missed migration files, routes the load
+test left out and gaps in access checks. For masking, the record gives counts
+of columns still open or unread. It omits their names.
+
+A failure test shows whether recovery held, broke or could not be verified.
+A data rule that already failed before the test cannot show that the test
+broke it.
+
+Each commit shows its latest attempt. A fork approval names the person who
+allowed that exact commit to run. A new commit clears the approval. The record
+lists who merged the change separately.
+
+The summary never stores rows or column names from data rules, quoted evidence
+or detail fields from the report. It leaves out SQL and error fields. It keeps up to 200 entries per list and 300
+characters per text field. The file marks a shortened summary with ` + "`" + `cut` + "`" + `.
+Older runs show their saved report.
+
+With the ` + "`" + `data.export` + "`" + ` permission, **Export JSON** downloads one record with
+its commits and approval. Version 1 includes ` + "`" + `version` + "`" + `, ` + "`" + `exportedAt` + "`" + ` and
+` + "`" + `exportedBy` + "`" + `. **Export CSV** downloads one row per matching pull request,
+newest first. If more than 10,000 match, the file stops there and the
+` + "`" + `X-Antifailure-Truncated` + "`" + ` header is ` + "`" + `true` + "`" + `. Both downloads enter the audit log.
+`,
 	"enterprise/compliance.md": `---
 title: Compliance packs
 description: SOC 2 and HIPAA evidence from what this installation recorded, and what the report deliberately does not say.
@@ -6888,6 +8404,10 @@ there is.
 The rule applies to what changes. An owner may define a role an admin could not,
 and the admin can go on editing the rest of the file without being refused for
 it.
+
+The same goes for people. Nobody can give a role that can do more than their
+own, or change or remove somebody who has one. An admin can invite another admin
+and cannot make anybody an owner, themself included.
 
 ## What is not here
 
@@ -7723,6 +9243,27 @@ once. Tokens can be given an expiry and rotated: two are live during the
 overlap, because a cutover means provisioning is broken for however long it
 takes somebody to paste the new value into the identity provider.
 
+Map a stable identifier to ` + "`" + `externalId` + "`" + ` and send it with every create and every
+update. Two people must never have the same one, also years apart, so do not take
+it from the address or the user name. Those are given to somebody new after a
+person leaves, and then nothing tells the two apart.
+
+For Microsoft Entra ID, map ` + "`" + `objectId` + "`" + ` to ` + "`" + `externalId` + "`" + ` for users. Microsoft's
+[example table](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups)
+maps ` + "`" + `mailNickname` + "`" + ` instead, and the same page says that its value may not be
+unique in the directory. The object ID is
+[the immutable identifier](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference)
+of a user account.
+
+You can add or change the identifier while a user is active, and they keep their
+account. If a user is reactivated without an identifier, or with another one than
+before, they can get a new account here. Their earlier role and history then stay
+on the old one. [The table below](#when-an-address-is-used-again) has each case.
+
+Check this for Okta. Its [SCIM reference](https://developer.okta.com/docs/api/openapi/okta-scim/guides/scim-20/)
+shows ` + "`" + `externalId` + "`" + ` in the request that creates a user and not in the sample that
+updates one.
+
 What is supported is published where a client will look for it:
 
 ` + "`" + "`" + "`" + `sh
@@ -7737,12 +9278,26 @@ are not, and say so.
 
 | SCIM | Effect |
 | --- | --- |
-| Create a user | An account and a membership, with the default role. They can sign in immediately. |
+| Create a user | An account and a membership, with the default role. They can sign in once the domain of their address [is verified](#verify-your-domain-first). |
 | ` + "`" + `active: false` + "`" + ` | **The membership is deleted and every live session is revoked**, in the same transaction. |
-| ` + "`" + `active: true` + "`" + ` | The membership is restored with the default role. |
-| Delete a user | The same as deactivation, and the SCIM resource goes too. The account row stays. |
+| ` + "`" + `active: true` + "`" + ` | The membership is restored with the default role, on the same account when [the identifier shows that it is the same person](#when-an-address-is-used-again). |
+| Delete a user | The same as deactivation, and the SCIM resource goes too. Terminals and assistants the person had connected have to be connected again if they return. The account row stays. |
+| Change ` + "`" + `userName` + "`" + ` | The directory entry changes. The address somebody signs in with follows only as described below. |
 | Create a group | A group. Members are recorded whether or not those users exist here yet. |
 | Add a group member | Recorded. If the user does not exist yet, the reference is kept and resolved when they arrive. |
+
+### Verify your domain first
+
+A directory can name any address, so an address alone says nothing about who
+reads its mail. Verify your domain in the single sign-on settings. From then on
+the people your directory created can sign in with single sign-on or a sign-in
+link.
+
+You can connect the directory before that. Every person is created and shown on
+the Members page, and their accounts start working when the domain is verified.
+Until then they cannot sign in to your organization.
+Somebody who is already a member through GitHub is linked by address and keeps
+signing in with GitHub.
 
 ### Deactivation removes the membership
 
@@ -7754,6 +9309,167 @@ and mapping the role from a group avoids it entirely.
 Sessions are revoked in the same transaction as the membership, not by a job
 that runs later. Deprovisioning that took effect at the end of somebody's
 current session would mean a person removed at nine still reading data at five.
+
+Everybody who signs in here with the address of the entry is removed with it,
+so a second account made with GitHub does not stay behind. That includes the
+address the person had before you renamed them, unless the directory has another
+user for that account by then.
+
+Some entries shared one account with another entry before each had its own.
+Removing one of those answers 403 while the other entry still has access, and
+names it. Deactivate the named entry first, then this one. If you want to
+reactivate the named entry afterwards, make sure that it has an ` + "`" + `externalId` + "`" + `
+before you deactivate it.
+
+The only owner cannot be removed or deactivated. The answer is a 403, and nothing
+changes. The audit log records it, and the Members page says that your directory
+removed this person and that another owner is needed. Make somebody else an
+owner, then remove the person in your provider again.
+
+### When the sign-in address changes
+
+An account can belong to more than one organization, and a sign-in link is sent
+to its address. So a changed ` + "`" + `userName` + "`" + ` changes that address only when all of
+this is true:
+
+- your directory or your single sign-on created the account
+- the account is in no other organization and in no other directory
+- your organization has verified the domain of the present address and of the
+  new one
+
+Otherwise the entry in the directory changes and the account keeps its address.
+The name follows your directory while the first two are true. A GitHub account
+always gets both from GitHub. The audit entry says for each change whether the
+account and its address were ` + "`" + `changed` + "`" + ` or ` + "`" + `kept` + "`" + `.
+
+### When an address is used again
+
+Providers give an address to somebody new after a person leaves. What tells the
+two apart is ` + "`" + `externalId` + "`" + `, so send it. Without two identifiers that are the same,
+an account that was removed is never given back, and the person gets a new one:
+
+| What your provider does | What happens here |
+| --- | --- |
+| Deletes a user and creates them again with the same ` + "`" + `externalId` + "`" + ` | The same account |
+| Deletes a user and creates one with another ` + "`" + `externalId` + "`" + `, or without one before or now | A new account |
+| Reactivates a user who has an ` + "`" + `externalId` + "`" + `, and says only ` + "`" + `active` + "`" + ` or sends the same one | The same account |
+| Reactivates a user with another ` + "`" + `externalId` + "`" + `, a first one, or none where it sent one before | A new account for that entry |
+| Reactivates a user and never sent an ` + "`" + `externalId` + "`" + ` | A new account if you have verified the domain of the address, or if the earlier account is also in another organization. Otherwise the same account |
+| Creates a user with the old address of somebody it renamed | A new account |
+| Renames a user to the address of a member it has not created | 409 ` + "`" + `uniqueness` + "`" + ` |
+
+An ` + "`" + `externalId` + "`" + ` that is empty or only spaces counts as none. When an entry leaves
+its earlier account, the Audit page shows the reason under the action, and the
+export has it in ` + "`" + `earlierAccountLeft` + "`" + `. The earlier account loses its membership, its sessions, and
+the terminals and assistants it had connected to your organization.
+
+Verify your domain, and send an ` + "`" + `externalId` + "`" + ` for everybody while they are active.
+Without either, nothing can tell a person who returns from somebody new with the
+same address, and a reactivated entry keeps the account it had.
+
+Somebody who gets a new account has their membership at once and signs in with
+single sign-on or a sign-in link. That needs a verified domain. Until then they
+cannot sign in to your organization, and what helps is that an administrator
+[verifies the domain](#verify-your-domain-first). A role you set by hand on the
+account before is not carried over, and a GitHub sign-in still opens the old
+account, which is not a member any more.
+
+To bring the GitHub account back, invite the person at another address of theirs
+and have them open the link while signed in with GitHub. An invitation to their
+work address is refused, because the new account is a member with it.
+
+They are then two members and take two seats. To go back to one, remove the
+GitHub account on the Members page. Your directory does not add it again. A sync
+from GitHub does, if the person is in your GitHub organization. The member your
+directory provides has no Remove button there. It leaves when you deactivate the
+person in your directory, and that removes both accounts.
+
+Once you have verified the domain, an address opens the account of the active user
+your directory has under it now. The account of somebody who was renamed,
+deactivated or deleted is not opened by that address, also not in another
+organization they belong to. If they joined with GitHub, they still sign in there
+with GitHub. Single sign-on answers ` + "`" + `AF-EE-SSO-003` + "`" + ` for a deactivated user, and
+` + "`" + `AF-EE-SSO-004` + "`" + ` until your directory has a user with that address.
+
+If the person who left was never in your directory, create a user with their
+address there and deactivate it before you give the address to somebody else. That
+removes them here, and the address stops opening their account.
+
+A sign-in link opens only the account it was sent for. If the address goes to
+somebody else before it is opened, it stays shut, and the person asks for another
+one.
+
+If the organization whose directory created an account is deleted, the address
+stops opening it. It opens again when another organization the person belongs to
+has verified the domain.
+
+### Before you upgrade an installation that has a directory
+
+Version 0058 of the database applies the rules above to the accounts that are
+there. Most people notice nothing. Some have to be added to the directory again:
+
+- **Who:** members whose directory user was deleted, and who came back later with
+  single sign-on. That includes everybody in a company that stopped using its
+  directory and deleted the users.
+- **What they see:** no sign-in link arrives, and single sign-on answers
+  ` + "`" + `AF-EE-SSO-004` + "`" + `. Somebody who joined with GitHub still signs in with GitHub.
+- **What to do:** add the person to the directory again. They get a new account
+  and sign in with it.
+
+If the company has no directory any more, delete the person's membership after the
+upgrade, as ` + "`" + `antifailure_admin` + "`" + `. The next single sign-on gives them a new account.
+Make somebody else an owner first if this is the only one.
+
+` + "`" + "`" + "`" + `sql
+DELETE FROM members m USING users u, organizations o
+WHERE u.id = m.user_id AND o.id = m.org_id
+  AND u.email = 'ada@example.com' AND o.slug = 'acme' AND m.role <> 'owner';
+` + "`" + "`" + "`" + `
+
+Everybody whose directory account has an address on a domain you have not verified
+also stops getting sign-in links. Verify the domain before the upgrade.
+
+This query lists all of them, and an empty answer means that nobody is affected.
+It only reads. Run it before the upgrade, as ` + "`" + `antifailure_admin` + "`" + `: the role the
+application uses sees no rows and would give an empty answer too.
+
+` + "`" + "`" + "`" + `sql
+WITH account AS (
+  SELECT u.id, u.email, u.identity_source, d.org_id AS company
+  FROM users u
+  LEFT JOIN sso_domains d ON d.verified_at IS NOT NULL AND d.domain = substring(u.email from '[^@]*$')
+  WHERE u.closed_at IS NULL AND EXISTS (SELECT 1 FROM members m WHERE m.user_id = u.id)
+), judged AS (
+  SELECT a.*,
+    a.identity_source <> 'github' AND NOT (
+      EXISTS (SELECT 1 FROM scim_resources e WHERE e.org_id = a.company AND e.user_id = a.id)
+      OR EXISTS (SELECT 1 FROM members m WHERE m.org_id = a.company AND m.user_id = a.id
+                 AND m.source IN ('sso', 'scim'))) AS not_verified,
+    (EXISTS (SELECT 1 FROM scim_resources e WHERE e.org_id = a.company AND e.user_id = a.id)
+      OR (a.identity_source = 'scim' AND EXISTS (
+        SELECT 1 FROM members m WHERE m.org_id = a.company AND m.user_id = a.id
+          AND m.source IN ('sso', 'scim'))))
+      AND NOT EXISTS (SELECT 1 FROM scim_resources e WHERE e.org_id = a.company AND e.user_id = a.id
+                      AND e.active AND e.user_name = a.email) AS not_in_directory,
+    EXISTS (SELECT 1 FROM scim_resources e JOIN users holder ON holder.id = e.user_id
+            WHERE e.org_id = a.company AND e.user_name = a.email
+              AND holder.email = a.email AND holder.id <> a.id) AS address_of_another_user
+  FROM account a
+)
+SELECT email,
+       (SELECT string_agg(o.slug, ', ' ORDER BY o.slug) FROM members m JOIN organizations o ON o.id = m.org_id
+        WHERE m.user_id = judged.id) AS organizations,
+       not_verified, not_in_directory, address_of_another_user
+FROM judged
+WHERE not_verified OR not_in_directory OR address_of_another_user
+ORDER BY email;
+` + "`" + "`" + "`" + `
+
+| Column | What helps |
+| --- | --- |
+| ` + "`" + `not_verified` + "`" + ` | The organization whose directory has the person verifies the domain of the address |
+| ` + "`" + `not_in_directory` + "`" + ` | Sign in with GitHub, for somebody who joined with it. Otherwise add the person to the directory again, if they still work there |
+| ` + "`" + `address_of_another_user` + "`" + ` | Nothing to do: the directory has given the address to another user, and it opens their account |
 
 ### Group membership can arrive before the user
 
@@ -7821,8 +9537,9 @@ escaped so a value cannot smuggle one.
 | --- | --- |
 | 400 | A filter, a patch, or a body this server cannot act on. Carries a ` + "`" + `scimType` + "`" + `. |
 | 401 | No token, or a token that is revoked, expired or never existed. All four answer the same. |
+| 403 | The only owner would be removed, no seat is free, or the plan does not include SCIM. |
 | 404 | No such resource. **A delete for an unknown user is a 404 and is fine**, because deprovisioning arrives twice more than anything else. |
-| 409 | ` + "`" + `uniqueness` + "`" + `: that ` + "`" + `userName` + "`" + ` is taken. |
+| 409 | ` + "`" + `uniqueness` + "`" + `: another entry has that ` + "`" + `userName` + "`" + `, or another member signs in with it. |
 | 412 | A stale ` + "`" + `If-Match` + "`" + `. Fetch the resource again and retry. |
 | 429 | Rate limited. Bursts of 200 are absorbed; a first directory sync will not trip it. |
 | 500 | Ours, and the only case a client should retry. Logged here with the underlying cause. |
@@ -7831,6 +9548,7 @@ escaped so a value cannot smuggle one.
 
 Every write: ` + "`" + `scim.user.created` + "`" + `, ` + "`" + `scim.user.activated` + "`" + `,
 ` + "`" + `scim.user.deactivated` + "`" + `, ` + "`" + `scim.user.updated` + "`" + `, ` + "`" + `scim.user.deleted` + "`" + `,
+` + "`" + `scim.user.removal_refused` + "`" + `,
 ` + "`" + `scim.group.created` + "`" + `, ` + "`" + `scim.group.replaced` + "`" + `, ` + "`" + `scim.group.deleted` + "`" + `. The audit log
 is append-only and hash chained, and the application role holds ` + "`" + `INSERT` + "`" + ` and
 ` + "`" + `SELECT` + "`" + ` on it and nothing else, so those entries cannot be rewritten by the
@@ -8178,6 +9896,11 @@ claims.
 A role set by hand here is not overwritten by the directory. Somebody promoted
 in this product stays promoted.
 
+Somebody your organization removed who signs in again gets a new account, because
+the assertion does not show that it is the same person. An address that your
+[directory](/docs/enterprise/scim#when-an-address-is-used-again) took from a user is
+refused with ` + "`" + `AF-EE-SSO-004` + "`" + ` until the directory has a user with it again.
+
 Just-in-time provisioning respects your seat count. When the seats are full the
 addition is refused with ` + "`" + `AF-EE-004` + "`" + ` and **nothing is removed**. A product that
 made room by evicting somebody would be turning a billing question into an
@@ -8250,8 +9973,7 @@ single sign-on URL and ` + "`" + `discover` + "`" + ` refuses an ` + "`" + `http
 
 The suite is deliberately not part of ` + "`" + `just gate` + "`" + ` or CI: it boots a container
 and takes minutes. Keycloak is also not a substitute for Entra ID or Okta, which
-have their own quirks, and ` + "`" + `docs/plan/STATUS.md` + "`" + ` is explicit about which of the
-three any given row rests on.
+have their own quirks, so a pass here says nothing about either.
 
 ## What is not here yet
 
@@ -10206,7 +11928,16 @@ Set values the service needs in its ` + "`" + `env` + "`" + `. See [secrets](/do
 reads ` + "`" + `.env` + "`" + ` on your machine for that. It also reads the names in it, so a public Supabase variable
 such as ` + "`" + `NEXT_PUBLIC_SUPABASE_URL` + "`" + ` gets the environment's own value in the build.
 
-If you write your own Dockerfile, only your ` + "`" + `.dockerignore` + "`" + ` decides what is left out.
+Your own Dockerfile uses your ` + "`" + `.dockerignore` + "`" + `. One exception is a Dockerfile
+that copies and starts a missing Go program. If the root module has one
+command and its name matches the missing file, Antifailure can build it
+from source. If the program embeds web assets, Antifailure builds them
+before compiling the program with the Go version in ` + "`" + `go.mod` + "`" + `.
+
+Some releases start ` + "`" + `.dockerignore` + "`" + ` with ` + "`" + `*` + "`" + ` and list only exceptions,
+including the program itself. For that layout, the generated build adds
+the Go sources it imports, the module files and the web build inputs.
+A separate rule excluding a source file prevents this step.
 
 Every build leaves out git worktrees inside your repository, and says so:
 
@@ -13976,11 +15707,14 @@ second image, no base image, and no package download.
 AF-RUN-004 Service web did not become ready within 3m0s.
 ` + "`" + "`" + "`" + `
 
-Readiness is an HTTP request to ` + "`" + `health_path` + "`" + `, defaulting to ` + "`" + `/` + "`" + `. Any status
-counts, including 500: readiness means the process is listening and routing,
-not that the application is healthy. A service answering 500 has started, and
-reporting it as never having started would send you to the runtime instead of
-to your own handler.
+An HTTP response on ` + "`" + `health_path` + "`" + ` tells the runtime that a service is
+listening. Before reporting success, ` + "`" + `af up` + "`" + ` also asks for the page you
+open, even if the health check uses a different path. It follows redirects
+only within the same origin. A login prompt or another 4xx response counts
+as a start. If the page keeps returning 5xx or never answers, the command
+fails. It shows the last HTTP status and page title when available.
+If the gateway refused a call from that service during a page request,
+the error names the host. Run ` + "`" + `af net log` + "`" + ` to see why.
 
 The usual cause is binding to ` + "`" + `127.0.0.1` + "`" + ` inside the container, which makes the
 service unreachable from anywhere including the check. Bind to ` + "`" + `0.0.0.0` + "`" + `. ` + "`" + `PORT` + "`" + `
@@ -14041,6 +15775,15 @@ AF-RUN-005 Service web exited with code 1 during startup.
 The last lines of its output come with the error. ` + "`" + `af logs web` + "`" + ` has the rest.
 The most common causes are a missing environment variable and a command that is
 correct for your shell but not for the image's.
+
+A start script that downloads a program can fail when the gateway blocks
+the download. When the gateway records a matching refusal, ` + "`" + `af up` + "`" + ` names
+the host. Use an image that already includes the program, or review the
+host and add an egress rule for it. Run ` + "`" + `af net log` + "`" + ` to see actual calls
+and ` + "`" + `af net policy` + "`" + ` to see the rules.
+
+If the app starts without an optional service, the result names it first
+and explains why it did not start.
 
 ## Ports
 
@@ -14904,14 +16647,118 @@ The command runs once for each test user, with these variables:
 
 ## Real sessions are removed
 
-Masking does not remove session tokens, and a real one could still sign in as a customer.
-So Antifailure empties the session and token tables of the adapter in use. **If your app
-has its own, list them**, or they stay in the copy:
+A real session in the copy could still sign in as a customer. So Antifailure empties the
+session and token tables, whatever your test users are:
+
+1. When it makes a masked copy, before the copy can be used.
+2. In every branch of that copy, before a migration or your app runs on it.
+3. In the same branch once more, after your migrations have run.
+
+If a table cannot be emptied, the run stops with ` + "`" + `AF-DB-053` + "`" + ` and removes the environment.
+A database that Antifailure cannot prove it made is not deleted. The message then names it and
+says that it can still hold real people's sessions. Delete it where your databases are hosted,
+or empty its session tables there. Until then it counts against the change, in this run and in
+every later ` + "`" + `af down` + "`" + ` from the same checkout.
+
+A database that may be production itself is never emptied, deleted or replaced. The run stops,
+your services are removed and the database stays. Do not delete it before you have made sure
+that it is a copy. Antifailure compares the address of the copy with the one in
+` + "`" + `database.source_url_env` + "`" + `:
+
+- **The two are the same.** Changing the address does not take this back, because one server can
+  have several names. If the database really is a copy, delete it where your databases are hosted
+  and run ` + "`" + `af up` + "`" + ` again. If it may be production, leave it there, correct your settings, and use
+  another git branch for the app copy, for example with ` + "`" + `af up --branch <name>` + "`" + `.
+- **The two cannot be compared.** Correct the address and run ` + "`" + `af up` + "`" + ` again, which compares them
+  once more. If it is a copy, delete it where your databases are hosted and run the command again.
+
+Before a database is deleted, Antifailure also asks your provider for that very database. If
+somebody renamed it, or made it the main branch of its Neon or Xata project, it is not deleted,
+and the message says what it is called now. If the provider does not answer, or your settings
+name another project now, nothing is emptied or deleted either: run the command again later. If you
+changed the database provider or its project on purpose, run ` + "`" + `af down` + "`" + ` once with the old settings.
+
+A new masked copy is compared in the same way before anything is written to it. If it may be
+production, the refresh stops and the database is not deleted. An ` + "`" + `af up` + "`" + ` that made the refresh
+because it was due stops too, and an app copy that is up stays up. Correct your settings, and delete
+the new copy where your databases are hosted, once you are sure that it is not production. A
+later refresh can remove a new copy that was kept, once it is some hours old (with Docker after 15
+minutes), and only if it carries the name or the mark that Antifailure gives its copies.
+
+Without the login of production there is nothing to compare, and ` + "`" + `af down` + "`" + ` removes a database
+that this checkout made as usual, unless an earlier run found that it may be production.
+
+Antifailure knows the tables of Supabase Auth, Auth.js, Better Auth, Lucia,
+` + "`" + `connect-pg-simple` + "`" + `, Django, Rails, Laravel, Doorkeeper and Phoenix. In the ` + "`" + `accounts` + "`" + ` table
+of Auth.js and Better Auth it clears the provider's tokens and keeps the rows. It never
+guesses about another table. The report of ` + "`" + `af ci` + "`" + ` and the output of ` + "`" + `af up` + "`" + ` say what was
+emptied, with the number of rows, and name what looks like it holds sessions and was not.
+
+**List your own tables**, or they stay in the copy:
 
 ` + "`" + "`" + "`" + `yaml
 auth:
   sessions: [app_sessions, api_tokens]
+  keep_sessions: [visits]
 ` + "`" + "`" + "`" + `
+
+` + "`" + `keep_sessions` + "`" + ` is for a table that looks like it holds sessions and does not, also for one of
+yours that looks exactly like a framework's. It is never emptied, and the report names it. If it
+would lose rows all the same, because they are deleted together with a session, the run stops
+before anything is emptied. The message names both tables and what to change.
+
+- **Do not list a table of revoked tokens.** When it is empty, those tokens are valid again.
+- If a migration renames a table in ` + "`" + `sessions` + "`" + `, list both names. The old one is emptied
+  before the migration runs. A table that has only its new name in the list is emptied after
+  your services have started, and the report says so.
+- Names have to match in upper and lower case. If the copy has no table with a name in
+  ` + "`" + `sessions` + "`" + `, the output says so. Such a copy is not published to a store. To publish one,
+  list only tables that your production database has.
+- List tables, not views. If a name in ` + "`" + `sessions` + "`" + ` is a view, the run stops, because the
+  sessions are in the tables behind it.
+- If a migration renames a table and leaves a view under the old name, the run stops, also
+  with both names in the list. Rename the table without the view first. When production has
+  the new name, take the old one out of the list. Then a later migration can add the view.
+- Only Postgres is emptied. If a MySQL datastore has a table that looks like it holds
+  sessions, the report names it. Give its columns a masking rule.
+- The check with the previous release uses the lists of both releases.
+- A change to either list needs a new masked copy. Run ` + "`" + `af golden refresh` + "`" + `.
+- ` + "`" + `af up` + "`" + ` on an environment that is running signs everybody out of it.
+
+If another table refers to a session, its foreign key decides what happens to those rows,
+as when a session ends in your app. A reference that forbids the removal is set to null. The
+report names each table that lost rows or a reference. If a reference cannot be null, the run
+stops and names the table to add to ` + "`" + `auth.sessions` + "`" + `.
+
+Row level security does not get in the way when the login of the copy owns the table, even
+with ` + "`" + `FORCE ROW LEVEL SECURITY` + "`" + `. Antifailure lifts the force while it empties the table and
+puts it back. A login that may not see every row stops the run.
+
+A materialized view over one of these tables is filled again. If that fails, the run stops
+and names the view. If a view calls a function of your app, or can store statistics of the
+database, nobody can say whether it is clean. In an environment the report names that view if
+there were sessions to remove, and again at every later start on the same database. Such a
+copy is not published, and the check with the previous release stops.
+
+The query planner keeps values of a column in its statistics. Antifailure takes them again
+for every table and view that it emptied. If an old value can be left there, or your login
+cannot see whether one is, the run stops and names the table.
+
+Your own triggers and rules do not run while sessions are removed. One that keeps a history
+would write the tokens down again. Your foreign keys go on working, and each trigger is as it
+was afterwards. If the login may not switch one off, the run stops and names it.
+
+A masked copy that an older version made is not used, because it can hold sessions. ` + "`" + `af up` + "`" + `
+says so. Make a new one with ` + "`" + `af golden refresh` + "`" + `, then remove the old one with ` + "`" + `af golden gc --yes` + "`" + `.
+
+### Sessions without a table
+
+Some apps keep no session in the database. They sign it, as a JWT or a cookie, or they keep
+it in Redis. Emptying tables does nothing for those. A session signed with your production
+secret is valid in any environment that has the same secret, and one signed in the
+environment is valid in production. **Give the environment a secret of its own** for names
+such as ` + "`" + `JWT_SECRET` + "`" + `, ` + "`" + `AUTH_SECRET` + "`" + ` and ` + "`" + `SECRET_KEY_BASE` + "`" + `. Antifailure passes on the value
+it finds and does not check whose it is. See [secrets](/docs/guides/secrets).
 
 ## Emailed codes on a Supabase branch
 
@@ -22600,16 +24447,17 @@ Subcommands:
 
 Mask the data in this app copy's database.
 
-Overwrites the data in this app copy's database with fake values. This cannot
-be undone. It only changes the app copy's database, so it is a good place to try
-your rules. Use 'af mask preview' to see the result without writing.
+Overwrites an unmasked branch with fake values. This cannot be undone.
+A branch made from a masked copy is refused. Masking twice can bring back
+original values. Use 'af mask plan' and 'af mask preview' to try rules.
+Run 'af golden refresh' to use them on a fresh copy.
 
 ` + "`" + "`" + "`" + `
 af mask apply [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Overwrite this app copy's data. This cannot be undone.
+# Mask an unmasked branch. This cannot be undone.
 af mask apply
 ` + "`" + "`" + "`" + `
 
@@ -22683,9 +24531,11 @@ Reads your database schema and writes masking.yaml, with one rule per column. It
 uses this app copy's database when one is running, and your source database
 otherwise.
 
-A column it recognizes, such as an email address, gets a matching rule. A column
-it does not recognize gets a rule that empties it, until you choose something
-else. Numbers, times and identifiers get no rule and are copied unchanged.
+A column it recognizes, such as an email address, gets a matching rule.
+Other Postgres text can be scrambled in place if a sample looks like codes
+and passes the privacy checks. Length, punctuation and equal rows stay
+visible. Use nullify to empty a nullable column.
+Numbers, times and UUIDs usually keep their values.
 
 It does not replace an existing masking.yaml unless you add --force.
 
@@ -24219,6 +26069,12 @@ login on both sides, so installing the App on that account afterwards **adopts**
 the organization the signup made rather than creating a second one beside it.
 Environments, audit chain and plan survive the step.
 
+Somebody who installs the App for a company instead gets the same result. If they
+administer that GitHub organization and have recorded no repository yet, their
+unused organization becomes the company's. They stay signed in to it, and it keeps
+its plan and its members. If they already use it, the company gets an organization
+of its own.
+
 All three are needed. The allowlist is a closed door, self serve signup is what
 makes an open one lead somewhere, and the installation check is what makes both
 safe.
@@ -24374,7 +26230,9 @@ knowing before you use it:
 
 A link expires after fourteen days. An invitation stays good after the person
 who sent it has left, because it was authorised when it was sent, and the record
-keeps their name as it was at the time. Accepting adds the account that is
+keeps their name as it was at the time. The exception is an invitation as owner:
+whoever sent it has to be an owner when it is accepted, and otherwise an owner
+has to send a new one. Accepting adds the account that is
 signed in, which is not necessarily the address the invitation was sent to: the
 token is the proof and the address is a label.
 
@@ -24976,8 +26834,7 @@ would have destroyed it runs there and reads the lease there, so the extension
 takes effect. What it does not yet do is tell the control plane: the expiry
 shown for an environment in the console is the one it was created with, and an
 extension does not move it. The environment lives, the console is behind. This
-is a known gap rather than a design decision, and it is recorded in
-` + "`" + `docs/plan/STATUS.md` + "`" + `.
+is a known gap rather than a design decision.
 
 If an environment genuinely needs longer, raise ` + "`" + `runtime.max_ttl` + "`" + ` in the
 manifest. That is a deliberate, reviewable change to the repository, which is
@@ -26180,6 +28037,30 @@ This app copy's database is in use by another checkout ({checkout}). Its lease e
 | Exit code | ` + "`" + `1` + "`" + ` |
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [providers/supabase](/docs/providers/supabase) |
+
+### AF-DB-052
+
+Antifailure could not reach {target} ({detail}).
+
+**What to do.** Run the command again. If it fails again, check that the database is running and that this machine can reach it.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `5` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [providers/databases](/docs/providers/databases) |
+
+### AF-DB-053
+
+The sessions of real people could not be removed from the copy of the database, so the copy is not used: {reason}
+
+**What to do.** Fix the cause and run again. If a table refers to a session table, add it to auth.sessions in antifailure.yaml to empty it as well. If a permission is missing, let the database user truncate the table.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `1` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/personas](/docs/guides/personas) |
 
 ## Detection
 
@@ -27619,6 +29500,18 @@ The workload did not finish: {detail}
 | Retryable | Yes. The engine retries automatically where it can. |
 | More | [concepts/workloads](/docs/concepts/workloads) |
 
+### AF-WLD-015
+
+Antifailure could not write the result file at {path} ({detail}).
+
+**What to do.** Choose an existing folder where you can create files.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `1` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/workloads](/docs/concepts/workloads) |
+
 `,
 	"reference/lint-findings.md": `---
 title: Lint findings
@@ -27733,8 +29626,9 @@ what it deliberately does not cover.
 | ` + "`" + `args` + "`" + ` | list | Keep the image's entrypoint and replace its default arguments. For example, ` + "`" + `args: [start-single-node]` + "`" + `. Each item is one word. There is no shell, so ` + "`" + `$PORT` + "`" + ` stays as written. Use either ` + "`" + `args` + "`" + ` or ` + "`" + `command` + "`" + `. |
 | ` + "`" + `port` + "`" + ` | int | What it listens on. ` + "`" + `PORT` + "`" + ` is set for you. |
 | ` + "`" + `health_path` + "`" + ` | string | Readiness check, default ` + "`" + `/` + "`" + `. On a ` + "`" + `kind: cron` + "`" + ` service with no ` + "`" + `command` + "`" + ` or ` + "`" + `args` + "`" + ` it is the route the schedule calls. |
-| ` + "`" + `optional` + "`" + ` | boolean | Default ` + "`" + `false` + "`" + `. With ` + "`" + `true` + "`" + `, ` + "`" + `af up` + "`" + ` tries to start the service and keeps going if it fails. ` + "`" + `af status` + "`" + ` gives the reason. Checks list what did not start. The first web service and anything a required service names in ` + "`" + `depends_on` + "`" + ` must start. |
+| ` + "`" + `optional` + "`" + ` | boolean | Default ` + "`" + `false` + "`" + `. With ` + "`" + `true` + "`" + `, ` + "`" + `af up` + "`" + ` tries to start the service and keeps going if it fails. ` + "`" + `af status` + "`" + ` gives the reason. Checks list what did not start. The first web service must start. A required service also needs the services it names in ` + "`" + `depends_on` + "`" + ` or uses as hosts in its environment settings. |
 | ` + "`" + `health_timeout` + "`" + ` | duration | Default ` + "`" + `180s` + "`" + `. |
+| ` + "`" + `create_if_empty` + "`" + ` | string | Creates tables before ` + "`" + `migrate` + "`" + ` on a database with no user tables. Requires ` + "`" + `migrate` + "`" + ` and a database. |
 | ` + "`" + `migrate` + "`" + ` | string | Runs to completion before the service starts, with an elevated connection. See below. |
 | ` + "`" + `schedule` + "`" + ` | cron | For ` + "`" + `kind: cron` + "`" + `. |
 | ` + "`" + `method` + "`" + ` | string | For a ` + "`" + `kind: cron` + "`" + ` service that calls a path: ` + "`" + `GET` + "`" + `, the default, or ` + "`" + `POST` + "`" + `. See [scheduled routes](/docs/guides/webhooks#scheduled-routes). |
@@ -27751,6 +29645,27 @@ the same URL and leaves ` + "`" + `PORT` + "`" + ` alone. To keep the change, ed
 remove the comment. If the service listens only on ` + "`" + `localhost` + "`" + `, set it to
 listen on ` + "`" + `0.0.0.0` + "`" + `. A port without that comment is yours. If the service
 listens somewhere else, ` + "`" + `af up` + "`" + ` stops and names the port it found.
+
+### Create tables on the first start
+
+Some projects need a starting schema before their first migration can alter a table.
+When the project gives one clear command, ` + "`" + `af init` + "`" + ` can write both steps.
+
+` + "`" + "`" + "`" + `yaml
+services:
+  - name: web
+    kind: web
+    port: 8000
+    create_if_empty: python manage.py database create_tables
+    migrate: python manage.py db upgrade
+` + "`" + "`" + "`" + `
+
+Before each migration, Antifailure checks the Postgres catalog on the app copy.
+One user table in any schema, even a table with no rows, skips creation.
+If the check fails or another copy of the setup command holds the lock,
+the service stops. Both commands run in the service image with the migration
+connection. A failed create step stops the migration. Keep the create command
+out of the normal startup script so it runs only through this check.
 
 ### What a service is given
 
@@ -27916,6 +29831,8 @@ report exactly what a correct one reports.
 
 ` + "`" + "`" + "`" + `yaml
     env:
+      - name: ROOT_URL
+        public_url: true
       - name: STRIPE_SECRET_KEY
         sandbox: true
       - name: LOG_LEVEL
@@ -27926,7 +29843,22 @@ report exactly what a correct one reports.
         scope: service
 ` + "`" + "`" + "`" + `
 
-A name, never a secret. ` + "`" + `sandbox: true` + "`" + ` marks a variable that must hold a
+Choose one of ` + "`" + `value` + "`" + `, ` + "`" + `from` + "`" + ` or ` + "`" + `public_url: true` + "`" + `. With none of these,
+the engine looks up a secret by the variable's own name. An explicit
+` + "`" + `value: ""` + "`" + ` sets the variable to an empty string and skips the secret lookup.
+
+Use ` + "`" + `public_url: true` + "`" + ` for a web service that needs its own address at startup.
+After the runtime publishes the service, ` + "`" + `ROOT_URL` + "`" + ` in this example gets the
+address a person opens, such as ` + "`" + `http://127.0.0.1:42103` + "`" + `, without a trailing
+slash. On Kubernetes this requires an ingress domain. Each service gets its
+own address. This setting cannot be scoped or used for a sandbox credential.
+
+` + "`" + `af init` + "`" + ` recognizes local and example addresses in Compose and example
+environment files. It leaves real public hosts alone. When a published image
+matches the project and port, the build keeps its Compose dependencies and
+plain settings. Check the service and port if setup reports a mismatch.
+
+` + "`" + `sandbox: true` + "`" + ` marks a variable that must hold a
 sandbox credential and never a live one, which is checked before anything
 starts. ` + "`" + `from` + "`" + ` is the name the value is stored under when that differs from the
 name the service reads: the value above is looked up as ` + "`" + `PROD_DATABASE_URL` + "`" + ` and
@@ -28069,7 +30001,7 @@ report carries instead of video.
 
 | Key | Notes |
 | --- | --- |
-| ` + "`" + `provider` + "`" + ` | ` + "`" + `docker` + "`" + ` (default), ` + "`" + `neon` + "`" + `, ` + "`" + `supabase` + "`" + `, ` + "`" + `dblab` + "`" + `, ` + "`" + `pgurl` + "`" + `, ` + "`" + `xata` + "`" + `, ` + "`" + `aurora` + "`" + `, ` + "`" + `cloudsql` + "`" + `, ` + "`" + `azurepg` + "`" + `, or ` + "`" + `rds` + "`" + `. The last four require the enterprise cloud provider entitlement; a community build names them and refuses them. For ` + "`" + `xata` + "`" + `, ` + "`" + `project` + "`" + ` is ` + "`" + `<organization>/<project>` + "`" + `. |
+| ` + "`" + `provider` + "`" + ` | ` + "`" + `docker` + "`" + ` (default), ` + "`" + `neon` + "`" + `, ` + "`" + `supabase` + "`" + `, ` + "`" + `dblab` + "`" + `, ` + "`" + `pgurl` + "`" + `, ` + "`" + `xata` + "`" + `, ` + "`" + `aurora` + "`" + `, ` + "`" + `cloudsql` + "`" + `, ` + "`" + `azurepg` + "`" + `, ` + "`" + `rds` + "`" + `, or ` + "`" + `none` + "`" + `. ` + "`" + `aurora` + "`" + `, ` + "`" + `cloudsql` + "`" + `, ` + "`" + `azurepg` + "`" + ` and ` + "`" + `rds` + "`" + ` require the enterprise cloud provider entitlement; a community build names them and refuses them. ` + "`" + `none` + "`" + ` is for an app without a Postgres database, such as one that keeps its data in SQLite: no database is started, and the database checks don't run. For ` + "`" + `xata` + "`" + `, ` + "`" + `project` + "`" + ` is ` + "`" + `<organization>/<project>` + "`" + `. |
 | ` + "`" + `version` + "`" + ` | Postgres major, 14 through 18, default 17. Match it to production: a golden on a different major is an environment running a Postgres your application does not. |
 | ` + "`" + `url_env` + "`" + ` | The variable services receive the connection string in. |
 | ` + "`" + `source_url_env` + "`" + ` | Names the variable holding production's read only URL. |
@@ -28387,7 +30319,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `fail` + "`" + ` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant with ` + "`" + `must_happen` + "`" + ` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
 | ` + "`" + `invariant_healed` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant was broken for a while during the workflows and held again after them. One with ` + "`" + `always` + "`" + ` fails instead, whatever this says. |
-| ` + "`" + `review` + "`" + ` | ` + "`" + `warn` + "`" + ` | The static code reviewer flagged a correctness defect in the change's added lines. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
+| ` + "`" + `review` + "`" + ` | ` + "`" + `warn` + "`" + ` | The static code reviewer flagged a correctness defect in the lines the change adds and removes. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `fail` + "`" + ` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own ` + "`" + `invariants` + "`" + ` held before the fault and does not hold after the recovery. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `warn` + "`" + ` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, ` + "`" + `amcheck` + "`" + ` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
 | ` + "`" + `ui` + "`" + ` | ` + "`" + `fail` + "`" + ` | A defect in the interface on a page the change reaches. One on a page it does not reach is a warning at most, and so is anything smaller than a defect. |
@@ -29455,7 +31387,7 @@ Shows how personal data is masked, without changing any data. Choose with
 
 | ` + "`" + `question` + "`" + ` | What it answers |
 | --- | --- |
-| ` + "`" + `plan` + "`" + ` | What masking would do to each column, and which columns no rule covers. Those columns would be copied unmasked. |
+| ` + "`" + `plan` + "`" + ` | What masking would do to each column. It lists columns without a rule and counts how many would be copied unchanged. |
 | ` + "`" + `sample` + "`" + ` | Whether the rules change a few real rows. It fails when a sampled column kept its value. |
 | ` + "`" + `verify` + "`" + ` | Whether anything in the data still looks real. A column it could not read makes the result ` + "`" + `INCONCLUSIVE` + "`" + `. |
 | ` + "`" + `cross_store` + "`" + ` | Whether one person gets the same fake identity in every database you declare. |
@@ -29471,7 +31403,9 @@ found.
 ### ` + "`" + `apply_data_masking` + "`" + `
 
 **This cannot be undone.** It overwrites the data in this environment with masked
-values. It does not change production.
+values. It does not change production. It refuses a branch made from an
+already masked copy. Use ` + "`" + `inspect_data_masking` + "`" + ` to try rules and
+` + "`" + `af golden refresh` + "`" + ` to make a fresh copy.
 
 It needs ` + "`" + `acknowledge_irreversible` + "`" + `, which has exactly one accepted value. If the
 plan has unresolved problems, the call is refused and nothing is written. It
@@ -29900,6 +31834,7 @@ How personas come to exist. Absent from most manifests, because detection answer
 | ` + "`" + `adapter` + "`" + ` | ` + "`" + `auto` + "`" + `, ` + "`" + `direct` + "`" + `, ` + "`" + `supabase` + "`" + `, ` + "`" + `supabase_api` + "`" + `, ` + "`" + `nextauth` + "`" + `, ` + "`" + `clerk` + "`" + `, ` + "`" + `auth0` + "`" + `, ` + "`" + `workos` + "`" + `, ` + "`" + `seed` + "`" + ` | no | Which authentication scheme personas are created in. auto picks it from the dependency list and the live schema. Defaults to ` + "`" + `auto` + "`" + `. |
 | ` + "`" + `connection` + "`" + ` | string | no | The Auth0 database connection users are created in. Defaults to Username-Password-Authentication. Max length 128. |
 | ` + "`" + `domain` + "`" + ` | string | no | The tenant, for Auth0, for example dev-abc123.us.auth0.com. Max length 253. |
+| ` + "`" + `keep_sessions` + "`" + ` | list of string | no | Tables that look like they hold sessions or tokens and do not. They are never emptied, and the report names them. Max items 50. |
 | ` + "`" + `password` + "`" + ` | [password rules](#password-rules) | no | The application's password policy, so the generated password satisfies it. |
 | ` + "`" + `sandbox` + "`" + ` | boolean | no | That the configured tenant is a sandbox, development or staging tenant rather than the production one. A hosted adapter refuses to create anybody without this, because the only tenant it could otherwise fall back to is the real one. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `seed` + "`" + ` | string | no | The command the seed adapter runs, once per persona, with the persona in the environment as AF_PERSONA_NAME, AF_PERSONA_EMAIL, AF_PERSONA_PASSWORD, AF_PERSONA_TOTP_SECRET, AF_PERSONA_ROLE, AF_PERSONA_LOGIN and AF_PERSONA_ATTRIBUTES. It must be idempotent, because it runs again on every branch. Max length 2000. |
@@ -30021,7 +31956,7 @@ Where the environment's Postgres comes from, and how the production copy is made
 | ` + "`" + `migrations` + "`" + ` | [Migrations](#migrations) | no | Where the project's own SQL migrations live, for a project whose migrate command is its own script rather than a tool the rehearsal recognises. |
 | ` + "`" + `preload_libraries` + "`" + ` | list of string | no | Libraries to add to shared_preload_libraries, for an extension that has to be loaded at server start rather than created in a database, such as timescaledb, citus or pg_cron. They are ADDED to shared_preload_libraries rather than replacing it, and they come FIRST, with pg_stat_statements after them: citus refuses to load from anywhere but the front and the server then exits during initialisation, while the statistics module chains with whatever else hooks the executor and does not care where it sits. Dropping the statistics module is not an option this key has, because that leaves the insights reading a permanently empty table and reporting that statement timing is unavailable on every environment. A plain library name only, never a path, because this value is a list of shared objects the server loads as its own code. The list is stamped on the golden image and read back when a branch starts, so a branch of a golden built with a library preloaded starts with it too even if the manifest has since stopped asking for it. Max items 32. |
 | ` + "`" + `project` + "`" + ` | string | no | The account-side project a hosted provider creates branches in, such as a Neon project. Not a secret, which is why it lives here and the key that reaches it does not. |
-| ` + "`" + `provider` + "`" + ` | string | no | Which provider creates branches. docker is local and needs nothing; neon, supabase, dblab and xata talk to a service; pgurl is any reachable Postgres, which is where the goldens and the branches are kept as databases on a server you name. For xata, database.project is '<organization>/<project>'. aurora clones an Amazon Aurora PostgreSQL cluster and is in the enterprise edition, so a community build names it here and refuses it when a manifest selects it. ` + "`" + `cloudsql` + "`" + ` fast clones a Google Cloud SQL for PostgreSQL instance and ` + "`" + `azurepg` + "`" + ` restores an Azure Database for PostgreSQL Flexible Server to a point in time; both are enterprise for the same reason. ` + "`" + `azurepg` + "`" + ` is the one provider here that does not branch in time flat in the size of the database, because a restore replays write ahead logs after the snapshot and that half is not flat. ` + "`" + `rds` + "`" + ` restores an Amazon RDS for PostgreSQL DB snapshot, is enterprise for the same reason, and does not branch in flat time either, because a restore hydrates a new volume with every byte. Defaults to ` + "`" + `docker` + "`" + `. |
+| ` + "`" + `provider` + "`" + ` | string | no | Which provider creates branches. none is for an app without Postgres, for example one that keeps its data in a SQLite file: it runs as it is, and no database is copied, masked or migrated for it. docker is local and needs nothing; neon, supabase, dblab and xata talk to a service; pgurl is any reachable Postgres, which is where the goldens and the branches are kept as databases on a server you name. For xata, database.project is '<organization>/<project>'. aurora clones an Amazon Aurora PostgreSQL cluster and is in the enterprise edition, so a community build names it here and refuses it when a manifest selects it. ` + "`" + `cloudsql` + "`" + ` fast clones a Google Cloud SQL for PostgreSQL instance and ` + "`" + `azurepg` + "`" + ` restores an Azure Database for PostgreSQL Flexible Server to a point in time; both are enterprise for the same reason. ` + "`" + `azurepg` + "`" + ` is the one provider here that does not branch in time flat in the size of the database, because a restore replays write ahead logs after the snapshot and that half is not flat. ` + "`" + `rds` + "`" + ` restores an Amazon RDS for PostgreSQL DB snapshot, is enterprise for the same reason, and does not branch in flat time either, because a restore hydrates a new volume with every byte. Defaults to ` + "`" + `docker` + "`" + `. |
 | ` + "`" + `seed` + "`" + ` | string | no | Command that fills the golden with data, for a project with no production database yet. It runs once per refresh with DATABASE_URL set, and every branch is a copy of what it made, so the cost is paid once rather than per environment. Mutually exclusive with source_url_env. Max length 1024. |
 | ` + "`" + `source_url_env` + "`" + ` | string | no | Name of the environment variable holding the read only connection string of the production database. The value is read once, during a golden refresh, on the operator's machine or runner, and never stored. Max length 128, matches ` + "`" + `^[A-Za-z_][A-Za-z0-9_]*$` + "`" + `. |
 | ` + "`" + `subset` + "`" + ` | [Subset](#subset) | no | Take a production shaped slice rather than the whole database. |
@@ -30122,12 +32057,13 @@ What the environment may do with one host. A rule is per host because that is th
 
 ## Environment variable
 
-One variable a service needs. The manifest declares the name and where the value comes from; it never holds the value itself, which is why the file is safe to commit.
+One variable a service needs. Choose one of value, from or public_url. Leave all three out to look up a secret by name.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | ` + "`" + `from` + "`" + ` | string | no | The name the value is stored under, when it differs from the name the service reads. The service receives it under name. With scope set to service, this stored name is the one spelled as the service's own. Max length 256. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | Max length 128, matches ` + "`" + `^[A-Za-z_][A-Za-z0-9_.]*$` + "`" + `. |
+| ` + "`" + `public_url` + "`" + ` | boolean | no | Set this variable to the address a person opens for this web service, without a trailing slash. The runtime supplies it after choosing the port. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `required` + "`" + ` | boolean | no | Whether the environment fails to start without it. Defaults to true, because a service silently missing configuration is the failure this product exists to prevent. Defaults to ` + "`" + `true` + "`" + `. |
 | ` + "`" + `sandbox` + "`" + ` | boolean | no | Marks a credential that must be a sandbox one. The secrets subsystem refuses a value carrying a known live prefix, and the proxy trips a wire if one reaches the network anyway. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `scope` + "`" + ` | ` + "`" + `service` + "`" + ` | no | Whose value this is. Leave it out for a value every service that declares the name shares. service makes it this service's own: it is looked up as the service's name in capitals with hyphens as underscores, two underscores, then the name, so the storage service's DATABASE_URL is looked up as STORAGE__DATABASE_URL and no other service receives it. A sandbox credential cannot be scoped, because the egress proxy holds one value per credential for the whole environment. |
@@ -30417,7 +32353,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A query plan that got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement that runs more often, or slower, than the saved baseline did. Without a saved baseline, af ci compares how often it runs on the base branch. Defaults to ` + "`" + `warn` + "`" + `. |
-| ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the lines the change adds and removes and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The previous release breaks on the migrated database. During a deploy both versions use that database. A workflow counts only when it passes without the migrations. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `security` + "`" + ` | object | no | What each dynamic security check finding does to the pull request check, keyed by the finding's rule such as security.authz.idor or security.headers.cookie_not_secure. A finding at fail stops the merge, one at warn is reported and the check still passes, and one at ignore is dropped. The keys are open on purpose: the legal ones are the keys the security check families declare, which the engine knows and this document does not, so a key set here that no family reads is carried until the family that reads it lands. Only the level is constrained, the same three values every other policy key takes. |
 | ` + "`" + `service_crash` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A service that ended by itself, ran out of memory or logged a crash while the environment was in use. A crash the base branch has as well is a warning at most. Defaults to ` + "`" + `fail` + "`" + `. |
@@ -30501,8 +32437,9 @@ One process the environment runs. A service is built from the repository, given 
 | ` + "`" + `args` + "`" + ` | list of string | no | Keep the image's entrypoint and pass these words as they are. Use either args or command. Max items 256. |
 | ` + "`" + `build` + "`" + ` | [Build](#build) | no | How to turn the service directory into an image. |
 | ` + "`" + `command` + "`" + ` | string | no | Run this line with /bin/sh -c in place of the image's start command. Max length 4096. |
+| ` + "`" + `create_if_empty` + "`" + ` | string | no | Run this command before migrate only when the app copy has no user tables. Requires migrate and a database. Max length 1024. |
 | ` + "`" + `depends_on` + "`" + ` | list of string | no | Services that must be ready first. A cycle is rejected at validation. Max items 50. |
-| ` + "`" + `env` + "`" + ` | list of [Environment variable](#environment-variable) | no | Names of environment variables this service needs. Names only. Values come from the secrets subsystem, and a name with no value anywhere fails with AF-SEC-001 rather than starting a service that will misbehave. Max items 200. |
+| ` + "`" + `env` + "`" + ` | list of [Environment variable](#environment-variable) | no | Settings for this service. Each entry names a secret, gives a plain value or requests the service's public address. Max items 200. |
 | ` + "`" + `health_path` + "`" + ` | string | no | HTTP path that reports readiness. A service is not considered up until this returns a 2xx or 3xx status. Defaults to ` + "`" + `/` + "`" + `. Max length 512. |
 | ` + "`" + `health_timeout` + "`" + ` | string | no | How long to wait for readiness before failing with AF-RUN-004. On a cron service that calls a path, nothing is started, so it is how long af cron run waits for the route to answer (5m when absent). Defaults to ` + "`" + `180s` + "`" + `. Matches ` + "`" + `^[0-9]+(ms\|s\|m)$` + "`" + `. |
 | ` + "`" + `kind` + "`" + ` | ` + "`" + `web` + "`" + `, ` + "`" + `worker` + "`" + `, ` + "`" + `cron` + "`" + ` | no | What the service is. A web service gets a hostname and a readiness check; a worker gets neither; a cron service is invoked on a schedule instead of run continuously. Defaults to ` + "`" + `web` + "`" + `. |
@@ -30578,7 +32515,7 @@ The inspection of the interface that runs with every test. It needs no configura
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| ` + "`" + `duration` + "`" + ` | string | no | How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left, up to five minutes or a third of the duration, whichever is longer. A fast machine can finish sooner. Defaults to ` + "`" + `3m` + "`" + `. Matches ` + "`" + `^[0-9]+(s\|m)$` + "`" + `. |
+| ` + "`" + `duration` + "`" + ` | string | no | The inspection aims to finish in three minutes and can take up to twelve minutes in all if page checks are still open. A value you set is the limit. Matches ` + "`" + `^[0-9]+(s\|m)$` + "`" + `. |
 | ` + "`" + `enabled` + "`" + ` | boolean | no | Whether the interface is inspected. On unless this says otherwise. Defaults to ` + "`" + `true` + "`" + `. |
 | ` + "`" + `ignore` + "`" + ` | list of [Accepted finding](#accepted-finding) | no | Findings the project has accepted. Each is still counted in the report. Max items 200. |
 
@@ -30828,7 +32765,6 @@ than a promise that quietly bends.
   when a clearer name exists, and a build may find something in a migration
   an earlier one passed. That is the product working, and it is why the
   identifier above is the thing to match on rather than the name.
-- **Anything under ` + "`" + `docs/plan/` + "`" + `.** Working notes, not documentation.
 
 ## What holds these lines
 
@@ -30907,7 +32843,7 @@ before anything runs.
 | ` + "`" + `ip` + "`" + ` | no | Replaces an IP address with one from a documentation range reserved by RFC 5737, which can never route anywhere. |
 | ` + "`" + `last_name` + "`" + ` | no | Replaces a family name with a synthetic one. |
 | ` + "`" + `name` + "`" + ` | no | Replaces a person's name with a synthetic one of a similar shape, keeping the number of parts. |
-| ` + "`" + `nullify` + "`" + ` | no | Sets the column to null. This is the default for unclassified free text, because a column nobody has confirmed is safe is not safe. |
+| ` + "`" + `nullify` + "`" + ` | no | Sets every row to NULL. Use this to empty a column that allows NULL. |
 | ` + "`" + `numeric_noise` + "`" + ` | no | Moves a number by up to ten percent, keeping its sign, scale, and decimal places, so totals stay the right order of magnitude. |
 | ` + "`" + `phone` + "`" + ` | no | Replaces the digits of each phone number in the value, keeping the length and the punctuation. A number with a country code becomes one that starts with 1000, any other one starts with 000, and nobody can have either. Fewer than five digits only become other digits. Words beside the number are replaced too, except the ones that say what it is: ext, extn, extension, x, tel, sms, whatsapp, fax, mobile, sip, rcs, client, messenger, unknown and anonymous. |
 | ` + "`" + `postcode` + "`" + ` | no | Rewrites a postal code in place, keeping letters as letters and digits as digits so the country's format still validates. |
@@ -30917,7 +32853,7 @@ before anything runs.
 | ` + "`" + `repository` + "`" + ` | yes | Replaces an owner/name repository reference with synthetic handles for both halves, the owner masking identically to a username column that shares its link. |
 | ` + "`" + `string_fpe` + "`" + ` | no | Replaces a string with one of the same length, keeping digits as digits and letters as letters of the same alphabet so a format check still matches. |
 | ` + "`" + `string_remap` + "`" + ` | yes | Replaces every letter and digit of a string with another of the same kind, so a unique column stays unique. A string of up to about 12 characters becomes 16 letters, because a short one could meet a value that is already there. So does one whose punctuation makes it read as an email address or a card number. |
-| ` + "`" + `url` + "`" + ` | no | Keeps a URL's scheme and path shape, replacing its host with a synthetic one at example.test. |
+| ` + "`" + `url` + "`" + ` | no | Uses a host under example.test with the original scheme if recognized, or https otherwise. |
 | ` + "`" + `username` + "`" + ` | yes | Replaces a handle with a unique synthetic one made of a word and a number. |
 | ` + "`" + `uuid_remap` + "`" + ` | yes | Maps a UUID to a different valid UUID. Columns that share a link map identically, so foreign keys still join. |
 <!-- transforms:end -->
@@ -30967,15 +32903,18 @@ produces three paragraphs. A report that sums a column needs ` + "`" + `numeric_
 which keeps totals the right order of magnitude, rather than ` + "`" + `int_fpe` + "`" + `, which
 does not.
 
-A column that nothing reads can have ` + "`" + `nullify` + "`" + `, and that is the default for
-unclassified free text on purpose: it makes the absence visible.
+For Postgres text that looks like codes, the plan can use
+` + "`" + `string_remap:shape` + "`" + `. It scrambles letters and digits. You can still see the
+length, the punctuation and which rows are equal. NULL and empty strings
+stay as they are. The [masking plan](/docs/concepts/masking#columns-with-no-rule)
+explains when a different replacement applies. A saved rule for this
+transform still needs a fresh sample. A column with only a few different
+values can reveal the answers through their frequency.
 
-` + "`" + `nullify` + "`" + ` cannot empty a column that is ` + "`" + `NOT NULL` + "`" + `, and the commonest shape of
-free-form column in any schema is ` + "`" + `jsonb NOT NULL DEFAULT '{}'` + "`" + `. That is what
-` + "`" + `empty_json` + "`" + ` is for: it writes an empty object or an empty array rather than
-removing the value, so the constraint still holds and a reader that indexes
-into an array still finds one. It is the default for an unclassified JSON
-column for the same reason ` + "`" + `nullify` + "`" + ` is the default for unclassified text.
+To empty a nullable column, set ` + "`" + `transform: nullify` + "`" + ` in its rule. For a
+` + "`" + `NOT NULL` + "`" + ` text column, ` + "`" + `empty_string` + "`" + ` writes an empty string if the constraints
+allow it. For JSON without a rule, ` + "`" + `empty_json` + "`" + ` writes an empty object or
+array. A JSON null stays null.
 
 ## Uniqueness
 
@@ -31031,10 +32970,12 @@ that happened and says how many keys it was. If they are names of fields, add
 ` + "`" + `keep_keys: true` + "`" + ` to the rule of that column. If it has no rule yet, the message holds one:
 add it as the first rule in your masking rules. The values are still masked.
 
-` + "`" + `string_remap` + "`" + ` keeps a longer value's punctuation, spaces, length, capitals and
-script. A very typical name or address can then be recognized by its shape, so use
-` + "`" + `hash_hex` + "`" + ` or a rule of its own for a column where that matters. Without the
-project's masking key nobody can turn a replacement back into the value.
+` + "`" + `string_remap` + "`" + ` keeps the shape of many longer values. Their length, spaces
+and punctuation can make a typical name or address recognizable. Use a
+specific rule for personal data. Short values can become 16 letters.
+The transform can also change
+the format of a value that looks like an address or card number. Use
+` + "`" + `af mask plan` + "`" + ` to see which replacement the copy will use.
 
 ## Array transforms
 
@@ -31431,6 +33372,25 @@ the words of the path that your code writes, and the kind of each value. No valu
 is in it, except short ones of ten fixed fields such as ` + "`" + `action` + "`" + ` and ` + "`" + `type` + "`" + `, when
 your code writes them too. See [what the model is told](/docs/guides/synth#what-the-model-is-told).
 
+The code reviewer sends source code, from ` + "`" + `af ci` + "`" + ` and from the ` + "`" + `review_change` + "`" + ` tool.
+It carries the changed files, whole or in part, and the lines that the change takes
+away, with a mark such as ` + "`" + `[hidden-1]` + "`" + ` in place of each value that looks like a key, a
+token or a password. Files made to hold secrets, such as private keys, ` + "`" + `.npmrc` + "`" + ` and the
+key file of a service account, are not sent. A ` + "`" + `.env` + "`" + ` file is sent when the change did
+more than write or remove plain secrets in it. Then switches and numbers such as
+` + "`" + `AUTH_DISABLED=true` + "`" + ` are shown, and every other value is hidden. The report names the
+lines that were hidden and the files that the reviewer left out. When a value that can be
+a secret was hidden on a line that the change wrote, that line could not be reviewed, so
+the change is not called ready. In source code, a hidden value that is only the name
+under which the code looks up a secret, a message such as ` + "`" + `Password is required` + "`" + `, or the
+` + "`" + `...` + "`" + ` of an example is named and holds nothing. Nor does the name of a kind of value in a
+list such as ` + "`" + `["password", "token", "secret"]` + "`" + `, or, in any file, a password of letters
+only in the address of a database on ` + "`" + `localhost` + "`" + `. A plain secret in a file of settings
+holds nothing either. A secret on a line that the change takes away is hidden and named
+as well, and it holds the change only when nothing else is left of the line. A secret
+that looks like ordinary text can still pass, so keep secrets out of the code.
+With no model key the reviewer does not run.
+
 ## Telemetry, analytics and crash reporting
 
 There is none in the product, there is now PostHog on the marketing website, and
@@ -31549,20 +33509,26 @@ that the boundary moved.
 
 ### Masking and its check are not equals
 
-The masking default is fail closed: text in a column no rule names is replaced
-or emptied and never copied, because a column nobody has classified is not one
-anybody has confirmed is safe. ` + "`" + `replaceUnknown` + "`" + ` in
-` + "`" + `engine/internal/masking/unknowntext.go` + "`" + ` decides the replacement, and
-` + "`" + `refuseCopies` + "`" + ` beside it refuses the plan by name when there is none. That covers
-` + "`" + `text` + "`" + `, ` + "`" + `varchar` + "`" + `, ` + "`" + `char` + "`" + `, ` + "`" + `citext` + "`" + `, ` + "`" + `json` + "`" + `, ` + "`" + `jsonb` + "`" + `, ` + "`" + `xml` + "`" + `, ` + "`" + `hstore` + "`" + `, ` + "`" + `tsvector` + "`" + `,
-` + "`" + `ltree` + "`" + `, ` + "`" + `bytea` + "`" + `, ` + "`" + `inet` + "`" + `, ` + "`" + `cidr` + "`" + `, composite types, lists of these, and domains over
-them.
+Antifailure only scrambles plain Postgres text in place when a sample
+looks like codes. At least 30 rows must contain text. At least 98% of
+those values must contain a digit and no spaces. A reader can still see the length,
+punctuation and which rows are equal. Signs and leading zeros stay visible.
+Punctuation alone can stay unchanged.
 
-It was not always so. A text column that cannot hold null used to be copied
-unchanged, with one line about it in the plan. A golden made then has another
-recipe, so it is refused and not branched. The
-[masking page](/docs/concepts/masking) says how to make a new one and delete the
-old one.
+A reader who knows the possible answers can sometimes guess the original.
+For example, yes is longer than no. Even answers of equal length can be
+recognizable by how often they occur. The planner checks for short lists
+and frequent answers. It also checks column names against a fixed list
+of sensitive words, mostly in English. A sample can miss a value and
+the list can miss a name. The checks also apply to saved shape rules.
+Only foreign keys and explicit links share a shape mapping.
+Even made up prose keeps the length. To empty a nullable column, set
+` + "`" + `transform: nullify` + "`" + ` in its rule and refresh the copy.
+
+The [masking page](/docs/concepts/masking#columns-with-no-rule) lists the
+defaults for other types. If a text column has no safe replacement, the
+plan names it and stops. A running environment keeps its old database
+until you replace it.
 
 Five things still leave production as they are:
 
@@ -32305,6 +34271,10 @@ The bootstrap job is idempotent and applies whatever is outstanding.
 az containerapp job start -n afcp-bootstrap -g af-cp-centralus
 ` + "`" + "`" + "`" + `
 
+If your installation has a company directory connected, read
+[what to check before migration 0058](/docs/enterprise/scim#before-you-upgrade-an-installation-that-has-a-directory)
+first.
+
 ### Upgrade and rollback, the manual path
 
 ` + "`" + `deploy/cd/deploy.sh` + "`" + ` already does most of this: migrate first, start the new
@@ -32994,8 +34964,7 @@ Three questions, and any one of them being true is enough on its own.
 **Is a customer's data at risk?** A row-level security failure, a masking
 failure that let raw data leave the boundary it is supposed to stay inside, a
 credential that may have leaked. Wake somebody now, and do not wait for a
-second opinion on whether it is bad enough. ` + "`" + `docs/plan/prod_guide.md` + "`" + ` has the
-incident that reshaped how this project applies infrastructure changes.
+second opinion on whether it is bad enough.
 
 **Is the whole control plane down, not one organization?** The operations
 page's second and third questions tell you which: many error codes in one
@@ -34677,6 +36646,35 @@ traffic back to the previous revision and fails, so somebody looks. When another
 deploy is already on its way it waits for that one to finish and asks again. It
 leaves a commit that a person deployed by hand. It does not undo a migration.
 The next push deploys as usual.
+
+### A rollback that does not start
+
+A deploy and a rollback never run at the same time. A deploy that is still
+waiting for a GitHub machine counts as running, so a rollback waits behind it.
+Look for one:
+
+` + "`" + "`" + "`" + `sh
+gh run list --workflow cd.yml --status queued
+gh run view RUN_ID --json jobs --jq '.jobs[] | "\(.name) \(.status)"'
+` + "`" + "`" + "`" + `
+
+If ` + "`" + `production` + "`" + ` says ` + "`" + `queued` + "`" + `, that deploy has not changed anything yet. Cancel
+it, and the rollback can start:
+
+` + "`" + "`" + "`" + `sh
+gh run cancel RUN_ID
+gh run list --workflow cd-rollback.yml --limit 3
+` + "`" + "`" + "`" + `
+
+If ` + "`" + `production` + "`" + ` says ` + "`" + `in_progress` + "`" + `, let it finish. It is changing production, and
+it puts the previous revision back by itself when the public address fails.
+
+The rollback needs a GitHub machine too. When all of them are busy, cancel runs of
+pull requests, which can be started again later. If you cannot wait, move the
+traffic by hand with
+[Upgrade and rollback, the manual path](/docs/self-hosting/azure#upgrade-and-rollback-the-manual-path).
+The deploy you cancelled does not come back by itself. The next push to ` + "`" + `main` + "`" + `
+deploys its commit too, or run ` + "`" + `cd` + "`" + ` by hand.
 
 The ` + "`" + `production` + "`" + ` environment must have **no required reviewers rule**. With one,
 every deploy waits for a person to approve it. The rule is removed at the

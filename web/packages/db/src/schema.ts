@@ -7,6 +7,7 @@
 // the database still agree column for column, so the two cannot drift into
 // disagreeing about what a row looks like.
 
+import { sql } from 'drizzle-orm'
 import {
   bigint,
   bigserial,
@@ -86,6 +87,10 @@ export const users = pgTable('users', {
   githubLogin: text('github_login'),
   email: text('email').notNull(),
   identitySource: text('identity_source').notNull().default('github'),
+  // The organization whose directory or single sign-on made this account, and
+  // the directory's own identifier for the person. Null for GitHub accounts.
+  // Written by a trigger; see migrations/0058.
+  provisionedBy: uuid('provisioned_by'),
   name: text('name'),
   avatarUrl: text('avatar_url'),
   // Set when somebody closes their own account. The row survives because
@@ -133,6 +138,7 @@ export const members = pgTable('members', {
   userId: uuid('user_id').notNull(),
   role: memberRole('role').notNull().default('member'),
   source: text('source').notNull().default('github'),
+  sessionsRevokedAt: timestamp('sessions_revoked_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex('members_org_user_key').on(t.orgId, t.userId), index('members_user_idx').on(t.userId)])
@@ -142,6 +148,7 @@ export const sessions = pgTable('sessions', {
   tokenHash: bytea('token_hash').notNull(),
   userId: uuid('user_id').notNull(),
   orgId: uuid('org_id'),
+  signInMethod: text('sign_in_method'),
   userAgent: text('user_agent'),
   ip: inet('ip'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -175,10 +182,11 @@ export const oauthStates = pgTable('oauth_states', {
 export const emailSignInTokens = pgTable('email_signin_tokens', {
   id: uuid('id').primaryKey().defaultRandom(),
   tokenHash: bytea('token_hash').notNull(),
-  // Lowercased. The user is resolved when the token comes back, not when it is
-  // issued: see migrations/0012 for why issuing must not be able to read a
-  // user row by address.
+  // Lowercased. Issuing cannot read a user row by address: see migrations/0017.
   email: text('email').notNull(),
+  // The account the address opened when the link was sent. A trigger writes it,
+  // and the link opens no other one: see migrations/0058.
+  accountId: uuid('account_id'),
   redirectTo: text('redirect_to'),
   ip: inet('ip'),
   userAgent: text('user_agent'),
@@ -188,6 +196,7 @@ export const emailSignInTokens = pgTable('email_signin_tokens', {
 }, (t) => [
   uniqueIndex('email_signin_tokens_hash_key').on(t.tokenHash),
   index('email_signin_tokens_expiry_idx').on(t.expiresAt),
+  index('email_signin_tokens_account_idx').on(t.accountId),
 ])
 
 export const githubInstallations = pgTable('github_installations', {
@@ -664,12 +673,26 @@ export const scimResources = pgTable('scim_resources', {
   givenName: text('given_name'),
   familyName: text('family_name'),
   displayName: text('display_name'),
+  removalRefusedAt: timestamp('removal_refused_at', { withTimezone: true }),
+  personRef: text('person_ref'),
+  sharedUserId: uuid('shared_user_id').references(() => users.id, { onDelete: 'set null' }),
+  earlierAccounts: uuid('earlier_accounts').array().notNull().default([]),
   version: integer('version').notNull().default(1),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   uniqueIndex('scim_resources_org_id_user_name_key').on(t.orgId, t.userName),
+  uniqueIndex('scim_resources_account_key').on(t.orgId, t.userId).where(sql`${t.userId} IS NOT NULL`),
   index('scim_resources_user_idx').on(t.userId),
+])
+
+export const scimAccounts = pgTable('scim_accounts', {
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  personRef: text('person_ref'),
+}, (t) => [
+  primaryKey({ columns: [t.orgId, t.userId] }),
+  index('scim_accounts_user_idx').on(t.userId),
 ])
 
 export const scimGroups = pgTable('scim_groups', {
@@ -1329,6 +1352,9 @@ export const pullRequests = pgTable('pull_requests', {
   number: integer('number').notNull(),
   title: text('title'),
   headSha: text('head_sha').notNull(),
+  authorLogin: text('author_login'),
+  mergedAt: timestamp('merged_at', { withTimezone: true }),
+  mergedBy: text('merged_by'),
   headRef: text('head_ref').notNull(),
   baseRef: text('base_ref').notNull(),
   headRepository: text('head_repository').notNull(),
@@ -1922,7 +1948,7 @@ export const tenantScopedTables = [
   providerKeys, providerBudgets,
   ssoConnections, ssoConnectionSecrets, ssoDomains, ssoLoginStates,
   ssoAssertionsSeen, ssoBreakGlassCodes,
-  scimTokens, scimResources, scimGroups, scimGroupMembers,
+  scimTokens, scimResources, scimAccounts, scimGroups, scimGroupMembers,
   billingCustomers, billingCheckoutAttempts, paymentMethods, subscriptions, invoices,
   billingEvents,
   invitations, billingContacts, organizationDeletions, organizationDeletionExports,

@@ -105,6 +105,20 @@ func Wrap(cause error, code Code, fields ...string) *Error {
 	return &Error{Entry: Lookup(code), Fields: pairs(fields), Err: cause}
 }
 
+// ReportedCause keeps the original error for retries when the message already
+// gives a safe account of it. Verbose and JSON output print the cause separately.
+func ReportedCause(err error, detail string) error {
+	return reportedCause{err, detail}
+}
+
+type reportedCause struct {
+	err    error
+	detail string
+}
+
+func (c reportedCause) Error() string { return c.detail }
+func (c reportedCause) Unwrap() error { return c.err }
+
 // WithOp returns a copy of err with the operation set. Callers use it to
 // record where an error passed through:
 //
@@ -152,7 +166,8 @@ func (e *Error) Error() string {
 	b.WriteString(string(e.Entry.Code))
 	b.WriteString(": ")
 	b.WriteString(fill(e.Entry.Message, e.Fields))
-	if e.Err != nil {
+	_, shown := e.Err.(reportedCause) //nolint:errorlint // a cause further in belongs to an inner error, which still has to be printed
+	if e.Err != nil && !shown {
 		b.WriteString(": ")
 		b.WriteString(e.Err.Error())
 	}
@@ -189,9 +204,10 @@ func (e *Error) Retryable() bool { return e.Entry.Retryable }
 func (e *Error) ExitCode() ExitCode { return e.Entry.ExitCode }
 
 // DocsURL returns the documentation page for this code.
-func (e *Error) DocsURL() string {
-	return "https://antifailure.dev/docs/" + e.Entry.Docs
-}
+func (e Entry) DocsURL() string { return "https://antifailure.dev/docs/" + e.Docs }
+
+// DocsURL returns the documentation page for this error.
+func (e *Error) DocsURL() string { return e.Entry.DocsURL() }
 
 // fill substitutes {key} placeholders. An unknown placeholder is left as it is
 // rather than rendered as an empty string, so that a missing field shows up as

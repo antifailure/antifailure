@@ -420,6 +420,8 @@ func (c *Config) engine() (*policy.Engine, error) {
 // answers "why was this blocked" and not "did anything reach Stripe", and the
 // second question is the one somebody asks after an incident.
 type record struct {
+	// Peer is the socket peer on a policy refusal, never a forwarded header.
+	Peer     string `json:"peer,omitempty"`
 	Event    string `json:"event"`
 	Env      string `json:"env,omitempty"`
 	At       string `json:"at,omitempty"`
@@ -568,6 +570,14 @@ type proxy struct {
 	mu sync.Mutex
 }
 
+func peerIP(address string) string {
+	addr, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return ""
+	}
+	return addr.Addr().Unmap().String()
+}
+
 func (p *proxy) emit(r record) {
 	if p.parent != nil {
 		r.Browser = true
@@ -677,6 +687,7 @@ func (p *proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !inspect && !d.Allowed() {
+		rec.Peer = peerIP(r.RemoteAddr)
 		rec.Status = http.StatusForbidden
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
@@ -920,6 +931,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !d.Allowed() {
+		rec.Peer = peerIP(r.RemoteAddr)
 		rec.Status = http.StatusForbidden
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)

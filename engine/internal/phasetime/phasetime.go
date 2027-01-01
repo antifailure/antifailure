@@ -79,8 +79,10 @@ func (r *Recorder) Run(name string, fn func() error) error {
 // RunDetail is like Run but fn also returns a Detail string that is stored on
 // the timing, even when err is not nil.
 func (r *Recorder) RunDetail(name string, fn func() (string, error)) error {
+	// One look at the clock. With two, a machine that stood still in between moved
+	// the start, and with it the end, later than they were.
 	start := r.clk.Now()
-	startSec := r.clk.Since(r.created).Seconds()
+	startSec := start.Sub(r.created).Seconds()
 
 	if r.emit != nil {
 		r.emit(Event{Kind: "started", Phase: name, Start: startSec})

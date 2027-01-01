@@ -216,6 +216,12 @@ func TestShortValuesAndPasswordsInsideAddressesAreHiddenOrNamed(t *testing.T) {
 	require.Equal(t, "a [redacted] b [redacted] c [redacted] d [redacted], e 8k2qq f production g", got)
 	require.ElementsMatch(t, []string{"Kq7v+2x", "8k2q"}, o.shortSecrets())
 
+	// One that was stored with a line break behind it is found without one, and the line
+	// break stays.
+	stored := leakOrchestrator(t, secrets.NewChain())
+	stored.learn("DSN", "postgres://app:Lo%40ng-made-up-pw@db.internal:5432/orders\r\n")
+	require.Equal(t, "b [redacted]\nc", stored.hide("b Lo@ng-made-up-pw\nc"))
+
 	body, err := o.runnerDocument(jobDocument{Terminal: []terminalDoc{{Name: "t"}}})
 	require.NoError(t, err)
 	var doc struct {

@@ -89,6 +89,10 @@ func TestAcceptanceBeforeInstall(t *testing.T) {
 	r.commit()
 	o := newOSV(t)
 	probe(r, o).is(KeyAccepted)
+	require.Equal(t, titles[KeyAccepted], probe(r, o).is(KeyAccepted)[0].Title)
+	// With no base nobody knows whose decision it was.
+	r.git("branch", "-D", "main")
+	require.NotContains(t, probe(r, o).is(KeyAccepted)[0].Title, "This change")
 	r.git("checkout", "-q", "-B", "main")
 	probe(r, o).is()
 }

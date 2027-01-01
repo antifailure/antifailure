@@ -10,20 +10,8 @@ import (
 // decided about a schema, so that the decision is in a file somebody can read
 // and edit rather than in this package's source.
 //
-// Two kinds of column get a rule. A column a default rule matched gets the
-// same transform, restated with the default's own reason, so `af mask plan`
-// on the result shows it as a rule somebody wrote rather than one they were
-// handed. A column no rule matched gets a rule that empties it where that is
-// possible, with a reason saying it was unrecognised and is emptied until
-// somebody says otherwise. The result is a plan with nothing left to ask:
-// zero unclassified columns and zero problems.
-//
-// Where emptying is not possible the rule says what happened instead of
-// pretending. A column that cannot hold null and holds free text is emptied
-// through free_text, which writes a sentence in place of the one that was
-// there; one under a unique constraint is hashed, because two emptied rows
-// would collide; a type this package cannot transform is preserved, and the
-// reason names it as the one thing on the list a person still has to decide.
+// The draft repeats each replacement and its reason. A vocabulary must
+// be proved afresh on every copy, so never freeze that decision as a rule.
 //
 // A generated column gets a preserve rule because the database computes it
 // from other columns, so it cannot be written to; it follows the columns it
@@ -53,13 +41,16 @@ func DraftRules(tables []Table, assignments []Assignment) []Rule {
 		// Skip drafted placeholders for platform tables. A user rule with
 		// this Why would outrank the preset and built in rules when production
 		// rows reach the table, so the placeholder must not be written.
-		if a.Why == platformTableWhy {
+		if a.Why == platformTableWhy || a.vocabulary || a.codePrefix != "" || a.checkWidth {
 			continue
 		}
 		// A default child of a column this draft rewrites is left to the planner,
 		// which gives it the parent's transform (WithDeferredKeys). A rule written
 		// here would be a user rule, and a user rule on the child is never changed.
 		if leftToPlanner[a.Table.String()+"."+a.Column.Name] {
+			continue
+		}
+		if a.savedShape && a.Problem != "" {
 			continue
 		}
 		if a.Column.Generated {
@@ -158,6 +149,9 @@ func Automatic(assignments []Assignment) []Assignment {
 // is what Assign fills in anyway. Writing the implicit link out would make
 // every rule two lines longer and say nothing.
 func linkFor(a Assignment) string {
+	if a.Transform == shapeRemap {
+		return a.shapeLink
+	}
 	if a.Link == a.Transform {
 		return ""
 	}
@@ -177,6 +171,7 @@ func unmatchedRule(a Assignment) Rule {
 			Table:           a.Table.String(),
 			Column:          a.Column.Name,
 			Transform:       a.Transform,
+			Link:            linkFor(a),
 			SatisfiesChecks: true,
 			Why:             a.Why,
 		}
@@ -202,6 +197,10 @@ func unmatchedRule(a Assignment) Rule {
 		return r
 	}
 	const because = "Nothing recognised this column, so it is emptied until somebody says otherwise."
+	if a.Transform == "nullify" && plainText(a.Table, c, cc) {
+		r.Transform, r.Why = "nullify", because+" "+a.Why
+		return r
+	}
 	// Match Assign's adaptToShape logic for unmatched columns.
 	// Priority: JSON -> uniqueness (for sensitive) -> NOT NULL sensitive -> nullable non-unique -> non-sensitive.
 	switch {
@@ -244,11 +243,9 @@ func RulesFile(rules []Rule, source string, tables, columns int) string {
 	b.WriteString("# Written by 'af mask init' from ")
 	b.WriteString(source)
 	fmt.Fprintf(&b, ", %d tables and %d columns.\n", tables, columns)
-	b.WriteString("# One rule per column that carries something about a person, and one per\n")
-	b.WriteString("# column nothing recognised, which is emptied until somebody says otherwise.\n")
-	b.WriteString("# Each rule says why. Edit freely, and 'af mask plan' shows the result column\n")
-	b.WriteString("# by column. A column added later that no rule names is emptied by default and\n")
-	b.WriteString("# listed by the plan, so this file cannot go stale silently.\n")
+	b.WriteString("# Run 'af mask plan' to see what happens to each column. A decision based\n")
+	b.WriteString("# on ordinary words or standard codes stays out of this file so that\n")
+	b.WriteString("# Antifailure checks the values again on each copy.\n")
 	b.WriteString("#\n")
 	b.WriteString("# Numbers, times and identifiers are not listed: nothing is done to them.\n")
 	b.WriteString("\n")

@@ -19,6 +19,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/redact"
@@ -364,6 +365,7 @@ func exploreConfigured(
 	}
 	if observed != nil {
 		into.Results = observed.Explorations
+		into.VisitorOnly = slices.Contains(observed.Notes, report.VisitorLimit)
 	}
 }
 
@@ -400,6 +402,13 @@ func accessProbeConfigured(
 		})
 	}
 	observed, err := x.AccessProbe(ctx, opts)
+	if aferrors.Is(err, personas.ErrNoUsersTable) {
+		// Somebody wrote this check, so it is not a normal limit.
+		run.AccessProbe = &report.Exploration{Unavailable: report.NoUsersTable}
+		run.VisitorsOnly()
+		unfinished(report.NoUsersTable)
+		return
+	}
 	if err != nil {
 		unfinished(err.Error())
 		return
@@ -453,6 +462,12 @@ func shouldRunLoad(m *schema.Manifest, forced bool) bool {
 // this a pipeline keeps and "1" tells it nothing.
 func ciExit(run report.Run) error {
 	if run.Verdict() != report.VerdictFail {
+		// An unconfirmed resource code cannot turn a failure into exit zero.
+		for _, f := range run.Findings {
+			if f.NotChecked && insights.InterruptionFor(f.Title) == insights.UnconfirmedResource {
+				return silent(gateError(f))
+			}
+		}
 		return nil
 	}
 	if run.InvariantsViolated() > 0 {
@@ -505,13 +520,19 @@ func verifyMasking(
 		// prevent.
 		return &report.Verification{Unavailable: err.Error()}
 	}
+	return reportScan(e, run, rep)
+}
+
+func reportScan(e *Env, run *report.Run, rep verify.Report) *report.Verification {
 	v, note := verificationOf(rep)
 	if note != "" {
 		// A column nobody could read is not a column that passed.
 		run.Notes = append(run.Notes, note)
 	}
-	if v.Clean {
-		e.Out.Status(e.Out.S(StyleGood, SymbolOK), "scan passed",
+	if why := v.NothingToScan(); why != "" {
+		e.Out.Println("  " + why)
+	} else if v.Clean {
+		e.Out.Status(SymbolOK, "scan passed",
 			fmt.Sprintf("%d columns, %d rows sampled", v.Columns, v.RowsSampled))
 	}
 	return v

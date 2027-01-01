@@ -376,7 +376,7 @@ func safeWorkflowFindings(in []report.Finding) FindingPage {
 	out := make([]report.Finding, 0, len(in))
 	for _, f := range in {
 		out = append(out, report.Finding{
-			Rule: f.Rule, Level: f.Level, Count: f.Count,
+			Rule: f.Rule, Level: f.Level, Count: f.Count, NotChecked: f.NotChecked, Older: f.Older,
 			Title: safeProse(f.Title, 300), Detail: safeProse(f.Detail, maxDetailBytes),
 			Fix: safeProse(f.Fix, 400), Where: safeProse(f.Where, 200),
 		})
@@ -561,11 +561,15 @@ func describeWorkflows(rep *env.TestReport) *workflowsDoc {
 
 	if rep.UI != nil {
 		doc.Interface = neutralize(uiinspect.Summary(rep.UI, nil), 600)
-		for _, m := range rep.UI.NotChecked() {
+		var missed []string
+		for _, u := range uiinspect.NotAsked(rep.UI) {
+			missed = append(missed, u.Check+": "+u.Reason)
+		}
+		for _, m := range append(missed, rep.UI.NotChecked()...) {
 			if len(doc.NotInspected) == 10 {
 				break
 			}
-			doc.NotInspected = append(doc.NotInspected, neutralize(m, 300))
+			doc.NotInspected = append(doc.NotInspected, neutralize(m, 500))
 		}
 	}
 
@@ -705,8 +709,11 @@ func workflowSummary(rep *env.TestReport, nothingVerified bool, hypothesis strin
 
 	if rep.UI != nil {
 		if f := rep.UIFailed(); f != nil {
-			fmt.Fprintf(&b, "The check of your pages found a problem that this change can "+
-				"reach: %s. ", neutralize(f.Title, 200))
+			said := "The check of your pages found a problem that this change can reach"
+			if f.NotChecked {
+				said = "The check of your pages found a problem, and nobody knows whether this change made it"
+			}
+			fmt.Fprintf(&b, "%s: %s. ", said, neutralize(f.Title, 200))
 		}
 		b.WriteString(neutralize(uiinspect.Summary(rep.UI, nil), 400) + " ")
 	}

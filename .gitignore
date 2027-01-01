@@ -201,7 +201,6 @@ runner/artifacts/
 /sidebarcheck
 /site
 /socketcheck
-/statuscheck
 /surfacecheck
 /surfacelimit
 /tfsecignores

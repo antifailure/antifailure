@@ -87,7 +87,7 @@ func replayHarness(m *schema.Manifest) error {
 	}
 	for _, service := range m.Services {
 		for _, v := range service.Env {
-			if v.From != "" || v.Value == "" || v.Sandbox {
+			if v.From != "" || !v.HasValue() && !v.PublicURL || v.Sandbox {
 				return fmt.Errorf("replay service %s variable %s must be an explicit test value", service.Name, v.Name)
 			}
 			upper := strings.ToUpper(v.Name)

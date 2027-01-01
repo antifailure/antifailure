@@ -16,6 +16,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/model"
+	reportpkg "github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/urlshape"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -106,13 +107,20 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 		return nil, err
 	}
 
+	people := o.personaDocs(provisioned)
+	if provisioned.VisitorOnly() {
+		people = nil
+		for i := range goals {
+			goals[i].Persona = ""
+		}
+	}
 	job := jobDocument{
 		BaseURL: status.URL,
 		// Explorations write into the same directory workflows do, so one run
 		// leaves one place to look.
 		Artifacts: filepath.Join(o.opts.Root, StateDir, "artifacts", o.envID),
 		Goals:     goals,
-		Personas:  o.personaDocs(provisioned),
+		Personas:  people,
 		WorkDir:   o.opts.Root,
 		Headless:  !opts.Headed,
 	}
@@ -126,6 +134,9 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 		return nil, err
 	}
 	report, err := o.explored(ctx, out)
+	if err == nil && provisioned.VisitorOnly() {
+		report.Notes = append(report.Notes, reportpkg.VisitorLimit)
+	}
 	if err == nil && oldRunner != "" {
 		report.Notes = append(report.Notes, oldRunner)
 	}
@@ -458,7 +469,7 @@ func (o *Orchestrator) runRunner(
 	o.learnSecrets(ctx, job.Personas)
 
 	cmd := exec.CommandContext(ctx, "node", "--experimental-strip-types", runner)
-	defer pagePipe(ctx, cmd, job)()
+	defer pagePipe(ctx, cmd, job, o.seen)()
 	body, err := o.runnerDocument(job)
 	if err != nil {
 		return nil, err

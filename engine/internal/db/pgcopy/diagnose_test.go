@@ -184,3 +184,34 @@ func TestConnectError_SaysWhichOfTheThreeItIs(t *testing.T) {
 func TestConnectError_NothingWrongStaysNothingWrong(t *testing.T) {
 	require.NoError(t, connectError(nil, "the address in database.source_url_env"))
 }
+
+func TestUnreachablePreservesTheCauseWithoutPrintingCredentials(t *testing.T) {
+	for _, message := range []string{
+		"dial postgres://test:test-password@db.invalid/app: connection refused",
+		"host=db.invalid password=test-password: connection refused",
+		"host=db.invalid password='x test-password': connection refused",
+		"postgresql://test:test-password/extra@db.invalid/app: connection refused",
+		"postgres://test:test-password@db.invalid/app\nconnection refused",
+	} {
+		cause := errors.New(message)
+		err := Unreachable("the app copy's database", cause)
+		require.ErrorIs(t, err, cause)
+		require.NotErrorIs(t, err, aferrors.Coded(aferrors.AFDB004))
+		var coded *aferrors.Error
+		require.ErrorAs(t, err, &coded)
+		require.Equal(t, aferrors.AFDB052, coded.Code())
+		require.Equal(t, aferrors.ExitProvider, coded.ExitCode())
+		require.False(t, coded.Retryable())
+		require.Contains(t, coded.Message(), "the app copy's database")
+		require.Equal(t, 1, strings.Count(err.Error(), "connection refused"))
+		require.NotContains(t, coded.Message(), "{")
+		for _, text := range []string{coded.Message(), err.Error(), coded.Unwrap().Error()} {
+			require.Contains(t, text, "connection refused")
+			require.NotContains(t, text, "test-password")
+			require.NotContains(t, text, "://")
+		}
+		state, retry := ServerRestart(err)
+		require.True(t, retry)
+		require.Equal(t, "08001", state)
+	}
+}

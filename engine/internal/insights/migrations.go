@@ -30,8 +30,12 @@ const (
 	ToolDjango   Tool = "django"
 	ToolAlembic  Tool = "alembic"
 	ToolKnex     Tool = "knex"
+	ToolCommand  Tool = "command"
 	ToolNone     Tool = ""
 )
+
+// NoMigrationFiles names the checks that cannot read a program's SQL in advance.
+const NoMigrationFiles = "Without SQL migration files, we could not count pending files, check for edits to applied files or check the SQL before it ran."
 
 // Migration is one migration as it exists in the repository.
 type Migration struct {
@@ -72,6 +76,8 @@ type MigrationSet struct {
 	// Ledger is the table a project's own runner records applied files in,
 	// for a plain SQL directory. Empty means probe the usual names.
 	Ledger string `json:"ledger,omitempty"`
+	// Files omitted from replay still matter when ruling out earlier writes.
+	unread []Migration
 	// shipped are the files applyShipped already ran on an empty copy, by path.
 	shipped map[string]bool
 	// digests is populated only for a rehearsal, using the exact ledger name.
@@ -125,7 +131,15 @@ func Locate(fsys fs.FS, m *schema.Manifest) MigrationSet {
 			}
 		}
 	}
-	return discover(fsys, hints)
+	set := discover(fsys, hints)
+	if set.Tool == ToolNone && m != nil {
+		for _, svc := range m.Services {
+			if strings.TrimSpace(svc.Migrate) != "" {
+				return MigrationSet{Tool: ToolCommand, Reason: NoMigrationFiles}
+			}
+		}
+	}
+	return set
 }
 
 // Declared reads the directory the manifest names.
@@ -359,7 +373,7 @@ func (l *locator) findPrisma() (MigrationSet, bool) {
 	// Prisma names a directory per migration and records that directory name
 	// verbatim in _prisma_migrations.migration_name, so the directory name is
 	// the version.
-	var out []Migration
+	set := MigrationSet{Tool: ToolPrisma, Dir: dir}
 	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return MigrationSet{}, false
@@ -368,15 +382,10 @@ func (l *locator) findPrisma() (MigrationSet, bool) {
 		if !e.IsDir() {
 			continue
 		}
-		p := path.Join(dir, e.Name(), "migration.sql")
-		body, err := fs.ReadFile(fsys, p)
-		if err != nil {
-			continue
-		}
-		out = append(out, Migration{Version: e.Name(), Name: e.Name(), Path: p, SQL: string(body)})
+		set.readSQL(fsys, Migration{Version: e.Name(), Name: e.Name(), Path: path.Join(dir, e.Name(), "migration.sql")})
 	}
-	sortMigrations(out)
-	return MigrationSet{Tool: ToolPrisma, Dir: dir, Migrations: out}, true
+	sortMigrations(set.Migrations)
+	return set, true
 }
 
 func (l *locator) findSupabase() (MigrationSet, bool) {
@@ -601,22 +610,25 @@ func sqlFilesIn(fsys fs.FS, dir string, version func(string) string) MigrationSe
 	if err != nil {
 		return MigrationSet{Dir: dir}
 	}
-	var out []Migration
+	set := MigrationSet{Dir: dir}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
 			continue
 		}
-		body, err := fs.ReadFile(fsys, path.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		out = append(out, Migration{
-			Version: version(e.Name()), Name: e.Name(),
-			Path: path.Join(dir, e.Name()), SQL: string(body),
-		})
+		set.readSQL(fsys, Migration{Version: version(e.Name()), Name: e.Name(), Path: path.Join(dir, e.Name())})
 	}
-	sortMigrations(out)
-	return MigrationSet{Dir: dir, Migrations: out}
+	sortMigrations(set.Migrations)
+	return set
+}
+
+func (s *MigrationSet) readSQL(fsys fs.FS, m Migration) {
+	body, err := fs.ReadFile(fsys, m.Path)
+	if err != nil {
+		s.unread = append(s.unread, m)
+		return
+	}
+	m.SQL = string(body)
+	s.Migrations = append(s.Migrations, m)
 }
 
 // sortMigrations puts migrations in the order every one of these tools applies

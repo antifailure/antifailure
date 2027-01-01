@@ -60,7 +60,7 @@ import (
 // gate.go called the lint rules six twice and manifest.go once. Only the
 // constant itself cannot be wrong about itself.
 var trees = []string{
-	"docs/src/content/docs", "docs/plan/STATUS.md", "www", "console",
+	"docs/src/content/docs", "www", "console",
 	"README.md", "engine", "schemas",
 }
 
@@ -155,10 +155,9 @@ var sets = []decl{
 		kind:   constType,
 		symbol: "State",
 		noun:   regexp.MustCompile(`(?i)\bstates?\b`),
-		// Only "fidelity". "component" was tried and is what STATUS.md and the
-		// README both use for their own proven/written/planned vocabulary,
-		// which is a different set of three, so it produced two false alarms
-		// on correct sentences. Losing it means inventory.md's own "one of
+		// Only "fidelity". "component" was tried and is a word prose uses
+		// for other sets, so it produced two false alarms on correct
+		// sentences. Losing it means inventory.md's own "one of
 		// five states" is out of rule 1's reach, which costs nothing: rule 2
 		// checks that page's table row for row, which is the stronger check.
 		context: regexp.MustCompile(`(?i)\bfidelity\b`),

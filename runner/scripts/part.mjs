@@ -93,9 +93,8 @@ function main(args) {
     console.log(`part ${part}/${of}: ${mine.length} of ${all.length} files, ${parts.map((p) => `${Math.round(p.seconds)} s`).join(' and ')} of work in the parts`);
     if (mine.length === 0) throw new Error(`part ${part}/${of} has no file, so it would examine nothing`);
   }
-  const run = ['--experimental-strip-types', '--test', '--test-force-exit', ...company(process.platform)];
-  if (!measure && folder === '') return spawnSync(process.execPath, [...run, ...mine], { stdio: 'inherit' }).status ?? 1;
-
+  const run = ['--experimental-strip-types', '--test', '--test-force-exit',
+    '--import', new URL('./whole.mjs', import.meta.url).href, ...company(process.platform)];
   const dir = mkdtempSync(join(tmpdir(), 'runner-part-'));
   try {
     const out = join(dir, 'times.json');

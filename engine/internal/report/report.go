@@ -19,8 +19,11 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/migrationtext"
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -66,6 +69,9 @@ type Run struct {
 	// Each carries the level a policy gave it, so the verdict is decided here
 	// rather than in the command.
 	Findings []Finding
+	// PageChanges are what the pages say differently than before the change. They are
+	// questions, and only PageListEmpty and PageAlmostEmpty change the answer.
+	PageChanges []PageChange `json:"page_changes,omitempty"`
 	// Migration is what the rehearsal did, for the section that says it.
 	Migration    *Migration
 	Load         *Load
@@ -147,6 +153,7 @@ type Run struct {
 // Exploration preserves the actual browser observations separately from
 // declared workflow assertions. Missing goals are incomplete, never clean.
 type Exploration struct {
+	VisitorOnly bool `json:"visitor_only,omitempty"`
 	Declared    []string
 	Results     []explore.Exploration
 	Unavailable string
@@ -356,6 +363,12 @@ type Egress struct {
 	// Surprises are refused hosts nothing in the manifest mentions, which is
 	// usually a dependency somebody added without noticing.
 	Surprises []string
+	// Unchanged is proven: nothing differs from the target branch, so whatever was
+	// refused is as old as that.
+	Unchanged bool `json:",omitempty"`
+	// SurprisesBefore are those of them that the target branch asked for as well,
+	// with the same manifest and the same data.
+	SurprisesBefore []string `json:",omitempty"`
 	// BrowserSurprises are the same for the browser that tests the application:
 	// hosts a page asked for and no rule mentions. No service asked for them.
 	BrowserSurprises []string
@@ -426,6 +439,14 @@ type Verification struct {
 	Unavailable string
 }
 
+// NothingToScan distinguishes an allowed empty copy from one we sampled.
+func (v Verification) NothingToScan() string {
+	if !v.Clean || v.Unavailable != "" {
+		return ""
+	}
+	return (verify.Report{Columns: v.Columns, RowsSampled: v.RowsSampled}).NothingToScan()
+}
+
 // Verdicts is every word a workflow result may carry, worst first.
 //
 // The runner decides these and declares them in runner/src/verdict.ts. They are
@@ -466,6 +487,8 @@ func read(verdict string) string {
 // anything is in Findings, so a reader who only wants the answer does not have
 // to interpret a duration.
 type Migration struct {
+	// Interrupted says the test copy stopped before the migrations finished.
+	Interrupted bool `json:"interrupted,omitempty"`
 	// Skipped counts all files the migration check missed, including Edited.
 	Skipped int `json:",omitempty"`
 	// Edited counts migrations changed after the database recorded them.
@@ -477,9 +500,9 @@ type Migration struct {
 	Tool string
 	// Pending is the measured file count, or -1 when there was no file list.
 	Pending int
-	// TotalMS is how long they took against production's row counts.
+	// TotalMS is how long they took on the rehearsal copy.
 	TotalMS float64
-	// Slowest are the statements worth a line, slowest first.
+	// Slowest includes every statement with advice, slowest first.
 	Slowest []Statement
 	// Locks are the locks that stopped other work.
 	Locks []Lock
@@ -505,6 +528,7 @@ func (m Migration) MarshalJSON() ([]byte, error) {
 
 // Statement is one migration statement and what it cost.
 type Statement struct {
+	Advice  string `json:",omitempty"`
 	SQL     string
 	MS      float64
 	Rewrote []string
@@ -553,8 +577,8 @@ const (
 	VerdictFail = "fail"
 	// VerdictFlaky is a workflow that passed only sometimes.
 	VerdictFlaky = "flaky"
-	// VerdictWarn is a real finding about the change that does not stop the
-	// merge. It is the level "pass, warning, or block" always described and
+	// VerdictWarn is a finding that is worth a look and does not stop the merge.
+	// The change is not always its cause. It is the level "pass, warning, or block" always described and
 	// the engine could not produce.
 	VerdictWarn = "warn"
 	// VerdictBlocked is the runner or the environment failing to evaluate
@@ -731,6 +755,10 @@ func (r Run) Headline() string {
 			// Neither a workflow nor an invariant. Something the database or
 			// the network said, and naming it beats reporting a count.
 			if worst, ok := r.Worst(); ok {
+				if n := r.notCompared(); n > 0 && couldNotLook(worst) {
+					return plural(n, "problem was found, and nobody knows whether this change made it.",
+						"problems were found, and nobody knows whether this change made them.")
+				}
 				return prose(worst.Title)
 			}
 		}
@@ -774,6 +802,9 @@ func (r Run) Headline() string {
 			return r.invariantsBlockedHeadline(counts[VerdictPass])
 		}
 		if len(r.Workflows) == 0 {
+			if r.Migration != nil && r.Migration.TotalMS > 0 {
+				return "No tasks ran."
+			}
 			return "Nothing ran."
 		}
 		return fmt.Sprintf("%s could not finish. Nothing here counts against the change.",
@@ -799,6 +830,9 @@ func (r Run) passHeadline() string {
 	var rest []string
 	if len(r.Workflows) > 0 {
 		lead = fmt.Sprintf("All %d tasks passed", len(r.Workflows))
+		if len(r.Workflows) == 1 && r.Workflows[0].Cause == "opens-as-before" {
+			lead = "The start page opens as before"
+		}
 		if passed > 0 {
 			rest = append(rest, fmt.Sprintf("%s passed%s", plural(passed, "check", "checks"), cachedClause(cached)))
 		}
@@ -811,6 +845,8 @@ func (r Run) passHeadline() string {
 			// Every check failed and the policy ignores the rule, so the verdict is
 			// a pass and the headline must not claim the checks passed.
 			lead = fmt.Sprintf("%s failed, and policy.check_failed does not count them", plural(failed, "check", "checks"))
+		case passed == 0 && r.InterfaceInspected:
+			lead = "The interface was checked"
 		case passed == 1:
 			lead = "The check passed"
 		default:
@@ -1243,7 +1279,7 @@ const seeQuoted = "Run af ci locally on this commit to see what it wrote or answ
 
 // SeeError and SeeRows stand where the words of the database and its rows were.
 const (
-	SeeError = "Run af ci locally on this commit to see the database message."
+	SeeError = migrationtext.SeeError
 	SeeRows  = "Run af ci locally on this commit to see the rows."
 )
 
@@ -1254,12 +1290,6 @@ var (
 	failedStatement = regexp.MustCompile(`(?s)^([^:"'\n]* statement \d+): (?:.*\(SQLSTATE ([0-9A-Z]{5})\)$)?`)
 	alreadyShared   = regexp.MustCompile(`^(?:[^:"'\n]* statement \d+ failed(?: with SQLSTATE [0-9A-Z]{5})?\. |The migration command exited \d+\. )?` +
 		regexp.QuoteMeta(SeeError) + `$`)
-	// These sentences of Postgres hold only names of tables, columns and constraints.
-	brokenConstraint = regexp.MustCompile(strings.ReplaceAll(`^ERROR: (?:null value in column N of relation N violates not-null constraint|`+
-		`column N of relation N contains null values|duplicate key value violates unique constraint N|could not create unique index N|`+
-		`(?:insert or update|update or delete) on table N violates foreign key constraint N(?: on table N)?|`+
-		`new row for relation N violates check constraint N|check constraint N of relation N is violated by some row)`+
-		` \(SQLSTATE 23[0-9A-Z]{3}\)$`, "N", `"[^"]{1,63}"`))
 	failedCommand = regexp.MustCompile(`^the migration command exited \d+`)
 )
 
@@ -1269,13 +1299,13 @@ const NotApplied = "the migrations did not apply to this branch, so there is no 
 	"migrated schema to run the previous release against: "
 
 // SharedMigrationError says where a migration stopped. The database's own words
-// can quote a value from a row, so they stay only for a broken constraint.
+// can quote a value from a row. Keep only known sentences.
 func SharedMigrationError(s string) string {
-	if alreadyShared.MatchString(s) {
+	if alreadyShared.MatchString(s) || safeStartMessage(s) {
 		return s
 	}
 	if m := failedStatement.FindStringSubmatch(s); m != nil {
-		if brokenConstraint.MatchString(strings.TrimPrefix(s, m[1]+": ")) {
+		if m[2] != "" && brokenConstraint.MatchString(strings.TrimPrefix(s, m[1]+": ")) {
 			return s
 		}
 		if m[2] != "" {
@@ -1332,10 +1362,14 @@ func (r Run) ForSharing() Run {
 		}
 		r.Chaos = &c
 	}
+	r.PageChanges = sharedPageChanges(r.PageChanges)
 	// A finding can repeat a database error outside the table.
 	r.Findings = slices.Clone(r.Findings)
 	for n := range r.Findings {
 		f := &r.Findings[n]
+		if public := urlshape.Public(f.Where); strings.HasPrefix(f.Where, "/") && public != f.Where {
+			f.Fix, f.Where = strings.ReplaceAll(f.Fix, f.Where, public), public
+		}
 		if f.Rule == "migration_failed" {
 			f.Detail = SharedMigrationError(f.Detail)
 		}

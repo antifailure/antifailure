@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
@@ -446,12 +447,14 @@ func (f *orchestratorFactory) reviewChange(
 	// is the same: it cannot call a model, and it says so rather than pretending
 	// it ran.
 	var client review.Client
+	known := redact.New()
 	chain, err := f.modelChain()
 	if err != nil {
 		return review.Result{}, reviewMeta{}, err
 	}
 	if cfg, rerr := model.Resolve(ctx, chain); rerr == nil && cfg != nil {
 		client = review.NewProviderClient(*cfg)
+		known.Register(cfg.Key.Reveal())
 		meta.HadKey = true
 	}
 	if !meta.HadKey {
@@ -463,12 +466,20 @@ func (f *orchestratorFactory) reviewChange(
 		return review.Result{}, reviewMeta{}, err
 	}
 
-	caps := review.DefaultCaps
-	caps.CleanName = resultRedactor.String
-	res, err := review.Review(ctx, client, mcpReviewReader{o: o, head: head},
-		files, f.project.Gate.Review, caps)
+	changed, err := o.ChangedFiles(ctx, opts)
+	if err != nil {
+		return review.Result{}, reviewMeta{}, err
+	}
+
+	unknown := o.RegisterSecrets(ctx, known)
+	res, err := review.Review(ctx, client, newMCPReviewReader(ctx, o, opts), known,
+		files, changed, f.project.Gate.Review, review.DefaultCaps)
+	res.Notes = append(res.Notes, unknown...)
 	meta.FilesReviewed = len(files)
 	meta.Held = meta.Held || slices.ContainsFunc(res.Notes, report.HoldsBack)
+	for _, failed := range res.Failed {
+		logReviewFailure(f.cfg.Log, failed)
+	}
 	if err != nil {
 		return foldReviewFailure(res, err, f.cfg.Log), meta, nil
 	}
@@ -483,13 +494,17 @@ func (f *orchestratorFactory) reviewChange(
 // ours to render into a result, so it goes, redacted, to the log on standard
 // error and the note carries a fixed sentence instead.
 func foldReviewFailure(res review.Result, err error, log io.Writer) review.Result {
-	if log != nil {
-		_, _ = fmt.Fprintf(log, "af mcp: review_change: %s\n", redact.New().String(err.Error()))
-	}
+	logReviewFailure(log, err)
 	res.Incomplete = true
 	res.Answered = false
 	res.Notes = append(res.Notes, reviewFailureNote(err))
 	return res
+}
+
+func logReviewFailure(log io.Writer, err error) {
+	if log != nil {
+		_, _ = fmt.Fprintf(log, "af mcp: review_change: %s\n", redact.New().String(err.Error()))
+	}
 }
 
 // reviewFailureNote is the note a failed model call leaves on the result. It is
@@ -527,11 +542,28 @@ func profileTouchesCode(profile *change.Profile) bool {
 // reviewContext, copied for the same no-import-cycle reason.
 type mcpReviewReader struct {
 	o    *env.Orchestrator
-	head string
+	opts env.ChangeOptions
+	// old reads a file on both sides of the change.
+	old func() (func(path string, base bool) (string, bool, error), error)
+}
+
+func newMCPReviewReader(ctx context.Context, o *env.Orchestrator, opts env.ChangeOptions) mcpReviewReader {
+	return mcpReviewReader{o: o, opts: opts, old: sync.OnceValues(func() (func(string, bool) (string, bool, error), error) {
+		return o.RepoReader(ctx, opts)
+	})}
 }
 
 func (r mcpReviewReader) FullFile(ctx context.Context, path string) (string, bool, error) {
-	return r.o.FileContent(ctx, r.head, path)
+	return r.o.FileContent(ctx, r.opts.Head, path)
+}
+
+// OldFile reads a file at the commit that the change starts from.
+func (r mcpReviewReader) OldFile(_ context.Context, path string) (string, bool, error) {
+	read, err := r.old()
+	if err != nil {
+		return "", false, err
+	}
+	return read(path, true)
 }
 
 // currentBranch asks git what is checked out.

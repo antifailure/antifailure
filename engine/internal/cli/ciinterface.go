@@ -91,7 +91,7 @@ type interfaceResult struct {
 func (i *earlyInterface) result(ctx context.Context, o interfaceInspector, runner string) interfaceResult {
 	inPlace := func(notes ...string) interfaceResult {
 		rep, findings, err := o.InspectInterface(ctx, env.TestOptions{RunnerPath: runner})
-		return interfaceResult{report: rep, findings: findings, err: err, notes: notes}
+		return interfaceResult{report: rep, findings: findings, err: err, notes: notes, leftover: rep.Remains()}
 	}
 	if i == nil {
 		return inPlace()
@@ -108,7 +108,7 @@ func (i *earlyInterface) result(ctx context.Context, o interfaceInspector, runne
 		r := inPlace(append(notes,
 			"the screens were checked after the other checks, because they could not have an app copy of their own: "+
 				i.err.Error())...)
-		r.leftover = leftover
+		r.leftover = append(leftover, r.leftover...)
 		return r
 	}
 	if i.twin == nil {
@@ -116,7 +116,7 @@ func (i *earlyInterface) result(ctx context.Context, o interfaceInspector, runne
 	}
 	return interfaceResult{
 		report: i.twin.Report, findings: i.twin.Findings, err: i.twin.Err, notes: notes,
-		leftover: leftover, decisions: i.twin.Decisions, unread: i.twin.DecisionsErr,
+		leftover: append(leftover, i.twin.Report.Remains()...), decisions: i.twin.Decisions, unread: i.twin.DecisionsErr,
 	}
 }
 
@@ -153,12 +153,19 @@ func (r interfaceResult) apply(e *Env, run *report.Run, ui *schema.UI) []report.
 	}
 	// With several web services one can fail and the others still have an answer.
 	if r.report != nil {
+		if r.report.VisitorOnly {
+			run.VisitorsOnly()
+		}
 		run.InterfaceInspected = r.report.Verdict == "pass" || r.report.Verdict == "fail"
 		for _, s := range uiinspect.Summaries(r.report, ui) {
 			run.Notes = append(run.Notes, report.AsText(e.Redactor.String(s)))
 		}
 		for _, u := range uiinspect.Unfinished(r.report) {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{Check: e.Redactor.String(u)})
+		}
+		for _, u := range uiinspect.NotAsked(r.report) {
+			u.Reason = e.Redactor.String(u.Reason)
+			run.Unfinished = append(run.Unfinished, u)
 		}
 		// A note of its own, because a long note loses its end in the comment.
 		for _, n := range r.report.NotOpened {

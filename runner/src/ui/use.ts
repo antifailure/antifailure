@@ -8,11 +8,11 @@
 
 import type { Page as PWPage, Request, Response } from 'playwright';
 import { destructive } from '../explore.ts';
-import { click, find, judged, mayHaveArrived, patiently, pressJudged, ranOut } from './control.ts';
+import { click, drawn, find, help, judged, mayHaveArrived, patiently, pressJudged, ranOut, OPENS as SAYS_MENU, type Drawn } from './control.ts';
 import { PageSilent } from './limit.ts';
 import { fillForm, readState, settle, turnedDown } from './conditions.ts';
 import { goTo, look, place, take, template, wayTo, type FlowState } from './map.ts';
-import { listControls, type Watched } from './sweep.ts';
+import { listControls, listed, type Watched } from './sweep.ts';
 import { alike, undone } from './reload.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
 import { UI_KINDS } from './types.ts';
@@ -27,7 +27,7 @@ export interface UseRun {
 interface Shown { readonly url: string; readonly title: string; readonly place: string }
 /** AWAY is a page that was not reached again. A check that needed it has not been made. */
 const AWAY = 'the way to it did not lead there again';
-const TEXT = 'input:not([type]), input[type=text], input[type=email], input[type=tel], input[type=search], input[type=url], input[type=password], input[type=number], textarea';
+export const TEXT = 'input:not([type]), input[type=text], input[type=email], input[type=tel], input[type=search], input[type=url], input[type=password], input[type=number], textarea';
 
 export async function use(o: UseRun): Promise<Reading> {
   const observations: UIObservation[] = []; const missing: string[] = [];
@@ -420,41 +420,168 @@ export async function use(o: UseRun): Promise<Reading> {
   return { observations, missing };
 }
 
+/** OPENS is what may open something. A button that sends a form is not one. */
+const OPENS = 'summary, [aria-expanded=false], [aria-haspopup], button:not(form button), form button[type=button]';
+/** OPENERS is how many of them are pressed on one page. */
+const OPENERS = 12;
+/** LOOKING is how long the look behind the buttons of one page may take in all, for pressing
+ *  and waiting, and OPENS_LATE how long a menu is waited for. A finding is compared a second
+ *  time within a minute, and one that is cut off there could not be taken back. */
+const LOOKING = 25_000; const OPENS_LATE = 5_000;
+let looking = LOOKING; let opensLate = OPENS_LATE;
+/** setLooking is for tests, which cannot wait that long. */
+export function setLooking(ms?: number, late?: number): void { looking = ms ?? LOOKING; opensLate = late ?? OPENS_LATE; }
 /** onPhones compares what can be reached from a page on a laptop with a phone,
- *  where everything that opens has been opened. */
+ *  where everything that opens has been opened. What seems to be missing is looked for a
+ *  second time, on both, and a menu that opens late is waited for then. Only what is
+ *  missing both times is reported, and nothing when something was left unopened, because
+ *  it may be in there.
+ *
+ *  A link may be drawn as a button on one of the two. A person knows it by its words, so a
+ *  button is found again by any control with its name, and a link by its address or by a
+ *  button with its name. Two links with one name are still two.
+ *
+ *  Nobody knows what a button does before it is pressed, so few are. One without a name is
+ *  pressed only when it says that it opens something, when it is the only one of its kind,
+ *  and when nothing on it says that it destroys or ends anything. That is read off the very
+ *  element that is pressed. One with a name that does not say that it opens is pressed only
+ *  when something is missing without it, and once.
+ *
+ *  When the time for the look is up before everything was found, that is no finding. */
 export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewport'] }): Promise<Reading> {
-  const reach = async (phone: boolean) => {
+  interface Reached { /** all is where the links lead, and the names of the rest. */ readonly all: ReadonlySet<string>; /** called is the name of each link, by where it leads. */ readonly called: ReadonlyMap<string, string>; readonly unopened: string; /** left is whether a button without a name was left alone that the laptop has too. */ readonly left: boolean; /** unwaited are the buttons that were pressed and not waited for to the end. */ readonly unwaited: readonly string[]; /** shared are those that another one was pressed after, before they had shown anything. */ readonly shared: readonly string[]; /** cut are the buttons that were not opened, or not waited for to the end, when the time was up. */ readonly cut: readonly string[]; readonly looks: readonly Drawn[] }
+  let spent = 0;
+  const reach = async (wait: number, last: boolean, laptop?: Reached): Promise<Reached | undefined> => {
+    const phone = laptop !== undefined;
     const p = await o.open(phone ? { viewport: o.phone } : {});
     try {
-      if (!await goTo(p.pw, o.state, o.seed)) return undefined;
-      const all = new Set<string>(); const keep = async () => { for (const a of (await look(p.pw)).actions) if (a.kind === 'follow') all.add(a.to); else if (a.kind !== 'submit_empty') all.add(`"${a.name.replace(/\d+/g, '#')}"`); };
-      await keep();
-      if (phone) {
-        // Only what opens something. A button that sends a form is not one.
-        const openers = p.pw.locator('summary, [aria-expanded=false], [aria-haspopup], button:not(form button), form button[type=button]').filter({ visible: true });
-        for (let i = 0, n = Math.min(await openers.count(), 12); i < n; i++) {
+      const { pw } = p; const all = new Set<string>(); const called = new Map<string, string>(); let unopened = ''; let left = false;
+      // The buttons that did nothing yet and do not say that they open anything, by when
+      // they were pressed. They share one wait at the end. Each its own would take a
+      // minute on a page with a dozen, and the second try would be cut off.
+      const slow = new Map<string, number>(); const unwaited: string[] = []; const shared = new Set<string>();
+      const there = async () => {
+        // On a new page nothing comes any more of what was pressed on the old one.
+        for (const [name, at] of slow) if (Date.now() - at < wait) unwaited.push(name);
+        slow.clear();
+        if (!await goTo(pw, o.state, o.seed)) return false; await settle(pw, 5_000, 350); return true;
+      };
+      const keep = async () => {
+        const now: string[] = [];
+        for (const a of (await look(pw)).actions) {
+          const name = `"${a.name.replace(/\d+/g, '#')}"`;
+          if (a.kind === 'follow') { now.push(a.to); called.set(a.to, name); } else if (a.kind !== 'submit_empty') now.push(name);
+        }
+        for (const x of now) all.add(x);
+        return now.join('\n');
+      };
+      if (!await there()) return undefined;
+      let shown = await keep();
+      if (!laptop) return { all, called, unopened, left, unwaited, shared: [], cut: [], looks: await drawn(pw.locator(`${OPENS}, button, [role=button], a`).filter({ visible: true })) };
+      const openers = pw.locator(OPENS).filter({ visible: true });
+      const looks = await drawn(openers); const n = looks.length;
+      // The same buttons in the same places, but for numbers, which count by themselves.
+      const which = (some: readonly Drawn[]) => some.map((x) => x.kind.replace(/\d+/g, '#')).join('\n');
+      const others = async () => which(await drawn(openers)) !== which(looks);
+      if (n > OPENERS) unopened = `only ${OPENERS} of the ${n} buttons that may open something on the phone were pressed`;
+      // at is the button that is not done with yet, and skipped are those before it that were
+      // not opened, where nothing stands for one without a name.
+      let at = 0; let over = false; const skipped: string[] = [];
+      const behind = async () => {
+        for (let i = 0; i < Math.min(n, OPENERS) && !over; i++) {
+          at = i;
           // Every way a control can be named is read, and one that has no name, or
           // whose name says it destroys something, is left alone. What is pressed is
           // the element that was judged, and not what stands in its place by then.
-          const j = await judged(p.pw, openers.nth(i)).catch(() => undefined);
-          if (!j || j.harms || j.names.length === 0) continue;
-          const was = p.pw.url(); await pressJudged(p.pw, j, 1_500).catch(() => undefined); await p.pw.waitForTimeout(250);
-          if (p.pw.url() !== was) { await goTo(p.pw, o.state, o.seed); continue; }
-          await keep(); await p.pw.keyboard.press('Escape').catch(() => undefined);
+          const j = await judged(pw, openers.nth(i)).catch(() => undefined);
+          if (j?.harms) continue;
+          if (j?.names.length === 0) {
+            const it = j.drawn;
+            if (it.harms || !it.menu || looks.filter((x) => x.kind === it.kind).length !== 1 || (it.picture !== '' && laptop.looks.some((x) => x.picture === it.picture && x.kind !== it.kind))) {
+              // Many pages have such a button at every width, for the colours or the account. If
+              // it left the comparison open, no missing menu would be reported on them, so the
+              // report names it instead.
+              if (laptop.looks.some((x) => x.kind === it.kind)) left = true;
+              else unopened ||= 'a button that is only on the phone has no name and was not pressed, because nobody can tell what it does';
+              skipped.push('');
+              continue;
+            }
+          } else if (j && !last && (j.drawn.harms || !(j.opens || j.names.some((name) => SAYS_MENU.test(name))))) { skipped.push(j.names[0]!); continue; }
+          // The page is about to be closed, and nobody would hear what the press did.
+          if (over) return;
+          const was = pw.url(); let quiet = false;
+          if (!j || !await pressJudged(pw, j, 1_500).catch(() => false)) { unopened ||= `${j?.names[0] ? `"${j.names[0].slice(0, 60)}"` : 'a button without a name'} could not be pressed on the phone`; skipped.push(j?.names[0] ?? looks[i]!.name); /* A menu that came late may lie on it. */ await keep(); }
+          else {
+            for (const name of slow.keys()) shared.add(name);
+            await settle(pw, 5_000, 250);
+            let now = await keep();
+            // Not once the answer can only be that the comparison is unfinished.
+            const says = j.opens || j.drawn.menu || j.names.some((name) => SAYS_MENU.test(name));
+            for (const end = Date.now() + (unopened || !says ? 0 : wait); now === shown && pw.url() === was && Date.now() < end; now = await keep()) await pw.waitForTimeout(250);
+            quiet = now === shown && !says && pw.url() === was;
+            if (quiet) slow.set(j.names[0]!.slice(0, 60), Date.now());
+            if (now !== shown && wait > 0) { await settle(pw, 5_000, 400); await keep(); }
+          }
+          at = i + 1;
+          // Back to how the page was, or the next one in the list is another one. A menu that is
+          // still to come may be given up on Escape, so there is none after a button that did nothing yet.
+          if (pw.url() === was && !quiet) { await pw.keyboard.press('Escape').catch(() => undefined); await settle(pw, 2_000, 150); }
+          if (pw.url() !== was || await others()) {
+            if (!await there()) { unopened ||= 'the page could not be reached again on the phone'; break; }
+            if (await others()) { unopened ||= 'the page has other buttons on the phone each time it is opened'; break; }
+          }
+          shown = await keep();
         }
-      }
-      return all;
+        if (!over) at = Math.min(n, OPENERS);
+        // What comes late of one was seen while the others were pressed, or it is seen now.
+        const lacks = () => [...laptop.all].some((d) => !all.has(d));
+        for (const end = Math.max(0, ...slow.values()) + (unopened ? 0 : wait); Date.now() < end && lacks(); await keep()) await pw.waitForTimeout(250);
+      };
+      const began = Date.now(); let timer: NodeJS.Timeout | undefined; let cut: string[] = [];
+      try {
+        // What is under way when the time is up is not waited for. The page is closed under it.
+        await Promise.race([behind(), new Promise<void>((done) => { timer = setTimeout(() => { over = true; done(); }, Math.max(0, looking - spent)); })]);
+        if (over) cut = [...skipped, ...unwaited, ...[...slow].filter(([, when]) => Date.now() - when < wait).map(([name]) => name), ...looks.slice(at).map((x) => x.name).filter((name) => !destructive(name))];
+      } finally { over = true; clearTimeout(timer); spent += Date.now() - began; }
+      return { all, called, unopened, left, unwaited: [...unwaited], shared: [...shared].filter((name) => !unwaited.includes(name)), cut: [...new Set(cut.map((name) => name.slice(0, 60)))], looks };
     } finally { await p.close(); }
   };
-  const [desk, hand] = await Promise.all([reach(false), reach(true)]);
-  if (!desk || !hand) return { observations: [], missing: [`${o.state.place} could not be compared between a laptop and a phone.`] };
-  const here = template(o.state.url);
-  const gone = [...desk].filter((d) => !hand.has(d) && d !== here);
+  const compare = async (wait: number, last: boolean) => {
+    // The laptop comes first, because it says what the phone has of its own.
+    const desk = await reach(wait, last); const hand = desk && await reach(wait, last, desk);
+    const here = template(o.state.url);
+    if (!desk || !hand) return undefined;
+    const links = new Set(hand.called.values());
+    const there = (d: string) => hand.all.has(d) || (d.startsWith('"') ? links.has(d) : hand.all.has(desk.called.get(d) ?? ''));
+    return { gone: [...desk.all].filter((d) => !there(d) && d !== here), unopened: hand.unopened, left: hand.left, unwaited: hand.unwaited, shared: hand.shared, cut: hand.cut };
+  };
+  const not = (why: string): Reading => ({ observations: [], missing: [`${o.state.place} could not be compared between a laptop and a phone: ${why}.`] });
+  const first = await compare(0, false);
+  if (first?.gone.length === 0) return { observations: [], missing: [] };
+  const timeUp = (gone: readonly string[], cut: readonly string[]) => {
+    const named = cut.filter(Boolean); const buttons = [...(named.length > 0 ? [listed(named)] : []), ...(cut.includes('') ? ['a button without a name'] : [])].join(', and ');
+    return not(`the ${looking / 1_000} seconds for looking behind its buttons were up. Not found by then: ${listed(gone.map((d) => d.replaceAll('"', '')))}. Not opened, or not waited for to the end: ${buttons}`);
+  };
+  // Another look has no time left.
+  if (first && first.cut.length > 0) return timeUp(first.gone, first.cut);
+  const second = await compare(opensLate, true);
+  if (!second) return not('it could not be reached again');
+  // The first look may have failed, and then the second is the only one.
+  if (!first) return second.gone.length === 0 ? { observations: [], missing: [] } : not('it could be looked at only once');
+  const gone = second.gone.filter((d) => first.gone.includes(d));
   if (gone.length === 0) return { observations: [], missing: [] };
+  if (second.cut.length > 0) return timeUp(gone, second.cut);
+  if (second.unopened) return not(second.unopened);
+  const they = gone.length === 1 ? 'it' : 'they'; const n = second.unwaited.length;
+  const behind = [
+    ...(second.left ? [` A button without a name was not opened there, because nobody can tell what it does, and ${they} may be behind it.`] : []),
+    ...(n > 0 ? [` ${listed(second.unwaited)} ${n === 1 ? 'was' : 'were'} pressed there and not waited for to the end, because the page had to be opened again, and ${they} may be behind ${n === 1 ? 'it' : 'one of them'}.`] : []),
+    ...(second.shared.length > 0 ? [` ${listed(second.shared)} did nothing at first, and other buttons were pressed after that. What is missing may be behind ${second.shared.length === 1 ? 'it' : 'one of them'}, if it opens slowly and closes when another button is pressed.`] : []),
+  ].join('');
   return { missing: [], observations: [{
     kind: 'gone_on_phone', severity: 'defect', url: o.state.url, confidence: 'high', control: gone[0]!.replaceAll('"', ''),
-    detail: `${gone.length} ${gone.length === 1 ? 'thing' : 'things'} on this page on a laptop cannot be reached from it on a phone, even with everything opened: ${gone.slice(0, 5).join(', ')}.`,
-    fix: 'Give the phone layout another way to them, such as a menu.', measured: { missing: gone.length },
+    detail: `${gone.length} ${gone.length === 1 ? 'thing' : 'things'} on this page on a laptop cannot be reached from it on a phone${behind ? '' : ', even with everything opened'}: ${gone.slice(0, 5).join(', ')}.${behind}`,
+    fix: 'Give the phone layout another way to them, such as a menu.', measured: { missing: gone.length }, parts: gone,
   }] };
 }
 
@@ -468,7 +595,7 @@ async function canScroll(pw: PWPage): Promise<boolean> {
   return moved;
 }
 
-interface Form {
+export interface Form {
   /** mark tells this form from the others on the page. */
   readonly mark: string;
   readonly submit: string; readonly fields: number; readonly date: boolean;
@@ -492,8 +619,11 @@ interface Form {
  *  worth looking at. */
 const HELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea';
 
-async function formsOf(pw: PWPage): Promise<Form[]> {
-  const found = await pw.evaluate(() => {
+/** formsOf are the forms of a page. named calls each button what the browser does, so that
+ *  one with only an icon or a title is found as well. */
+export async function formsOf(pw: PWPage, named = false): Promise<Form[]> {
+  if (named) await help(pw);
+  const found = await pw.evaluate((named) => {
     const vis = (e: Element) => e.checkVisibility({ visibilityProperty: true });
     const FIELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea';
     const out: { n: number; submit: string; fields: number; date: boolean; code: string; length: number; fixed: boolean }[] = [];
@@ -506,7 +636,7 @@ async function formsOf(pw: PWPage): Promise<Form[]> {
       done.add(group);
       const buttons = [...group.querySelectorAll<HTMLButtonElement>('button, input[type=submit]')].filter(vis);
       const send = buttons.find((b) => b.type === 'submit' && b.form) ?? buttons.at(-1);
-      const name = (send?.getAttribute('aria-label') ?? (send?.innerText || send?.value || '')).trim();
+      const name = named && send ? (window as unknown as { __af: { name(e: Element): string } }).__af.name(send) : (send?.getAttribute('aria-label') ?? (send?.innerText || send?.value || '')).trim();
       if (!send || !name) continue;
       const fields = [...group.querySelectorAll<HTMLInputElement>(FIELD)].filter(vis);
       const says = (f: HTMLInputElement) => `${f.name} ${f.id} ${f.placeholder} ${f.labels?.[0]?.textContent ?? ''} ${f.getAttribute('aria-label') ?? ''}`;
@@ -521,7 +651,7 @@ async function formsOf(pw: PWPage): Promise<Form[]> {
       out.push({ n: out.length, submit: name, fields: fields.length, date: fields.some((f) => f.type === 'date'), code: code ? (code.id ? `#${CSS.escape(code.id)}` : code.name ? `[name="${CSS.escape(code.name)}"]` : FIELD) : '', length: digits ?? room, fixed: max > 0 || !!digits });
     }
     return out;
-  });
+  }, named);
   return found.map((f): Form => {
     const inside = (pw: PWPage) => pw.locator(`[data-af-form="${f.n}"]`);
     const button = (pw: PWPage) => inside(pw).getByRole('button', { name: f.submit, exact: true }).filter({ visible: true }).first();

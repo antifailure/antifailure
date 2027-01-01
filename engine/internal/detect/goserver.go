@@ -3,6 +3,7 @@ package detect
 import (
 	"go/parser"
 	"go/token"
+	"iter"
 	"path"
 	"regexp"
 	"sort"
@@ -32,6 +33,9 @@ type goPackage struct {
 }
 
 func newGoSource(r *Repo) *goSource {
+	if r.goSource != nil {
+		return r.goSource
+	}
 	g := &goSource{
 		repo: r, modules: map[string]string{}, files: map[string][]string{}, packages: map[string]goPackage{},
 	}
@@ -44,6 +48,7 @@ func newGoSource(r *Repo) *goSource {
 			g.files[dirOf(p)] = append(g.files[dirOf(p)], p)
 		}
 	}
+	r.goSource = g
 	return g
 }
 
@@ -78,20 +83,31 @@ func (g *goSource) mains(modDir string) []string {
 // the code says so. It reads the program's own files first, then the packages
 // of this repository that it imports, nearest first.
 func (g *goSource) server(mainDir string) (listens bool, port int) {
-	seen := map[string]bool{mainDir: true}
-	for queue := []string{mainDir}; len(queue) > 0; queue = queue[1:] {
-		pkg := g.read(queue[0])
+	for _, pkg := range g.reachable(mainDir) {
 		if pkg.listens {
 			return true, pkg.port
 		}
-		for _, imported := range pkg.imports {
-			if dir, ok := g.dirOfImport(imported); ok && !seen[dir] {
-				seen[dir] = true
-				queue = append(queue, dir)
+	}
+	return false, 0
+}
+
+// Only a package this program imports can supply its server or flags.
+func (g *goSource) reachable(mainDir string) iter.Seq2[string, goPackage] {
+	return func(yield func(string, goPackage) bool) {
+		seen := map[string]bool{mainDir: true}
+		for queue := []string{mainDir}; len(queue) > 0; queue = queue[1:] {
+			pkg := g.read(queue[0])
+			if !yield(queue[0], pkg) {
+				return
+			}
+			for _, imported := range pkg.imports {
+				if dir, ok := g.dirOfImport(imported); ok && !seen[dir] {
+					seen[dir] = true
+					queue = append(queue, dir)
+				}
 			}
 		}
 	}
-	return false, 0
 }
 
 // dirOfImport finds the directory of an import that lives in this repository.

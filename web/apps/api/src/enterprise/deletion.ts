@@ -321,8 +321,11 @@ export async function requestDeletion(
   const exportToken = randomBytes(32).toString('base64url')
 
   await deps.pool.withTenant({ orgId: actor.orgId, userId: actor.userId }, async (db) => {
+    // Locked, because connecting the GitHub App can turn an unused personal
+    // organization into a company's. That holds this row while it checks that no
+    // deletion was asked for, so the two answer one after the other.
     const orgs = await db.execute<{ slug: string; name: string }>(sql`
-      SELECT slug, name FROM organizations WHERE id = ${actor.orgId}::uuid`)
+      SELECT slug, name FROM organizations WHERE id = ${actor.orgId}::uuid FOR SHARE`)
     const org = orgs[0]
     if (!org) throw new DeletionError('This organization no longer exists.')
 

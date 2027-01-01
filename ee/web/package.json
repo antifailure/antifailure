@@ -9,6 +9,7 @@
   "workspaces": [
     "features",
     "rbac",
+    "record",
     "audit",
     "sso",
     "scim",

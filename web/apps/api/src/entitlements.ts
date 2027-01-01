@@ -215,6 +215,15 @@ export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
   // of which the overrides table already carries. That is the shape of the
   // sales exception this file was written for, and it is also the shape of a
   // customer withdrawing consent, which is what support_access below is.
+  change_record: {
+    kind: 'boolean',
+    description: 'Keep, search and export the checks on every pull request.',
+    byPlan: { free: false, team: true, enterprise: true },
+    enforcedAt: null,
+    enforcedInTheEditionThatHasIt: true,
+    notEnforcedBecause:
+      'The enterprise routes check this before reading history or exporting a record.',
+  },
   sso: {
     kind: 'boolean',
     description: 'Sign in through a SAML or OIDC provider this organization runs.',
@@ -328,16 +337,6 @@ export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
     // override. Moving them is one line if the commercial answer changes.
     byPlan: { free: true, team: true, enterprise: true },
     enforcedAt: 'admin/customers.ts:supportAccessVerdict',
-  },
-  retentionDays: {
-    kind: 'number',
-    unit: 'days',
-    description: 'How long events and audit entries are kept.',
-    byPlan: { free: 30, team: 90, enterprise: 365 },
-    enforcedAt: null,
-    notEnforcedBecause:
-      'Retention is applied by the partition sweeper, which runs outside a tenant and does not ' +
-      'read this yet.',
   },
 }
 

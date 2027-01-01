@@ -5,6 +5,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { limitCalls } from '../src/ui/limit.ts';
 import { heldBack, Watch } from '../src/ui/watch.ts';
 import { sweep } from '../src/ui/sweep.ts';
+import { windowOf } from './fixtures/window.ts';
 
 let browser: Browser; let server: Server; let base = '';
 const ASKS: Record<string, string> = {
@@ -25,7 +26,7 @@ after(async () => { await browser.close(); server.closeAllConnections(); server.
 // rounds is how often it waited, not for how long: a machine that stands still for
 // some seconds makes a round longer and adds none.
 async function heard(path: string): Promise<{ first: string[]; all: string[]; rounds: number }> {
-  const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+  const { c, pw } = await windowOf(browser); const w = await Watch.attach(c, pw);
   try {
     limitCalls(pw); await pw.goto(base + path); await pw.waitForTimeout(600);
     const first = (await w.take()).observations.map((o) => o.kind);
@@ -56,7 +57,7 @@ test('a page that asks nothing costs no time', async () => assert.equal((await h
 // change that was one finding, for one visitor of twelve, and it stopped a merge.
 test('a file this machine lost is not a finding, nor is what the page did without it, and a file the server cut off is', { timeout: 60_000 }, async () => {
   const visit = async (how: 'connectionreset' | 'internetdisconnected') => {
-    const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw);
+    const { c, pw } = await windowOf(browser); limitCalls(pw); const w = await Watch.attach(c, pw);
     let lose = true;
     const kinds = async () => { const r = await w.take(); return { kinds: r.observations.map((o) => o.kind).sort(), missing: r.missing }; };
     try {
@@ -79,7 +80,7 @@ test('a file this machine lost is not a finding, nor is what the page did withou
 
 test('nor is what a page did without an answer that this machine lost, and without one the server cut off it is', { timeout: 60_000 }, async () => {
   const visit = async (how: 'connectionreset' | 'internetdisconnected') => {
-    const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw);
+    const { c, pw } = await windowOf(browser); limitCalls(pw); const w = await Watch.attach(c, pw);
     try {
       await c.route('**/shop', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Shop</p><script>fetch("/api/cart");fetch("/api/cart")</script>' }));
       await c.route('**/api/cart', (r) => r.abort(how));
@@ -88,7 +89,8 @@ test('nor is what a page did without an answer that this machine lost, and witho
     } finally { await c.close(); }
   };
   assert.deepEqual(await visit('internetdisconnected'), [[], ['The network of this machine changed while a page was loading, so what broke on that visit was not judged: /shop lost its request /api/cart.']]);
-  assert.deepEqual(await visit('connectionreset'), [['server_error', 'uncaught_error'], []]);
+  // Both requests are lost in one line of the page, at two places, and each is an error of its own.
+  assert.deepEqual(await visit('connectionreset'), [['server_error', 'uncaught_error', 'uncaught_error'], []]);
 });
 
 // A handler that dies takes its connection along. The page is told of no status, and nothing
@@ -104,7 +106,7 @@ test('a server that closes the connection without an answer is a server error', 
   });
   await new Promise<void>((ok) => shop.listen(0, '127.0.0.1', ok));
   const at = `http://127.0.0.1:${(shop.address() as { port: number }).port}`;
-  const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+  const { c, pw } = await windowOf(browser); const w = await Watch.attach(c, pw);
   const ask = (path: string, method = 'GET') => pw.evaluate(([path, method]) => fetch(path!, { method: method! }).then((r) => r.text()).then(() => 'answered', () => 'failed'), [path, method]);
   const said = async () => (await w.take()).observations.map((o) => [o.kind, o.severity, new URL(o.url).pathname, o.control, o.measured['cut']]);
   try {
@@ -129,8 +131,18 @@ test('a server that closes the connection without an answer is a server error', 
   } finally { await c.close(); shop.closeAllConnections(); shop.close(); }
 });
 
+test('one message thrown in two places is two errors, and in one place it is one', async () => {
+  const { c, pw } = await windowOf(browser); limitCalls(pw); const w = await Watch.attach(c, pw);
+  const script = 'function first(){throw new Error("no such row")}\nfunction second(){throw new Error("no such row")}\nfor (const f of [first, first, second]) setTimeout(f, 10);';
+  try {
+    await c.route('**/*', (r) => (r.request().url().endsWith('.js') ? r.fulfill({ contentType: 'text/javascript', body: script }) : r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Page</p><script src="/rows-BxYqWzKp.js"></script>' })));
+    await pw.goto(base); await pw.waitForTimeout(400); const got = (await w.take()).observations;
+    assert.deepEqual(got.map((o) => [o.kind, o.control, /at (\w+) /.exec(o.detail)?.[1]]), [['uncaught_error', 'no such row', 'first'], ['uncaught_error', 'no such row', 'second']]);
+  } finally { await c.close(); }
+});
+
 test('one page asking, then another, is not one page asking too much', async () => {
-  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw);
+  const { c, pw } = await windowOf(browser); limitCalls(pw); const w = await Watch.attach(c, pw);
   try {
     await c.route('**/*', (r) => (r.request().url().includes('/api') ? r.fulfill({ contentType: 'application/json', body: '[]' }) : r.fulfill({ contentType: 'text/html', body: "<!doctype html><title>x</title><link rel=\"icon\" href=\"data:,\"><script>for(let i=0;i<10;i++)fetch('/api/feed?'+i)</script>" })));
     for (const at of ['/a', '/b']) { await pw.goto(base + at); await pw.waitForTimeout(200); }
@@ -142,7 +154,7 @@ test('one page asking, then another, is not one page asking too much', async () 
 // there. What tells them apart is the address each request itself names as the
 // one that asked, so here a page says of its requests that the one before made them.
 test('a storm is laid at the page that made it, and not at the next one', async () => {
-  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw);
+  const { c, pw } = await windowOf(browser); limitCalls(pw); const w = await Watch.attach(c, pw);
   try {
     await c.route('**/*', (r) => (r.request().url().includes('/api') ? r.fulfill({ contentType: 'application/json', body: '[]' }) : r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Page</p>' })));
     await pw.goto(`${base}/before`); await pw.goto(`${base}/next`);
@@ -165,7 +177,7 @@ async function visited(orders: string, policy: string | undefined, act: (pw: Pag
     r.writeHead(status ?? 200, { 'content-type': type, ...head }); r.end(body);
   });
   await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw); const said: (string | undefined)[] = [];
+  const { c, pw } = await windowOf(browser); limitCalls(pw); const w = await Watch.attach(c, pw); const said: (string | undefined)[] = [];
   pw.on('request', (q) => { if (q.url().includes('/api')) said.push(q.headers()['referer']?.replace(/^http:\/\/[^/]+/, '')); });
   try {
     await pw.goto(`http://127.0.0.1:${(site.address() as { port: number }).port}/`); await act(pw); await pw.waitForTimeout(900);
@@ -205,7 +217,7 @@ test('what a script, a worker or a frame asks for is laid at the page', async ()
 });
 
 test('an animation between two views that the browser left out is no error, and what the new view throws is', async () => {
-  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw); const thrown: string[] = [];
+  const { c, pw } = await windowOf(browser); limitCalls(pw); const w = await Watch.attach(c, pw); const thrown: string[] = [];
   pw.on('pageerror', (e) => thrown.push(e.message));
   const see = async (script: string) => {
     await pw.goto(base + '/quiet'); thrown.length = 0; await w.take(); await pw.evaluate(script);
@@ -222,7 +234,7 @@ test('an animation between two views that the browser left out is no error, and 
 });
 
 test('only the load whose answer was held back goes unjudged for moving, and the next one in the same window is judged', async () => {
-  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
+  const { c, pw } = await windowOf(browser); limitCalls(pw);
   const moves = { judged: new Set<string>(), held: new Set<string>() }; const w = await Watch.attach(c, pw, moves);
   try {
     await c.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><div id="a"></div><div style="height:500px;background:#ccc">Read me</div><script>setTimeout(()=>{a.style.height="400px"},200)</script>' }));
@@ -237,7 +249,7 @@ test('only the load whose answer was held back goes unjudged for moving, and the
 test('a press is not called dead while the inspection holds the answer it waits for, and one that waits for nothing is', { timeout: 90_000 }, async () => {
   const pressed = async (held: boolean, wired: boolean) => {
     const open = async () => {
-      const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const watch = await Watch.attach(c, pw);
+      const { c, pw } = await windowOf(browser); limitCalls(pw); const watch = await Watch.attach(c, pw);
       await c.route('**/*', (r) => (r.request().url().endsWith('/data')
         ? heldBack(pw, async () => { await new Promise((ok) => setTimeout(ok, held ? 15_000 : 0)); await r.fulfill({ body: 'x' }).catch(() => undefined); })
         : r.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,"><button>Open</button><p></p><script>const d=fetch('/data');document.querySelector('button').onclick=()=>{${wired ? "d.then(()=>{document.querySelector('p').textContent='Opened'})" : ''}}</script>` })));

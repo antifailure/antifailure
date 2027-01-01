@@ -97,8 +97,7 @@ func TestMain(m *testing.M) {
 		//
 		// This is not hypothetical. The engine job in CI had no Postgres at
 		// all, so every test in this file skipped on every run while the job
-		// went green, and the row in STATUS.md said proven on the strength of
-		// it. AF_REQUIRE_DATABASE is what makes that state loud instead.
+		// went green. AF_REQUIRE_DATABASE is what makes that state loud instead.
 		if shared.skip != "" && os.Getenv("AF_REQUIRE_DATABASE") != "" {
 			fmt.Fprintf(os.Stderr,
 				"AF_REQUIRE_DATABASE is set and there is no usable Postgres, so these tests "+
@@ -592,7 +591,7 @@ func TestRehearse_ALockTakenLateIsNotCountedFromTheStart(t *testing.T) {
 func TestRehearse_AMigrationThatLocksTheCatalogueStillEnds(t *testing.T) {
 	for name, sql := range map[string]string{
 		"insightsreindex": "REINDEX TABLE pg_catalog.pg_class;",
-		"insightsauthid":  "LOCK TABLE pg_catalog.pg_authid IN ACCESS EXCLUSIVE MODE;",
+		"insightsauthid":  lockLogins,
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, done := requireDatabase(t, name)

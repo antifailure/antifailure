@@ -38,10 +38,6 @@ on:
         description: The name of a bug in tools/dogfood/planted to put in first.
         type: string
         default: ''
-      suites:
-        description: The planted bug is one our own test suites catch, so only they run.
-        type: boolean
-        default: false
 
 # On main nothing supersedes anything, so every commit gets its own group,
 # the same reasoning ci.yml's group gives. The trailing dogfood keeps this
@@ -94,7 +90,7 @@ jobs:
     # being a draft. A skipped job reads as passed in some views, which is why
     # the comment job does not stay quiet about it. The nightly schedule and a
     # manual dispatch are not pull requests and are untouched.
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.suites
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
 
     # `id-token: write` is the whole reason this check reported nothing for as
@@ -924,98 +920,19 @@ jobs:
               ;;
           esac
 
-  suites:
-    # Our own test suites, run by Antifailure as checks. The manifest is
-    # tools/dogfood/suites/antifailure.yaml. It has a machine of its own because the
-    # suites take about as long as everything the job above does, and one machine
-    # had not finished both in 40 minutes.
-    name: dogfood, our own test suites
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (inputs.plant == '' || inputs.suites)
-    runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
-    # Above the 55 minutes `af ci` is given, so that it can still write its report.
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The gates' tests and the website read the history.
-          fetch-depth: 0
-
-      - name: Plant the bug
-        if: inputs.plant != ''
-        env:
-          PLANT: ${{ inputs.plant }}
-        run: tools/dogfood/plant.sh "$PLANT"
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: engine/go.mod
-          cache-dependency-path: engine/go.sum
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
-          cache-dependency-path: |
-            web/package-lock.json
-            runner/package-lock.json
-            www/package-lock.json
-            console/package-lock.json
-
-      - name: The shell the installer tests drive
-        timeout-minutes: 10
-        run: tools/ci/apt-network.sh && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq zsh
-
-      - name: Install the packages and the browser
-        timeout-minutes: 15
-        run: |
-          npm --prefix web ci --no-audit --no-fund
-          npm --prefix console ci --no-audit --no-fund
-          npm --prefix runner ci --no-audit --no-fund
-          cd runner && ../tools/ci/install-browser.sh
-
-      - name: Build the binary under test
-        run: go build -o bin/af ./engine/cmd/af
-
-      - name: Our own test suites
-        id: check
-        continue-on-error: ${{ inputs.plant != '' }}
-        # A pull request that changes only prose runs them too, because a check that
-        # names no inputs is taken to read everything. The website has tests of prose.
-        run: |
-          bin/af -C tools/dogfood/suites ci --timeout 55m \
-            --report "$GITHUB_WORKSPACE/dogfood-report.md" \
-            --report-json "$GITHUB_WORKSPACE/dogfood-report.json"
-
-      - name: Every suite did run
-        # A run that skipped them is green too.
-        if: always() && steps.check.outcome == 'success'
-        run: tools/dogfood/suites-ran.sh dogfood-report.json
-
-      - name: Keep the report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: suites-report${{ inputs.plant && format('-{0}', inputs.plant) }}
-          path: |
-            dogfood-report.md
-            dogfood-report.json
-          retention-days: 30
-
-      - name: The planted bug was caught, and for the right reason
-        if: inputs.plant != ''
-        env:
-          PLANT: ${{ inputs.plant }}
-          OUTCOME: ${{ steps.check.outcome }}
-        run: tools/dogfood/caught.sh "$PLANT" "$OUTCOME"
-
   comment:
     name: post the comment
-    needs: [dogfood, suites]
+    needs: dogfood
     if: >-
       always() && inputs.plant == '' && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The suites write the same comment from ci.yml, and either can end first. One at a
+    # time, so the last to write has both reports in front of it.
+    concurrency:
+      group: dogfood-comment-${{ github.run_id }}
+      cancel-in-progress: false
 
     # The one write in this file, and the only job that has it. A fork's pull
     # request does not reach here at all: the condition above requires the head
@@ -1039,12 +956,12 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft }}
         run: echo "event ${EVENT}, action ${ACTION:-none}, draft ${DRAFT:-not a pull request}"
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       # Allowed to find nothing. A run that fails before `af ci` writes
       # anything uploads no artifact at all, and this step is a hard error on a
-      # missing one, so the job died here and the pull request got silence. The
-      # guard for exactly that case was one step below, never reached.
-      - id: fetch
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # missing one, so the job died here and the pull request got silence.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: dogfood-report
@@ -1062,74 +979,8 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DRAFT: ${{ github.event.pull_request.draft }}
-        run: |
-          set -euo pipefail
-
-          # Silence is the one answer this must never give. A reviewer who sees
-          # no comment cannot tell whether the check passed, failed, or never
-          # ran, and the first dogfood run in CI gave exactly that: it fell over
-          # on the seeder and said nothing here at all. So a run with no report
-          # posts the fact that it has no report.
-          #
-          # A draft is its own sentence, not that one. The check job above is
-          # skipped on a draft on purpose, so "did not get far enough" would be
-          # false, and a skipped job alone reads as passed in some views.
-          if [ "$DRAFT" = "true" ]; then
-            mkdir -p report
-            {
-              echo "## Dogfood"
-              echo
-              echo "This pull request is a draft. The control plane starts no check on a"
-              echo "draft, so dogfood did not run and says nothing about the change. It"
-              echo "runs when the pull request is marked ready for review, and this"
-              echo "comment is replaced then."
-              echo
-              echo "[This run]($RUN_URL)"
-            } > report/dogfood-report.md
-          elif [ ! -f report/dogfood-report.md ]; then
-            mkdir -p report
-            {
-              echo "## Dogfood"
-              echo
-              echo "This pull request's preview environment did not get far enough to"
-              echo "produce a report, so there is nothing here about the change itself."
-              echo "That is a failure of the pipeline rather than a verdict on the diff."
-              echo
-              echo "[What happened]($RUN_URL)"
-            } > report/dogfood-report.md
-          fi
-
-          # Edited rather than appended. A pull request that is pushed to six
-          # times should carry one comment that is current, not six that
-          # disagree, and the marker is how the right one is found again.
-          marker='<!-- antifailure-dogfood -->'
-          {
-            echo "$marker"
-            cat report/dogfood-report.md
-            if [ "$DRAFT" != "true" ]; then
-              printf '\n---\n\n# Our own test suites\n\n'
-              cat suites/dogfood-report.md 2>/dev/null || echo "They did not get far enough to report. [What happened]($RUN_URL)"
-            fi
-          } > body.md
-
-          # The marker AND the author, so the report is only ever written into
-          # the comment this job posted itself, and what the pull request says
-          # about the change is what the job wrote. GH_TOKEN above is this
-          # job's token, and what that token writes is always authored by
-          # github-actions[bot], so
-          # the two change together or the job never finds its own comment.
-          # tools/dogfood/comment_test.go runs this step and holds both.
-          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
-            --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id] | first // empty")
-          if [ -n "$existing" ]; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" \
-              -F body=@body.md > /dev/null
-            echo "updated comment $existing"
-          else
-            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
-              -F body=@body.md > /dev/null
-            echo "posted a new comment"
-          fi
+          AFTER: dogfood
+        run: tools/dogfood/comment.sh
 
   nightly:
     name: nightly, the whole corpus

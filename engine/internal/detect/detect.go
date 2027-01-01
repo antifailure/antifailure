@@ -112,6 +112,7 @@ const (
 
 // Finding is one observation about the repository.
 type Finding struct {
+	recipes []namedRelease
 	// Keep Compose words intact, including empty strings.
 	args []string
 	Kind Kind
@@ -156,11 +157,15 @@ type Repo struct {
 	fsys fs.FS
 	root string
 
-	files     []string
-	cache     map[string][]byte
-	skipped   []string
-	totalRead int64
-	truncated bool
+	files []string
+	// A build output can be present even when it is too large to read.
+	rootEntries map[string]bool
+	cache       map[string][]byte
+	skipped     []string
+	totalRead   int64
+	truncated   bool
+	images      *imageIndex
+	goSource    *goSource
 }
 
 // NewRepo indexes a repository, applying the walk limits.
@@ -168,7 +173,7 @@ type Repo struct {
 // The index is sorted, which is what makes detection independent of the order
 // the filesystem happens to return entries in.
 func NewRepo(fsys fs.FS, root string) (*Repo, error) {
-	r := &Repo{fsys: fsys, root: root, cache: map[string][]byte{}}
+	r := &Repo{fsys: fsys, root: root, cache: map[string][]byte{}, rootEntries: map[string]bool{}}
 	count := 0
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -180,16 +185,38 @@ func NewRepo(fsys fs.FS, root string) (*Repo, error) {
 			}
 			return nil
 		}
+		// Under build only the packaging recipes are source files.
+		if p == "build" && d.IsDir() {
+			r.rootEntries[p] = true
+			return nil
+		}
+		if strings.HasPrefix(p, "build/") && p != "build/package" && !strings.HasPrefix(p, "build/package/") {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(p, "build/package/") && !d.IsDir() && !isDockerfile(path.Base(p)) {
+			return nil
+		}
 		if count > MaxFiles {
 			r.truncated = true
 			return fs.SkipAll
 		}
 		count++
+		if !strings.Contains(p, "/") {
+			r.rootEntries[p] = true
+		}
 		name := path.Base(p)
 		if d.IsDir() {
-			if skipDir(name) && p != "." {
+			if path.Base(path.Dir(p)) == "bin" || skipDir(name) && name != "bin" && p != "." {
 				return fs.SkipDir
 			}
+			return nil
+		}
+		// bin normally contains build output. A source entrypoint there
+		// can be the only place a database setup command is defined.
+		if path.Base(path.Dir(p)) == "bin" && !strings.Contains(name, "entrypoint") {
 			return nil
 		}
 		if !d.Type().IsRegular() {
@@ -222,7 +249,7 @@ func NewRepo(fsys fs.FS, root string) (*Repo, error) {
 // repository's file count.
 func skipDir(name string) bool {
 	switch name {
-	case ".git", ".hg", ".svn", "node_modules", "vendor", ".venv", "venv",
+	case ".git", ".hg", ".svn", ".devcontainer", ".devcontainers", "node_modules", "vendor", ".venv", "venv",
 		"__pycache__", ".next", ".nuxt", ".svelte-kit", "dist", "build",
 		"target", ".turbo", ".cache", "coverage", ".pytest_cache", ".mypy_cache",
 		".terraform", ".gradle", ".idea", ".vscode", ".antifailure", "bin", "obj",
@@ -387,6 +414,7 @@ type Result struct {
 
 // Question is something detection could not decide.
 type Question struct {
+	recipes     []namedRelease
 	GuessedPort bool `json:"-"`
 	// Migration is the command awaiting an explicit runtime owner.
 	Migration string `json:",omitempty"`
@@ -536,15 +564,24 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 		res.addCloud(ctx, repo)
 		res.MarkOptional()
 	}
+	suggestedWorkflows(res.Draft, res.Findings, repo)
 	assigned := map[string]bool{}
+	drafted := map[string]bool{}
 	for _, svc := range res.Draft.Services {
+		drafted[svc.Name] = true
 		if svc.Build != nil {
 			assigned[svc.Build.Dockerfile] = true
 		}
 	}
 	for _, f := range res.Findings {
+		if name, ok := strings.CutSuffix(f.Subject, ".inactive"); ok && f.Kind == KindNote && f.Analyzer == "compose" && !drafted[name] {
+			res.LeftOut = append(res.LeftOut, LeftOutService{Name: name, Why: f.Detail})
+		}
 		if f.Kind == KindNote && f.Subject == "compose.read" {
 			res.CloudNotes = appendUnique(res.CloudNotes, f.Detail)
+		}
+		if f.Kind == KindNote && f.Subject == "docker.unused" && !assigned[f.Evidence] {
+			res.UnassignedImages = appendUnique(res.UnassignedImages, f.Evidence)
 		}
 		if f.Kind == KindBuild && f.Value == "dockerfile" {
 			dockerfile := f.Extra["dockerfile"]

@@ -112,6 +112,12 @@ func draftManifest(ctx context.Context, e *Env, root string) (*draft, error) {
 	}
 	if len(dropped) > 0 {
 		dropServices(res.Draft, dropped)
+		if res.Draft.OpenedService() == "" {
+			res.Draft.Workflows = nil
+			res.Draft.Personas = draftAccounts(res.Draft.Personas)
+			delete(d.Assumed, "workflows")
+			d.Assumed["personas"] = assumedByConstruction(res.Draft)["personas"]
+		}
 	}
 	if len(res.Draft.Services) == 0 && len(res.Draft.Checks) == 0 {
 		return nil, aferrors.Coded(aferrors.AFDET001, "path", root)

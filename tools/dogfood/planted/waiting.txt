@@ -1,3 +1,0 @@
-engine-shared-host-is-reached C2, until dogfood runs the engine, enterprise and edition checks
-engine-dead-run-passes C2, until dogfood runs the engine, enterprise and edition checks
-enterprise-old-approval-still-counts C2, until dogfood runs the engine, enterprise and edition checks

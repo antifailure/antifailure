@@ -7,6 +7,7 @@ import { onPhones, use } from '../src/ui/use.ts';
 import { mapFlows } from '../src/ui/map.ts';
 import { sweep } from '../src/ui/sweep.ts';
 import { Watch } from '../src/ui/watch.ts';
+import { windowOf } from './fixtures/window.ts';
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
@@ -93,7 +94,7 @@ test('a look that broke off is made again, and named when it breaks off twice', 
 /** late makes some of the calls of one kind run out of time, as they do on a slow computer.
  *  One that is lost gets no answer for as long as it was given. */
 async function late(t: TestContext, name: 'isEnabled' | 'fill', which: (n: number) => boolean | 'lost') {
-  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
+  const { c, pw } = await windowOf(browser); limitCalls(pw);
   const proto = Object.getPrototypeOf(pw.locator('x')) as Locator; await closed(c.close()); let n = 0;
   const does = proto[name] as (...a: unknown[]) => Promise<unknown>;
   t.mock.method(proto, name, function (this: Locator, ...a: unknown[]) {
@@ -152,7 +153,7 @@ for (const [where, drawer] of [
 ] as const) test(`a field in ${where} keeps no form from being checked`, LIMIT, async () => {
   const r = await on(`<h1>People</h1>${drawer}<form onsubmit="event.preventDefault();did('sent');o.textContent=/['-]/.test(n.value)?'That name is not valid.':'Added.'"><label>Full name <input id="n"></label><button>Add</button></form><p id="o"></p>`);
   assert.ok(r.kinds.includes('rejects_real_people'), `${r.kinds.join()} ${r.missing}`); assert.equal(r.missing, '');
-  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
+  const { c, pw } = await windowOf(browser); limitCalls(pw);
   await pw.setContent(`${drawer}<label>Full name <input id="n"></label>`);
   assert.deepEqual(await fillForm(pw, 's'), [], 'the field in the drawer was waited for'); assert.notEqual(await pw.locator('#n').inputValue(), '');
   await closed(c.close());
@@ -262,7 +263,7 @@ test('one real address that ran out of time does not end the names', LIMIT, asyn
 test('a page that was not reached again is said', LIMIT, async () => {
   let opened = 0;
   const open = async () => {
-    const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const place = ++opened === 1 ? '' : "history.replaceState(null,'','/elsewhere')";
+    const { c, pw } = await windowOf(browser); limitCalls(pw); const place = ++opened === 1 ? '' : "history.replaceState(null,'','/elsewhere')";
     await pw.route('http://app.test/**', (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,"><h1>Files</h1><button>Open</button><script>${place}</script>` }));
     return { pw, watch: await Watch.attach(c, pw), close: async () => { await closed(c.close()); } };
   };

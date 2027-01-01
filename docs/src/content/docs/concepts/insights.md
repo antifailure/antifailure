@@ -97,6 +97,38 @@ A migrate command of your own commits when it wants, so a lock it holds only bri
 missed. When no sample saw a lock, the report says the locks were not observed. That does
 not mean that none was taken.
 
+### When a migration fails
+
+If a migration stops the app from starting, `af ci` and `af test` also start the previous
+version on the same masked data. There are three answers:
+
+- **Not ready to merge.** The previous version starts, and masking can't explain the error.
+  The default `migration_failed` policy blocks the merge with exit code `8`.
+- **Could not tell, because of a masked value.** The migration may only fail because a
+  value was replaced. The report names the columns.
+- **Could not tell, because the copy stopped.** The test copy lost its connection or ran
+  out of space. The report says what stopped it and how to try again.
+
+Fetch the base branch and its history, or the previous version can't be started.
+
+What the check looks at depends on the error:
+
+| Error | What decides |
+| --- | --- |
+| Syntax error, missing table | The error alone. No masking check is needed. |
+| Value too long, number too large | The columns in the failing line of the migration file, or its tables when the columns aren't clear. |
+| Failed conversion, such as text to a number | Counts only when the hidden value can't be the reason. The report leaves the value out. |
+| New key, index or `CHECK` | The definition in the failing statement. An index on an expression, a subquery or a function that reads other data leaves the result open. |
+| No space, no memory, too many connections | Asked again in a new session. Only a limit that the server confirms counts as a problem of the copy. |
+
+A migration that raises one of those last errors itself still fails, and so does one that hits a
+timeout it set. When Postgres reports a limit that nobody can confirm, the stricter of
+`policy.migration_failed` and `policy.unevaluated` applies, and the exit code isn't `0` even if both only
+warn.
+
+Locks measured before the failure still count. Records are compared for the files that
+finished. Query plans aren't compared on a copy that is only half migrated.
+
 ### Who has to wait
 
 The report says what nobody could do with a table, and for how long:
@@ -156,10 +188,32 @@ records before and after.
 `af ci` does this when your change touches a migration or a schema file, or when the database
 of your change is not the same as the one of the version before it. The records are counted before any
 workflow runs. Records that the old version also loses, each time it starts, do not count as a loss.
+What Antifailure removes itself, such as real sessions and the references to them, does not count either. Other values in the same table still do.
 
 A table with fewer records is a loss. So is a column with fewer filled values, and a filled column
 that is gone. When a table is still changing at the end of the count, a loss there is a warning,
-because the app may clean it up by itself. A value that changed or got shorter is not found.
+because the app may clean it up by itself.
+
+The filled values of each record are compared too, by primary key and inside the database. Two
+changes are a loss:
+
+- values that were emptied
+- values that were cut short because they are too long for the new type of their column
+
+Any other changed value is a question at the top of the report, "Did you mean to?", and does not fail
+the check. A clean up that makes values shorter is one of those. The same comparison runs in the
+migration rehearsal.
+
+Nothing is said about a column that the old version also changes at every start. The same is true
+when records only got new keys, or when a column got a longer text type, a number type that fits the
+same number, or `jsonb` for the same JSON. With other new types the report can ask although the value
+means the same, like text that became a time or a boolean. When two records exchanged their values,
+the report asks. When a trigger of the table writes the column, or when the table has another primary
+key now, the report says that the values were not checked.
+
+In a table without a primary key, af can only tell whether every old record is still there. If one is
+not, the report says that the values were not compared. When a very large table takes too long, only
+its first 100,000 records are compared, and the report says so. It never shows a value.
 
 A service without a port does not say when it is ready. With one of those, `af ci` counts for at least
 20 seconds after each start when your change touches the database schema, and for 5 seconds otherwise.
@@ -288,6 +342,15 @@ and does not say that the change is ready to merge.
 | `never` | Off. |
 
 A migration that the previous release already has does not count.
+
+An app can also run its own migrations with a command, and keep no migration files that
+Antifailure knows. Then the command runs first and the previous release starts afterwards.
+Antifailure looks for each statement in the code of both versions, to see which ones are
+new. If the previous release refuses to start on a newer database, the check is `blocked`.
+If nobody could sign in, a pass covers only the pages without sign-in. When the previous
+release still names a column or table that you dropped, the check is then `blocked` too, and
+the report shows the files. The same goes for a stricter rule, such as `NOT NULL`, because
+a visitor hardly writes anything.
 
 Risky means a dropped or renamed column or table, a dropped view, a type change, a new
 `NOT NULL` column with no default, a `SET NOT NULL`, a dropped default, or a new

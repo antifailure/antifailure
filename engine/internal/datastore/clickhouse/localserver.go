@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -208,8 +207,9 @@ func findOrCreate(
 					"create it, so this will not use it; rename it or remove it",
 				opts.Name)
 		}
-		if insp.Container.State == nil || !insp.Container.State.Running {
-			if _, err := cli.ContainerStart(ctx, insp.Container.ID, dockerclient.ContainerStartOptions{}); err != nil {
+		if insp.Container.State == nil || !insp.Container.State.Running ||
+			dockerutil.LostItsNetwork(insp.Container) {
+			if err := dockerutil.StartShared(ctx, cli, insp.Container); err != nil {
 				if cerrdefs.IsNotFound(err) || cerrdefs.IsConflict(err) {
 					err = errors.Join(errOther, err)
 				}
@@ -266,9 +266,9 @@ func createLocalServer(
 	// remembers the port that lost: a fresh one per attempt probes the same
 	// number, the kernel says it is free again, and every retry loses the same
 	// race to the same holder.
-	ports := dockerutil.NewPortAllocator(from)
+	ports := dockerutil.NewPortAllocator(from, cli.ContainerList)
 	for attempt := 0; ; attempt++ {
-		port, err := ports.Free()
+		port, err := ports.Free(ctx)
 		if err != nil {
 			return err
 		}
@@ -276,7 +276,7 @@ func createLocalServer(
 		if err == nil {
 			return nil
 		}
-		if !dockerutil.IsPortTaken(err) || attempt >= dockerutil.PortRetries {
+		if errors.Is(err, errOther) || !dockerutil.IsPortTaken(err) || attempt >= dockerutil.PortRetries {
 			return err
 		}
 	}
@@ -298,13 +298,14 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, name stri
 		return err
 	}
 	httpPort := network.MustParsePort(strconv.Itoa(localServerPort) + "/tcp")
+	labels := dockerutil.Managed("clickhouse-server", "", time.Now())
 	resp, err := cli.ContainerCreate(ctx, dockerclient.ContainerCreateOptions{
 		Config: &container.Config{
 			Image: LocalServerImage,
 			// Labelled as ours, and that is not cosmetic: dockerutil refuses
 			// to remove a container it cannot see a label on, so an
 			// unlabelled one is created, used, and then left running forever.
-			Labels: dockerutil.Managed("clickhouse-server", "", time.Now()),
+			Labels: labels,
 			Env: []string{
 				"CLICKHOUSE_PASSWORD=" + password,
 				"CLICKHOUSE_DB=default",
@@ -315,11 +316,7 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, name stri
 			ExposedPorts: network.PortSet{httpPort: struct{}{}},
 		},
 		HostConfig: &container.HostConfig{
-			PortBindings: network.PortMap{httpPort: []network.PortBinding{{
-				// Loopback only, which keeps other machines out. It does not
-				// keep other containers out: the password does.
-				HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(port),
-			}}},
+			PortBindings:  dockerutil.LoopbackBinding(labels, httpPort, port),
 			RestartPolicy: container.RestartPolicy{Name: "unless-stopped"},
 		},
 		Name: name,
@@ -339,12 +336,14 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, name stri
 		// wait forever.
 		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
 		defer cancel()
-		_, rmErr := cli.ContainerRemove(cleanupCtx, resp.ID,
-			dockerclient.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
-		if rmErr != nil && !cerrdefs.IsNotFound(rmErr) {
+		other, rmErr := datastore.RemoveUnstarted(cleanupCtx, cli, resp.ID)
+		if rmErr != nil {
 			return errors.Join(startErr, fmt.Errorf(
 				"datastore.clickhouse: removing the %s container that did not start, "+
 					"so its name is still taken: %w", name, rmErr))
+		}
+		if other {
+			return errors.Join(errOther, startErr)
 		}
 		return startErr
 	}

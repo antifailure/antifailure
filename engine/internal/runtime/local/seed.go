@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -315,7 +314,7 @@ func (r *Runtime) startSeedForwarder(
 	ctx context.Context, envID string, nets networks, name string,
 ) (string, int, error) {
 	for attempt := 0; ; attempt++ {
-		hostPort, err := r.ports.Free()
+		hostPort, err := r.ports.Free(ctx)
 		if err != nil {
 			return "", 0, err
 		}
@@ -363,13 +362,7 @@ func (r *Runtime) createSeedForwarder(
 		},
 		HostConfig: &container.HostConfig{
 			RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
-			PortBindings: network.PortMap{port: []network.PortBinding{{
-				// Loopback only, for the reason the published ingress gives:
-				// publishing on every interface would put a door into an
-				// environment holding a copy of production data onto whatever
-				// network the laptop happens to be joined to.
-				HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(hostPort),
-			}}},
+			PortBindings:  dockerutil.LoopbackBinding(labels, port, hostPort),
 		},
 		NetworkingConfig: &network.NetworkingConfig{
 			EndpointsConfig: map[string]*network.EndpointSettings{nets.edge: {}},

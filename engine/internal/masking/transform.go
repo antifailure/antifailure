@@ -69,6 +69,9 @@ func Names() []string {
 // element transform and an arrayTransform wrapping it is returned. The
 // inner transform must exist and must not itself be an each: transform.
 func Lookup(name string) (Transform, bool) {
+	if name == shapeRemap {
+		return stringRemapTransform{shape: true}, true
+	}
 	if strings.HasPrefix(name, "each:") {
 		innerName := strings.TrimPrefix(name, "each:")
 		if innerName == "" || strings.HasPrefix(innerName, "each:") {
@@ -342,6 +345,11 @@ func str(s string) *string { return &s }
 // masking run partway through a table rather than at planning time.
 type emailTransform struct{}
 
+const (
+	emailLocal = 13
+	emailTag   = 4
+)
+
 func (emailTransform) Name() string { return "email" }
 
 func (emailTransform) Describe() string {
@@ -365,7 +373,7 @@ func (emailTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	// real system treats them.
 	normalized := strings.ToLower(strings.TrimSpace(*in))
 	h := prf(sub, normalized)
-	local := base32Encode(h, 13)
+	local := base32Encode(h, emailLocal)
 
 	// A plus tag in the original is kept as a distinct tag rather than
 	// dropped, because plus addressing is often load bearing in a sign up
@@ -374,8 +382,8 @@ func (emailTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	// From the same normalized address as the local part. It was derived from
 	// the address as written, so `Person+Tag@` and `person+tag@` kept one local
 	// part and got two tags, which is two mailboxes where there was one.
-	if plus := strings.IndexByte(normalized, '+'); plus >= 0 && plus < strings.LastIndexByte(normalized, '@') {
-		tag := base32Encode(prf(sub, "tag:"+normalized), 4)
+	if plus := strings.IndexByte(normalized, '+'); !c.shortForm && plus >= 0 && plus < strings.LastIndexByte(normalized, '@') {
+		tag := base32Encode(prf(sub, "tag:"+normalized), emailTag)
 		local += "+" + tag
 	}
 	return str(local + "@" + syntheticDomain), nil
@@ -1125,7 +1133,7 @@ type nullifyTransform struct{}
 func (nullifyTransform) Name() string { return "nullify" }
 
 func (nullifyTransform) Describe() string {
-	return "Sets the column to null. This is the default for unclassified free text, because a column nobody has confirmed is safe is not safe."
+	return "Sets every row to NULL. Use this to empty a column that allows NULL."
 }
 
 func (nullifyTransform) PreservesUniqueness() bool { return false }
@@ -1281,25 +1289,28 @@ func (ipTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if s == "" {
 		return in, nil
 	}
-	if strings.Contains(s, ":") {
-		// IPv6 documentation prefix from RFC 3849. The first two groups are
-		// fixed by the reservation; the remaining six are derived.
-		b := prfBytes(k.Sub(c), s, 12)
-		return str(fmt.Sprintf("2001:db8:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x",
-			b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11])), nil
+	if !c.shortForm && strings.Contains(s, ":") {
+		return str(fakeIPv6(prfBytes(k.Sub(c), s, 12))), nil
 	}
 	b := prfBytes(k.Sub(c), s, 2)
-	// 192.0.2.0/24 is reserved for documentation and is not routable.
-	return str(fmt.Sprintf("192.0.2.%d", b[0])), nil
+	return str(fakeIPv4(b[0])), nil
 }
 
-// urlTransform keeps a URL's structure and replaces its identifying parts.
+func fakeIPv4(last byte) string {
+	return fmt.Sprintf("192.0.2.%d", last)
+}
+
+func fakeIPv6(b []byte) string {
+	return fmt.Sprintf("2001:db8:%x:%x:%x:%x:%x:%x", b[:2], b[2:4], b[4:6], b[6:8], b[8:10], b[10:12])
+}
+
+// Only a known scheme at the start can come from the input.
 type urlTransform struct{}
 
 func (urlTransform) Name() string { return "url" }
 
 func (urlTransform) Describe() string {
-	return "Keeps a URL's scheme and path shape, replacing its host with a synthetic one at example.test."
+	return "Uses a host under example.test with the original scheme if recognized, or https otherwise."
 }
 
 func (urlTransform) PreservesUniqueness() bool { return false }
@@ -1308,41 +1319,20 @@ func (urlTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if nullOK(in) {
 		return nil, nil
 	}
-	s := strings.TrimSpace(*in)
-	if s == "" {
+	if *in == "" {
 		return in, nil
 	}
-	scheme := "https://"
-	rest := s
-	if i := strings.Index(s, "://"); i >= 0 {
-		scheme, rest = s[:i+3], s[i+3:]
-	}
-	pathPart := ""
-	if i := strings.IndexByte(rest, '/'); i >= 0 {
-		pathPart = rest[i:]
-	}
-	stream := newPRFStream(k.Sub(c), s)
-	host := strings.ToLower(companyPrefixes[stream.intn(len(companyPrefixes))]) + "." + syntheticDomain
-	// The path is rewritten too, since a path routinely carries an identifier.
-	if pathPart != "" {
-		segments := strings.Split(pathPart, "/")
-		for i, seg := range segments {
-			if seg == "" {
-				continue
+	scheme := "https"
+	if prefix, _, ok := strings.Cut(*in, "://"); ok && len(prefix) <= len("postgresql") {
+		switch strings.ToLower(prefix) {
+		case "http", "https", "ftp", "sftp", "s3", "gs", "ws", "wss", "postgres", "postgresql", "mysql", "redis", "mongodb", "amqp":
+			if utf8.RuneCountInString(prefix) == len(prefix) {
+				scheme = prefix
 			}
-			b := prfBytes(k.Sub(c), s+"/"+strconv.Itoa(i), 4)
-			segments[i] = hex.EncodeToString(b)[:min(len(seg), 8)]
 		}
-		pathPart = strings.Join(segments, "/")
 	}
-	return str(scheme + host + pathPart), nil
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
+	host := base32Encode(prf(k.Sub(c), *in), 13) + "." + syntheticDomain
+	return str(scheme + "://" + host), nil
 }
 
 // creditCardTransform replaces a card number with a Luhn valid test number.

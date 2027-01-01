@@ -7,9 +7,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/require"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/personas"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/testutil/fakes"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -70,6 +75,59 @@ func orchestratorForPersonaTest(t *testing.T) *Orchestrator {
 		t.Fatal(err)
 	}
 	return o
+}
+
+func TestTasksWithoutAUsersTable(t *testing.T) {
+	m, err := manifest.Parse([]byte(`
+version: 1
+name: shop
+services:
+  - {name: web, port: 3000}
+personas:
+  - {name: owner, login: password}
+  - {name: visitor, login: none}
+workflows:
+  - {name: private, persona: owner, description: Open the orders page.}
+  - {name: home, description: Open the start page.}
+  - {name: public, persona: visitor, description: Open the prices page.}
+`), "antifailure.yaml", "")
+	require.NoError(t, err)
+	o := orchestratorFor(t, t.TempDir(), m)
+	_, err = o.personaScheme(t.Context(), noSchemaConn{}, &schema.Auth{})
+	people, err := personas.WithoutTable(err, m.Personas)
+	require.NoError(t, err)
+	require.ErrorIs(t, people.Reason, personas.ErrNoUsersTable)
+	require.Equal(t, map[string]bool{"owner": true}, people.Missing)
+	docs := append(o.workflowDocs(nil), workflowDoc{Name: "both", Personas: []string{"owner", "visitor"}})
+	run, blocked := availableWorkflows(docs, people)
+	require.Len(t, blocked, 2)
+	require.Equal(t, "private", blocked[0].Workflow)
+	require.Equal(t, "both", blocked[1].Workflow)
+	for _, b := range blocked {
+		require.Equal(t, "blocked", b.Outcome.Verdict)
+		require.Contains(t, b.Outcome.Detail, "AF-DB-022")
+	}
+	require.Len(t, run, 2)
+	require.Equal(t, "home", run[0].Name)
+	require.Empty(t, run[0].Persona)
+	require.True(t, run[0].OpenOnly)
+	require.Equal(t, "visitor", run[1].Persona)
+	sent := o.personaDocs(people)
+	require.Len(t, sent, 1)
+	require.Equal(t, "none", sent[0].Login)
+
+	only, blocked := availableWorkflows(o.workflowDocs([]string{"private"}), people)
+	rep, err := o.driveRelease(t.Context(), "", &stagedRelease{workflows: only, blocked: blocked})
+	require.NoError(t, err)
+	require.Equal(t, 1, rep.Blocked)
+	require.Equal(t, "blocked", rollingOutcomes(rep)[0].Verdict)
+}
+
+func TestOtherAccountErrorsStillStop(t *testing.T) {
+	err := errors.New("connection refused")
+	result, got := personas.WithoutTable(err, []schema.Persona{{Name: "visitor", Login: schema.LoginNone}})
+	require.ErrorIs(t, got, err)
+	require.Nil(t, result)
 }
 
 // The real call site, not an error this test built itself.
@@ -136,4 +194,42 @@ func TestWrappingTheRefusalKeepsTheSentinelNoAccountNeededLooksFor(t *testing.T)
 		t.Error("NoAccountNeeded no longer recognises the refusal, so a manifest where nobody " +
 			"signs in fails on a users table it does not need")
 	}
+}
+
+// oneDatabase hands out one real database as the copy.
+type oneDatabase struct {
+	*fakes.InMemoryDatabase
+	url secrets.Value
+}
+
+func (d oneDatabase) ConnString(context.Context, provider.Branch, provider.ConnMode) (secrets.Value, error) {
+	return d.url, nil
+}
+
+// The run goes on without test users. A real session must not go on with it.
+func TestNamedSessionsAreEmptiedWithoutAUsersTable(t *testing.T) {
+	url := maskEventsDatabase(t, `
+CREATE TABLE logins (token text);
+INSERT INTO logins VALUES ('a real one');
+CREATE TABLE notes (body text);
+INSERT INTO notes VALUES ('stays');
+CREATE VIEW logins_seen AS SELECT * FROM notes;`)
+	o := maskEventsOrchestrator(t)
+	o.opts.Manifest = &schema.Manifest{
+		Name:     "shop",
+		Personas: []schema.Persona{{Name: "owner", Login: schema.LoginPassword}},
+		Auth:     &schema.Auth{Adapter: schema.AuthAuto, Sessions: []string{"public.logins"}},
+	}
+	s := maskPolicySession(t, o)
+	s.dbProv = oneDatabase{fakes.NewInMemoryDatabase(), url}
+
+	people, err := o.provisionPersonas(t.Context(), s)
+	require.NoError(t, err)
+	require.True(t, people.VisitorOnly())
+	require.Zero(t, askDB[int](t, url, "SELECT count(*) FROM logins"))
+	require.Equal(t, 1, askDB[int](t, url, "SELECT count(*) FROM notes"))
+
+	o.opts.Manifest.Auth.Sessions = []string{"public.logins_seen"}
+	_, err = o.provisionPersonas(t.Context(), s)
+	require.Error(t, err, "sessions that cannot be emptied must stop the run")
 }

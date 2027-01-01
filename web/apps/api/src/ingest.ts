@@ -235,8 +235,8 @@ export async function authenticateEngine(
   const { userId, ...held } = engine
 
   // A token that acts as a person is refused while that person's account is
-  // suspended. `af login` mints one for a terminal and this function accepts
-  // it beside an engine token, so a suspension read only by identify in
+  // suspended, and once they are no longer a member. `af login` mints one for a
+  // terminal and this function accepts it beside an engine token, so a suspension read only by identify in
   // src/auth/device.ts would leave a suspended account's terminal sending
   // events, claiming runs and commands, and spending a provider budget
   // through here. Read on every request, the way resolveSession reads it for
@@ -247,15 +247,16 @@ export async function authenticateEngine(
   // token. An engine token belongs to the organization, so suspending the
   // person who created one does not stop the build machine that holds it.
   //
-  // The person is declared as the actor because a users row is visible only to
-  // its own actor or to an organization the person belongs to. This read asks
-  // about the suspension and nothing else, so its answer must not depend on a
-  // membership it does not look at.
+  // The same read asks for the membership, as identify does. The token outlives
+  // it by up to ninety days, and somebody who was removed from the organization
+  // must not go on reporting to it from the terminal they had signed in.
   const plan = await pool.withTenant({ orgId: held.orgId, userId }, async (db) => {
     if (userId !== null) {
-      const account = await db.execute(sql`
-        SELECT 1 FROM users WHERE id = ${userId}::uuid AND suspended_at IS NULL`)
-      if (account.length === 0) return null
+      const member = await db.execute(sql`
+        SELECT 1 FROM users u
+        JOIN members m ON m.user_id = u.id AND m.org_id = ${held.orgId}::uuid
+        WHERE u.id = ${userId}::uuid AND u.suspended_at IS NULL`)
+      if (member.length === 0) return null
     }
     const rows = await db.execute<{ plan: string }>(sql`
       SELECT plan FROM organizations WHERE id = ${held.orgId}::uuid`)

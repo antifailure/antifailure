@@ -33,6 +33,8 @@ import (
 // which a check inside the browser is not.
 type gateDoc struct {
 	Pages string `json:"pages,omitempty"`
+	// Seen asks for the addresses with an id as well. See seenAddresses.
+	Seen bool `json:"seen,omitempty"`
 	// Proxy is a loopback address. Every program on the machine can open it, and one
 	// that used it would reach the allowed hosts, change what the mocks hold and be
 	// written down as the browser. So it asks for a name and a password, new for each

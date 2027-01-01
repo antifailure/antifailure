@@ -628,6 +628,50 @@ describe(
       assert.ok(names.indexOf(`${slug}/already`) < names.indexOf(`${slug}/flaky`))
     })
 
+    it('says what became of the setup pull request, and that another one was checked', async () => {
+      const org = { orgId, slug, repoId: '', repository: `${slug}/fresh`, envId: '' }
+      const viewer = await signInAs(h, org, 'viewer')
+      const state = async (name: string): Promise<string> => {
+        const res = await callProcedure(h, viewer, 'repositories.setup', 'query', undefined)
+        const rows = (res.body as { result: { data: { repository: string; state: string }[] } }).result.data
+        return rows.find((r) => r.repository === `${slug}/${name}`)!.state
+      }
+      const [fresh] = await h.admin<{ repository_id: string; pull_request_number: number }[]>`
+        SELECT s.repository_id, s.pull_request_number FROM repository_setups s
+        JOIN repositories r ON r.id = s.repository_id WHERE r.full_name = ${`${slug}/fresh`}`
+      const pull = async (repositoryId: string, number: number, now: string): Promise<string> => {
+        const [row] = await h.admin<{ id: string }[]>`
+          INSERT INTO pull_requests (org_id, repository_id, number, head_sha, head_ref, base_ref, head_repository, state)
+          VALUES (${orgId}, ${repositoryId}, ${number}, ${'a'.repeat(40)}, 'test', 'main', ${slug + '/test'}, ${now})
+          ON CONFLICT (repository_id, number) DO UPDATE SET state = EXCLUDED.state RETURNING id`
+        return row!.id
+      }
+      const report = (id: string) => h.admin`
+        INSERT INTO pr_generations (org_id, pull_request_id, head_sha, state, deadline_at, reported_by)
+        VALUES (${orgId}, ${id}, ${'a'.repeat(40)}, 'passed', now(), 'test')`
+
+      assert.equal(await state('fresh'), 'opened')
+      const setup = await pull(fresh!.repository_id, fresh!.pull_request_number, 'open')
+      // The setup pull request is checked by the file it adds, before anybody merges it.
+      await report(setup)
+      assert.equal(await state('fresh'), 'opened')
+      await pull(fresh!.repository_id, fresh!.pull_request_number + 1, 'merged')
+      assert.equal(await state('fresh'), 'opened')
+      for (const [now, shown] of [['closed', 'closed'], ['open', 'opened'], ['merged', 'present']]) {
+        await pull(fresh!.repository_id, fresh!.pull_request_number, now!)
+        assert.equal(await state('fresh'), shown)
+      }
+
+      // Refused by GitHub, and then somebody added the file themselves.
+      const [refused] = await h.admin<{ id: string }[]>`SELECT id FROM repositories WHERE full_name = ${`${slug}/refused`}`
+      const other = await pull(refused!.id, 3, 'merged')
+      await h.admin`INSERT INTO pr_generations (org_id, pull_request_id, head_sha, state, deadline_at)
+        VALUES (${orgId}, ${other}, ${'b'.repeat(40)}, 'queued', now())`
+      assert.equal(await state('refused'), 'needs_permission')
+      await report(other)
+      assert.equal(await state('refused'), 'present')
+    })
+
     it('a tenant can read its setups and cannot write them', async () => {
       // The policy is SELECT for a tenant. An UPDATE on a connection with a
       // tenant and no account matches nothing, and the row is unchanged.

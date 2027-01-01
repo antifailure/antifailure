@@ -76,6 +76,9 @@ func (o *Orchestrator) AccessProbe(ctx context.Context, opts AccessProbeOptions)
 	if err != nil {
 		return nil, err
 	}
+	if provisioned.VisitorOnly() {
+		return nil, provisioned.Reason
+	}
 
 	job := jobDocument{
 		BaseURL:      status.URL,

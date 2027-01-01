@@ -19,6 +19,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/golden"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/model"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -529,10 +530,10 @@ func databaseState(ctx context.Context, e *Env, m *schema.Manifest, g goldenFind
 		return waitingOnManifest("the database source")
 	}
 	s := stage{name: "the database source"}
-	if m.Database == nil {
+	if !m.HasPostgres() {
 		// Not every manifest wants one. A service-only manifest is valid and
 		// af up will build it, so this is not pending: there is nothing to do.
-		s.state, s.detail = StageDone, "antifailure.yaml has no database, so no database is made"
+		s.state, s.detail = StageDone, "antifailure.yaml specifies no Postgres database"
 		return s
 	}
 	provider := m.Database.Provider
@@ -729,9 +730,9 @@ func maskingRulesState(m *schema.Manifest, root string, g goldenFinding) stage {
 	if m == nil {
 		return waitingOnManifest("masking rules")
 	}
-	if m.Database == nil {
+	if !m.HasPostgres() {
 		return stage{name: "masking rules", state: StageDone,
-			detail: "no database, so there are no personal details to replace"}
+			detail: "no Postgres copy to mask"}
 	}
 	rules := m.Database.MaskingRules
 	if rules == "" {
@@ -796,7 +797,7 @@ type goldenFinding struct {
 // reason never applied to it, and for a year this command refused to look at
 // the one pool it could have read for free.
 func findGolden(ctx context.Context, e *Env, m *schema.Manifest, root string, p startProbe) goldenFinding {
-	if m == nil || m.Database == nil {
+	if !m.HasPostgres() {
 		return goldenFinding{}
 	}
 	kind := m.Database.Provider
@@ -869,7 +870,7 @@ func goldenState(e *Env, m *schema.Manifest, root string, g goldenFinding) stage
 	if m == nil {
 		return waitingOnManifest("a golden")
 	}
-	if m.Database == nil {
+	if !m.HasPostgres() {
 		s.state, s.detail = StageDone, "no database, so no database copy is needed"
 		return s
 	}
@@ -892,6 +893,11 @@ func goldenState(e *Env, m *schema.Manifest, root string, g goldenFinding) stage
 		s.state = StageDone
 		s.detail = fmt.Sprintf("%s, verified and made for this project, %s, %s",
 			g.usable.ID, madeAt(g.usable), masked)
+		if att, ok := verify.ParseAttestation(g.usable.Attestation); ok {
+			if why := att.Report.NothingToScan(); why != "" {
+				s.detail = fmt.Sprintf("%s, made for this project, %s. %s", g.usable.ID, madeAt(g.usable), why)
+			}
+		}
 		return s
 	}
 
@@ -1016,6 +1022,10 @@ func environmentState(ctx context.Context, e *Env, m *schema.Manifest, p startPr
 	}
 	s.state = StagePending
 	s.detail = "none for branch " + branch
+	if !m.HasPostgres() {
+		s.prose = "Builds and starts your services on a closed network."
+		return s
+	}
 	s.prose = "Builds the app copy for this branch: its own database made from the database " +
 		"copy, your services built and started, and a closed network. The first one " +
 		"takes a few minutes because the images are built."
