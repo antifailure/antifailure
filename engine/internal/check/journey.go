@@ -25,7 +25,7 @@ type branch struct {
 // This order is also the tie breaker. Only these literals may enter argv
 // or a report. A reply cannot supply a shell command or a customer value.
 var actions = strings.Fields("inspect-write inspect-order inspect-worker inspect-payment inspect-views inspect-history retry deliver-duplicate advance-clock recover reload submit deliver save reserve-first reserve-second wait")
-var facts = strings.Fields("ready synthetic local timeout accepted committed missing duplicate single pending ordered reordered delayed delivered saved unchanged unavailable reserved rejected consistent inconsistent late recovered paid notified patient impatient")
+var facts = strings.Fields("ready synthetic local row-present no-row timeout accepted committed missing duplicate single pending ordered reordered delayed delivered saved unchanged unavailable reserved rejected consistent inconsistent late recovered paid notified patient impatient")
 
 func validTokens(values, allowed []string) bool {
 	if len(values) > len(allowed) {

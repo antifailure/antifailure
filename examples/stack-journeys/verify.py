@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-FILES = ["antifailure.yaml", "adapter.py", "gateway.json", "settings.json"]
+FILES = ["antifailure.yaml", "adapter.py", "gateway.tf", "gateway.auto.tfvars.json", "settings.json"]
 FAULTS = {"gateway": "timeout_ms", "queue": "deduplicate", "profile": "persist",
           "appointment": "exclusive", "bank": "idempotent"}
 
@@ -25,7 +25,7 @@ def run(binary, feature, mode):
         for name in FILES:
             shutil.copyfile(ROOT / name, work / name)
         if mode == "broken":
-            config = work / ("gateway.json" if feature == "gateway" else "settings.json")
+            config = work / ("gateway.auto.tfvars.json" if feature == "gateway" else "settings.json")
             data = json.loads(config.read_text())
             data[FAULTS[feature]] = 15 if feature == "gateway" else False
             config.write_text(json.dumps(data))

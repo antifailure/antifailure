@@ -56,10 +56,12 @@ func TestGatewayJourney(t *testing.T) {
 	r := Runner{Root: root}
 	s := Spec{Name: "orders", Command: "python3", Args: []string{"adapter.py", "gateway", "--af-journey-v1"}, Timeout: time.Minute}
 	for _, timeout := range []string{"1000", "15", "1000"} {
-		require.NoError(t, os.WriteFile(filepath.Join(root, "gateway.json"), []byte(`{"timeout_ms":`+timeout+"}"), 0600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "gateway.auto.tfvars.json"), []byte(`{"timeout_ms":`+timeout+"}"), 0600))
 		got := r.Run(context.Background(), []Spec{s})[0]
 		t.Log(got.Timeline)
 		if timeout == "15" {
+			require.Contains(t, got.Timeline[1].Why, "timeout, no-row")
+			require.Contains(t, got.Timeline[2].Why, "committed, late")
 			require.Equal(t, VerdictFail, got.Verdict)
 			require.Contains(t, got.Detail, "retry")
 		} else {

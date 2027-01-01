@@ -36,11 +36,16 @@ def post(port, timeout=3):
 
 
 def gateway(db, path):
-    with open("gateway.json") as source:
-        timeout = json.load(source)["timeout_ms"] / 1000
+    with open("gateway.auto.tfvars.json") as source:
+        milliseconds = json.load(source)["timeout_ms"]
+    if type(milliseconds) is not int or not 1 <= milliseconds <= 2000:
+        yield state("unavailable", verdict="blocked")
+        return
+    timeout = milliseconds / 1000
     db.execute("create table orders(id integer primary key)")
     db.execute("create table events(id integer)")
     committed = threading.Event()
+    transaction = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status):
@@ -51,7 +56,7 @@ def gateway(db, path):
         def do_POST(self):
             if not committed.is_set():
                 time.sleep(0.08)
-            with db:
+            with transaction, db:
                 db.execute("insert or ignore into orders values(1)")
                 db.execute("insert into events values(1)")
             committed.set()
@@ -73,7 +78,10 @@ def gateway(db, path):
         for action in path:
             if action == "submit":
                 late = post(port) == 504
-                yield state("timeout" if late else "accepted", offers=["inspect-write"])
+                with transaction:
+                    written = db.execute("select count(*) from orders").fetchone()[0]
+                yield state("timeout" if late else "accepted",
+                            "row-present" if written else "no-row", offers=["inspect-write"])
             elif action == "inspect-write":
                 if not committed.wait(2):
                     yield state("unavailable", verdict="blocked")
@@ -81,7 +89,8 @@ def gateway(db, path):
                 if db.execute("select count(*) from orders").fetchone()[0] != 1:
                     yield state("missing", verdict="fail")
                     return
-                yield state("committed", offers=["retry", "inspect-worker"])
+                timing = ["late"] if not written else []
+                yield state("committed", *timing, offers=["retry", "inspect-worker"])
             elif action == "retry":
                 status = post(port)
                 yield state("accepted" if status == 201 else "timeout", offers=["inspect-worker"])
