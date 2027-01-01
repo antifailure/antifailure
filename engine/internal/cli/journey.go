@@ -172,7 +172,7 @@ func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, o
 	// Mixed manifests can depend on command order. Only move independent
 	// journeys, each of which promises to rebuild its own copy.
 	checks := t.manifest.Checks
-	plan := check.Plan{DecisionRun: t.plan.decisionRun, Writes: t.serviceWrites(tasks)}
+	plan := check.Plan{Path: t.plan.pathSelection, DecisionRun: t.plan.decisionRun, Writes: t.serviceWrites(tasks)}
 	if plan.DecisionRun != "" && !t.manifest.ChecksOnly() {
 		plan.RebuildFrom = browserAnchor(tasks)
 	}

@@ -251,6 +251,7 @@ func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
 // cleanup. Observe runs before dispatching the next command and can require
 // fresh evidence for the rest of this batch.
 type Plan struct {
+	Path *PathSelection
 	// DecisionRun separates unfinished recordings and comparisons from ordinary checks.
 	DecisionRun string
 	// RebuildFrom fingerprints verified browser evidence and preceding service results.

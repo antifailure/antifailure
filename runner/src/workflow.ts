@@ -78,7 +78,7 @@ export type Action = { readonly reason?: string; readonly openingAction?: boolea
    *  decisions: typing an answer and agreeing to a term are not the same act
    *  even when they are the same element to a selector. */
   | { readonly kind: 'check'; readonly field: RegExp; readonly formIndex?: number; readonly why: string }
-  | { readonly kind: 'click'; readonly control: RegExp; readonly linkOnly?: boolean; readonly why: string }
+  | { readonly kind: 'click'; readonly recovery?: boolean; readonly control: RegExp; readonly linkOnly?: boolean; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
   | { readonly kind: 'stuck'; readonly why: string; readonly missingControl?: boolean });
@@ -606,8 +606,8 @@ export async function nextPlatformChoice(
   if (!label) return undefined;
   // Do not let a later click erase an unexpected failure. A retry must
   // itself be named in this sequence, even when a generic button is visible.
-  if (history.some(action => action.kind === 'click') && newPlatformError(workflow, page, opening)
-      && !/^(?:retry|try again|reconnect)\b/i.test(label)) {
+  const recovery = history.some(action => action.kind === 'click') && newPlatformError(workflow, page, opening);
+  if (recovery && !/^(?:retry|try again|reconnect)\b/i.test(label)) {
     return { kind: 'stuck', reason: 'no-control', why: 'An error interrupted the named actions.' };
   }
   // Run the usual field rules before an enabled submitter. The sequence
@@ -627,7 +627,7 @@ export async function nextPlatformChoice(
     return { kind: 'stuck', reason: 'no-control', missingControl: true,
       why: 'The next named control is missing or ambiguous.' };
   }
-  return { kind: 'click', control, reason: 'named-control', why: 'Follow the next control named in the task.' };
+  return { kind: 'click', control, recovery, reason: 'named-control', why: 'Follow the next control named in the task.' };
 }
 
 

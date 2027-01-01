@@ -85,6 +85,12 @@ func TestHostedTasksChecksOnly(t *testing.T) {
 	require.Equal(t, "pass", res.Verdict, res.Detail)
 	require.Equal(t, "change", res.Check.Scope)
 	require.Zero(t, *res.Measured.Workflows)
+	f.checkSays = "failed"
+	res = dispatchTasks(t, f, "scope:change")
+	var output bytes.Buffer
+	renderWorkload(checkEnv(t, &output), res)
+	require.Contains(t, output.String(), "Command checks: 0 passed, 1 failed")
+	require.NotContains(t, output.String(), "0 failed")
 }
 
 func TestHostedTasksBoundDecisionEvidence(t *testing.T) {

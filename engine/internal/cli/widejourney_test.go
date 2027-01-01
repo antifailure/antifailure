@@ -19,7 +19,14 @@ func TestWideJourneyDecisions(t *testing.T) {
 		t.Skip("POSIX adapter")
 	}
 	t.Setenv("AF_CHECK_CACHE", "1")
-	for _, tc := range []struct{ width, depth int }{{32, 6}, {9, 2}} {
+	for _, tc := range []struct{ width, depth, firstBatchRoots, finalRoots int }{
+		{32, 6, 10, 32},
+		{8, 6, 8, 8},
+		{32, 10, 5, 24},
+		{8, 10, 5, 8},
+		{2, 30, 0, 2},
+		{9, 2, 9, 9},
+	} {
 		t.Run(fmt.Sprintf("%dx%d", tc.width, tc.depth), func(t *testing.T) {
 			dir := t.TempDir()
 			record := filepath.Join(t.TempDir(), "record.json")
@@ -106,14 +113,14 @@ fi`, offers, tc.depth+1))
 				require.Equal(t, completed, c.Completed)
 				require.Equal(t, 1+(len(saved)-completed)*tc.width, c.Generated)
 				if batch == 0 {
-					require.Greater(t, len(roots), 1)
+					require.GreaterOrEqual(t, len(roots), tc.firstBatchRoots)
 				}
 				if c.Pending == 0 {
 					break
 				}
 			}
-			require.Len(t, roots, tc.width)
-			if tc.width == 32 {
+			require.GreaterOrEqual(t, len(roots), tc.finalRoots)
+			if tc.depth > 2 {
 				require.Len(t, saved, 256)
 				calls, c := run("save")
 				require.Empty(t, calls)

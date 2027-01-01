@@ -360,13 +360,30 @@ func renderWorkload(e *Env, res *workload.Result) {
 	case m.Requests != nil:
 		e.Out.Printf("  %d requests, %s error rate, p95 %s\n",
 			*m.Requests, percentOf(m.ErrorRate), millisOf(m.P95Ms))
-	case m.Workflows != nil:
-		e.Out.Printf("  %d passed, %d failed, %d flaky, %d blocked, %d unverified\n",
+	case m.Workflows != nil && *m.Workflows > 0:
+		e.Out.Printf("  Workflows: %d passed, %d failed, %d flaky, %d blocked, %d unverified\n",
 			deref(m.WorkflowsPassed), deref(m.WorkflowsFailed), deref(m.WorkflowsFlaky),
 			deref(m.WorkflowsBlocked), deref(m.WorkflowsUnverified))
 	case m.Goals != nil:
 		e.Out.Printf("  %d of %d goals reached, %d findings\n",
 			deref(m.GoalsReached), deref(m.Goals), deref(m.Findings))
+	}
+	var passed, failed, other int
+	for _, result := range res.Thresholds {
+		if result.Measure != "check" {
+			continue
+		}
+		switch result.Value {
+		case "pass":
+			passed++
+		case "fail":
+			failed++
+		default:
+			other++
+		}
+	}
+	if passed+failed+other > 0 {
+		e.Out.Printf("  Command checks: %d passed, %d failed, %d unresolved\n", passed, failed, other)
 	}
 	if len(m.RefusedRoutes) > 0 {
 		e.Out.Printf("  refused as unsafe: %s\n", strings.Join(m.RefusedRoutes, ", "))
