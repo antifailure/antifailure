@@ -78,7 +78,7 @@ resource "azurerm_monitor_action_group" "pager" {
 
   lifecycle {
     precondition {
-      condition     = length(var.alert_emails) > 0 || (var.alert_sms_number != "" && var.alert_sms_country_code != "")
+      condition     = local.has_email || local.has_sms
       error_message = "An action group with no receivers creates cleanly, attaches to every rule, reports healthy and delivers nothing. Set alert_emails, or both alert_sms_country_code and alert_sms_number, or do not enable alerting at all."
     }
   }
