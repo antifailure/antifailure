@@ -3,8 +3,8 @@
 Thank you for being here. This document is short on ceremony and long on the
 few things that actually matter for a project that touches production data.
 
-[AGENTS.md](AGENTS.md) is a map of the repository: the parts, the files that ten common jobs
-touch, and which files are generated. It is written for coding agents and works for people too.
+[AGENTS.md](AGENTS.md) maps the repository. [TASKS.md](TASKS.md) lists the files
+and tests for ten common changes and how to refresh generated files.
 
 ## How a change ships
 

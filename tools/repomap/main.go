@@ -3,8 +3,8 @@
 //
 // AGENTS.md at the root links to that list. A list written by hand would be
 // wrong after the next new package, so this one is generated and tools/gendrift
-// fails when it is stale. The tests in this directory check AGENTS.md itself:
-// every path, symbol and command in it has to exist. check.go does that work.
+// fails when it is stale. The tests in this directory check AGENTS.md and TASKS.md:
+// every path, symbol and command in either has to exist. check.go does that work.
 package main
 
 import (
