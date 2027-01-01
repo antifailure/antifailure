@@ -601,6 +601,7 @@ func TestLint_EveryRuleCarriesARationaleAndAFix(t *testing.T) {
 		insights.RuleCluster:           "CLUSTER orders USING orders_email_idx;",
 		insights.RuleDropTable:         "DROP TABLE orders;",
 		insights.RuleTruncate:          "TRUNCATE orders;",
+		insights.RuleTableRewrite:      "ALTER TABLE orders ADD COLUMN k bigserial;",
 		// The database-security rules. Each fires exactly one finding against
 		// bigSchema: a table with a lock_timeout set, so the availability rules
 		// stay quiet, and no view over the columns these touch.

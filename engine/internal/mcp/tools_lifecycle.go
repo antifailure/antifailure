@@ -189,7 +189,9 @@ func newTeardownTool(p *Project, eng *Engine, down tearDown) *Tool {
 				"idempotency_key": idempotencyKeySchema(),
 				"branch": {
 					Type: "string", MinLength: 1, MaxLength: 255,
-					Pattern: `[^\x00-\x1f\x7f ~^:?*\[\\]+`,
+					// A name git allows, or pr:42, which is what a CI job for a pull
+					// request calls its app copy.
+					Pattern: `[^\x00-\x1f\x7f ~^:?*\[\\]+|pr:[0-9]+`,
 					Description: "Required. The full name of the branch whose app copy to " +
 						"delete. It must be the branch checked out here, and any other " +
 						"name is refused. It confirms the call and cannot select another " +
@@ -224,7 +226,7 @@ func newTeardownTool(p *Project, eng *Engine, down tearDown) *Tool {
 // stops a model destroying an environment it did not mean to, and checking it
 // is what stops the name being decorative.
 func checkBranchAssertion(p *Project, asserted string) *Fault {
-	current, err := currentBranch(p.Root)
+	current, err := p.Branch()
 	if err != nil {
 		return refineBranchFault(asFault(err))
 	}
@@ -514,7 +516,7 @@ type serviceDoc struct {
 }
 
 func describeStatus(ctx context.Context, p *Project, status readStatus) (any, *Fault) {
-	branch, err := currentBranch(p.Root)
+	branch, err := p.Branch()
 	if err != nil {
 		return nil, refineBranchFault(asFault(err))
 	}

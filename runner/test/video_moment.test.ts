@@ -107,7 +107,7 @@ test('steps of an attempt that is not on the video get no second', { timeout: 12
     const [r] = await run({ ...job(app.url, '"Never shown"'), attempts: 2, open: async (o) => {
       const s = await Session.open(o);
       if (++opened === 1) return s;
-      return Object.assign(Object.create(s), { page: () => { throw new Error('broke'); }, filmed: () => s.filmed(), reached: () => s.reached(),
+      return Object.assign(Object.create(s), { page: () => { throw new Error('broke'); }, filmed: () => s.filmed(), reached: () => s.reached(), fault: () => s.fault(), errors: () => s.errors(),
         markSignedIn: () => s.markSignedIn(), snapshot: () => s.snapshot(), close: (...a: Parameters<Session['close']>) => s.close(...a) }) as SessionLike;
     } });
     if (opened === 2) { assert.ok(r!.evidence.video); assert.ok(r!.steps.length > 0); assert.equal('stepsAt' in r!.evidence || 'failedAt' in r!.evidence, false); }

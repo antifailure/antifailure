@@ -54,7 +54,8 @@ producer did not say when it happened carries no `occurred_at` at all rather tha
 borrowing the sink's clock.
 
 `org` and `actor` come from `AF_ORG` and from `AF_ACTOR`, falling back to
-`GITHUB_ACTOR` on a GitHub Actions runner. Neither is invented when it is
+`GITHUB_ACTOR` on a GitHub Actions runner and to `GITLAB_USER_LOGIN` in a GitLab
+job. Neither is invented when it is
 absent. The operating system user is never consulted: on a CI runner it is
 `runner` for everybody, which reads as an attribution and is not one.
 

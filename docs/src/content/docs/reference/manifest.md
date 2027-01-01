@@ -736,7 +736,7 @@ refused at the line rather than treated as the weakest one.
 | `migration_failed` | `fail` | The migrations did not apply to a branch of the golden. |
 | `migration_rewrite` | `warn` | Postgres rewrote a table. |
 | `rolling_compatibility` | `fail` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. `ignore` drops both. |
-| `migration_lint` | `warn` | Any of the seventeen migration lint rules. |
+| `migration_lint` | `warn` | Any of the eighteen migration lint rules. |
 | `plan_regression` | `warn` | A query plan got worse. |
 | `query_regression` | `warn` | A statement runs more often or slower than the baseline. |
 | `load_regression` | `warn` | A threshold from the `load` block was exceeded. |
@@ -1006,8 +1006,9 @@ fork's pull request carries its own copy of it: reading the setting from there
 would let anybody lift their own restriction. With `label`, `af ci` exits `9`
 until the label is there. With `never` it exits `0` having tested nothing, so a
 fork's pull request is not protected by the check. A checkout that does not carry
-the base branch falls back to `label` and says so. See
-[Forks](/docs/guides/github#forks).
+the base branch falls back to `label` and says so. The policy also applies on
+GitLab CI, Bitbucket Pipelines, Azure Pipelines and Jenkins, where the label cannot
+approve a pull request. See [Forks](/docs/guides/github#forks).
 
 The control plane applies `label` behaviour to every repository regardless of
 what this says, and cannot do otherwise, for the reason two paragraphs down. Its

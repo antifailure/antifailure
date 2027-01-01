@@ -6,6 +6,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/advisories"
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/ghevent"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -45,7 +46,7 @@ func baseCommit(ctx context.Context, e *Env) (string, error) {
 		return "", errors.New("GitHub did not give a usable base commit")
 	}
 	if pr != nil {
-		if target := e.Getenv("GITHUB_BASE_REF"); target != "" {
+		if target := codehost.Read(e.Getenv).Base; target != "" {
 			ref := change.FullBranch("origin/" + target)
 			if _, err := projectgit.Output(ctx, e.WorkDir, "merge-base", ref, "HEAD"); err == nil {
 				return ref, nil
