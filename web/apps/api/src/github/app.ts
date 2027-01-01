@@ -297,9 +297,12 @@ export class InstallationTokens {
     }
     const json = await readGitHub<{
       suspended_at?: string | null
+      created_at?: unknown
       account?: { login?: unknown } | null
     }>(res)
+    const createdAt = typeof json.created_at === 'string' ? new Date(json.created_at) : null
     return {
+      createdAt: createdAt && Number.isFinite(createdAt.getTime()) ? createdAt : null,
       state: json.suspended_at ? 'suspended' : 'live',
       login: typeof json.account?.login === 'string' ? json.account.login : null,
     }

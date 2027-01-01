@@ -67,6 +67,9 @@ export type DeliveryClaim =
        * attempt may have done half of the work.
        */
       late: Date | null
+      /** When an attempt of it first reached this control plane. Later than `late`
+       *  when nobody was listening at first. */
+      heard: Date
     }
   | { status: 'replay'; outcome: string | null; handledAt: Date }
   | { status: 'in_flight'; retryAfterSeconds: number }
@@ -110,7 +113,7 @@ export async function claimDelivery(
       const failures = await db.execute<{ first_failed_at: Date | string }>(sql`
         SELECT first_failed_at FROM github_redeliveries WHERE delivery_id = ${delivery.deliveryId}`)
       const failedAt = failures[0] ? new Date(failures[0].first_failed_at) : null
-      if (inserted.length > 0) return { status: 'claimed', heldSince, late: failedAt } as const
+      if (inserted.length > 0) return { status: 'claimed', heldSince, late: failedAt, heard: now } as const
 
       const rows = await db.execute<ClaimRow>(sql`
         SELECT handled_at, outcome, received_at, received_at::text AS received_at_text,
@@ -172,6 +175,7 @@ export async function claimDelivery(
         status: 'claimed',
         heldSince,
         late: failedAt && failedAt < abandonedAt ? failedAt : abandonedAt,
+        heard: abandonedAt,
       } as const
     },
   )

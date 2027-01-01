@@ -192,7 +192,7 @@ var foreignFields = map[string]answerFields{
 		names: fields("detail.lock_contention.blocking_pairs[].lock_type " +
 			"detail.lock_contention.blocking_pairs[].mode " +
 			"detail.lock_contention.blocking_pairs[].relation detail.refused_statements[].code"),
-		prose: fields("detail.description detail.errors_by_reason{} detail.stopped_because{} " +
+		prose: fields("detail.description detail.breaches[].what detail.errors_by_reason{} detail.stopped_because{} " +
 			"detail.lock_contention.note detail.lock_contention.blocking_pairs[].blocked_statement " +
 			"detail.lock_contention.blocking_pairs[].blocked_transaction " +
 			"detail.lock_contention.blocking_pairs[].blocking_statement " +

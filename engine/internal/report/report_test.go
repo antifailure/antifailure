@@ -368,7 +368,9 @@ func TestMarkdown_AnEmptySourceIsSaidBeforeTheWorkflowTable(t *testing.T) {
 
 	require.Contains(t, body, report.EmptySourceSentence)
 	require.Less(t, strings.Index(body, report.EmptySourceSentence), strings.Index(body, "| Task |"))
-	require.Contains(t, report.EmptySourceSentence, "source_url_env: PRODUCTION_DATABASE_URL")
+	for _, way := range []string{"`database.seed`", "`database.source_url_env: PRODUCTION_DATABASE_URL`", "`af golden pull`", "`database.golden.storage`"} {
+		require.Contains(t, report.EmptySourceSentence, way, "production is one of three ways to get rows")
+	}
 	require.NotContains(t, run().Markdown(), "empty database")
 }
 

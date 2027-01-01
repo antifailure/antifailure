@@ -400,6 +400,8 @@ async function main() {
       '--force-color-profile=srgb',
       `--user-data-dir=${profile}`,
       `--remote-debugging-port=${port}`,
+      // Or macOS asks the person at the Mac for their keychain password.
+      '--use-mock-keychain',
       'about:blank',
     ],
     { stdio: ['ignore', 'ignore', 'pipe'] },

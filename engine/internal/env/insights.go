@@ -523,7 +523,9 @@ func (o *Orchestrator) rehearsalBranch(
 		destroy()
 	}
 	prov, provErr := o.provenanceOf()
+	recorded, _ := s.recorded(ctx, golden)
 	return &insights.Target{
+		Limits:     recorded.Limits,
 		FullSource: provErr == nil && prov.fullSource(golden),
 		Conn:       conn, Watch: watch, URL: url, Set: set, Applier: applier,
 		Base: o.baseMigrations(ctx, set), Files: os.DirFS(o.opts.Root),

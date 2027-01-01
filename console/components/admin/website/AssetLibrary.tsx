@@ -221,6 +221,14 @@ export function AssetLibrary({ open, onClose, onSelect, kind, mediaOnly = false,
     }
   }, [search, effectiveKind, archived, mediaOnly]);
 
+  // The effect below asks again, but React renders once before it. Blank here
+  // too, so the files of the old search are not drawn under the new one.
+  const [listed, setListed] = useState(() => readPage);
+  if (open && tab === "uploaded" && listed !== readPage) {
+    setListed(() => readPage);
+    setItems([]); setCursor(null); setError(null); setLoading(true);
+  }
+
   useEffect(() => {
     const current = ++generation.current;
     if (!open || tab !== "uploaded") return;
