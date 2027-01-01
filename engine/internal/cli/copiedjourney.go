@@ -45,9 +45,15 @@ var evidenceDigest = regexp.MustCompile("^" + digest + "$")
 var copiedNotification = regexp.MustCompile("^" + notificationLabels + "$")
 
 func (f journeyFile) validCopy(m *schema.Manifest, opts CheckOptions, adapter string) bool {
+	return f.validRoute(opts, adapter) && f.Copy.Setup == setupID(m)
+}
+
+// Full replay compares historical evidence without executing it. Resuming
+// or replaying an individual path additionally requires the original setup.
+func (f journeyFile) validRoute(opts CheckOptions, adapter string) bool {
 	c := f.Copy
 	return f.Format == copiedFormat && f.Check == pathID(adapter) && f.Scope == pathID(opts.Scope) &&
-		f.Path.Valid() && c != nil && c.Attempts == opts.Attempts && c.Setup != "" && c.Setup == setupID(m) &&
+		f.Path.Valid() && c != nil && c.Attempts == opts.Attempts && evidenceDigest.MatchString(c.Setup) && (c.Change == "" || evidenceDigest.MatchString(c.Change)) &&
 		validBrowser(c.Browser) && strings.HasPrefix(c.Browser[0], "task ") &&
 		evidenceDigest.MatchString(c.Anchor) && evidenceDigest.MatchString(c.Decisions) &&
 		!slices.ContainsFunc(c.Notifications, func(s string) bool { return !copiedNotification.MatchString(s) }) &&

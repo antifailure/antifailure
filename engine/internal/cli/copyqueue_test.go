@@ -63,6 +63,14 @@ func TestCopyQueueThirdRoute(t *testing.T) {
 	require.Equal(t, []string{"option-1", "option-2", "option-3", "option-4", "option-5"}, calls)
 	require.Empty(t, copyDifference(full.Routes, full.Routes))
 	require.NotEmpty(t, copyDifference(full.Routes, full.Routes[:4]))
+	historical := full.Routes[2]
+	old := *historical.Copy
+	historical.Copy = &old
+	old.Setup = pathID("old manifest")
+	require.True(t, historical.validRoute(opts, "order-bank"))
+	require.False(t, historical.validCopy(m, opts, "order-bank"))
+	old.Setup = "private"
+	require.False(t, historical.validRoute(opts, "order-bank"))
 	fixed := full.Routes[2]
 	copy := *fixed.Copy
 	copy.Verdict = report.VerdictPass

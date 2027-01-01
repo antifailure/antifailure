@@ -237,7 +237,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		}
 	}
 	for _, record := range expected.Routes {
-		if !record.validCopy(m, opts, adapter) {
+		if !record.validRoute(opts, adapter) {
 			return replayError(fmt.Errorf("invalid isolated route evidence"))
 		}
 	}
