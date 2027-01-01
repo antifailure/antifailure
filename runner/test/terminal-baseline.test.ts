@@ -1,10 +1,27 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runTerminal } from '../src/drivers/terminal.ts';
 import { cases, checkOutcome, checkSetup, rounds } from './platform-cases.ts';
 
 const screen = { rows: 24, cols: 80 };
+
+test('terminal: a command can use the parent of a linked folder', { skip: process.platform === 'win32' }, async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'af-shop-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, 'actual/bin'), { recursive: true });
+  symlinkSync('actual/bin', join(cwd, 'link'));
+  symlinkSync(process.execPath, join(cwd, 'actual/node'));
+  const [result] = await runTerminal({
+    cwd, workflows: [{
+      name: 'shop', command: 'link/../node', args: ['-e', 'console.log("Shop")'], screen, expect: ['"Shop"'],
+    }],
+  });
+  checkOutcome('pass', result!.outcome);
+});
 
 test('terminal: a missing shop command blocks the check without blaming the app', async () => {
   const [result] = await runTerminal({

@@ -29,7 +29,6 @@
 
 import { spawn } from 'node:child_process';
 import { accessSync, closeSync, constants, openSync, statSync } from 'node:fs';
-import { delimiter, resolve } from 'node:path';
 import {
   failureSentence, firstShown, judge, judgeAll, listExpectations, meetsAll, notFound, observed, undecidedAdvice,
 } from '../workflow.ts';
@@ -556,9 +555,11 @@ async function driveOnAScreen(
   // On Unix node-pty can return a child even when exec fails. Its exit
   // code alone cannot tell a missing command from a real application error.
   if (process.platform !== 'win32') {
-    const dirs = workflow.command.includes('/') ? [''] : (childEnv.PATH ?? '/bin:/usr/bin').split(delimiter);
-    const runnable = dirs.some(dir => {
-      const file = resolve(cwd ?? '.', dir, workflow.command);
+    const candidates = workflow.command.includes('/') ? [workflow.command]
+      : (childEnv.PATH ?? '/bin:/usr/bin').split(':').map(dir => dir ? `${dir}/${workflow.command}` : workflow.command);
+    const runnable = candidates.some(candidate => {
+      // Leave '..' for the OS to follow after any symbolic links.
+      const file = cwd && !candidate.startsWith('/') ? `${cwd}/${candidate}` : candidate;
       try {
         accessSync(file, constants.X_OK);
         return statSync(file).isFile();
