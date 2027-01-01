@@ -12042,6 +12042,24 @@ still say it could not tell if the change is ready to merge. For example,
 outside a Git checkout the engine may be unable to list files for a
 repository check. Read the missing evidence in the report before deciding
 whether another run can help.
+
+### Local checkout measurements
+
+At revision ` + "`" + `8d9ed8c3` + "`" + `, the checkout benchmark ran Chromium, a local
+gateway, PostgreSQL and a separate worker on an Ubuntu VM with two CPUs
+and 7.75 GiB of RAM. After warming the build and database caches, each
+round saved a change-scoped run and replayed it on a fresh copy. Four
+rounds per deadline used 16 copies in total.
+
+| Deadline | Median save plus replay | Median sampled peak per copy | Matching replays |
+| --- | --- | --- | --- |
+| 1,000 ms | 15.00 s | 303 MiB | 4 passes |
+| 15 ms | 15.20 s | 312 MiB | 4 repeated failures |
+
+Startup took about three seconds per copy. The benchmark sampled memory
+across the CLI, browser and Docker groups about every 10 ms, including
+charged cache. Brief peaks can fall between samples. These figures describe
+the local fixture. Production capacity and dollar costs were unmeasured.
 `,
 	"guides/dashboard.md": `---
 title: Watching a run

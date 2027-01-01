@@ -17,6 +17,7 @@ import (
 type readiness string
 
 const (
+	adapterReady readiness = "Merge checks rely on adapter-reported effects"
 	ready        readiness = "Ready to merge"
 	notReady     readiness = "Not ready to merge"
 	couldNotTell readiness = "Could not tell if this is ready to merge"
@@ -35,6 +36,18 @@ func (r Run) readiness() readiness {
 		return couldNotTell
 	}
 	return ready
+}
+
+// Keep the policy outcome separate from what the engine could observe.
+func (r Run) heading(answer readiness) string {
+	if answer == ready && r.hasAdapterEvidence() {
+		return string(adapterReady)
+	}
+	return string(answer)
+}
+
+func (r Run) hasAdapterEvidence() bool {
+	return slices.ContainsFunc(r.Checks, func(c Check) bool { return c.AdapterReported })
 }
 
 // nothingNeeded reports a run that needed no check. A run that was refused, that
