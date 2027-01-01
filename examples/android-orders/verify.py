@@ -54,7 +54,9 @@ def verify(root, case, replay=None, difference=None):
     if summary["verdict"] != verdict:
         raise RuntimeError(f"{label}: wrong app verdict")
     if difference:
-        if not summary.get("firstDifference", "").startswith(f"service check {difference} changed:"):
+        previous = json.loads(raw)["checks"][difference - 1].split()[1]
+        current = verdict if FAILURES.get(case) == difference else "pass"
+        if summary.get("firstDifference") != f"service check {difference}: expected {previous}, got {current}":
             raise RuntimeError(f"{label}: wrong first difference")
     elif replay:
         if summary["comparison"] != "Decisions match":
@@ -87,6 +89,7 @@ def main():
         root = Path(temp) / "shop"
         service = root / "service"
         service.mkdir(parents=True)
+        shutil.copy(HERE / ".dockerignore", root)
         shutil.copy(HERE / "service/Dockerfile", service)
         run("go", "build", "-o", service / "orders", HERE / "service/main.go",
             env=dict(os.environ, GOOS="linux", CGO_ENABLED="0", GOWORK="off"))
