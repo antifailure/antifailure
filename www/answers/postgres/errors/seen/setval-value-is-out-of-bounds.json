@@ -1,0 +1,151 @@
+{
+ "hash": "8271d404cf3cdab6",
+ "ran": "2027-01-01",
+ "names": {
+  "22003": "numeric_value_out_of_range"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  setval: value 0 is out of bounds for sequence \"orders_id_seq\" (1..2147483647)",
+    "code": "22003",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": " setval \n--------\n      1\n(1 row)\n\n id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " setval \n--------\n     10\n(1 row)\n\n id \n----\n 11\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "TRUNCATE TABLE\n setval \n--------\n       \n(1 row)\n\n last_value \n------------\n         11\n(1 row)"
+   },
+   {
+    "out": "ERROR:  setval: value 3000000000 is out of bounds for sequence \"orders_id_seq\" (1..2147483647)",
+    "code": "22003",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": "ALTER SEQUENCE\n   setval   \n------------\n 3000000000\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  setval: value 0 is out of bounds for sequence \"orders_id_seq\" (1..2147483647)",
+    "code": "22003",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": " setval \n--------\n      1\n(1 row)\n\n id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " setval \n--------\n     10\n(1 row)\n\n id \n----\n 11\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "TRUNCATE TABLE\n setval \n--------\n       \n(1 row)\n\n last_value \n------------\n         11\n(1 row)"
+   },
+   {
+    "out": "ERROR:  setval: value 3000000000 is out of bounds for sequence \"orders_id_seq\" (1..2147483647)",
+    "code": "22003",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": "ALTER SEQUENCE\n   setval   \n------------\n 3000000000\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  setval: value 0 is out of bounds for sequence \"orders_id_seq\" (1..2147483647)",
+    "code": "22003",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": " setval \n--------\n      1\n(1 row)\n\n id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " setval \n--------\n     10\n(1 row)\n\n id \n----\n 11\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "TRUNCATE TABLE\n setval \n--------\n       \n(1 row)\n\n last_value \n------------\n         11\n(1 row)"
+   },
+   {
+    "out": "ERROR:  setval: value 3000000000 is out of bounds for sequence \"orders_id_seq\" (1..2147483647)",
+    "code": "22003",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": "ALTER SEQUENCE\n   setval   \n------------\n 3000000000\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  setval: value 0 is out of bounds for sequence \"orders_id_seq\" (1..2147483647)",
+    "code": "22003",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": " setval \n--------\n      1\n(1 row)\n\n id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " setval \n--------\n     10\n(1 row)\n\n id \n----\n 11\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "TRUNCATE TABLE\n setval \n--------\n       \n(1 row)\n\n last_value \n------------\n         11\n(1 row)"
+   },
+   {
+    "out": "ERROR:  setval: value 3000000000 is out of bounds for sequence \"orders_id_seq\" (1..2147483647)",
+    "code": "22003",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": "ALTER SEQUENCE\n   setval   \n------------\n 3000000000\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  setval: value 0 is out of bounds for sequence \"orders_id_seq\" (1..2147483647)",
+    "code": "22003",
+    "from": "SetSequence, sequence.c"
+   },
+   {
+    "out": " setval \n--------\n      1\n(1 row)\n\n id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " setval \n--------\n     10\n(1 row)\n\n id \n----\n 11\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "TRUNCATE TABLE\n setval \n--------\n       \n(1 row)\n\n last_value \n------------\n         11\n(1 row)"
+   },
+   {
+    "out": "ERROR:  setval: value 3000000000 is out of bounds for sequence \"orders_id_seq\" (1..2147483647)",
+    "code": "22003",
+    "from": "SetSequence, sequence.c"
+   },
+   {
+    "out": "ALTER SEQUENCE\n   setval   \n------------\n 3000000000\n(1 row)"
+   }
+  ]
+ }
+}

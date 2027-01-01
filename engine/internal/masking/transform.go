@@ -345,6 +345,11 @@ func str(s string) *string { return &s }
 // masking run partway through a table rather than at planning time.
 type emailTransform struct{}
 
+const (
+	emailLocal = 13
+	emailTag   = 4
+)
+
 func (emailTransform) Name() string { return "email" }
 
 func (emailTransform) Describe() string {
@@ -368,7 +373,7 @@ func (emailTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	// real system treats them.
 	normalized := strings.ToLower(strings.TrimSpace(*in))
 	h := prf(sub, normalized)
-	local := base32Encode(h, 13)
+	local := base32Encode(h, emailLocal)
 
 	// A plus tag in the original is kept as a distinct tag rather than
 	// dropped, because plus addressing is often load bearing in a sign up
@@ -377,8 +382,8 @@ func (emailTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	// From the same normalized address as the local part. It was derived from
 	// the address as written, so `Person+Tag@` and `person+tag@` kept one local
 	// part and got two tags, which is two mailboxes where there was one.
-	if plus := strings.IndexByte(normalized, '+'); plus >= 0 && plus < strings.LastIndexByte(normalized, '@') {
-		tag := base32Encode(prf(sub, "tag:"+normalized), 4)
+	if plus := strings.IndexByte(normalized, '+'); !c.shortForm && plus >= 0 && plus < strings.LastIndexByte(normalized, '@') {
+		tag := base32Encode(prf(sub, "tag:"+normalized), emailTag)
 		local += "+" + tag
 	}
 	return str(local + "@" + syntheticDomain), nil
@@ -1284,16 +1289,19 @@ func (ipTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if s == "" {
 		return in, nil
 	}
-	if strings.Contains(s, ":") {
-		// IPv6 documentation prefix from RFC 3849. The first two groups are
-		// fixed by the reservation; the remaining six are derived.
-		b := prfBytes(k.Sub(c), s, 12)
-		return str(fmt.Sprintf("2001:db8:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x",
-			b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11])), nil
+	if !c.shortForm && strings.Contains(s, ":") {
+		return str(fakeIPv6(prfBytes(k.Sub(c), s, 12))), nil
 	}
 	b := prfBytes(k.Sub(c), s, 2)
-	// 192.0.2.0/24 is reserved for documentation and is not routable.
-	return str(fmt.Sprintf("192.0.2.%d", b[0])), nil
+	return str(fakeIPv4(b[0])), nil
+}
+
+func fakeIPv4(last byte) string {
+	return fmt.Sprintf("192.0.2.%d", last)
+}
+
+func fakeIPv6(b []byte) string {
+	return fmt.Sprintf("2001:db8:%x:%x:%x:%x:%x:%x", b[:2], b[2:4], b[4:6], b[6:8], b[8:10], b[10:12])
 }
 
 // Only a known scheme at the start can come from the input.

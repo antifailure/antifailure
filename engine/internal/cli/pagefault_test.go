@@ -123,6 +123,9 @@ func TestMatchedTraffic(t *testing.T) {
 			var counts [2]atomic.Int32
 			site := func(i int) *httptest.Server {
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					// The clock of Windows moves in steps, and an answer inside one step
+					// took no time at all. A sleep ends only after the clock has moved.
+					time.Sleep(time.Millisecond)
 					n := counts[i].Add(1)
 					switch {
 					case mode == "same", mode == "one in ten" && i == 1 && n%10 == 0:

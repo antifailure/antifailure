@@ -1,0 +1,44 @@
+{
+ "hash": "3ea27db024aace46",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error",
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 1"
+   },
+   {
+    "out": "UPDATE 1"
+   },
+   {
+    "out": "ERROR:  source for a multiple-column UPDATE item must be a sub-SELECT or ROW() expression\nLINE 1: UPDATE users SET (city) = ('London') WHERE id = 1;\n                                   ^",
+    "code": "0A000",
+    "from": "transformMultiAssignRef, parse_expr.c"
+   },
+   {
+    "out": "UPDATE 1"
+   },
+   {
+    "out": "ERROR:  number of columns does not match number of values\nLINE 1: UPDATE users SET (name, city) = ('Ada', 'London', 'UK') WHER...\n                                        ^",
+    "code": "42601",
+    "from": "transformMultiAssignRef, parse_expr.c"
+   },
+   {
+    "out": "UPDATE 2\n id | name |  city  \n----+------+--------\n  1 | Ada  | London\n  2 |      | \n(2 rows)"
+   },
+   {
+    "out": "UPDATE 1"
+   }
+  ]
+ }
+}

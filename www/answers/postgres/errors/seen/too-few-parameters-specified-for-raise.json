@@ -1,0 +1,42 @@
+{
+ "hash": "c36b4922b08a47fb",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "ERROR:  too few parameters specified for RAISE\nCONTEXT:  compilation of PL/pgSQL function \"inline_code_block\" near line 3",
+    "code": "42601",
+    "from": "check_raise_parameters, pl_gram.y"
+   },
+   {
+    "out": "NOTICE:  order 42 of user ada is paid\nNOTICE:  a discount of 10%\nDO"
+   },
+   {
+    "out": "NOTICE:  user adas\nDO"
+   },
+   {
+    "out": "ERROR:  too many parameters specified for RAISE\nCONTEXT:  compilation of PL/pgSQL function \"inline_code_block\" near line 3",
+    "code": "42601",
+    "from": "check_raise_parameters, pl_gram.y"
+   },
+   {
+    "out": "ERROR:  too few parameters specified for RAISE\nCONTEXT:  compilation of PL/pgSQL function \"pay\" near line 4",
+    "code": "42601",
+    "from": "check_raise_parameters, pl_gram.y"
+   },
+   {
+    "out": "CREATE FUNCTION"
+   }
+  ]
+ }
+}

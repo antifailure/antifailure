@@ -1,0 +1,92 @@
+{
+ "hash": "b4d9e3f4f7266948",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   null,
+   {
+    "out": "BEGIN\nPREPARE\nUPDATE 1\nPREPARE\nINSERT 0 1\nCOMMIT"
+   },
+   {
+    "out": "INSERT 0 1\n order_id | message \n----------+---------\n        1 | paid\n        1 | done\n(2 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot insert multiple commands into a prepared statement",
+    "code": "42601",
+    "from": "exec_parse_message, postgres.c"
+   },
+   {
+    "out": "BEGIN\nPREPARE\nUPDATE 1\nPREPARE\nINSERT 0 1\nCOMMIT"
+   },
+   {
+    "out": "INSERT 0 1\n order_id | message \n----------+---------\n        1 | paid\n        1 | done\n(2 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot insert multiple commands into a prepared statement",
+    "code": "42601",
+    "from": "exec_parse_message, postgres.c"
+   },
+   {
+    "out": "BEGIN\nPREPARE\nUPDATE 1\nPREPARE\nINSERT 0 1\nCOMMIT"
+   },
+   {
+    "out": "INSERT 0 1\n order_id | message \n----------+---------\n        1 | paid\n        1 | done\n(2 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot insert multiple commands into a prepared statement",
+    "code": "42601",
+    "from": "exec_parse_message, postgres.c"
+   },
+   {
+    "out": "BEGIN\nPREPARE\nUPDATE 1\nPREPARE\nINSERT 0 1\nCOMMIT"
+   },
+   {
+    "out": "INSERT 0 1\n order_id | message \n----------+---------\n        1 | paid\n        1 | done\n(2 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot insert multiple commands into a prepared statement",
+    "code": "42601",
+    "from": "exec_parse_message, postgres.c"
+   },
+   {
+    "out": "BEGIN\nPREPARE\nUPDATE 1\nPREPARE\nINSERT 0 1\nCOMMIT"
+   },
+   {
+    "out": "INSERT 0 1\n order_id | message \n----------+---------\n        1 | paid\n        1 | done\n(2 rows)"
+   }
+  ]
+ }
+}

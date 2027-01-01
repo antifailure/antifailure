@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -10,6 +11,46 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+// The bugs run only when tools/dogfood changes, and once a week. A change to the
+// code that a bug breaks is neither, so without this nobody would hear that the
+// bug can no longer be planted until long after the change was merged.
+func TestEveryPlantedBugStillFitsTheCode(t *testing.T) {
+	// Only the workflow that has just planted a bug says so. A commit cannot.
+	if bug := os.Getenv("PLANTED_BUG"); bug != "" {
+		require.FileExists(t, "planted/"+bug+".patch", "PLANTED_BUG names no planted bug")
+		t.Skipf("%s is planted in this checkout, so the code is not the one the bugs are made for", bug)
+	}
+	files, err := filepath.Glob("planted/*.patch")
+	require.NoError(t, err)
+	require.NotEmpty(t, files, "no planted bug was found, so nothing below was tried")
+	for _, f := range files {
+		cmd := exec.Command("tools/dogfood/plant.sh", "--check", strings.TrimSuffix(filepath.Base(f), ".patch"))
+		cmd.Dir = "../.."
+		if said, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("tools/dogfood/%s: %v\n%s", f, err, said)
+		}
+	}
+	t.Logf("%d planted bugs were tried", len(files))
+}
+
+// Said anywhere else, or as a fixed name, it would switch the test above off.
+func TestOnlyAPlantedRunSaysThatABugIsPlanted(t *testing.T) {
+	files, err := filepath.Glob("../../.github/workflows/*.yml")
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+	var said []string
+	for _, f := range append(files, "../../justfile", "suites/gates.sh", "suites/antifailure.yaml") {
+		body, err := os.ReadFile(f)
+		require.NoError(t, err)
+		for _, line := range strings.Split(string(body), "\n") {
+			if strings.Contains(line, "PLANTED_BUG") {
+				said = append(said, filepath.Base(f)+": "+strings.TrimSpace(line))
+			}
+		}
+	}
+	require.Equal(t, []string{"dogfood-suites.yml: PLANTED_BUG: ${{ inputs.plant }}", "antifailure.yaml: env: [PLANTED_BUG]"}, said)
+}
 
 // A planted bug that no job runs proves nothing and looks as though it does, so
 // the patches, the reasons and the workflow's list have to name the same bugs.

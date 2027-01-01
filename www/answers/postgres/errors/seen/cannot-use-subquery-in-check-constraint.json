@@ -1,0 +1,42 @@
+{
+ "hash": "699e7bdb9ed75edb",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  cannot use subquery in check constraint\nLINE 1: ...E orders (id integer, country text CHECK (country IN (SELECT...\n                                                             ^",
+    "code": "0A000",
+    "from": "transformSubLink, parse_expr.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot use subquery in DEFAULT expression\nLINE 1: ... TABLE tickets (id integer, place integer DEFAULT (SELECT co...\n                                                             ^",
+    "code": "0A000",
+    "from": "transformSubLink, parse_expr.c"
+   },
+   {
+    "out": "ERROR:  cannot use subquery in index predicate\nLINE 1: ...TE INDEX open_orders ON orders (id) WHERE country IN (SELECT...\n                                                             ^",
+    "code": "0A000",
+    "from": "transformSubLink, parse_expr.c"
+   }
+  ]
+ }
+}

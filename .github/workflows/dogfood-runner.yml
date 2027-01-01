@@ -1,0 +1,164 @@
+name: Dogfood runner
+
+# The runner's own tests, run and judged by Antifailure itself. Each part runs what the
+# same part of ci.yml's "runner tests" runs, and tools/dogfood/runner_test.go holds the
+# two together for as long as both exist.
+#
+# ci.yml calls this on every pull request and on main, and its "blocking lane" waits for
+# it, as it does for our other test suites.
+on:
+  workflow_dispatch:
+  # dogfood-proof.yml calls it with a planted bug.
+  workflow_call:
+    inputs:
+      plant:
+        description: The name of a bug in tools/dogfood/planted to put in first.
+        type: string
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-dogfood-runner${{ inputs.plant }}
+  # On main a run that has started finishes and the newest merge waits, as in ci.yml.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  # Git gives up on a crawling download and checkout tries again. The reason and
+  # the numbers are at the top of ci.yml.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
+
+jobs:
+  parts:
+    name: the runner's own tests ${{ matrix.part }}/4
+    runs-on: ubuntu-latest
+    # Above the 30 minutes `af ci` is given, so that it can still write its report.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # With a planted bug one machine runs the one part that has its test.
+        part: ${{ fromJSON(inputs.plant != '' && '["planted"]' || '["1","2","3","4"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # `af ci` reads the history.
+          fetch-depth: 0
+
+      - name: Plant the bug
+        if: inputs.plant != ''
+        env:
+          PLANT: ${{ inputs.plant }}
+        run: tools/dogfood/plant.sh "$PLANT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: runner/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+        working-directory: runner
+
+      - name: Install the browser
+        timeout-minutes: 10
+        run: ../tools/ci/install-browser.sh
+        working-directory: runner
+
+      - name: Which part this is
+        id: part
+        env:
+          PLANT: ${{ inputs.plant }}
+          PART: ${{ matrix.part }}
+        run: |
+          [ -z "$PLANT" ] || PART="$(tools/dogfood/runner-part.sh "$PLANT" 4)"
+          echo "part=$PART" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Build the binary under test
+        run: go build -o bin/af ./engine/cmd/af
+
+      - name: The runner's own tests
+        id: check
+        continue-on-error: ${{ inputs.plant != '' }}
+        env:
+          RUNNER_PART: ${{ steps.part.outputs.part }}/4
+          RUNNER_OUT: ${{ runner.temp }}/runner-out
+        run: |
+          bin/af -C tools/dogfood/runner ci --timeout 30m \
+            --report "$GITHUB_WORKSPACE/dogfood-report.md" \
+            --report-json "$GITHUB_WORKSPACE/dogfood-report.json"
+
+      # The report has the end of it. A test that failed early is only in here.
+      - name: Everything the tests said
+        if: always()
+        run: cat "$RUNNER_TEMP/runner-out/log" || echo "The tests did not start."
+
+      - name: The tests did run, and say the same
+        # A run that skipped them is green too.
+        if: always() && steps.check.outcome == 'success'
+        run: tools/dogfood/engine-ran.sh dogfood-report.json "$RUNNER_TEMP/runner-out" runner-tests
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runner-report${{ inputs.plant && format('-{0}', inputs.plant) }}-${{ matrix.part }}
+          path: |
+            dogfood-report.md
+            dogfood-report.json
+          retention-days: 30
+
+      - name: Keep which files ran
+        if: always() && inputs.plant == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dogfood-runner-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/runner-out/parts
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: The planted bug was caught, and for the right reason
+        if: inputs.plant != ''
+        env:
+          PLANT: ${{ inputs.plant }}
+          OUTCOME: ${{ steps.check.outcome }}
+        run: tools/dogfood/caught.sh "$PLANT" "$OUTCOME"
+
+  # One name for the four parts. It is red when a part is missing, was cut off or left
+  # out a file.
+  runner-suite:
+    name: dogfood, the runner's own tests
+    needs: parts
+    if: ${{ !cancelled() && inputs.plant == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Every part passed
+        run: tools/ci/required.sh
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dogfood-runner-part-*
+          path: ${{ runner.temp }}/parts
+          merge-multiple: true
+
+      - name: Every test file of the runner ran in exactly one part
+        run: node scripts/partscheck.mjs "$REPORTS" test/*.test.ts
+        working-directory: runner
+        env:
+          REPORTS: ${{ runner.temp }}/parts

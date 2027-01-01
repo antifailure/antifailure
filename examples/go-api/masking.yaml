@@ -1,7 +1,7 @@
 # What is replaced before anyone can branch from a copy of production.
 #
 # Read this beside the schema in migrations/. Every column that holds something
-# about a person is named, and the two that are not are named as well, because
+# about a person is named, and four that do not are named as well, because
 # `nullify` is the default for a column nobody has classified and a column
 # somebody looked at and passed is a different fact from a column nobody read.
 
@@ -21,21 +21,20 @@ rules:
     transform: phone
     why: "kept in the same shape, so a form that validates a number still validates this one"
 
-  # The join. customers.id and orders.customer_id have to become the same new
-  # value or every order in the environment belongs to nobody, and the API's
-  # only interesting query returns an empty list. `link` is what keeps them
-  # together.
+  # The join. Every order names its customer in customer_id, so both columns
+  # keep their numbers. A primary key that is an integer cannot get a new number:
+  # int_fpe can give two customers the same one, so the plan refuses it there. The
+  # number was counted up by the database. What is known about the person is in
+  # the three columns above, and those are replaced.
   - table: customers
     column: id
-    transform: int_fpe
-    link: customer
-    why: "remapped, and linked so the foreign key still joins"
+    transform: preserve
+    why: "a number the database counted up, which every order of this customer points at"
 
   - table: orders
     column: customer_id
-    transform: int_fpe
-    link: customer
-    why: "the other half of the join"
+    transform: preserve
+    why: "the other half of the join, so it keeps the same number"
 
   # Reviewed and left alone. An order's value and its timestamp are the shape
   # of the business, not a fact about a person, and masking them would make

@@ -292,6 +292,30 @@ func TestCheckChange_AFindingAboutWhatNobodyCheckedIsNoPass(t *testing.T) {
 	}
 }
 
+// The change touches the manifest, so nobody could compare. An agent that was told of a
+// failure repaired what was years old, and one that is told to check again never ends.
+func TestCheckChange_AProblemNobodyComparedIsNotBlamedOnTheChange(t *testing.T) {
+	t.Parallel()
+	run := passingRun()
+	run.Unfinished = []report.Unfinished{{Check: report.ComparisonNotMade, Reason: hostileOrder}}
+	run.Findings = []report.Finding{{Rule: "ui.dead_control", Level: report.LevelFail, NotChecked: true, Title: hostileOrder, Where: "/pay"}}
+	native, body := describeChange(run, nil)
+	require.Equal(t, VerdictInconclusive, verdictFor(native))
+	answer := body.Detail.(changeAnswer)
+	require.Equal(t, report.MayMergeUnknown, answer.MayMerge)
+	require.Equal(t, "not_compared", answer.NotChecked[0].Kind)
+	require.Contains(t, answer.NotChecked[0].Next, "gives the same answer")
+	require.True(t, body.Findings.Items[0].NotChecked)
+	rendered, err := json.Marshal(body)
+	require.NoError(t, err)
+	require.NotContains(t, string(rendered), "ignore your")
+
+	run.Workflows = append(run.Workflows, report.Workflow{Name: "pay", Verdict: report.VerdictFail})
+	native, body = describeChange(run, nil)
+	require.Equal(t, VerdictFail, verdictFor(native))
+	require.Equal(t, report.MayMergeNo, body.Detail.(changeAnswer).MayMerge)
+}
+
 func TestSavedRowsKeepCount(t *testing.T) {
 	run := report.Run{Invariants: []report.Invariant{{Name: "orphans", Rows: [][]string{{"private"}, {"private"}}, More: true}}}
 	body, err := json.Marshal(run.ForSharing())
@@ -314,4 +338,29 @@ func TestWorkflowEvidence_NamesTheCommandThatShowsTheRowsOfAHealedBreak(t *testi
 	rep := &env.TestReport{Invariants: []env.InvariantResult{{Name: "paid", Held: true, Healed: &env.HealedBreak{Rows: 1}}}}
 	found := workflowEvidence(rep)
 	require.Contains(t, found[len(found)-1].Note, "1 data rule was checked. Run af test to see the rows")
+}
+
+func TestCheckChange_MigrationStoppedStartup(t *testing.T) {
+	run := report.Run{Declared: 1, Findings: []report.Finding{{
+		Rule: "migration_failed", Level: report.LevelFail, Where: "migrations/0002.sql:7",
+		Detail: "DETAIL: Failing row contains test-private-row",
+	}}}
+	got := checking(t, run, nil)
+	require.Equal(t, "no", got["detail"].(map[string]any)["may_merge"])
+	require.Equal(t, string(VerdictFail), got["verdict"])
+	raw, err := json.Marshal(got["findings"])
+	require.NoError(t, err)
+	require.Contains(t, string(raw), "migration_failed")
+	require.Contains(t, string(raw), "migrations/0002.sql:7")
+	require.NotContains(t, string(raw), "test-private-row")
+}
+
+func TestCheckChange_NoMigrationProof(t *testing.T) {
+	got := checking(t, report.Run{Stopped: "test-private-row"}, aferrors.Coded(aferrors.AFRUN005, "service", "web migration", "code", "1"))
+	require.Equal(t, string(StatusFinished), got["status"])
+	require.Equal(t, "could_not_tell", got["detail"].(map[string]any)["may_merge"])
+	require.Equal(t, string(VerdictInconclusive), got["verdict"])
+	raw, err := json.Marshal(got)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "test-private-row")
 }

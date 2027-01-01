@@ -13,6 +13,8 @@ import (
 
 	"golang.org/x/mod/semver"
 	"gopkg.in/yaml.v3"
+
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 )
 
 // A buildpack writes a Dockerfile for a service that does not have one.
@@ -918,8 +920,8 @@ func goBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool) {
 	b.WriteString("FROM gcr.io/distroless/static-debian12:nonroot AS runtime\n")
 	b.WriteString("COPY --from=build /out/app /app\n")
 	if command != "" {
-		// The runtime starts a command through /bin/sh, which this base does
-		// not have. The program is also put under the name the command uses.
+		// A migration can need a shell even when the start command is plain.
+		// The go run wrapper also uses it.
 		b.WriteString("COPY --from=gcr.io/distroless/static-debian12:debug /busybox/busybox /bin/sh\n")
 		b.WriteString("WORKDIR /srv\n")
 		if m := goProgramRe.FindStringSubmatch(command); m != nil {
@@ -1004,11 +1006,7 @@ func rubyBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 // receive the signal that stops the container. A command that genuinely needs
 // a shell gets one, and the tradeoff is noted rather than hidden.
 func shellForm(cmd string) string {
-	cmd = strings.TrimSpace(cmd)
-	if strings.ContainsAny(cmd, "&|;<>$`(){}*?~") {
-		return fmt.Sprintf(`["/bin/sh", "-c", %s]`, quote(cmd))
-	}
-	parts := strings.Fields(cmd)
+	parts := hostshell.ImageCommand(cmd)
 	quoted := make([]string, 0, len(parts))
 	for _, p := range parts {
 		quoted = append(quoted, quote(p))

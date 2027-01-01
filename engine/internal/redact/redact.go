@@ -28,6 +28,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -223,6 +224,9 @@ type Redactor struct {
 	// no lock at all.
 	exact atomic.Pointer[exactSet]
 
+	// words are the values that RegisterWord knows, longest first.
+	words atomic.Pointer[[]string]
+
 	mu sync.Mutex
 	// seen deduplicates registrations, which happen repeatedly as the same
 	// credential is resolved for several services.
@@ -316,6 +320,103 @@ func (r *Redactor) Register(secret string) bool {
 	})
 	r.exact.Store(&exactSet{values: next, filter: newMatcher(next, false)})
 	return true
+}
+
+// minWordLength is the shortest value that RegisterWord takes. A shorter one is as often
+// an ordinary word, such as test.
+const minWordLength = 8
+
+// RegisterWord adds a value that is too short for Register. Only Mark looks for it, and
+// only where it stands as a whole word. It reports whether the value was long enough.
+func (r *Redactor) RegisterWord(secret string) bool {
+	if len(secret) < minWordLength {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var next []string
+	if known := r.words.Load(); known != nil {
+		next = append(next, *known...)
+	}
+	for _, w := range next {
+		if w == secret {
+			return true
+		}
+	}
+	next = append(next, secret)
+	sort.SliceStable(next, func(i, j int) bool { return len(next[i]) > len(next[j]) })
+	r.words.Store(&next)
+	return true
+}
+
+// isWord says that a letter, a digit or an underscore stands at a place in a text.
+func isWord(s string, at int) bool {
+	return at >= 0 && at < len(s) && (s[at] == '_' || s[at] >= '0' && s[at] <= '9' || s[at] >= 'a' && s[at] <= 'z' || s[at] >= 'A' && s[at] <= 'Z')
+}
+
+var libpqPassword = regexp.MustCompile(`(?i)(?:^|\s)password\s*=\s*(?:'((?:[^'\\]|\\.)*)'|(\S+))`)
+
+// PasswordsIn returns the password a connection string holds, as it is written
+// there and as it reads when it is decoded.
+func PasswordsIn(value string) []string {
+	var out []string
+	if u, err := url.Parse(value); err == nil && u.User != nil {
+		if p, ok := u.User.Password(); ok {
+			out = append(out, p)
+		}
+	}
+	if _, rest, ok := strings.Cut(value, "://"); ok {
+		if at := strings.LastIndex(strings.SplitN(rest, "/", 2)[0], "@"); at >= 0 {
+			if _, p, ok := strings.Cut(rest[:at], ":"); ok {
+				out = append(out, p)
+			}
+		}
+	}
+	if m := libpqPassword.FindStringSubmatch(value); m != nil {
+		out = append(out, m[1]+m[2])
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// escaped is a sign written as an escape: \n, \x0a, \u000a, \U0000000a, \012 or %0A, also
+// with the percent sign itself escaped.
+var escaped = regexp.MustCompile(`(?:\\(?:[A-Za-z0-9]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[0-7]{2,3})|%(?:25){0,2}[0-9A-Fa-f]{2})$`)
+
+// EndsInEscape says that a text ends in an escape sign. Its last letter is no part of the
+// word behind it: "\nrosebud" has the word rosebud. In a path such as C:\new nobody can
+// tell, and there the answer is yes too.
+func EndsInEscape(s string) bool {
+	const longest = len(`\U0000000a`)
+	return escaped.MatchString(s[max(0, len(s)-longest):])
+}
+
+// markWords is Mark for the values that stand as whole words.
+func (r *Redactor) markWords(s string, put putter) string {
+	words := r.words.Load()
+	if words == nil {
+		return s
+	}
+	for _, w := range *words {
+		var b strings.Builder
+		last := 0
+		for at := 0; ; {
+			i := strings.Index(s[at:], w)
+			if i < 0 {
+				break
+			}
+			from, to := at+i, at+i+len(w)
+			if (isWord(s, from-1) && isWord(s, from) && !EndsInEscape(s[:from])) || (isWord(s, to-1) && isWord(s, to)) {
+				at = from + 1
+				continue
+			}
+			b.WriteString(s[last:from] + put("", s, from, to))
+			last, at = to, to
+		}
+		b.WriteString(s[last:])
+		s = b.String()
+	}
+	return s
 }
 
 // jsonStringForms returns secret as it reads inside a JSON string, without the
@@ -433,14 +534,56 @@ func (r *Redactor) String(s string) string {
 	return r.applyRules(s)
 }
 
+// Mark is String with another mark. For each secret it asks put what to write in its
+// place: the name of the rule that found it, or an empty one for a registered value,
+// the whole text, and where the secret stands in it. Writing the secret back leaves
+// it as it is, for a caller that knows better than a rule about names. It cuts
+// nothing off, whatever the length.
+//
+// It is for a text that somebody has to go on working with, such as a file that is
+// read by a model, where each secret needs a mark of its own.
+func (r *Redactor) Mark(s string, put func(rule, text string, from, to int) string) string {
+	return r.applyRulesWith(r.MarkKnown(s, put), put)
+}
+
+// MarkKnown is Mark for the registered values alone, so the name of the rule is always
+// empty.
+func (r *Redactor) MarkKnown(s string, put func(rule, text string, from, to int) string) string {
+	if es := r.loadExact(); !es.filter.empty {
+		for _, idx := range es.filter.matchSet(s) {
+			secret := es.values[idx]
+			var b strings.Builder
+			last := 0
+			for {
+				i := strings.Index(s[last:], secret)
+				if i < 0 {
+					break
+				}
+				from := last + i
+				b.WriteString(s[last:from])
+				b.WriteString(put("", s, from, from+len(secret)))
+				last = from + len(secret)
+			}
+			b.WriteString(s[last:])
+			s = b.String()
+		}
+	}
+	return r.markWords(s, put)
+}
+
 // applyRules runs the pattern rules over the whole of s, with no length limit.
 // String calls it after its own truncation and exact pass, and Blob calls it
 // over text of any size. It never splits s into lines, so a rule whose match
 // spans a newline, such as a key name on one line and its value on the next,
 // or a PEM block, is matched as it is written.
-func (r *Redactor) applyRules(s string) string {
+func (r *Redactor) applyRules(s string) string { return r.applyRulesWith(s, nil) }
+
+// putter writes something in the place of a secret. Nil writes the marker.
+type putter = func(rule, text string, from, to int) string
+
+func (r *Redactor) applyRulesWith(s string, put putter) string {
 	for _, i := range r.alwaysRun {
-		s = applyRule(r.rules[i], s)
+		s = applyRule(r.rules[i], s, put)
 	}
 	if r.ruleFilter == nil || r.ruleFilter.empty {
 		return s
@@ -466,7 +609,7 @@ func (r *Redactor) applyRules(s string) string {
 				continue // several literals of the same rule matched
 			}
 			lastRule = ri
-			out := applyRule(r.rules[ri], s)
+			out := applyRule(r.rules[ri], s, put)
 			if out != s {
 				s = out
 				changed = true
@@ -485,14 +628,25 @@ func (r *Redactor) Bytes(b []byte) []byte {
 	return []byte(r.String(string(b)))
 }
 
-func applyRule(rule Rule, s string) string {
-	if rule.Group == 0 {
+func applyRule(rule Rule, s string, put putter) string {
+	if rule.Group == 0 && put == nil {
 		return rule.Pattern.ReplaceAllString(s, Marker)
+	}
+	if rule.Group == 0 {
+		var b strings.Builder
+		last := 0
+		for _, at := range rule.Pattern.FindAllStringIndex(s, -1) {
+			b.WriteString(s[last:at[0]])
+			b.WriteString(put(rule.Name, s, at[0], at[1]))
+			last = at[1]
+		}
+		b.WriteString(s[last:])
+		return b.String()
 	}
 	// Every grouped rule goes through the key test, because any of them can
 	// cross a newline (a key on one line, its value on the next). Matches on
 	// one line take the same path and are replaced exactly as before.
-	return applyGroupRejectingKeys(rule, s)
+	return applyGroupRejectingKeys(rule, s, put)
 }
 
 // isKeyShapedValue reports whether the capture s[vs:ve] of a match that spans a
@@ -610,7 +764,7 @@ func isCredentialByte(c byte) bool {
 // pair it begins is still matched. A value that is followed by a separator and
 // a credential on the same line, as in "id:secret", is replaced whole. Matches
 // on one line are replaced exactly as before.
-func applyGroupRejectingKeys(rule Rule, s string) string {
+func applyGroupRejectingKeys(rule Rule, s string, put putter) string {
 	gi := 2 * rule.Group
 	var b strings.Builder
 	b.Grow(len(s))
@@ -647,7 +801,11 @@ func applyGroupRejectingKeys(rule Rule, s string) string {
 			}
 		}
 		b.WriteString(s[last:vs])
-		b.WriteString(Marker)
+		if put == nil {
+			b.WriteString(Marker)
+		} else {
+			b.WriteString(put(rule.Name, s, vs, ve))
+		}
 		last = ve
 	}
 	b.WriteString(s[last:])

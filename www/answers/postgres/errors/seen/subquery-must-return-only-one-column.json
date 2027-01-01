@@ -1,0 +1,35 @@
+{
+ "hash": "a3b99e5ff578ae5b",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  subquery must return only one column\nLINE 1: SELECT name, (SELECT * FROM orders WHERE customer_id = c.id ...\n                     ^",
+    "code": "42601",
+    "from": "transformSubLink, parse_expr.c"
+   },
+   {
+    "out": " name  | last_total \n-------+------------\n Ada   |         25\n Grace |           \n(2 rows)"
+   },
+   {
+    "out": " name  | id | total \n-------+----+-------\n Ada   | 11 |    25\n Grace |    |      \n(2 rows)"
+   },
+   {
+    "out": " name  |              last_order              \n-------+--------------------------------------\n Ada   | {\"id\":11,\"customer_id\":1,\"total\":25}\n Grace | \n(2 rows)"
+   }
+  ]
+ }
+}

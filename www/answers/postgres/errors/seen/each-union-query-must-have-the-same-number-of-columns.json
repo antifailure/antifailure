@@ -1,0 +1,126 @@
+{
+ "hash": "13de2b411228c747",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 2"
+   },
+   {
+    "out": " id | total \n----+-------\n  1 |    40\n  2 |    25\n  3 |    90\n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  each UNION query must have the same number of columns\nLINE 1: SELECT * FROM orders UNION ALL SELECT * FROM orders_archive ...\n                                              ^",
+    "code": "42601",
+    "from": "transformSetOperationTree, analyze.c"
+   },
+   {
+    "out": " id | total | coupon \n----+-------+--------\n  1 |    40 | \n  2 |    25 | \n  3 |    90 | \n(3 rows)"
+   },
+   {
+    "out": " total \n-------\n    25\n    40\n(2 rows)"
+   },
+   {
+    "out": " total \n-------\n    25\n    25\n    40\n(3 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 2"
+   },
+   {
+    "out": " id | total \n----+-------\n  1 |    40\n  2 |    25\n  3 |    90\n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  each UNION query must have the same number of columns\nLINE 1: SELECT * FROM orders UNION ALL SELECT * FROM orders_archive ...\n                                              ^",
+    "code": "42601",
+    "from": "transformSetOperationTree, analyze.c"
+   },
+   {
+    "out": " id | total | coupon \n----+-------+--------\n  1 |    40 | \n  2 |    25 | \n  3 |    90 | \n(3 rows)"
+   },
+   {
+    "out": " total \n-------\n    25\n    40\n(2 rows)"
+   },
+   {
+    "out": " total \n-------\n    25\n    25\n    40\n(3 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 2"
+   },
+   {
+    "out": " id | total \n----+-------\n  1 |    40\n  2 |    25\n  3 |    90\n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  each UNION query must have the same number of columns\nLINE 1: SELECT * FROM orders UNION ALL SELECT * FROM orders_archive ...\n                                              ^",
+    "code": "42601",
+    "from": "transformSetOperationTree, analyze.c"
+   },
+   {
+    "out": " id | total | coupon \n----+-------+--------\n  1 |    40 | \n  2 |    25 | \n  3 |    90 | \n(3 rows)"
+   },
+   {
+    "out": " total \n-------\n    25\n    40\n(2 rows)"
+   },
+   {
+    "out": " total \n-------\n    25\n    25\n    40\n(3 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 2"
+   },
+   {
+    "out": " id | total \n----+-------\n  1 |    40\n  2 |    25\n  3 |    90\n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  each UNION query must have the same number of columns\nLINE 1: SELECT * FROM orders UNION ALL SELECT * FROM orders_archive ...\n                                              ^",
+    "code": "42601",
+    "from": "transformSetOperationTree, analyze.c"
+   },
+   {
+    "out": " id | total | coupon \n----+-------+--------\n  1 |    40 | \n  2 |    25 | \n  3 |    90 | \n(3 rows)"
+   },
+   {
+    "out": " total \n-------\n    25\n    40\n(2 rows)"
+   },
+   {
+    "out": " total \n-------\n    25\n    25\n    40\n(3 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 2"
+   },
+   {
+    "out": " id | total \n----+-------\n  1 |    40\n  2 |    25\n  3 |    90\n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  each UNION query must have the same number of columns\nLINE 1: SELECT * FROM orders UNION ALL SELECT * FROM orders_archive ...\n                                              ^",
+    "code": "42601",
+    "from": "constructSetOpTargetlist, analyze.c"
+   },
+   {
+    "out": " id | total | coupon \n----+-------+--------\n  1 |    40 | \n  2 |    25 | \n  3 |    90 | \n(3 rows)"
+   },
+   {
+    "out": " total \n-------\n    25\n    40\n(2 rows)"
+   },
+   {
+    "out": " total \n-------\n    25\n    25\n    40\n(3 rows)"
+   }
+  ]
+ }
+}

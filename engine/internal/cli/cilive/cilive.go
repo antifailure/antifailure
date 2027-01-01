@@ -73,6 +73,8 @@ type Finding struct {
 type Report struct {
 	Findings    []Finding           `json:"findings"`
 	PageChanges []report.PageChange `json:"page_changes"`
+	Unfinished  []report.Unfinished `json:"unfinished"`
+	Conclusion  *report.Conclusion  `json:"conclusion"`
 	Notes       []string
 	Workflows   []report.Workflow
 }

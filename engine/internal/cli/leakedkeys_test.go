@@ -129,6 +129,42 @@ func TestCI_ALeakedKeyIsReportedWhenTheEnvironmentCannotStart(t *testing.T) {
 	require.Contains(t, printed, run.Stopped, "the reason the environment stopped is still printed")
 }
 
+// The code reviewer is not shown a file made to hold secrets, because this check reads
+// it. So it has to, when the change brings such a file.
+func TestCI_AKeyInAFileMadeToHoldSecretsIsFoundInAChange(t *testing.T) {
+	dir := t.TempDir()
+	for _, step := range []struct{ name, body string }{
+		{"antifailure.yaml", "version: 1\nname: shop\nchecks:\n  - name: unit\n    command: \"true\"\n"},
+		{".env.production", "A=1\nTOKEN=gh" + "p_" + plantedSecret + "\n"},
+	} {
+		if step.name == "antifailure.yaml" {
+			out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", "main").CombinedOutput()
+			require.NoError(t, err, string(out))
+		} else {
+			out, err := exec.Command("git", "-C", dir, "checkout", "-qb", "change").CombinedOutput()
+			require.NoError(t, err, string(out))
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, step.name), []byte(step.body), 0o600))
+		for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", step.name}} {
+			out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+			require.NoError(t, err, string(out))
+		}
+	}
+	js := filepath.Join(t.TempDir(), "report.json")
+	var out bytes.Buffer
+	code := Execute(context.Background(), []string{"ci", "--report-json", js}, Options{
+		Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
+		Getenv: func(k string) string { return map[string]string{"GITHUB_BASE_REF": "main"}[k] },
+		Clock:  clock.New(), WorkDir: dir,
+	})
+	raw, err := os.ReadFile(js)
+	require.NoError(t, err, out.String())
+	var run report.Run
+	require.NoError(t, json.Unmarshal(raw, &run))
+	require.Equal(t, []string{".env.production:2"}, leaked(run))
+	require.Equal(t, int(aferrors.ExitVerification), code)
+}
+
 // Which files a change touches is read from git, on a real branch: a mark in one
 // of them is a warning that somebody has to look at, and one anywhere else is a
 // note.

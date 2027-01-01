@@ -1,0 +1,50 @@
+{
+ "hash": "b9fc70ef85b13693",
+ "ran": "2027-01-01",
+ "names": {
+  "42703": "undefined_column"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  column \"paid\" does not exist\nLINE 1: SELECT id FROM orders WHERE status = \"paid\";\n                                             ^\nHINT:  Perhaps you meant to reference the column \"orders.id\".",
+    "code": "42703",
+    "from": "errorMissingColumn, parse_relation.c"
+   },
+   {
+    "out": " id \n----\n  1\n(1 row)"
+   },
+   {
+    "out": "ERROR:  column \"createdat\" does not exist\nLINE 1: SELECT createdAt FROM orders;\n               ^\nHINT:  Perhaps you meant to reference the column \"orders.createdAt\".",
+    "code": "42703",
+    "from": "errorMissingColumn, parse_relation.c"
+   },
+   {
+    "out": " createdAt  \n------------\n 2026-01-10\n 2026-02-11\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  column o.statsu does not exist\nLINE 1: SELECT o.statsu FROM orders o;\n               ^\nHINT:  Perhaps you meant to reference the column \"o.status\".",
+    "code": "42703",
+    "from": "errorMissingColumn, parse_relation.c"
+   },
+   {
+    "out": "ERROR:  column \"total\" does not exist\nLINE 1: ...ECT id, price * amount AS total FROM orders WHERE total > 10...\n                                                             ^",
+    "code": "42703",
+    "from": "errorMissingColumn, parse_relation.c"
+   },
+   {
+    "out": " id | total \n----+-------\n  1 |    15\n(1 row)"
+   }
+  ]
+ }
+}

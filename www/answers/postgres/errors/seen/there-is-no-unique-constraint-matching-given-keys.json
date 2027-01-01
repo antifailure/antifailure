@@ -1,0 +1,57 @@
+{
+ "hash": "b24f5086796bf604",
+ "ran": "2027-01-01",
+ "names": {
+  "42704": "undefined_object",
+  "42830": "invalid_foreign_key"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2\nSELECT 2\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  there is no unique constraint matching given keys for referenced table \"users\"",
+    "code": "42830",
+    "from": "transformFkeyCheckAttrs, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  there is no primary key for referenced table \"users\"",
+    "code": "42704",
+    "from": "transformFkeyGetPrimaryKey, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "CREATE INDEX"
+   },
+   {
+    "out": "ERROR:  there is no unique constraint matching given keys for referenced table \"users\"",
+    "code": "42830",
+    "from": "transformFkeyCheckAttrs, tablecmds.c"
+   },
+   {
+    "out": "CREATE INDEX\nALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  there is no unique constraint matching given keys for referenced table \"invoices\"",
+    "code": "42830",
+    "from": "transformFkeyCheckAttrs, tablecmds.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   }
+  ]
+ }
+}

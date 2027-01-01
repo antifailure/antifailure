@@ -1,0 +1,176 @@
+{
+ "hash": "0c75e9a9e56798d4",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  multiple LIMIT clauses not allowed\nLINE 1: ...SELECT * FROM products ORDER BY price DESC LIMIT 3) LIMIT 1;\n                                                                     ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " id | name | price \n----+------+-------\n  3 | Desk |   250\n(1 row)"
+   },
+   {
+    "out": "ERROR:  multiple ORDER BY clauses not allowed\nLINE 1: ... * FROM products ORDER BY price DESC LIMIT 3) ORDER BY name;\n                                                                  ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " id | name  | price \n----+-------+-------\n  2 | Chair |    90\n  3 | Desk  |   250\n  4 | Shelf |    60\n(3 rows)"
+   },
+   {
+    "out": " id | name  | price \n----+-------+-------\n  2 | Chair |    90\n  3 | Desk  |   250\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  multiple WITH clauses not allowed\nLINE 1: WITH cheap AS (SELECT * FROM products WHERE price < 100)\n        ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " name  \n-------\n Chair\n Lamp\n Shelf\n(3 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  multiple LIMIT clauses not allowed\nLINE 1: ...SELECT * FROM products ORDER BY price DESC LIMIT 3) LIMIT 1;\n                                                                     ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " id | name | price \n----+------+-------\n  3 | Desk |   250\n(1 row)"
+   },
+   {
+    "out": "ERROR:  multiple ORDER BY clauses not allowed\nLINE 1: ... * FROM products ORDER BY price DESC LIMIT 3) ORDER BY name;\n                                                                  ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " id | name  | price \n----+-------+-------\n  2 | Chair |    90\n  3 | Desk  |   250\n  4 | Shelf |    60\n(3 rows)"
+   },
+   {
+    "out": " id | name  | price \n----+-------+-------\n  2 | Chair |    90\n  3 | Desk  |   250\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  multiple WITH clauses not allowed\nLINE 1: WITH cheap AS (SELECT * FROM products WHERE price < 100)\n        ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " name  \n-------\n Chair\n Lamp\n Shelf\n(3 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  multiple LIMIT clauses not allowed\nLINE 1: ...SELECT * FROM products ORDER BY price DESC LIMIT 3) LIMIT 1;\n                                                                     ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " id | name | price \n----+------+-------\n  3 | Desk |   250\n(1 row)"
+   },
+   {
+    "out": "ERROR:  multiple ORDER BY clauses not allowed\nLINE 1: ... * FROM products ORDER BY price DESC LIMIT 3) ORDER BY name;\n                                                                  ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " id | name  | price \n----+-------+-------\n  2 | Chair |    90\n  3 | Desk  |   250\n  4 | Shelf |    60\n(3 rows)"
+   },
+   {
+    "out": " id | name  | price \n----+-------+-------\n  2 | Chair |    90\n  3 | Desk  |   250\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  multiple WITH clauses not allowed\nLINE 1: WITH cheap AS (SELECT * FROM products WHERE price < 100)\n        ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " name  \n-------\n Chair\n Lamp\n Shelf\n(3 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  multiple LIMIT clauses not allowed\nLINE 1: ...SELECT * FROM products ORDER BY price DESC LIMIT 3) LIMIT 1;\n                                                               ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " id | name | price \n----+------+-------\n  3 | Desk |   250\n(1 row)"
+   },
+   {
+    "out": "ERROR:  multiple ORDER BY clauses not allowed\nLINE 1: ... * FROM products ORDER BY price DESC LIMIT 3) ORDER BY name;\n                                                                  ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " id | name  | price \n----+-------+-------\n  2 | Chair |    90\n  3 | Desk  |   250\n  4 | Shelf |    60\n(3 rows)"
+   },
+   {
+    "out": " id | name  | price \n----+-------+-------\n  2 | Chair |    90\n  3 | Desk  |   250\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  multiple WITH clauses not allowed\nLINE 1: WITH cheap AS (SELECT * FROM products WHERE price < 100)\n        ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " name  \n-------\n Chair\n Lamp\n Shelf\n(3 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  multiple LIMIT clauses not allowed\nLINE 1: ...SELECT * FROM products ORDER BY price DESC LIMIT 3) LIMIT 1;\n                                                               ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " id | name | price \n----+------+-------\n  3 | Desk |   250\n(1 row)"
+   },
+   {
+    "out": "ERROR:  multiple ORDER BY clauses not allowed\nLINE 1: ... * FROM products ORDER BY price DESC LIMIT 3) ORDER BY name;\n                                                                  ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " id | name  | price \n----+-------+-------\n  2 | Chair |    90\n  3 | Desk  |   250\n  4 | Shelf |    60\n(3 rows)"
+   },
+   {
+    "out": " id | name  | price \n----+-------+-------\n  2 | Chair |    90\n  3 | Desk  |   250\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  multiple WITH clauses not allowed\nLINE 1: WITH cheap AS (SELECT * FROM products WHERE price < 100)\n        ^",
+    "code": "42601",
+    "from": "insertSelectOptions, gram.y"
+   },
+   {
+    "out": " name  \n-------\n Chair\n Lamp\n Shelf\n(3 rows)"
+   }
+  ]
+ }
+}

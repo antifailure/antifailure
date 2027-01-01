@@ -1,0 +1,40 @@
+{
+ "hash": "8115ee7ad0f67668",
+ "ran": "2027-01-01",
+ "names": {
+  "55000": "object_not_in_prerequisite_state"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 6"
+   },
+   {
+    "out": "BEGIN\nDECLARE CURSOR\n id | user_id \n----+---------\n  1 |       2\n  2 |       1\n(2 rows)\n\nERROR:  cursor can only scan forward\nHINT:  Declare it with SCROLL option to enable backward scan.",
+    "code": "55000",
+    "from": "PortalRunSelect, pquery.c"
+   },
+   {
+    "out": "ROLLBACK\nBEGIN\nDECLARE CURSOR\n id | user_id \n----+---------\n  1 |       2\n  2 |       1\n(2 rows)\n\n id | user_id \n----+---------\n  1 |       2\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "BEGIN\nDECLARE CURSOR\n id \n----\n  1\n  2\n(2 rows)\n\n id \n----\n  1\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "BEGIN\nDECLARE CURSOR\n id | name  \n----+-------\n  1 | Grace\n  2 | Ada\n(2 rows)\n\nERROR:  cursor can only scan forward\nHINT:  Declare it with SCROLL option to enable backward scan.",
+    "code": "55000",
+    "from": "PortalRunSelect, pquery.c"
+   },
+   {
+    "out": "ROLLBACK"
+   }
+  ]
+ }
+}

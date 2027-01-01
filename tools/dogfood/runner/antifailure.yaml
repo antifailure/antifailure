@@ -1,0 +1,23 @@
+# The runner's own tests, as a check that Antifailure runs.
+#
+# dogfood-runner.yml runs it four times side by side, each with another quarter of the
+# work, the way ci.yml's "runner tests" does:
+#
+#   RUNNER_PART=1/4 RUNNER_OUT=/tmp/runner-out bin/af -C tools/dogfood/runner ci
+#
+# No services, so no environment comes up. The tests start what they need.
+version: 1
+name: antifailure-runner-tests
+
+checks:
+  - name: runner-tests
+    description: The runner's own tests pass.
+    command: ./runner.sh
+    # A quarter of them takes about 14 minutes.
+    timeout: 25m
+    env: [RUNNER_PART, RUNNER_OUT]
+
+# A pull request from a fork runs too, for the reasons given at fork_policy in the
+# manifest at the root. The two change together.
+github:
+  fork_policy: always

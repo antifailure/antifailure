@@ -1,0 +1,40 @@
+{
+ "hash": "45a9582bb0dd24f5",
+ "ran": "2027-01-01",
+ "names": {
+  "42P16": "invalid_table_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  multiple primary keys for table \"products\" are not allowed",
+    "code": "42P16",
+    "from": "index_check_primary_key, index.c"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ERROR:  multiple primary keys for table \"order_lines\" are not allowed\nLINE 3:   line     integer PRIMARY KEY\n                           ^",
+    "code": "42P16",
+    "from": "transformIndexConstraint, parse_utilcmd.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "BEGIN\nALTER TABLE\nALTER TABLE\nALTER TABLE\nALTER TABLE\nCOMMIT"
+   }
+  ]
+ }
+}

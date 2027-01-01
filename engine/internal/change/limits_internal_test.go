@@ -122,9 +122,9 @@ func TestAFileOfEmptyLinesIsTooLarge(t *testing.T) {
 	require.True(t, files[len(files)-1].TooLarge, "and so they are in all files together")
 
 	wide := append([]byte{0xff, 0xfe}, bytes.Repeat([]byte("\n\x00"), MaxFileLines-1)...)
-	_, ok := textOf("a.ps1", wide)
+	_, ok := TextOf("a.ps1", wide)
 	require.True(t, ok)
-	_, ok = textOf("a.ps1", append(wide, '\n', 0))
+	_, ok = TextOf("a.ps1", append(wide, '\n', 0))
 	require.False(t, ok, "the text of Windows")
 
 	r := newRepo(t)

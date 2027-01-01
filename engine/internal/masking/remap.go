@@ -87,13 +87,18 @@ func (t stringRemapTransform) Apply(k *Key, c Column, in *string) (*string, erro
 	}
 	sub := k.Sub(c)
 	if t.shape {
-		if out, ok := safeShape(sub, *in); ok {
+		if out, ok := safeShape(sub, *in, c.codePrefix); ok {
 			return str(out), nil
 		}
 		// Always use string_remap's short replacement here, even for a long
 		// outlier. Its punctuation or script could identify the original.
 		// Every code has a digit. This alphabet has none.
-		return str(remapLetters(newPRFStream(sub, *in))), nil
+		stream := newPRFStream(sub, *in)
+		out := remapLetters(stream)
+		for c.codePrefix != "" && strings.HasPrefix(out, strings.ToLower(c.codePrefix)) {
+			out = remapLetters(stream)
+		}
+		return str(out), nil
 	}
 	runes := []rune(*in)
 	choice := 0.0

@@ -610,6 +610,9 @@ type PendingResource struct {
 	// Unproven says that it stays only because nobody can tell who made it. It may be
 	// somebody else's.
 	Unproven bool
+	// Sessions says that it is a database that can still hold the sessions of real
+	// people. It counts against the run, whoever made it, and a person has to delete it.
+	Sessions bool
 }
 
 // LogReader is implemented by a runtime that can return a service's output.

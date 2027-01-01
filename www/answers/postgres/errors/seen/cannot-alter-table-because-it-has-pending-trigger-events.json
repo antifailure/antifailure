@@ -1,0 +1,38 @@
+{
+ "hash": "07d4542935c62ef0",
+ "ran": "2027-01-01",
+ "names": {
+  "55006": "object_in_use"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nUPDATE 1\nINSERT 0 1\nERROR:  cannot ALTER TABLE \"orders\" because it has pending trigger events",
+    "code": "55006",
+    "from": "CheckTableNotInUse, tablecmds.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "BEGIN\nINSERT 0 1\nSET CONSTRAINTS\nALTER TABLE\nCOMMIT"
+   },
+   {
+    "out": "UPDATE 1\nALTER TABLE"
+   },
+   {
+    "out": "BEGIN\nUPDATE 0\nALTER TABLE\nCOMMIT"
+   }
+  ]
+ }
+}

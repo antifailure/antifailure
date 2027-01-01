@@ -1,0 +1,163 @@
+{
+ "sql": [
+  "",
+  "BEGIN;\nALTER TABLE orders ADD CONSTRAINT quantity_positive CHECK (quantity > 0) NOT VALID;\nALTER TABLE orders VALIDATE CONSTRAINT quantity_positive;\nCOMMIT;"
+ ],
+ "runs": [
+  {
+   "version": 15,
+   "rows": 10000000,
+   "full": "15.20",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 46816,
+     "ms": 901.2,
+     "readMs": 900.7,
+     "writeMs": 900.7,
+     "output": "BEGIN\nTime: 0.129 ms\nALTER TABLE\nTime: 1.122 ms\nALTER TABLE\nTime: 899.770 ms\nCOMMIT\nTime: 0.186 ms"
+    }
+   ]
+  },
+  {
+   "version": 16,
+   "rows": 10000000,
+   "full": "16.16",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 45160,
+     "ms": 864.4,
+     "readMs": 863.8,
+     "writeMs": 863.8,
+     "output": "BEGIN\nTime: 0.151 ms\nALTER TABLE\nTime: 1.132 ms\nALTER TABLE\nTime: 862.908 ms\nCOMMIT\nTime: 0.193 ms"
+    }
+   ]
+  },
+  {
+   "version": 17,
+   "rows": 10000000,
+   "full": "17.12",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 70440,
+     "ms": 834.6,
+     "readMs": 834,
+     "writeMs": 834,
+     "output": "BEGIN\nTime: 0.130 ms\nALTER TABLE\nTime: 1.081 ms\nALTER TABLE\nTime: 833.166 ms\nCOMMIT\nTime: 0.178 ms"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 1000000,
+   "full": "18.7",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 177782784,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 70856,
+     "ms": 73.3,
+     "readMs": 72.8,
+     "writeMs": 72.6,
+     "output": "BEGIN\nTime: 0.119 ms\nALTER TABLE\nTime: 1.144 ms\nALTER TABLE\nTime: 71.752 ms\nCOMMIT\nTime: 0.272 ms"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 1000000,
+   "disk": true,
+   "full": "18.7",
+   "measured": "2027-01-01",
+   "machine": "4 of 16 cores of an Azure Standard_D16ps_v6, Premium SSD",
+   "tableBytes": 177782784,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 70880,
+     "ms": 74.3,
+     "readMs": 73.8,
+     "writeMs": 74.7,
+     "output": "BEGIN\nTime: 0.118 ms\nALTER TABLE\nTime: 1.698 ms\nALTER TABLE\nTime: 69.674 ms\nCOMMIT\nTime: 2.788 ms"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 10000000,
+   "full": "18.7",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 70880,
+     "ms": 600.9,
+     "readMs": 600.2,
+     "writeMs": 600.3,
+     "output": "BEGIN\nTime: 0.128 ms\nALTER TABLE\nTime: 1.170 ms\nALTER TABLE\nTime: 599.448 ms\nCOMMIT\nTime: 0.162 ms"
+    }
+   ]
+  },
+  {
+   "version": 19,
+   "rows": 10000000,
+   "full": "19.0",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 68184,
+     "ms": 568.6,
+     "readMs": 567.8,
+     "writeMs": 567.9,
+     "output": "BEGIN\nTime: 0.134 ms\nALTER TABLE\nTime: 1.099 ms\nALTER TABLE\nTime: 567.162 ms\nCOMMIT\nTime: 0.184 ms"
+    }
+   ]
+  }
+ ]
+}

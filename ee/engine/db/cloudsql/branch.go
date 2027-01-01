@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/antifailure/antifailure/ee/engine/db/managed/tagged"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
@@ -212,7 +213,7 @@ func (p *Provider) Branch(ctx context.Context, version string, envID string) (br
 	// So a branch would be reachable with production's database credential
 	// until this runs, and that is exactly what this provider exists to
 	// prevent. Setting it is not a convenience.
-	if _, err := p.prepareCredentials(ctx, name); err != nil {
+	if _, err := p.prepareCredentials(ctx, name, nil); err != nil {
 		return provider.Branch{}, err
 	}
 
@@ -317,12 +318,6 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provi
 	return p.secureConnString(ctx, in, usr, password, db)
 }
 
-// adminURL is the connection string the masking and verification hooks are
-// given for a golden.
-func (p *Provider) adminURL(ctx context.Context, name string) (secret.Value, error) {
-	return p.prepareCredentials(ctx, name)
-}
-
 // primaryAddress picks the address a client should use.
 //
 // PRIMARY before PRIVATE before anything else, and the order is not arbitrary:
@@ -346,6 +341,17 @@ func primaryAddress(in *instance) string {
 		}
 	}
 	return ""
+}
+
+// BranchByRef implements provider.BranchFinder.
+func (p *Provider) BranchByRef(ctx context.Context, b provider.Branch, _ string) (provider.BranchState, error) {
+	return tagged.BranchByRef(ctx, b, "the project "+p.opts.Project, func(ctx context.Context, name string) (bool, error) {
+		_, err := p.api.getInstance(ctx, name)
+		if notFound(err) {
+			return false, nil
+		}
+		return err == nil, err
+	}, p.Inventory)
 }
 
 // Inventory lists everything this provider currently holds.

@@ -17,7 +17,7 @@ import (
 // The generators, the lint job, the website, the control plane and the security
 // checks read files under www/ or were not approved, so they always run.
 var leftOut = map[string]map[string][]string{
-	"ci.yml":            {"engine": {"engine-live", "engine-tests"}},
+	"ci.yml":            {"engine": {"engine-live", "engine-tests", "own-engine-tests"}},
 	"windows-tests.yml": {"engine": {"engine-tests"}, "runner": {"runner-tests"}},
 }
 
@@ -34,12 +34,15 @@ func TestOnlyTheApprovedJobsAreLeftOutAndACheckAnswersForEach(t *testing.T) {
 		require.NoError(t, err)
 		var workflow struct {
 			Jobs map[string]struct {
-				Name  string    `yaml:"name"`
-				Needs yaml.Node `yaml:"needs"`
-				If    string    `yaml:"if"`
-				Steps []struct {
-					Run string            `yaml:"run"`
-					Env map[string]string `yaml:"env"`
+				Name    string            `yaml:"name"`
+				Needs   yaml.Node         `yaml:"needs"`
+				If      string            `yaml:"if"`
+				Outputs map[string]string `yaml:"outputs"`
+				Steps   []struct {
+					ID   string            `yaml:"id"`
+					Uses string            `yaml:"uses"`
+					Run  string            `yaml:"run"`
+					Env  map[string]string `yaml:"env"`
 				} `yaml:"steps"`
 			} `yaml:"jobs"`
 		}
@@ -49,6 +52,14 @@ func TestOnlyTheApprovedJobsAreLeftOutAndACheckAnswersForEach(t *testing.T) {
 		if merged {
 			require.Contains(t, string(body), "github.event_name == 'push' && github.sha || github.ref", "one merge must not replace the tests of another")
 		}
+		// The answer is the action's and nobody else's. A fixed website-only here would
+		// leave the engine's tests out of every change, and every check would be green.
+		changes := workflow.Jobs["changes"]
+		require.Equal(t, map[string]string{"answer": "${{ steps.website.outputs.answer }}"}, changes.Outputs, file)
+		require.Len(t, changes.Steps, 2, "%s: only the checkout and the action", file)
+		require.True(t, strings.HasPrefix(changes.Steps[0].Uses, "actions/checkout@"), file)
+		require.Equal(t, "website", changes.Steps[1].ID, file)
+		require.Equal(t, "./.github/actions/website-only", changes.Steps[1].Uses, file)
 		var want, got []string
 		for _, jobs := range checks {
 			want = append(want, jobs...)
@@ -98,8 +109,12 @@ func decideStep(t *testing.T) (script string, env map[string]string) {
 	body, err := os.ReadFile(filepath.Join("..", "..", ".github", "actions", "website-only", "action.yml"))
 	require.NoError(t, err)
 	var action struct {
+		Outputs map[string]struct {
+			Value string `yaml:"value"`
+		} `yaml:"outputs"`
 		Runs struct {
 			Steps []struct {
+				ID  string            `yaml:"id"`
 				Run string            `yaml:"run"`
 				Env map[string]string `yaml:"env"`
 			} `yaml:"steps"`
@@ -107,6 +122,8 @@ func decideStep(t *testing.T) (script string, env map[string]string) {
 	}
 	require.NoError(t, yaml.Unmarshal(body, &action))
 	require.Len(t, action.Runs.Steps, 1)
+	require.Equal(t, "decide", action.Runs.Steps[0].ID)
+	require.Equal(t, "${{ steps.decide.outputs.answer }}", action.Outputs["answer"].Value)
 	require.NotContains(t, action.Runs.Steps[0].Run, "${{")
 	return action.Runs.Steps[0].Run, action.Runs.Steps[0].Env
 }

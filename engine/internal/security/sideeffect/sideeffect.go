@@ -376,5 +376,13 @@ func (f *family) Probe(_ context.Context, in security.Input) ([]report.Finding, 
 	if baseOK {
 		base = Classify(baseline.Decisions, baseline.Messages)
 	}
-	return Detect(head, base, baseOK, in.Policy), nil
+	found := Detect(head, base, baseOK, in.Policy)
+	// What was read still counts, and what was not is no zero.
+	switch {
+	case decisions == nil:
+		return found, fmt.Errorf("the calls this run made could not be read, so they were not counted")
+	case messages == nil:
+		return found, fmt.Errorf("the messages this run sent could not be read, so they were not counted")
+	}
+	return found, nil
 }

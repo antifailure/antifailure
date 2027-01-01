@@ -52,5 +52,5 @@ func (overWidthProbe) Sample(ctx context.Context, table Table, col ColumnInfo, n
 }
 
 func TestNumberedCodeDefaultsVersion(t *testing.T) {
-	require.Equal(t, 5, DefaultsVersion)
+	require.Equal(t, 9, DefaultsVersion)
 }

@@ -71,7 +71,7 @@ func TestPersonasSignInSessionDraft_WithSupabaseProject(t *testing.T) {
 			res := run(t, "repo", tc.files)
 
 			require.NotEmpty(t, res.Draft.Personas, "no personas were drafted")
-			for _, p := range res.Draft.Personas {
+			for _, p := range ownerAndMember(t, res.Draft) {
 				require.Equal(t, tc.wantLogin, p.Login, "persona %q", p.Name)
 				require.Equal(t, tc.wantSession, p.SessionStorage, "persona %q session_storage", p.Name)
 				require.Equal(t, tc.wantSignInPath, p.SignInPath, "persona %q sign_in_path", p.Name)
@@ -132,7 +132,7 @@ func TestPersonasSignInEmailCodeDraft_NoSupabaseProject(t *testing.T) {
 			res := run(t, "repo", tc.files)
 
 			require.NotEmpty(t, res.Draft.Personas, "no personas were drafted")
-			for _, p := range res.Draft.Personas {
+			for _, p := range ownerAndMember(t, res.Draft) {
 				require.Equal(t, tc.wantLogin, p.Login, "persona %q", p.Name)
 				require.Equal(t, tc.wantSession, p.SessionStorage, "persona %q session_storage", p.Name)
 				require.Equal(t, tc.wantSignInPath, p.SignInPath, "persona %q sign_in_path", p.Name)
@@ -165,7 +165,7 @@ func TestPersonasSignInSessionDraft_RequiresEmailCodeSignIn(t *testing.T) {
 	res := run(t, "repo", files)
 
 	require.NotEmpty(t, res.Draft.Personas, "no personas were drafted")
-	for _, p := range res.Draft.Personas {
+	for _, p := range ownerAndMember(t, res.Draft) {
 		// Should be LoginPassword, not LoginSession, because there's no email code sign in
 		require.Equal(t, schema.LoginPassword, p.Login, "persona %q should be password not session", p.Name)
 		require.Empty(t, p.SessionStorage, "persona %q session_storage should be empty for password login", p.Name)
@@ -196,7 +196,7 @@ func TestPersonasSignInSessionDraft_SMSOTPNotSession(t *testing.T) {
 	res := run(t, "repo", files)
 
 	require.NotEmpty(t, res.Draft.Personas, "no personas were drafted")
-	for _, p := range res.Draft.Personas {
+	for _, p := range ownerAndMember(t, res.Draft) {
 		// SMS OTP should not trigger session draft; it falls through to password/none
 		// Since there's a UI (login page) and framework, it should be LoginPassword
 		require.Equal(t, schema.LoginPassword, p.Login, "persona %q should be password for SMS OTP", p.Name)

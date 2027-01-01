@@ -254,7 +254,7 @@ func noContainers(context.Context, client.ContainerListOptions) (client.Containe
 	return client.ContainerListResult{}, nil
 }
 
-func TestPortAllocator_SkipsStoppedAndCreatedContainers(t *testing.T) {
+func TestPortAllocator_SkipsThePortsOfOurContainers(t *testing.T) {
 	t.Parallel()
 	next := func(a *dockerutil.PortAllocator) int {
 		t.Helper()
@@ -264,7 +264,7 @@ func TestPortAllocator_SkipsStoppedAndCreatedContainers(t *testing.T) {
 	}
 	// Pick ports the listen probe alone would hand out.
 	probe := dockerutil.NewPortAllocator(22000, noContainers)
-	stopped, created, running := next(probe), next(probe), next(probe)
+	stopped, created, running, foreign := next(probe), next(probe), next(probe), next(probe)
 	labels := func(port int) map[string]string {
 		l := dockerutil.Managed(dockerutil.KindBranch, "other-env", epoch)
 		l[dockerutil.LabelHostPort] = strconv.Itoa(port)
@@ -275,7 +275,7 @@ func TestPortAllocator_SkipsStoppedAndCreatedContainers(t *testing.T) {
 		{State: "exited", Labels: map[string]string{dockerutil.LabelManaged: "true", dockerutil.LabelHostPort: "bad port"}},
 		{State: "created", Labels: labels(created)},
 		{State: "running", Labels: labels(running)},
-		{State: "exited", Labels: map[string]string{dockerutil.LabelHostPort: strconv.Itoa(running)}},
+		{State: "exited", Labels: map[string]string{dockerutil.LabelHostPort: strconv.Itoa(foreign)}},
 	}
 	calls := 0
 	a := dockerutil.NewPortAllocator(stopped, func(_ context.Context, opts client.ContainerListOptions) (client.ContainerListResult, error) {
@@ -284,11 +284,19 @@ func TestPortAllocator_SkipsStoppedAndCreatedContainers(t *testing.T) {
 		require.Equal(t, dockerutil.Filter(), opts.Filters)
 		return client.ContainerListResult{Items: items}, nil
 	})
-	require.Equal(t, running, next(a), "the listen probe covers running containers")
+	// Nobody listens on the running one's port here, as when it stops right after
+	// the list. It is a stop for a moment, and it needs its port again.
+	require.Equal(t, foreign, next(a), "a container that is not ours says nothing")
 	require.Equal(t, 1, calls, "one list covers the whole search")
+	own, err := a.Prefer(t.Context(), running)
+	require.NoError(t, err)
+	require.Equal(t, running, own, "a caller that replaces its own running container keeps the port")
+	other, err := a.Prefer(t.Context(), created)
+	require.NoError(t, err)
+	require.Greater(t, other, foreign, "and nobody is given the port of a stopped one")
 	items = nil
 	require.Equal(t, stopped, next(a), "the port is free once the container is removed")
-	require.Equal(t, 2, calls)
+	require.Equal(t, 4, calls)
 }
 
 func TestPortAllocator_AFailedListFallsBackToTheListenProbe(t *testing.T) {

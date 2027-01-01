@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,4 +84,44 @@ func TestRemoveOldGoldens_NamesADatastoreThatDoesNotAnswer(t *testing.T) {
 	require.Equal(t, []string{"gv_20260830044013125432_74234e98"}, got.ConfirmWith)
 	require.Equal(t, []string{"visits"}, got.NotLookedAt)
 	require.Contains(t, got.Note, "could not be looked at: visits")
+}
+
+// lockedCopies makes a masked copy that nobody can branch, so it cannot be published.
+type lockedCopies struct{ oldCopies }
+
+func (d lockedCopies) Open(context.Context, extension.DatabaseConfig) (provider.Database, error) {
+	return d, nil
+}
+
+func (lockedCopies) RefreshGolden(context.Context, provider.GoldenSpec) (provider.GoldenVersion, error) {
+	return provider.GoldenVersion{ID: "gv_20260830044013125431_74234e98", Verified: true, Attestation: "{}"}, nil
+}
+
+func (lockedCopies) Branch(context.Context, string, string) (provider.Branch, error) {
+	return provider.Branch{}, errors.New("its sessions could not be removed")
+}
+
+// The refresh worked and the publishing was refused. An agent is told both, or it sends
+// somebody to download a copy that is not there.
+func TestPrepareGolden_SaysThatTheCopyWasNotPublished(t *testing.T) {
+	shipped := extension.Default
+	extension.Default = extension.NewRegistry()
+	t.Cleanup(func() { extension.Default = shipped })
+	extension.Default.AddDatabaseProvider(lockedCopies{oldCopies{fakes.NewInMemoryDatabase()}})
+	home, root := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "antifailure.yaml"), []byte("version: 1\nname: shop\n"), 0o600))
+	f := &orchestratorFactory{
+		project: &Project{ID: "shop", Root: root, Manifest: &schema.Manifest{Name: "shop", Database: &schema.Database{
+			Provider: "test-old-copies", Version: 17, Golden: &schema.Golden{Storage: "local", StorageURL: t.TempDir()}}}},
+		cfg: Config{Clock: clock.New(), Log: io.Discard, Getenv: func(string) string { return "" }, RefuseFork: noFork},
+	}
+	outcome, err := f.prepare(t.Context(), "refresh", "")
+	require.NoError(t, err)
+	require.Empty(t, outcome.Published)
+	body := goldenBody(outcome)
+	require.Contains(t, body.Detail.(goldenDoc).PublishError, "its sessions could not be removed")
+	require.Contains(t, body.Summary, "It was NOT published to the store")
+	require.NotContains(t, goldenBody(goldenOutcome{Action: "refresh", Verified: true}).Summary, "NOT published")
 }

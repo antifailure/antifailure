@@ -157,14 +157,17 @@ rather than uploaded. A video or a trace may be at most 64 MiB and a screenshot
 8 MiB. The control plane checks the declared type against the file's own first
 bytes, and the SHA-256 against the body it received.
 
-**Where they are kept.** In the control plane's own Postgres database, in an
+**Where they are kept.** By default, in the control plane's own Postgres database, in an
 `artifact_chunks` table, so a database backup holds them too. The table is under
 the same row-level security as every tenant table. The installation operator's
 read role, `antifailure_admin`, is granted read on every table by default and
 has that grant revoked on this one: it can read that an artifact exists, its
-size and its hash, and not its contents. The code reads and writes through a store interface named by a
-`backend` column on each artifact, so a later object-store backend changes where
-the bytes are and not who may read them.
+size and its hash, and not its contents.
+
+With `AF_ARTIFACT_DIR` set, new recordings go to a directory outside the
+database. Restrict access to the share and its backups. Anyone with file
+access can read recordings without going through the console. Deleting an
+organization removes its files. Copies in backups remain until they expire.
 
 **How long.** 30 days unless the organization chooses between 1 and 365. The
 expiry is computed by the database's clock when the file is stored, so a change
@@ -373,6 +376,25 @@ outbound request: the host as your manifest writes it, the names of fields and
 the words of the path that your code writes, and the kind of each value. No value
 is in it, except short ones of ten fixed fields such as `action` and `type`, when
 your code writes them too. See [what the model is told](/docs/guides/synth#what-the-model-is-told).
+
+The code reviewer sends source code, from `af ci` and from the `review_change` tool.
+It carries the changed files, whole or in part, and the lines that the change takes
+away, with a mark such as `[hidden-1]` in place of each value that looks like a key, a
+token or a password. Files made to hold secrets, such as private keys, `.npmrc` and the
+key file of a service account, are not sent. A `.env` file is sent when the change did
+more than write or remove plain secrets in it. Then switches and numbers such as
+`AUTH_DISABLED=true` are shown, and every other value is hidden. The report names the
+lines that were hidden and the files that the reviewer left out. When a value that can be
+a secret was hidden on a line that the change wrote, that line could not be reviewed, so
+the change is not called ready. In source code, a hidden value that is only the name
+under which the code looks up a secret, a message such as `Password is required`, or the
+`...` of an example is named and holds nothing. Nor does the name of a kind of value in a
+list such as `["password", "token", "secret"]`, or, in any file, a password of letters
+only in the address of a database on `localhost`. A plain secret in a file of settings
+holds nothing either. A secret on a line that the change takes away is hidden and named
+as well, and it holds the change only when nothing else is left of the line. A secret
+that looks like ordinary text can still pass, so keep secrets out of the code.
+With no model key the reviewer does not run.
 
 ## Telemetry, analytics and crash reporting
 

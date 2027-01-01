@@ -43,7 +43,7 @@ func TestEvidenceIsReadOnceMoreOnlyWhenTheRunsTimeWasUp(t *testing.T) {
 	require.Equal(t, 1, reads)
 }
 
-// The network log is asked for although the run's time is up.
+// The network log and the captured mail are asked for although the run's time is up.
 func TestTheNetworkLogIsReadAfterTheRunsTimeIsUp(t *testing.T) {
 	var asked atomic.Int32
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +60,16 @@ func TestTheNetworkLogIsReadAfterTheRunsTimeIsUp(t *testing.T) {
 	_, err := pullRequest(t).orchestrator().Decisions(ctx, -1)
 	require.ErrorContains(t, err, "egress sidecar is absent")
 	require.Positive(t, asked.Load())
+
+	asked.Store(0)
+	_, err = pullRequest(t).orchestrator().Messages(ctx, -1)
+	require.NoError(t, err)
+	require.Positive(t, asked.Load())
+
+	asked.Store(0)
+	_, err = pullRequest(t).orchestrator().Messages(ctx, 200)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "a wait for a mail ends when its time is up")
+	require.Zero(t, asked.Load())
 }
 
 // An inspection whose network log is missing says so in its report.

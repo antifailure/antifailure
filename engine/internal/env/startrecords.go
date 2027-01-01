@@ -12,7 +12,9 @@ import (
 	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -108,6 +110,9 @@ func ShortCause(err error) string {
 	if !errors.As(err, &coded) {
 		return rest
 	}
+	if coded.Code() == aferrors.AFRUN040 && coded.Fields["detail"] == hostshell.MissingShell {
+		return strings.TrimSuffix(hostshell.MissingShell, ".")
+	}
 	out := string(coded.Code())
 	if name := coded.Fields["service"]; name != "" {
 		out += " in " + name
@@ -197,6 +202,7 @@ func (o *Orchestrator) CompareStartRecords(ctx context.Context, rev, golden stri
 		return found, whyNot("the records in the database could not be counted")
 	}
 	values.Compare(ctx, after)
+	after.Emptied = emptiedAt(up)
 	added, err := o.askGit(ctx, "diff", "--relative", "--no-color", "--no-ext-diff", "-U0", rev, "--", ".", ":(exclude)*.md")
 	if err != nil {
 		return found, whyNot("git could not list the lines of this change")
@@ -213,6 +219,28 @@ func (o *Orchestrator) CompareStartRecords(ctx context.Context, rev, golden stri
 			"ready, so the records were counted %d seconds after the start. What it does to them later was not seen.", silent, int(slowStart.Seconds())))
 	}
 	return found, nil
+}
+
+// emptiedAt is what this start removed itself, before the migrations and after them.
+func emptiedAt(up *Result) insights.Emptied {
+	if up.Sessions == nil {
+		return insights.Emptied{}
+	}
+	why := map[personas.How]string{
+		personas.WithSession:      "Antifailure removes real people's sessions and what belongs to them at every start",
+		personas.SessionReference: "Antifailure takes the reference to a session off at every start",
+		personas.FurtherReference: "Antifailure takes the reference to a record that goes with a session off at every start",
+		personas.ProviderToken:    "Antifailure clears the tokens of real people at every start",
+	}
+	of := func(all []personas.Taken) map[insights.TakenFrom]insights.Taken {
+		out := map[insights.TakenFrom]insights.Taken{}
+		for _, t := range all {
+			at := insights.TakenFrom{Table: t.Table, Column: t.Column}
+			out[at] = insights.Taken{Count: out[at].Count + t.Count, Why: why[t.How]}
+		}
+		return out
+	}
+	return insights.Emptied{Old: of(up.Sessions.Branch.Taken), New: of(up.Sessions.Migrated.Taken)}
 }
 
 // allStarted is why the records after this start say nothing, or nil. An optional service

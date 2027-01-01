@@ -1,0 +1,43 @@
+{
+ "hash": "efeaedd7e9b00395",
+ "ran": "2027-01-01",
+ "names": {
+  "42803": "grouping_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  aggregate function calls cannot be nested\nLINE 1: SELECT avg(sum(total)) FROM orders GROUP BY customer;\n                   ^",
+    "code": "42803",
+    "from": "check_agg_arguments, parse_agg.c"
+   },
+   {
+    "out": "         avg         \n---------------------\n 60.0000000000000000\n(1 row)"
+   },
+   {
+    "out": "         avg         \n---------------------\n 45.0000000000000000\n(1 row)"
+   },
+   {
+    "out": " customer | spent | highest \n----------+-------+---------\n Ada      |    60 |      90\n Alan     |    30 |      90\n Grace    |    90 |      90\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  aggregate function calls cannot be nested\nLINE 1: ...agg(json_build_object('name', customer, 'orders', json_agg(i...\n                                                             ^",
+    "code": "42803",
+    "from": "check_agg_arguments, parse_agg.c"
+   },
+   {
+    "out": "                                                   json_agg                                                   \n--------------------------------------------------------------------------------------------------------------\n [{\"name\" : \"Ada\", \"orders\" : [1, 2]}, {\"name\" : \"Alan\", \"orders\" : [4]}, {\"name\" : \"Grace\", \"orders\" : [3]}]\n(1 row)"
+   }
+  ]
+ }
+}

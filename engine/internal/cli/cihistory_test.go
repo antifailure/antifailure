@@ -171,6 +171,16 @@ func TestBaseBranch_IsWhereThePullRequestGoesInEachSystem(t *testing.T) {
 		require.Equal(t, "release", baseBranch(e), name)
 	}
 	require.Empty(t, baseBranch(&Env{Getenv: func(string) string { return "" }}))
+	for name, vars := range map[string]map[string]string{
+		"Bitbucket": {"BITBUCKET_BUILD_NUMBER": "1", "BITBUCKET_PR_ID": "7", "BITBUCKET_PR_DESTINATION_BRANCH": "release"},
+		"Azure":     {"TF_BUILD": "True", "SYSTEM_PULLREQUEST_TARGETBRANCH": "refs/heads/release"},
+		"Jenkins":   {"JENKINS_URL": "https://ci.example.test/", "CHANGE_ID": "7", "CHANGE_TARGET": "release"},
+	} {
+		require.Equal(t, "release", baseBranch(&Env{Getenv: getenvFrom(vars)}), name)
+	}
+	require.Empty(t, baseBranch(&Env{Getenv: getenvFrom(map[string]string{
+		"GITLAB_CI": "true", "CI_COMMIT_BRANCH": "fix", "CI_DEFAULT_BRANCH": "main",
+	})}), "a branch pipeline names no target, and the control plane knows the default branch")
 }
 
 func TestVerificationOf_NamesTheOpenAndTheUnreadColumns(t *testing.T) {

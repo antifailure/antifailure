@@ -750,8 +750,11 @@ describe('the insight rollup', { skip: hasDatabase ? false : 'no Postgres at AF_
       SELECT count(DISTINCT subject) FROM analytics_subject_days
       WHERE subject_kind = 'session' AND day = '2025-03-01'::date`
     const narrow = narrowPlan.map((r) => r['QUERY PLAN']).join('\n')
+    // The index by its name, and the day as what it is searched by. Whether Postgres
+    // then reads the rows from the index alone or through a bitmap depends on
+    // whether autovacuum has been here yet, and both cost what the window costs.
     assert.ok(
-      /Index Only Scan/.test(narrow),
+      /analytics_subject_days_window_idx/.test(narrow) && /Index Cond: .*day = /.test(narrow),
       `a one day read of a hundred thousand rows reads the table:\n${narrow}`,
     )
     assert.ok(!/Seq Scan/.test(narrow), `a one day read falls back to a scan:\n${narrow}`)

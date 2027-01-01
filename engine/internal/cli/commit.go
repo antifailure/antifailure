@@ -25,14 +25,19 @@ func pullRequestHead(e *Env) string {
 	if err != nil || pr == nil {
 		return ""
 	}
-	at, err := projectgit.Output(context.Background(), e.WorkDir, "rev-parse", "HEAD")
-	if err != nil {
-		return ""
-	}
-	if strings.TrimSpace(string(at)) == pr.HeadSHA || slices.Contains(commitParents(e.WorkDir), pr.HeadSHA) {
+	if holdsCommit(e, pr.HeadSHA) {
 		return pr.HeadSHA
 	}
 	return ""
+}
+
+// holdsCommit reports whether this checkout is that commit, or a merge of it.
+func holdsCommit(e *Env, sha string) bool {
+	at, err := projectgit.Output(context.Background(), e.WorkDir, "rev-parse", "HEAD")
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(at)) == sha || slices.Contains(commitParents(e.WorkDir), sha)
 }
 
 // commitParents reads the parents out of the commit itself. git rev-list hides

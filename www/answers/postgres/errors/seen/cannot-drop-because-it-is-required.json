@@ -1,0 +1,51 @@
+{
+ "hash": "5f864c013b0412c2",
+ "ran": "2027-01-01",
+ "names": {
+  "2BP01": "dependent_objects_still_exist"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  cannot drop index users_email_key because constraint users_email_key on table users requires it\nHINT:  You can drop constraint users_email_key on table users instead.",
+    "code": "2BP01",
+    "from": "findDependentObjects, dependency.c"
+   },
+   {
+    "out": "ERROR:  cannot drop index users_email_key because constraint users_email_key on table users requires it\nHINT:  You can drop constraint users_email_key on table users instead.",
+    "code": "2BP01",
+    "from": "findDependentObjects, dependency.c"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "REINDEX"
+   },
+   {
+    "out": "ERROR:  cannot drop sequence users_id_seq because column id of table users requires it\nHINT:  You can drop column id of table users instead.",
+    "code": "2BP01",
+    "from": "findDependentObjects, dependency.c"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE INDEX\nNOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index \"users_email_new\" to \"users_email_key\"\nALTER TABLE"
+   }
+  ]
+ }
+}

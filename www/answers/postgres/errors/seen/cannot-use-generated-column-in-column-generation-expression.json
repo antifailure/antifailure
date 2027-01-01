@@ -1,0 +1,124 @@
+{
+ "hash": "7c63ced5b3075b15",
+ "ran": "2027-01-01",
+ "names": {
+  "42P17": "invalid_object_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot use generated column \"net\" in column generation expression\nDETAIL:  A generated column cannot reference another generated column.",
+    "code": "42P17",
+    "from": "check_nested_generated_walker, heap.c"
+   },
+   {
+    "out": "ALTER TABLE\n id | net  | gross \n----+------+-------\n  1 | 1000 |  1190\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nALTER TABLE\n id | net  | tax | gross \n----+------+-----+-------\n  1 | 1000 | 190 |  1190\n(1 row)"
+   },
+   {
+    "out": "CREATE VIEW\n id | net  | total \n----+------+-------\n  1 | 1000 |  1190\n(1 row)"
+   },
+   null
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot use generated column \"net\" in column generation expression\nDETAIL:  A generated column cannot reference another generated column.",
+    "code": "42P17",
+    "from": "check_nested_generated_walker, heap.c"
+   },
+   {
+    "out": "ALTER TABLE\n id | net  | gross \n----+------+-------\n  1 | 1000 |  1190\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nALTER TABLE\n id | net  | tax | gross \n----+------+-----+-------\n  1 | 1000 | 190 |  1190\n(1 row)"
+   },
+   {
+    "out": "CREATE VIEW\n id | net  | total \n----+------+-------\n  1 | 1000 |  1190\n(1 row)"
+   },
+   null
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot use generated column \"net\" in column generation expression\nDETAIL:  A generated column cannot reference another generated column.",
+    "code": "42P17",
+    "from": "check_nested_generated_walker, heap.c"
+   },
+   {
+    "out": "ALTER TABLE\n id | net  | gross \n----+------+-------\n  1 | 1000 |  1190\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nALTER TABLE\n id | net  | tax | gross \n----+------+-----+-------\n  1 | 1000 | 190 |  1190\n(1 row)"
+   },
+   {
+    "out": "CREATE VIEW\n id | net  | total \n----+------+-------\n  1 | 1000 |  1190\n(1 row)"
+   },
+   null
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot use generated column \"net\" in column generation expression\nDETAIL:  A generated column cannot reference another generated column.",
+    "code": "42P17",
+    "from": "check_nested_generated_walker, heap.c"
+   },
+   {
+    "out": "ALTER TABLE\n id | net  | gross \n----+------+-------\n  1 | 1000 |  1190\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nALTER TABLE\n id | net  | tax | gross \n----+------+-----+-------\n  1 | 1000 | 190 |  1190\n(1 row)"
+   },
+   {
+    "out": "CREATE VIEW\n id | net  | total \n----+------+-------\n  1 | 1000 |  1190\n(1 row)"
+   },
+   {
+    "out": "ERROR:  cannot use generated column \"net\" in column generation expression\nDETAIL:  A generated column cannot reference another generated column.",
+    "code": "42P17",
+    "from": "check_nested_generated_walker, heap.c"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot use generated column \"net\" in column generation expression\nDETAIL:  A generated column cannot reference another generated column.",
+    "code": "42P17",
+    "from": "check_nested_generated_walker, heap.c"
+   },
+   {
+    "out": "ALTER TABLE\n id | net  | gross \n----+------+-------\n  1 | 1000 |  1190\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nALTER TABLE\n id | net  | tax | gross \n----+------+-----+-------\n  1 | 1000 | 190 |  1190\n(1 row)"
+   },
+   {
+    "out": "CREATE VIEW\n id | net  | total \n----+------+-------\n  1 | 1000 |  1190\n(1 row)"
+   },
+   {
+    "out": "ERROR:  cannot use generated column \"net\" in column generation expression\nDETAIL:  A generated column cannot reference another generated column.",
+    "code": "42P17",
+    "from": "check_nested_generated_walker, heap.c"
+   }
+  ]
+ }
+}

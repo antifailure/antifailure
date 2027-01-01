@@ -1,0 +1,41 @@
+{
+ "hash": "f07db486bcbed637",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE ROLE\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to create database",
+    "code": "42501",
+    "from": "createdb, dbcommands.c"
+   },
+   {
+    "out": "RESET\nALTER ROLE\nSET\nCREATE DATABASE"
+   },
+   {
+    "out": "DROP DATABASE"
+   },
+   {
+    "out": "RESET\nALTER ROLE\nCREATE DATABASE\n datname | owner \n---------+-------\n shop    | app\n(1 row)"
+   },
+   {
+    "out": " rolname | rolcreatedb | rolcreaterole | rolsuper \n---------+-------------+---------------+----------\n app     | f           | f             | f\n(1 row)"
+   },
+   {
+    "out": "DROP DATABASE"
+   }
+  ]
+ }
+}

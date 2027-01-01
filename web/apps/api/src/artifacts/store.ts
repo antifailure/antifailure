@@ -8,6 +8,10 @@
 // that needs an operator to create a bucket before it works is a feature that
 // does not work on the day it ships.
 //
+// The second is a directory, a mounted share where there is one, for an
+// installation whose organizations keep more than a shared database should hold.
+// See file-store.ts.
+//
 // So everything that touches bytes goes through this interface, and nothing
 // else does:
 //
@@ -23,7 +27,7 @@
 // to a second backend is a new value for that column and new uploads going to
 // it, and the rows already written stay readable where they are.
 
-import type { Db } from '@antifailure/db'
+import { sql, type Db } from '@antifailure/db'
 import type { ByteRange } from './policy.ts'
 
 /** Where `put` wrote an object. */
@@ -77,6 +81,15 @@ export type OpenedArtifact =
  */
 export type TenantScope = <T>(fn: (db: Db) => Promise<T>) => Promise<T>
 
+/**
+ * One change to what an organization keeps at a time, until the transaction ends.
+ * An upload holds it from its last look at the quota to its commit, and the
+ * deletion of the organization holds it from the first file it removes.
+ */
+export async function lockArtifactOrganization(db: Db, orgId: string): Promise<void> {
+  await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'artifact-org:' + orgId}, 0))`)
+}
+
 export interface ArtifactStore {
   /** The value `artifacts.backend` records for an object this store holds. */
   readonly backend: string
@@ -87,6 +100,12 @@ export interface ArtifactStore {
   put(db: Db, target: PutTarget, bytes: Uint8Array): Promise<StoredObject>
   /** Reads an object, or the range of it a video element asked for. */
   open(scope: TenantScope, artifact: StoredArtifact, range: ByteRange | null): Promise<OpenedArtifact>
+  /**
+   * Removes everything an organization keeps here, when the organization is
+   * deleted. For a store outside the database only: the rows of the Postgres
+   * store go with the organization's own row.
+   */
+  removeOrganization?(orgId: string): Promise<void>
   /**
    * Removes an object. Removing one that is already gone succeeds, because the
    * sweep retries and a second pass over a removed object is the ordinary case.

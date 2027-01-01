@@ -185,6 +185,10 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "SELECT %s FROM %s%s", strings.Join(cols, ", "), alone(tp.Table), d.Qualify(tp.Table))
+	if tp.where != "" {
+		// Read whole, without pages (maskUnreached).
+		return Query{SQL: b.String() + " WHERE " + tp.where}
+	}
 	if len(tp.OrderBy) == 0 {
 		// No key, so no order a resume could rely on. The plan masks such a
 		// table in one statement, and a preview only needs some rows.
@@ -230,7 +234,7 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 // Array columns are written as text literals and must be cast to the array type
 // so that Postgres knows the element type (especially for empty arrays).
 // The cast uses ::text::array_type where array_type comes from the catalog's
-// BareType (format_type with no typmod), which is quoted and schema qualified
+// BareType (format_type with a typmod of -1), which is quoted and schema qualified
 // by Postgres itself. For a hand built Table without BareType, the bare
 // placeholder is used.
 func (d postgresDialect) Update(tp TablePlan) Statement {
@@ -243,8 +247,8 @@ func (d postgresDialect) Update(tp TablePlan) Statement {
 		// Array columns need an explicit cast from text to the array type.
 		if c.Column.Type == "ARRAY" {
 			if c.Column.BareType != "" {
-				// BareType from the catalog is format_type(att.atttypid, NULL),
-				// e.g. "character varying[]", "numeric[]", or a quoted domain
+				// BareType from the catalog is format_type(att.atttypid, -1),
+				// e.g. "bpchar[]", "character varying[]", "numeric[]", or a quoted domain
 				// array like "\"odd (name)\"[]". It is exactly what a cast needs.
 				placeholder += "::text::" + c.Column.BareType
 			}
@@ -266,4 +270,37 @@ func (d postgresDialect) Update(tp TablePlan) Statement {
 		Table: tp.Table.String(), Columns: names,
 		Keyed: len(tp.OrderBy) > 0,
 	}
+}
+
+// updateAtOnce is Update for many rows in one statement. Each parameter is the list of
+// what Update takes for one row, as text, so every value is cast to its column's type
+// without the length, and the column refuses a value that is too long as it does in Update.
+func updateAtOnce(tp TablePlan) string {
+	d := postgresDialect{}
+	width := tp.AddressWidth()
+	lists, names := make([]string, width+len(tp.Columns)), make([]string, width+len(tp.Columns))
+	for i := range lists {
+		lists[i], names[i] = d.Placeholder(i+1)+"::text[]", fmt.Sprintf("af_value_%d", i+1)
+	}
+	sets := make([]string, len(tp.Columns))
+	for i, c := range tp.Columns {
+		sets[i] = quoteIdent(c.Column.Name) + " = af_rows." + names[width+i]
+		if c.Column.BareType != "" {
+			sets[i] += "::" + c.Column.BareType
+		}
+	}
+	where := make([]string, 0, width)
+	for i, k := range tp.OrderBy {
+		value := "af_rows." + names[i]
+		if typ := tp.Table.ColumnNamed(k).SQLType; typ != "" {
+			value += "::" + typ
+		}
+		where = append(where, quoteIdent(k)+" = "+value)
+	}
+	if len(where) == 0 {
+		where = []string{"tableoid = split_part(af_rows.af_value_1, '/', 1)::oid", "ctid = split_part(af_rows.af_value_1, '/', 2)::tid"}
+	}
+	return fmt.Sprintf("UPDATE %s%s SET %s FROM unnest(%s) AS af_rows(%s) WHERE %s",
+		alone(tp.Table), d.Qualify(tp.Table), strings.Join(sets, ", "),
+		strings.Join(lists, ", "), strings.Join(names, ", "), strings.Join(where, " AND "))
 }

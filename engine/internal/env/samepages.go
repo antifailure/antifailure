@@ -16,8 +16,10 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/samepage"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // The two copies hold the same data only until something writes. So the pages of each
@@ -116,7 +118,56 @@ func (o *Orchestrator) ReadPages(ctx context.Context, opts PageReading) (*samepa
 		return nil, errors.New("the runner read no pages, so it is older than this engine. Run af runner install")
 	}
 	result.Pages.Rows = rows
+	result.Pages.VisitorOnly = provisioned.VisitorOnly()
 	return result.Pages, nil
+}
+
+// CountOpenings uses the comparison only for a task that asks to open a page.
+func (t *TestReport) CountOpenings(m *schema.Manifest, pages *samepage.Result, base []WorkflowResult) {
+	// What the inspection found is told by itself, so it need not be clean. It has to have
+	// looked, and to the end.
+	if pages == nil || t.UI == nil || t.UI.Service != "" || t.UI.Verdict != "pass" && t.UI.Verdict != "fail" ||
+		len(uiinspect.Unfinished(t.UI)) > 0 {
+		return
+	}
+	needsUser := func(name string) bool {
+		return slices.ContainsFunc(m.Personas, func(p schema.Persona) bool { return p.Name == name && signsIn(p) })
+	}
+	if needsUser(t.UI.Persona) {
+		return
+	}
+	for _, w := range m.Workflows {
+		if !w.OpensStartPage() {
+			continue
+		}
+		if needsUser(w.Persona) && (m.AskedForPersona(w) || !slices.Contains(t.Notes, report.VisitorLimit)) {
+			continue
+		}
+		landed := pages.Opened[cmp.Or(w.StartPath, "/")]
+		if landed == "" || !slices.Contains(t.UI.Looked, landed) {
+			continue
+		}
+		opened := func(r WorkflowResult) bool {
+			return r.Workflow == w.Name && !r.cannotCompare && r.Outcome.Verdict == "unverified" &&
+				r.Outcome.Cause == "page-unreadable" && slices.Contains(r.Visited, landed)
+		}
+		if !slices.ContainsFunc(base, opened) {
+			continue
+		}
+		for i := range t.Results {
+			r := &t.Results[i]
+			if opened(*r) {
+				r.Outcome.Verdict, r.Outcome.Cause = "pass", "opens-as-before"
+				r.Outcome.Detail = "The start page opens as before."
+				if n := pages.OtherLines[cmp.Or(w.StartPath, "/")]; n > 0 {
+					r.Outcome.Detail = fmt.Sprintf("The start page opens. %d of its lines changed, and nobody judged the new words.", n)
+				}
+				r.Outcome.Reproduction = nil
+				t.Unverified--
+				t.Passed++
+			}
+		}
+	}
 }
 
 // pageStarts is where to begin: where the workflows begin, then the pages the change
@@ -303,5 +354,6 @@ func (p *SamePages) Again(ctx context.Context, change pageReader, runner string,
 // did not go through the same. It is asked when the base is done.
 func PagesOnOneSide(ctx context.Context) bool {
 	p, _ := ctx.Value(samePagesKey{}).(*SamePages)
-	return p != nil && (p.Err != nil || p.BaseErr != nil)
+	return p != nil && (p.Err != nil || p.BaseErr != nil ||
+		p.Change != nil && p.Base != nil && p.Change.VisitorOnly != p.Base.VisitorOnly)
 }

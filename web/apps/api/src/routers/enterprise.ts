@@ -59,6 +59,7 @@ function notFound(what: string, which: string): TRPCError {
 /** The deletion machine's dependencies, out of a request's context. */
 function deletionDeps(c: OrgContext): DeletionDeps {
   return {
+    artifactStores: c.artifactStores,
     pool: c.pool,
     clock: c.clock,
     github: c.github,
@@ -1022,6 +1023,7 @@ export const accountRouter = router({
             'your name, your email address, your GitHub identity and your avatar',
             'your membership of this organization',
             'every session you had signed in with',
+            'any link between your account and a company directory',
           ],
           kept: [
             'the audit log entries recording what you did, under the name you had at the time, ' +

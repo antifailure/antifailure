@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -191,7 +192,9 @@ func countCheckVerdict(checks []CheckResult, verdict string) int {
 
 // WorkflowResult is one workflow's outcome.
 type WorkflowResult struct {
-	Workflow string `json:"workflow"`
+	// A later comparison cannot clear a doubt about the build or outside calls.
+	cannotCompare bool
+	Workflow      string `json:"workflow"`
 	// Personality is the id of the personality that drove this run, empty for
 	// a neutral run. Present so the report can show which behavioral lens
 	// produced a verdict when several agents drive one workflow.
@@ -240,6 +243,89 @@ type WorkflowResult struct {
 	Requests []ObservedRequest `json:"requests,omitempty"`
 	// Refused is what the egress rules kept the page the workflow ended on from.
 	Refused []RefusedRequest `json:"refused,omitempty"`
+	// ServerErrors is the pages that answered with an error of the server, also when
+	// the workflow went on and passed. Absent from an older runner.
+	ServerErrors []ServerError `json:"serverErrors,omitempty"`
+}
+
+// ServerError is a page that answered with HTTP 500 or above.
+type ServerError struct {
+	Page   string `json:"page"`
+	Status int    `json:"status"`
+}
+
+// RuleServerError is a page that answered with an error of the server while a workflow
+// passed.
+const RuleServerError = "workflow.server_error"
+
+// ServerErrorFindings asks about the pages that failed on the way of a workflow that
+// passed. The workflow may have been written to meet one, which only its author knows,
+// so it never fails a run. The report does not repeat the detail of a workflow that
+// passed, and without this it said ready to merge with no word about them. One page is
+// one finding, whoever met it and for however many records.
+func ServerErrorFindings(results []WorkflowResult) []reportpkg.Finding {
+	type met struct {
+		statuses        []string
+		passed, retried []string
+	}
+	var order []string
+	pages := map[string]*met{}
+	add := func(to *[]string, s string) {
+		if !slices.Contains(*to, s) {
+			*to = append(*to, s)
+		}
+	}
+	for _, r := range results {
+		if r.Outcome.Verdict != "pass" && r.Outcome.Verdict != "flaky" {
+			continue
+		}
+		for _, e := range r.ServerErrors {
+			page := urlshape.Page(e.Page)
+			m := pages[page]
+			if m == nil {
+				m = &met{}
+				pages[page], order = m, append(order, page)
+			}
+			add(&m.statuses, strconv.Itoa(e.Status))
+			if r.Outcome.Verdict == "pass" {
+				add(&m.passed, r.Workflow)
+			} else {
+				add(&m.retried, r.Workflow)
+			}
+		}
+	}
+	var out []reportpkg.Finding
+	for _, page := range order {
+		m := pages[page]
+		var says []string
+		if len(m.passed) > 0 {
+			says = append(says, named(m.passed)+" met it on the way and passed.")
+		}
+		if len(m.retried) > 0 {
+			says = append(says, named(m.retried)+" met it and passed only sometimes, so it can be why a try failed.")
+		}
+		slices.Sort(m.statuses)
+		out = append(out, reportpkg.Finding{
+			FromPage: true, Uncompared: true, Ask: true, Rule: RuleServerError, Level: reportpkg.LevelWarn, Where: page, Count: 1,
+			Title:  "A page answered with HTTP " + strings.Join(m.statuses, " and "),
+			Detail: strings.Join(says, " ") + " This run did not look whether the target branch does the same.",
+			Fix:    "Read af logs for the cause. If the task is meant to meet this error, nothing has to change.",
+		})
+	}
+	return out
+}
+
+// named is up to three tasks by name, and how many more there are.
+func named(tasks []string) string {
+	const most = 3
+	switch n := len(tasks); {
+	case n == 1:
+		return "Task " + tasks[0]
+	case n <= most:
+		return "Tasks " + strings.Join(tasks[:n-1], ", ") + " and " + tasks[n-1]
+	default:
+		return fmt.Sprintf("Tasks %s and %d more", strings.Join(tasks[:most], ", "), n-most)
+	}
 }
 
 // ObservedRequest is one request the application received while a workflow
@@ -263,14 +349,21 @@ func (r TestReport) AnyFailed() bool {
 	return r.Failed > 0 || r.InvariantsViolated() > 0 || r.InvariantsFailed() != nil || r.UIFailed() != nil
 }
 
-// UIFailed is the first finding about the interface that fails the run.
+// UIFailed is the first finding about the interface that fails the run. One that this
+// change is known to have comes before one that nobody could compare.
 func (r TestReport) UIFailed() *reportpkg.Finding {
+	var open *reportpkg.Finding
 	for i := range r.UIFindings {
-		if r.UIFindings[i].Level == reportpkg.LevelFail {
-			return &r.UIFindings[i]
+		f := &r.UIFindings[i]
+		switch {
+		case f.Level != reportpkg.LevelFail:
+		case !f.NotChecked:
+			return f
+		case open == nil:
+			open = f
 		}
 	}
-	return nil
+	return open
 }
 
 // UIInspected reports that the interface was looked at and an answer reached.
@@ -399,6 +492,7 @@ type jobDocument struct {
 }
 
 type workflowDoc struct {
+	defaultPersona bool
 	// surface is unexported and never marshalled. The runner dispatches ONE
 	// driver per run from the job document's own `surface`, so a per workflow
 	// copy on the wire would be a second answer to a question already
@@ -414,6 +508,7 @@ type workflowDoc struct {
 	// workflow, which keeps using Persona.
 	Personas  []string `json:"personas,omitempty"`
 	Expect    []string `json:"expect"`
+	OpenOnly  bool     `json:"openOnly,omitempty"`
 	StartPath string   `json:"startPath,omitempty"`
 	// MaxSteps and MaxMs are the workflow's declared budget. Both were
 	// normalised and validated and then sent nowhere, so every workflow ran to
@@ -579,9 +674,14 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		return nil, err
 	}
 
-	runner, err := o.findRunner(opts.RunnerPath)
-	if err != nil {
-		return nil, err
+	workflows, blocked := availableWorkflows(workflows, provisioned)
+	var runner string
+	var err error
+	if len(workflows)+len(terminals) > 0 || inspect && !opts.InterfaceLater {
+		runner, err = o.findRunner(opts.RunnerPath)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// Asked before the browser opens, because an install may end while it is open.
 	oldRunner := o.OldRunnerNote(opts.RunnerPath)
@@ -607,7 +707,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	held.setTarget(o.phaseEmitter(rs, "af test"))
 	runStartedAt := o.opts.Clock.Now()
 	id := runID(runStartedAt, o.envID)
-	o.reportRunStarted(rs, id, "workflows", runStartedAt, len(workflows)+len(terminals))
+	o.reportRunStarted(rs, id, "workflows", runStartedAt, len(workflows)+len(terminals)+len(blocked))
 
 	// The personality plan is resolved here, in the process that owns the run
 	// identity and the seed, so the runner consumes a fixed assignment rather
@@ -615,7 +715,13 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// which the runner reads as one neutral agent per workflow. The run id is
 	// the default seed, so a run with no explicit seed still replays within
 	// itself and records the seed it used.
-	div := personality.Resolve(o.opts.Manifest.Diversity, o.diversityRefs(opts.Only), id)
+	refs := o.diversityRefs(opts.Only)
+	if len(blocked) > 0 {
+		refs = slices.DeleteFunc(refs, func(ref personality.WorkflowRef) bool {
+			return slices.ContainsFunc(blocked, func(r WorkflowResult) bool { return r.Workflow == ref.Name })
+		})
+	}
+	div := personality.Resolve(o.opts.Manifest.Diversity, refs, id)
 	var divPtr *personality.Resolved
 	if len(div.Assignments) > 0 {
 		divPtr = &div
@@ -652,6 +758,11 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		// verdicts under it says the opposite.
 		o.reportRunFinished(rs, id, runStartedAt, nil, "failed")
 		return nil, err
+	}
+
+	report.addBlocked(blocked)
+	if provisioned.VisitorOnly() {
+		report.Notes = append(report.Notes, reportpkg.VisitorLimit)
 	}
 
 	// First, because a reader who sees only some of the notes has to see this one.
@@ -832,6 +943,7 @@ func egressUndeclaredAndAbsent(m *schema.Manifest, err error) bool {
 func (o *Orchestrator) markEvidenceUnchecked(report *TestReport, cause string) {
 	for i := range report.Results {
 		r := &report.Results[i]
+		r.cannotCompare = true
 		if r.Outcome.Verdict != "pass" {
 			continue
 		}
@@ -882,6 +994,7 @@ func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 		r := &report.Results[i]
 		from, to, ok := window(r.StartedAt, r.FinishedAt)
 		if !ok {
+			r.cannotCompare = true
 			continue
 		}
 		var hosts []string
@@ -907,6 +1020,7 @@ func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 		if len(hosts) == 0 {
 			continue
 		}
+		r.cannotCompare = true
 		sort.Strings(hosts)
 		// Only a pass is downgraded. A failure is a real finding about the
 		// application and stays one: the application did the wrong thing with
@@ -1095,6 +1209,7 @@ func decodeTestReport(stdout []byte) (*TestReport, error) {
 		r.Visited = urlshape.ReduceAll(r.Visited)
 		r.Requests = reduceObservedRequests(r.Requests)
 		r.Refused = readRefused(r.Refused)
+		r.ServerErrors = reduceServerErrors(r.ServerErrors)
 		// The free text a runner wrote can hold an address a sign in left in a
 		// sentence: a step, the outcome's detail and reproduction, and a failed
 		// request. Each is scrubbed here, so one side of the boundary missing an
@@ -1106,6 +1221,17 @@ func decodeTestReport(stdout []byte) (*TestReport, error) {
 		r.Evidence.Console = urlshape.ScrubAll(r.Evidence.Console)
 	}
 	return &report, nil
+}
+
+// reduceServerErrors reduces the address of each page that failed. One whose address
+// cannot be read keeps its entry, because the page failed all the same.
+func reduceServerErrors(in []ServerError) []ServerError {
+	for i := range in {
+		if in[i].Page = urlshape.Reduce(in[i].Page); in[i].Page == "" {
+			in[i].Page = "/" + urlshape.TokenSegment
+		}
+	}
+	return in
 }
 
 // reduceObservedRequests reduces the path of each request the application
@@ -1210,6 +1336,13 @@ func (o *Orchestrator) OldRunnerNote(override string) string {
 	return runnerpath.Choose(o.opts.Root).Runner.OldNote()
 }
 
+// NoRunner reports that this machine has no runner that can start, so no task and no
+// page check can give an answer. A runner that was named is left to findRunner, which
+// says what is wrong with that path.
+func (o *Orchestrator) NoRunner(override string) bool {
+	return override == "" && !runnerpath.Choose(o.opts.Root).Runner.Exists()
+}
+
 func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
 	wanted := map[string]bool{}
 	for _, n := range only {
@@ -1222,7 +1355,9 @@ func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
 		}
 		doc := workflowDoc{
 			Name: w.Name, Description: w.Description, Persona: w.Persona,
-			Personas: w.Personas, Expect: w.Expect, StartPath: w.StartPath,
+			defaultPersona: w.Persona != "" && !o.opts.Manifest.AskedForPersona(w),
+			OpenOnly:       w.OpensStartPage(),
+			Personas:       w.Personas, Expect: w.Expect, StartPath: w.StartPath,
 			Independent: w.Independent,
 			surface:     string(w.Surface),
 		}
@@ -1418,9 +1553,39 @@ func (o *Orchestrator) diversityRefs(only []string) []personality.WorkflowRef {
 	return out
 }
 
+// A task that names several users needs every one of them.
+func availableWorkflows(all []workflowDoc, people *personas.Result) (run []workflowDoc, blocked []WorkflowResult) {
+	if !people.VisitorOnly() {
+		return all, nil
+	}
+	for _, w := range all {
+		if w.defaultPersona {
+			w.Persona = ""
+		}
+		if people.Missing[w.Persona] || slices.ContainsFunc(w.Personas, func(name string) bool { return people.Missing[name] }) {
+			r := WorkflowResult{Workflow: w.Name}
+			r.Outcome.Verdict = "blocked"
+			r.Outcome.Cause = "environment-incomplete"
+			r.Outcome.Detail = reportpkg.NoUsersTable
+			blocked = append(blocked, r)
+			continue
+		}
+		run = append(run, w)
+	}
+	return run, blocked
+}
+
+func (r *TestReport) addBlocked(blocked []WorkflowResult) {
+	r.Results = append(r.Results, blocked...)
+	r.Blocked += len(blocked)
+}
+
 func (o *Orchestrator) personaDocs(provisioned *personas.Result) []personaDoc {
 	var out []personaDoc
 	for _, p := range o.opts.Manifest.Personas {
+		if provisioned != nil && provisioned.Missing[p.Name] {
+			continue
+		}
 		login := string(p.Login)
 		if login == "" {
 			login = string(schema.LoginPassword)

@@ -13,7 +13,7 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
-// textOf is a file that Windows wrote in UTF-16 as the text it is. It answers no
+// TextOf is a file that Windows wrote in UTF-16 as the text it is. It answers no
 // for a file that holds no zero byte, which is read as it lies, and for one that
 // somebody else could read differently.
 //
@@ -23,7 +23,7 @@ import (
 // lists that no shell runs. Every other file stays as it is and is named. Of the
 // languages a long row of pairs that are two letters as well is refused, and of the
 // lists one pair.
-func textOf(p string, raw []byte) (string, bool) {
+func TextOf(p string, raw []byte) (string, bool) {
 	var order binary.ByteOrder
 	switch {
 	case bytes.HasPrefix(raw, []byte{0xff, 0xfe}):
@@ -86,7 +86,7 @@ func readBytes(ctx context.Context, dir string, files []File, rules *schema.Chan
 		}
 	}
 	for i, f := range files {
-		if !f.Binary || f.Kind != KindFile || f.Status == StatusDeleted || len(f.readers(rules)) == 0 {
+		if (!f.Binary || f.Kind != KindFile) && !f.wasBinary || len(f.readers(rules)) == 0 {
 			continue
 		}
 		wanted = append(wanted, i)
@@ -112,16 +112,30 @@ func readBytes(ctx context.Context, dir string, files []File, rules *schema.Chan
 	})
 	for _, i := range wanted {
 		f := &files[i]
-		now, ok := textOf(f.Path, marked[f.blob])
-		if !ok {
-			continue
+		was, wasText := "", false
+		if f.oldBlob != "" {
+			was, wasText = TextOf(f.before(), marked[f.oldBlob])
 		}
-		was := ""
-		if !f.movedIn(rules) {
-			was, _ = textOf(f.before(), marked[f.oldBlob])
+		// A check that has not read the file before gets all of it.
+		from := was
+		if f.movedIn(rules) {
+			from = ""
 		}
-		f.Binary, f.AddedLines = false, linesBetween(was, now)
-		f.Added = len(f.AddedLines)
+		now, ok := TextOf(f.Path, marked[f.blob])
+		if ok {
+			f.Binary, f.AddedLines = false, linesBetween(from, now)
+			f.Added = len(f.AddedLines)
+		}
+		// Without a text to compare with, all of it is gone from the first line on.
+		if wasText {
+			f.RemovedLines, f.RemovedCut = nil, false
+			for _, l := range linesBetween(now, was) {
+				f.RemovedLines = append(f.RemovedLines, RemovedLine{At: l.N, Text: l.Text})
+			}
+			for i := range f.RemovedLines {
+				f.RemovedLines[i].At = f.RemovedLines[0].At
+			}
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ package azurepg
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -29,7 +30,7 @@ const goldenPrefix = "g"
 // point it matters: an error between the restore and the verification leaves a
 // running flexible server holding UNMASKED production data, billed by the hour,
 // under a name returned to nobody.
-func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (provider.GoldenVersion, error) {
+func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (_ provider.GoldenVersion, failed error) {
 	if p.closed.Load() {
 		return provider.GoldenVersion{}, fmt.Errorf("azurepg: provider is closed")
 	}
@@ -64,7 +65,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 
 	published := false
 	defer func() {
-		if published {
+		if published || errors.Is(failed, provider.ErrKeepDatabase) {
 			return
 		}
 		// A fresh context: the failure that brought us here is very often ctx
@@ -83,7 +84,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		return provider.GoldenVersion{}, err
 	}
 
-	url, err := p.prepare(ctx, name)
+	url, err := p.prepare(ctx, name, spec.AskToWrite)
 	if err != nil {
 		return provider.GoldenVersion{}, err
 	}
@@ -193,7 +194,7 @@ func canonicalLocation(location string) string {
 //   - The firewall rule is created. Microsoft lists this as a post restore task
 //     because rules are NOT copied, so a branch without it is a server that
 //     provisioned successfully and answers nobody.
-func (p *Provider) prepare(ctx context.Context, name string) (secret.Value, error) {
+func (p *Provider) prepare(ctx context.Context, name string, mayWrite func(context.Context, secret.Value) error) (secret.Value, error) {
 	srv, err := p.api.getServer(ctx, name)
 	if err != nil {
 		return secret.Value{}, err
@@ -243,6 +244,11 @@ func (p *Provider) prepare(ctx context.Context, name string) (secret.Value, erro
 		return secret.Value{}, err
 	}
 	connection := p.connString(host, p.port(), login, password, database)
+	if mayWrite != nil {
+		if err := mayWrite(ctx, connection); err != nil {
+			return secret.Value{}, err
+		}
+	}
 	if err := p.disableInheritedLogins(ctx, connection); err != nil {
 		return secret.Value{}, err
 	}

@@ -189,7 +189,7 @@ func TestRecovery_AReplayThatLostFlushedLogIsShort(t *testing.T) {
 	require.NoError(t, err)
 	waitStopped(t, cli, db.id)
 	zeroFrom(t, cli, db.id, pgData+"/pg_wal/"+cutFile, cutOffset)
-	err = dockerutil.StartAgain(ctx, cli, db.id)
+	err = dockerutil.StartAgain(ctx, cli, db.id, dockerutil.Networks{})
 	require.NoError(t, err)
 
 	r := judgeAfterRecovery(t, cli, db, since, flush, 9)

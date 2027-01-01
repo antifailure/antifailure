@@ -1,0 +1,45 @@
+{
+ "hash": "0ffe78418ba331f1",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nALTER TABLE\nCREATE ROLE\nGRANT"
+   },
+   {
+    "out": "SET\nERROR:  new row violates row-level security policy for table \"notes\"",
+    "code": "42501",
+    "from": "ExecWithCheckOptions, execMain.c"
+   },
+   {
+    "out": "RESET\nCREATE POLICY\n policyname |  cmd   | roles | qual |       with_check       \n------------+--------+-------+------+------------------------\n write_own  | INSERT | {ada} |      | (owner = CURRENT_USER)\n(1 row)"
+   },
+   {
+    "out": "SET\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  new row violates row-level security policy for table \"notes\"",
+    "code": "42501",
+    "from": "ExecWithCheckOptions, execMain.c"
+   },
+   {
+    "out": "RESET\nCREATE POLICY\nSET\n id \n----\n  2\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  new row violates row-level security policy for table \"notes\"",
+    "code": "42501",
+    "from": "ExecWithCheckOptions, execMain.c"
+   }
+  ]
+ }
+}

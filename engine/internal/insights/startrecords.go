@@ -23,6 +23,31 @@ type Records struct {
 	drops map[recordPlace]int64
 	// moving are the tables that still changed when the time to count was over.
 	moving map[string]bool
+	// Emptied is what Antifailure itself removed in the start before this count.
+	Emptied Emptied
+}
+
+// Emptied is what Antifailure itself removed at a start: Old before the migrations, by the
+// names from then, and New after them, by the names from then. None of it is a loss of the
+// change that was started.
+type Emptied struct{ Old, New map[TakenFrom]Taken }
+
+// TakenFrom is a column of a table, as schema.table, or its records when Column is empty.
+type TakenFrom struct{ Table, Column string }
+
+// Taken is how many records or filled values Antifailure removed, and why.
+type Taken struct {
+	Count int64
+	Why   string
+}
+
+func (e Emptied) taken(b, a *recordTable, was, is string) Taken {
+	out, late := e.Old[TakenFrom{b.schema + "." + b.name, was}], e.New[TakenFrom{a.schema + "." + a.name, is}]
+	if out.Why == "" {
+		out.Why = late.Why
+	}
+	out.Count += late.Count
+	return out
 }
 
 // An app can go on migrating after it answers. So the counts have to stay the same
@@ -166,6 +191,7 @@ func CompareStarts(base []*Records, after *Records, values *Values, added []stri
 			r.moving = map[string]bool{}
 		}
 		maps.Copy(r.moving, after.moving)
+		r.emptied = after.Emptied
 	}
 	var declared StatementTiming
 	for _, line := range added {

@@ -34,6 +34,7 @@
 // would rebuild it. beforeServer runs after the pool exists, because every
 // extension needs one, and before the router is built, because after is too
 // late.
+import { isAbsolute } from 'node:path'
 import { serve } from '@hono/node-server'
 import { createPool, createAdminPool, migrate, type AdminPool, type Pool } from '@antifailure/db'
 import postgres from 'postgres'
@@ -81,7 +82,8 @@ import { startWebsiteRefreshWorker } from './website-refresh.ts'
 import { ArtifactStores } from './artifacts/store.ts'
 import { PostgresArtifactStore } from './artifacts/postgres-store.ts'
 import { sweepExpiredArtifacts } from './artifacts/sweep.ts'
-import { artifactQuotaBytesFrom, describeArtifactQuota } from './artifacts/routes.ts'
+import { FileArtifactStore } from './artifacts/file-store.ts'
+import { artifactQuotaBytesFrom, DEFAULT_ORG_QUOTA_BYTES } from './artifacts/routes.ts'
 import { rateLimitFactorFrom } from './ratelimit.ts'
 
 function required(name: string, ...fallbacks: string[]): string {
@@ -362,8 +364,17 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
   // How much each organization may keep of the run artifacts it uploads. Read
   // here, with the other limits, so a value that is not a number stops the
   // process rather than becoming a quota of zero or of everything.
-  const artifactQuotaBytes = artifactQuotaBytesFrom(process.env.AF_ARTIFACT_ORG_QUOTA_MIB)
-  console.log(describeArtifactQuota(artifactQuotaBytes))
+  const quota = process.env.AF_ARTIFACT_ORG_QUOTA_MIB?.trim()
+  const artifactQuotaBytes = quota ? artifactQuotaBytesFrom(quota) : undefined
+  const dir = process.env.AF_ARTIFACT_DIR?.trim()
+  if (dir && !isAbsolute(dir)) throw new Error('AF_ARTIFACT_DIR must be an absolute path.')
+  const files = dir ? new FileArtifactStore(dir) : null
+  await files?.prepare()
+  const postgresStore = new PostgresArtifactStore()
+  const artifactStores = files ? new ArtifactStores(files, [postgresStore]) : new ArtifactStores(postgresStore)
+  const limit = quota ? `${quota} MiB per organization`
+    : files ? 'plan limit' : `plan limit up to ${DEFAULT_ORG_QUOTA_BYTES / 1024 / 1024} MiB`
+  console.log(`Recording store: ${artifactStores.writer.backend}, ${limit}.`)
 
   // Read at start-up rather than on first use, so a secret of the wrong length
   // stops the process here instead of on the one request the feature exists for.
@@ -605,10 +616,6 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
     }
   }
 
-  // One set of artifact stores for the routes and the retention sweep, so the
-  // two can never disagree about which backends this process can reach.
-  const artifactStores = new ArtifactStores(new PostgresArtifactStore())
-
   const { app, ingestLimiter, authLimiter, failures, metrics } = createServer({
     pool,
     adminPool,
@@ -744,6 +751,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
   }, FAILURE_FLUSH_MS)
   failureFlush.unref()
 
+  let nextLeftoverSweep = 0
   const housekeeping = setInterval(
     () => {
       void sweepSessions(pool, systemClock).catch((err) => console.error('session sweep', err))
@@ -796,11 +804,20 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
           if (swept.unreachable > 0) {
             console.error('artifact sweep', {
               unreachable: swept.unreachable,
-              why: 'artifacts are due for removal in a backend this process was not given',
+              why: 'artifacts are due for removal in a backend this process cannot reach',
             })
           }
         })
         .catch((err) => console.error('artifact sweep', err))
+
+      // Files whose upload failed after they were written, which have no row.
+      // Once an hour, because it lists the whole directory.
+      if (files && Date.now() >= nextLeftoverSweep) {
+        nextLeftoverSweep = Date.now() + 60 * 60 * 1000
+        void files.removeOrphans(systemClock.now()).catch((err) =>
+          console.error('recording leftover sweep', err),
+        )
+      }
 
       // Not housekeeping. This one finishes work a customer asked for and is the
       // only thing that gets a deletion past the paid period it is waiting out,
@@ -810,6 +827,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
       // than beside the partition maintenance, which only runs when an
       // administrative connection string happens to be configured.
       void resumeDeletions({
+        artifactStores,
         pool,
         clock: systemClock,
         github,

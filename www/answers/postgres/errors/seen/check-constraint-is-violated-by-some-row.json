@@ -1,0 +1,40 @@
+{
+ "hash": "3d284d7e6952f0f5",
+ "ran": "2027-01-01",
+ "names": {
+  "23514": "check_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  check constraint \"price_positive\" of relation \"products\" is violated by some row",
+    "code": "23514",
+    "from": "ATRewriteTable, tablecmds.c"
+   },
+   {
+    "out": " id | price \n----+-------\n  2 |     0\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ERROR:  check constraint \"price_positive\" of relation \"products\" is violated by some row",
+    "code": "23514",
+    "from": "ATRewriteTable, tablecmds.c"
+   },
+   {
+    "out": "UPDATE 1\nALTER TABLE"
+   }
+  ]
+ }
+}

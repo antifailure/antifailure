@@ -1,0 +1,191 @@
+{
+ "hash": "0a482ba72e0d84e6",
+ "ran": "2027-01-01",
+ "names": {
+  "25001": "active_sql_transaction"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  VACUUM cannot be executed from a function\nCONTEXT:  SQL statement \"VACUUM orders\"\nPL/pgSQL function inline_code_block line 3 at SQL statement",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "ERROR:  CREATE INDEX CONCURRENTLY cannot be executed from a function\nCONTEXT:  SQL statement \"CREATE INDEX CONCURRENTLY orders_total ON orders (total)\"\nPL/pgSQL function inline_code_block line 3 at EXECUTE",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "CREATE INDEX\nCREATE INDEX"
+   },
+   {
+    "out": " tablename |     indexname      \n-----------+--------------------\n invoices  | invoices_total_idx\n orders    | orders_total_idx\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE PROCEDURE"
+   },
+   {
+    "out": "ERROR:  VACUUM cannot be executed from a function\nCONTEXT:  SQL statement \"VACUUM orders\"\nPL/pgSQL function clean_up() line 4 at SQL statement",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "DO"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  VACUUM cannot be executed from a function\nCONTEXT:  SQL statement \"VACUUM orders\"\nPL/pgSQL function inline_code_block line 3 at SQL statement",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "ERROR:  CREATE INDEX CONCURRENTLY cannot be executed from a function\nCONTEXT:  SQL statement \"CREATE INDEX CONCURRENTLY orders_total ON orders (total)\"\nPL/pgSQL function inline_code_block line 3 at EXECUTE",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "CREATE INDEX\nCREATE INDEX"
+   },
+   {
+    "out": " tablename |     indexname      \n-----------+--------------------\n invoices  | invoices_total_idx\n orders    | orders_total_idx\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE PROCEDURE"
+   },
+   {
+    "out": "ERROR:  VACUUM cannot be executed from a function\nCONTEXT:  SQL statement \"VACUUM orders\"\nPL/pgSQL function clean_up() line 4 at SQL statement",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "DO"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  VACUUM cannot be executed from a function\nCONTEXT:  SQL statement \"VACUUM orders\"\nPL/pgSQL function inline_code_block line 3 at SQL statement",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "ERROR:  CREATE INDEX CONCURRENTLY cannot be executed from a function\nCONTEXT:  SQL statement \"CREATE INDEX CONCURRENTLY orders_total ON orders (total)\"\nPL/pgSQL function inline_code_block line 3 at EXECUTE",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "CREATE INDEX\nCREATE INDEX"
+   },
+   {
+    "out": " tablename |     indexname      \n-----------+--------------------\n invoices  | invoices_total_idx\n orders    | orders_total_idx\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE PROCEDURE"
+   },
+   {
+    "out": "ERROR:  VACUUM cannot be executed from a function\nCONTEXT:  SQL statement \"VACUUM orders\"\nPL/pgSQL function clean_up() line 4 at SQL statement",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "DO"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  VACUUM cannot be executed from a function\nCONTEXT:  SQL statement \"VACUUM orders\"\nPL/pgSQL function inline_code_block line 3 at SQL statement",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "ERROR:  CREATE INDEX CONCURRENTLY cannot be executed from a function\nCONTEXT:  SQL statement \"CREATE INDEX CONCURRENTLY orders_total ON orders (total)\"\nPL/pgSQL function inline_code_block line 3 at EXECUTE",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "CREATE INDEX\nCREATE INDEX"
+   },
+   {
+    "out": " tablename |     indexname      \n-----------+--------------------\n invoices  | invoices_total_idx\n orders    | orders_total_idx\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE PROCEDURE"
+   },
+   {
+    "out": "ERROR:  VACUUM cannot be executed from a function\nCONTEXT:  SQL statement \"VACUUM orders\"\nPL/pgSQL function clean_up() line 4 at SQL statement",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "DO"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  VACUUM cannot be executed from a function or procedure\nCONTEXT:  SQL statement \"VACUUM orders\"\nPL/pgSQL function inline_code_block line 3 at SQL statement",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "ERROR:  CREATE INDEX CONCURRENTLY cannot be executed from a function or procedure\nCONTEXT:  SQL statement \"CREATE INDEX CONCURRENTLY orders_total ON orders (total)\"\nPL/pgSQL function inline_code_block line 3 at EXECUTE",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "CREATE INDEX\nCREATE INDEX"
+   },
+   {
+    "out": " tablename |     indexname      \n-----------+--------------------\n invoices  | invoices_total_idx\n orders    | orders_total_idx\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE PROCEDURE"
+   },
+   {
+    "out": "ERROR:  VACUUM cannot be executed from a function or procedure\nCONTEXT:  SQL statement \"VACUUM orders\"\nPL/pgSQL function clean_up() line 4 at SQL statement",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "DO"
+   }
+  ]
+ }
+}

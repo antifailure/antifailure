@@ -472,6 +472,8 @@ func TestEveryChangedFileIsReadOrNamed(t *testing.T) {
 					unread = []UnreadFile{{file, tc.why}}
 					if tc.why == part {
 						unread[0].Why = change.WhyASubmodule(file, false)
+					} else if reader == "no ending" {
+						unread[0].Why += change.HowToAccept(file)
 					}
 				default:
 					require.True(t, isRead)

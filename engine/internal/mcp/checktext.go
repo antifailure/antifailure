@@ -49,7 +49,7 @@ var unknownRule = ruleText{"A check found a problem that this tool has no descri
 // ruleTexts are the rules outside the families below.
 var ruleTexts = map[string]ruleText{
 	gate.RuleMigrationFailed: {"The migrations failed on a test copy of the database.",
-		"Run 'af insights' in a terminal to read the database's message, then fix the migration."},
+		"Run 'af ci' in a terminal to read the database's message, then fix the migration."},
 	gate.RuleMigrationNotChecked: {"A migration was not checked.", "Run 'af insights' in a terminal to see why."},
 	gate.RuleRecordNotChecked: {"Nobody could check whether the migrations lost records.",
 		"Run the check again. If it comes back, run 'af insights' in a terminal to see which tables and why."},
@@ -57,6 +57,8 @@ var ruleTexts = map[string]ruleText{
 		"Run the check again. If it comes back, look for a migration that ends other database sessions."},
 	gate.RuleMigrationLock: {"A migration held a lock on this table.",
 		"Split the statement, or take the lock in a transaction that does nothing else."},
+	gate.RuleMigrationTimeLimit: {"A statement takes longer than production's statement_timeout allows, or nearly as long.",
+		"Run 'af insights' in a terminal to see which one. Do its work in smaller steps, or set a longer limit in the migration."},
 	gate.RuleMigrationRewrite: {"A migration made Postgres rewrite this table, which blocks every read of it.",
 		"Do the change in steps that do not rewrite: add, backfill, then swap."},
 	gate.RuleMigrationLint: {"A migration does something that is not safe on a busy table.",
@@ -104,6 +106,8 @@ var ruleTexts = map[string]ruleText{
 		readInTerminal},
 	env.RuleInvariantHealed: {"A data rule was broken for a while during the workflows.",
 		"If the data may never look like this, make the change in one transaction and add always: true to the rule. If it may for a moment, give the rule a timeout. " + readInTerminal},
+	env.RuleServerError: {"A page answered with an error of the server while a task went on and passed.",
+		"Open read_service_logs with find_tools. If the task is meant to meet this error, nothing has to change."},
 	env.RuleMustHappen: {"Something that this run was meant to do did not happen, or nobody could see whether it did.",
 		"Check that a workflow still reaches it. " + readInTerminal},
 	"cleanup": {"Something was left behind when the copy was deleted.",
@@ -197,8 +201,9 @@ func textFor(rule string) (ruleText, bool) {
 // The names and places that may stand beside a sentence.
 var (
 	// branchPattern and commitPattern are a git branch and a commit.
-	branchPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,99}$`)
-	commitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	branchPattern     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,99}$`)
+	commitPattern     = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	migrationLocation = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,200}(?::[0-9]+| statement [0-9]+)?$`)
 	// routePattern is a route, with or without a method, or a file with a line.
 	// It has no other space, no query and no @, so it is not a sentence and not
 	// an address.
@@ -234,16 +239,25 @@ func matching(p *regexp.Regexp, s string) string {
 }
 
 func checkFindingText(f report.Finding) ruleText {
-	if f.Rule == gate.RuleMigrationNotChecked {
+	if f.Rule == gate.RuleMigrationNotChecked || f.Rule == gate.RuleRecordLoss || f.Rule == gate.RuleRecordRewrite {
 		return ruleText(findingMigrationWords(f))
+	}
+	if f.FixLine != "" {
+		if fix := cloudFix(f.Rule, f.FixLine); fix != "" {
+			return ruleText{securityTitle(f.Rule, "cloud_setup"), fix}
+		}
 	}
 	text, _ := textFor(f.Rule)
 	return text
 }
 
 // placeOf is where a finding is. A route or a file is accepted only from the
-// families whose place is one. For every other rule it has to be a list of names.
+// families whose place is one. For every other rule it has to be a name, or a list where
+// the rule joins several places.
 func placeOf(rule, where string) string {
+	if rule == gate.RuleMigrationFailed {
+		return matching(migrationLocation, where)
+	}
 	if rule == gate.RuleMigrationNotChecked {
 		return matching(migrationFile, where)
 	}
@@ -251,12 +265,13 @@ func placeOf(rule, where string) string {
 		return ""
 	}
 	where = resultRedactor.String(where)
-	if strings.HasPrefix(rule, "ui.") || strings.HasPrefix(rule, security.Prefix()) || strings.HasPrefix(rule, "review.") {
+	if strings.HasPrefix(rule, "ui.") || strings.HasPrefix(rule, "review.") ||
+		strings.HasPrefix(rule, security.Prefix()) && !namesATable(rule) {
 		if at := matching(routePattern, where); at != "" {
 			return at
 		}
 	}
-	at, _ := safeIdentifierList(where)
+	at, _ := safeWhere(rule, where)
 	return at
 }
 
@@ -268,6 +283,10 @@ var gapTexts = map[string]ruleText{
 		"tasks, data rules, pages and the security checks.",
 		"Open read_service_logs or check_prerequisites with find_tools, fix the start, then check again."},
 	report.GapUnfinished: {"A check started and did not finish.", "Check again. " + readInTerminal},
+	report.GapNotCompared: {"Nobody knows whether this change made the problems on the pages, because they " +
+		"were not looked for on the target branch.",
+		"Look at each problem and decide whether this change made it. Checking again without a new " +
+			"change gives the same answer. " + readInTerminal},
 	report.GapNeverRan: {"A task listed under workflows in antifailure.yaml never ran.",
 		"Look at the other entries for what stopped the run, then check again."},
 	report.GapNoWorkflow: {"Nothing used the application, because antifailure.yaml lists no " +
@@ -277,8 +296,8 @@ var gapTexts = map[string]ruleText{
 		"checked.",
 		"Run 'af test --only' with its name in a terminal to see where it stopped."},
 	report.GapFlaky: {"No task passed every time it was tried.", "Check again, and look for a race in the change."},
-	report.GapCheck: {"This command under checks could not be started, so it says nothing about the change.",
-		"Run the command in the checkout. A program is often not installed."},
+	report.GapCheck: {"This command under checks could not be run, so it says nothing about the change.",
+		"Run the command in the checkout. Often a program is not installed, or Docker is not running."},
 	report.GapInvariant: {"This data rule could not be checked, so nobody knows whether the " +
 		"data is right.",
 		"Run 'af invariants' in a terminal to read the database's message."},

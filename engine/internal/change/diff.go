@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -38,6 +39,13 @@ type AddedLine struct {
 	Text string
 }
 
+// RemovedLine is one line a diff takes away. At is the line of the new file that
+// it stood in front of, and one more than the last line when it stood at the end.
+type RemovedLine struct {
+	At   int
+	Text string
+}
+
 // ParseUnifiedDiff reads the output of git diff.
 //
 // It reads the headers rather than inferring from the body, because the body
@@ -60,6 +68,10 @@ func parseDiff(r io.Reader, perFile, inAll int, isRead func(n int, f *File) bool
 		cur       *File
 		kept      = map[bool]int{}
 		lines     = map[bool]int{}
+		gone      int
+		goneLines int
+		outOfFile int
+		asked     bool
 		read      bool
 		inFile    int
 		mine      int
@@ -67,6 +79,13 @@ func parseDiff(r io.Reader, perFile, inAll int, isRead func(n int, f *File) bool
 		truncated bool
 		newLine   int
 	)
+	// The first line that a file adds or loses is when it is known what it is.
+	ask := func() {
+		if !asked && isRead != nil {
+			read = isRead(len(files), cur)
+		}
+		asked = true
+	}
 	flush := func() {
 		if cur == nil {
 			return
@@ -101,7 +120,7 @@ func parseDiff(r io.Reader, perFile, inAll int, isRead func(n int, f *File) bool
 			if b == "" {
 				cur.Path = a
 			}
-			newLine, inFile, mine, mode, read = 0, 0, 0, "", false
+			newLine, inFile, mine, outOfFile, mode, read, asked = 0, 0, 0, 0, "", false, false
 		case cur == nil:
 			// Anything before the first header, such as a commit message when
 			// somebody pipes git show, is not part of a file.
@@ -151,11 +170,9 @@ func parseDiff(r io.Reader, perFile, inAll int, isRead func(n int, f *File) bool
 		case strings.HasPrefix(line, "+"):
 			cur.Added++
 			if newLine == 1 && strings.HasPrefix(line, "+#!") {
-				cur.script = true
+				cur.Script = true
 			}
-			if cur.Added == 1 && isRead != nil {
-				read = isRead(len(files), cur)
-			}
+			ask()
 			// The bytes say what is text. An attribute of git's would say it as
 			// well, and the change can bring its own.
 			if strings.ContainsRune(line, 0) {
@@ -179,6 +196,23 @@ func parseDiff(r io.Reader, perFile, inAll int, isRead func(n int, f *File) bool
 			newLine++
 		case strings.HasPrefix(line, "-"):
 			cur.Removed++
+			if ask(); !read && isRead != nil {
+				continue
+			}
+			// They have limits of their own, so that a large file that is deleted
+			// takes no room from what is added.
+			if strings.ContainsRune(line, 0) {
+				cur.wasBinary = true
+			}
+			outOfFile += len(line)
+			if cut || cur.wasBinary || outOfFile > perFile || gone+len(line) > inAll ||
+				cur.Removed > MaxFileLines || goneLines >= MaxDiffLines {
+				cur.RemovedCut = true
+				continue
+			}
+			gone += len(line)
+			goneLines++
+			cur.RemovedLines = append(cur.RemovedLines, RemovedLine{At: newLine, Text: line[1:]})
 		case strings.HasPrefix(line, "\\"):
 			// "\ No newline at end of file" belongs to the line before it.
 			continue
@@ -291,7 +325,8 @@ func dequote(s string) string {
 	return s[1 : len(s)-1]
 }
 
-// hunkStart reads the new file's starting line from a hunk header. A header
+// hunkStart reads the new file's starting line from a hunk header. A hunk that
+// adds nothing names the line before it, and what it removes stood after that. A header
 // that cannot be read returns 1, which keeps the parser going with line
 // numbers that are wrong rather than dropping the hunk's added lines.
 func hunkStart(line string) int {
@@ -305,6 +340,9 @@ func hunkStart(line string) int {
 		end = len(rest)
 	}
 	n, err := strconv.Atoi(rest[:end])
+	if err == nil && strings.HasPrefix(rest[end:], ",0 ") {
+		n++
+	}
 	if err != nil || n < 1 {
 		return 1
 	}
@@ -400,7 +438,8 @@ func compare(ctx context.Context, dir string, rules *schema.Change, refs ...stri
 	asked := files
 	files = join(entries, shown)
 	for i, f := range asked {
-		files[i].Kind, files[i].script, files[i].wasScript = f.Kind, f.script, f.wasScript
+		files[i].Kind, files[i].Script, files[i].WasScript = f.Kind, f.Script, f.WasScript
+		files[i].wasKind, files[i].wasUnreadable = f.wasKind, f.wasUnreadable
 	}
 	return files, truncated, nil
 }
@@ -482,7 +521,7 @@ func FileAtRef(ctx context.Context, dir, ref, path string) (string, bool, error)
 		// had none: it reads the added lines on their own.
 		return "", false, nil
 	}
-	if text, ok := textOf(path, out); ok {
+	if text, ok := TextOf(path, out); ok {
 		return text, true, nil
 	}
 	return string(out), true, nil
@@ -498,7 +537,7 @@ func FileAtRef(ctx context.Context, dir, ref, path string) (string, bool, error)
 func ResolveBase(ctx context.Context, dir string, getenv func(string) string) (string, error) {
 	var candidates []string
 	if getenv != nil {
-		if ref := getenv("GITHUB_BASE_REF"); ref != "" {
+		if ref := codehost.Read(getenv).Base; ref != "" {
 			candidates = append(candidates, "origin/"+ref, ref)
 		}
 	}

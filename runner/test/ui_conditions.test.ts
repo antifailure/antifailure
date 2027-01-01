@@ -8,7 +8,7 @@ import { find } from '../src/ui/control.ts';
 import { judgeUnderFailure, readState, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
 import { newLines, saysEmpty, saysFailure, saysItBroke, saysLoading, saysSuccess } from '../src/ui/words.ts';
 import { probe } from '../src/ui/probe.ts';
-import { tabOf, windowOf } from './fixtures/window.ts';
+import { emptyWindow, tabOf, windowOf } from './fixtures/window.ts';
 
 let browser: Browser;
 let broken: DefectApp;
@@ -17,7 +17,7 @@ before(async () => { [browser, broken, healthy] = await Promise.all([chromium.la
 after(async () => { await Promise.all([browser.close(), broken.close(), healthy.close()]); });
 
 const open = async () => {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const context = await emptyWindow(browser, { viewport: { width: 1280, height: 800 } });
   const pw = await tabOf(context); limitCalls(pw);
   const watch = await Watch.attach(context, pw);
   return { pw, watch, close: () => context.close() };
@@ -182,4 +182,11 @@ test('a page on its way to another is not a blank one', { timeout: 120_000 }, as
   };
   const [moves, says, stays] = await Promise.all([kinds("location.href='/login'"), kinds("setTimeout(()=>{m.textContent='We could not open your links. Try again.'},4000)"), kinds('')]);
   assert.deepEqual([moves, says, stays], [[], [], ['blank_page']]);
+});
+
+test('a password that is gone after a sign in failed is ordinary, and an address that is gone is not', () => {
+  const page = (text: string, fields: Record<string, string>): PageState => ({ url: 'http://app.test/', text, busy: false, fields, again: ['Password'] });
+  const before = page('Log in', { Email: 'ada@example.test', Password: 'x' });
+  const said = (fields: Record<string, string>) => judgeUnderFailure(before, { name: 'Log in', before, after: page('Log in\nCould not log in. Try again.', fields), failed: [{ method: 'POST', path: '/login' }], hung: false }, 'it failed').map((o) => o.kind);
+  assert.deepEqual([said({ Email: 'ada@example.test', Password: '' }), said({ Email: '', Password: '' })], [[], ['lost_input']]);
 });

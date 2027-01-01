@@ -161,6 +161,103 @@ describe('failed GitHub deliveries', {
   // What brings each failure back
   // -------------------------------------------------------------------------
 
+  const lookups = () => hub.requests.filter((r) => r === `GET /app/installations/${installationId}`).length
+
+  test('an account with a new name at GitHub: its events are answered at once, however many, and health stays ok', async () => {
+    hub.installations.get(installationId)!.createdAt = new Date(h.clock.now().getTime() - 30 * 24 * 60 * MINUTE)
+    await h.admin`UPDATE organizations SET github_login = ${slug + '-before'} WHERE id = ${orgId}`
+    await h.admin`UPDATE github_installations SET account_login = ${slug + '-before'} WHERE org_id = ${orgId}`
+    await h.admin`UPDATE repositories SET full_name = ${slug + '-before/app'} WHERE org_id = ${orgId}`
+    const before = lookups()
+    for (let i = 0; i < 8; i += 1) {
+      const attempt = await hub.emit('pull_request', event('opened', opened()))
+      assert.equal(attempt.statusCode, 200, `failed, though no news about it is on its way: ${attempt.answer}`)
+    }
+    assert.equal(lookups() - before, 8)
+    for (let i = 0; i < 10; i += 1) {
+      h.clock.advance(MINUTE + 1000)
+      await sweep()
+      assert.equal((await health()).verdict, 'ok')
+    }
+    assert.equal(hub.asked.length, 0)
+  })
+
+  test('an account with a new name and a failed repository event: its pull requests do not fail with it', async () => {
+    hub.installations.get(installationId)!.createdAt = new Date(h.clock.now().getTime() - 30 * 24 * 60 * MINUTE)
+    await h.admin`UPDATE organizations SET github_login = ${slug + '-before'} WHERE id = ${orgId}`
+    await h.admin`UPDATE github_installations SET account_login = ${slug + '-before'} WHERE org_id = ${orgId}`
+    await h.admin`UPDATE repositories SET full_name = ${slug + '-before/app'} WHERE org_id = ${orgId}`
+    await h.admin`INSERT INTO github_redeliveries (delivery_id, attempt_id, installation_id, event, action, first_failed_at, next_ask_at)
+      VALUES (${randomUUID()}, '1', ${installationId}, 'repository', 'edited', ${h.clock.now()}, ${new Date(h.clock.now().getTime() + 24 * 60 * MINUTE)})`
+    for (let i = 0; i < 6; i += 1) {
+      const attempt = await hub.emit('pull_request', event('opened', opened()))
+      assert.equal(attempt.statusCode, 200, `failed along with an event that cannot help it: ${attempt.answer}`)
+    }
+    for (let i = 0; i < 10; i += 1) {
+      h.clock.advance(MINUTE + 1000)
+      await sweep()
+    }
+    assert.equal(hub.asked.length, 0)
+    assert.notEqual((await health()).verdict, 'failing')
+  })
+
+  test('news about a repository that never comes: three tries, and nothing is given up on', async () => {
+    await h.admin`DELETE FROM repositories WHERE org_id = ${orgId}`
+    const before = lookups()
+    const attempt = await hub.emit('pull_request', event('opened', opened()))
+    assert.equal(attempt.statusCode, 500)
+    for (let i = 0; i < 8; i += 1) {
+      h.clock.advance(MINUTE + 1000)
+      await sweep()
+    }
+    assert.deepEqual(hub.attemptsOf(attempt.guid).map((a) => a.statusCode).sort(), [200, 500, 500])
+    assert.equal(lookups() - before, 2)
+    assert.equal((await kept(attempt.guid)).state, 'recovered')
+    assert.equal((await health()).verdict, 'ok')
+  })
+
+  for (const named of [true, false]) {
+    test(`GitHub does not answer for eight minutes: a new customer's first pull request waits for the installation (${named ? 'known by its number' : 'known by its account'})`, async () => {
+      await h.admin`DELETE FROM repositories WHERE org_id = ${orgId}`
+      await h.admin`DELETE FROM github_installations WHERE org_id = ${orgId}`
+      const held = hub.installations.get(installationId)!
+      held.createdAt = h.clock.now()
+      hub.intercept = (method, path, res) => {
+        if (method !== 'GET' || path !== `/app/installations/${installationId}`) return false
+        res.writeHead(502).end('bad gateway')
+        return true
+      }
+      const created = await hub.emit('installation', {
+        action: 'created', repositories: held.repos, sender: { id: 1, login: 'nobody-here' },
+        installation: { id: installationId, account: { login: slug, type: 'Organization' } },
+      })
+      const pr = opened()
+      const first = await hub.emit('pull_request', event('opened', pr))
+      assert.deepEqual([created.statusCode, first.statusCode], [500, 500])
+      // Both are sent again in the same moment. When the pull request is the faster
+      // one there, it is the next try, an hour later, that brings the check.
+      for (let minute = 1; minute <= 90; minute += 1) {
+        h.clock.advance(MINUTE + 1000)
+        if (minute === 8) hub.intercept = null
+        await sweep()
+        if (!named) await h.admin`UPDATE github_redeliveries SET installation_id = NULL WHERE delivery_id = ${created.guid}`
+      }
+      assert.equal((await kept(created.guid)).state, 'recovered')
+      assert.ok(checkOf(pr.sha), 'the first pull request never got its check')
+      assert.equal((await health()).verdict, 'ok')
+    })
+  }
+
+  test('nobody was listening for hours: the time to wait begins when the event is first heard', async () => {
+    const pr = opened()
+    await h.admin`DELETE FROM repositories WHERE org_id = ${orgId}`
+    await h.admin`DELETE FROM github_installations WHERE org_id = ${orgId}`
+    hub.installations.get(installationId)!.createdAt = h.clock.now()
+    const lost = await missed('pull_request', event('opened', pr))
+    h.clock.advance(3 * 60 * MINUTE)
+    assert.equal((await hub.redeliver(lost.id)!).statusCode, 500, 'dropped before the news of the installation could come')
+  })
+
   test('a handler that throws: the event is asked for again and gets its check', async () => {
     const pr = opened()
     await h.admin`ALTER TABLE pr_generations RENAME TO pr_generations_away`

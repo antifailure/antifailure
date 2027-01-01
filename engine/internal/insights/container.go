@@ -10,11 +10,14 @@ import (
 	"strings"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
@@ -54,6 +57,9 @@ type ContainerApplier struct {
 	EnvID string
 	// Owner is the checkout the rehearsal is for.
 	Owner *dockerutil.Owner
+	// Alone says that the caller holds the lock of the folder that Owner stands for. Only
+	// then is what an earlier run left surely in nobody's use.
+	Alone bool
 	// Progress receives lines already safe to print.
 	Progress func(string)
 	// Share gives the part of what the command printed that may go into a report. Nil
@@ -101,6 +107,10 @@ func (a *ContainerApplier) Environment(url secrets.Value) []string {
 		vars[k] = v.Reveal()
 	}
 	vars[variable] = url.ServiceDatabaseURL().Reveal()
+	if _, own := vars["PGAPPNAME"]; !own {
+		// What libpq and node-postgres call their session, and with them Rails, Django and Knex.
+		vars["PGAPPNAME"] = MigrationSession
+	}
 
 	keys := make([]string, 0, len(vars))
 	for k := range vars {
@@ -201,10 +211,11 @@ func (a *ContainerApplier) Apply(
 	progress("rehearsing the migrations in " + a.Image)
 	created, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config: &container.Config{
-			Image:  a.Image,
-			Env:    env,
-			Cmd:    []string{"sh", "-lc", a.Command},
-			Labels: a.Owner.Mark(dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC())),
+			Image:      a.Image,
+			Env:        env,
+			Cmd:        hostshell.ImageCommand(a.Command),
+			Entrypoint: []string{""},
+			Labels:     a.Owner.Mark(dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC())),
 		},
 		HostConfig: hostCfg,
 		Name:       name,
@@ -219,6 +230,9 @@ func (a *ContainerApplier) Apply(
 	}()
 
 	if _, err := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+		if missing := hostshell.ShellError(err.Error()); missing != nil {
+			return nil, missing
+		}
 		return nil, fmt.Errorf("insights: start the rehearsal container: %w", err)
 	}
 
@@ -235,7 +249,10 @@ func (a *ContainerApplier) Apply(
 		if share == nil {
 			share = redact.Log
 		}
-		return nil, fmt.Errorf("the migration command exited %d: %s", code, share(lastLines(ctx, cli, created.ID)))
+		log := lastLines(ctx, cli, created.ID)
+		err := fmt.Errorf("the migration command exited %d: %s", code, share(log))
+		// Read codes before redaction can cut off a second error.
+		return nil, resourceResult(ctx, url, err, printedResource(log), probeResource)
 	}
 	// The applier does not know what it ran; the server does.
 	return nil, nil
@@ -250,12 +267,21 @@ func (a *ContainerApplier) Apply(
 func (a *ContainerApplier) joinDatabase(
 	ctx context.Context, cli *client.Client,
 ) (netID string, port int, err error) {
-	created, err := cli.NetworkCreate(ctx, "af-rehearse-"+a.EnvID, client.NetworkCreateOptions{
+	name := "af-rehearse-" + a.EnvID
+	// A run that was killed leaves its network behind, and Docker refuses a second one of
+	// the same name.
+	if err := a.clearNetwork(ctx, cli, name); err != nil {
+		return "", 0, err
+	}
+	created, err := cli.NetworkCreate(ctx, name, client.NetworkCreateOptions{
 		Driver: "bridge",
 		// No route to anywhere but the other container on it.
 		Internal: true,
 		Labels:   a.Owner.Mark(dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC())),
 	})
+	if cerrdefs.IsConflict(err) {
+		return "", 0, networkInUse{name: name}
+	}
 	if err != nil {
 		return "", 0, fmt.Errorf("insights: create the rehearsal network: %w", err)
 	}
@@ -263,10 +289,64 @@ func (a *ContainerApplier) joinDatabase(
 	if err != nil {
 		// Removed by the id the create above returned, so it is provably the
 		// network this call made rather than one that answers to the name.
-		_, _ = cli.NetworkRemove(ctx, created.ID, client.NetworkRemoveOptions{})
+		// Also when the run was stopped, or it would stay.
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		_, _ = cli.NetworkRemove(c, created.ID, client.NetworkRemoveOptions{})
 		return "", 0, fmt.Errorf("insights: attach the branch to the rehearsal network: %w", err)
 	}
 	return created.ID, port, nil
+}
+
+// clearNetwork removes the network that an earlier run of this environment left, and the
+// container on it. It refuses when another run could still be using them. In CI the owner
+// is the repository, which every job shares, and an owner on another computer has a lock
+// that nobody here can see.
+func (a *ContainerApplier) clearNetwork(ctx context.Context, cli *client.Client, name string) error {
+	old, err := cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("insights: look for an earlier rehearsal network: %w", err)
+	}
+	labels := old.Network.Labels
+	if !a.Alone || a.Owner == nil || labels[dockerutil.LabelEnv] != a.EnvID || a.Owner.Check(ctx, labels, "network "+name) != nil {
+		return networkInUse{name, old.Network.Containers}
+	}
+	// The container goes first, because a network in use cannot be removed.
+	if err := dockerutil.RemoveContainerOf(ctx, cli, name, a.EnvID, a.Owner); err != nil {
+		return fmt.Errorf("insights: remove the earlier rehearsal container: %w", err)
+	}
+	for id := range old.Network.Containers {
+		// The database of that run. It can still be there, and only lets go of the network.
+		_, _ = cli.NetworkDisconnect(ctx, old.Network.ID, client.NetworkDisconnectOptions{Container: id, Force: true})
+	}
+	if err := dockerutil.RemoveNetworkOf(ctx, cli, old.Network.ID, a.EnvID, a.Owner); err != nil {
+		return fmt.Errorf("insights: remove the earlier rehearsal network: %w", err)
+	}
+	return nil
+}
+
+// networkInUse is a network that may be another run's. It is no failure of the migration,
+// which did not start.
+type networkInUse struct {
+	name string
+	on   map[string]network.EndpointResource
+}
+
+func (n networkInUse) Error() string {
+	var steps []string
+	for _, c := range n.on {
+		if c.Name == n.name {
+			steps = append(steps, "docker rm -f "+n.name)
+		} else {
+			steps = append(steps, "docker network disconnect -f "+n.name+" "+c.Name)
+		}
+	}
+	sort.Strings(steps)
+	return "The migrations did not run, because the Docker network " + n.name + " is there already and another run may be using it. " +
+		"If no other run is going, remove it with: " + strings.Join(append(steps, "docker network rm "+n.name), " && ")
 }
 
 // rewriteHost points a connection string at a host and port reachable from

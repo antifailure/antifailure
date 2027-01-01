@@ -197,21 +197,47 @@ variable "pool_max" {
   default = 10
 }
 
-# How many proxies every request passes through before it reaches the
-# container, which is how many X-Forwarded-For entries were written by
-# something trusted, counted from the end. One is the Container Apps ingress
-# alone, which is what this module builds. An installation that puts a Front
-# Door or a WAF in front of the ingress has two, and says so here.
+variable "recordings_share_enabled" {
+  type        = bool
+  default     = false
+  description = "Store new recordings on a private Azure Files share with a daily backup and plan limits."
+}
+
+variable "recordings_share_quota_gb" {
+  type        = number
+  default     = 1024
+  description = "Capacity of the recordings share across all organizations in GiB."
+  validation {
+    condition     = floor(var.recordings_share_quota_gb) == var.recordings_share_quota_gb && var.recordings_share_quota_gb >= 1 && var.recordings_share_quota_gb <= 5120
+    error_message = "recordings_share_quota_gb must be a whole number from 1 to 5120."
+  }
+}
+
+variable "recordings_backup_days" {
+  type        = number
+  default     = 14
+  description = "Days to keep daily backups and a deleted share."
+  validation {
+    condition     = floor(var.recordings_backup_days) == var.recordings_backup_days && var.recordings_backup_days >= 1 && var.recordings_backup_days <= 200
+    error_message = "recordings_backup_days must be a whole number from 1 to 200."
+  }
+}
+
 variable "artifact_org_quota_mib" {
   type        = number
   default     = 256
-  description = "How many MiB of uploaded run recordings each organization may keep. The recordings are stored in this stack's Postgres, so raise it only with database_storage_mb. Sets AF_ARTIFACT_ORG_QUOTA_MIB."
+  description = "MiB per organization for recordings in Postgres. Ignored when the share is enabled."
   validation {
     condition     = var.artifact_org_quota_mib >= 1 && var.artifact_org_quota_mib <= 1048576 && floor(var.artifact_org_quota_mib) == var.artifact_org_quota_mib
     error_message = "artifact_org_quota_mib must be a whole number from 1 to 1048576, which is what the control plane accepts at startup."
   }
 }
 
+# How many proxies every request passes through before it reaches the
+# container, which is how many X-Forwarded-For entries were written by
+# something trusted, counted from the end. One is the Container Apps ingress
+# alone, which is what this module builds. An installation that puts a Front
+# Door or a WAF in front of the ingress has two, and says so here.
 variable "trusted_proxy_hops" {
   type        = number
   default     = 1

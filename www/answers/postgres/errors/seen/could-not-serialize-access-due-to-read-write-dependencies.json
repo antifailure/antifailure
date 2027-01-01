@@ -1,0 +1,47 @@
+{
+ "hash": "2ed2b0766763ca26",
+ "ran": "2027-01-01",
+ "names": {
+  "40001": "serialization_failure"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "BEGIN\n count \n-------\n     2\n(1 row)"
+   },
+   {
+    "out": "BEGIN\n count \n-------\n     2\n(1 row)"
+   },
+   {
+    "out": "UPDATE 1"
+   },
+   {
+    "out": "UPDATE 1"
+   },
+   {
+    "out": "COMMIT"
+   },
+   {
+    "out": "ERROR:  could not serialize access due to read/write dependencies among transactions\nDETAIL:  Reason code: Canceled on identification as a pivot, during commit attempt.\nHINT:  The transaction might succeed if retried.",
+    "code": "40001",
+    "from": "PreCommit_CheckForSerializationFailure, predicate.c"
+   },
+   {
+    "out": "BEGIN\n count \n-------\n     1\n(1 row)\n\nROLLBACK"
+   },
+   {
+    "out": "BEGIN\n name  \n-------\n grace\n(1 row)\n\nCOMMIT"
+   }
+  ]
+ }
+}

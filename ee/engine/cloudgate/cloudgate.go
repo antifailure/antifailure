@@ -246,6 +246,15 @@ func (g *gatedDatabase) Inventory(ctx context.Context) ([]provider.Resource, err
 	return g.inner.Inventory(ctx)
 }
 
+// BranchByRef forwards the question whether one database is still there, which every
+// removal asks.
+func (g *gatedDatabase) BranchByRef(ctx context.Context, b provider.Branch, id string) (provider.BranchState, error) {
+	if finder, ok := g.inner.(provider.BranchFinder); ok {
+		return finder.BranchByRef(ctx, b, id)
+	}
+	return provider.BranchState{}, provider.ErrUnsupported
+}
+
 // Trust is connection metadata, available while inspecting or removing an
 // existing branch just as ConnString is after an entitlement expires.
 func (g *gatedDatabase) TrustBundle(ctx context.Context, b provider.Branch) (string, error) {

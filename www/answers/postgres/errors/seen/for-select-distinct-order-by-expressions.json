@@ -1,0 +1,43 @@
+{
+ "hash": "761f27798c7fc257",
+ "ran": "2027-01-01",
+ "names": {
+  "42P10": "invalid_column_reference"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 3\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  for SELECT DISTINCT, ORDER BY expressions must appear in select list\nLINE 1: ... c JOIN orders o ON o.customer_id = c.id ORDER BY o.ordered_...\n                                                             ^",
+    "code": "42P10",
+    "from": "transformDistinctClause, parse_clause.c"
+   },
+   {
+    "out": " name  \n-------\n Ada\n Grace\n(2 rows)"
+   },
+   {
+    "out": " name  | ordered_on \n-------+------------\n Ada   | 2026-03-12\n Grace | 2026-02-11\n Ada   | 2026-01-10\n(3 rows)"
+   },
+   {
+    "out": " name  \n-------\n Ada\n Grace\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  for SELECT DISTINCT, ORDER BY expressions must appear in select list\nLINE 1: SELECT DISTINCT lower(name) FROM customers ORDER BY name;\n                                                            ^",
+    "code": "42P10",
+    "from": "transformDistinctClause, parse_clause.c"
+   },
+   {
+    "out": " name  \n-------\n ada\n alan\n grace\n(3 rows)"
+   }
+  ]
+ }
+}

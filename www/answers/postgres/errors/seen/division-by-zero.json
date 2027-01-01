@@ -1,0 +1,171 @@
+{
+ "hash": "5d8e9bc3dc77d66b",
+ "ran": "2027-01-01",
+ "names": {
+  "22012": "division_by_zero"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "div_var, numeric.c"
+   },
+   {
+    "out": "  name  | percent \n--------+---------\n spring |     2.5\n summer |        \n autumn |     3.0\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "int4div, int.c"
+   },
+   {
+    "out": " sum \n-----\n   5\n(1 row)"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "float_zero_divide_error, float.c"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "int4mod, int.c"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "div_var, numeric.c"
+   },
+   {
+    "out": "  name  | percent \n--------+---------\n spring |     2.5\n summer |        \n autumn |     3.0\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "int4div, int.c"
+   },
+   {
+    "out": " sum \n-----\n   5\n(1 row)"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "float_zero_divide_error, float.c"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "int4mod, int.c"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "div_var, numeric.c"
+   },
+   {
+    "out": "  name  | percent \n--------+---------\n spring |     2.5\n summer |        \n autumn |     3.0\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "int4div, int.c"
+   },
+   {
+    "out": " sum \n-----\n   5\n(1 row)"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "float_zero_divide_error, float.c"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "int4mod, int.c"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "div_var, numeric.c"
+   },
+   {
+    "out": "  name  | percent \n--------+---------\n spring |     2.5\n summer |        \n autumn |     3.0\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "int4div, int.c"
+   },
+   {
+    "out": " sum \n-----\n   5\n(1 row)"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "float_zero_divide_error, float.c"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "int4mod, int.c"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "numeric_div_safe, numeric.c"
+   },
+   {
+    "out": "  name  | percent \n--------+---------\n spring |     2.5\n summer |        \n autumn |     3.0\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "int4div, int.c"
+   },
+   {
+    "out": " sum \n-----\n   5\n(1 row)"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "float_zero_divide_error_ext, float.c"
+   },
+   {
+    "out": "ERROR:  division by zero",
+    "code": "22012",
+    "from": "int4mod, int.c"
+   }
+  ]
+ }
+}

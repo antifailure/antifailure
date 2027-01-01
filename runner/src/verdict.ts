@@ -22,7 +22,8 @@ export type Cause =
   /** The application returned an error the workflow did not expect. */
   | 'application-error'
   /** The runner could not drive the application: a crash, a timeout in the
-   *  browser itself, a page that never loaded. Never the application's fault. */
+   *  browser itself, a page that never loaded. Never the application's fault. An
+   *  application that was there and has gone is an application-error. */
   | 'runner-failure'
   /** Something the environment owed the workflow was missing: a persona that
    *  could not sign in, a fixture with no route, a message that never arrived. */

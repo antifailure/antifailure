@@ -1,0 +1,136 @@
+{
+ "hash": "c55e5a8e9b68e6fc",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE ROLE"
+   },
+   {
+    "out": "SET\nERROR:  permission denied to set parameter \"log_statement\"",
+    "code": "42501",
+    "from": "set_config_option_ext, guc.c"
+   },
+   {
+    "out": "RESET\n           name           |  context  \n--------------------------+-----------\n log_statement            | superuser\n session_replication_role | superuser\n statement_timeout        | user\n work_mem                 | user\n(4 rows)"
+   },
+   {
+    "out": "GRANT\nSET\nSET\n log_statement \n---------------\n all\n(1 row)"
+   },
+   {
+    "out": "ERROR:  permission denied to set parameter \"session_replication_role\"",
+    "code": "42501",
+    "from": "set_config_option_ext, guc.c"
+   },
+   {
+    "out": "RESET\nREVOKE"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE ROLE"
+   },
+   {
+    "out": "SET\nERROR:  permission denied to set parameter \"log_statement\"",
+    "code": "42501",
+    "from": "set_config_option_ext, guc.c"
+   },
+   {
+    "out": "RESET\n           name           |  context  \n--------------------------+-----------\n log_statement            | superuser\n session_replication_role | superuser\n statement_timeout        | user\n work_mem                 | user\n(4 rows)"
+   },
+   {
+    "out": "GRANT\nSET\nSET\n log_statement \n---------------\n all\n(1 row)"
+   },
+   {
+    "out": "ERROR:  permission denied to set parameter \"session_replication_role\"",
+    "code": "42501",
+    "from": "set_config_option_ext, guc.c"
+   },
+   {
+    "out": "RESET\nREVOKE"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE ROLE"
+   },
+   {
+    "out": "SET\nERROR:  permission denied to set parameter \"log_statement\"",
+    "code": "42501",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "RESET\n           name           |  context  \n--------------------------+-----------\n log_statement            | superuser\n session_replication_role | superuser\n statement_timeout        | user\n work_mem                 | user\n(4 rows)"
+   },
+   {
+    "out": "GRANT\nSET\nSET\n log_statement \n---------------\n all\n(1 row)"
+   },
+   {
+    "out": "ERROR:  permission denied to set parameter \"session_replication_role\"",
+    "code": "42501",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "RESET\nREVOKE"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE ROLE"
+   },
+   {
+    "out": "SET\nERROR:  permission denied to set parameter \"log_statement\"",
+    "code": "42501",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "RESET\n           name           |  context  \n--------------------------+-----------\n log_statement            | superuser\n session_replication_role | superuser\n statement_timeout        | user\n work_mem                 | user\n(4 rows)"
+   },
+   {
+    "out": "GRANT\nSET\nSET\n log_statement \n---------------\n all\n(1 row)"
+   },
+   {
+    "out": "ERROR:  permission denied to set parameter \"session_replication_role\"",
+    "code": "42501",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "RESET\nREVOKE"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE ROLE"
+   },
+   {
+    "out": "SET\nERROR:  permission denied to set parameter \"log_statement\"",
+    "code": "42501",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "RESET\n           name           |  context  \n--------------------------+-----------\n log_statement            | superuser\n session_replication_role | superuser\n statement_timeout        | user\n work_mem                 | user\n(4 rows)"
+   },
+   {
+    "out": "GRANT\nSET\nSET\n log_statement \n---------------\n all\n(1 row)"
+   },
+   {
+    "out": "ERROR:  permission denied to set parameter \"session_replication_role\"",
+    "code": "42501",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "RESET\nREVOKE"
+   }
+  ]
+ }
+}

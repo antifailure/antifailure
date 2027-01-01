@@ -127,7 +127,16 @@ test('a backup records what a restore has to reproduce', { timeout: 600_000 }, a
     INSERT INTO audit_entries (org_id, actor_label, action, target_type, origin, entry_hash)
     VALUES (${org.orgId}, 'dr', 'environment.created', 'environment', 'web', 'seed-dr-manifest')`
 
+  await h!`WITH recorded AS (
+    INSERT INTO runs (org_id, environment_id, kind)
+    SELECT org_id, id, 'workflows' FROM environments WHERE org_id = ${org.orgId}
+    RETURNING id, org_id
+  )
+  INSERT INTO artifacts (org_id, run_id, kind, backend, storage_key)
+  SELECT org_id, id, 'video', 'files', 'test' FROM recorded`
   const result = await backup({ adminUrl: adminUrlOf(), outDir: workDir, label: 'manifest' })
+  assert.match(result.manifest.recordingsNotice ?? '', /AF_ARTIFACT_DIR.*separate copy/)
+  assert.match(await readFile(result.manifestPath, 'utf8'), /AF_ARTIFACT_DIR.*separate copy/)
   const manifest = result.manifest
 
   assert.ok(manifest.bytes > 0, 'the dump is empty')

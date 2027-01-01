@@ -1,0 +1,44 @@
+{
+ "hash": "077d3c073d9a26b2",
+ "ran": "2027-01-01",
+ "names": {
+  "40P01": "deadlock_detected"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "BEGIN\nUPDATE 1"
+   },
+   {
+    "out": "BEGIN\nUPDATE 1"
+   },
+   {
+    "out": "ERROR:  deadlock detected\nDETAIL:  Process 4711 waits for ShareLock on transaction 811; blocked by process 4712.\nProcess 4712 waits for ShareLock on transaction 812; blocked by process 4711.\nHINT:  See server log for query details.\nCONTEXT:  while updating tuple (0,1) in relation \"accounts\"",
+    "code": "40P01",
+    "from": "DeadLockReport, deadlock.c"
+   },
+   {
+    "out": "UPDATE 1"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "COMMIT\n id | balance \n----+---------\n  1 |      90\n  2 |     110\n(2 rows)"
+   },
+   {
+    "out": "BEGIN\n id \n----\n  1\n  2\n(2 rows)\n\nUPDATE 1\nUPDATE 1\nCOMMIT"
+   }
+  ]
+ }
+}

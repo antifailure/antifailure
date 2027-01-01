@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -85,6 +86,13 @@ func couldNotCheck(out *checked) error {
 // short is never a pass, whatever it had found by then.
 func ciEnd(e *Env, out *checked) error {
 	if out.UpErr != nil {
+		if e.Out.Format == FormatJSON {
+			// The report already includes the reason. Emit one document.
+			if err := fileExit(out.files); err != nil {
+				return err
+			}
+			return silent(out.UpErr)
+		}
 		return stoppedExit(e, out.UpErr, out.files)
 	}
 	if err := ciExit(out.Run); err != nil {
@@ -121,7 +129,7 @@ func testChange(ctx context.Context, e *Env, opts CheckOptions) (*checked, *sche
 		// checked out branch's.
 		workingTree: opts.Branch == "",
 	}, m, root, opts)
-	if out != nil && out.UpErr != nil && out.Started {
+	if out != nil && (out.UpErr != nil && out.Started || out.failedMigration) {
 		// Asked for in full, because an interrupt is one way to get here.
 		reportStanding(context.WithoutCancel(ctx), e, o)
 	}
@@ -153,7 +161,7 @@ func proseOnly(ctx context.Context, e *Env, why string) (*checked, *schema.Manif
 	if err != nil {
 		return nil, nil, cleanError(err, clean)
 	}
-	branch, err := currentBranch(repoRoot(path))
+	branch, err := environmentBranch(e, repoRoot(path))
 	if err != nil {
 		return nil, nil, cleanError(err, clean)
 	}
@@ -257,13 +265,14 @@ type testDocument struct {
 }
 
 type findingJSON struct {
-	Rule   string `json:"rule"`
-	Level  string `json:"level"`
-	Older  bool   `json:"older,omitempty"`
-	Title  string `json:"title"`
-	Where  string `json:"where,omitempty"`
-	Detail string `json:"detail,omitempty"`
-	Fix    string `json:"fix,omitempty"`
+	Rule    string `json:"rule"`
+	Level   string `json:"level"`
+	Older   bool   `json:"older,omitempty"`
+	Title   string `json:"title"`
+	Where   string `json:"where,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+	Fix     string `json:"fix,omitempty"`
+	FixLine string `json:"fix_line,omitempty"`
 }
 
 // ownFindings leaves out what the rows above already say.
@@ -320,7 +329,7 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 	rep.Checks = env.CheckResultsOf(out.Checks)
 	now := e.Clock.Now()
 	// A run with no workflow to drive has not failed to verify one.
-	noWorkflows := !out.Plan.App || m.ChecksOnly()
+	noWorkflows := !out.Plan.App || m.ChecksOnly() || out.failedMigration
 	warning, failure := checksVerdict(m, out.Checks, now)
 	unevalWarning, unevalFailure := unevaluatedVerdict(m, rep.Invariants, out.Checks, now)
 	if warning == "" {
@@ -330,25 +339,41 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 		failure = unevalFailure
 	}
 	verdict := testVerdict(rep, failure, noWorkflows)
-	if verdict == nil {
+	open := rep.UIFailed()
+	if verdict == nil || rep.Failed == 0 && open != nil && open.NotChecked {
 		// What af test did not look at before: the migrations, the masking, the
-		// security checks, load and faults. The exit is the one af ci gives.
-		verdict = ciExit(out.Run)
+		// security checks, load and faults. The exit is the one af ci gives. It also
+		// decides over a problem that nobody compared, because one of those can have
+		// failed.
+		if other := ciExit(out.Run); other != nil {
+			verdict = other
+		}
 	}
 
 	// Decided above from what came back, and printed from here on without secrets.
 	rep, out = redactedTest(e, rep, out)
 	if e.Out.Format == FormatJSON {
 		if stopped != nil {
+			older := slices.ContainsFunc(out.Run.Findings, func(f report.Finding) bool { return f.Older })
+			if len(out.files) == 0 && !older && (out.Run.Stopped == "" || !answered(out)) {
+				return stopped
+			}
+			// Keep the error fields and the answer in one document.
+			doc := documentOf(rep, out, out.clean)
+			if len(out.files) == 0 && !older {
+				if err := e.Out.JSON(struct {
+					*ErrorJSON
+					Answer     string   `json:"answer"`
+					NotChecked []string `json:"not_checked"`
+				}{errorIn(e, stopped), doc.Answer, doc.NotChecked}); err != nil {
+					return err
+				}
+				return silent(stopped)
+			}
 			exit := fileExit(out.files)
 			if exit == nil {
-				if len(out.files) == 0 && !slices.ContainsFunc(out.Run.Findings, func(f report.Finding) bool { return f.Older }) {
-					return stopped
-				}
 				exit = silent(stopped)
 			}
-			// Keep the findings even when the tasks stopped before the inspection did.
-			doc := documentOf(rep, out, out.clean)
 			doc.NotChecked = append(doc.NotChecked, stopped.Error())
 			if err := e.Out.JSON(doc); err != nil {
 				return err
@@ -428,12 +453,16 @@ func documentOf(rep *env.TestReport, out *checked, clean func(string) string) te
 		URL: out.Run.URL, Started: out.Started, Restarted: out.Replaced, LeftOut: out.LeftOut,
 		Degraded: out.Degraded,
 	}
+	if slices.Contains(out.Run.Notes, report.VisitorLimit) {
+		doc.Degraded = append(slices.Clone(doc.Degraded), report.VisitorLimit)
+	}
 	if doc.Skipped == nil {
 		doc.Skipped = []skippedPart{}
 	}
 	for _, f := range ownFindings(out.Run) {
 		doc.Findings = append(doc.Findings, findingJSON{
 			Rule: f.Rule, Level: string(f.Level), Older: f.Older, Title: f.Title, Where: f.Where, Detail: f.Says(), Fix: f.Fix,
+			FixLine: f.FixLine,
 		})
 	}
 	if answered(out) {
@@ -468,6 +497,8 @@ func printTest(e *Env, rep *env.TestReport, out *checked, warning string, stoppe
 	notes := rep.Notes
 	if out.Test == nil {
 		notes = out.Run.Notes
+	} else if slices.Contains(out.Run.Notes, report.VisitorLimit) && !slices.Contains(notes, report.VisitorLimit) {
+		notes = append(slices.Clone(notes), report.VisitorLimit)
 	}
 	for _, n := range notes {
 		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), e.Out.Wrap(n, 4))
@@ -520,7 +551,9 @@ func notChecked(a report.Answer, clean func(string) string) []string {
 		if g.Name != "" {
 			line += " " + clean(g.Name) + "."
 		}
-		if g.Reason != "" {
+		if g.Reason == report.NoUsersTable {
+			line += " Needs a test user."
+		} else if g.Reason != "" {
 			line += " " + clean(g.Reason)
 		}
 		out = append(out, line)
@@ -563,6 +596,9 @@ func printFindings(e *Env, findings []report.Finding) {
 			if f.Fix != "" {
 				e.Out.Printf("      %s\n", e.Out.S(StyleDim, e.Out.Wrap(f.Fix, 6)))
 			}
+			if f.FixLine != "" {
+				e.Out.Printf("      %s\n", f.FixLine)
+			}
 		}
 	}
 }
@@ -571,8 +607,10 @@ func printFindings(e *Env, findings []report.Finding) {
 // still running.
 func printAnswer(e *Env, out *checked, stopped bool) {
 	if out.UpErr != nil {
-		// The error that follows is the answer, and what is left standing has been
-		// said.
+		// Somebody who stops the run did not ask for an answer.
+		if answered(out) && out.Run.Stopped != "" && !errors.Is(out.UpErr, context.Canceled) {
+			e.Out.Printf("  %s\n", e.Out.S(StyleBold, out.Run.Answer().Says))
+		}
 		return
 	}
 	switch {
@@ -621,7 +659,9 @@ func printWorkflowResult(e *Env, r env.WorkflowResult) {
 		took += ", " + groupDigits(r.Usage.InputTokens+r.Usage.OutputTokens) + " tokens"
 	}
 	e.Out.Status(symbol, label, took)
-	if r.Outcome.Verdict != "pass" {
+	if r.Outcome.Verdict == "blocked" && r.Outcome.Detail == report.NoUsersTable {
+		e.Out.Println("      Needs a test user.")
+	} else if r.Outcome.Verdict != "pass" || r.Outcome.Cause == "opens-as-before" {
 		e.Out.Printf("      %s\n", e.Out.Wrap(r.Outcome.Detail, 6))
 	}
 	for _, line := range reproductionBelowDetail(r) {

@@ -1,0 +1,41 @@
+{
+ "hash": "b8c8c58dee37dba8",
+ "ran": "2027-01-01",
+ "names": {
+  "26000": "invalid_sql_statement_name",
+  "42P05": "duplicate_prepared_statement"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "PREPARE\n name \n------\n Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  prepared statement \"s0\" already exists",
+    "code": "42P05",
+    "from": "StorePreparedStatement, prepare.c"
+   },
+   {
+    "out": "ERROR:  prepared statement \"s0\" does not exist",
+    "code": "26000",
+    "from": "FetchPreparedStatement, prepare.c"
+   },
+   {
+    "out": " name |                           statement                           \n------+---------------------------------------------------------------\n s0   | PREPARE s0 (integer) AS SELECT name FROM users WHERE id = $1;\n(1 row)"
+   },
+   {
+    "out": "DEALLOCATE ALL\nPREPARE"
+   }
+  ]
+ }
+}

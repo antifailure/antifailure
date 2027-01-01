@@ -1,0 +1,58 @@
+{
+ "hash": "ee960cfc56a9d180",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"FROM\"\nLINE 1: SELECT id, name, FROM users;\n                         ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": " id | name \n----+------\n  1 | Ada\n(1 row)"
+   },
+   {
+    "out": " id | email \n----+-------\n  1 | Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"email\"\nLINE 1: SELECT id name email FROM users;\n                       ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"WHERE\"\nLINE 1: SELECT name FROM users ORDER BY name WHERE active;\n                                             ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": " name \n------\n Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \")\"\nLINE 1: SELECT name FROM users WHERE id IN ();\n                                            ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": " name \n------\n(0 rows)"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"UPDATE\"\nLINE 2: UPDATE users SET active = true WHERE id = 1;\n        ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   }
+  ]
+ }
+}

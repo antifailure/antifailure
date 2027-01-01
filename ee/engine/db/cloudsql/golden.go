@@ -50,7 +50,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	}
 	published := false
 	defer func() {
-		if published {
+		if published || errors.Is(rerr, provider.ErrKeepDatabase) {
 			return
 		}
 		if cleanupErr := p.removeCreated(ctx, name); cleanupErr != nil {
@@ -74,7 +74,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		return provider.GoldenVersion{}, err
 	}
 
-	url, err := p.adminURL(ctx, name)
+	url, err := p.prepareCredentials(ctx, name, spec.AskToWrite)
 	if err != nil {
 		return provider.GoldenVersion{}, err
 	}

@@ -149,7 +149,7 @@ func (s *s3Store) requestURL(key string, query url.Values) *url.URL {
 	return &u
 }
 
-func (s *s3Store) Put(ctx context.Context, name string, _ int64, body io.Reader) error {
+func (s *s3Store) Put(ctx context.Context, name string, size int64, body io.Reader) error {
 	// Read into memory rather than streamed, because SigV4 signs a hash of the
 	// payload and the alternative is the chunked streaming variant, which is
 	// four times the protocol for a file that is already going to be held in a
@@ -157,7 +157,7 @@ func (s *s3Store) Put(ctx context.Context, name string, _ int64, body io.Reader)
 	// it is a dump of a SUBSET, which is the size this feature exists to
 	// produce; a caller with a two hundred gigabyte dump has a different
 	// problem and should be told rather than quietly OOM.
-	buf, err := io.ReadAll(body)
+	buf, err := io.ReadAll(exactly(body, size))
 	if err != nil {
 		return fmt.Errorf("golden: reading %s to upload: %w", name, err)
 	}

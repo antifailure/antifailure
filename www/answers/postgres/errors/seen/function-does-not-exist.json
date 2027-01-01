@@ -1,0 +1,231 @@
+{
+ "hash": "033f8565d775418d",
+ "ran": "2027-01-01",
+ "names": {
+  "42883": "undefined_function"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  function round(double precision, integer) does not exist\nLINE 1: SELECT round(celsius, 2) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "          form           \n-------------------------\n round(double precision)\n round(numeric,integer)\n round(numeric)\n(3 rows)"
+   },
+   {
+    "out": " round \n-------\n 21.46\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function double_it(bigint) does not exist\nLINE 1: SELECT double_it(count(*)) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " double_it \n-----------\n         2\n(1 row)"
+   },
+   {
+    "out": "ERROR:  function ifnull(double precision, integer) does not exist\nLINE 1: SELECT ifnull(celsius, 0) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " coalesce \n----------\n  21.4567\n(1 row)"
+   },
+   {
+    "out": "ERROR:  function similarity(unknown, unknown) does not exist\nLINE 1: SELECT similarity('lamp', 'lamps');\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "CREATE EXTENSION\n similarity \n------------\n  0.5714286\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  function round(double precision, integer) does not exist\nLINE 1: SELECT round(celsius, 2) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "          form           \n-------------------------\n round(double precision)\n round(numeric,integer)\n round(numeric)\n(3 rows)"
+   },
+   {
+    "out": " round \n-------\n 21.46\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function double_it(bigint) does not exist\nLINE 1: SELECT double_it(count(*)) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " double_it \n-----------\n         2\n(1 row)"
+   },
+   {
+    "out": "ERROR:  function ifnull(double precision, integer) does not exist\nLINE 1: SELECT ifnull(celsius, 0) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " coalesce \n----------\n  21.4567\n(1 row)"
+   },
+   {
+    "out": "ERROR:  function similarity(unknown, unknown) does not exist\nLINE 1: SELECT similarity('lamp', 'lamps');\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "CREATE EXTENSION\n similarity \n------------\n  0.5714286\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  function round(double precision, integer) does not exist\nLINE 1: SELECT round(celsius, 2) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "          form           \n-------------------------\n round(double precision)\n round(numeric,integer)\n round(numeric)\n(3 rows)"
+   },
+   {
+    "out": " round \n-------\n 21.46\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function double_it(bigint) does not exist\nLINE 1: SELECT double_it(count(*)) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " double_it \n-----------\n         2\n(1 row)"
+   },
+   {
+    "out": "ERROR:  function ifnull(double precision, integer) does not exist\nLINE 1: SELECT ifnull(celsius, 0) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " coalesce \n----------\n  21.4567\n(1 row)"
+   },
+   {
+    "out": "ERROR:  function similarity(unknown, unknown) does not exist\nLINE 1: SELECT similarity('lamp', 'lamps');\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "CREATE EXTENSION\n similarity \n------------\n  0.5714286\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  function round(double precision, integer) does not exist\nLINE 1: SELECT round(celsius, 2) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "          form           \n-------------------------\n round(double precision)\n round(numeric,integer)\n round(numeric)\n(3 rows)"
+   },
+   {
+    "out": " round \n-------\n 21.46\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function double_it(bigint) does not exist\nLINE 1: SELECT double_it(count(*)) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " double_it \n-----------\n         2\n(1 row)"
+   },
+   {
+    "out": "ERROR:  function ifnull(double precision, integer) does not exist\nLINE 1: SELECT ifnull(celsius, 0) FROM readings;\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " coalesce \n----------\n  21.4567\n(1 row)"
+   },
+   {
+    "out": "ERROR:  function similarity(unknown, unknown) does not exist\nLINE 1: SELECT similarity('lamp', 'lamps');\n               ^\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "CREATE EXTENSION\n similarity \n------------\n  0.5714286\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  function round(double precision, integer) does not exist\nLINE 1: SELECT round(celsius, 2) FROM readings;\n               ^\nDETAIL:  No function of that name accepts the given argument types.\nHINT:  You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "          form           \n-------------------------\n round(double precision)\n round(numeric,integer)\n round(numeric)\n(3 rows)"
+   },
+   {
+    "out": " round \n-------\n 21.46\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function double_it(bigint) does not exist\nLINE 1: SELECT double_it(count(*)) FROM readings;\n               ^\nDETAIL:  No function of that name accepts the given argument types.\nHINT:  You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " double_it \n-----------\n         2\n(1 row)"
+   },
+   {
+    "out": "ERROR:  function ifnull(double precision, integer) does not exist\nLINE 1: SELECT ifnull(celsius, 0) FROM readings;\n               ^\nDETAIL:  There is no function of that name.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " coalesce \n----------\n  21.4567\n(1 row)"
+   },
+   {
+    "out": "ERROR:  function similarity(unknown, unknown) does not exist\nLINE 1: SELECT similarity('lamp', 'lamps');\n               ^\nDETAIL:  There is no function of that name.",
+    "code": "42883",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "CREATE EXTENSION\n similarity \n------------\n  0.5714286\n(1 row)"
+   }
+  ]
+ }
+}

@@ -1,0 +1,201 @@
+{
+ "hash": "de708f3648c2a0b7",
+ "ran": "2027-01-01",
+ "names": {
+  "22008": "datetime_field_overflow"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "SET\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"31/12/2026\"\nLINE 1: INSERT INTO invoices VALUES (1, '31/12/2026');\n                                        ^\nHINT:  Perhaps you need a different \"datestyle\" setting.",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "        due        \n-------------------\n 06 May       2026\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " id |    due     \n----+------------\n  1 | 2026-12-31\n  3 | 2026-06-05\n(2 rows)\n\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"1772375400\"\nLINE 1: SELECT '1772375400'::timestamptz;\n               ^\nHINT:  Perhaps you need a different \"datestyle\" setting.",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "         at          \n---------------------\n 2026-03-01 14:30:00\n(1 row)"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"2026-02-29\"\nLINE 1: SELECT date '2026-02-29';\n                    ^",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": " next_year  | next_month \n------------+------------\n 2025-02-28 | 2026-02-28\n(1 row)"
+   },
+   {
+    "out": "ERROR:  date field value out of range: 2026-02-29",
+    "code": "22008",
+    "from": "make_date, date.c"
+   }
+  ],
+  "16": [
+   {
+    "out": "SET\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"31/12/2026\"\nLINE 1: INSERT INTO invoices VALUES (1, '31/12/2026');\n                                        ^\nHINT:  Perhaps you need a different \"datestyle\" setting.",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "        due        \n-------------------\n 06 May       2026\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " id |    due     \n----+------------\n  1 | 2026-12-31\n  3 | 2026-06-05\n(2 rows)\n\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"1772375400\"\nLINE 1: SELECT '1772375400'::timestamptz;\n               ^\nHINT:  Perhaps you need a different \"datestyle\" setting.",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "         at          \n---------------------\n 2026-03-01 14:30:00\n(1 row)"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"2026-02-29\"\nLINE 1: SELECT date '2026-02-29';\n                    ^",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": " next_year  | next_month \n------------+------------\n 2025-02-28 | 2026-02-28\n(1 row)"
+   },
+   {
+    "out": "ERROR:  date field value out of range: 2026-02-29",
+    "code": "22008",
+    "from": "make_date, date.c"
+   }
+  ],
+  "17": [
+   {
+    "out": "SET\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"31/12/2026\"\nLINE 1: INSERT INTO invoices VALUES (1, '31/12/2026');\n                                        ^\nHINT:  Perhaps you need a different \"datestyle\" setting.",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "        due        \n-------------------\n 06 May       2026\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " id |    due     \n----+------------\n  1 | 2026-12-31\n  3 | 2026-06-05\n(2 rows)\n\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"1772375400\"\nLINE 1: SELECT '1772375400'::timestamptz;\n               ^\nHINT:  Perhaps you need a different \"datestyle\" setting.",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "         at          \n---------------------\n 2026-03-01 14:30:00\n(1 row)"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"2026-02-29\"\nLINE 1: SELECT date '2026-02-29';\n                    ^",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": " next_year  | next_month \n------------+------------\n 2025-02-28 | 2026-02-28\n(1 row)"
+   },
+   {
+    "out": "ERROR:  date field value out of range: 2026-02-29",
+    "code": "22008",
+    "from": "make_date, date.c"
+   }
+  ],
+  "18": [
+   {
+    "out": "SET\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"31/12/2026\"\nLINE 1: INSERT INTO invoices VALUES (1, '31/12/2026');\n                                        ^\nHINT:  Perhaps you need a different \"DateStyle\" setting.",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "        due        \n-------------------\n 06 May       2026\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " id |    due     \n----+------------\n  1 | 2026-12-31\n  3 | 2026-06-05\n(2 rows)\n\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"1772375400\"\nLINE 1: SELECT '1772375400'::timestamptz;\n               ^\nHINT:  Perhaps you need a different \"DateStyle\" setting.",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "         at          \n---------------------\n 2026-03-01 14:30:00\n(1 row)"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"2026-02-29\"\nLINE 1: SELECT date '2026-02-29';\n                    ^",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": " next_year  | next_month \n------------+------------\n 2025-02-28 | 2026-02-28\n(1 row)"
+   },
+   {
+    "out": "ERROR:  date field value out of range: 2026-02-29",
+    "code": "22008",
+    "from": "make_date, date.c"
+   }
+  ],
+  "19": [
+   {
+    "out": "SET\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"31/12/2026\"\nLINE 1: INSERT INTO invoices VALUES (1, '31/12/2026');\n                                        ^\nHINT:  Perhaps you need a different \"DateStyle\" setting.",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "        due        \n-------------------\n 06 May       2026\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " id |    due     \n----+------------\n  1 | 2026-12-31\n  3 | 2026-06-05\n(2 rows)\n\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"1772375400\"\nLINE 1: SELECT '1772375400'::timestamptz;\n               ^\nHINT:  Perhaps you need a different \"DateStyle\" setting.",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "         at          \n---------------------\n 2026-03-01 14:30:00\n(1 row)"
+   },
+   {
+    "out": "ERROR:  date/time field value out of range: \"2026-02-29\"\nLINE 1: SELECT date '2026-02-29';\n                    ^",
+    "code": "22008",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": " next_year  | next_month \n------------+------------\n 2025-02-28 | 2026-02-28\n(1 row)"
+   },
+   {
+    "out": "ERROR:  date field value out of range: 2026-02-29",
+    "code": "22008",
+    "from": "make_date, date.c"
+   }
+  ]
+ }
+}

@@ -14,6 +14,7 @@
 // covers sign up, sign in, and checkout in most applications, and it runs with
 // no key, no network, and no cost.
 
+import { leadsOut, saysOf, SIGN_OUT } from './names.ts';
 import type { Reading } from './expect.ts';
 import { CONTROL } from './login.ts';
 import type { Page } from './login.ts';
@@ -30,6 +31,7 @@ export interface Workflow {
   readonly personas?: readonly string[];
   /** expect are the sentences that have to be true at the end. */
   readonly expect: readonly string[];
+  readonly openOnly?: boolean;
   /** startPath is where to begin. Empty starts at the root. */
   readonly startPath?: string;
   /** maxSteps is the most actions one attempt may take. Absent means the
@@ -98,6 +100,10 @@ export interface Snapshot {
    *  A subset of `controls`, kept apart so a planner has an answer on a form
    *  whose button says something no list of words could have predicted. */
   readonly submits: readonly string[];
+  /** also is what else a control is called, by its name in `controls`: a title, the
+   *  words of its picture, and the path a press on it leads to. An exploration reads
+   *  it to know what to leave alone. Absent where the platform tells only one name. */
+  readonly also?: Readonly<Record<string, readonly string[]>>;
   /** unnamed counts the interactive elements that have no accessible name at
    *  all, so they appear in neither `controls` nor `fields`.
    *
@@ -121,6 +127,9 @@ export interface Snapshot {
    *  wording, on an application that was never given a chance to show
    *  anything at all. */
   readonly status?: number | undefined;
+  /** answered is the request that status is of. The page can show another address by
+   *  itself since. Absent where the surface does not know. */
+  readonly answered?: { readonly url: string; readonly method: string };
   /** busy is true when the platform itself says the screen is still working:
    *  aria-busy in Chromium's accessibility tree, AXElementBusy on macOS.
    *  Absent means the platform said nothing, which is what most screens and
@@ -131,6 +140,10 @@ export interface Snapshot {
 
 /** Decides what to do next. */
 export interface Planner {
+  /** lost is why the model gave no decision when it was last asked, and undefined
+   *  when it gave one. What was behind it then drove the page by common words, so
+   *  where that ended says nothing about the application. */
+  readonly lost?: string | undefined;
   read?(workflow: Workflow, snapshot: Snapshot): Promise<Reading>;
   next(workflow: Workflow, snapshot: Snapshot, history: readonly Action[]): Promise<Action>;
 }
@@ -351,7 +364,12 @@ export class DeterministicPlanner implements Planner {
     const pressedBefore = (control: string) => history.filter(
       (a) => a.kind === 'click' && a.control.source === anchored(control).source,
     ).length;
-    const submit = snapshot.submits.find((c) => pressedBefore(c) < 2);
+    // Many applications keep "Logout" in a form at the top of every page. It is not
+    // what sends anybody's work, and pressing it ends the task. One that is about
+    // signing out says so.
+    const about = /\b(?:sign|log)(?:s|ging|ing|ged|ed)?[ -]?(?:out|off)\b/i.test(workflow.description);
+    const submits = snapshot.submits.filter((c) => about || !saysOf(snapshot, c).some((said) => SIGN_OUT.test(said) || leadsOut(said)));
+    const submit = submits.find((c) => pressedBefore(c) < 2);
     const known = snapshot.controls.find(
       (c) => PROGRESS_CONTROLS.some((p) => p.test(c)) && pressedBefore(c) < 2);
 
@@ -404,7 +422,7 @@ export class DeterministicPlanner implements Planner {
     // the ten second timeout it takes to say so.
     const named = namedControls(workflow, snapshot).find((c) => pressedBefore(c) < 1);
     const control = answeredSomething
-      ? (submit ?? (snapshot.submits.length > 0 ? undefined : (known ?? named)))
+      ? (submit ?? (submits.length > 0 ? undefined : (known ?? named)))
       : (known ?? named ?? submit);
     if (control) {
       return {

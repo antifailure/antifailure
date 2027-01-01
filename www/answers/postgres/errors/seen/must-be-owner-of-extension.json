@@ -1,0 +1,42 @@
+{
+ "hash": "2cbd70e6035c6aa2",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE EXTENSION\nCREATE ROLE\nGRANT\nSET"
+   },
+   {
+    "out": "NOTICE:  extension \"pg_trgm\" already exists, skipping\nCREATE EXTENSION\nERROR:  must be owner of extension pg_trgm",
+    "code": "42501",
+    "from": "aclcheck_error, aclchk.c"
+   },
+   {
+    "out": " extname | extversion |  owner   \n---------+------------+----------\n pg_trgm | 1.6        | postgres\n plpgsql | 1.0        | postgres\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  must be owner of extension pg_trgm",
+    "code": "42501",
+    "from": "aclcheck_error, aclchk.c"
+   },
+   {
+    "out": "ERROR:  must be owner of extension pg_trgm",
+    "code": "42501",
+    "from": "aclcheck_error, aclchk.c"
+   },
+   {
+    "out": "RESET\nNOTICE:  version \"1.6\" of extension \"pg_trgm\" is already installed\nALTER EXTENSION"
+   }
+  ]
+ }
+}

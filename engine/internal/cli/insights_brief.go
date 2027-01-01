@@ -22,9 +22,12 @@ import (
 func briefInsights(o *Output, full insights.Full) string {
 	var b strings.Builder
 	width := min(o.Width, 100)
+	full = full.Measured()
 	r := full.Rehearsal
 
 	switch {
+	case r != nil && r.Interrupted != "":
+		fmt.Fprintf(&b, "  %s %s\n\n", o.S(StyleWarn, "Could not tell whether the migration works."), r.Error)
 	case r.Broke():
 		fmt.Fprintf(&b, "  %s\n    %s\n\n", o.S(StyleBad, "The migrations did not apply"), coverage.Flatten(r.Error))
 	case r != nil && r.Failed:
@@ -33,14 +36,24 @@ func briefInsights(o *Output, full insights.Full) string {
 	for _, gap := range full.Skipped {
 		fmt.Fprintln(&b, o.S(StyleWarn, gap.String()))
 	}
-	if r != nil && r.External {
+	if r != nil && r.Tool == insights.ToolCommand {
+		for _, line := range wrapWords(insights.NoMigrationFiles, width-2) {
+			fmt.Fprintln(&b, o.S(StyleDim, "  "+line))
+		}
+		if !r.Failed && r.Interrupted == "" {
+			fmt.Fprintf(&b, "The migration command ran on the copy in %s.\n", briefDuration(r.TotalMS))
+		}
+	} else if r != nil && r.External {
 		b.WriteString("The number of pending files was unknown.\n")
 	}
-	if r != nil && len(r.Pending) > 0 {
+	for _, why := range full.Blocked {
+		fmt.Fprintln(&b, o.S(StyleWarn, coverage.Flatten(why)))
+	}
+	if r != nil && len(r.Pending) > 0 && r.Interrupted == "" {
 		fmt.Fprintf(&b, "  %s rehearsed in %s\n\n",
 			count(len(r.Pending), "migration"), o.S(StyleBold, briefDuration(r.TotalMS)))
 	}
-	if r != nil && (len(r.Pending) > 0 || r.Failed) {
+	if r != nil && (len(r.Pending) > 0 || r.Failed || r.Tool == insights.ToolCommand) {
 		for _, s := range r.Slowest(3) {
 			if s.MS < 1 && len(s.Rewrote) == 0 {
 				continue
@@ -108,11 +121,22 @@ func briefInsights(o *Output, full insights.Full) string {
 	}
 
 	if full.Rehearsal != nil {
+		b.WriteString(insights.SlowText(full.Rehearsal.Slow))
 		b.WriteString(insights.WaitsText(full.Rehearsal.Waits))
 	}
 
 	var more []string
-	if full.Rolling != nil {
+	if r := full.Rolling; r != nil {
+		if r.Trigger != "" {
+			fmt.Fprintln(&b, "Rolling deploy check for", coverage.Flatten(r.Trigger))
+		}
+		if r.VisitorOnly && r.Gap != insights.GapSignIn {
+			fmt.Fprintln(&b, insights.RollingVisitors)
+		}
+	}
+	if full.Rolling != nil && full.Rolling.Verdict == insights.RollingBlocked {
+		fmt.Fprintln(&b, o.S(StyleWarn, coverage.Flatten(full.Rolling.Reason)))
+	} else if full.Rolling != nil {
 		more = append(more, "rolling deploy compatibility")
 	}
 	if n := len(full.PlanFindings); n > 0 {
@@ -124,8 +148,14 @@ func briefInsights(o *Output, full insights.Full) string {
 	if n := len(full.Stats.Queries); n > 0 {
 		more = append(more, count(n, "query")+" by total time")
 	}
-	if n := len(full.Missing); n > 0 {
-		more = append(more, count(n, "thing")+" that could not be measured")
+	missing := 0
+	for _, note := range full.Missing {
+		if note != insights.NoMigrationFiles {
+			missing++
+		}
+	}
+	if missing > 0 {
+		more = append(more, count(missing, "thing")+" that could not be measured")
 	}
 	tail := "The full report, with the reasoning for each finding: af insights --verbose"
 	if len(more) > 0 {

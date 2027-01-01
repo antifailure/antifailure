@@ -1,0 +1,41 @@
+{
+ "hash": "7bc43aa5f10c3d0d",
+ "ran": "2027-01-01",
+ "names": {
+  "22P05": "untranslatable_character"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "SET\nERROR:  character with byte sequence 0xc5 0x99 in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\"",
+    "code": "22P05",
+    "from": "report_untranslatable_char, mbutils.c"
+   },
+   {
+    "out": " client_encoding \n-----------------\n LATIN1\n(1 row)\n\nSET\n  name  \n--------\n Bach\n Dvořák\n(2 rows)"
+   },
+   {
+    "out": " setdatabase | setrole | setconfig \n-------------+---------+-----------\n(0 rows)"
+   },
+   {
+    "out": "  name  \n--------\n Dvořák\n(1 row)"
+   },
+   {
+    "out": "CREATE EXTENSION\n  name  \n--------\n Bach\n Dvorak\n(2 rows)"
+   },
+   {
+    "out": " server_encoding \n-----------------\n UTF8\n(1 row)"
+   }
+  ]
+ }
+}

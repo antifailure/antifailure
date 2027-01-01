@@ -21,7 +21,7 @@ import {
   organizationSettings,
   sessionsRouter,
 } from './enterprise.ts'
-import { PERMISSIONS, PERMISSION_DESCRIPTIONS, ROLES, ROLE_PERMISSIONS, rolesWith } from '../permissions.ts'
+import { PERMISSIONS, PERMISSION_DESCRIPTIONS, ROLES, ROLE_PERMISSIONS, roleHas, rolesWith } from '../permissions.ts'
 import { DEFAULT_PLAN } from '../limits.ts'
 import { checkQuotaWithEntitlements, resolveEntitlements } from '../entitlements.ts'
 import { capsFor, costAttribution, environmentHoursSince } from '../costs.ts'
@@ -1250,7 +1250,11 @@ const membersRouter = router({
       return c.pool.withTenant(c.tenant, async (db) => {
         const rows = await db.execute<MemberRow>(sql`
           SELECT u.github_login, u.name, u.avatar_url, m.role, m.source, m.created_at,
-                 m.created_at::text AS created_text, m.user_id
+                 m.created_at::text AS created_text, m.user_id,
+                 -- For the people who can act on it.
+                 (${roleHas(c.actor.role, 'members.manage')} AND EXISTS (
+                   SELECT 1 FROM scim_resources r
+                   WHERE r.user_id = m.user_id AND r.removal_refused_at IS NOT NULL)) AS removal_refused
           FROM members m JOIN users u ON u.id = m.user_id
           WHERE (${after?.createdAt ?? null}::text IS NULL
                  OR (m.created_at, m.user_id) > (${after?.createdAt ?? null}::timestamptz,
@@ -1745,6 +1749,8 @@ function asIso(v: Date | string): string {
 }
 
 type MemberRow = {
+  /** The directory asked to remove this person while they were the only owner. */
+  removal_refused: boolean
   github_login: string
   name: string | null
   avatar_url: string | null

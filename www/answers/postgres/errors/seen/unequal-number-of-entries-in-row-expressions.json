@@ -1,0 +1,40 @@
+{
+ "hash": "8a61380201341dc7",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  unequal number of entries in row expressions\nLINE 1: SELECT * FROM posts WHERE (posted, id) < ('2026-01-10', 2, '...\n                                               ^",
+    "code": "42601",
+    "from": "make_row_comparison_op, parse_expr.c"
+   },
+   {
+    "out": " id | author |   posted   \n----+--------+------------\n  1 | Ada    | 2026-01-10\n  3 | Ada    | 2026-01-09\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  unequal number of entries in row expressions\nLINE 1: SELECT * FROM posts WHERE (author, posted) IN (('Ada', '2026...\n                                                   ^",
+    "code": "42601",
+    "from": "make_row_comparison_op, parse_expr.c"
+   },
+   {
+    "out": " id | author |   posted   \n----+--------+------------\n  1 | Ada    | 2026-01-10\n  4 | Alan   | 2026-01-08\n(2 rows)"
+   },
+   {
+    "out": " id | author |   posted   \n----+--------+------------\n  1 | Ada    | 2026-01-10\n  4 | Alan   | 2026-01-08\n(2 rows)"
+   }
+  ]
+ }
+}

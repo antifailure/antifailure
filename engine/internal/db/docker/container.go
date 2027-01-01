@@ -95,12 +95,24 @@ func (p *Provider) imageFor(version int) string {
 func (p *Provider) start(
 	ctx context.Context, name, img string, labels map[string]string, preload, binds []string,
 ) (started, error) {
-	return p.startWithRetry(ctx, name, img, labels, preload, binds, 0)
+	return p.startWithRetry(ctx, name, img, labels, preload, binds, 0, "")
 }
 
+// anotherAttempt stands between the name of a candidate and the number of the attempt.
+const anotherAttempt = "-again-"
+
+// startWithRetry is one attempt of start. before is the id of the container that the
+// attempt before this one made and removed, and empty when there is none.
 func (p *Provider) startWithRetry(
-	ctx context.Context, name, img string, labels map[string]string, preload, binds []string, attempt int,
+	ctx context.Context, name, img string, labels map[string]string, preload, binds []string,
+	attempt int, before string,
 ) (started, error) {
+	// A candidate is found by its id and not by its name, so another attempt gets a name
+	// that nothing holds: a container whose removal failed or has not ended keeps its own.
+	base, candidate := name, labels[LabelKind] == "candidate"
+	if candidate && attempt > 0 {
+		name = fmt.Sprintf("%s%s%d", base, anotherAttempt, attempt)
+	}
 	// A container left by a previous run under the same deterministic name is
 	// removed rather than adopted. Adopting one would mean starting an
 	// environment on data whose provenance nothing recorded.
@@ -135,7 +147,7 @@ func (p *Provider) startWithRetry(
 	}
 
 	cmd := append(serverCmd(preload), "-c", hbaSetting)
-	if labels[LabelKind] == "candidate" {
+	if candidate {
 		// A candidate that fails is removed and never repaired, and one that
 		// works is stopped cleanly before it is saved, so protection against a
 		// power cut only costs time here: masking a million rows wrote 92 GB.
@@ -147,7 +159,7 @@ func (p *Provider) startWithRetry(
 	// A create that was never sent cannot produce a container later, so an
 	// interrupt before the request goes out has nothing to wait for.
 	sent := ctx.Err() == nil
-	resp, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	resp, err := p.createOnceFree(ctx, before, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:  img,
 			Labels: all,
@@ -194,11 +206,15 @@ func (p *Provider) startWithRetry(
 		if isNoSpace(err) {
 			return started{}, aferrors.Wrap(err, aferrors.AFRUN020, "detail", err.Error())
 		}
-		if sent && ctx.Err() != nil {
-			// The create was interrupted, and the daemon may still finish it.
+		if sent && ctx.Err() != nil && !cerrdefs.IsConflict(err) {
+			// The create was interrupted, and the daemon may still finish it. One that
+			// was told the name is taken makes nothing.
 			cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
 			defer cancel()
 			p.removeAbandonedCreate(cleanupCtx, name)
+		}
+		if candidate && cerrdefs.IsConflict(err) && ctx.Err() == nil && attempt < dockerutil.PortRetries {
+			return p.startWithRetry(ctx, base, img, labels, preload, binds, attempt+1, "")
 		}
 		return started{}, fmt.Errorf("db.docker: create the container %s: %w", name, err)
 	}
@@ -206,8 +222,7 @@ func (p *Provider) startWithRetry(
 	if err := p.writeHBA(ctx, resp.ID, hbaClosed); err != nil {
 		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
 		defer cancel()
-		_ = p.remove(cleanupCtx, resp.ID)
-		return started{}, err
+		return started{}, withRemoval(err, name, p.remove(cleanupCtx, resp.ID))
 	}
 
 	if _, err := p.cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
@@ -216,7 +231,7 @@ func (p *Provider) startWithRetry(
 		// that a dead daemon does not make an interrupt wait forever.
 		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
 		defer cancel()
-		_ = p.remove(cleanupCtx, resp.ID)
+		left := p.remove(cleanupCtx, resp.ID)
 		// A port that was free when it was probed and taken when it was bound.
 		//
 		// The allocator asks the kernel whether it can listen on a port before
@@ -231,11 +246,52 @@ func (p *Provider) startWithRetry(
 		// bounded so that a machine with no free ports at all still reports
 		// that rather than looping.
 		if dockerutil.IsPortTaken(err) && attempt < dockerutil.PortRetries {
-			return p.startWithRetry(ctx, name, img, labels, preload, binds, attempt+1)
+			// The next attempt removes what is left under the name once more, so a
+			// removal that failed here only matters when that attempt fails too.
+			got, next := p.startWithRetry(ctx, base, img, labels, preload, binds, attempt+1, resp.ID)
+			if next != nil && left != nil {
+				next = errors.Join(next, withRemoval(
+					fmt.Errorf("db.docker: start the container %s: %w", name, err), name, left))
+			}
+			return got, next
 		}
-		return started{}, fmt.Errorf("db.docker: start the container %s: %w", name, err)
+		return started{}, withRemoval(fmt.Errorf("db.docker: start the container %s: %w", name, err), name, left)
 	}
 	return started{id: resp.ID, name: name, port: port, password: password}, nil
+}
+
+// createOnceFree creates a container whose name the container before may still hold.
+//
+// Docker takes a removed container out of its list a moment before it gives the name back,
+// so the attempt after can be told that its own container has the name. It waits for that
+// one and for no other: only the id Docker names says whose the name is.
+func (p *Provider) createOnceFree(
+	ctx context.Context, before string, opts client.ContainerCreateOptions,
+) (client.ContainerCreateResult, error) {
+	deadline := time.Now().Add(removeSettleLimit)
+	for {
+		resp, err := p.cli.ContainerCreate(ctx, opts)
+		if before == "" || !cerrdefs.IsConflict(err) || !strings.Contains(err.Error(), before) {
+			return resp, err
+		}
+		if time.Now().After(deadline) {
+			return resp, fmt.Errorf("the container of the attempt before was removed and still has the name after %s: %w",
+				removeSettleLimit, err)
+		}
+		select {
+		case <-ctx.Done():
+			return resp, errors.Join(ctx.Err(), err)
+		case <-time.After(removeSettlePoll):
+		}
+	}
+}
+
+// withRemoval adds to err that removing the container it is about failed too, if it did.
+func withRemoval(err error, name string, left error) error {
+	if left == nil {
+		return err
+	}
+	return errors.Join(err, fmt.Errorf("db.docker: the container %s could not be removed after that: %w", name, left))
 }
 
 func isNoSpace(err error) bool {

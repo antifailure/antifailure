@@ -2,6 +2,7 @@ package env
 
 import (
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/require"
 
@@ -34,7 +35,7 @@ func decide(t *testing.T, when string, r *insights.Rehearsal) rollingDecision {
 	cfg := insights.Configure(&schema.Insights{
 		RollingCompatibility: &schema.RollingCompatibility{When: when},
 	})
-	return decideRolling(cfg.Rolling, r)
+	return decideRolling(cfg.Rolling, r, rollingStatements(r))
 }
 
 func TestDecideRolling_AdditiveMigrationsDoNotPayForTheCheck(t *testing.T) {
@@ -112,6 +113,15 @@ func TestDecideRolling_NothingPendingIsOff(t *testing.T) {
 	require.False(t, d.run)
 	require.Equal(t, insights.RollingOff, d.verdict)
 	require.Contains(t, d.reason, "no migration pending")
+}
+
+func TestRollingStatements_LeaveOutWhatUndoesAMigration(t *testing.T) {
+	t.Parallel()
+	set := insights.Discover(fstest.MapFS{"db/migrations/0001_note.sql": {Data: []byte(
+		"-- migrate:up\nALTER TABLE orders ADD COLUMN note text;\n-- migrate:down\nALTER TABLE orders DROP COLUMN note;\n")}})
+	stmts := rollingStatements(&insights.Rehearsal{Pending: set.Migrations})
+	require.Len(t, stmts, 1)
+	require.False(t, insights.Narrowing(stmts), "the previous release does not have to live without the new column")
 }
 
 func TestRollingStatements_PrefersTheFileOverTheRecordedTiming(t *testing.T) {

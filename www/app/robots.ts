@@ -90,10 +90,9 @@ const TRAINING_AND_DATASET = [
  *  first and a 404 is the worst answer somebody trying to get back into their
  *  account can receive. A redirect source is a crawlable URL of its own, so
  *  without these two lines the page excluded here would have gained two new
- *  paths into it. `/signup` and `/sign-up` are deliberately NOT here: both 301
- *  to /request-demo, which IS indexable, and the canonical tag on that page is
- *  what resolves the spellings into one result rather than a rule hiding one
- *  of them. */
+ *  paths into it. `/signup` and `/sign-up` were a redirect to /request-demo and
+ *  are known to search engines, so they stay readable here: a crawler has to
+ *  read the page to learn that it is noindex. */
 const DISALLOW = ["/signin", "/login", "/sign-in", "/_next/static/chunks/", "/api/"];
 
 export default function robots(): MetadataRoute.Robots {
@@ -121,6 +120,9 @@ export default function robots(): MetadataRoute.Robots {
       // the same origin, so its sitemap has to be advertised here too. One
       // origin, one robots.txt, and a crawler that reads it finds both apps.
       `${SITE_URL}/docs/sitemap-index.xml`,
+      // The pages under /answers are written after both builds, by
+      // answers/build.mjs, with a sitemap of their own.
+      `${SITE_URL}/answers/sitemap.xml`,
     ],
     host: SITE_URL,
   };

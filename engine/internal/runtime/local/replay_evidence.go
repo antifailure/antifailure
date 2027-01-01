@@ -72,24 +72,18 @@ func (r *Runtime) ReplayDecisions(ctx context.Context, envID string) ([]Decision
 	if err != nil {
 		return nil, err
 	}
-	rc, err := r.cli.ContainerLogs(ctx, id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Tail: "all"})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rc.Close() }()
 	const limit = 8 << 20
-	body, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	body, err := writtenLog(ctx, r.clock, before.Sequence, func() (string, error) {
+		return r.sidecarLog(ctx, id, "all", limit, "replay egress evidence exceeds its byte limit")
+	})
 	if err != nil {
 		return nil, err
-	}
-	if len(body) > limit {
-		return nil, fmt.Errorf("replay egress evidence exceeds its byte limit")
 	}
 	after, err := r.replayWatermark(ctx, id, envID)
 	if err != nil {
 		return nil, err
 	}
-	return verifiedReplayDecisions(stripDockerLogFraming(string(body)), before, after)
+	return verifiedReplayDecisions(body, before, after)
 }
 
 func replayDecisions(body string) ([]Decision, error) {
@@ -194,28 +188,50 @@ func verifiedReplayDecisions(body string, before, after replayWatermark) ([]Deci
 	return decisions, nil
 }
 
-func (r *Runtime) replayWatermark(ctx context.Context, id, envID string) (replayWatermark, error) {
+// sidecarStatus asks the running sidecar what it has written so far.
+func (r *Runtime) sidecarStatus(ctx context.Context, id string) (replayWatermark, string, error) {
 	var status replayWatermark
 	created, err := r.cli.ExecCreate(ctx, id, client.ExecCreateOptions{
 		Cmd: []string{proxyimage.BinaryPath, "-evidence-status"}, AttachStdout: true, AttachStderr: true, TTY: true,
 	})
 	if err != nil {
-		return status, fmt.Errorf("reading replay evidence watermark: %w", err)
+		return status, "", fmt.Errorf("reading replay evidence watermark: %w", err)
 	}
 	attached, err := r.cli.ExecAttach(ctx, created.ID, client.ExecAttachOptions{TTY: true})
 	if err != nil {
-		return status, err
+		return status, "", err
 	}
+	defer attached.Close()
+	// The attached stream does not know the context.
+	defer context.AfterFunc(ctx, attached.Close)()
 	body, readErr := io.ReadAll(io.LimitReader(attached.Reader, 4097))
-	attached.Close()
+	if err := ctx.Err(); err != nil {
+		return status, "", err
+	}
 	if readErr != nil {
-		return status, readErr
+		return status, "", readErr
 	}
 	if len(body) > 4096 {
-		return status, fmt.Errorf("replay evidence watermark is oversized")
+		return status, "", fmt.Errorf("replay evidence watermark is oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&status); err != nil {
+		return status, "", fmt.Errorf("invalid replay evidence watermark")
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return status, "", fmt.Errorf("invalid replay evidence watermark trailer")
+	}
+	return status, created.ID, nil
+}
+
+func (r *Runtime) replayWatermark(ctx context.Context, id, envID string) (replayWatermark, error) {
+	status, exec, err := r.sidecarStatus(ctx, id)
+	if err != nil {
+		return status, err
 	}
 	for attempt := 0; ; attempt++ {
-		inspection, err := r.cli.ExecInspect(ctx, created.ID, client.ExecInspectOptions{})
+		inspection, err := r.cli.ExecInspect(ctx, exec, client.ExecInspectOptions{})
 		if err != nil {
 			return status, err
 		}
@@ -233,14 +249,6 @@ func (r *Runtime) replayWatermark(ctx context.Context, id, envID string) (replay
 			return status, ctx.Err()
 		case <-r.clock.After(probeReapPause):
 		}
-	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&status); err != nil {
-		return status, fmt.Errorf("invalid replay evidence watermark")
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return status, fmt.Errorf("invalid replay evidence watermark trailer")
 	}
 	if status.Version != 1 || status.Env != envID || len(status.Instance) != 32 || status.Sequence == 0 || status.Active != 0 || status.Failed {
 		return status, fmt.Errorf("replay evidence writer has failed or is unconfirmed")

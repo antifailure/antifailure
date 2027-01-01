@@ -26,7 +26,9 @@ import (
 // disagreement becomes a question, because a conflict is exactly the case
 // where a silent choice is most likely to be wrong.
 func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Proposals) {
-	return merge(findings, root, draftFiles{})
+	m, questions, proposals := merge(findings, root, draftFiles{})
+	suggestedWorkflows(m, findings, nil)
+	return m, questions, proposals
 }
 
 // Let the build choose the language. A package under a Go module can
@@ -101,7 +103,6 @@ func merge(findings []Finding, root string, files draftFiles) (*schema.Manifest,
 			services[i].CreateIfEmpty = ""
 		}
 	}
-	m.Workflows = suggestedWorkflows(findings)
 	m.Infrastructure = mergeInfrastructure(findings)
 
 	// Checks come after the services, because whether a draft carries them
@@ -818,6 +819,9 @@ func mergeServices(findings []Finding, questions *[]Question, files draftFiles, 
 			}
 		}
 		if files.repo != nil {
+			if c.declaredBy["go"] && !files.repo.Truncated() {
+				newGoSource(files.repo).draftMigration(&s)
+			}
 			s.CreateIfEmpty = draftCreate(files.repo, &s, c)
 		}
 		out = append(out, s)
@@ -1811,53 +1815,31 @@ func rendersPages(findings []Finding) bool {
 	return false
 }
 
-// suggestedWorkflows proposes workflows based on what the repository suggests
-// the application does. They are starting points a user edits, and each one is
-// written the way a person would describe the task.
-func suggestedWorkflows(findings []Finding) []schema.Workflow {
-	hasBilling, hasAuth, hasMail := false, false, false
-	for _, f := range OfKind(findings, KindThirdParty) {
-		switch f.Extra["provider"] {
-		case "Stripe":
-			hasBilling = true
-		case "Clerk", "Auth0", "Supabase":
-			hasAuth = true
-		case "SendGrid", "Resend", "Postmark", "Mailgun", "Amazon SES":
-			hasMail = true
+func suggestedWorkflows(m *schema.Manifest, findings []Finding, repo *Repo) {
+	i := firstWebService(m.Services)
+	if i < 0 {
+		return
+	}
+	// Without a name the runner uses the first persona.
+	guest := ""
+	if len(m.Personas) == 0 || m.Personas[0].Login != schema.LoginNone {
+		guest = "visitor"
+		m.Personas = append(m.Personas, schema.Persona{Name: guest, Login: schema.LoginNone})
+	}
+	m.Workflows = []schema.Workflow{{
+		Name: "open-the-start-page", Description: schema.OpenStartPage,
+		StartPath: startPage(repo, m.Services[i].Path), Persona: guest,
+	}}
+	for _, f := range OfKind(findings, KindSignInSurface) {
+		if f.Subject == "sign-up" {
+			m.Workflows = append(m.Workflows, schema.Workflow{
+				Name: "sign-up", Persona: guest, StartPath: f.Value,
+				Description: "Open the sign-up page and check that a visitor can start creating an account.",
+				Expect:      []string{"The page offers a way to create an account."},
+			})
+			break
 		}
 	}
-
-	out := []schema.Workflow{{
-		Name:    "sign-up",
-		Persona: "owner",
-		Description: "Sign up for a new account with a fresh email address. " +
-			"Complete every required field, submit the form, and confirm that you land on a signed in page " +
-			"rather than back on the form with an error.",
-		Expect: []string{"The account is created and the session is signed in."},
-	}}
-	if hasMail {
-		out[0].Description += " Then confirm that a welcome email arrives."
-		out[0].Expect = append(out[0].Expect, "A welcome message arrives in the inbox.")
-	}
-	if hasAuth {
-		out = append(out, schema.Workflow{
-			Name:    "sign-in",
-			Persona: "member",
-			Description: "Sign in with the existing member account, then sign out again. " +
-				"Confirm that signing out returns you to a page that no longer shows account details.",
-			Expect: []string{"Signing in reaches the application. Signing out ends the session."},
-		})
-	}
-	if hasBilling {
-		out = append(out, schema.Workflow{
-			Name:    "subscribe",
-			Persona: "owner",
-			Description: "Open the pricing or billing page, choose a paid plan, and complete checkout with the standard test card. " +
-				"Confirm that the account shows the paid plan afterwards, not a pending or failed state.",
-			Expect: []string{"The account shows the paid plan after checkout completes."},
-		})
-	}
-	return out
 }
 
 func appendUnique(s []string, v string) []string {

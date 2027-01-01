@@ -11,6 +11,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -49,6 +50,7 @@ func TestAnAccessProbeThatCouldNotRunKeepsTheReportFromSayingReady(t *testing.T)
 		says  string
 	}{
 		"failed to start":     {probe{err: errors.New("no browser")}, "no browser"},
+		"no table for a user": {probe{err: personas.ErrNoUsersTable}, "AF-DB-022"},
 		"no report":           {probe{}, "it returned no result"},
 		"an empty report":     {probe{report: &explore.Report{}}, "it returned no result"},
 		"reached nothing":     {probe{report: accessResult("blocked")}, "No actor could reach any declared object"},

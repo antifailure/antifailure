@@ -10,6 +10,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/egress"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -64,9 +65,6 @@ type BaselineTwinOptions struct {
 	Uncommitted bool
 	// Schema is that the change touches the schema of the database.
 	Schema bool
-	// Limit is how many messages to read back. Zero reads the default window.
-	// Decisions are always read whole.
-	Limit int
 }
 
 // BaselineTwin is what a base environment emitted, for the side_effect family to
@@ -83,7 +81,8 @@ type BaselineTwin struct {
 	RefusedBefore []string
 	// Workflows are the results of the workflows, so that a retry on one side
 	// only is seen before the two are compared.
-	Workflows []WorkflowResult
+	Workflows   []WorkflowResult
+	VisitorOnly bool
 	// Services is what became of the base's own services under the same drive,
 	// so a crash that was there before is not blamed on the change.
 	Services servicehealth.Reading
@@ -125,12 +124,6 @@ type BaselineTwin struct {
 	TornDown     bool
 	HeldForPages bool
 }
-
-// baselineDefaultLimit is the decision and message window read back from the
-// base twin when the caller names none. It matches securityLogLimit on the CLI
-// side and the egress summary's own limit, so the base sees the same window of
-// its run the candidate's report summarises.
-const baselineDefaultLimit = 500
 
 // BaselineTwin brings a second environment up from the base revision, pinned to
 // the candidate's golden, drives it with the same exploration and workflows the
@@ -236,18 +229,15 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 
 	services.Look(ctx, servicehealth.Repeated)
 
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = baselineDefaultLimit
-	}
-	// Every decision, because the candidate's are all read too. Cutting only
+	// Every decision and message, because the candidate's are all read too. Cutting only
 	// this side short would count the rest as calls the change added.
 	decisions, dReadErr := baseline.Decisions(ctx, -1)
-	messages, mReadErr := baseline.Messages(ctx, limit)
+	messages, mReadErr := baseline.Messages(ctx, -1)
 	if measureErr := baselineMeasured(driveErr, dReadErr, mReadErr); measureErr != nil {
 		return result, measureErr
 	}
 	result.Decisions, result.Messages, result.Workflows = decisions, messages, workflows
+	result.VisitorOnly = baseline.people.VisitorOnly()
 	result.Services = services.Reading()
 	result.Queries, result.QueriesErr = queries, queriesErr
 	// It ran with this change's manifest and data. Where the change touches those,
@@ -311,9 +301,13 @@ func driveBaseline(
 		if err == nil {
 			err = PassRan(explorationsOf(got))
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, personas.ErrNoUsersTable) {
 			return nil, fmt.Errorf("the access probe: %w", err)
 		}
+	}
+	// The pages and probes above can still have made calls.
+	if len(m.Workflows)+len(m.TerminalWorkflows)+len(m.Invariants) == 0 {
+		return nil, nil
 	}
 	var rep *TestReport
 	var err error

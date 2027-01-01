@@ -6,8 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/antifailure/antifailure/tools/internal/shard"
 )
@@ -27,7 +30,7 @@ func TestEveryPackageRunsExactlyOnceAndStorageRunsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := [][]string{{"list", "./..."}, {"test", "one", "two", "-race", "-count=1", "-timeout=30m"}, {"test", storage, "-race", "-count=1", "-timeout=30m"}}
+	want := [][]string{{"list", "./..."}, {"test", "one", "two", "-race", "-count=1", testLimit}, {"test", storage, "-race", "-count=1", testLimit}}
 	if !reflect.DeepEqual(commands, want) {
 		t.Fatalf("commands = %#v, want %#v", commands, want)
 	}
@@ -83,7 +86,7 @@ func TestShardEveryShardRunsDisjointUnion(t *testing.T) {
 				for _, cmd := range commands {
 					if cmd[0] == "test" {
 						for _, pkg := range cmd[1:] {
-							if pkg != "-race" && pkg != "-count=1" && pkg != "-timeout=30m" {
+							if pkg != "-race" && pkg != "-count=1" && pkg != testLimit {
 								allPackages = append(allPackages, pkg)
 							}
 						}
@@ -119,7 +122,7 @@ func TestShardStorageNeverWithOthers(t *testing.T) {
 			if cmd[0] == "test" {
 				pkgs := []string{}
 				for _, p := range cmd[1:] {
-					if p != "-race" && p != "-count=1" && p != "-timeout=30m" {
+					if p != "-race" && p != "-count=1" && p != testLimit {
 						pkgs = append(pkgs, p)
 					}
 				}
@@ -345,5 +348,62 @@ func sortStrings(s []string) {
 				s[i], s[j] = s[j], s[i]
 			}
 		}
+	}
+}
+
+func TestAPackageThatOutgrewItsPlannedTimeIsNamed(t *testing.T) {
+	planned := func(pkg string) int {
+		return map[string]int{"m/grown": 281, "m/fits": 1400, "m/small": 1, "m/failed": 200}[pkg]
+	}
+	out := "ok  \tm/grown\t1398.2s\nok  \tm/fits\t1500.0s\nok  \tm/small\t90.0s\n?   \tm/none\t[no test files]\nFAIL\tm/failed\t900.1s\nFAIL\nok  \tm/fits\t(cached)\n"
+	got := outgrown(out, planned)
+	if len(got) != 2 || !strings.HasPrefix(got[0], "m/grown took 1398 seconds and is planned with 281.") || !strings.HasPrefix(got[1], "m/failed took 900 seconds") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// go test says which test hangs only when it ends before the job does. Setting the
+// machine up takes up to four minutes.
+func TestTheJobLeavesTimeForTheTestLimit(t *testing.T) {
+	ci, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := regexp.MustCompile(`(?s)\n  engine-tests:\n.*?\n    timeout-minutes: (\d+)\n.*?shard: \[([\d, ]+)\].*?AF_ENGINE_SHARD: \$\{\{ matrix\.shard \}\}/(\d+)\n`).FindStringSubmatch(string(ci))
+	if job == nil {
+		t.Fatal("ci.yml has no engine tests in parts")
+	}
+	minutes, _ := strconv.Atoi(job[1])
+	limit, err := time.ParseDuration(strings.TrimPrefix(testLimit, "-timeout="))
+	if err != nil || limit+5*time.Minute > time.Duration(minutes)*time.Minute {
+		t.Fatalf("the job ends after %d minutes and go test after %s: %v", minutes, limit, err)
+	}
+	if parts := strings.Split(job[2], ","); strings.TrimSpace(parts[len(parts)-1]) != job[3] || strconv.Itoa(len(parts)) != job[3] {
+		t.Fatalf("the parts are %s and each says it is one of %s", job[2], job[3])
+	}
+}
+
+func TestFindNamesThePartThatRunsThePackage(t *testing.T) {
+	list := func(string, ...string) (string, error) { return "one\ntwo\nthree\nfour\n" + storage, nil }
+	for _, pkg := range []string{"one", "two", "three", "four", storage} {
+		got, err := find("repo", list, 5, pkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		spec := shard.ShardSpec{Spec: shard.Spec{Index: got, Total: 5}, Ok: true, ReportDir: dir}
+		if err := run("repo", list, spec); err != nil {
+			t.Fatal(err)
+		}
+		report, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("shard-%d.txt", got)))
+		if err != nil || !strings.Contains(string(report), pkg) {
+			t.Fatalf("%s is said to be in part %d, which ran: %s (%v)", pkg, got, report, err)
+		}
+	}
+	if _, err := find("repo", list, 5, "nowhere"); err == nil {
+		t.Fatal("a package that no part runs was found")
+	}
+	if _, err := find("repo", list, 0, "one"); err == nil {
+		t.Fatal("no number of parts was accepted")
 	}
 }

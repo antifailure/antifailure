@@ -27,6 +27,9 @@ func printInterface(e *Env, rep *env.TestReport) {
 				continue
 			}
 			symbol := e.Out.S(StyleBad, SymbolFail)
+			if f.NotChecked {
+				symbol = e.Out.S(StyleWarn, SymbolWarn)
+			}
 			if level == report.LevelWarn {
 				if warned++; warned > maxInterfaceWarnings {
 					continue

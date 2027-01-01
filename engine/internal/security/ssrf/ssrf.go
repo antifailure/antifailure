@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"net"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
@@ -256,7 +257,11 @@ func endpointWhere(targets []change.Target) string {
 			continue
 		}
 		seen[t.Ref] = true
-		refs = append(refs, t.Ref)
+		ref := t.Ref
+		if strings.ContainsAny(ref, `,"`) {
+			ref = strconv.Quote(ref) // one file with a comma in its name is not two
+		}
+		refs = append(refs, ref)
 	}
 	if len(refs) == 0 {
 		return "the changed outbound path"

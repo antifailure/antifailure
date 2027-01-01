@@ -142,6 +142,8 @@ type fake struct {
 	mergeErr   error
 	protErr    error
 	pullErr    error
+	text       string
+	textErr    error
 
 	issued [][]string
 }
@@ -150,6 +152,8 @@ func (f *fake) run(name string, args ...string) ([]byte, error) {
 	f.issued = append(f.issued, append([]string{name}, args...))
 	joined := strings.Join(args, " ")
 	switch {
+	case name == "gh" && args[0] == "pr" && args[1] == "view" && strings.HasSuffix(joined, "--json body --jq .body"):
+		return []byte(f.text + "\n"), f.textErr
 	case name == "gh" && args[0] == "pr" && args[1] == "view":
 		if f.pullErr != nil {
 			return nil, f.pullErr
@@ -611,6 +615,62 @@ func TestTheBodyIsPassedOnAsGiven(t *testing.T) {
 		if body, _ := f.argument("--body"); body != given {
 			t.Errorf("the squash body is %q, want %q", body, given)
 		}
+	}
+}
+
+// The changelog is made from the commit, so a text that stands only in the pull request
+// is lost to it. A dry run says so too, because that is when it is still cheap.
+func TestATextThatWouldBeLostIsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		text, given string
+		refused     bool
+	}{
+		"no body":             {"What was wrong, and what is better now.", "", true},
+		"only spaces":         {"What was wrong, and what is better now.", " \r\n\t\n", true},
+		"text after a remark": {"<!-- one\nparagraph --> What was wrong. <!-- end -->", "", true},
+		"a body":              {"What was wrong, and what is better now.", "What was wrong.", false},
+		"no text either":      {"", "", false},
+		"only remarks":        {"<!-- one\nparagraph -->\r\n<!-- end -->", "", false},
+	} {
+		for _, dry := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, dry run %v", name, dry), func(t *testing.T) {
+				f := ready(green(), "CLEAN")
+				f.text = c.text
+				err := merge(hub{runner: f, repo: "antifailure/antifailure"}, 231, c.given, dry, 2, 0, io.Discard)
+				if f.merged() != (!c.refused && !dry) {
+					t.Errorf("merged: %v", f.merged())
+				}
+				if !c.refused {
+					if err != nil {
+						t.Fatalf("it was refused: %v", err)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatal("the text would have been lost without a word")
+				}
+				for _, want := range []string{
+					"gh pr view 231 --json body --jq .body > /tmp/merge-231.md\n",
+					"just merge 231 -body-file /tmp/merge-231.md",
+				} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("the refusal does not name %q: %v", want, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A description that could not be read is not an empty one.
+func TestATextThatCannotBeReadStopsTheMerge(t *testing.T) {
+	f := ready(green(), "CLEAN")
+	f.textErr = errors.New("the network went away")
+	if _, err := attempt(f); err == nil || !strings.Contains(err.Error(), "the network went away") {
+		t.Fatalf("got %v", err)
+	}
+	if f.merged() {
+		t.Fatal("it merged without knowing whether a text was lost")
 	}
 }
 

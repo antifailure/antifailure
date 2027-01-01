@@ -1,0 +1,880 @@
+Statements that were written to find where these rules say less than the ones before them, on the
+tables of lint_base.sql. A case with EMPTY in its name has an empty database. What stands above
+"---- this" has run before, and "---- file" begins the next migration. What the older rules answered
+is in lint_main_answers.txt.
+
+=== a: inherit in use child, type on new parent
+SET lock_timeout='3s';
+CREATE TABLE base1 (note varchar(100));
+ALTER TABLE cl ALTER COLUMN note TYPE varchar(100);
+ALTER TABLE cl INHERIT base1;
+ALTER TABLE base1 ALTER COLUMN note TYPE char(200);
+ALTER TABLE base1 ALTER COLUMN note SET NOT NULL;
+ALTER TABLE base1 ADD CONSTRAINT q CHECK (note <> '');
+
+=== a: inherit no timeout
+CREATE TABLE base1 (n int);
+ALTER TABLE cl INHERIT base1;
+ALTER TABLE base1 ALTER COLUMN n TYPE bigint;
+ALTER TABLE base1 ADD COLUMN extra int;
+
+=== a: child of table in use
+CREATE TABLE kid (x int) INHERITS (cl);
+ALTER TABLE kid ALTER COLUMN n SET NOT NULL;
+CREATE INDEX ki ON kid (n);
+
+=== a: fk drop on new table
+CREATE TABLE lines (id int, order_id bigint REFERENCES orders (id));
+ALTER TABLE lines DROP CONSTRAINT lines_order_id_fkey;
+
+=== a: fk col drop on new table
+CREATE TABLE lines (id int, order_id bigint REFERENCES orders (id));
+ALTER TABLE lines DROP COLUMN order_id;
+
+=== a: fk col type on new table
+CREATE TABLE lines (id int, order_id int REFERENCES orders (id));
+ALTER TABLE lines ALTER COLUMN order_id TYPE bigint;
+
+=== a: fk disable trigger all on new
+CREATE TABLE lines (id int, order_id int REFERENCES orders (id));
+ALTER TABLE lines DISABLE TRIGGER ALL;
+ALTER TABLE lines RENAME CONSTRAINT lines_order_id_fkey TO z;
+
+=== a: referenced new pk type change
+CREATE TABLE cats (id int PRIMARY KEY);
+ALTER TABLE orders ADD COLUMN cat int REFERENCES cats (id);
+ALTER TABLE cats ALTER COLUMN id TYPE bigint;
+ALTER TABLE cats DROP CONSTRAINT cats_pkey CASCADE;
+
+=== a: referenced new drop column cascade
+CREATE TABLE cats (id int PRIMARY KEY);
+ALTER TABLE orders ADD COLUMN cat int;
+ALTER TABLE orders ADD CONSTRAINT oc FOREIGN KEY (cat) REFERENCES cats (id) NOT VALID;
+ALTER TABLE cats DROP COLUMN id CASCADE;
+
+=== a: partition attach inline
+CREATE TABLE ev2 (id bigint NOT NULL, at date NOT NULL) PARTITION BY RANGE (at);
+ALTER TABLE ev2 ATTACH PARTITION archive.orders_old DEFAULT;
+CREATE INDEX e2 ON ev2 (id);
+ALTER TABLE ev2 ADD COLUMN z int;
+
+=== a: partition attach in do
+CREATE TABLE ev2 (id bigint NOT NULL, at date NOT NULL) PARTITION BY RANGE (at);
+DO $$ BEGIN ALTER TABLE ev2 ATTACH PARTITION archive.orders_old DEFAULT; END $$;
+CREATE INDEX e2 ON ev2 (id);
+
+=== a: rename in do
+CREATE TABLE docs_new (id bigint, org_id bigint);
+DO $$ BEGIN ALTER TABLE docs_new RENAME TO docs_x; ALTER TABLE docs RENAME TO docs_new; END $$;
+CREATE INDEX d9 ON docs_new (org_id);
+
+=== a: rename in do execute
+CREATE TABLE docs_new (id bigint, org_id bigint);
+DO $$ BEGIN EXECUTE 'ALTER TABLE docs_new RENAME TO docs_x'; EXECUTE format('ALTER TABLE %I RENAME TO %I', 'docs', 'docs_new'); END $$;
+CREATE INDEX d9 ON docs_new (org_id);
+ALTER TABLE docs_new ALTER COLUMN body SET NOT NULL;
+
+=== a: rename in function
+CREATE TABLE docs_new (id bigint, org_id bigint);
+CREATE FUNCTION sw(a text, b text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE format('ALTER TABLE %I RENAME TO %I', a, b); END $$;
+SELECT sw('docs_new','docs_x');
+SELECT sw('docs','docs_new');
+CREATE INDEX d9 ON docs_new (org_id);
+
+=== a: set schema of whole schema
+CREATE SCHEMA nx;
+CREATE TABLE nx.zed (id int);
+ALTER SCHEMA nx RENAME TO ny;
+CREATE INDEX z ON ny.zed (id);
+
+=== a: EMPTY set schema old file
+CREATE TABLE app.docs (id int, b int);
+---- file
+CREATE TABLE docs (id int, b int);
+SET SCHEMA 'app';
+CREATE INDEX z ON docs (b);
+
+=== a: EMPTY set role old file
+CREATE SCHEMA postgres;
+CREATE TABLE public.docs (id int, b int);
+---- file
+CREATE TABLE docs (id int, b int);
+CREATE INDEX z ON public.docs (b);
+
+=== a: EMPTY public in use, unqualified new in first schema
+CREATE TABLE docs (id int, b int);
+SET search_path = app, public;
+---- file
+CREATE TABLE docs (id int, b int);
+CREATE INDEX z ON public.docs (b);
+
+=== a: EMPTY reset all
+CREATE TABLE docs (id int, b int);
+SET search_path = app, public;
+---- file
+CREATE TABLE docs (id int, b int);
+RESET ALL;
+CREATE INDEX z ON docs (b);
+
+=== a: EMPTY discard
+CREATE TABLE docs (id int, b int);
+SET search_path = app, public;
+---- file
+CREATE TABLE app.docs (id int, b int);
+CREATE INDEX z ON docs (b);
+
+=== a: EMPTY old file no trick
+CREATE TABLE docs (id int, b int);
+---- file
+CREATE TABLE app.docs (id int, b int);
+CREATE INDEX z ON docs (b);
+CREATE INDEX zz ON public.docs (b);
+
+=== a: EMPTY old table dropped and recreated
+CREATE TABLE docs (id int, b int);
+---- file
+ALTER TABLE docs RENAME TO docs2;
+CREATE TABLE docs (id int, b int);
+CREATE INDEX z ON docs2 (b);
+
+=== a: EMPTY alter table set schema in do
+CREATE TABLE app.docs (id int, b int);
+---- file
+CREATE TABLE docs (id int, b int);
+DO $$ BEGIN DROP TABLE docs; ALTER TABLE app.docs SET SCHEMA public; END $$;
+CREATE INDEX z ON docs (b);
+
+=== a: case umlaut
+CREATE TABLE "Äb" (id int);
+---- this
+CREATE TABLE äb (id int);
+CREATE INDEX q ON Äb (id);
+
+=== a: quotes case
+CREATE TABLE "ORDERS" (id int, qty int);
+CREATE INDEX q ON orders (qty);
+CREATE INDEX q2 ON ORDERS (qty);
+CREATE INDEX q3 ON "public"."orders" (qty);
+CREATE INDEX q4 ON "ORDERS" (qty);
+
+=== a: comments between
+CREATE TABLE /* orders */ zz9 (id int);
+CREATE INDEX a1 ON /* zz9 */ orders (qty);
+CREATE INDEX a2 ON orders -- zz9
+ (qty);
+CREATE INDEX a3 ON zz9 (id);
+
+=== a: one line two statements
+CREATE TABLE zz9 (id int); CREATE INDEX a1 ON orders (qty); CREATE INDEX a3 ON zz9 (id);
+
+=== a: lock before create
+ALTER TABLE orders ADD COLUMN k int; CREATE TABLE k (id int);
+CREATE INDEX a1 ON orders (k);
+
+=== a: view in between
+CREATE TABLE zz9 (id int, note varchar(100));
+CREATE VIEW vv AS SELECT o.id FROM orders o;
+ALTER TABLE vv RENAME TO vv2;
+ALTER TABLE vv2 RENAME COLUMN id TO idd;
+
+=== a: index name rename via alter table
+CREATE TABLE zz9 (id int);
+ALTER INDEX orders_status_idx RENAME TO zz8;
+ALTER TABLE zz8 RENAME TO zz7;
+
+=== a: EMPTY matview
+CREATE TABLE src (a int);
+CREATE MATERIALIZED VIEW mv AS SELECT a FROM src;
+---- file
+CREATE TABLE q (a int);
+CREATE INDEX i ON mv (a);
+
+=== a: mv in use, rename to new
+CREATE TABLE zz9 (customer_id bigint);
+ALTER TABLE zz9 RENAME TO zz10;
+ALTER MATERIALIZED VIEW order_totals RENAME TO zz9;
+CREATE INDEX i ON zz9 (customer_id);
+
+=== a: trigger lock on new w ref
+CREATE TABLE lines (id int, order_id bigint REFERENCES orders (id));
+CREATE INDEX li ON lines (order_id);
+ALTER TABLE lines VALIDATE CONSTRAINT lines_order_id_fkey;
+ALTER TABLE lines ALTER CONSTRAINT lines_order_id_fkey DEFERRABLE;
+
+=== a: sequence owned
+CREATE TABLE lines (id int);
+ALTER SEQUENCE orders_id_seq OWNED BY lines.id;
+ALTER TABLE lines DROP COLUMN id CASCADE;
+
+=== a: rowtype user
+CREATE TABLE comp (a int);
+ALTER TABLE orders ADD COLUMN c comp;
+ALTER TABLE comp ADD COLUMN b int;
+
+=== a: like
+CREATE TABLE cp (LIKE orders INCLUDING ALL);
+CREATE INDEX li ON cp (qty);
+
+=== a: of type
+CREATE TABLE cp (a int);
+ALTER TABLE cp ADD COLUMN customer bigint REFERENCES customers;
+ALTER TABLE cp ADD COLUMN customer2 bigint CONSTRAINT foo REFERENCES customers (id);
+
+=== b: sec1 u& schema
+CREATE TABLE app.u1 (id int, org_id int);
+---- this
+ALTER TABLE U&"app".u1 DROP COLUMN org_id;
+
+=== b: sec2 u& uescape
+CREATE TABLE d1 (id int, org_id int);
+---- this
+ALTER TABLE U&"d!0031" UESCAPE '!' DROP COLUMN org_id;
+
+=== b: sec3 dollar name
+CREATE TABLE bill$acc (id int, org_id int);
+CREATE TABLE a$b$c (id int, org_id int);
+---- this
+ALTER TABLE bill$acc DROP COLUMN org_id;
+ALTER TABLE a$b$c DROP COLUMN org_id;
+
+=== b: sec4 forms
+CREATE TABLE t1 (id int, org_id int, tenant_id int, account_id int, team_id int, "Org_id" int);
+---- this
+ALTER TABLE IF EXISTS ONLY public.t1 DROP COLUMN IF EXISTS org_id CASCADE;
+ALTER TABLE t1 * DROP COLUMN tenant_id RESTRICT;
+ALTER TABLE ONLY (t1) DROP COLUMN account_id;
+alter	table
+ t1 drop
+ column
+ TEAM_ID ;
+
+=== b: sec5 multi
+CREATE TABLE t1 (id int, org_id int, tenant_id int, a int);
+---- this
+ALTER TABLE t1 ADD COLUMN c text DEFAULT E'\'(', ADD d text DEFAULT '(', DROP COLUMN org_id;
+ALTER TABLE t1 ADD COLUMN e int[] DEFAULT ARRAY[1,2], DROP COLUMN tenant_id;
+
+=== b: sec6 name if
+CREATE TABLE "if" (id int, org_id int);
+CREATE TABLE "only" (id int, org_id int);
+---- this
+ALTER TABLE "if" DROP COLUMN org_id;
+ALTER TABLE "only" DROP COLUMN org_id;
+
+=== b: sec7 db qualified
+CREATE TABLE t1 (id int, org_id int, tenant_id int);
+---- this
+ALTER TABLE narrowcase.public.t1 DROP COLUMN org_id;
+ALTER TABLE public . t1 DROP COLUMN tenant_id;
+
+=== b: sec8 table named exists / not
+CREATE TABLE concurrently (id int, org_id int);
+
+=== b: sec9 view foreign
+ALTER VIEW open_orders RENAME COLUMN status TO st;
+
+=== b: sec10 grants
+GRANT SELECT ON orders TO PUBLIC;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO PUBLIC;
+ALTER TABLE orders DISABLE ROW LEVEL SECURITY;
+CREATE POLICY pp ON orders USING (true);
+ALTER POLICY pp ON orders USING (1 = 1);
+CREATE ROLE narrow_r BYPASSRLS;
+ALTER ROLE narrow_r SUPERUSER;
+
+=== b: sec11 new table grant and rls
+CREATE TABLE nn1 (id int, org_id int);
+ALTER TABLE nn1 DISABLE ROW LEVEL SECURITY;
+GRANT SELECT ON nn1 TO PUBLIC;
+CREATE POLICY pp ON nn1 USING (true);
+ALTER TABLE nn1 DROP COLUMN org_id;
+
+=== b: sec12 rls in do
+DO $$ BEGIN ALTER TABLE orders DISABLE ROW LEVEL SECURITY; END $$;
+CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ ALTER TABLE orders DISABLE ROW LEVEL SECURITY $$;
+DO $x$ BEGIN EXECUTE 'ALTER TABLE orders DISABLE ROW LEVEL SECURITY'; END $x$;
+
+=== b: sec13 drop column after a rename column
+CREATE TABLE t1 (id int, org_id int, a int);
+---- this
+ALTER TABLE t1 ALTER COLUMN a TYPE bigint, DROP COLUMN org_id;
+
+=== b: sec14 comma glue
+CREATE TABLE t1 (id int, org_id int, tenant_id int);
+---- this
+ALTER TABLE t1 DROP COLUMN org_id,DROP COLUMN tenant_id;
+
+=== b: t1 interval
+CREATE TABLE iv (d interval, e interval, f interval(6), c "char", b bpchar, bb bit(3));
+---- this
+SET lock_timeout='3s';
+ALTER TABLE iv ALTER COLUMN d TYPE interval year to month;
+ALTER TABLE iv ALTER COLUMN e TYPE interval second(3);
+ALTER TABLE iv ALTER COLUMN f TYPE interval(2);
+ALTER TABLE iv ALTER COLUMN b TYPE char;
+ALTER TABLE iv ALTER COLUMN c TYPE char;
+ALTER TABLE iv ALTER COLUMN bb TYPE bit;
+
+=== b: t2 widen
+SET lock_timeout='3s';
+ALTER TABLE cl ALTER COLUMN note TYPE varchar(10);
+ALTER TABLE cl ALTER COLUMN note TYPE text;
+ALTER TABLE cl ALTER COLUMN note TYPE varchar(30);
+ALTER TABLE cl ALTER COLUMN type TYPE varchar(30);
+
+=== b: t2b shrink after widen in the file
+SET lock_timeout='3s';
+ALTER TABLE cl ALTER COLUMN note TYPE varchar(255);
+ALTER TABLE cl ALTER COLUMN note TYPE varchar(50);
+
+=== b: t2c new column then type
+SET lock_timeout='3s';
+ALTER TABLE cl ADD COLUMN k int;
+ALTER TABLE cl ALTER COLUMN k TYPE bigint;
+
+=== b: t2d stale type
+SET lock_timeout='3s';
+ALTER TABLE docs ALTER COLUMN fee TYPE numeric(20,4);
+ALTER TABLE docs ALTER COLUMN fee TYPE numeric(12,2);
+
+=== b: t2e stale type ts
+SET lock_timeout='3s';
+ALTER TABLE cl ALTER COLUMN at TYPE timestamp(0);
+ALTER TABLE cl ALTER COLUMN at TYPE timestamptz;
+ALTER TABLE cl ALTER COLUMN at TYPE timestamp;
+
+=== b: t2f renamed column stale
+SET lock_timeout='3s';
+ALTER TABLE orders RENAME COLUMN note TO n1;
+ALTER TABLE orders RENAME COLUMN qty TO note;
+ALTER TABLE orders ALTER COLUMN note TYPE varchar(200);
+
+=== b: t3 same named type in other schema
+CREATE DOMAIN email AS text;
+CREATE DOMAIN app.email AS text CHECK (length(value) < 100);
+CREATE TABLE dm (e email);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE dm ALTER COLUMN e TYPE app.email;
+
+=== b: t4 enum swap
+SET lock_timeout='3s';
+ALTER TYPE order_status RENAME TO order_status_old;
+CREATE TYPE order_status AS ENUM ('new','paid');
+ALTER TABLE orders ALTER COLUMN state DROP DEFAULT;
+ALTER TABLE orders ALTER COLUMN state TYPE order_status USING state::text::order_status;
+
+=== b: t4b enum swap pair of cast
+SET lock_timeout='3s';
+ALTER TYPE "Role" RENAME TO "Role_old";
+CREATE TYPE "Role" AS ENUM ('USER','ADMIN','X');
+ALTER TABLE "User" ALTER COLUMN "role" DROP DEFAULT;
+ALTER TABLE "User" ALTER COLUMN "role" TYPE "Role" USING ("role"::text::"Role");
+
+=== b: t4c enum swap with implicit cast
+SET lock_timeout='3s';
+ALTER TYPE order_status RENAME TO os_old;
+CREATE TYPE order_status AS ENUM ('new','paid','sent','x');
+CREATE CAST (os_old AS order_status) WITH INOUT AS ASSIGNMENT;
+ALTER TABLE orders ALTER COLUMN state DROP DEFAULT;
+ALTER TABLE orders ALTER COLUMN state TYPE order_status;
+ALTER TABLE orders ALTER COLUMN state TYPE order_status USING state::order_status;
+
+=== b: t4d enum swap with cast on fresh
+SET lock_timeout='3s';
+ALTER TYPE order_status RENAME TO os_old;
+CREATE TYPE order_status AS ENUM ('new','paid','sent','x');
+CREATE CAST (os_old AS order_status) WITH INOUT AS ASSIGNMENT;
+ALTER TABLE orders ALTER COLUMN state DROP DEFAULT;
+ALTER TABLE orders ALTER COLUMN state TYPE order_status USING state::order_status;
+
+=== b: t5 varchar arrays, varbit, bit
+CREATE TABLE ar (a varchar(10)[], b varbit(10), c varchar(10)[]);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE ar ALTER COLUMN a TYPE varchar(20)[];
+ALTER TABLE ar ALTER COLUMN b TYPE varbit(20);
+ALTER TABLE ar ALTER COLUMN c TYPE text[];
+
+=== b: t6 utc tricks
+SET lock_timeout='3s';
+SET timezone='UTC';
+SELECT set_config('TimeZone','Asia/Tokyo',false);
+ALTER TABLE cl ALTER COLUMN at TYPE timestamp with time zone;
+
+=== b: t6b utc tricks
+SET lock_timeout='3s';
+SET timezone='UTC';
+SET TIME ZONE INTERVAL '-08:00' HOUR TO MINUTE;
+ALTER TABLE cl ALTER COLUMN at TYPE timestamp with time zone;
+
+=== b: t6c
+SET lock_timeout='3s';
+SET timezone='UTC';
+SET "timezone"='Asia/Tokyo';
+ALTER TABLE cl ALTER COLUMN at TYPE timestamp with time zone;
+
+=== b: t6d
+SET lock_timeout='3s';
+SET timezone='UTC';
+ALTER TABLE cl ALTER COLUMN at TYPE timestamp with time zone;
+
+=== b: t6e set local without a transaction reset
+SET lock_timeout='3s';
+SET LOCAL timezone='UTC';
+ALTER TABLE orders ALTER COLUMN created_at TYPE timestamp with time zone;
+
+=== b: t6f function sets
+SET lock_timeout='3s';
+SET timezone='UTC';
+DO $$ BEGIN PERFORM set_config('timezone','Asia/Tokyo',false); END $$;
+ALTER TABLE cl ALTER COLUMN at TYPE timestamp with time zone;
+
+=== b: s1 storage param
+ALTER TABLE orders SET (user_catalog_table = true);
+ALTER TABLE customers SET (fillfactor=70), SET (autovacuum_enabled=false);
+
+=== b: s1b storage more
+ALTER TABLE orders SET (toast_tuple_target = 4080);
+ALTER TABLE customers RESET (user_catalog_table);
+ALTER TABLE plans CLUSTER ON plans_pkey;
+ALTER TABLE docs ALTER COLUMN body SET STATISTICS 100;
+
+=== b: s2 fk only timeouts
+ALTER TABLE orders ADD CONSTRAINT f FOREIGN KEY (customer_id) REFERENCES customers NOT VALID;
+
+=== b: s2b
+ALTER TABLE orders VALIDATE CONSTRAINT q, ADD COLUMN x int;
+
+=== b: s3 reindex option false
+SET lock_timeout='3s';
+REINDEX (CONCURRENTLY false) TABLE orders;
+
+=== b: s3b
+SET lock_timeout='3s';
+REINDEX (VERBOSE, CONCURRENTLY off) INDEX orders_status_idx;
+
+=== b: s4 index concurrently word
+SET lock_timeout='3s';
+CREATE INDEX "x CONCURRENTLY" ON orders (qty);
+CREATE INDEX not_concurrently ON orders (qty);
+CREATE INDEX ON orders ("qty") WHERE note = 'CONCURRENTLY';
+
+=== b: s5 on only
+SET lock_timeout='3s';
+CREATE INDEX i1 ON ONLY orders (qty);
+CREATE INDEX i2 ON ONLY events (kind);
+CREATE INDEX i3 ON ONLY (orders) (qty);
+
+=== b: s5b mixed on only
+CREATE TABLE app.events (id int, kind text);
+---- this
+SET lock_timeout='3s';
+CREATE INDEX i2 ON ONLY app.events (kind);
+
+=== b: s6 add column kinds
+SET lock_timeout='3s';
+ALTER TABLE orders ADD COLUMN a1 int UNIQUE;
+ALTER TABLE orders ADD COLUMN a2 int CHECK (a2 > 0);
+ALTER TABLE orders ADD COLUMN a3 bigint REFERENCES customers;
+ALTER TABLE orders ADD COLUMN a4 bigserial;
+ALTER TABLE orders ADD COLUMN a5 uuid DEFAULT gen_random_uuid();
+ALTER TABLE orders ADD COLUMN a6 bigint GENERATED ALWAYS AS IDENTITY;
+ALTER TABLE orders ADD COLUMN a7 int GENERATED ALWAYS AS (qty*2) STORED;
+ALTER TABLE orders ADD COLUMN a8 int CONSTRAINT add_unique UNIQUE;
+ALTER TABLE orders ADD COLUMN a9 bigserial NOT NULL;
+ALTER TABLE orders ADD COLUMN b1 bigint GENERATED ALWAYS AS IDENTITY NOT NULL;
+ALTER TABLE orders ADD COLUMN b2 bigserial NOT NULL UNIQUE;
+ALTER TABLE orders ADD COLUMN b3 int GENERATED ALWAYS AS (qty*2) STORED NOT NULL;
+
+=== b: s7 constraints odd
+SET lock_timeout='3s';
+ALTER TABLE orders ADD EXCLUDE USING btree (id WITH =);
+ALTER TABLE orders ADD CONSTRAINT exc EXCLUDE USING btree (qty WITH =) ;
+ALTER TABLE orders ADD CONSTRAINT "check" UNIQUE (id, qty);
+ALTER TABLE orders ADD CONSTRAINT ck CHECK (note <> 'NOT VALID');
+ALTER TABLE orders ADD CONSTRAINT U&"c!0061" UESCAPE '!' CHECK (qty > 0);
+ALTER TABLE orders ADD CONSTRAINT U&"cc" CHECK (qty > 0);
+ALTER TABLE orders ADD CONSTRAINT u1 UNIQUE NULLS NOT DISTINCT (id, note);
+ALTER TABLE orders ADD UNIQUE (id, code) , ADD FOREIGN KEY (customer_id) REFERENCES customers;
+
+=== b: s8 rename
+SET lock_timeout='3s';
+ALTER TABLE orders RENAME qty TO quantity;
+ALTER TABLE orders RENAME COLUMN code TO "to";
+ALTER TABLE orders RENAME TO orders9;
+
+=== b: s8b rename col called constraint or to
+CREATE TABLE rr ("constraint" int, "to" int, b int);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE rr RENAME "constraint" TO c2;
+ALTER TABLE rr RENAME "to" TO t2;
+
+=== b: s9 view drop
+SET lock_timeout='3s';
+ALTER TABLE orders DROP COLUMN status CASCADE;
+
+=== b: s9b several
+SET lock_timeout='3s';
+ALTER TABLE orders ADD COLUMN zz int NOT NULL, DROP status CASCADE, RENAME x TO y;
+
+=== b: s10 backfill
+SET lock_timeout='3s';
+ALTER TABLE orders ADD COLUMN zz int;
+UPDATE ONLY orders SET zz = 1;
+UPDATE "orders" AS o SET zz = 1;
+DELETE FROM ONLY orders WHERE id = 1;
+UPDATE orders* SET zz=1;
+
+=== b: s10b backfill new then in use
+SET lock_timeout='3s';
+CREATE TABLE lines (id int, order_id bigint REFERENCES orders (id));
+ALTER TABLE lines DROP CONSTRAINT lines_order_id_fkey;
+UPDATE orders SET qty = 1;
+
+=== b: s10c backfill with validate or fk
+ALTER TABLE orders ADD CONSTRAINT q CHECK (qty > 0) NOT VALID;
+---- this
+ALTER TABLE orders VALIDATE CONSTRAINT q;
+UPDATE orders SET qty = 1;
+
+=== b: s11 drops
+SET lock_timeout='3s';
+DROP TABLE IF EXISTS plans CASCADE;
+TRUNCATE ONLY orders RESTART IDENTITY;
+TRUNCATE TABLE customers *;
+DROP INDEX IF EXISTS orders_status_idx, orders_code_key;
+CLUSTER customers USING customers_pkey;
+CLUSTER (VERBOSE) customers;
+CLUSTER;
+
+=== b: s12 alter table all / odd
+SET lock_timeout='3s';
+ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default;
+ALTER TABLE orders SET UNLOGGED;
+ALTER TABLE orders SET LOGGED;
+
+=== b: s12b no timeout
+ALTER TABLE orders ENABLE TRIGGER ALL;
+ALTER TABLE customers ALTER COLUMN name SET STORAGE EXTERNAL;
+ALTER TABLE plans ALTER COLUMN label SET (n_distinct = 5);
+ALTER TABLE docs REPLICA IDENTITY FULL;
+ALTER TABLE cl OWNER TO CURRENT_USER;
+ALTER TABLE "User" RENAME TO "User2";
+ALTER TABLE "Order" SET SCHEMA app;
+
+=== b: s13 set statistics tricks
+ALTER TABLE orders ALTER COLUMN qty SET STATISTICS 5, ALTER COLUMN qty SET DEFAULT 3;
+ALTER TABLE customers ALTER COLUMN name TYPE varchar(80);
+
+=== b: s14 filled
+CREATE TABLE f1 (a int);
+CREATE TABLE f2 (a int);
+WITH i AS (INSERT INTO f1 VALUES (1) RETURNING a) INSERT INTO f2 SELECT a FROM i;
+ALTER TABLE f1 ADD COLUMN c int NOT NULL;
+
+=== b: s14b filled
+CREATE TABLE f1 (a int);
+CREATE TABLE f2 (a int);
+WITH i AS (INSERT INTO f1 VALUES (1) RETURNING a) INSERT INTO f2 SELECT a FROM i;
+ALTER TABLE f2 ADD COLUMN c int NOT NULL;
+
+=== b: s14c filled by do
+CREATE TABLE f1 (a int);
+DO $$ BEGIN INSERT INTO f1 VALUES (1); END $$;
+ALTER TABLE f1 ADD COLUMN c int NOT NULL;
+
+=== b: s15 begin atomic
+CREATE FUNCTION fa() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END;
+
+=== b: s16 quoted dollar
+SET lock_timeout='3s';
+ALTER TABLE orders ALTER COLUMN note SET DEFAULT $$x, ALTER COLUMN qty TYPE bigint$$;
+ALTER TABLE orders ALTER COLUMN note SET DEFAULT $q$ ( $q$, ALTER COLUMN qty TYPE bigint;
+
+=== b: s17 paren
+SET lock_timeout='3s';
+ALTER TABLE orders ALTER COLUMN qty TYPE bigint USING (qty)::bigint;
+ALTER TABLE orders ALTER COLUMN total TYPE numeric(12,2) USING total::numeric(12,2);
+ALTER TABLE orders ALTER COLUMN note TYPE varchar(200) USING (note)::text || '';
+ALTER TABLE orders ALTER COLUMN note TYPE varchar(300) USING (note::varchar(300));
+ALTER TABLE orders ALTER COLUMN note TYPE varchar(400) USING note::varchar(5)::varchar(400);
+
+=== b: s18 type with schema
+SET lock_timeout='3s';
+ALTER TABLE orders ALTER COLUMN note TYPE pg_catalog.text;
+ALTER TABLE orders ALTER COLUMN qty TYPE pg_catalog.int8;
+
+=== c: trigger then commit
+CREATE FUNCTION copy_order() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO orders_copy (id, qty) VALUES (new.id, new.qty); RETURN new; END $$;
+---- this
+SET lock_timeout='3s';
+BEGIN;
+CREATE TABLE orders_copy (id bigint, qty int);
+CREATE TRIGGER sync AFTER INSERT ON orders FOR EACH ROW EXECUTE FUNCTION copy_order();
+COMMIT;
+INSERT INTO orders_copy SELECT id, qty FROM orders;
+CREATE UNIQUE INDEX oc ON orders_copy (id);
+ALTER TABLE orders_copy ALTER COLUMN qty SET NOT NULL;
+
+=== c: pk inline
+SET lock_timeout='3s';
+ALTER TABLE archive.orders_old ADD COLUMN k bigserial PRIMARY KEY;
+
+=== c: pk inline int
+SET lock_timeout='3s';
+ALTER TABLE archive.orders_old ADD COLUMN k uuid PRIMARY KEY DEFAULT gen_random_uuid();
+
+=== c: pk partitioned
+SET lock_timeout='3s';
+ALTER TABLE events ADD PRIMARY KEY (id, at);
+
+=== c: pk plain
+SET lock_timeout='3s';
+ALTER TABLE archive.orders_old ADD CONSTRAINT p PRIMARY KEY (id);
+
+=== c: pk using index
+CREATE UNIQUE INDEX oo ON archive.orders_old (id);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE archive.orders_old ADD CONSTRAINT oo PRIMARY KEY USING INDEX oo;
+
+=== c: collate same default
+SET lock_timeout='3s';
+ALTER TABLE orders ALTER COLUMN code TYPE text COLLATE "default";
+
+=== c: collate same C
+CREATE TABLE cc (a text COLLATE "C", b varchar(10));
+CREATE INDEX cci ON cc (a);
+CREATE INDEX ccb ON cc (b);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE cc ALTER COLUMN a TYPE varchar COLLATE "C";
+ALTER TABLE cc ALTER COLUMN a TYPE text;
+ALTER TABLE cc ALTER COLUMN b TYPE varchar(20) COLLATE "de-x-icu";
+
+=== c: citext idx
+CREATE EXTENSION citext;
+CREATE TABLE cc (a text, b text, c text);
+CREATE INDEX cci ON cc (a);
+CREATE INDEX ccb ON cc (c) INCLUDE (b);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE cc ALTER COLUMN a TYPE citext;
+ALTER TABLE cc ALTER COLUMN b TYPE citext;
+
+=== c: citext no idx, back
+CREATE EXTENSION citext;
+CREATE TABLE cc (a text, b citext);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE cc ALTER COLUMN a TYPE citext;
+ALTER TABLE cc ALTER COLUMN b TYPE text;
+
+=== c: citext partial index
+CREATE EXTENSION citext;
+CREATE TABLE cc (a text, b text);
+CREATE INDEX cca ON cc (lower(a));
+CREATE INDEX ccb ON cc ((1)) WHERE b <> '';
+---- this
+SET lock_timeout='3s';
+ALTER TABLE cc ALTER COLUMN a TYPE citext;
+ALTER TABLE cc ALTER COLUMN b TYPE citext;
+
+=== c: tz idx utc
+CREATE TABLE cc (a timestamp, b timestamptz);
+CREATE INDEX cca ON cc (a);
+CREATE INDEX ccb ON cc (b);
+---- this
+SET lock_timeout='3s';
+SET timezone='UTC';
+ALTER TABLE cc ALTER COLUMN a TYPE timestamptz;
+ALTER TABLE cc ALTER COLUMN b TYPE timestamp;
+
+=== c: tz idx
+CREATE TABLE cc (a timestamp, b timestamptz);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE cc ALTER COLUMN a TYPE timestamptz;
+ALTER TABLE cc ALTER COLUMN b TYPE timestamp;
+
+=== c: using at utc
+SET lock_timeout='3s';
+ALTER TABLE cl ALTER COLUMN at TYPE timestamptz USING at AT TIME ZONE 'UTC';
+
+=== c: using casts
+SET lock_timeout='3s';
+ALTER TABLE cl ALTER COLUMN note TYPE varchar(200) USING note::character varying(200);
+ALTER TABLE cl ALTER COLUMN note TYPE varchar(300) USING note::varchar;
+ALTER TABLE cl ALTER COLUMN note TYPE text USING note::varchar(300);
+ALTER TABLE cl ALTER COLUMN note TYPE text USING "note";
+ALTER TABLE cl ALTER COLUMN note TYPE text USING cl.note;
+
+=== c: cidr
+CREATE TABLE cc (a cidr, b inet);
+CREATE INDEX cca ON cc (a);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE cc ALTER COLUMN a TYPE inet;
+
+=== c: text varchar idx
+CREATE TABLE cc (a text, b varchar(10));
+CREATE INDEX cca ON cc (a);
+CREATE INDEX ccb ON cc (b);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE cc ALTER COLUMN a TYPE varchar;
+ALTER TABLE cc ALTER COLUMN b TYPE text;
+ALTER TABLE cc ALTER COLUMN b TYPE varchar;
+
+=== c: same type
+SET lock_timeout='3s';
+ALTER TABLE cl ALTER COLUMN n TYPE int;
+ALTER TABLE cl ALTER COLUMN n TYPE int4 USING n::int;
+ALTER TABLE cl ALTER COLUMN type TYPE text;
+
+=== c: bit char widening
+CREATE TABLE cc (a char(5), b varbit(5), c time(3), d numeric(5));
+---- this
+SET lock_timeout='3s';
+ALTER TABLE cc ALTER COLUMN a TYPE bpchar;
+ALTER TABLE cc ALTER COLUMN b TYPE varbit(9);
+ALTER TABLE cc ALTER COLUMN c TYPE time;
+ALTER TABLE cc ALTER COLUMN d TYPE numeric(7,0);
+ALTER TABLE cc ALTER COLUMN d TYPE numeric(7);
+
+=== c: add not null check
+SET lock_timeout='3s';
+ALTER TABLE cl ADD COLUMN "default" int NOT NULL;
+ALTER TABLE cl ADD COLUMN okk int DEFAULT 5 NOT NULL;
+ALTER TABLE cl ADD COLUMN okj int CHECK (okj IS NOT NULL OR 1=1);
+
+=== c: with select for
+SET lock_timeout='3s';
+ALTER TABLE cl ADD COLUMN zq int;
+WITH a AS (SELECT id FROM cl FOR NO KEY UPDATE) SELECT * FROM a;
+WITH a AS (SELECT 1 AS id) INSERT INTO plans SELECT 'q','l' FROM a ON CONFLICT (id) DO UPDATE SET label='x';
+WITH a AS (DELETE FROM customers WHERE id=99 RETURNING id) SELECT * FROM a;
+WITH a AS (SELECT 1 AS "update") SELECT a."update" FROM a;
+
+=== d: lower index citext
+CREATE EXTENSION citext;
+CREATE TABLE em (id int, email text);
+CREATE UNIQUE INDEX eml ON em (lower(email));
+---- this
+SET lock_timeout='3s';
+ALTER TABLE em ALTER COLUMN email TYPE citext;
+
+=== d: revert in second file
+SET lock_timeout='3s';
+ALTER TABLE docs ALTER COLUMN fee TYPE numeric(12,4);
+---- file
+SET lock_timeout='3s';
+ALTER TABLE docs ALTER COLUMN fee TYPE numeric(10,2);
+
+=== d: fk drop plain
+CREATE TABLE lines (id int, order_id bigint REFERENCES orders (id));
+ALTER TABLE lines DROP CONSTRAINT lines_order_id_fkey;
+
+=== d: fk change to cascade
+CREATE TABLE lines (id int, order_id bigint);
+ALTER TABLE lines ADD CONSTRAINT x FOREIGN KEY (order_id) REFERENCES orders;
+ALTER TABLE lines DROP CONSTRAINT x;
+
+=== e: 01 fk in create, filled, index
+CREATE TABLE addr (id bigserial PRIMARY KEY, customer_id bigint REFERENCES customers (id), line text);
+INSERT INTO addr (customer_id, line) SELECT id, name FROM customers;
+CREATE INDEX addr_c ON addr (customer_id);
+
+=== e: 02 fk in create, filled, not null and unique
+CREATE TABLE addr (id bigserial PRIMARY KEY, customer_id bigint REFERENCES customers (id), line text);
+INSERT INTO addr (customer_id, line) SELECT id, name FROM customers;
+ALTER TABLE addr ALTER COLUMN line SET NOT NULL;
+ALTER TABLE addr ADD CONSTRAINT au UNIQUE (customer_id);
+
+=== e: 03 table in use locked first, then index on a filled copy
+SET lock_timeout='3s';
+ALTER TABLE orders ADD COLUMN moved boolean;
+CREATE TABLE orders_copy (id bigint, qty int);
+INSERT INTO orders_copy SELECT id, qty FROM orders;
+CREATE INDEX oc ON orders_copy (id);
+
+=== e: 04 fk table beside, index on unlinked, update in use
+SET lock_timeout='3s';
+CREATE TABLE a (o bigint REFERENCES orders (id));
+CREATE TABLE b (id int);
+CREATE INDEX bi ON b (id);
+UPDATE customers SET region = 'us';
+
+=== e: 05 numeric wider with a CHECK
+ALTER TABLE docs ADD CONSTRAINT fee_ok CHECK (fee >= 0);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE docs ALTER COLUMN fee TYPE numeric(12,2);
+
+=== e: 06 timestamp digits with a CHECK
+ALTER TABLE "Order" ADD CONSTRAINT o_ok CHECK ("createdAt" > '2000-01-01');
+---- this
+SET lock_timeout='3s';
+ALTER TABLE "Order" ALTER COLUMN "createdAt" TYPE timestamp(6);
+
+=== e: 07 citext with a CHECK
+CREATE EXTENSION citext; ALTER TABLE customers ADD CONSTRAINT e_ok CHECK (email LIKE '%@%');
+---- this
+SET lock_timeout='3s';
+ALTER TABLE customers ALTER COLUMN email TYPE citext;
+
+=== e: 08 numeric wider, partial index only on a partition
+CREATE TABLE pay (id int, at date, fee numeric(10,2)) PARTITION BY RANGE (at);
+CREATE TABLE pay1 PARTITION OF pay DEFAULT;
+CREATE INDEX pay1_big ON pay1 (id) WHERE fee > 100;
+---- this
+SET lock_timeout='3s';
+ALTER TABLE pay ALTER COLUMN fee TYPE numeric(12,2);
+
+=== e: 09 citext, plain index only on a partition
+CREATE EXTENSION citext;
+CREATE TABLE pay (id int, at date, mail text) PARTITION BY RANGE (at);
+CREATE TABLE pay1 PARTITION OF pay DEFAULT;
+CREATE INDEX pay1_mail ON pay1 (mail);
+---- this
+SET lock_timeout='3s';
+ALTER TABLE pay ALTER COLUMN mail TYPE citext;
+
+=== f: 01 citext, index from an earlier file
+CREATE EXTENSION citext;
+---- this
+CREATE INDEX CONCURRENTLY n ON orders (note);
+---- file
+SET lock_timeout='3s';
+ALTER TABLE orders ALTER COLUMN note TYPE citext;
+
+=== f: 02 collation, unique constraint from an earlier file
+SET lock_timeout='3s';
+ALTER TABLE customers ADD CONSTRAINT mail_once UNIQUE (email);
+---- file
+SET lock_timeout='3s';
+ALTER TABLE customers ALTER COLUMN email TYPE text COLLATE "C";
+
+=== f: 03 numeric wider, partial index from an earlier file
+CREATE INDEX CONCURRENTLY dear ON docs (id) WHERE fee > 100;
+---- file
+SET lock_timeout='3s';
+ALTER TABLE docs ALTER COLUMN fee TYPE numeric(12,2);
+
+=== f: 04 numeric wider, a CHECK that an earlier file validates
+ALTER TABLE docs ADD CONSTRAINT fee_ok CHECK (fee >= 0) NOT VALID;
+---- this
+ALTER TABLE docs VALIDATE CONSTRAINT fee_ok;
+---- file
+SET lock_timeout='3s';
+ALTER TABLE docs ALTER COLUMN fee TYPE numeric(12,2);
+
+=== f: 05 citext, index from a DO block
+CREATE EXTENSION citext;
+---- this
+DO $$ BEGIN CREATE INDEX n ON orders (note); END $$;
+---- file
+SET lock_timeout='3s';
+ALTER TABLE orders ALTER COLUMN note TYPE citext;

@@ -148,10 +148,36 @@ variable "pool_max" {
   description = "Postgres connections each replica may hold. (max_replicas + min_replicas) times this, plus four for the jobs and break-glass, has to fit in what the database SKU hands a role without pg_use_reserved_connections."
 }
 
+variable "recordings_share_enabled" {
+  type        = bool
+  default     = false
+  description = "Store new recordings on a private Azure Files share with a daily backup and plan limits."
+}
+
+variable "recordings_share_quota_gb" {
+  type        = number
+  default     = 1024
+  description = "Capacity of the recordings share across all organizations in GiB."
+  validation {
+    condition     = floor(var.recordings_share_quota_gb) == var.recordings_share_quota_gb && var.recordings_share_quota_gb >= 1 && var.recordings_share_quota_gb <= 5120
+    error_message = "recordings_share_quota_gb must be a whole number from 1 to 5120."
+  }
+}
+
+variable "recordings_backup_days" {
+  type        = number
+  default     = 14
+  description = "Days to keep daily backups and a deleted share."
+  validation {
+    condition     = floor(var.recordings_backup_days) == var.recordings_backup_days && var.recordings_backup_days >= 1 && var.recordings_backup_days <= 200
+    error_message = "recordings_backup_days must be a whole number from 1 to 200."
+  }
+}
+
 variable "artifact_org_quota_mib" {
   type        = number
   default     = 256
-  description = "MiB of uploaded run recordings each organization may keep, in this stack's database. Raise it only with database_storage_mb. Sets AF_ARTIFACT_ORG_QUOTA_MIB."
+  description = "MiB per organization for recordings in Postgres. Ignored when the share is enabled."
 }
 
 variable "trusted_proxy_hops" {

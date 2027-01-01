@@ -1,5 +1,5 @@
-// A suspended account, reached through the two credentials that are not a
-// browser session.
+// A suspended account, or somebody who was removed, reached through the two
+// credentials that are not a browser session.
 //
 // An operator's Suspend is enforced where a session is resolved, and a session
 // is only one of the three things that can act as a person. A terminal signed
@@ -275,6 +275,39 @@ describe(
 
       await restore(person.userId)
       assert.equal((await report(token)).status, 202, 'restore did not bring the terminal back')
+    })
+
+    test('a signed in terminal stops reporting for somebody who was removed', async () => {
+      const person = await signInAs(api, org, 'member', 'removed-engine')
+      const colleague = await terminalFor(await signInAs(api, org, 'member', 'stays-engine'))
+      const token = await terminalFor(person)
+      assert.equal((await report(token)).status, 202, 'the terminal could not report to begin with')
+
+      // A member of another organization still, which must not count here.
+      const other = await seedOrg(api.admin, 'removed-elsewhere')
+      try {
+        await api.admin`INSERT INTO members (org_id, user_id, role) VALUES (${other.orgId}, ${person.userId}, 'admin')`
+        await api.admin`DELETE FROM members WHERE org_id = ${org.orgId} AND user_id = ${person.userId}`
+        assert.equal((await report(token)).status, 401, 'a removed person could still send events')
+        assert.equal(await authenticateEngine(api.pool, api.clock, token), null)
+        assert.equal((await report(colleague)).status, 202, 'removing one person stopped a colleague')
+
+        await api.admin`INSERT INTO members (org_id, user_id, role) VALUES (${org.orgId}, ${person.userId}, 'member')`
+        assert.equal((await report(token)).status, 202, 'coming back did not bring the terminal back')
+      } finally {
+        await dropOrg(api.admin, other.orgId)
+      }
+    })
+
+    test('an engine token keeps working when the person who created it was removed', async () => {
+      const person = await signInAs(api, org, 'admin', 'removed-token-creator')
+      const token = `aft_${randomBytes(32).toString('base64url')}`
+      await api.admin`
+        INSERT INTO engine_tokens (org_id, name, token_hash, prefix, created_by, kind)
+        VALUES (${org.orgId}, 'ci', ${hashEngineToken(token)}, ${token.slice(0, 12)},
+                ${person.userId}, 'engine')`
+      await api.admin`DELETE FROM members WHERE org_id = ${org.orgId} AND user_id = ${person.userId}`
+      assert.equal((await report(token)).status, 202, 'removing the person stopped the build machine')
     })
 
     test('an engine token keeps working when the person who created it is suspended', async () => {

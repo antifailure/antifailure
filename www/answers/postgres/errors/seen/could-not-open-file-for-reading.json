@@ -1,0 +1,44 @@
+{
+ "hash": "0fa84cd6e9653232",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege",
+  "58P01": "undefined_file"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  could not open file \"/home/ada/users.csv\" for reading: No such file or directory\nHINT:  COPY FROM instructs the PostgreSQL server process to read a file. You may want a client-side facility such as psql's \\copy.",
+    "code": "58P01",
+    "from": "BeginCopyFrom, copyfrom.c"
+   },
+   {
+    "out": ""
+   },
+   {
+    "out": "COPY 2\n id | name  \n----+-------\n  1 | Ada\n  2 | Grace\n(2 rows)"
+   },
+   {
+    "out": ""
+   },
+   {
+    "out": "ERROR:  could not open file \"/tmp/private.csv\" for reading: Permission denied\nHINT:  COPY FROM instructs the PostgreSQL server process to read a file. You may want a client-side facility such as psql's \\copy.",
+    "code": "42501",
+    "from": "BeginCopyFrom, copyfrom.c"
+   },
+   {
+    "out": "COPY 1"
+   }
+  ]
+ }
+}

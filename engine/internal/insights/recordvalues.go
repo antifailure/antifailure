@@ -231,8 +231,15 @@ func (v *Values) within(ctx context.Context, limit time.Duration, keep bool, fn 
 	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL statement_timeout=%d; SET LOCAL lock_timeout='1s'; SET LOCAL row_security=off", left.Milliseconds())); err != nil {
 		return err
 	}
-	if err := fn(tx); err != nil || !keep {
+	err = fn(tx)
+	// The end of the transaction must not run out of time. pgx closes the connection when a
+	// COMMIT or a ROLLBACK fails, and every copy is lost with it.
+	_, unlimited := tx.Exec(ctx, "SET LOCAL statement_timeout=0")
+	if err != nil || !keep {
 		return err
+	}
+	if unlimited != nil {
+		return unlimited
 	}
 	return tx.Commit(ctx)
 }
@@ -404,8 +411,9 @@ func (v *Values) quiet(at recordPlace, kind func(valueChange) int64) (most int64
 }
 
 // report says what happened to the filled values of c, which is d now. counted is that
-// the missing values were reported already.
-func (v *Values) report(b *recordTable, c, d *recordColumn, counted bool, loss func(kind string, drifts bool, detail string)) {
+// the missing values were reported already. own is that Antifailure
+// removed so many itself.
+func (v *Values) report(b *recordTable, c, d *recordColumn, counted bool, own func(n int64) bool, loss func(kind string, drifts bool, detail string)) {
 	if v == nil {
 		return
 	}
@@ -422,6 +430,7 @@ func (v *Values) report(b *recordTable, c, d *recordColumn, counted bool, loss f
 			return
 		}
 		switch {
+		case own(n):
 		case v.untried[b.label]:
 			v.gaps[b.label] = "its triggers could not be tried"
 		case v.wrote[at]:

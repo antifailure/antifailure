@@ -14,6 +14,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/personas"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/urlshape"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -149,6 +150,10 @@ func (o *Orchestrator) openAsOthers(ctx context.Context, runner string, ran []Wo
 		if provisioned, err = o.ProvisionPersonas(ctx); err != nil {
 			return out, err
 		}
+	}
+	if provisioned.VisitorOnly() {
+		out.Missing = report.NoUsersTable
+		return out, nil
 	}
 	people := o.personaDocs(provisioned)
 	owners, second, added, err := o.pickOthers(ctx, out.First)

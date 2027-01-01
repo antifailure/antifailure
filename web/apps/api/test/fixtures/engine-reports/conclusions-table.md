@@ -21,6 +21,7 @@
 | fail, exploration did not finish | Could not tell if this is ready to merge | Nothing failed, but some checks have no answer | no |
 | fail, flaky beside a pass | Could not tell if this is ready to merge | One workflow comes and goes | no |
 | fail, interface has a defect | Not ready to merge | A check failed | no |
+| fail, interface has a defect nobody compared | Could not tell if this is ready to merge | A check failed | no |
 | fail, interface inspected | Ready to merge | Every check passed | yes |
 | fail, invariants alone: broken | Not ready to merge | A check failed | no |
 | fail, invariants alone: held | Could not tell if this is ready to merge | A check failed | no |
@@ -67,6 +68,7 @@
 | warn, exploration did not finish | Could not tell if this is ready to merge | Nothing failed, but some checks have no answer | no |
 | warn, flaky beside a pass | Could not tell if this is ready to merge | One workflow comes and goes | no |
 | warn, interface has a defect | Not ready to merge | A check failed | no |
+| warn, interface has a defect nobody compared | Could not tell if this is ready to merge | A check failed | no |
 | warn, interface inspected | Ready to merge | Every check passed | yes |
 | warn, invariants alone: broken | Not ready to merge | A check failed | no |
 | warn, invariants alone: held | Could not tell if this is ready to merge | A check failed | no |
@@ -113,6 +115,7 @@
 | ignore, exploration did not finish | Could not tell if this is ready to merge | Nothing failed, but some checks have no answer | no |
 | ignore, flaky beside a pass | Could not tell if this is ready to merge | One workflow comes and goes | no |
 | ignore, interface has a defect | Not ready to merge | A check failed | no |
+| ignore, interface has a defect nobody compared | Could not tell if this is ready to merge | A check failed | no |
 | ignore, interface inspected | Ready to merge | Every check passed | yes |
 | ignore, invariants alone: broken | Not ready to merge | A check failed | no |
 | ignore, invariants alone: held | Could not tell if this is ready to merge | A check failed | no |

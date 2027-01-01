@@ -433,7 +433,7 @@ func (o *Orchestrator) refreshWithin(ctx context.Context, s *session) (*GoldenRe
 		return result, err
 	}
 
-	gv, err := s.dbProv.RefreshGolden(ctx, spec)
+	gv, err := o.makeGolden(ctx, s, spec)
 	result.Version, result.Verified = gv.ID, gv.Verified
 	result.Duration = o.opts.Clock.Since(started)
 	if err != nil {
@@ -540,6 +540,9 @@ func (o *Orchestrator) refreshGoldenSpec(
 			return maskErr
 		},
 		Verify: func(ctx context.Context, url secrets.Value) (string, error) {
+			if s != nil && s.dbProv != nil && holdsLongRecord(s.dbProv.Name()) {
+				o.limits = o.productionLimits(ctx, source)
+			}
 			var report verify.Report
 			var att string
 			verifyErr := phasetime.Stage(ctx, "verify", func() error {
@@ -841,12 +844,27 @@ func (o *Orchestrator) maskDatabase(
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
 
+	// First of all, before anything is written to the candidate. A foreign partition or a
+	// trigger of the application can carry a write from here to production.
+	removed, err := masking.CutOff(ctx, conn)
+	if err != nil {
+		return 0, 0, maskingFailure(err, interruptedRefresh)
+	}
+	o.tellLeftovers(masking.Leftovers{Removed: removed})
+
+	// Before the masking, which would only spend time on these rows. Every golden
+	// passes here, so no path that branches one has to remember it.
+	if err := o.emptyGoldenSessions(ctx, conn); err != nil {
+		return 0, 0, err
+	}
+
 	tables, err := masking.ReadCatalog(ctx, conn)
 	if err != nil {
 		return 0, 0, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
 	// Deferred keys on: the refresh runs this plan on the copy it fills, and the executor below has AllowDeferredKeys on.
-	plan := masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
+	assignments := rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables)
+	plan := masking.BuildPlan(tables, assignments, hash)
 	if !plan.Runnable() {
 		return 0, 0, aferrors.Coded(aferrors.AFMSK010,
 			"detail", masking.DescribeProblems(plan.Problems))
@@ -909,6 +927,7 @@ func (o *Orchestrator) maskDatabase(
 	if err := o.checkMasking(ctx, tables, plan); err != nil {
 		return 0, 0, err
 	}
+	o.noteLoginColumns(tables, plan)
 	if copied := plan.CopiedUnchanged(); len(copied) > 0 {
 		// The half of that list the default could not empty. These hold
 		// exactly what production holds, and the sentence above did not
@@ -929,6 +948,8 @@ func (o *Orchestrator) maskDatabase(
 		// refresh is filling it. Only here, and not on MaskApply, which writes a
 		// branch.
 		AllowDeferredKeys: true,
+		CutOff:            removed,
+		Emptied:           o.goldenSessions != nil && len(o.goldenSessions.Touched) > 0,
 		// Four tables at once, each on its own connection to the same copy. Only
 		// the refresh asks for this: MaskApply writes a branch and stays serial.
 		Parallel: 4,
@@ -963,9 +984,13 @@ func (o *Orchestrator) maskDatabase(
 		events.F("rows", res.Rows), events.F("tables", res.Tables),
 		events.F("percent", 100))
 
+	if note := masking.DescribeNotLooked(res.NotLooked); note != "" {
+		o.progress(note)
+	}
 	o.tellLeftovers(res.Left)
 	o.replacedKeys = exec.Replaced()
 	o.tellReplacedKeys(o.replacedKeys)
+	o.applied = verify.PackApplied(masking.AppliedRules(assignments))
 	return res.Rows, res.Tables, nil
 }
 
@@ -1022,6 +1047,11 @@ func (o *Orchestrator) verifyDatabase(
 	}
 
 	report.ReplacedKeys = o.replacedKeys
+	if s != nil && s.dbProv != nil && holdsLongRecord(s.dbProv.Name()) {
+		report.Applied, report.Limits = o.applied, o.limits
+	}
+	report.Sessions, o.goldenSessions = o.goldenSessions, nil
+
 	_, priv, err := verify.GenerateKey()
 	if err != nil {
 		return report, "", err
@@ -1841,7 +1871,7 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 		defer cancel()
 		// Removed whether or not the check passed. A verification branch that
 		// outlives the check is a copy of the data nobody is watching.
-		_ = o.dropCopy(c, s, branch)
+		o.dropAndSay(c, s, branch)
 	}()
 
 	// The check connects and reads this branch, so its mail provider comes off

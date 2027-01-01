@@ -1,0 +1,61 @@
+{
+ "hash": "5bad431bd08aa4d8",
+ "ran": "2027-01-01",
+ "names": {
+  "42809": "wrong_object_type"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE VIEW\nSELECT 1"
+   },
+   {
+    "out": "ERROR:  \"paid_orders\" is not a table\nHINT:  Use DROP VIEW to remove a view.",
+    "code": "42809",
+    "from": "DropErrorMsgWrongType, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  \"order_totals\" is not a view\nHINT:  Use DROP MATERIALIZED VIEW to remove a materialized view.",
+    "code": "42809",
+    "from": "DropErrorMsgWrongType, tablecmds.c"
+   },
+   {
+    "out": "   relname    |       kind        \n--------------+-------------------\n order_totals | materialized view\n orders       | table\n orders_pkey  | index\n paid_orders  | view\n(4 rows)"
+   },
+   {
+    "out": "DROP VIEW\nDROP MATERIALIZED VIEW"
+   },
+   {
+    "out": "CREATE VIEW"
+   },
+   {
+    "out": "ERROR:  ALTER action ADD COLUMN cannot be performed on relation \"open_orders\"\nDETAIL:  This operation is not supported for views.",
+    "code": "42809",
+    "from": "ATSimplePermissions, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  \"orders\" is not an index\nHINT:  Use DROP TABLE to remove a table.\nERROR:  \"orders\" is not a sequence\nHINT:  Use DROP TABLE to remove a table.\nERROR:  \"open_orders\" is not a materialized view\nHINT:  Use DROP VIEW to remove a view.",
+    "code": "42809",
+    "from": "DropErrorMsgWrongType, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  \"open_orders\" is not a table",
+    "code": "42809",
+    "from": "truncate_check_rel, tablecmds.c"
+   },
+   {
+    "out": "TRUNCATE TABLE"
+   }
+  ]
+ }
+}

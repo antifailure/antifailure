@@ -1,0 +1,188 @@
+{
+ "hash": "63ef3d00c1d8ef02",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to create role",
+    "code": "42501",
+    "from": "CreateRole, user.c"
+   },
+   {
+    "out": "RESET\nALTER ROLE\nSET\nCREATE ROLE"
+   },
+   null,
+   null,
+   {
+    "out": "GRANT ROLE\nALTER ROLE"
+   },
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nNOTICE:  role \"app\" is already a member of role \"reporting\"\nGRANT ROLE\nALTER ROLE"
+   },
+   {
+    "out": "   role    | member  | admin_option \n-----------+---------+--------------\n reporting | manager | t\n reporting | app     | f\n(2 rows)"
+   },
+   null,
+   {
+    "out": "CREATE ROLE"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to create role\nDETAIL:  Only roles with the CREATEROLE attribute may create roles.",
+    "code": "42501",
+    "from": "CreateRole, user.c"
+   },
+   {
+    "out": "RESET\nALTER ROLE\nSET\nCREATE ROLE"
+   },
+   {
+    "out": "ERROR:  permission denied to grant role \"reporting\"\nDETAIL:  Only roles with the ADMIN option on role \"reporting\" may grant this role.",
+    "code": "42501",
+    "from": "check_role_membership_authorization, user.c"
+   },
+   {
+    "out": "ERROR:  permission denied to alter role\nDETAIL:  Only roles with the CREATEROLE attribute and the ADMIN option on role \"reporting\" may alter this role.",
+    "code": "42501",
+    "from": "AlterRole, user.c"
+   },
+   null,
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nGRANT ROLE\nALTER ROLE"
+   },
+   {
+    "out": "   role    | member  | admin_option \n-----------+---------+--------------\n reporting | manager | t\n reporting | app     | f\n app       | manager | t\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  permission denied to create role\nDETAIL:  Only roles with the CREATEDB attribute may create roles with the CREATEDB attribute.",
+    "code": "42501",
+    "from": "CreateRole, user.c"
+   },
+   null
+  ],
+  "17": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to create role\nDETAIL:  Only roles with the CREATEROLE attribute may create roles.",
+    "code": "42501",
+    "from": "CreateRole, user.c"
+   },
+   {
+    "out": "RESET\nALTER ROLE\nSET\nCREATE ROLE"
+   },
+   {
+    "out": "ERROR:  permission denied to grant role \"reporting\"\nDETAIL:  Only roles with the ADMIN option on role \"reporting\" may grant this role.",
+    "code": "42501",
+    "from": "check_role_membership_authorization, user.c"
+   },
+   {
+    "out": "ERROR:  permission denied to alter role\nDETAIL:  Only roles with the CREATEROLE attribute and the ADMIN option on role \"reporting\" may alter this role.",
+    "code": "42501",
+    "from": "AlterRole, user.c"
+   },
+   null,
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nGRANT ROLE\nALTER ROLE"
+   },
+   {
+    "out": "   role    | member  | admin_option \n-----------+---------+--------------\n reporting | manager | t\n reporting | app     | f\n app       | manager | t\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  permission denied to create role\nDETAIL:  Only roles with the CREATEDB attribute may create roles with the CREATEDB attribute.",
+    "code": "42501",
+    "from": "CreateRole, user.c"
+   },
+   null
+  ],
+  "18": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to create role\nDETAIL:  Only roles with the CREATEROLE attribute may create roles.",
+    "code": "42501",
+    "from": "CreateRole, user.c"
+   },
+   {
+    "out": "RESET\nALTER ROLE\nSET\nCREATE ROLE"
+   },
+   {
+    "out": "ERROR:  permission denied to grant role \"reporting\"\nDETAIL:  Only roles with the ADMIN option on role \"reporting\" may grant this role.",
+    "code": "42501",
+    "from": "check_role_membership_authorization, user.c"
+   },
+   {
+    "out": "ERROR:  permission denied to alter role\nDETAIL:  Only roles with the CREATEROLE attribute and the ADMIN option on role \"reporting\" may alter this role.",
+    "code": "42501",
+    "from": "AlterRole, user.c"
+   },
+   null,
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nGRANT ROLE\nALTER ROLE"
+   },
+   {
+    "out": "   role    | member  | admin_option \n-----------+---------+--------------\n reporting | manager | t\n reporting | app     | f\n app       | manager | t\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  permission denied to create role\nDETAIL:  Only roles with the CREATEDB attribute may create roles with the CREATEDB attribute.",
+    "code": "42501",
+    "from": "CreateRole, user.c"
+   },
+   null
+  ],
+  "19": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to create role\nDETAIL:  Only roles with the CREATEROLE attribute may create roles.",
+    "code": "42501",
+    "from": "CreateRole, user.c"
+   },
+   {
+    "out": "RESET\nALTER ROLE\nSET\nCREATE ROLE"
+   },
+   {
+    "out": "ERROR:  permission denied to grant role \"reporting\"\nDETAIL:  Only roles with the ADMIN option on role \"reporting\" may grant this role.",
+    "code": "42501",
+    "from": "check_role_membership_authorization, user.c"
+   },
+   {
+    "out": "ERROR:  permission denied to alter role\nDETAIL:  Only roles with the CREATEROLE attribute and the ADMIN option on role \"reporting\" may alter this role.",
+    "code": "42501",
+    "from": "AlterRole, user.c"
+   },
+   null,
+   {
+    "out": "RESET\nGRANT ROLE\nSET\nGRANT ROLE\nALTER ROLE"
+   },
+   {
+    "out": "   role    | member  | admin_option \n-----------+---------+--------------\n reporting | manager | t\n reporting | app     | f\n app       | manager | t\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  permission denied to create role\nDETAIL:  Only roles with the CREATEDB attribute may create roles with the CREATEDB attribute.",
+    "code": "42501",
+    "from": "CreateRole, user.c"
+   },
+   null
+  ]
+ }
+}

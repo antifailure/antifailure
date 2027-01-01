@@ -1,0 +1,46 @@
+{
+ "hash": "a743306eab625306",
+ "ran": "2027-01-01",
+ "names": {
+  "2BP01": "dependent_objects_still_exist"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nCREATE TABLE\nGRANT\nCREATE TABLE\nINSERT 0 1\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  role \"ada\" cannot be dropped because some objects depend on it\nDETAIL:  privileges for table products\nowner of table orders",
+    "code": "2BP01",
+    "from": "DropRole, user.c"
+   },
+   {
+    "out": "REASSIGN OWNED\nDROP OWNED\nDROP ROLE\n tablename | tableowner \n-----------+------------\n orders    | shop_owner\n products  | postgres\n(2 rows)\n\n id | total \n----+-------\n  1 |    20\n(1 row)"
+   },
+   {
+    "out": "CREATE ROLE\nCREATE DATABASE"
+   },
+   {
+    "out": "You are now connected to database \"shop\" as user \"postgres\".\nCREATE TABLE\nALTER TABLE\nYou are now connected to database \"work\" as user \"postgres\"."
+   },
+   {
+    "out": "ERROR:  role \"ben\" cannot be dropped because some objects depend on it\nDETAIL:  1 object in database shop",
+    "code": "2BP01",
+    "from": "DropRole, user.c"
+   },
+   {
+    "out": "You are now connected to database \"shop\" as user \"postgres\".\nREASSIGN OWNED\nDROP OWNED\nYou are now connected to database \"work\" as user \"postgres\".\nDROP ROLE"
+   },
+   {
+    "out": "DROP DATABASE"
+   }
+  ]
+ }
+}

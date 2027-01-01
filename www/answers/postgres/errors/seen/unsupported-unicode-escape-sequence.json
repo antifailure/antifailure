@@ -1,0 +1,161 @@
+{
+ "hash": "309e25939cf4e671",
+ "ran": "2027-01-01",
+ "names": {
+  "22P05": "untranslatable_character"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nLINE 1: INSERT INTO events VALUES (1, '{\"name\": \"Ada\\u0000\"}');\n                                      ^\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_ereport_error, jsonfuncs.c"
+   },
+   {
+    "out": "INSERT 0 1\n     payload     \n-----------------\n {\"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_ereport_error, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_ereport_error, jsonfuncs.c"
+   },
+   {
+    "out": " id \n----\n  1\n(1 row)\n\nUPDATE 1\nALTER TABLE"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nLINE 1: INSERT INTO events VALUES (1, '{\"name\": \"Ada\\u0000\"}');\n                                      ^\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "INSERT 0 1\n     payload     \n-----------------\n {\"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": " id \n----\n  1\n(1 row)\n\nUPDATE 1\nALTER TABLE"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nLINE 1: INSERT INTO events VALUES (1, '{\"name\": \"Ada\\u0000\"}');\n                                      ^\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "INSERT 0 1\n     payload     \n-----------------\n {\"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": " id \n----\n  1\n(1 row)\n\nUPDATE 1\nALTER TABLE"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nLINE 1: INSERT INTO events VALUES (1, '{\"name\": \"Ada\\u0000\"}');\n                                      ^\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "INSERT 0 1\n     payload     \n-----------------\n {\"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": " id \n----\n  1\n(1 row)\n\nUPDATE 1\nALTER TABLE"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nLINE 1: INSERT INTO events VALUES (1, '{\"name\": \"Ada\\u0000\"}');\n                                      ^\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "INSERT 0 1\n     payload     \n-----------------\n {\"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  unsupported Unicode escape sequence\nDETAIL:  \\u0000 cannot be converted to text.\nCONTEXT:  JSON data, line 1: {\"name\": \"Ada\\u0000...",
+    "code": "22P05",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": " id \n----\n  1\n(1 row)\n\nUPDATE 1\nALTER TABLE"
+   }
+  ]
+ }
+}

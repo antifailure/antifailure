@@ -1,0 +1,40 @@
+{
+ "hash": "0e00fee506368f7b",
+ "ran": "2027-01-01",
+ "names": {
+  "22P02": "invalid_text_representation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type boolean: \"enabled\"\nLINE 1: INSERT INTO settings VALUES ('newsletter', 'enabled');\n                                                   ^",
+    "code": "22P02",
+    "from": "boolin, bool.c"
+   },
+   {
+    "out": " bool | bool | bool | bool | bool | bool \n------+------+------+------+------+------\n t    | t    | t    | t    | t    | f\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type boolean: \"o\"\nLINE 1: SELECT 'o'::boolean;\n               ^",
+    "code": "22P02",
+    "from": "boolin, bool.c"
+   },
+   {
+    "out": "    name    | active \n------------+--------\n newsletter | t\n beta       | f\n(2 rows)\n\nINSERT 0 2"
+   },
+   {
+    "out": "  state   | active \n----------+--------\n enabled  | t\n disabled | f\n enabeld  | \n(3 rows)"
+   }
+  ]
+ }
+}

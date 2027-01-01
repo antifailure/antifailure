@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -74,8 +75,20 @@ FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')`
 
-// cutOff removes every way to another server, before anything is masked: a
-// partition can stand on one, and masking its table would write there.
+// CutOff removes every way to another server and names what it removed. It comes before
+// anything else is written to a copy: a partition can stand on another server, and a
+// trigger can write to one, so an ordinary UPDATE here could change production.
+//
+// A run does this by itself. A caller that writes before the run calls it first, and
+// gives the run what it returned (ExecutorOptions.CutOff).
+func CutOff(ctx context.Context, conn *pgx.Conn) ([]string, error) {
+	removed, err := cutOff(ctx, conn)
+	if err != nil {
+		return nil, interruption(ctx, err, "nothing yet", 0, false)
+	}
+	return removed, nil
+}
+
 func cutOff(ctx context.Context, conn *pgx.Conn) ([]string, error) {
 	type way struct{ name, remove string }
 	rows, err := conn.Query(ctx, waysOut)
@@ -172,17 +185,18 @@ func (e *Executor) clearLeftovers(ctx context.Context, conn *pgx.Conn, plan Plan
 		return failed(err, "the large objects")
 	}
 	var old oldStatistics
+	removed := append(slices.Clone(e.cutOff), res.Left.Removed...)
 	// A view can also show a large object, or what stood behind a way to another server.
-	if len(rewrittenColumns(plan)) == 0 && res.Left.LargeObjects == 0 && len(res.Left.Removed) == 0 {
+	if len(rewrittenColumns(plan)) == 0 && res.Left.LargeObjects == 0 && len(removed) == 0 && !e.emptied {
 		if old, err = forgetStatistics(ctx, conn); err != nil {
 			return failed(err, "the statistics")
 		}
 	} else {
 		fromViews := func(err error, at string) error {
-			if len(res.Left.Removed) > 0 {
+			if len(removed) > 0 {
 				err = fmt.Errorf("%w. This run removed %s, and a view that reads through it by a function cannot be "+
 					"filled in a copy: drop that view on the source, or leave it without rows there (REFRESH MATERIALIZED VIEW ... WITH NO DATA)",
-					err, strings.Join(res.Left.Removed, ", "))
+					err, strings.Join(removed, ", "))
 			}
 			return failed(err, at)
 		}
@@ -300,7 +314,8 @@ type oldStatistics struct {
 // exists. It asks for every table and not only for those this run wrote, because the
 // rows of any of them can have been deleted long ago. An entry that this role is not
 // shown counts as there, unless its table was never analyzed: $1 are the others.
-// Materialized views are left out unless $2, because they are asked about once filled.
+// Materialized views are left out unless $2, because they are asked about once filled. $3
+// are the only tables asked about, or null for all.
 // The columns matter to an owner as well: a cluster made before 14.12, 15.7 or 16.3
 // keeps the view that hides extended statistics over a column its reader may not see.
 //
@@ -328,11 +343,13 @@ const keptStatistics = `WITH RECURSIVE tables AS (
   SELECT t.oid, a.attname::text AS part, a.attstattarget = 0 AS off, s.inherited, true AS found
   FROM renewed t JOIN pg_stats s ON s.schemaname = t.nspname AND s.tablename = t.relname
   JOIN pg_attribute a ON a.attrelid = t.oid AND a.attname = s.attname
+  WHERE ` + holdsValues + `
   UNION
   SELECT t.oid, 'the index ' || x.relname, a.attstattarget = 0, false, x.reltuples > 0
   FROM renewed t JOIN pg_index i ON i.indrelid = t.oid JOIN pg_class x ON x.oid = i.indexrelid JOIN pg_namespace n ON n.oid = x.relnamespace
   JOIN pg_stats s ON s.schemaname = n.nspname AND s.tablename = x.relname
   JOIN pg_attribute a ON a.attrelid = x.oid AND a.attname = s.attname
+  WHERE ` + holdsValues + `
   UNION
   SELECT t.oid, 'the statistics ' || e.stxname, e.off, coalesce((to_jsonb(s) ->> 'inherited')::boolean, t.relkind = 'p'), true
   FROM renewed t JOIN extended e ON e.stxrelid = t.oid
@@ -354,9 +371,17 @@ const keptStatistics = `WITH RECURSIVE tables AS (
   SELECT t.nspname || '.' || t.relname AS name, e.part,
          CASE WHEN NOT t.may THEN 'role' WHEN e.off THEN 'target'
               WHEN NOT (e.found AND CASE WHEN e.inherited THEN t.together ELSE t.alone END) THEN CASE WHEN t.relkind = 'm' THEN 'view' ELSE 'rows' END END AS why
-  FROM entries e JOIN renewed t USING (oid) WHERE $2 OR t.relkind <> 'm'
+  FROM entries e JOIN renewed t USING (oid) WHERE ($2 OR t.relkind <> 'm') AND ($3::oid[] IS NULL OR t.oid = ANY ($3))
 )
 SELECT name, string_agg(DISTINCT part, ', ' ORDER BY part), why FROM judged WHERE why IS NOT NULL GROUP BY name, why ORDER BY why, name`
+
+// holdsValues says whether the entry s, about the column a, can hold a value of a row. One
+// taken from a single row has only counts, and the session tables are left with such ones.
+// The view does not show everything it knows of a range or of a type with an analysis of
+// its own, so an entry about one of those always counts.
+const holdsValues = `(s.most_common_vals IS NOT NULL OR s.histogram_bounds IS NOT NULL OR s.most_common_elems IS NOT NULL
+    OR NOT EXISTS (SELECT 1 FROM pg_type y WHERE y.oid = a.atttypid
+      AND y.typanalyze::oid IN (0, 'pg_catalog.array_typanalyze'::regproc::oid, 'pg_catalog.ts_typanalyze'::regproc::oid)))`
 
 // mayAnalyze says whether ANALYZE does anything for this role on the table c: it
 // passes over any other with a warning.
@@ -390,33 +415,9 @@ func analyzeAgain(ctx context.Context, conn *pgx.Conn, old oldStatistics, views 
 	if old.forgotten {
 		return nil
 	}
-	var perSide, expressions bool
-	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'pg_catalog.pg_stats_ext'::regclass AND attname = 'inherited'),
-		to_regclass('pg_catalog.pg_stats_ext_exprs') IS NOT NULL`).Scan(&perSide, &expressions); err != nil {
-		return fmt.Errorf("masking: reading the statistics back: %s", sqlState(err))
-	}
-	inherited, more := "", ""
-	if perSide {
-		inherited = "inherited,"
-	}
-	if expressions {
-		more = " UNION ALL SELECT statistics_schemaname, statistics_name, " + inherited + " null_frac IS NOT NULL FROM pg_stats_ext_exprs"
-	}
-	rows, err := conn.Query(ctx, fmt.Sprintf(keptStatistics, fmt.Sprintf(extendedStatistics, inherited, more)), old.perhaps, views)
+	kept, err := keptOf(ctx, conn, old.perhaps, views, nil)
 	if err != nil {
-		return fmt.Errorf("masking: reading the statistics back: %s", sqlState(err))
-	}
-	defer rows.Close()
-	kept := map[string][]string{}
-	for rows.Next() {
-		var table, parts, why string
-		if err := rows.Scan(&table, &parts, &why); err != nil {
-			return fmt.Errorf("masking: reading the statistics back: %w", err)
-		}
-		kept[why] = append(kept[why], table+" ("+parts+")")
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("masking: reading the statistics back: %s", sqlState(err))
+		return fmt.Errorf("masking: %w", err)
 	}
 	var says []string
 	for _, why := range []string{"role", "target", "rows", "view"} {
@@ -428,4 +429,111 @@ func analyzeAgain(ctx context.Context, conn *pgx.Conn, old oldStatistics, views 
 		return fmt.Errorf("masking: %s", strings.Join(says, "; and "))
 	}
 	return nil
+}
+
+// branchAdvice is keptAdvice for a branch, whose sessions were removed after the masking.
+var branchAdvice = map[string]string{
+	"role":   "because this login may not run ANALYZE there. Use the owner of the table",
+	"target": "because ANALYZE passes over a statistics target of 0. Raise it on the source (ALTER TABLE, INDEX or STATISTICS ... SET STATISTICS 100)",
+	"rows":   nameItThere, "view": nameItThere,
+}
+
+const nameItThere = "because ANALYZE keeps the old ones where it finds no row. List every session table in auth.sessions by the name it has in production, " +
+	"and make a new masked copy"
+
+// renewStatisticsOf takes the statistics of these tables and views again, and is an error
+// where an old value can be left or this login cannot see whether one is. A policy that
+// binds the owner hides them, so its force is lifted meanwhile.
+func renewStatisticsOf(ctx context.Context, conn *pgx.Conn, relations []uint32) error {
+	fail := func(err error) error {
+		return fmt.Errorf("the statistics of the planner can still hold real people's sessions, because they could not be taken again (%s)", sqlState(err))
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var names, forced []string
+	if err := tx.QueryRow(ctx, `SELECT coalesce(array_agg(name), '{}'), coalesce(array_agg(name) FILTER (WHERE forced), '{}') FROM (
+		SELECT format('%I.%I', n.nspname, c.relname) AS name, c.relforcerowsecurity AND row_security_active(c.oid) AND pg_has_role(c.relowner, 'USAGE') AS forced
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.oid = ANY ($1) AND c.relkind IN ('r', 'p', 'm') AND c.relpersistence <> 't' ORDER BY c.oid) r`, relations).Scan(&names, &forced); err != nil {
+		return fail(err)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	alter := func(how string) error {
+		for _, name := range forced {
+			if _, err := tx.Exec(ctx, "ALTER TABLE "+name+" "+how+" ROW LEVEL SECURITY"); err != nil {
+				return fail(err)
+			}
+		}
+		return nil
+	}
+	if err := alter("NO FORCE"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "ANALYZE "+strings.Join(names, ", ")); err != nil {
+		return fail(err)
+	}
+	kept, err := keptOf(ctx, tx, relations, true, relations)
+	if err != nil {
+		return fail(err)
+	}
+	var says []string
+	for _, why := range []string{"role", "target", "rows", "view"} {
+		if len(kept[why]) > 0 {
+			says = append(says, "the statistics of "+strings.Join(kept[why], ", ")+" can still hold real people's sessions, "+branchAdvice[why])
+		}
+	}
+	if len(says) > 0 {
+		return errors.New(strings.Join(says, ". And "))
+	}
+	if err := alter("FORCE"); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// reader is a connection or a transaction.
+type reader interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+// keptOf runs keptStatistics, and gives for each reason the tables.
+func keptOf(ctx context.Context, conn reader, perhaps []uint32, views bool, only []uint32) (map[string][]string, error) {
+	var perSide, expressions bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'pg_catalog.pg_stats_ext'::regclass AND attname = 'inherited'),
+		to_regclass('pg_catalog.pg_stats_ext_exprs') IS NOT NULL`).Scan(&perSide, &expressions); err != nil {
+		return nil, fmt.Errorf("reading the statistics back: %s", sqlState(err))
+	}
+	inherited, more := "", ""
+	if perSide {
+		inherited = "inherited,"
+	}
+	if expressions {
+		more = " UNION ALL SELECT statistics_schemaname, statistics_name, " + inherited + " null_frac IS NOT NULL FROM pg_stats_ext_exprs"
+	}
+	rows, err := conn.Query(ctx, fmt.Sprintf(keptStatistics, fmt.Sprintf(extendedStatistics, inherited, more)), perhaps, views, only)
+	if err != nil {
+		return nil, fmt.Errorf("reading the statistics back: %s", sqlState(err))
+	}
+	defer rows.Close()
+	kept := map[string][]string{}
+	for rows.Next() {
+		var table, parts, why string
+		if err := rows.Scan(&table, &parts, &why); err != nil {
+			return nil, fmt.Errorf("reading the statistics back: %s", sqlState(err))
+		}
+		kept[why] = append(kept[why], table+" ("+parts+")")
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the statistics back: %s", sqlState(err))
+	}
+	return kept, nil
 }

@@ -285,7 +285,7 @@ func TestEveryToolAboutTheApplicationBringsTheCopyUpToDate(t *testing.T) {
 		"goldens": static, "goldensToSweep": static, "publishedGoldens": static, "goldenPolicy": static, "destroyGolden": static, "prepare": static,
 		"bringUp": itself, "tearDown": "takes it away", "maskingReaders": static, "maskApply": static,
 		"status": reading, "messages": reading, "waitForMessage": reading, "fidelity": reading, "readStatus": reading, "readLogs": reading,
-		"observe": reading, "sendLoad": itself,
+		"observe": reading, "sendLoad": itself, "sendSQLWorkload": itself,
 	}
 	current := map[string]bool{
 		"observe": true, "sendLoad": true, "invariants": true, "runChaos": true, "fireCron": true, "deliver": true,

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -103,7 +104,15 @@ type provenance struct {
 	Postgres int
 	// OldSeed is a golden that the version before a change filled, for one run.
 	OldSeed bool
+	// Sessions is how the tables that hold sign ins were emptied: the version of that
+	// and what the manifest says about them. A golden made before it was done has no
+	// such line, and is not branched.
+	Sessions string
 }
+
+// sessionsRecipe goes up when a golden made by the version before holds sessions that
+// this one would have removed.
+const sessionsRecipe = "1"
 
 // provenanceScheme prefixes every digest.
 //
@@ -136,6 +145,9 @@ func (p provenance) digest() string {
 	if p.OldSeed {
 		// Only then, so that every other golden keeps its identity.
 		write("seeded by", "the version before a change")
+	}
+	if p.Sessions != "" {
+		write("sessions", p.Sessions)
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return provenanceScheme + "-" + hex.EncodeToString(sum[:10])
@@ -243,6 +255,13 @@ func (o *Orchestrator) provenanceOf() (provenance, error) {
 		p.OldSeed = db.Seed != "" && o.opts.SeedRoot != ""
 		p.Subset = subsetIdentity(db.Subset)
 	}
+	tables := o.sessionRules()
+	list := func(names []string) string {
+		names = slices.Clone(names)
+		slices.Sort(names)
+		return strings.Join(names, ",")
+	}
+	p.Sessions = sessionsRecipe + " adapter " + strings.Join(tables.Adapters, ",") + " empty " + list(tables.Named) + " keep " + list(tables.Kept)
 	return p, nil
 }
 
@@ -252,6 +271,32 @@ var leftByDefaults = map[int]string{
 	2: "could leave a name as it was in a column of phone numbers or codes",
 	3: "could empty or change the shape of text without a rule and give the wrong migration result",
 	4: "could reveal sensitive answers through their length or frequency",
+	5: "could erase order states and other words your app needs",
+	6: "could change a shared code prefix your app needs",
+	7: "could reveal the number of digits in a private measurement",
+	8: "could leave a private status such as a failed application readable",
+}
+
+// madeBefore is the recipe of a golden that an earlier version made: its version of the
+// built in decisions, and whether it removed the sessions of real people.
+type madeBefore struct {
+	defaults int
+	sessions bool
+}
+
+// left is what such a golden can still hold. Only the database's sessions are removed,
+// so a new copy of a datastore has as many as the old one.
+func (m madeBefore) left(store string) string {
+	said := leftByDefaults[m.defaults]
+	switch {
+	case m.sessions || (store != "" && said != ""):
+		return said
+	case store != "":
+		return "wrote down nothing about sessions"
+	case said == "":
+		return "did not remove the sessions of real people"
+	}
+	return said + ", and did not remove the sessions of real people"
 }
 
 // goldenFromOldDefaults says that a golden here was made for this project by a
@@ -263,12 +308,12 @@ var leftByDefaults = map[int]string{
 func (o *Orchestrator) goldenFromOldDefaults(goldens []provider.GoldenVersion, store, source string) error {
 	old := o.oldGoldenIdentities()
 	for _, g := range goldens {
-		left := leftByDefaults[old[strings.TrimSuffix(g.Provenance, storeSuffix(store))]]
-		if left == "" || !strings.HasSuffix(g.Provenance, storeSuffix(store)) {
+		made, ours := old[strings.TrimSuffix(g.Provenance, storeSuffix(store))]
+		if !ours || !strings.HasSuffix(g.Provenance, storeSuffix(store)) {
 			continue
 		}
 		said := aferrors.Coded(aferrors.AFMSK001, "version", g.ID)
-		said.Entry.Message = "The safe database copy " + g.ID + " was made by an earlier version of af, which " + left +
+		said.Entry.Message = "The safe database copy " + g.ID + " was made by an earlier version of af, which " + made.left(store) +
 			". It is not used any more."
 		said.Entry.NextStep = o.howToRenew(store, source) + " Then delete the old one with 'af golden gc --yes'."
 		return said
@@ -291,7 +336,7 @@ func (o *Orchestrator) howToRenew(store, source string) string {
 
 // oldCopyInUse is said of a database that an app copy keeps. It is not refused, because
 // somebody may be working in it.
-const oldCopyInUse = "%s of this app copy was made from a copy by an earlier version of af and can hold names. %s"
+const oldCopyInUse = "%s of this app copy was made from a copy by an earlier version of af and can hold real people's sessions and names. %s"
 
 // howToReplace says how an app copy gets off an old copy of the database. While there is
 // no new one, 'af down' would only take a working app copy away, so that comes first.
@@ -317,19 +362,19 @@ func storeSuffix(store string) string {
 	return ":" + store
 }
 
-// MarkOldGoldens marks the goldens this project made under an earlier version of the
-// built in decisions.
+// MarkOldGoldens marks the goldens an earlier version made for this project.
 func (o *Orchestrator) MarkOldGoldens(goldens []provider.GoldenVersion) {
 	old := o.oldGoldenIdentities()
 	for i := range goldens {
-		goldens[i].FromOlderAF = old[goldens[i].Provenance] > 0
+		_, goldens[i].FromOlderAF = old[goldens[i].Provenance]
 	}
 }
 
 // oldGoldenIdentities is what this project's goldens recorded under each earlier
-// version of the built in decisions, with that version. It is empty when the rules
-// cannot be read, which every caller refuses on its own.
-func (o *Orchestrator) oldGoldenIdentities() map[string]int {
+// version of the built in decisions, and before the sessions of real people were
+// removed. It is empty when the rules cannot be read, which every caller refuses on its
+// own.
+func (o *Orchestrator) oldGoldenIdentities() map[string]madeBefore {
 	p, err := o.provenanceOf()
 	if err != nil {
 		return nil
@@ -338,10 +383,15 @@ func (o *Orchestrator) oldGoldenIdentities() map[string]int {
 	if err != nil {
 		return nil
 	}
-	out := map[string]int{}
-	for v := 1; v < masking.DefaultsVersion; v++ {
+	out := map[string]madeBefore{}
+	for v := 1; v <= masking.DefaultsVersion; v++ {
 		p.Rules = rulesHashOf(declared, v)
-		out[p.digest()] = v
+		without := p
+		without.Sessions = ""
+		out[without.digest()] = madeBefore{defaults: v}
+		if v < masking.DefaultsVersion {
+			out[p.digest()] = madeBefore{defaults: v, sessions: true}
+		}
 	}
 	return out
 }

@@ -31,9 +31,11 @@ import (
 // file. The version and the setting are not in the migration, and a failure
 // invented here would cost more than one the tool reports by itself.
 type fileTx struct {
-	conn  *pgx.Conn
-	tx    pgx.Tx
-	whole bool
+	limits  *migrationLimits
+	conn    *pgx.Conn
+	tx      pgx.Tx
+	whole   bool
+	partial bool // A commit or a standalone statement may have taken effect.
 	// own is true between a BEGIN and a COMMIT the file wrote itself. A
 	// statement that needs to be alone fails in there in production too.
 	own bool
@@ -91,11 +93,13 @@ func (f *fileTx) exec(ctx context.Context, sql string) (bool, error) {
 		if err := f.commit(ctx); err != nil {
 			return false, err
 		}
+		f.partial = true
 		return true, f.one(ctx, sql)
 	}
 	// Asked of the server and not remembered: a statement can end a transaction
 	// in a way nobody here recognised, and the next one must not run without.
 	if f.tx != nil && f.conn.PgConn().TxStatus() == 'I' {
+		f.partial = true
 		f.tx = nil
 	}
 	if f.tx == nil {
@@ -112,8 +116,13 @@ func (f *fileTx) exec(ctx context.Context, sql string) (bool, error) {
 // where Split and Postgres disagree about the end of a statement the file fails
 // and the hidden half does not run.
 func (f *fileTx) one(ctx context.Context, sql string) error {
+	f.limits.running()
 	_, err := f.conn.PgConn().ExecParams(ctx, sql, nil, nil, nil, nil).Close()
-	return err
+	if err != nil {
+		return f.limits.failure(ctx, err)
+	}
+	f.limits.applied(sql)
+	return nil
 }
 
 // major is the server's major version, or 0 when it does not say.
@@ -129,6 +138,7 @@ func (f *fileTx) commit(ctx context.Context) error {
 	if f.tx == nil {
 		return nil
 	}
+	f.partial = true
 	tx := f.tx
 	f.tx = nil
 	if f.conn.PgConn().TxStatus() == 'I' {
@@ -137,7 +147,11 @@ func (f *fileTx) commit(ctx context.Context) error {
 	if f.beforeCommit != nil {
 		f.beforeCommit(ctx)
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return f.limits.failure(ctx, err)
+	}
+	f.limits.committed()
+	return nil
 }
 
 func (f *fileTx) rollback(ctx context.Context) {

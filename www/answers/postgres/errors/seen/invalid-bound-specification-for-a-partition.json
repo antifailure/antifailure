@@ -1,0 +1,48 @@
+{
+ "hash": "64ea76c5c435a84f",
+ "ran": "2027-01-01",
+ "names": {
+  "42P16": "invalid_table_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "  relname  |     split_by     \n-----------+------------------\n customers | LIST (country)\n events    | RANGE (happened)\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  invalid bound specification for a range partition\nLINE 1: ...BLE events_2026_01 PARTITION OF events FOR VALUES IN ('2026-...\n                                                             ^",
+    "code": "42P16",
+    "from": "transformPartitionBound, parse_utilcmd.c"
+   },
+   {
+    "out": "ERROR:  invalid bound specification for a list partition\nLINE 1: ...LE customers_de PARTITION OF customers FOR VALUES FROM ('DE'...\n                                                             ^",
+    "code": "42P16",
+    "from": "transformPartitionBound, parse_utilcmd.c"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\n   stored_in    | id | country |  happened  \n----------------+----+---------+------------\n events_2026_01 |  1 | DE      | 2026-01-31\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  FROM must specify exactly one value per partitioning column",
+    "code": "42P16",
+    "from": "transformPartitionBound, parse_utilcmd.c"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 2\n count \n-------\n     2\n(1 row)"
+   }
+  ]
+ }
+}

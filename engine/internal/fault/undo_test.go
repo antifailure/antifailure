@@ -54,7 +54,7 @@ func TestAStoppedContainerWaitsForItsPort(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		taken := errors.New("failed to bind host port 127.0.0.1:43002/tcp: address already in use")
 		start := func(ctx context.Context, d *takenPort) error {
-			return (&Injector{cli: d}).startUndo(Container{ID: "db"})(ctx)
+			return (&Injector{cli: d}).startUndo(t.Context(), Container{ID: "db"}, nil)(ctx)
 		}
 
 		d := &takenPort{refusals: 3, why: taken}

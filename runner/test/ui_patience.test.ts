@@ -9,7 +9,7 @@ import { drawUser, population } from '../src/ui/population.ts';
 import { sweep } from '../src/ui/sweep.ts';
 import { Watch } from '../src/ui/watch.ts';
 import type { OpenOptions } from '../src/ui/types.ts';
-import { tabOf, windowOf } from './fixtures/window.ts';
+import { emptyWindow, tabOf, windowOf } from './fixtures/window.ts';
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
@@ -133,7 +133,7 @@ test('a press that was under way when its time ran out is not made again', { tim
 function shop(body: string) {
   const pressed: number[] = [];
   return { pressed, open: async (o?: OpenOptions) => {
-    const c = await browser.newContext(o ? { viewport: { width: o.viewport.width, height: o.viewport.height }, isMobile: o.viewport.mobile, hasTouch: o.viewport.mobile } : {});
+    const c = await emptyWindow(browser, o ? { viewport: { width: o.viewport.width, height: o.viewport.height }, isMobile: o.viewport.mobile, hasTouch: o.viewport.mobile } : {});
     const mine = pressed.push(0) - 1;
     await c.route('http://shop.test/**', (r) => { if (r.request().url().endsWith('/pressed')) { pressed[mine]!++; return r.fulfill({ contentType: 'application/json', body: '{}' }); } return r.fulfill({ contentType: 'text/html', body: html(body) }); });
     const pw = await tabOf(c); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };

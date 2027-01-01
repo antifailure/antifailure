@@ -1,0 +1,50 @@
+{
+ "hash": "43bcd418d46feb16",
+ "ran": "2027-01-01",
+ "names": {
+  "22P04": "bad_copy_file_format"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unquoted carriage return found in data\nHINT:  Use quoted CSV field to represent carriage return.\nCONTEXT:  COPY products, line 2",
+    "code": "22P04",
+    "from": "CopyReadLineText, copyfromparse.c"
+   },
+   {
+    "out": "ERROR:  unquoted newline found in data\nHINT:  Use quoted CSV field to represent newline.\nCONTEXT:  COPY products, line 2",
+    "code": "22P04",
+    "from": "CopyReadLineText, copyfromparse.c"
+   },
+   {
+    "out": "COPY 2\n id | name  | length \n----+-------+--------\n  1 | Lamp  |      4\n  2 | Chair |      5\n(2 rows)"
+   },
+   {
+    "out": "COPY 3"
+   },
+   {
+    "out": "ERROR:  literal carriage return found in data\nHINT:  Use \"\\r\" to represent carriage return.\nCONTEXT:  COPY products, line 2",
+    "code": "22P04",
+    "from": "CopyReadLineText, copyfromparse.c"
+   },
+   {
+    "out": "ERROR:  literal newline found in data\nHINT:  Use \"\\n\" to represent newline.\nCONTEXT:  COPY products, line 2",
+    "code": "22P04",
+    "from": "CopyReadLineText, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1\n id | name  \n----+-------\n  8 | Two  +\n    | lines\n(1 row)"
+   }
+  ]
+ }
+}

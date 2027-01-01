@@ -5,14 +5,10 @@ sidebar:
   order: 2
 ---
 
-Masking replaces personal data in a copy of your database. The rule for each
-column decides which facts your tests can still check.
-
-Masking only changes the copy. Antifailure copies your production database once
-with `pg_dump` and never writes to it. After masking,
-[a scan](/docs/concepts/verification) looks for personal data that is left. It
-also reads the columns that a rule keeps, and refuses the copy when they hold names of
-people or street addresses.
+Antifailure reads production with `pg_dump` and replaces personal data only
+in the copy. Each column's rule decides what your tests can still check.
+[A scan](/docs/concepts/verification) looks for personal data left behind.
+It refuses the copy if kept columns hold names of people or street addresses.
 
 ## Set it up
 
@@ -22,22 +18,16 @@ af mask plan      # every column, the rule that matched, and why
 af golden refresh # make a masked copy with the rules
 ```
 
-To see your rules at work, start an environment and run `af mask preview`. It shows a
-few rows before and after. **The values are printed as they are.**
+Read the draft in `masking.yaml`. `af mask plan` refuses it until each column under
+**Needs your decision** has a rule.
 
-`af mask init` drafts a rule for each column that looks personal, and for each
-column it does not recognize. Read the draft before you use it. Columns it cannot
-decide are printed under **Needs your decision**, and `af mask plan` refuses the
-file until each one has a rule.
+`af mask init` leaves an existing `masking.yaml` alone. `--force` replaces it,
+including your edits. `af init` writes the same draft if it can reach the source.
 
-It does not overwrite an existing `masking.yaml`. `--force` replaces the file, and
-you lose any rule you edited by hand. `af init` writes the same draft when it can
-reach your source database.
-
-Try rules with `af mask plan` and `af mask preview`. Run `af golden refresh`
-to use them on a fresh copy. Masking twice can bring back original values.
-That is why `af mask apply` refuses a branch made from a masked copy.
-On an unmasked branch it permanently overwrites the data.
+In a running environment, `af mask preview` shows a few rows before and after.
+**It prints the actual values.** Use `af golden refresh` for a fresh copy.
+`af mask apply` permanently overwrites an unmasked branch. It refuses a
+masked branch because masking twice can bring back original values.
 
 ## Write a rule
 
@@ -67,10 +57,9 @@ rules:
 | `satisfies_checks` | `true` says you checked that the result passes the column's `CHECK` constraints. |
 | `keep_keys` | `true` says that the keys inside the JSON of this column are names of fields, not of people. They stay, and the values are still masked. Only for `phone`, `string_fpe` and `postcode`. |
 
-The most specific rule wins. When two of your rules are equally specific, the one that
-stands first in the file wins. A `*` in `table` does not make a rule less specific, and a
-`type` makes it more specific. So put a rule for one column above the rules for many. Your
-rules always win over the built in ones.
+Your rules beat the built in rules. The most specific wins. A `type` adds
+specificity. A `*` in `table` does not reduce it. Ties go to the first rule,
+so put a rule for one column above rules for many.
 
 A rule for a table also covers the same columns in tables that inherit from it with
 `INHERITS`, unless you write a rule for that table too. `preserve` is the exception.
@@ -78,9 +67,8 @@ It applies only to the table it names, because the tables below have rows of the
 
 `af mask decide <schema.table.column> <transform> --why <reason>` writes one rule for you.
 
-**A rule that matches no column is ignored without a message.** After you edit the
-file, run `af mask plan` and check that the column shows your transform. A typo
-such as `emial` leaves the real column without your rule.
+**A typo like `emial` can leave a column without your rule.** There is no
+warning. Run `af mask plan` and check the transform after each edit.
 
 ### Keep joins working
 
@@ -160,11 +148,9 @@ Masking plan
 same count appears in `af mask apply`, `af mask verify` and `af golden refresh`,
 and in the `NO RULE` column of `af golden list`.
 
-This is what happens to a column that neither you nor a built in rule covers:
-
 | Column | What happens |
 | --- | --- |
-| Plain Postgres text, including `varchar`, `char`, `citext` and domains over them | Only plain numbered codes can keep their format with `string_remap:shape`. |
+| Postgres text, `varchar`, `char`, `citext` and domains over them | Some ordinary words and standard codes stay readable. Numbered codes can keep their format with `string_remap:shape`. |
 | Long prose, sensitive column names, or too few distinct answers | Usually set to NULL where allowed. Otherwise replaced with made up text of the same length. |
 | Text in a unique index | Scrambled in place only when Postgres estimates at most 200,000 rows. With a larger or unknown estimate, `string_remap` can change the length and turn digits into letters. |
 | JSON | Replaced with empty JSON. |
@@ -183,6 +169,11 @@ uppercase or all lowercase, and one of `-`, `_`, `/` or `#`. It can end with
 `-` or `/` and 1 to 6 more digits. Only ASCII counts. Codes like `100234`,
 `INV-0042`, `2024/0017` and `ord_991-2` keep their length and the positions
 of letters, digits and separators. A lone zero stays zero.
+
+With no rule of yours, a common business prefix like `PO` can stay if every
+numbered code in the whole column and its linked columns starts with those
+exact letters in the same case. A saved `string_remap:shape` rule still
+scrambles the letters too.
 
 In a column using this rule, other text and unsafe codes become 16 letters.
 File names and UUIDs written as text lose their format. A value like
@@ -232,6 +223,22 @@ rules:
 Existing rules still apply. An old `nullify` rule keeps emptying the column
 until you change it.
 
+### Ordinary words
+
+Postgres columns can keep words like `paid` and `pending`. Some words can
+also be names. They need a category as the last word of the column name.
+`payments.method` can keep `card` and `events.kind` can keep `view`.
+`label` and `state` do not qualify. A state can be part of an address.
+
+Antifailure checks the whole column on each copy. It needs 1 to 60 distinct
+values besides NULL. Empty strings count. Other values can have up to 40
+characters and one to three listed English words. A space, `_`, `-`, `.`
+or a capital can join words, as in `partiallyRefunded`. One digit or unlisted
+word rules out the column. This check skips keys, columns in unique indexes
+and sensitive table or column names.
+
+**A name like Mark Card can pass in a category.** Mask it with a rule.
+
 ### Standard codes
 
 Antifailure checks the whole column before keeping `currency`,
@@ -245,8 +252,7 @@ it allows NULL, then run `af golden refresh`.
 
 ### If your app stops working on the masked copy
 
-Your app may need a real value in a column that no rule names, such as a status or
-a theme. The report then lists the columns that were replaced. To keep one:
+The report lists the columns that were replaced. To keep one:
 
 ```sh
 af mask decide public.orders.status preserve --why "a fixed list of states"
@@ -301,10 +307,47 @@ A column that other tables reference can be masked in two cases:
 `RESTRICT`, `SET NULL`, keys over several columns, and children with a different
 rule are refused. You can make the constraint cascade, leave the rows out, or write
 a `preserve` rule. An integer or UUID key that nothing recognizes as personal is
-kept.
+kept. A primary key also needs a transform that
+[keeps values unique](/docs/reference/transforms#uniqueness), and no transform for
+integers does.
+
+The same holds for a key that points at a single partition, and for one that
+points at a column the database computes from a masked one.
+
+A masked value can move a row to another partition. If Postgres would delete or
+empty the rows that point at it, the column is refused and the key is named. This
+is the case for a key at a single partition, and before Postgres 15 for a key at
+the whole table.
+
+`DETACH PARTITION ... CONCURRENTLY` can be cancelled before it ends. Postgres then
+hides the partition from its table, and masking the table would leave its rows as they
+are. So the plan and the run are refused, and the message has the `FINALIZE` statement
+that ends it. The partition is then a table of its own.
+
+Some rows are out of reach for a key:
+
+- rows of a table that inherits from the child
+- rows where another column of the same key is `NULL`
+- rows of other partitions, when only one partition has the key
+
+Antifailure masks those rows itself, like the column that the key points at. The plan
+lists them. If there are such rows, the plan is refused when a `preserve` rule keeps the
+column, or when the login may not update it. It is also refused when the login may not
+look for such rows in a table whose key points at a masked one. If the value gets there
+only through another table, the run goes on. The plan and the run then name the columns
+that nobody could look at.
+
+A `NOT VALID` key can have rows without a parent, and the triggers of a key can be
+switched off, for the whole table or for one partition. The child column then needs a
+rule of its own, with the same transform and the same link.
 
 After masking, Antifailure checks every affected foreign key for rows that lost
-their parent.
+their parent. A login that cannot read both tables can still mask them while Postgres
+enforces the key. Where Postgres does not, the plan is refused.
+
+A table is read in pages that follow its primary key. If masking changes that key,
+the table is read as a whole. Let nothing else write to the copy while it is masked. At
+the end, a run stops when a table holds a different number of rows than were written.
 
 ### Triggers
 

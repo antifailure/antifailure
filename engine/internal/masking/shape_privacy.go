@@ -18,9 +18,20 @@ const (
 
 // The prefix and separator are independently optional. Check the original
 // spelling before trimming, folding case or normalizing Unicode.
-var numberedCode = regexp.MustCompile(`^([A-Z]{1,6}|[a-z]{1,6})?[-_/#]?[0-9]{1,12}([-/][0-9]{1,6})?$`)
+const codeTail = `[-_/#]?[0-9]{1,12}([-/][0-9]{1,6})?$`
 
-type shapeStats struct{ rows, distinct, mostCommon, nonCodes, prefixes, rare int }
+var numberedCode = regexp.MustCompile(`^([A-Z]{1,6}|[a-z]{1,6})?` + codeTail)
+
+// NonIntegerCode reports whether a shape output proves the original had
+// non-integer syntax. The fallback has no digits. Overflow is a separate fact.
+func NonIntegerCode(value string) bool {
+	return numberedCode.MatchString(value) && strings.Trim(strings.TrimPrefix(value, "-"), "0123456789") != ""
+}
+
+type shapeStats struct {
+	rows, distinct, mostCommon, nonCodes, prefixes, rare int
+	prefix                                               string
+}
 
 // Count what a reader can see, including case, width and each separator.
 func codePattern(code string) string {
@@ -59,6 +70,7 @@ func shapeCounts(values []*string) shapeStats {
 			stats.nonCodes++
 			continue
 		}
+		stats.prefix = match[1]
 		prefixes[strings.ToLower(match[1])] = true
 		patterns[codePattern(*v)]++
 	}
@@ -78,7 +90,7 @@ func fewValues(s shapeStats) bool {
 
 var privateWords = setOf(`health healthcare medical medicine diagnosis diagnoses diagnosed diagnostic religious religion religions faith
  pin passcode pay wage wages viral covid covid19 std orientation gay lesbian transgender abortion asylum felon felony
- bp cd4 weight bmi hba1c result results lgbt lgbtq refugee mental
+ bp cd4 weight bmi hba1c egfr phq9 pincode result results lgbt lgbtq refugee mental
  smoker smoking suicidal suicide geschlecht konfession familienstand
  politics political politician sex sexual sexuality gender origin origins ethnic ethnicity ethnicities criminal conviction convictions
  union unions unionized unionised income salary race races racial disability disabilities disabled marital nationality nationalities citizen citizens
@@ -94,13 +106,13 @@ var privateWords = setOf(`health healthcare medical medicine diagnosis diagnoses
  saude doenca prescricao remedio salario gravidez sintomas
  gezondheid ziekte recept medicijn zwangerschap symptomen`)
 
-var personNames = setOf(`patient customer contact user employee client member person resident
+var personNames = setOf(`patient customer contact user employee client member person people resident
  guest staff owner sender recipient student doctor nurse subscriber buyer seller
- parent child spouse beneficiary applicant author participant`)
+ parent child spouse beneficiary applicant candidate author participant`)
 
 // Long stems also cover names folded to one word by Postgres. Short
 // words such as race, sex and HIV must have boundaries.
-var sensitiveStems = strings.Fields(`medical health marital sexual religio ethnic diagnos disabilit pregnan
+var sensitiveStems = strings.Fields(`medical health marital sexual religio ethnic diagnos disabilit pregnan viral egfr
  medicat allerg nationality surname firstname lastname fullname dateofbirth birthdate
  street address hivstatus hivpositive patientname customername contactname symptom prescription disease krankheit gesundheit malattia enfermedad salari`)
 
@@ -139,6 +151,9 @@ func privateTextName(name string) bool {
 	// A capital inside a word can look like a boundary, as in HbA1C.
 	// Try each part alone and with those that follow it.
 	parts := strings.Split(normalized, "_")
+	if foldedPrivate(strings.Join(parts, ""), false) {
+		return true
+	}
 	for i := range parts {
 		joined := ""
 		for _, part := range parts[i:] {
@@ -190,13 +205,17 @@ func unsafeShape(s string) bool {
 // On each permutation cycle, delete unsafe entries as both sources and
 // destinations. Never give a skipped successor to two inputs. A missed
 // value or exhausted search uses the separate letter-only mapping.
-func safeShape(key []byte, in string) (string, bool) {
+func safeShape(key []byte, in, prefix string) (string, bool) {
 	if !numberedCode.MatchString(in) || unsafeShape(in) {
+		return "", false
+	}
+	// A different prefix arriving after planning cannot join the proven cycle.
+	if prefix != "" && numberedCode.FindStringSubmatch(in)[1] != prefix {
 		return "", false
 	}
 	out := in
 	for i := range remapTries {
-		out = remapShape(key, out)
+		out = remapShape(key, out, len(prefix))
 		if i > 0 && out == in {
 			return "", false
 		}

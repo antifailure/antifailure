@@ -1,0 +1,48 @@
+{
+ "hash": "b70a88d7b78afe31",
+ "ran": "2027-01-01",
+ "names": {
+  "55006": "object_in_use"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE DATABASE"
+   },
+   {
+    "out": "You are now connected to database \"shop\" as user \"postgres\"."
+   },
+   {
+    "out": "ERROR:  database \"shop\" is being accessed by other users\nDETAIL:  There is 1 other session using the database.",
+    "code": "55006",
+    "from": "dropdb, dbcommands.c"
+   },
+   {
+    "out": "ERROR:  database \"shop\" is being accessed by other users\nDETAIL:  There is 1 other session using the database.",
+    "code": "55006",
+    "from": "RenameDatabase, dbcommands.c"
+   },
+   {
+    "out": "ERROR:  source database \"shop\" is being accessed by other users\nDETAIL:  There is 1 other session using the database.",
+    "code": "55006",
+    "from": "createdb, dbcommands.c"
+   },
+   {
+    "out": " datname | usename  | application_name | state \n---------+----------+------------------+-------\n shop    | postgres | psql             | idle\n(1 row)"
+   },
+   {
+    "out": "ALTER DATABASE\n ended \n-------\n     1\n(1 row)\n\n pg_sleep \n----------\n \n(1 row)\n\nALTER DATABASE\nALTER DATABASE"
+   },
+   {
+    "out": "DROP DATABASE"
+   }
+  ]
+ }
+}

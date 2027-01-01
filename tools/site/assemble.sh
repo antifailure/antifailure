@@ -169,6 +169,19 @@ if problems:
 print(f"documentation identity: {len(canonicals)} pages match their sitemap and TechArticle")
 DOCIDENTITY
 
+# The pages under /answers. They are plain HTML that www/answers/build.mjs writes
+# from recorded results, and not routes of the Next build: one of those is about
+# 245 KB in five files, one of these about 14 KB in two, and there are going to
+# be thousands on a host with a limit on both. They take the links, the logo and
+# the fonts from www/out, so they have to come after it.
+#
+# check-site.mjs then reads what was written and not what was meant: each page
+# has to name its own address, be in the sitemap, have a Markdown copy and the
+# usual landmarks, and stay light. The checks further down for slashes and for
+# one origin read all of site/, so they cover these pages as well.
+node www/answers/build.mjs www/out site
+node www/answers/check-site.mjs site
+
 # The addresses that live outside both builds.
 cp install.sh site/install.sh
 cp install.ps1 site/install.ps1
@@ -254,7 +267,9 @@ pages = []
 for dirpath, dirnames, filenames in os.walk(root):
     rel = os.path.relpath(dirpath, root)
     depth = 0 if rel == "." else len(rel.split(os.sep))
-    if rel == "docs" or rel.startswith("docs" + os.sep):
+    # The pages under /answers stay out as well. There are thousands, this file has
+    # a limit of 20 KB, and each of them names its clean address as canonical.
+    if rel.split(os.sep)[0] in ("docs", "answers"):
         dirnames[:] = []
         continue
     if depth >= 3:

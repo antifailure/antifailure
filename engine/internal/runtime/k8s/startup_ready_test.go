@@ -210,7 +210,7 @@ func TestContainerKeepsImageArgs(t *testing.T) {
 	require.Empty(t, app.Command)
 	require.Equal(t, []string{"start-single-node", "a b", "$$(PORT)", "$$$$", ""}, app.Args)
 	job := containerFor(spec, s, true)
-	require.Equal(t, []string{"/bin/sh", "-c", "apply"}, job.Command)
+	require.Equal(t, []string{"apply"}, job.Command)
 	require.Empty(t, job.Args)
 	require.Empty(t, oneShotContainer(spec, s, "apply", false).Args)
 	r := &Runtime{}
@@ -245,4 +245,17 @@ func TestOptionalDeployment(t *testing.T) {
 			require.Equal(t, owner == "here", deleted.Load())
 		})
 	}
+}
+
+func TestPodCommandsWithoutAShell(t *testing.T) {
+	s := provider.ServiceSpec{Name: "web", Command: "reader -serve", Migrate: "/reader -migrate"}
+	spec := provider.EnvSpec{}
+	require.Equal(t, []string{"reader", "-serve"}, containerFor(spec, s, false).Command)
+	require.Equal(t, []string{"/reader", "-migrate"}, oneShotContainer(spec, s, s.Migrate, true).Command)
+	require.Equal(t, []string{"/bin/sh", "-c", "cd /app && reader $$(pwd)"}, oneShotContainer(spec, s, "cd /app && reader $(pwd)", false).Command)
+	p := startupPod(false, false)
+	p.Status.ContainerStatuses[0].State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{
+		Reason: "CreateContainerError", Message: "exec: /bin/sh: stat /bin/sh: no such file or directory",
+	}}
+	require.ErrorContains(t, podShellError(p), "plain words")
 }

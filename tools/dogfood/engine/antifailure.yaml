@@ -1,0 +1,23 @@
+# The engine's own tests, as a check that Antifailure runs.
+#
+# dogfood-engine.yml runs it six times side by side, each with another sixth of the
+# packages, the way ci.yml's "engine tests" does:
+#
+#   ENGINE_PART=1/6 ENGINE_OUT=/tmp/engine-out bin/af -C tools/dogfood/engine ci
+#
+# No services, so no environment comes up. The tests start what they need.
+version: 1
+name: antifailure-engine-tests
+
+checks:
+  - name: engine-tests
+    description: The engine's own tests pass, with the race detector on.
+    command: ./engine.sh
+    # go test ends itself after 35 minutes and then says which test was running.
+    timeout: 40m
+    env: [ENGINE_PART, ENGINE_OUT]
+
+# A pull request from a fork runs too, for the reasons given at fork_policy in the
+# manifest at the root. The two change together.
+github:
+  fork_policy: always
