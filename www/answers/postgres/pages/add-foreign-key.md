@@ -37,14 +37,17 @@ Run the two steps in two transactions. In one transaction the lock of step 1 sta
 
 {{refused fk-orphan}}
 
-Postgres names the first one it finds and stops, with SQLSTATE `{{code fk-orphan}}`. This query finds all
-of them:
+Postgres stops at the first missing customer with SQLSTATE `{{code fk-orphan}}`. This query finds orders
+with a customer ID that does not match any customer:
 
 ```sql
 SELECT o.id, o.customer_id
 FROM orders o
-LEFT JOIN customers c ON c.id = o.customer_id
-WHERE c.id IS NULL AND o.customer_id IS NOT NULL;
+LEFT JOIN customers c
+  ON c.id = o.customer_id
+WHERE c.id IS NULL
+  AND o.customer_id
+      IS NOT NULL;
 ```
 
 With `NOT VALID`, the key goes in although such rows exist, and only `VALIDATE` fails. So you can stop new
@@ -76,9 +79,25 @@ WHERE conrelid =
   AND contype = 'f';
 ```
 
-Expect `customers` and `true` after step 2. If the parent is right but the flag is `false`, run the
-LEFT JOIN query to find unmatched orders. Restore the missing customers or correct the order references,
-then repeat validation.
+Expect `customers` and `true` after step 2. This tells you which table the key points to and whether
+Postgres validated it. If the flag is `false`, use the join above to find unmatched IDs. Restore the
+missing customers or correct the IDs, then repeat validation.
+
+## Does every order have a customer?
+
+In our test table, yes. We defined `orders.customer_id` as `NOT NULL`, so every order needs an ID.
+The validated foreign key makes sure each non-null ID matches a row in `customers`.
+
+If your column allows nulls, an order with no customer ID passes validation. The join above skips
+those orders too. Count them separately:
+
+```sql
+SELECT count(*) FROM orders
+WHERE customer_id IS NULL;
+```
+
+A count of zero only describes the rows you have now. If every order must have a customer, fill any
+missing IDs and [set NOT NULL](/answers/postgres/set-not-null) as well as keeping the foreign key.
 
 ## Find out before you merge
 
