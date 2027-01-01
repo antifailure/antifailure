@@ -274,3 +274,15 @@ test('an opening receipt cannot replace filling and submitting the requested for
   const ready = { ...form, controls: ['Apply'], submits: ['Apply'], fields: [] };
   assert.equal((await tree.next(workflow, ready, [fill], rules, adviser)).kind, 'click');
 });
+
+test('an adviser can supply a number for the opening form without changing its owner', async () => {
+  const form = {
+    ...page, submitForms: { Apply: { index: 1, skipsValidation: false } },
+    fields: [{ name: 'Quantity', type: 'number', required: true, filled: false, formIndex: 1 }],
+  };
+  const action = await new ActionTree().next({ ...task, description: 'Press Apply.' }, form, [], rules,
+    { async next() { return { kind: 'fill', field: /^Quantity$/, value: '42', why: 'Number requested' }; } });
+  assert.equal(action.kind, 'fill');
+  assert.equal(action.formIndex, 1);
+  assert.equal(action.value, '42');
+});

@@ -52,7 +52,14 @@ export class ActionTree {
         page.controls.filter((name) => prior.control!.test(name)).length === 1) {
       action = { kind: 'click', control: prior.control, reason: 'retry', why: 'The same page and control appeared on this retry.' };
     } else if (adviser && !decided(task, page, choice, named)) {
-      action = await adviser.next(task, page, history);
+      const suggestion = await adviser.next(task, page, history);
+      if (!choice.openingAction) {
+        action = suggestion;
+      } else if (choice.kind === 'fill' && suggestion.kind === 'fill' && page.fields.some(field =>
+        field.formIndex === choice.formIndex && choice.field.test(field.name) && suggestion.field.test(field.name))) {
+        // Accept an answer without letting the adviser change form or skip submission.
+        action = { ...choice, value: suggestion.value };
+      }
     }
     if (index === 0) this.alternatives.clear();
     if (this.#copy && page.url.startsWith(this.#copy + '/') && page.navigation && (page.status ?? 200) < 400) {
@@ -75,7 +82,7 @@ export class ActionTree {
 }
 
 function decided(task: Workflow, page: Snapshot, action: Action, named: readonly string[]): boolean {
-  if (action.openingAction) return true;
+  if (action.openingAction && action.kind === 'click') return true;
   switch (action.kind) {
     case 'done': return task.expect.every((e) => quotedParts(e).length > 0);
     case 'fill': return page.fields.some((f) =>
