@@ -29,7 +29,8 @@ import {
   locate, normalizeRole, snapshotFrom, walk, filledOf, chosen, type AxNode,
 } from '../src/drivers/ax.ts';
 import { collector } from './live_collector.ts';
-import { cases, checkOutcome, rounds } from './platform-cases.ts';
+import { cases, rounds } from './platform-cases.ts';
+import { shopRoundCheck } from './shop-rounds.ts';
 import { startShop } from './shop.ts';
 import { treeFrom } from '../src/drivers/electron.ts';
 import { runDesktop, desktop, withEnvironmentAddress, type DesktopApp } from '../src/drivers/desktop.ts';
@@ -853,6 +854,7 @@ test('Electron shop: five working and five broken flows, three times', async t =
   if ('absent' in binary) return cannotCheck(t, binary.absent);
   const { submitted, baseURL } = await startShop(t);
   assert.equal(cases.length, 10);
+  const checkRound = shopRoundCheck('Electron');
   for (const round of rounds) {
     submitted.clear();
     for (const item of cases) {
@@ -865,7 +867,7 @@ test('Electron shop: five working and five broken flows, three times', async t =
         });
         assert.ok(result);
         const { outcome, steps } = result;
-        checkOutcome(item.verdict, outcome);
+        checkRound(round, item, outcome);
         assert.ok(submitted.has(item.name), 'The shop never received the action');
         assert.ok(steps.some(step => step.includes(item.action)), steps.join('\n'));
         if (item.injectBug) {

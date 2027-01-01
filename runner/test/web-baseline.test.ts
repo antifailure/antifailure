@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { startShop } from './shop.ts';
 import { run } from '../src/execute.ts';
 import { cases, checkOutcome, checkSetup, rounds } from './platform-cases.ts';
-import { startShop } from './shop.ts';
 
 const workflows = cases.map(({ name, action, expected }) => ({
   name, description: action, expect: [`"${expected}"`], startPath: '/' + name, independent: true,
