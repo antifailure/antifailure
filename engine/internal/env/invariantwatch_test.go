@@ -177,6 +177,11 @@ func TestAskAfterWorkflows_AlwaysHoldsInARunWithoutWorkflows(t *testing.T) {
 	require.True(t, r.Invariants[0].Held, "%+v", r.Invariants[0])
 	require.False(t, r.AnyFailed())
 
+	r, err = o.Test(t.Context(), TestOptions{Decisions: &DecisionPath{}, Before: o.AskBeforeWorkflows(t.Context())})
+	require.NoError(t, err)
+	require.True(t, r.Invariants[0].Held)
+	require.Empty(t, r.Invariants[0].WatchError)
+
 	// An inspection of the interface with no workflows never starts a watch.
 	r = &TestReport{}
 	o.askAfterWorkflows(t.Context(), r, nil)

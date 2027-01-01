@@ -59,8 +59,9 @@ func (h HealedBreak) Text() string {
 // invariant, the control plane included, takes "not held" for broken data, and
 // a run that never refunded an order has not broken anything.
 type MustHappenResult struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
+	Evidence    invariant.WriteEvidence `json:"-"`
+	Name        string                  `json:"name"`
+	Description string                  `json:"description,omitempty"`
 	// Happened is true when a row was seen that was not there before the
 	// workflows, and At is when it was first seen.
 	Happened bool       `json:"happened"`
@@ -181,10 +182,11 @@ type invariantWatch struct {
 	done  func()
 	// narrowed is set when only some workflows run, so what they were not
 	// asked to do is not a finding.
-	narrowed bool
-	feature  string
-	expected []invariant.Expected
-	err      error
+	recordWrites bool
+	narrowed     bool
+	feature      string
+	expected     []invariant.Expected
+	err          error
 }
 
 // watchInvariants starts the asking. Nil when the manifest declares nothing to
@@ -195,7 +197,7 @@ func (o *Orchestrator) watchInvariants(ctx context.Context, opts TestOptions) *i
 	if len(all) == 0 {
 		return nil
 	}
-	w := &invariantWatch{o: o, narrowed: len(opts.Only) > 0 && opts.Feature == "" && opts.Decisions == nil, feature: opts.Feature}
+	w := &invariantWatch{o: o, recordWrites: opts.Decisions != nil, narrowed: len(opts.Only) > 0 && opts.Feature == "" && opts.Decisions == nil, feature: opts.Feature}
 	if !w.narrowed {
 		before := opts.Before
 		if before == nil {
@@ -238,6 +240,11 @@ func (w *invariantWatch) stop() invariant.Watched {
 // askAfterWorkflows asks everything once more and joins it with what the watch
 // saw. This is the only part of a run that looks at the data.
 func (o *Orchestrator) askAfterWorkflows(ctx context.Context, r *TestReport, w *invariantWatch) {
+	o.askFinal(ctx, r, w, nil)
+}
+
+// A discovery baseline measures new writes but has no continuous samples.
+func (o *Orchestrator) askFinal(ctx context.Context, r *TestReport, w *invariantWatch, baseline *InvariantsBefore) {
 	seen := w.stop()
 	finalAt := time.Now()
 	summary, err := o.askRules(ctx)
@@ -273,14 +280,20 @@ func (o *Orchestrator) askAfterWorkflows(ctx context.Context, r *TestReport, w *
 		}
 	default:
 		expected := seen.Expected
-		if w == nil {
+		if baseline != nil {
+			expected = baseline.expected
+		} else if w == nil {
 			expected = invariant.ExpectAnyRow(must)
 		}
 		connect, done, err := o.invariantConnector(ctx)
 		if err != nil {
 			connect, done = unreachable(err), func() {}
 		}
-		r.MustHappen = mustHappenResults(invariant.Settle(ctx, connect, expected, o.askOptions()), o.opts.Redactor)
+		settled := invariant.Settle(ctx, connect, expected, o.askOptions())
+		if baseline != nil || (w != nil && w.recordWrites) {
+			invariant.ObserveWrites(ctx, connect, settled, o.askOptions())
+		}
+		r.MustHappen = mustHappenResults(settled, o.opts.Redactor)
 		done()
 	}
 
@@ -294,7 +307,8 @@ func mustHappenResults(in []invariant.Expected, red *redact.Redactor) []MustHapp
 	out := make([]MustHappenResult, 0, len(in))
 	for _, e := range in {
 		r := MustHappenResult{
-			Name: e.Invariant.Name, Description: e.Invariant.Description,
+			Evidence: e.Evidence(),
+			Name:     e.Invariant.Name, Description: e.Invariant.Description,
 			Happened: e.Met, Columns: e.Columns, Rows: e.Rows, WasThere: e.WasThere,
 		}
 		if e.Met {

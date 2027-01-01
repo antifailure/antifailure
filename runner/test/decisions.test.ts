@@ -74,7 +74,7 @@ test('a new run compares reasons and stops before a changed action without savin
   saved.reply('GET', 'http://localhost:3000/profile?private', 200);
   assert.ok(saved.choose(fill));
   assert.doesNotMatch(JSON.stringify(saved.events), /private|secret|profile/);
-  for (const change of [{ reason: 'required-field' }, { field: /new/ }, { value: 'new' }]) {
+  for (const change of [{ reason: 'required-field' }, { field: /new/ }, { formIndex: 2 }, { value: 'new' }]) {
     const fresh = new DecisionPath(saved.events);
     assert.ok(fresh.begin(task, 1));
     fresh.reply('GET', 'http://localhost:5000/profile', 200);
@@ -84,21 +84,26 @@ test('a new run compares reasons and stops before a changed action without savin
   }
 });
 
-test('parallel responses compare within a choice, including repeats and the last response', () => {
+test('response order, repeats and the last status affect replay', () => {
   const save = new DecisionPath();
-  save.reply('GET', 'http://local/a', 200);
-  save.reply('GET', 'http://local/b', 204);
+  save.reply('POST', 'http://local/a', 303);
+  save.reply('GET', 'http://local/b', 200, 'http://local/a');
+  assert.match(save.events[0]!, /^reply POST 303 /);
+  assert.match(save.events[1]!, /^reply GET 200 /);
+  const reversed = new DecisionPath(save.events);
+  reversed.reply('GET', 'http://local/b', 200, 'http://local/a');
+  reversed.reply('POST', 'http://local/a', 303);
+  assert.ok(reversed.different);
+  assert.equal(reversed.choose({ kind: 'done', why: 'finished' }), false);
   for (const code of [200, 503]) {
     const replay = new DecisionPath(save.events);
-    replay.reply('GET', 'http://local/b', 204);
-    replay.reply('GET', 'http://local/a', code);
-    if (code === 200) assert.deepEqual(replay.events, save.events);
-    else assert.ok(replay.events.length > 0);
+    replay.reply('POST', 'http://local/a', 303);
+    replay.reply('GET', 'http://local/b', code, 'http://local/a');
     assert.equal(replay.different, code !== 200);
   }
   const extra = new DecisionPath(save.events);
-  extra.reply('GET', 'http://local/a', 200);
-  extra.reply('GET', 'http://local/a', 200);
+  extra.reply('POST', 'http://local/a', 303);
+  extra.reply('POST', 'http://local/a', 303);
   assert.equal(extra.choose({ kind: 'done', why: 'finished' }), false);
 });
 
@@ -137,7 +142,7 @@ test('the first segment of a double-slash route is part of the comparison', () =
   assert.notDeepEqual(fresh.events, save.events);
 });
 
-test('parallel reply sorting preserves the links between redirect hops', () => {
+test('recording responses preserves the links between redirect hops', () => {
   function chain(paths: string[]) {
     const run = new DecisionPath();
     const urls = paths.map((path) => 'http://local/' + path);
@@ -151,6 +156,104 @@ test('a repeated dropdown label cannot stand in for the chosen value', () => {
   const save = new DecisionPath();
   save.option('00112233-4455-6677-8899-aabbccddeeff', 'Dark', false);
   assert.equal(new DecisionPath(save.events).option('00112233-4455-6677-8899-aabbccddeefa', 'Dark', false), false);
+});
+
+test('parallel responses compare within a choice, including repeats and the last response', () => {
+  const save = new DecisionPath();
+  save.reply('GET', 'http://local/a', 200);
+  save.reply('GET', 'http://local/b', 204);
+  for (const code of [200, 503]) {
+    const replay = new DecisionPath(save.events);
+    replay.reply('GET', 'http://local/b', 204);
+    replay.reply('GET', 'http://local/a', code);
+    if (code === 200) assert.deepEqual(replay.events, save.events);
+    else assert.ok(replay.events.length > 0);
+    assert.equal(replay.different, code !== 200);
+    assert.match(replay.observed[0]!, /^reply GET 204 /);
+  }
+  const extra = new DecisionPath(save.events);
+  extra.reply('GET', 'http://local/a', 200);
+  extra.reply('GET', 'http://local/a', 200);
+  assert.equal(extra.choose({ kind: 'done', why: 'finished' }), false);
+});
+
+test('serial reads cannot change order and the first mismatch stops later choices', () => {
+  const saved = new DecisionPath();
+  saved.reply('GET', 'http://local/a', 200, undefined, 1);
+  saved.reply('GET', 'http://local/b', 204, undefined, 2);
+  const replay = new DecisionPath(saved.events);
+  replay.reply('GET', 'http://local/b', 204, undefined, 1);
+  replay.reply('GET', 'http://local/a', 200, undefined, 2);
+  assert.equal(replay.choose({ kind: 'done', why: 'finished' }), false);
+  assert.equal(replay.begin(task, 2), false);
+  assert.equal(replay.events.length, 1);
+  assert.match(replay.events[0]!, /^reply GET 204 /);
+});
+
+test('replay stops before filling a different form with the same field label', () => {
+  const fill = { kind: 'fill', field: /^Email$/, value: 'private', why: 'answer', formIndex: 0 } as const;
+  const saved = new DecisionPath();
+  assert.ok(saved.choose(fill));
+  assert.equal(new DecisionPath(saved.events).choose({ ...fill, formIndex: 1 }), false);
+});
+
+test('a legacy POST compares the route while new recordings also compare submitted presence', () => {
+  const url = 'https://example.test/apply';
+  const original = new DecisionPath();
+  original.reply('POST', url, 200);
+  assert.match(original.events[0]!, / presence unavailable$/);
+  const changedEncoding = new DecisionPath(original.events);
+  changedEncoding.reply('POST', url, 200, undefined, 0, [false]);
+  assert.equal(changedEncoding.different, true);
+  const legacy = original.events.map(event => event.replace(/ presence unavailable$/, ''));
+  const replay = new DecisionPath(legacy);
+  replay.reply('POST', url, 200, undefined, 0, [true]);
+  assert.equal(replay.different, false);
+  const moved = new DecisionPath(legacy);
+  moved.reply('POST', url + '/other', 200, undefined, 0, [true]);
+  assert.equal(moved.different, true);
+  const saved = new DecisionPath();
+  saved.reply('POST', url, 200, undefined, 0, [true]);
+  assert.match(saved.events[0]!, / presence [a-f0-9]{64}$/);
+  const cleared = new DecisionPath(saved.events);
+  cleared.reply('POST', url, 200, undefined, 0, [false]);
+  assert.equal(cleared.different, true);
+});
+
+test('implicit form ownership follows a stable form without a submit button', () => {
+  const fill = { kind: 'fill', field: /^Email$/, value: 'private', why: 'answer', formIndex: 0 } as const;
+  const saved = new DecisionPath();
+  saved.choose(fill, { ...page, formOwners: ['profile', 'alerts'] });
+  const reordered = { ...page, formOwners: ['alerts', 'profile'] };
+  assert.ok(new DecisionPath(saved.events).choose({ ...fill, formIndex: 1 }, reordered));
+  assert.equal(new DecisionPath(saved.events).choose(fill, reordered), false);
+});
+
+test('an opening receipt cannot replace filling and submitting the requested form', async () => {
+  const tree = new ActionTree();
+  const workflow = { ...task, description: 'Press Apply.' };
+  const adviser: Planner = { async next() { return { kind: 'done', why: 'Already visible' }; } };
+  const form = {
+    ...page, text: 'saved', controls: [], submits: [],
+    submitForms: { Apply: { index: 0, skipsValidation: false } },
+    fields: [{ name: 'Email', type: 'email', required: true, filled: false, formIndex: 0 }],
+  };
+  const fill = await tree.next(workflow, form, [], rules, adviser);
+  assert.equal(fill.kind, 'fill');
+  const ready = { ...form, controls: ['Apply'], submits: ['Apply'], fields: [] };
+  assert.equal((await tree.next(workflow, ready, [fill], rules, adviser)).kind, 'click');
+});
+
+test('an adviser can supply a number for the opening form without changing its owner', async () => {
+  const form = {
+    ...page, submitForms: { Apply: { index: 1, skipsValidation: false } },
+    fields: [{ name: 'Quantity', type: 'number', required: true, filled: false, formIndex: 1 }],
+  };
+  const action = await new ActionTree().next({ ...task, description: 'Press Apply.' }, form, [], rules,
+    { async next() { return { kind: 'fill', field: /^Quantity$/, value: '42', why: 'Number requested' }; } });
+  assert.equal(action.kind, 'fill');
+  assert.equal(action.formIndex, 1);
+  assert.equal(action.value, '42');
 });
 
 test('a recovery link records a named click', async () => {
