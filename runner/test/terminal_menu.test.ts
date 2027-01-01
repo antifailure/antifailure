@@ -25,7 +25,7 @@ const reader = `
   show();
 `;
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, receipt = 'Finished') {
   const cwd = mkdtempSync(join(tmpdir(), 'af-menu-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   return async (screens: string[], followControls: string[], expected?: string[], never?: string[]) => {
@@ -35,7 +35,7 @@ function fixture(t: TestContext) {
     const [result] = await runTerminal({ path, cwd, workflows: [{
       name: 'book', command: process.execPath, args: ['-e', reader], control: 'Open',
       ...(followControls.length ? { followControls } : {}),
-      screen: { rows: 24, cols: 80 }, expect: ['"Finished"'],
+      screen: { rows: 24, cols: 80 }, expect: [`"${receipt}"`],
       maxMs: screens[0] === screens[1] || !followControls.length ? 3000 : 10000,
       ...(never ? { never } : {}),
     }] });
@@ -109,4 +109,20 @@ test('an updating clock does not hide stable numbered choices', async () => {
     followControls: ['Index'], screen: { rows: 24, cols: 80 }, expect: ['"Selected 2"'], maxMs: 5000,
   }] });
   assert.equal(result!.outcome.verdict, 'pass', result!.outcome.detail);
+});
+
+test('unchanged rows cannot join two unrelated words into a receipt', async t => {
+  const result = await fixture(t, 'Order received')([
+    '1. Open\nnot', 'Order\nnot\nreceived\n2. Index', '3. End',
+  ], ['Index']);
+  assert.equal(result.keys, '12');
+  assert.notEqual(result.outcome.verdict, 'pass');
+});
+
+test('a receipt that disappeared can return on its original row', async t => {
+  const result = await fixture(t, 'Saved')([
+    'Saved\n1. Open', '2. Index', 'Saved',
+  ], ['Index']);
+  assert.equal(result.keys, '12');
+  assert.equal(result.outcome.verdict, 'pass', result.outcome.detail);
 });

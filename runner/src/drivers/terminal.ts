@@ -918,9 +918,13 @@ async function driveOnAScreen(
   // Do not count a receipt that was already on the opening screen.
   const evidence = (current: string) => {
     if (!following) return [...shown, current].join('\n');
-    const opening = shown[0]!.split('\n');
-    return [...shown.slice(1), current].map(text => text.split('\n')
-      .map((row, index) => row === opening[index] ? '' : row).join('\n')).join('\n');
+    // Keep a non-space boundary where unchanged content was removed:
+    // whitespace alone would join separate words into a quoted receipt.
+    return [...shown.slice(1), current].map((text, frame) => {
+      const previous = shown[frame]!.split('\n');
+      return text.split('\n').map((row, index) =>
+        row.trim() && row === previous[index] ? '\uFFFC' : row).join('\n');
+    }).join('\n\uFFFC\n');
   };
   const lastWord = async (lookForMenu = false): Promise<LastWord> => {
     let candidate = '';
