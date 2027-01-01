@@ -600,10 +600,16 @@ export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Sn
 }
 
 export async function nextPlatformChoice(
-  workflow: Workflow, page: Snapshot, history: readonly Action[], planner: Planner,
+  workflow: Workflow, page: Snapshot, history: readonly Action[], planner: Planner, opening: Snapshot,
 ): Promise<Action | undefined> {
   const label = pendingPlatformLabel(workflow, page, history);
   if (!label) return undefined;
+  // Do not let a later click erase an unexpected failure. A retry must
+  // itself be named in this sequence, even when a generic button is visible.
+  if (history.some(action => action.kind === 'click') && newPlatformError(workflow, page, opening)
+      && !/^(?:retry|try again|reconnect)\b/i.test(label)) {
+    return { kind: 'stuck', reason: 'no-control', why: 'An error interrupted the named actions.' };
+  }
   // Run the usual field rules before an enabled submitter. The sequence
   // owns the click, even when a receipt is already visible.
   if (page.fields.some(field => !field.filled)) {
