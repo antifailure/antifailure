@@ -107,3 +107,71 @@ logs.
 A model that cannot be reached mid run falls back to the deterministic planner
 rather than ending the workflow, because a model being down is not evidence
 about the application.
+
+## Replay checkout decisions offline
+
+From the runner directory with Node 24, install dependencies with `npm ci`
+and Chromium with `npx playwright install chromium --only-shell`. Then run:
+
+```sh
+node scripts/checkout/run.mjs cases artifacts/cases
+node scripts/checkout/run.mjs replay artifacts/cases
+node scripts/checkout/run.mjs pilot artifacts/pilot checkout-pilot
+```
+
+This example runs a local HTML checkout in offline Chromium. Each path gets
+a new page and an empty SQLite database. It calls no payment service.
+The runner clicks DOM buttons, reads the heading and checks the cart quantity,
+payment attempt count and saved orders after each click. This is not a test
+of a deployed shop, real payment timing or the `af ci` command.
+
+A shopper buys one, two or three items. Each payment can succeed, come back
+late, find the bank unavailable or find the service busy. A late reply only
+allows a status check. The last two results allow cancellation or another
+attempt. After seven attempts the shopper must cancel if still unsuccessful.
+Cancellation completes a path. It should leave no order.
+
+There are 1,524 possible paths under these rules. The optional last argument
+is a seed (default `checkout`). The same seed selects the same paths without
+replacement. Cases selects 100 and pilot selects 1,000. Use separate folders
+for each run. In each folder:
+
+* `paths.json` lists the choices and expected results, including paths not run.
+* `case-ID.json` pairs each click with its screen and database checks or
+  records why the run stopped.
+* `summary.json` counts possible, generated, executed, interrupted and completed
+  paths. Executed means started. A failed check ends a completed run and also
+  counts as failed. An execution error counts as interrupted, not completed.
+  Three interruptions stop the batch.
+* Replay reads the first 20 saved paths and runs each five more times without
+  drawing new choices. `replays.json` includes each new trace and separate
+  comparisons of actions, intermediate results and the final outcome.
+
+Two cases with the default seed:
+
+| ID | Choices and replies | Last screen | Database |
+| --- | --- | --- | --- |
+| 506 | Buy 1, service busy, retry, late reply, check status | Order confirmed | Two attempts, one order for one item |
+| 383 | Buy 1, service busy twice, bank unavailable, cancel | Cancelled | Three attempts, no orders |
+
+A failed check can be replayed too. A repeated failure may match the saved
+trace but still returns a nonzero exit code. Each repeat replaces the report
+with results so far, including interruptions. A missing trace, interruption
+or mismatch also makes the command exit unsuccessfully.
+
+### How many different things did the shopper do?
+
+The summary counts passing cases two ways. Both ignore case IDs, failed
+checks and interrupted runs. `distinctClickSequences` counts ordered lists
+of buttons actually clicked. `distinctPathsWithReplies` also includes the
+simulated reply at each step. For example, a busy service and an unavailable
+bank can both lead to **Buy 1, Place order, Cancel**. That is one click
+sequence but two paths with replies.
+
+| Sample | Distinct click sequences | Distinct paths with replies |
+| --- | ---: | ---: |
+| 100 cases, seed `checkout` | 35 | 100 |
+| 1,000 cases, seed `checkout-pilot` | 60 | 1,000 |
+
+The 1,524 possible paths also include replies. They are not 1,524 ways
+to click through checkout.
