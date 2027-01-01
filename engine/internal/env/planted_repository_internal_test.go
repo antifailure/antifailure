@@ -107,7 +107,10 @@ func TestThePreviousReleaseLeavesOtherWorktreesAlone(t *testing.T) {
 	c.git("init", "-q", "-b", "main")
 	c.write("a.txt", "a")
 	c.commit()
-	away := filepath.Join(t.TempDir(), "away")
+	// Git lists the long name of a folder, and Windows gives the short one, RUNNER~1.
+	elsewhere, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	away := filepath.Join(elsewhere, "away")
 	c.git("worktree", "add", "-q", "--detach", away)
 	require.NoError(t, os.RemoveAll(away))
 
@@ -128,7 +131,10 @@ func TestThePreviousReleaseIsCheckedOutAgainBehindALink(t *testing.T) {
 	c.git("init", "-q", "-b", "main")
 	c.write("a.txt", "a")
 	c.commit()
-	away := filepath.Join(t.TempDir(), "away")
+	// Git lists the long name of a folder, and Windows gives the short one, RUNNER~1.
+	elsewhere, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	away := filepath.Join(elsewhere, "away")
 	c.git("worktree", "add", "-q", "--detach", away)
 	require.NoError(t, os.RemoveAll(away))
 	t.Setenv("TMPDIR", link)
