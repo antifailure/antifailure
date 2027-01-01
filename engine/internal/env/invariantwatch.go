@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -85,7 +86,14 @@ type InvariantsBefore struct{ expected []invariant.Expected }
 // Test does this by itself. af ci calls it first when load runs beside the
 // workflows, so that the asking is over before anything is measured.
 func (o *Orchestrator) AskBeforeWorkflows(ctx context.Context) *InvariantsBefore {
-	invs := invariant.MustHappen(o.opts.Manifest.Invariants)
+	return o.expectBefore(ctx, invariant.MustHappen(o.opts.Manifest.Invariants))
+}
+
+func InFeature(name, feature string) bool {
+	return name == feature || strings.HasPrefix(name, feature+"-")
+}
+
+func (o *Orchestrator) expectBefore(ctx context.Context, invs []schema.Invariant) *InvariantsBefore {
 	if len(invs) == 0 {
 		return &InvariantsBefore{}
 	}
@@ -174,6 +182,7 @@ type invariantWatch struct {
 	// narrowed is set when only some workflows run, so what they were not
 	// asked to do is not a finding.
 	narrowed bool
+	feature  string
 	expected []invariant.Expected
 	err      error
 }
@@ -186,11 +195,15 @@ func (o *Orchestrator) watchInvariants(ctx context.Context, opts TestOptions) *i
 	if len(all) == 0 {
 		return nil
 	}
-	w := &invariantWatch{o: o, narrowed: len(opts.Only) > 0}
+	w := &invariantWatch{o: o, narrowed: len(opts.Only) > 0 && opts.Feature == "", feature: opts.Feature}
 	if !w.narrowed {
 		before := opts.Before
 		if before == nil {
-			before = o.AskBeforeWorkflows(ctx)
+			must := invariant.MustHappen(all)
+			if opts.Feature != "" {
+				must = slices.DeleteFunc(must, func(i schema.Invariant) bool { return !InFeature(i.Name, opts.Feature) })
+			}
+			before = o.expectBefore(ctx, must)
 		}
 		w.expected = before.expected
 	}
@@ -246,6 +259,9 @@ func (o *Orchestrator) askAfterWorkflows(ctx context.Context, r *TestReport, w *
 	r.Invariants = InvariantResults(summary, o.opts.Redactor)
 
 	must := invariant.MustHappen(o.opts.Manifest.Invariants)
+	if w != nil && w.feature != "" {
+		must = slices.DeleteFunc(must, func(i schema.Invariant) bool { return !InFeature(i.Name, w.feature) })
+	}
 	switch {
 	case len(must) == 0:
 	case w != nil && w.narrowed:

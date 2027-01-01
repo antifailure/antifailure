@@ -43,6 +43,7 @@ type TestJSON struct {
 func newTestCommand(e *Env) *cobra.Command {
 	var branch, runner string
 	var only []string
+	var scope string
 	var attempts, concurrency int
 	var headed, noCache, ci bool
 	cmd := &cobra.Command{
@@ -72,6 +73,11 @@ nothing.
 Your checks run as well. A check is a command that passes or fails by its exit
 code. A project that has only checks needs no app copy.
 
+Use --scope app to check the whole app even when only prose changed.
+Use --scope feature:profile for tasks and checks named profile or starting
+with profile-. It checks all rules against bad data, but only expects new
+rows for rules in that group. It does not judge the whole change.
+
 --only is the quick path. It runs the tasks and checks you name on the app copy
 as it is, and it does not say if the change is ready to merge. If that copy is
 older than the code on disk, one line says so.
@@ -91,11 +97,12 @@ them on this machine.
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runTest(cmd.Context(), e, CheckOptions{
-				Branch: branch, Only: only, Fresh: ci, NoCache: noCache, Runner: runner,
+				Branch: branch, Scope: scope, Only: only, Fresh: ci, NoCache: noCache, Runner: runner,
 				Attempts: attempts, Concurrency: concurrency, Headed: headed,
 			})
 		},
 	}
+	cmd.Flags().StringVar(&scope, "scope", "change", "Check the change, the whole app (app), or a group of tasks and checks (feature:NAME)")
 	cmd.Flags().StringArrayVar(&only, "only", nil,
 		"Run only these tasks, by name")
 	cmd.Flags().IntVar(&attempts, "attempts", defaultAttempts, "How many times to try a task before deciding its result")

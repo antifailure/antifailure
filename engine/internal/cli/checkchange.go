@@ -129,6 +129,7 @@ type checkTarget interface {
 // checkSteps are the steps this package builds from more than one question to the
 // copy.
 type checkSteps interface {
+	readQueries(context.Context, *report.Run) error
 	verifyMasking(context.Context, *Env, report.Policy, *report.Run) *report.Verification
 	readDatabase(context.Context, *Env, report.Policy, insights.Config, *report.Run, string, string, bool) []report.Finding
 	runLoad(ctx context.Context, p95Increase, errorRate float64) loadOutcome
@@ -248,6 +249,14 @@ func (l liveTarget) InspectInterface(
 
 func (l liveTarget) verifyMasking(ctx context.Context, e *Env, gate report.Policy, run *report.Run) *report.Verification {
 	return verifyMasking(ctx, e, l.Orchestrator, gate, run)
+}
+
+func (l liveTarget) readQueries(ctx context.Context, run *report.Run) error {
+	full, err := l.RunInsights(ctx, env.InsightsOptions{Limit: 20, SkipRehearsal: true})
+	if err == nil {
+		run.Insights = summariseInsights(full.Stats)
+	}
+	return err
 }
 
 func (l liveTarget) readDatabase(
@@ -424,6 +433,8 @@ func runPhases(
 		out.Plan = opts.planned(ctx)
 	}
 	plan := out.Plan
+	tree := runTree{plan, run, m}
+	tree.start()
 	// whole is a run that answers for the change. A run of named workflows does
 	// not, so nothing that judges the whole of it is asked.
 	whole := len(plan.Only) == 0
@@ -721,7 +732,8 @@ func runPhases(
 		out.services = status.Services
 	}
 	out.Started, out.Up = !wasUp, true
-	if wasUp && whole {
+	refresh := whole || plan.Feature != ""
+	if wasUp && refresh {
 		// Read before anything of the copy is replaced: it carries the moment from which
 		// the calls of this run are counted. Keeping the database takes proof that it was
 		// made the way the project says now, or a change that cannot have altered that.
@@ -735,7 +747,7 @@ func runPhases(
 	// which keeps the database and every service whose code is the same, and
 	// replaces the ones that changed. Without it the answer would be about the
 	// code as it was when somebody last ran af up.
-	if !wasUp || whole || opts.fresh || pgurl {
+	if !wasUp || refresh || opts.fresh || pgurl {
 		switch {
 		case opts.throwaway:
 			e.Out.Section("Starting " + o.EnvID())
@@ -790,13 +802,13 @@ func runPhases(
 			return out
 		}
 	}
-	if wasUp && !whole && !opts.fresh && opts.branch == "" {
+	if wasUp && !refresh && !opts.fresh && opts.branch == "" {
 		if line := olderCopy(ctx, o); line != "" {
 			run.Notes = append(run.Notes, line)
 			e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), line)
 		}
 	}
-	if wasUp && whole {
+	if wasUp && refresh {
 		if out.Replaced = env.ReplacedServices(before, out.services); len(out.Replaced) > 0 {
 			e.Out.Printf("  Restarted %s, because the code or its settings changed.\n", englishAnd(out.Replaced))
 		}
@@ -804,7 +816,7 @@ func runPhases(
 	// From here on nobody may replace the database under this run.
 	defer o.Using(opts.command)()
 	log := copyLog{changeReader: o, o: o}
-	if wasUp && (whole || pgurl) {
+	if wasUp && (refresh || pgurl) {
 		// Up names the masked copy it would branch today. This database can have been
 		// branched earlier, and the base version has to be given the same one.
 		is, err := o.RunningCopy(ctx)
@@ -956,7 +968,7 @@ func runPhases(
 			offset := rec.Elapsed()
 			queries.count(ctx, o, func() {
 				out.Test, out.TestErr = o.Test(browserCtx, env.TestOptions{
-					Only: plan.Only, Attempts: opts.attempts, Concurrency: opts.concurrency,
+					Only: plan.Only, Feature: plan.Feature, Priority: plan.Priority, Attempts: opts.attempts, Concurrency: opts.concurrency,
 					Headed: opts.headed, RunnerPath: opts.runner, LoadOverlap: concurrentLoad,
 					InterfaceLater: true, Before: asked, LoadRunning: pending.sending.Load,
 				})
@@ -1011,6 +1023,20 @@ func runPhases(
 	}
 	if services != nil {
 		services.Look(ctx, partOfAgents(concurrentLoad))
+	}
+	next := tree.afterTasks(out.Test, out.TestErr != nil)
+	if next.queries {
+		out.Plan.Skipped = slices.DeleteFunc(out.Plan.Skipped, func(part skippedPart) bool { return part.Check == queryStatistics })
+		_ = rec.Run("query-statistics", func() error {
+			err := steps.readQueries(ctx, run)
+			if err != nil {
+				run.Unfinished = append(run.Unfinished, report.Unfinished{Check: "Query statistics", Reason: clean(err.Error())})
+			}
+			return err
+		})
+	}
+	if next.fresh {
+		o.MarkNoCache()
 	}
 	runChecks()
 
@@ -1157,7 +1183,9 @@ func runPhases(
 	}
 	// Use only time left after all configured checks. Faults hit this copy
 	// and not the one it is compared with, so after them its times say nothing.
-	if plan.AutomaticLoad && faults {
+	if next.skipTraffic != "" {
+		skipPages(out, next.skipTraffic)
+	} else if plan.AutomaticLoad && faults {
 		skipPages(out, "this run includes faults, which only hit the new copy")
 	} else if plan.AutomaticLoad {
 		_ = rec.Run("load", func() error {

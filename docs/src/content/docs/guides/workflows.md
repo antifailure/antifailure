@@ -44,6 +44,44 @@ af test --only subscribe  # run one
 | `surface` | `web` | What the workflow drives. |
 | `tags` | none | Labels for people who read the file. No command uses them. |
 
+## Choose what to test
+
+Run `af test` to check your change. Use `af test --scope app` to run the full
+set of checks even when you changed only a few files. This checks what your
+project describes. It does not mean every page has a test.
+
+To check a feature, give its tasks and checks a common name. For example,
+`af test --scope feature:profile` runs `profile`, `profile-save` and
+`profile-format`, but not `profiles` or `calendar-open`. Include any setup
+task in the same group. To pick a single exact name, use `af test --only profile-save`
+instead. Both commands stop with an error if nothing matches, even in a project
+with only command checks. Neither gives a verdict on the whole change.
+
+When a feature runs tasks, all rules about rows that must never exist still
+apply. Name rules about writes you expect with the same prefix, such as
+`profile-saved`. The run checks for that write but does not ask why the
+calendar stayed empty.
+
+## Follow a result
+
+Suppose the page says “saved” but the app wrote two profiles for one person.
+The screen check can pass while the database rule fails. Read the data rules
+as well as the task count. A broken rule, a failed task, a server error or a
+request that can change data makes the run check query statistics on PostgreSQL
+when enabled and run selected commands without reusing saved passes. If the run
+already checks the migration, it reads the queries there instead. A failure
+also stops the optional traffic comparison. It does not cancel a traffic
+test you set up yourself.
+
+Use `af test -o json` to see the scope and the reasons for follow-up checks
+in `decisions`. Task numbers count from one in the results list. Start positions
+show the order in which the runner started them, not when they finished.
+The reasons leave out page addresses and form values. A change can affect
+other features, so the default run keeps their tasks too.
+
+Version 1 projects need no new settings. Update the runner with
+the program to get the new browser choices.
+
 ## Write a good description
 
 Say what the person wants to do and what they would check. Do not name elements.

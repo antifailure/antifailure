@@ -6,6 +6,7 @@
 // Every way it can stop maps to a cause, and the causes are what keep a runner
 // problem from reading as an application failure.
 
+import { ActionTree } from './decisions.ts';
 import { connect } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported, type Asked } from './browser.ts';
@@ -78,6 +79,7 @@ export interface Job {
 
 /** What one workflow produced. */
 export interface WorkflowResult {
+  readonly scheduling?: { readonly start: number; readonly rank: number };
   readonly workflow: string;
   /** personality is the id of the personality that drove this run, absent for
    *  a neutral run. Present so a report shows which behavioral lens produced a
@@ -216,12 +218,21 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
     });
   const seen: Seen = { there: false };
   const tasks: Task<WorkflowResult>[] = [];
+  let started = 0;
   for (const workflow of job.workflows) {
     for (const assignment of agentsFor(job.diversity, workflow.name)) {
+      let rank: number | undefined;
       tasks.push({
         independent: workflow.independent === true,
         locks: locksFor(workflow, job.personas),
-        run: () => runOne(job, workflow, assignment, host, seen),
+        rank: (previous) => {
+          rank = taskRank(workflow, previous);
+          return rank;
+        },
+        run: async () => {
+          const start = ++started;
+          return runOne(job, workflow, assignment, host, seen, rank === undefined ? undefined : { start, rank });
+        },
       });
     }
   }
@@ -235,6 +246,25 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
     // outlives the run that started it.
     await host?.close();
   }
+}
+
+// Observations can only choose between tasks already in this job. Never
+// open an address learned from a page or change the order of dependent tasks.
+export function taskRank(
+  task: Workflow,
+  previous?: Pick<WorkflowResult, 'visited' | 'requests' | 'serverErrors'>,
+): number {
+  const path = (value: string): string => {
+    try { return new URL(value, 'http://copy.invalid').pathname; }
+    catch { return ''; }
+  };
+  const start = path(task.startPath ?? '/');
+  if (previous && start && start !== '/') {
+    if (previous.serverErrors?.some((e) => path(e.page) === start)) return 0;
+    if (previous.requests?.some((r) => path(r.path) === start && /^(POST|PUT|PATCH|DELETE)$/.test(r.method))) return 1;
+    if (previous.visited?.some((url) => path(url) === start)) return 2;
+  }
+  return task.changedPage ? 3 : 4;
 }
 
 /** launchLimitFor is the limit the run's one shared browser starts under.
@@ -458,12 +488,14 @@ async function environmentLost(): Promise<{ cause: Cause; detail: string } | und
 
 async function runOne(
   job: Job, workflow: Workflow, assignment: Assignment | undefined, host: BrowserHost | undefined, seen: Seen,
+  scheduling: WorkflowResult['scheduling'],
 ): Promise<WorkflowResult> {
   const started = Date.now();
   const sink = job.live ?? nullSink();
   const desc = agentFor(job, workflow, assignment);
   const who: Who = { name: workflow.name, there: false };
   const attempts: Attempt[] = [];
+  const tree = new ActionTree();
   const steps: string[] = [];
   // Of the attempt the video is of, which is the last one. An attempt that threw
   // leaves the steps of the one before it, and those are not on its video.
@@ -546,7 +578,7 @@ async function runOne(
         sink.agent(desc, 'live');
         return attemptOnce(job, workflow, session, attempt, taken, assignment, (text, url, action) =>
           sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter,
-        identity, observed, secrets, marks, reader);
+        identity, observed, secrets, marks, reader, tree);
       })();
       let came: { readonly cause: Cause; readonly detail: string };
       let threw = false;
@@ -650,6 +682,7 @@ async function runOne(
   }
   return finaliseWorkflowResult({
     workflow,
+    ...(scheduling ? { scheduling } : {}),
     ...(assignment ? { personality: assignment.personality.id } : {}),
     outcome,
     steps: shown.steps,
@@ -706,6 +739,7 @@ async function attemptOnce(
   secrets: string[],
   marks: SignInMarks,
   reader: ExpectationReader | undefined,
+  tree: ActionTree,
 ): Promise<AttemptResult> {
   const page = session.page();
   // Every step is pushed to the transcript and streamed to a watcher in one
@@ -792,14 +826,7 @@ async function attemptOnce(
   }
 
   const deterministic = new DeterministicPlanner(identity);
-  // A model reads the page when a key is available, and the deterministic
-  // planner is its fallback rather than its replacement: a model that is
-  // unreachable mid run should not end the workflow, and the shapes every
-  // application shares do not need one.
-  // A personality reaches the model planner as a prompt preamble; the
-  // deterministic fallback stays neutral, which is honest, because without a
-  // model key there is nothing a behavioral lens could act on. So a
-  // personality with no key runs exactly as a neutral run does today.
+  // A model can resolve an ambiguous step. The same rules govern retries.
   const planner: Planner = job.planner
     ?? (job.model
       ? new ModelPlanner(forTask(job.model, workflow), guarded(job.complete), deterministic, assignment, meter, reader)
@@ -810,7 +837,9 @@ async function attemptOnce(
   for (let step = 0; step < limit; step++) {
     const snapshot = await session.snapshot();
     observed.visit(snapshot.url);
-    const action = await planner.next(workflow, snapshot, history);
+    const action = job.planner
+      ? await planner.next(workflow, snapshot, history)
+      : await tree.next(workflow, snapshot, history, deterministic, job.model ? planner : undefined);
     history.push(action);
     switch (action.kind) {
       case 'done':
@@ -827,7 +856,7 @@ async function attemptOnce(
         record(`Choose ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'check');
         break;
       case 'click':
-        await page.click(action.control);
+        await page.click(action.control, action.linkOnly);
         record(`Press ${action.control.source.replace(/[\^$]/g, '')}: ${action.why}`, 'click');
         break;
       case 'goto':
@@ -1097,6 +1126,7 @@ export function finalJudgement(
 /** reproduction turns what the agent did into steps a person can follow. */
 /** RawWorkflowResult is one workflow's run before its free text is finalised. */
 export interface RawWorkflowResult {
+  readonly scheduling?: NonNullable<WorkflowResult['scheduling']>;
   readonly workflow: Workflow;
   readonly personality?: string;
   readonly outcome: Outcome;
@@ -1148,6 +1178,7 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
     finishedAt: raw.finishedAt,
     ...(raw.usage ? { usage: raw.usage } : {}),
     ...(raw.refused?.length ? { refused: raw.refused } : {}),
+    ...(raw.scheduling ? { scheduling: raw.scheduling } : {}),
     ...(raw.serverErrors?.length ? { serverErrors: raw.serverErrors } : {}),
     // The observer reduces these addresses already; scrubbing them again is
     // what keeps a value the sign in held out of the report if a reduction ever

@@ -37,6 +37,8 @@ import (
 
 // TestOptions configure a run.
 type TestOptions struct {
+	Priority []string
+	Feature  string
 	// Only runs just the named workflows. Empty runs all of them.
 	Only []string
 	// Attempts is how many times a workflow is tried before being called
@@ -191,7 +193,13 @@ func countCheckVerdict(checks []CheckResult, verdict string) int {
 }
 
 // WorkflowResult is one workflow's outcome.
+type TaskSchedule struct {
+	Start int `json:"start"`
+	Rank  int `json:"rank"`
+}
+
 type WorkflowResult struct {
+	Scheduling *TaskSchedule `json:"scheduling,omitempty"`
 	// A later comparison cannot clear a doubt about the build or outside calls.
 	cannotCompare bool
 	Workflow      string `json:"workflow"`
@@ -520,6 +528,7 @@ type workflowDoc struct {
 	// neighbours. The runner reads it to decide what may overlap; without it
 	// every workflow ran in declared order whatever the manifest said.
 	Independent bool `json:"independent,omitempty"`
+	ChangedPage bool `json:"changedPage,omitempty"`
 }
 
 // terminalDoc is one command line workflow as the runner reads it. The screen
@@ -649,6 +658,9 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	}
 
 	workflows := o.workflowDocs(opts.Only)
+	for i := range workflows {
+		workflows[i].ChangedPage = slices.Contains(opts.Priority, workflows[i].Name)
+	}
 	terminals := o.terminalDocs(opts.Only)
 	if len(workflows)+len(terminals) == 0 && !inspect {
 		return nil, aferrors.Coded(aferrors.AFAGT001,

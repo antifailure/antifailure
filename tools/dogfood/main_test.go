@@ -1210,3 +1210,10 @@ func TestTheWholeRunHasRoomForThePageChecks(t *testing.T) {
 		t.Errorf("af ci was not told when to stop: %s", got)
 	}
 }
+
+func TestNumberedTaskRows(t *testing.T) {
+	counts := verdicts("| 12 | `save` | blocked | no user |\n| 3 | `load` | blocked | no user |")
+	if counts["blocked"] != 2 {
+		t.Fatal(counts)
+	}
+}

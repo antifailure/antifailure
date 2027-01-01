@@ -1171,7 +1171,7 @@ export class Session {
         const names = await found.evaluate(buttonsBeside).catch(() => []);
         return names.some((name) => control.test(name));
       },
-      async click(control: RegExp) {
+      async click(control: RegExp, linkOnly = false) {
         // noWaitAfter, because the wait after a press is settled and quiet
         // below, and Playwright's own wait for "scheduled navigations to
         // finish" is one that can never end. A link to a host the environment
@@ -1181,6 +1181,19 @@ export class Session {
         // blocked with nothing explored. The ten second timeout still bounds
         // finding and pressing the control, which is what it is for.
         const press = async () => {
+          if (linkOnly) {
+            if (self.#baseOrigin === undefined || !insideApp(self.#baseOrigin, pw.url())) return;
+            const target = (await pw.evaluateHandle<Element>(withNames(({ name }, source: string, flags: string) => {
+              const pattern = new RegExp(source, flags);
+              const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')]
+                .filter((el) => el.checkVisibility() && pattern.test(name(el)));
+              const link = links[0];
+              return links.length === 1 && link && link.origin === location.origin &&
+                !link.hasAttribute('download') ? link : null;
+            }, control.source, control.flags))).asElement();
+            if (target) await target.click({ timeout: 10_000, noWaitAfter: true });
+            return;
+          }
           const button = pw.getByRole('button', { name: control });
           if (await button.count() > 0) {
             await button.first().click({ timeout: 10_000, noWaitAfter: true });
@@ -1290,10 +1303,11 @@ export class Session {
         name: nameOf(field), type: field.type, filled: field.filled, required: field.required,
       }));
 
-    type Interactive = Required<Pick<Snapshot, 'controls' | 'unnamed' | 'submits' | 'also'>>;
+    type Interactive = Required<Pick<Snapshot, 'controls' | 'unnamed' | 'submits' | 'also' | 'recoveryLinks'>>;
     const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads }, pressable: string) => {
       const out: string[] = [];
       const also = new Map<string, string[]>();
+      const links = new Map<string, string>();
       let unnamed = 0;
       const add = (el: Element) => {
         const name = called(el);
@@ -1306,6 +1320,10 @@ export class Session {
           return;
         }
         if (name.length >= 60) return;
+        const key = name.toLowerCase();
+        const link = el instanceof HTMLAnchorElement && el.origin === location.origin &&
+          !el.hasAttribute('download') && !links.has(key);
+        links.set(key, link ? name : '');
         if (!out.includes(name)) out.push(name);
         // Two controls with one name are one to whoever presses by name, so what
         // either of them says counts.
@@ -1326,6 +1344,9 @@ export class Session {
           && !(el as HTMLElement).checkVisibility()) continue;
         add(el);
       }
+      for (const input of document.querySelectorAll('input[type=button], input[type=reset], input[type=image]')) {
+        if (input.checkVisibility()) links.delete(called(input).toLowerCase());
+      }
       // Which of those controls submits a form, by name.
       //
       // A deterministic planner knows the words that move a sign up or a
@@ -1345,8 +1366,8 @@ export class Session {
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
       // From entries, because a control may be called "__proto__".
-      return { controls: out, unnamed, submits, also: Object.fromEntries(also) };
-    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], unnamed: 0, submits: [], also: {} }));
+      return { controls: out, unnamed, submits, recoveryLinks: [...links.values()].filter(Boolean), also: Object.fromEntries(also) };
+    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], unnamed: 0, submits: [], recoveryLinks: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known
@@ -1361,6 +1382,8 @@ export class Session {
       title: await pw.title().catch(unlessSilent('')),
       fields,
       controls: interactive.controls,
+      ...((this.#lastStatus ?? 0) >= 500 && this.#baseOrigin !== undefined && insideApp(this.#baseOrigin, url)
+        ? { recoveryLinks: interactive.recoveryLinks } : {}),
       submits: interactive.submits,
       also: interactive.also,
       unnamed: interactive.unnamed,

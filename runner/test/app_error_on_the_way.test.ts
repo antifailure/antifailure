@@ -15,12 +15,22 @@ import { run, type Job } from '../src/execute.ts';
 
 async function open(startPath: string, more: Partial<Job> = {}) {
   let warm = false;
-  const elsewhere = createServer((_, r) => { r.writeHead(503); r.end('down'); });
+  const elsewhere = createServer((q, r) => {
+    r.writeHead(q.url === '/orders' ? 200 : 503, { 'content-type': 'text/html' });
+    r.end(q.url === '/orders' ? 'paid' : '<a href="/orders">Orders</a>');
+  });
   elsewhere.listen(0, '127.0.0.1'); await once(elsewhere, 'listening');
   const other = `http://localhost:${(elsewhere.address() as AddressInfo).port}/`;
   const app = createServer((q, r) => {
     const page = (status: number, body: string) => { r.writeHead(status, { 'content-type': 'text/html' }); r.end(body); };
     if (q.url === '/reports') return page(500, '<h1>Oops</h1><a href="/orders">Orders</a>');
+    if (q.url === '/submit') return page(503, '<form action="/orders"><button>Orders</button></form>');
+    if (q.url === '/ambiguous') return page(500, '<button>Orders</button><a href="/orders">Orders</a>');
+    if (q.url === '/outside') { r.writeHead(302, { location: other }); r.end(); return; }
+    if (q.url === '/input') return page(500, '<input type="button" value="Orders"><a href="/orders">Orders</a>');
+    if (q.url === '/continue') return page(500, '<button>Continue</button><a href="/orders">Orders</a>');
+    if (q.url === '/wizard') return page(200, '<a href="/next">Continue</a>');
+    if (q.url === '/next') return page(500, '<a href="/orders" role="button">Continue</a>');
     if (q.url === '/last') return page(500, '<h1>Orders</h1><p>paid</p>');
     if (q.url === '/to-last') return page(200, '<h1>Shop</h1><a href="/last">Orders</a>');
     // A picture, a call that fails and one that is broken off, and a page of somebody else's.
@@ -78,4 +88,40 @@ test('what fails beside the page is not a page on the way', async () => {
 test('a page that asks for a sign in first is no error of the server', async () => {
   const { outcome } = await open('/wall');
   assert.equal(outcome.verdict, 'pass', outcome.detail);
+});
+
+test('a server error never triggers a form submission or an ambiguous press', async () => {
+  for (const path of ['/submit', '/ambiguous', '/input']) {
+    const { outcome, steps } = await open(path);
+    assert.equal(outcome.cause, 'application-error');
+    assert.equal(steps.some((s) => s.startsWith('Press Orders')), false);
+  }
+});
+
+test('a named link on an error page takes precedence over a generic button', async () => {
+  const { outcome, serverErrors } = await open('/continue');
+  assert.equal(outcome.verdict, 'pass', outcome.detail);
+  assert.deepEqual(serverErrors, [{ page: '/continue', status: 500 }]);
+});
+
+test('a redirect outside the app cannot recover a task on a third-party error page', async () => {
+  const { outcome, steps } = await open('/outside');
+  assert.equal(outcome.cause, 'application-error', outcome.detail);
+  assert.equal(steps.some((s) => s.startsWith('Press Orders')), false);
+});
+
+test('a second Continue on a different page can be a link styled as a button', async () => {
+  const { outcome, serverErrors } = await open('/wizard', {
+    workflows: [{ name: 'wizard', description: 'Click Continue.', expect: ['"paid"'], startPath: '/wizard' }],
+  });
+  assert.equal(outcome.verdict, 'pass', outcome.detail);
+  assert.deepEqual(serverErrors, [{ page: '/next', status: 500 }]);
+});
+
+test('mentioning a forbidden link does not authorize recovery through it', async () => {
+  const { outcome, steps } = await open('/reports', {
+    workflows: [{ name: 'orders', description: 'Do not open Orders. Click Continue.', expect: ['"paid"'], startPath: '/reports' }],
+  });
+  assert.equal(outcome.cause, 'application-error', outcome.detail);
+  assert.equal(steps.some((s) => s.startsWith('Press Orders')), false);
 });

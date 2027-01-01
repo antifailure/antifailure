@@ -53,3 +53,13 @@ func TestRedactedNameCannotBeCopiedAsAnotherName(t *testing.T) {
 	got := run.Redacted(func(s string) string { return strings.ReplaceAll(s, "private_table", "[redacted]") })
 	require.NotContains(t, got.Comment(), "antifailure: removes")
 }
+
+func TestTaskNumbersStayWithResultsWhenFailuresComeFirst(t *testing.T) {
+	r := Run{Decisions: []Decision{{Action: "Start task 2 in position 1"}}, Workflows: []Workflow{
+		{Name: "first", Verdict: VerdictPass}, {Name: "second", Verdict: VerdictFail},
+	}}
+	table := r.workflowSection()
+	if !strings.Contains(table, "2 | `second`") || !strings.Contains(table, "1 | `first`") || strings.Index(table, "second") > strings.Index(table, "first") {
+		t.Fatal(table)
+	}
+}

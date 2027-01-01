@@ -45,6 +45,8 @@ export interface Workflow {
    *  in the same run. Absent or false means it runs alone, in its declared
    *  position. See pool.ts for the ordering and the persona locks. */
   readonly independent?: boolean;
+  /** The change touches the page where this task starts. */
+  readonly changedPage?: boolean;
   /** answers are what to type into fields this workflow names, keyed by any
    *  part of a field's accessible name and matched case insensitively.
    *
@@ -73,7 +75,7 @@ export type Action =
    *  decisions: typing an answer and agreeing to a term are not the same act
    *  even when they are the same element to a selector. */
   | { readonly kind: 'check'; readonly field: RegExp; readonly why: string }
-  | { readonly kind: 'click'; readonly control: RegExp; readonly why: string }
+  | { readonly kind: 'click'; readonly control: RegExp; readonly linkOnly?: boolean; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
   | { readonly kind: 'stuck'; readonly why: string };
@@ -95,6 +97,8 @@ export interface Snapshot {
   }[];
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
+  /** Unambiguous links within the app that can lead away from a server error. */
+  readonly recoveryLinks?: readonly string[];
   /** submits are the controls that submit a form, by accessible name.
    *
    *  A subset of `controls`, kept apart so a planner has an answer on a form
@@ -464,15 +468,17 @@ export class DeterministicPlanner implements Planner {
  * characters are excluded for the same reason, "OK" and "Go" being words.
  */
 export function namedControls(
-  workflow: Pick<Workflow, 'description'>, snapshot: Pick<Snapshot, 'controls'>,
+  workflow: Pick<Workflow, 'description'>, snapshot: Pick<Snapshot, 'controls'>, recovery = false,
 ): string[] {
   const text = workflow.description.toLowerCase();
   const found: { readonly control: string; readonly at: number }[] = [];
   for (const control of snapshot.controls) {
     const label = control.trim();
-    if (label.length < 4 || CONTROL.signIn.test(label) || CONTROL.sendLink.test(label)) continue;
+    const generic = label.length < 4 || CONTROL.signIn.test(label) || CONTROL.sendLink.test(label);
+    if (generic && !recovery) continue;
     const escaped = label.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const at = text.search(new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`));
+    if (generic && !/\b(?:press|click|tap|open|follow)\s*["']?$/i.test(text.slice(0, at + 1))) continue;
     if (at >= 0) found.push({ control, at });
   }
   return found.sort((a, b) => a.at - b.at).map((f) => f.control);
