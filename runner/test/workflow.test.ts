@@ -671,3 +671,9 @@ test('a follow-up clause starts after the requested opening label', async () => 
     assert.ok(action.kind === 'click' && action.control.test('Pay'));
   }
 });
+
+test('a complete label containing then wins before the purpose clause', async () => {
+  const action = await next({ ...review, description: 'Press Save then close to confirm your changes.' },
+    page({ controls: ['Save', 'Save then close'] }));
+  assert.ok(action.kind === 'click' && action.control.test('Save then close'));
+});
