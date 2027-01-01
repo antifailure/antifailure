@@ -1315,12 +1315,13 @@ export class Session {
         name: nameOf(field), type: field.type, filled: field.filled, required: field.required,
       }));
 
-    type Interactive = Required<Pick<Snapshot, 'controls' | 'submissions' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'navigation'>>;
+    type Interactive = Required<Pick<Snapshot, 'controls' | 'submissions' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'navigation' | 'recoveryLinks'>>;
     const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads }, pressable: string) => {
       const out: string[] = [];
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
       const navigation: { name: string; path: string }[] = [];
+      const links = new Map<string, string>();
       const also = new Map<string, string[]>();
       let unnamed = 0;
       const add = (el: Element) => {
@@ -1334,6 +1335,10 @@ export class Session {
           return;
         }
         if (name.length >= 60) return;
+        const key = name.toLowerCase();
+        const link = el instanceof HTMLAnchorElement && el.origin === location.origin &&
+          !el.hasAttribute('download') && !links.has(key);
+        links.set(key, link ? name : '');
         if (!out.includes(name)) out.push(name);
         else ambiguous.add(name);
         if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
@@ -1393,8 +1398,8 @@ export class Session {
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
       // From entries, because a control may be called "__proto__".
-      return { controls: out, submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, navigation, also: Object.fromEntries(also) };
-    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], navigation: [], also: {} }));
+      return { controls: out, recoveryLinks: [...links.values()].filter(Boolean), submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, navigation, also: Object.fromEntries(also) };
+    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], navigation: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known
@@ -1409,6 +1414,7 @@ export class Session {
       title: await pw.title().catch(unlessSilent('')),
       fields,
       controls: interactive.controls,
+      ...((this.#lastStatus ?? 0) >= 500 ? { recoveryLinks: interactive.recoveryLinks } : {}),
       submissions: Object.fromEntries(Object.entries(interactive.submissions).map(([name, target]) =>
         [name, createHash('sha256').update(target).digest('hex')])),
       ...(interactive.ambiguous.length ? { ambiguous: interactive.ambiguous } : {}),

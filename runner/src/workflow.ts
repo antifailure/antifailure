@@ -100,6 +100,7 @@ export interface Snapshot {
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
   /** Names shared by multiple visible controls in a deduplicated menu. */
+  readonly recoveryLinks?: readonly string[];
   readonly ambiguous?: readonly string[];
   /** Fingerprints of the declared method and destination of visible submitters. */
   readonly submissions?: Readonly<Record<string, string>>;
