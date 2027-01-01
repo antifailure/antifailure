@@ -23,7 +23,7 @@ class FeaturePaths(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)
             project = home / "settings"
-            shutil.copytree(TOOLS / "testdata/settings", project)
+            shutil.copytree(TOOLS / "internal/testdata/settings", project)
 
             def git(*args):
                 subprocess.run(["git", *args], cwd=project, check=True)

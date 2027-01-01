@@ -1198,3 +1198,58 @@ test('an old error cannot turn the step limit into an app failure', async () => 
   assert.equal(result!.outcome.cause, 'budget-exhausted');
   assert.deepEqual(surface.acted, ['click ^Review basket$']);
 });
+
+test('payment history can contain a past decline', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], text: 'Unexpected error.' }),
+    screen({ controls: [], text: 'Payment history\nYesterday: Payment declined' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'review', description: 'Review basket', expect: ['"Payment history"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'succeeded');
+});
+
+test('an existing banner cannot mask a new connection failure', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], text: 'Unexpected error.' }),
+    screen({ controls: [], text: 'Unexpected error.\nCould not reach the server.' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'review', description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'expectation-not-met');
+});
+
+test('an expected decline cannot excuse a separate outage', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], text: 'Unexpected error.' }),
+    screen({ controls: [], text: 'Payment declined.\nCould not reach the server.' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'review', description: 'Review basket then Finalize purchase.', expect: ['"Payment declined"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'expectation-not-met');
+});
+
+for (const next of ['Finalize purchase', 'Retry']) {
+  test(`only an explicitly named retry can clear an intermediate error: ${next}`, async () => {
+    const surface = scripted([
+      screen({ controls: ['Review basket'] }),
+      screen({ controls: [next], text: 'Could not reach the server.' }),
+      screen({ text: 'Order completed' }),
+    ]);
+    const [result] = await runDesktop({
+      app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+      workflows: [{ name: 'order', description: `Review basket then ${next}.`, expect: ['"Order completed"'] }],
+    });
+    assert.equal(result!.outcome.cause, next === 'Retry' ? 'succeeded' : 'expectation-not-met');
+    assert.equal(surface.acted.length, next === 'Retry' ? 2 : 1);
+  });
+}

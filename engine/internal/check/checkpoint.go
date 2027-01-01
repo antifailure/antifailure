@@ -19,26 +19,31 @@ type savedPrefix struct {
 }
 
 type checkpoint struct {
-	dir   string
-	entry cacheEntry
-	key   []byte
-	saved []savedPrefix
+	dir       string
+	entry     cacheEntry
+	key       []byte
+	saved     []savedPrefix
+	persisted bool
 }
 
-func (r *Runner) checkpoint(s Spec, files []inputFile) *checkpoint {
+func (r *Runner) checkpoint(s Spec, files []inputFile, decision string) *checkpoint {
 	if !r.ReadCache || r.NoCache || !r.cacheOn() || len(s.Inputs) == 0 || s.Service != "" || s.Image != "" || r.envRefusal(s) != "" {
 		return nil
 	}
 	key := cacheKey(s, files, "journey-bfs-v3", r.envPrints(s))
+	name := s.Name
+	if decision != "" {
+		name = "decision:" + decision + ":" + name
+	}
 	c := &checkpoint{
 		dir:   filepath.Join(r.CacheDir, "journey-v1"),
-		entry: cacheEntry{V: cacheVersion, Name: s.Name, Repo: r.RepoID, Key: key, At: r.now()},
+		entry: cacheEntry{V: cacheVersion, Name: name, Repo: r.RepoID, Key: key, At: r.now()},
 		key:   r.CacheKey,
 	}
 	if ensurePrivateDir(c.dir) != nil {
 		return nil
 	}
-	old, status := readEntry(c.dir, s.Name, r.RepoID, r.CacheKey)
+	old, status := readEntry(c.dir, name, r.RepoID, r.CacheKey)
 	if status == entryHit && old.Key == key && json.Unmarshal([]byte(old.Prefixes), &c.saved) == nil && len(c.saved) <= maxJourneyPrefixes {
 		for _, prefix := range c.saved {
 			if !prefix.Result.valid() {
@@ -49,6 +54,7 @@ func (r *Runner) checkpoint(s Spec, files []inputFile) *checkpoint {
 	} else {
 		c.saved = nil
 	}
+	c.persisted = len(c.saved) > 0
 	return c
 }
 
@@ -76,7 +82,9 @@ func (c *checkpoint) save(index int, path []string, o observation, deliveries []
 		return
 	}
 	c.entry.Prefixes = string(data)
-	_ = writeEntry(c.dir, c.entry, c.key)
+	if writeEntry(c.dir, c.entry, c.key) == nil {
+		c.persisted = true
+	}
 }
 
 func (c *checkpoint) clear() {

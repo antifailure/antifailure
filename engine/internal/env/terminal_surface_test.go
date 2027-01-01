@@ -43,6 +43,14 @@ func aDeployWorkflow() schema.TerminalWorkflow {
 	}
 }
 
+func TestTerminalDocsFollowControls(t *testing.T) {
+	w := schema.TerminalWorkflow{Name: "reader", Control: "Open", FollowControls: []string{"Contents", "Index"}}
+	docs := orchestratorFor(t, t.TempDir(), terminalManifest(w)).terminalDocs(nil)
+	body, err := json.Marshal(docs)
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"followControls":["Contents","Index"]`)
+}
+
 func TestTerminalDocs_TheManifestReachesTheRunnerWholeAndUnderTheNamesItReads(t *testing.T) {
 	o := orchestratorFor(t, t.TempDir(), terminalManifest(aDeployWorkflow()))
 	docs := o.terminalDocs(nil)

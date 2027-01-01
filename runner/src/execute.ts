@@ -14,7 +14,7 @@ import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import { environmentGone, type RefusedRequest } from './gate.ts';
 import {
-  DeterministicPlanner, pendingPlatformLabel, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
+  DeterministicPlanner, pendingPlatformLabel, newPlatformError, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
 import { ExpectationReader, contradiction, openQuestions, proof, type Reading } from './expect.ts';
@@ -915,9 +915,9 @@ export function interruptedSequence(
 ): AttemptResult | undefined {
   const pending = pendingPlatformLabel(workflow, snapshot, history);
   if ((snapshot.status ?? 0) >= 400) return finalJudgement(workflow, snapshot, '', taken);
-  const error = failureSentence(snapshot.text);
-  if (error && !opening.text.includes(error) && history.some(a => a.kind === 'click')
-      && !workflow.expect.some(expectsFailure) && (pending || judgeAll(workflow.expect, snapshot.text) === 'met')) {
+  if (history.some(a => a.kind === 'click')
+      && (pending || judgeAll(workflow.expect, snapshot.text) === 'met')
+      && newPlatformError(workflow, snapshot, opening)) {
     return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
   }
   if (!pending) return undefined;
