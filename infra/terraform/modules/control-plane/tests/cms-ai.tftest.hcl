@@ -69,3 +69,28 @@ run "self_hosted_without_a_key_has_no_ai_env" {
     error_message = "The optional AI key must not be set to an empty value."
   }
 }
+
+run "partial_workflow_model_is_rejected" {
+  command = plan
+  variables {
+    azure_openai_endpoint = "https://example.openai.azure.com"
+  }
+  expect_failures = [azurerm_container_app.this]
+}
+
+run "workflow_model_uses_a_vault_reference" {
+  command = plan
+  variables {
+    azure_openai_endpoint    = "https://example.openai.azure.com"
+    azure_openai_deployment  = "workflow"
+    azure_openai_secret_name = "workflow-key"
+    workflow_daily_limit     = "30"
+  }
+  assert {
+    condition = one([
+      for env in azurerm_container_app.this.template[0].container[0].env : env.secret_name
+      if env.name == "AF_AZURE_OPENAI_KEY"
+    ]) == "workflow-key"
+    error_message = "The workflow key must be a secret reference."
+  }
+}
