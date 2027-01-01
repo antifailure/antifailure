@@ -28,3 +28,6 @@ checks:
     args: [/app/app.py, --af-journey-v1]
 policy:
   must_happen: fail
+
+ui: {enabled: false}
+load: {enabled: false}

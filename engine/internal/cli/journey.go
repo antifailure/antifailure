@@ -139,7 +139,7 @@ func (t runTree) executeChecks(ctx context.Context, o copyTarget, root string, o
 			plan.Priority = affectedJourneys(profile, t.manifest, strings.TrimRight(string(prefix), "\r\n"))
 		}
 		if len(plan.Priority) == 0 {
-			t.choose("Run all journeys", "the diff cannot isolate the affected consumers")
+			t.choose("Run all journeys", "no declared input, feature or service identified a narrower starting point, so run every declared journey in order")
 		} else {
 			t.choose("Start with "+strings.Join(plan.Priority, ", "), "the change reaches these features, inputs or dependent services and other journeys may consume their results")
 		}
