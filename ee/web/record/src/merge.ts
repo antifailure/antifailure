@@ -163,7 +163,7 @@ function refused(c: Context, status: 400 | 402 | 403 | 404 | 409 | 500, detail: 
   return c.json({ error: detail, detail }, status)
 }
 
-async function reviewFacts(
+export async function reviewFacts(
   c: Context, pool: Pool, caller: RouteCaller, lifecycle: LifecycleDeps | null, input: Record<string, unknown>,
 ) {
   const id = c.req.param('id')
@@ -199,7 +199,7 @@ async function reviewFacts(
     if (now.base.ref !== baseRef) return refused(c, 409, changedTarget)
     const pushers = await lifecycle.api.pushers(
       installation, pr.head_repository, pr.head_ref, headSha, now.createdAt ?? null)
-    return { id, note, login: pr.account_login, repositoryId: pr.repository_id,
+    return { id, note, login: pr.account_login, repositoryId: pr.repository_id, repository: pr.full_name, number: pr.number,
       facts: { headSha, baseRef, attempt, authorId: now.authorId ?? null, pushers } }
   } catch {
     return refused(c, 409, unavailable)

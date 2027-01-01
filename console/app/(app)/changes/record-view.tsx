@@ -114,16 +114,24 @@ function Run({ run, earlier = false }: { run: Commit; earlier?: boolean }) {
 }
 
 function Approve({ change, reload }: { change: ChangeRecord; reload: () => void }) {
+  if (!change.canApprove) {
+    if (change.reason) return <p>{change.reason}</p>;
+    return change.pr.approvals.length ? null : <p>No approval was recorded.</p>;
+  }
+
+  return <ApprovalForm target={change.pr} onSaved={reload} />;
+}
+
+export function ApprovalForm({ target, onSaved }: {
+  target: Pick<ChangeRecord["pr"], "id" | "headSha" | "baseRef" | "attempt">;
+  onSaved: () => void;
+}) {
   const csrf = useSessionContext().data?.csrfToken;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
-  const { id, headSha, baseRef, attempt } = change.pr;
-  if (!change.canApprove) {
-    if (change.reason) return <p>{change.reason}</p>;
-    return change.pr.approvals.length ? null : <p>No approval was recorded.</p>;
-  }
+  const { id, headSha, baseRef, attempt } = target;
 
   async function approve() {
     if (!csrf || busy) return;
@@ -134,7 +142,7 @@ function Approve({ change, reload }: { change: ChangeRecord; reload: () => void 
         method: "POST", csrf, body: { headSha, baseRef, attempt, note: note.trim() || null },
       });
       setOpen(false);
-      reload();
+      onSaved();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not save approval. Try again.");
     } finally {
