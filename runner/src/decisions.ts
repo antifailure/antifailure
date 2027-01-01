@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { looksMinted, reduceURL } from './observe.ts';
-import { anchored, answerFor, meetsAll, namedControls, quotedParts, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
+import { anchored, answerFor, meetsAll, namedControls, quotedParts, uniqueControl, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
 
 // Local to one workflow and agent. Keep neither page text nor answers. A
 // retry can repeat a choice, never a typed identity or a previous verdict.
@@ -107,6 +107,34 @@ function decided(task: Workflow, page: Snapshot, action: Action, named: readonly
   }
 }
 
+type Link = { name: string; path: string };
+
+// Only the operator can authorize a link. Neither task prose nor a recorded
+// event can add a destination. Invalid settings must not enable a fallback.
+export function approvedLinks(raw: string | undefined, task: Workflow): Link[] | undefined {
+  if (raw === undefined) return undefined;
+  try {
+    const settings = JSON.parse(raw);
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return [];
+    if (!Object.hasOwn(settings, task.name)) return undefined;
+    const links: unknown = settings[task.name];
+    if (!Array.isArray(links) || links.length > 32) return [];
+    const seen = new Set<string>();
+    const result: Link[] = [];
+    for (const entry of links) {
+      const { name, path } = entry;
+      if (Object.keys(entry).length !== 2 || typeof name !== 'string' || !name.trim() || name.length >= 60 ||
+          typeof path !== 'string' || !/^\/[a-z/-]{1,80}$/.test(path) || path.startsWith('//') ||
+          seen.has(name.toLowerCase())) return [];
+      seen.add(name.toLowerCase());
+      result.push({ name, path });
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
 // Keep comparison data separate from the report, which can quote the page.
 // A saved event can veto a choice, but cannot supply an action or an answer.
 export class DecisionPath {
@@ -132,6 +160,41 @@ export class DecisionPath {
 
   constructor(expected?: readonly string[]) {
     this.#expected = expected;
+  }
+
+  get expectsAdvice(): boolean {
+    if (!this.#expected) return false;
+    for (let i = this.#events.length; i < this.#expected.length; i++) {
+      const event = this.#expected[i]!;
+      if (event.startsWith('task ')) break;
+      if (event.startsWith('click advised ')) return true;
+    }
+    return false;
+  }
+
+  async advisedLink(
+    task: Workflow, page: Snapshot, links: Link[], ask: (names: string[]) => Promise<string | undefined>, required?: RegExp,
+  ): Promise<Link | undefined> {
+    this.#flush();
+    if (this.different || !links.length || (page.status ?? 200) >= 400 ||
+        /\b(?:not|never|without|avoid|skip|except|\w+n['’]t)\b/i.test(task.description)) return;
+    const offered = links.filter(({ name, path }) =>
+      (!required || required.test(name)) && uniqueControl(page, anchored(name)) &&
+      page.controls.includes(name) && !page.submits.includes(name) &&
+      page.navigation?.some(link => link.name === name && link.path === path));
+    if (!offered.length) return;
+    const event = (link: Link) => 'click advised ' + fingerprint(JSON.stringify([
+      task.name, task.description, task.expect, task.persona, task.personas, links, offered, link,
+    ]));
+    let choice: Link | undefined;
+    if (this.#expected) {
+      const expected = this.#expected[this.#events.length];
+      choice = offered.find(link => event(link) === expected);
+    } else {
+      const target = await ask(offered.map(link => link.name));
+      choice = offered.find(link => link.name === target);
+    }
+    return choice && this.#note(event(choice)) ? choice : undefined;
   }
 
   #note(event: string, legacy?: string): boolean {

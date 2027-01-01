@@ -238,6 +238,13 @@ async function main(): Promise<number> {
 
   const job: Job = {
     ...(path ? { path } : {}),
+    ...(path && process.env.AF_DECISION_LINKS !== undefined ? {
+      advice: {
+        approvals: process.env.AF_DECISION_LINKS,
+        model: doc.decisions?.expected === undefined && !process.env.AF_MODEL_CASSETTE
+          ? fromEnvironment(process.env) : undefined,
+      },
+    } : {}),
     baseURL: doc.base_url,
     artifacts: doc.artifacts,
     workflows,

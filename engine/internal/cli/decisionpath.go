@@ -60,7 +60,7 @@ var browserEvent = regexp.MustCompile("^(task " + digest + " attempt [12]|open "
 	"|(platform( (goal|choice|result|setup|appium-unavailable|missing-control))?|goal|screen|discover (click|goto|fill)) " + digest +
 	"|fill (workflow-answer|known-field|required-field) " + digest +
 	"|check (required-radio|required-option|required-box) " + digest +
-	"|click (submit-form|named-control|progress-control|retry) " + digest +
+	"|click (submit-form|named-control|progress-control|retry|advised) " + digest +
 	"|done expectation-met|stuck (no-control|server-error|unchanged-form))$")
 
 func validBrowser(events []string) bool {

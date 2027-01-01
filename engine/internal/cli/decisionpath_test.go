@@ -108,6 +108,8 @@ func TestDecisionFileSameScreenMissingWrite(t *testing.T) {
 }
 
 func TestDecisionFileBounds(t *testing.T) {
+	require.True(t, validBrowser([]string{"task " + pathID("a") + " attempt 1", "click advised " + pathID("b")}))
+	require.False(t, validBrowser([]string{"task " + pathID("a") + " attempt 1", "click advised Private label"}))
 	require.False(t, validBrowser(nil))
 	require.False(t, validBrowser(make([]string, 2049)))
 	require.False(t, validBrowser([]string{"task " + pathID("a") + " attempt 1", "click private " + pathID("b")}))
