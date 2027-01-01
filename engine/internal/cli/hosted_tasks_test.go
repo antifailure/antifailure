@@ -148,3 +148,10 @@ func TestHostedTasksLeaveClaimedWorkloadsAlone(t *testing.T) {
 	require.Nil(t, opts.Check)
 	require.Empty(t, plan.Scope)
 }
+
+func TestHostedScopesHaveSeparateAlerts(t *testing.T) {
+	named := taskScopeLabel("named tasks", []string{"build"})
+	require.NotEqual(t, taskScopeLabel("app", nil), named)
+	require.NotEqual(t, taskScopeLabel("named tasks", []string{"lint"}), named)
+	require.NotEqual(t, taskScopeLabel("feature:pay", nil), taskScopeLabel("feature:profile", nil))
+}
