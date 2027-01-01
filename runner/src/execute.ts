@@ -860,6 +860,9 @@ async function attemptOnce(
       case 'done':
         if (!planner.read && (snapshot.status ?? 0) < 400) return { cause: 'succeeded', detail: action.why, taken };
       case 'stuck':
+        if (action.kind === 'stuck' && action.missingControl && (snapshot.status ?? 0) < 400) {
+          return { cause: 'runner-failure', detail: action.why, taken };
+        }
         return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
       case 'fill':
         job.complete?.typed?.(action.value);

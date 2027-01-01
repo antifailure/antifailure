@@ -570,3 +570,16 @@ test('an explicit pickup instruction wins over Place order on a full menu', asyn
     assert.doesNotMatch('Place order', action.control);
   }
 });
+
+test('missing or ambiguous opening choices cannot fall through to checkout', async () => {
+  for (const labels of [[], ['Choose pickup', 'Choose pickup']]) {
+    const controls = ['Add another', 'Apply coupon', ...labels, 'Place order', 'Cancel order'];
+    const action = await next({
+      ...review,
+      description: 'Press Choose pickup. Confirm the delivery method shown on the receipt.',
+      expect: ['"Delivery: pickup"'],
+    }, page({ controls, submits: controls }));
+    assert.equal(action.kind, 'stuck');
+    if (action.kind === 'stuck') assert.equal(action.missingControl, true);
+  }
+});

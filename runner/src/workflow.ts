@@ -80,7 +80,7 @@ export type Action = { readonly reason?: string } & (
   | { readonly kind: 'click'; readonly control: RegExp; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
-  | { readonly kind: 'stuck'; readonly why: string });
+  | { readonly kind: 'stuck'; readonly why: string; readonly missingControl?: boolean });
 
 /** What the page looks like right now, in the terms a decision is made in. */
 export interface Snapshot {
@@ -274,6 +274,20 @@ export class DeterministicPlanner implements Planner {
     workflow: Workflow, snapshot: Snapshot, history: readonly Action[],
     pendingPress = false,
   ): Promise<Action> {
+    // An opening imperative names the first action. Never substitute a
+    // different form or let a receipt on the opening page stand in for it.
+    const target = /^(?:press|click|tap)\s+([^.!?\n]+)(?:[.!?]|$)/i.exec(workflow.description.trim())?.[1]
+      ?.trim().replace(/^["']|["']$/g, '');
+    if (target && history.length === 0) {
+      const choice = goalChoice(target, snapshot, history);
+      if (!choice) {
+        return {
+          kind: 'stuck', reason: 'no-control', missingControl: true,
+          why: 'The requested opening control is missing or ambiguous. Check the label and availability.',
+        };
+      }
+      return { ...choice, reason: 'named-control' };
+    }
     if (!pendingPress && meetsAll(workflow.expect, snapshot.text)) {
       return { kind: 'done', reason: 'expectation-met', why: found(workflow.expect) };
     }
@@ -428,14 +442,9 @@ export class DeterministicPlanner implements Planner {
     // click that a modal dialog intercepts, and the whole workflow blocks on
     // the ten second timeout it takes to say so.
     const named = namedControls(workflow, snapshot).find((c) => pressedBefore(c) < 1);
-    // An explicit instruction targets the named menu option even when
-    // another button looks like a generic way to advance.
-    const requested = named && new RegExp(
-      `\\b(?:press|click|tap)\\s+["']?${named.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`, 'i',
-    ).test(workflow.description) ? named : undefined;
     const control = answeredSomething
       ? (submit ?? (submits.length > 0 ? undefined : (known ?? named)))
-      : (requested ?? known ?? named ?? submit);
+      : (known ?? named ?? submit);
     if (control) {
       return {
         kind: 'click',
