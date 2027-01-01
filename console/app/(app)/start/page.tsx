@@ -7,6 +7,8 @@ import { mutate, query, useApi, type ApiError } from "@/lib/api";
 import { may } from "@/lib/roles";
 import { useStartChoice } from "@/lib/start-choice";
 import { useSetup } from "@/lib/onboarding-state";
+import { teamResult, type TeamRun, type Finding } from "@/lib/first-result";
+import { useInterval } from "@/components/load/polling";
 import { OPTIONS, guideFor, type Guide, type Path } from "@/lib/start";
 import { describeSetup, stillConnecting, toMerge, type RepositorySetup } from "@/lib/setup";
 import {
@@ -737,6 +739,56 @@ const LEDES: Record<Step, string> = {
   benefits: "Antifailure runs without an account. Reporting here adds these.",
 };
 
+function FirstResult({ orgId, installUrl, watching }: {
+  orgId: string;
+  installUrl?: string;
+  watching: boolean;
+}) {
+  const recent = useApi(async () => {
+    const { runs } = await query<{ runs: TeamRun[] }>("runs.recent", { limit: 50 });
+    return { result: teamResult(runs), empty: runs.length === 0 };
+  }, [orgId]);
+  const result = recent.data?.result;
+  const runId = result?.failed ? result.run.id : null;
+  const details = useApi(async () => {
+    if (!runId) return null;
+    const rows = await query<Finding[]>("runs.verdicts", { runId });
+    return rows.find((row) => row.value === "fail") ?? null;
+  }, [orgId, runId]);
+  const finding = details.data;
+  useInterval(watching && recent.status === "ready" && !result && !recent.refreshing, 15000, recent.reload);
+
+  if (recent.status === "loading") return null;
+  return (
+    <section aria-live="polite" className="mt-5 space-y-3 rounded-lg border border-rule bg-card p-4 text-[13px] leading-5 text-ink [overflow-wrap:anywhere]">
+      {result ? (
+        <>
+          <p className="font-medium">{result.failed ? "A check failed" : "Recent result"}: {result.label}</p>
+          {finding ? <p>{finding.workflow}: {finding.summary?.trim() || "This task failed."}</p> : null}
+          <LinkButton href={result.href}>{result.failed ? "See what failed" : "Open result"}</LinkButton>
+        </>
+      ) : recent.status === "error" || recent.refreshError ? (
+        <>
+          <p>We couldn’t load your team’s results.</p>
+          <Button variant="secondary" onClick={recent.reload}>Try again</Button>
+        </>
+      ) : !watching && recent.data?.empty && installUrl ? (
+        <>
+          <p>Check a pull request on your current plan. The GitHub App needs write access to propose a workflow. Review and merge it, then open a pull request to run the check.</p>
+          <LinkButton href={installUrl}><GitHubMark />Connect GitHub</LinkButton>
+        </>
+      ) : (
+        <>
+          <p>{recent.data?.empty
+            ? "No runs yet. Your first result will appear here after a check finishes."
+            : "No results in the last 50 runs. Open Runs to see which checks are still running or stopped early."}</p>
+          <LinkButton href="/runs" variant="secondary">Open Runs</LinkButton>
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function StartPage() {
   const router = useRouter();
   const session = useSessionContext();
@@ -950,6 +1002,9 @@ export default function StartPage() {
               >
                 {STEP_TITLES[step]}
               </h1>
+              {orgId && (step === "uses" || (step === "setup" && setup.uses.includes("ci"))) ? (
+                <FirstResult orgId={orgId} installUrl={me?.githubAppInstallUrl} watching={step === "setup"} />
+              ) : null}
               <p className="mt-3 max-w-[60ch] text-[13.5px] leading-6 text-muted">{LEDES[step]}</p>
 
               <div className="mt-7">{body}</div>
