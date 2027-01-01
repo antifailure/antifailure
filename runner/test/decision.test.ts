@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { cart, checkout } from '../src/checkout.ts';
+import { compare, executePath, generate } from '../src/decision.ts';
+
+test('the same seed selects the same distinct leaves without replacement', () => {
+  const sample = generate(cart, checkout, 'checkout', 100);
+  assert.equal(sample.possible, 1524);
+  assert.equal(sample.paths.length, 100);
+  const pilot = generate(cart, checkout, 'checkout', 1000);
+  assert.deepEqual(sample.paths, pilot.paths.slice(0, 100));
+  assert.equal(new Set(pilot.paths.map(path => JSON.stringify(path.steps))).size, 1000);
+  for (const path of pilot.paths) {
+    const last = path.steps.at(-1)!.expected;
+    assert.equal(checkout(last).length, 0);
+    assert.ok(last.attempts <= 7);
+    assert.deepEqual(last.orders, last.screen === 'Cancelled' ? [] : [last.quantity]);
+  }
+  assert.throws(() => generate(cart, checkout, 'x', 1001), /1000/);
+  assert.throws(() => generate(cart, last => [{ choice: { action: 'loop' }, expected: last }], 'x', 1), /32/);
+});
+
+const buy = checkout(cart)[0]!;
+const pay = checkout(buy.expected);
+const approved = pay.find(b => b.choice.reply === 'Approved')!;
+const waiting = pay.find(b => b.choice.reply === 'Late reply')!;
+const path = { id: 0, steps: [buy, approved] };
+
+test('a late reply permits checking the order, not paying twice', async () => {
+  assert.deepEqual(checkout(waiting.expected).map(b => b.choice.action), ['Check status']);
+  const steps = [buy, waiting, approved];
+  let index = 0;
+  await assert.rejects(executePath({ ...path, steps }, cart, checkout, async choice => ({
+    action: choice.action, result: steps[index++]!.expected,
+  })), /last result/);
+  assert.equal(index, 2);
+});
+
+test('confirmation with duplicate orders fails the database check', async () => {
+  const trace = await executePath(path, cart, checkout, async choice => ({
+    action: choice.action,
+    result: choice.reply ? { ...approved.expected, orders: [1, 1] } : buy.expected,
+  }));
+  assert.equal(trace.outcome, 'failed');
+  assert.deepEqual(trace.steps[1]!.checks, { action: true, screen: true, database: false });
+});
+
+test('a wrong screen stops execution before payment', async () => {
+  const trace = await executePath(path, cart, checkout, async choice => ({
+    action: choice.action, result: { ...buy.expected, screen: 'Missing cart' },
+  }));
+  assert.equal(trace.steps.length, 1);
+  assert.equal(trace.steps[0]!.checks.screen, false);
+  assert.equal(trace.outcome, 'failed');
+});
+
+test('replay detects action, intermediate state and outcome drift independently', async () => {
+  const trace = await executePath(path, cart, checkout, async choice => ({
+    action: choice.action, result: choice.reply ? approved.expected : buy.expected,
+  }));
+  const copy = structuredClone(trace);
+  assert.deepEqual(compare(trace, copy), { actions: true, states: true, outcome: true });
+  copy.steps[0]!.result.quantity++;
+  assert.deepEqual(compare(trace, copy), { actions: true, states: false, outcome: true });
+  copy.steps[0]!.action = 'Buy 2';
+  copy.outcome = 'Cancelled';
+  assert.deepEqual(compare(trace, copy), { actions: false, states: false, outcome: false });
+});
