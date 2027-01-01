@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -21,7 +22,12 @@ func (p CompletedPath) Valid() bool {
 		return false
 	}
 	for _, a := range p.Actions {
-		if !slices.Contains(orderedActions, a) {
+		if slices.Contains(orderedActions, a) {
+			continue
+		}
+		// Contention generates turns from the permitted actors at runtime.
+		id, err := strconv.ParseUint(strings.TrimPrefix(a, "actor-"), 10, 16)
+		if err != nil || id == 0 || a != actorTurn(uint16(id)) {
 			return false
 		}
 	}
