@@ -11,6 +11,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
@@ -24,7 +26,7 @@ public class MainActivity extends Activity {
             order.setAllCaps(false);
             order.setOnClickListener(button -> {
                 button.setEnabled(false);
-                new Thread(this::submit).start();
+                submit();
             });
             setContentView(order);
         });
@@ -36,25 +38,31 @@ public class MainActivity extends Activity {
     }
 
     private void submit() {
-        try {
+        FutureTask<Void> post = new FutureTask<>(() -> {
             if (!mode("missing")) {
                 request("/ready", null);
                 request("/orders", mode("wrong") ? "sku=demo-blue" : "sku=demo-red");
                 if (mode("duplicate")) request("/orders", "sku=demo-red");
             }
+            return null;
+        });
+        new Thread(post).start();
+        // Keep this local fixture's tap and receipt one UI update. The driver
+        // reads the screen immediately after a tap, before asynchronous work settles.
+        try {
+            post.get(1, TimeUnit.SECONDS);
             // Deliberately show the same receipt even when the order was never sent.
             show("Order received");
-        } catch (IOException e) {
+        } catch (Exception e) {
+            post.cancel(true);
             show("Could not reach the test shop");
         }
     }
 
     private void show(String message) {
-        runOnUiThread(() -> {
-            TextView receipt = new TextView(this);
-            receipt.setText(message);
-            setContentView(receipt);
-        });
+        TextView receipt = new TextView(this);
+        receipt.setText(message);
+        setContentView(receipt);
     }
 
     private void request(String path, String body) throws IOException {
