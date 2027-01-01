@@ -69,6 +69,7 @@ var moduleDirs = []moduleDir{
 	{dir: "engine", shipped: true, why: "the engine that ships, and the module the release notes make a claim about"},
 	{dir: "ee/engine", shipped: true, why: "the enterprise engine, which ships too and whose packages nothing promises"},
 	{dir: "tools", shipped: false, why: "never published and never imported, by its own go.mod. It holds the gates rather than the product"},
+	{dir: "examples/android-orders", shipped: false, why: "a disposable shop for the Android example, outside the workspace and never shipped"},
 	{dir: "examples/go-api", shipped: false, why: "an example somebody copies, deliberately outside the workspace so its dependencies stay out of the engine's graph"},
 }
 
