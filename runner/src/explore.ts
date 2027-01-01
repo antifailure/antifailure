@@ -544,7 +544,7 @@ export class Explorer {
       return { kind: 'fill', field: field.name, value };
     }
 
-    const candidates = this.#candidates(url);
+    const candidates = this.#candidates(url).filter(control => snapshot.controls.includes(control));
     if (candidates.length > 0) {
       const control = this.#choose(candidates);
       this.#pressed.add(`${url}|${control}`);
