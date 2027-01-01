@@ -358,7 +358,9 @@ func explainSettings(m *schema.Manifest, width, gut int) string {
 				how = fmt.Sprintf("on a %d by %d screen", w.Screen.Rows, w.Screen.Cols)
 				if w.Control != "" {
 					how += ", discover menu choice"
-					if len(w.AlternativeControls) > 0 {
+					if w.NestedControls != nil {
+						how += fmt.Sprintf(", try %d approved paths separately", len(w.AlternativeControls)+len(w.NestedControls.Controls))
+					} else if len(w.AlternativeControls) > 0 {
 						how += fmt.Sprintf(", try %d choices separately", 1+len(w.AlternativeControls))
 					}
 					if len(w.FollowControls) > 0 {

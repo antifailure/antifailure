@@ -600,7 +600,7 @@ test('Android alternatives refuse a phone or an existing installation without a 
   await assert.rejects(disposableAndroidPlatform({ ...target, serial: 'phone', app: 'test.apk' }), /emulator/);
   await assert.rejects(disposableAndroidPlatform({ ...target, appPackage: 'other.app', app: 'test.apk' }), /test APK/);
   assert.throws(() => androidPlatform(target).capabilities({
-    ordinal: 1, count: 2, label: 'Pickup', resolve: () => undefined,
+    ordinal: 1, count: 2, menuSize: 2, label: 'Pickup', resolve: () => undefined,
   }), /disposable/);
 });
 

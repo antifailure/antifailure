@@ -448,3 +448,15 @@ func TestOpeningChoicesRequireEvidenceForEveryPass(t *testing.T) {
 	job.ChoiceService = "none"
 	require.True(t, job.coveredChoices(results, nil, 0))
 }
+
+func TestNestedPassNeedsEveryPathAndCopy(t *testing.T) {
+	job := runnerJob{ChoiceService: "local-v1", Terminal: []terminalDoc{{Name: "shop", Control: "Delivery", AlternativeControls: []string{"Pickup"}, NestedControls: &schema.NestedControls{After: "Delivery", Controls: []string{"Standard", "Express"}}}}}
+	r := []WorkflowResult{{Workflow: "shop", ControlVerdicts: []string{"pass", "pass", "pass"}}}
+	r[0].Outcome.Verdict = "pass"
+	require.False(t, job.coveredChoices(r, nil, 3))
+	r[0].ControlLeaves = []ControlLeaf{{Status: "pass"}, {Status: "changed"}, {Status: "not-run"}}
+	require.False(t, job.coveredChoices(r, nil, 3))
+	r[0].ControlLeaves = []ControlLeaf{{Status: "pass"}, {Status: "pass"}, {Status: "pass"}}
+	require.False(t, job.coveredChoices(r, nil, 2))
+	require.True(t, job.coveredChoices(r, nil, 3))
+}

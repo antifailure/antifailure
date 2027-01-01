@@ -1765,6 +1765,19 @@ func (v *validator) terminalWorkflows(m *schema.Manifest) {
 		base := fmt.Sprintf("terminal_workflows[%d]", i)
 		approved := map[string]bool{w.Control: true}
 		v.alternativeControls(base, w.Name, w.Control, w.AlternativeControls, w.Expect)
+		if n := w.NestedControls; n != nil {
+			seen := map[string]bool{}
+			invalid := w.Control == "" || len(w.Expect) == 0 || len(w.Input) > 0 || len(w.FollowControls) > 0 ||
+				(w.Control != n.After && !slices.Contains(w.AlternativeControls, n.After)) ||
+				len(n.Controls) < 2 || len(n.Controls)+len(w.AlternativeControls) > 8
+			for _, label := range n.Controls {
+				invalid = invalid || strings.TrimSpace(label) == "" || seen[label]
+				seen[label] = true
+			}
+			if invalid {
+				v.add(base+".nested_controls", "A second menu needs an approved opening label and distinct choices.", "Set control and expect. Omit input and follow_controls, and approve two to eight paths in total.")
+			}
+		}
 		if len(w.AlternativeControls) > 0 && len(w.FollowControls) > 0 {
 			v.add(base+".alternative_controls", "Opening choices cannot include later menu steps.", "Omit follow_controls.")
 		}

@@ -32,7 +32,7 @@ const goal = {
 };
 
 test('simulated iOS choices cannot reinstall, skip or reuse a Simulator', () => {
-  const first: ApprovedChoice = { ordinal: 1, count: 2, label: 'Pickup', resolve: () => undefined };
+  const first: ApprovedChoice = { ordinal: 1, count: 2, menuSize: 2, label: 'Pickup', resolve: () => undefined };
   assert.throws(() => iosPlatform(target).capabilities(first), /not supported/);
   const second = { ...first, ordinal: 2, label: 'Delivery' };
   const ids = ['A', 'B'];

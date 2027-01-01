@@ -545,3 +545,8 @@ func TestApprovedChoiceReasonsKeepLabelsPrivate(t *testing.T) {
 	require.Equal(t, "Task 1 opening choice 2: fail", tree.run.Decisions[1].Action)
 	require.Equal(t, " Task 1, opening choice 1: pass. Task 1, opening choice 2: fail.", replayCoverage(&checked{Test: r}))
 }
+
+func TestNestedReplayKeepsUnrunPathsPrivate(t *testing.T) {
+	r := &env.TestReport{Results: []env.WorkflowResult{{Workflow: "private", ControlVerdicts: []string{"pass"}, ControlLeaves: []env.ControlLeaf{{Status: "pass"}, {Status: "changed"}, {Status: "not-run"}, {Status: "PrivateMarker"}}}}}
+	require.Equal(t, " Task 1, approved path 1: pass. Task 1, approved path 2: changed. Task 1, approved path 3: not-run.", replayCoverage(&checked{Test: r}))
+}

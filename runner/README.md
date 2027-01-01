@@ -52,6 +52,28 @@ For structured data, parse the file and check the intended fields. Return
 fails the choice; the latter blocks the run. The file and error text stay in
 the service.
 
+### A second terminal menu
+
+A terminal runner job can name one opening option that leads to another
+menu. Use nested_controls in a terminal manifest. For example, use
+these fields together in one terminal workflow with a screen and an
+expectation, without scripted input or `followControls`:
+
+```json
+{
+  "control": "Delivery",
+  "alternativeControls": ["Pickup"],
+  "nestedControls": { "after": "Delivery", "controls": ["Standard", "Express"] }
+}
+```
+
+This checks Delivery then Standard, Delivery then Express, and Pickup.
+Each path starts fresh under the same service rules and time limit.
+At most eight paths are allowed. Each menu must show every approved option
+exactly once with a unique key. The runner never types a saved key.
+Read `controlLeaves` for each path and its status. Replay stops at the first
+difference (`changed`); remaining paths are `not-run`, not passes.
+
 ## No build step
 
 Node runs the TypeScript directly by stripping the types. That rules out

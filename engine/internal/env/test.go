@@ -205,7 +205,13 @@ type TaskSchedule struct {
 	Rank  int `json:"rank"`
 }
 
+// ControlLeaf keeps the verdict but not the menu text in the engine report.
+type ControlLeaf struct {
+	Status string `json:"status"`
+}
+
 type WorkflowResult struct {
+	ControlLeaves   []ControlLeaf `json:"controlLeaves,omitempty"`
 	ControlVerdicts []string      `json:"controlVerdicts,omitempty"`
 	Scheduling      *TaskSchedule `json:"scheduling,omitempty"`
 	Alternatives    []string      `json:"alternatives,omitempty"`
@@ -559,14 +565,15 @@ type workflowDoc struct {
 // the program prints rather than draws, and that selects a pipe over a pseudo
 // terminal.
 type terminalDoc struct {
-	AlternativeControls []string `json:"alternativeControls,omitempty"`
-	FollowControls      []string `json:"followControls,omitempty"`
-	Control             string   `json:"control,omitempty"`
-	Name                string   `json:"name"`
-	Command             string   `json:"command"`
-	Args                []string `json:"args,omitempty"`
-	Input               []string `json:"input,omitempty"`
-	Expect              []string `json:"expect"`
+	NestedControls      *schema.NestedControls `json:"nestedControls,omitempty"`
+	AlternativeControls []string               `json:"alternativeControls,omitempty"`
+	FollowControls      []string               `json:"followControls,omitempty"`
+	Control             string                 `json:"control,omitempty"`
+	Name                string                 `json:"name"`
+	Command             string                 `json:"command"`
+	Args                []string               `json:"args,omitempty"`
+	Input               []string               `json:"input,omitempty"`
+	Expect              []string               `json:"expect"`
 	// Never is sent as written. The runner both matches it and decides how
 	// long to watch from whether it is empty, so a dropped field here would
 	// not only lose the check, it would end the watch early as well.
@@ -1248,13 +1255,23 @@ func (job runnerJob) coveredChoices(results []WorkflowResult, events []string, v
 			}
 		}
 	}
-	covered := func(name string, extra []string) bool {
-		if len(extra) == 0 {
+	covered := func(name string, count int, nested bool) bool {
+		if count == 1 && !nested {
 			return true
 		}
 		for _, r := range results {
 			if r.Workflow == name && r.Outcome.Verdict == "pass" {
-				if len(r.ControlVerdicts) != 1+len(extra) || slices.ContainsFunc(r.ControlVerdicts, func(v string) bool { return v != "pass" }) {
+				if nested {
+					if len(r.ControlLeaves) != count {
+						return false
+					}
+					for _, leaf := range r.ControlLeaves {
+						if leaf.Status != "pass" {
+							return false
+						}
+					}
+				}
+				if len(r.ControlVerdicts) != count || slices.ContainsFunc(r.ControlVerdicts, func(v string) bool { return v != "pass" }) {
 					return false
 				}
 				if job.ChoiceService != "none" {
@@ -1268,12 +1285,16 @@ func (job runnerJob) coveredChoices(results []WorkflowResult, events []string, v
 		return diverged || slices.ContainsFunc(results, func(r WorkflowResult) bool { return r.Workflow == name })
 	}
 	for _, w := range job.Workflows {
-		if !covered(w.Name, w.AlternativeControls) {
+		if !covered(w.Name, 1+len(w.AlternativeControls), false) {
 			return false
 		}
 	}
 	for _, w := range job.Terminal {
-		if !covered(w.Name, w.AlternativeControls) {
+		count := 1 + len(w.AlternativeControls)
+		if w.NestedControls != nil {
+			count += len(w.NestedControls.Controls) - 1
+		}
+		if !covered(w.Name, count, w.NestedControls != nil) {
 			return false
 		}
 	}
@@ -1488,6 +1509,7 @@ func (o *Orchestrator) terminalDocs(only []string) []terminalDoc {
 			continue
 		}
 		doc := terminalDoc{
+			NestedControls:      w.NestedControls,
 			AlternativeControls: w.AlternativeControls,
 			FollowControls:      w.FollowControls,
 			Control:             w.Control,

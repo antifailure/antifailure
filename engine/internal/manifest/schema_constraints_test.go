@@ -733,6 +733,7 @@ const defaultTuning = `{
       },
       "prune": [
         "terminal_workflows[].alternative_controls",
+        "terminal_workflows[].nested_controls",
         "terminal_workflows[].input",
         "services[].command",
         "checks[].env",
@@ -804,6 +805,8 @@ const defaultTuning = `{
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
         "terminal_workflows[].alternative_controls[]": "Delivery",
+        "terminal_workflows[].nested_controls.after": "Delivery",
+        "terminal_workflows[].nested_controls.controls": ["Standard", "Express"],
         "desktop.kind": "macos",
         "workflows[].alternative_controls[]": "Delivery",
         "workflows[].surface": "desktop",
@@ -909,6 +912,7 @@ const defaultTuning = `{
       "prune": [
         "terminal_workflows[].control",
         "terminal_workflows[].alternative_controls",
+        "terminal_workflows[].nested_controls",
         "terminal_workflows[].follow_controls",
         "services[].args",
         "checks[].env",
@@ -1000,6 +1004,7 @@ const defaultTuning = `{
       "prune": [
         "terminal_workflows[].control",
         "terminal_workflows[].alternative_controls",
+        "terminal_workflows[].nested_controls",
         "terminal_workflows[].follow_controls",
         "services[].args",
         "checks[].env",
@@ -1761,7 +1766,7 @@ func TestSchemaConstraintReport(t *testing.T) {
 //
 // 1025 is that plus auth.keep_sessions: an array, its length, and its strings with
 // theirs. All four come back ENFORCED.
-const wantConstraints = 1049
+const wantConstraints = 1062
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

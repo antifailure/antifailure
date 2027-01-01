@@ -34,7 +34,7 @@ import { closeSync, constants, openSync } from 'node:fs';
 import {
   failureSentence, firstShown, judge, judgeAll, listExpectations, meetsAll, notFound, observed, undecidedAdvice,
 } from '../workflow.ts';
-import { exploreControls, type ApprovedChoice } from '../decisions.ts';
+import { exploreControls, type ApprovedChoice, type NestedControls } from '../decisions.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { plain } from '../finish.ts';
 import { nullSink, type LiveSink } from '../live.ts';
@@ -55,6 +55,7 @@ export interface TerminalScreen {
 export interface TerminalWorkflow {
   readonly control?: string;
   readonly alternativeControls?: readonly string[];
+  readonly nestedControls?: NestedControls;
   readonly followControls?: readonly string[];
   readonly name: string;
   readonly command: string;
@@ -247,11 +248,13 @@ async function runOneTerminal(
   const changed = job.path && !job.path.platform('terminal', 'goal', workflow.name, workflow.control,
     workflow.command, workflow.args, workflow.input, workflow.screen, workflow.expect, workflow.never,
     ...(workflow.alternativeControls ? [{ alternatives: workflow.alternativeControls }] : []),
+    ...(workflow.nestedControls !== undefined ? [{ nested: workflow.nestedControls }] : []),
     ...(workflow.followControls?.length ? [[...workflow.followControls].sort()] : []));
   if (!changed) record(`Run ${invocation}`, 'spawn');
 
   const cwd = workflow.cwd ?? job.cwd;
   let controlVerdicts: WorkflowResult['controlVerdicts'];
+  let controlLeaves: WorkflowResult['controlLeaves'];
   const explore = async (alternatives: readonly string[]): Promise<Outcome> => {
     const { control, screen } = workflow;
     if (!control || !screen || !workflow.expect.length || workflow.input?.length || workflow.followControls?.length) {
@@ -262,13 +265,14 @@ async function runOneTerminal(
         record('Try opening choice: ' + choice.label, 'note');
         return driveOnAScreen({ ...workflow, control: choice.label, maxMs }, screen, cwd,
           job.env, sink, desc, record, job.hide, job.path, choice);
-      });
+      }, workflow.nestedControls);
+    if (workflow.nestedControls) controlLeaves = result.leaves;
     controlVerdicts = result.controlVerdicts;
     return result.outcome;
   };
   const outcome: Outcome = changed
     ? { cause: 'runner-failure', detail: 'The configured terminal goal changed before launch.', output: '' }
-    : workflow.alternativeControls ? await explore(workflow.alternativeControls)
+    : workflow.alternativeControls || workflow.nestedControls !== undefined ? await explore(workflow.alternativeControls ?? [])
     : workflow.screen
     ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, job.hide, job.path)
     : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record, job.hide);
@@ -283,6 +287,7 @@ async function runOneTerminal(
   sink.agent(desc, 'ended', classified.verdict);
   return {
     workflow: workflow.name,
+    ...(controlLeaves ? { controlLeaves } : {}),
     ...(controlVerdicts ? { controlVerdicts } : {}),
     // The reproduction is filled in here for the same reason the web driver
     // fills in its own: classify() cannot write one, because what a person
@@ -591,7 +596,7 @@ function menuEntries(screen: string) {
   });
 }
 
-function menuChoice(entries: ReturnType<typeof menuEntries>, allowed: ReadonlySet<string>, opening?: ApprovedChoice) {
+function menuChoice(entries: ReturnType<typeof menuEntries>, allowed: ReadonlySet<string>, opening?: Pick<ApprovedChoice, 'resolve'>) {
   if (new Set(entries.map(entry => entry.key)).size !== entries.length) return undefined;
   if (opening) return opening.resolve(entries);
   const matches = entries.filter(entry => allowed.has(entry.label));
@@ -988,6 +993,8 @@ async function driveOnAScreen(
         if (forbiddenIn() !== undefined) return 'quiet';
         if (exited) return 'exited';
         if (judgedFor !== lastDataAt) continue;
+        if (opening?.next && readyForChoice &&
+            (received !== queue.parsedBytes || JSON.stringify(menuEntries(screen.screen())) !== candidate)) continue;
         if (meetsAll(workflow.expect, evidence(screen.everything()))) {
           if (!watching) return 'quiet';
           if (lookForMenu) capture();
@@ -1014,7 +1021,8 @@ async function driveOnAScreen(
     if (workflow.control) {
       const allowed = stepsSent ? remaining : new Set([workflow.control]);
       const entries = menuEntries(screen.screen());
-      const choice = menuChoice(entries, allowed, opening);
+      const approved = stepsSent ? opening?.next : opening;
+      const choice = menuChoice(entries, allowed, approved);
       previousMenu = JSON.stringify(entries);
       if (!choice || seenMenus.has(previousMenu) || stepsSent > 32) {
         blockedMenu = true;
@@ -1023,7 +1031,7 @@ async function driveOnAScreen(
       seenMenus.add(previousMenu);
       remaining.delete(choice.label);
       entry = choice.key;
-      const others = entries.length - (opening?.count ?? 1);
+      const others = entries.length - (approved?.menuSize ?? 1);
       if (others) record(`Other menu entries outside this goal: ${others}.`, 'note');
     }
     if (entry === undefined) break;
@@ -1050,7 +1058,7 @@ async function driveOnAScreen(
     const sentAt = Date.now();
     child.write(encodeKeys(entry, screen.cursorKeys(), screen.keyProtocol()));
     stepsSent++;
-    if (!following) {
+    if (!following && !(opening?.next && stepsSent === 1)) {
       await settle(sentAt, KEY_RESPONSE_MS);
       capture();
       if (workflow.control) break;
@@ -1068,6 +1076,7 @@ async function driveOnAScreen(
     }
   }
 
+  if (opening?.next && stepsSent !== 2) blockedMenu = true;
   if (!(opening && blockedMenu) && !following && !exited && !ranOutOfTime && !path?.different) {
     // The last key may have been the one that quits. Give the program the
     // moment it needs to actually go, so a workflow that ends by quitting

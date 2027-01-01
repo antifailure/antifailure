@@ -351,6 +351,14 @@ All choices share the time budget. Restarting a program does not reset
 its files. Use only disposable programs that are safe to run repeatedly.
 Replay stops before input if the screen changes.
 
+If Delivery opens another menu, add
+`nested_controls: {after: Delivery, controls: [Standard, Express]}`.
+With Pickup first, the three paths are Pickup, Delivery then Standard,
+and Delivery then Express. Each starts a new process and service copy.
+Only one opening label may have a second menu. Allow up to eight paths
+in total. Replay marks a changed path as changed and later paths as
+not run. Run again without replay to check all paths after a repair.
+
 Chromium and Electron can also try approved opening buttons in separate
 browser sessions or profiles. A new client does not reset the server.
 For any platform, the engine must confirm there is no service or verify
@@ -360,6 +368,11 @@ state in a single synthetic file. Use the Go `choicecopy.File` handler,
 set `database.provider: none` and add `{name: AF_CHOICE_COPIES, value: local-v1}`
 to the service's `env`. Do not share it with other clients or background
 writers. The handler must read and write only the file it receives.
+The CLI requires a service. Only a standalone runner job can explicitly
+declare no service. To check what the app saved as well as what it showed,
+use `choicecopy.CheckedFile`. Its callback compares the saved bytes with
+the approved opening label, not a second menu label. A mismatch fails
+the check. Unreadable evidence blocks a pass.
 
 To follow menus in the same process, add `follow_controls: [Index, History]`
 beside `control: Contents`. This is a set of permitted labels, not a script.

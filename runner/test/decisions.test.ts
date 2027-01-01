@@ -362,3 +362,21 @@ test('a sibling pass cannot erase a failure and no choice runs past the shared b
     assert.equal(stopped.outcome.cause, invalid === labels ? 'budget-exhausted' : 'environment-incomplete');
   }
 });
+
+test('nested approvals share one limit and one deadline with the opening menu', async () => {
+  const labels = ['Delivery', 'Pickup'];
+  const never = async () => assert.fail('must not launch');
+  for (const nested of [
+    { after: 'Unknown', controls: ['A', 'B'] },
+    { after: 'Delivery', controls: ['A', 'A'] },
+    { after: 'Delivery', controls: ['A'] },
+    { after: 'Delivery', controls: [...'abcdefgh'] },
+  ]) {
+    const rejected = await exploreControls('terminal', labels, Date.now() + 5000, undefined, never, nested);
+    assert.equal(rejected.outcome.cause, 'environment-incomplete');
+  }
+  const expired = await exploreControls('terminal', labels, 0, undefined, never,
+    { after: 'Delivery', controls: ['A', 'B'] });
+  assert.equal(expired.outcome.cause, 'budget-exhausted');
+  assert.deepEqual(expired.leaves.map(leaf => leaf.status), ['blocked', 'not-run', 'not-run']);
+});

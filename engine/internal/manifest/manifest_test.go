@@ -1402,6 +1402,13 @@ terminal_workflows:
 		_, err := parse(t, minimal+invalid)
 		require.ErrorContains(t, err, "alternative_controls")
 	}
+	nested := "    nested_controls: {after: Delivery, controls: [Standard, Express]}\n"
+	paths := mustParse(t, minimal+menu+options+nested)
+	require.Contains(t, manifest.Explain(paths, 80), "try 4 approved paths separately")
+	for _, invalid := range []string{strings.Replace(nested, "Delivery", "Missing", 1), strings.Replace(nested, "Express", "Standard", 1), nested + "    follow_controls: [More]\n", strings.Replace(nested, "Standard, Express", "a,b,c,d,e,f,g", 1)} {
+		_, err := parse(t, minimal+menu+options+invalid)
+		require.ErrorContains(t, err, "nested_controls")
+	}
 	follow := menu + "    follow_controls: [Index, Contents]\n"
 	journey := mustParse(t, minimal+follow)
 	require.Equal(t, []string{"Index", "Contents"}, journey.TerminalWorkflows[0].FollowControls)

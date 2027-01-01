@@ -82,6 +82,7 @@ export interface Job {
 export interface WorkflowResult {
   readonly scheduling?: { readonly start: number; readonly rank: number };
   readonly workflow: string;
+  readonly controlLeaves?: readonly import('./decisions.ts').ControlLeaf[];
   readonly controlVerdicts?: readonly Outcome['verdict'][];
   readonly alternatives?: readonly string[];
   /** personality is the id of the personality that drove this run, absent for
@@ -1275,6 +1276,7 @@ export function finalJudgement(
 /** reproduction turns what the agent did into steps a person can follow. */
 /** RawWorkflowResult is one workflow's run before its free text is finalised. */
 export interface RawWorkflowResult {
+  readonly controlLeaves?: WorkflowResult['controlLeaves'];
   readonly controlVerdicts?: readonly Outcome['verdict'][];
   readonly scheduling?: NonNullable<WorkflowResult['scheduling']>;
   readonly alternatives?: readonly string[];
@@ -1313,6 +1315,9 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
   const observed = raw.observed;
   return {
     workflow: raw.workflow.name,
+    ...(raw.controlLeaves ? { controlLeaves: raw.controlLeaves.map(leaf => ({
+      labels: leaf.labels.map(scrub), status: leaf.status,
+    })) } : {}),
     ...(raw.controlVerdicts ? { controlVerdicts: raw.controlVerdicts } : {}),
     ...(raw.alternatives ? { alternatives: raw.alternatives.map(scrub) } : {}),
     ...(raw.personality !== undefined ? { personality: raw.personality } : {}),

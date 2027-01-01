@@ -1,9 +1,11 @@
-import { withChoiceService } from '../src/choice-service.ts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { verifiedCopies, withChoiceService } from '../src/choice-service.ts';
 import { DecisionPath } from '../src/decisions.ts';
 import { runTerminal } from '../src/drivers/terminal.ts';
 
@@ -202,4 +204,101 @@ test('opening choices require fresh, unambiguous approval and never use a saved 
   const changed = await run(menu, saved.path.events, ['Delete']);
   assert.equal(changed.keys, '');
   assert.equal(changed.path.different, true);
+});
+
+const order = `
+  const fs = require('node:fs');
+  const draw = text => console.log('\\x1b[2J\\x1b[H' + text);
+  process.stdin.setRawMode(true);
+  draw('1. Delivery\\n2. Pickup\\n9. Delete');
+  process.stdin.on('data', key => {
+    fs.appendFileSync('keys', key);
+    if (String(key) === '1') return draw(fs.readFileSync('menu', 'utf8'));
+    draw(String(key) === '4' && !fs.existsSync('fixed') ? 'Rejected' : 'Saved');
+    process.exit();
+  });
+`;
+
+function orders(t: TestContext, service = false) {
+  const cwd = mkdtempSync(join(tmpdir(), 'af-orders-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const workflow = {
+    name: 'order', command: process.execPath, args: ['-e', order],
+    control: 'Delivery', alternativeControls: ['Pickup'],
+    nestedControls: { after: 'Delivery', controls: ['Standard', 'Express'] },
+    screen: { rows: 24, cols: 80 }, expect: ['"Saved"'], maxMs: 10000,
+  };
+  const run = async (expected?: string[], menu = '3. Standard\n4. Express\n5. Cancel') => {
+    writeFileSync(join(cwd, 'keys'), '');
+    writeFileSync(join(cwd, 'menu'), menu);
+    const path = new DecisionPath(expected);
+    const [result] = await (service ? runTerminal : serviceFree)({ cwd, path, workflows: [workflow] });
+    return { path, result: result!, keys: readFileSync(join(cwd, 'keys'), 'utf8') };
+  };
+  return { run, repair: () => writeFileSync(join(cwd, 'fixed'), '') };
+}
+
+test('one order task finds a broken delivery option and replay stops at its repair', async t => {
+  const { run, repair } = orders(t);
+  const first = await run();
+  assert.equal(first.keys, '13142');
+  assert.equal(first.result.outcome.verdict, 'fail');
+  assert.match(first.result.outcome.detail, /Delivery > Express/);
+  assert.deepEqual(first.result.controlVerdicts, ['pass', 'fail', 'pass']);
+  assert.doesNotMatch(first.path.events.join(' '), /Express|Delivery|Rejected/);
+  const repeat = await run(first.path.events);
+  assert.deepEqual(repeat.path.events, first.path.events);
+  assert.equal(repeat.path.different, false);
+  repair();
+  const replay = await run(first.path.events);
+  assert.equal(replay.path.different, true);
+  assert.equal(replay.keys, '1314');
+  assert.equal(replay.result.outcome.verdict, 'blocked');
+  assert.deepEqual(replay.result.controlLeaves, [
+    { labels: ['Delivery', 'Standard'], status: 'pass' },
+    { labels: ['Delivery', 'Express'], status: 'changed' },
+    { labels: ['Pickup'], status: 'not-run' },
+  ]);
+  assert.deepEqual((await run()).result.controlVerdicts, ['pass', 'pass', 'pass']);
+});
+
+test('no second key without both unique live options and matching replay evidence', async t => {
+  const { run } = orders(t);
+  for (const menu of ['3. Standard', '3. Standard\n4. Express\n5. Express',
+    '3. Standard\n3. Express', 'Saved\n3. Standard\n4. Express']) {
+    const blocked = await run(undefined, menu);
+    assert.equal(blocked.keys, '1');
+    assert.deepEqual(blocked.result.controlLeaves?.map(leaf => leaf.status), ['blocked', 'not-run', 'not-run']);
+  }
+  const saved = await run();
+  const moved = await run(saved.path.events, '7. Standard\n4. Express');
+  assert.equal(moved.keys, '1');
+  assert.equal(moved.path.different, true);
+});
+
+test('each delivery option needs its own matching service copy before even the first key', async t => {
+  const { run } = orders(t, true);
+  const ids = new Set<string>();
+  const stages: string[] = [];
+  const server = createServer((req, res) => {
+    const id = String(req.headers['af-choice-copy']);
+    ids.add(id);
+    stages.push(req.url!.split('/').at(-1)!);
+    res.writeHead(204, {
+      'AF-Choice-Copy': id,
+      'AF-Choice-Digest': (ids.size === 1 ? 'a' : 'b').repeat(64),
+    }).end();
+  });
+  t.after(() => { server.close(); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  await withChoiceService({ base_url: 'http://127.0.0.1:' + address.port, choiceService: 'local-v1' }, async () => {
+    const stopped = await run();
+    assert.equal(stopped.keys, '13');
+    assert.deepEqual(stages, ['open', 'seal', 'open', 'seal']);
+    assert.equal(verifiedCopies(), 1);
+    assert.deepEqual(stopped.result.controlLeaves?.map(leaf => leaf.status), ['pass', 'blocked', 'not-run']);
+  });
 });
