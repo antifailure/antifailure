@@ -29712,6 +29712,12 @@ Use ` + "`" + `control` + "`" + ` in a desktop or mobile entry under ` + "`" + `
 ` + "`" + `terminal_workflows` + "`" + ` for a numbered menu. Name each choice separately
 so you can run it with ` + "`" + `--only` + "`" + `. Each task starts a fresh launch.
 
+If you used ` + "`" + `platform_goals` + "`" + `, move each entry to the corresponding list
+above and add a description. Keep the control and every existing check.
+For a terminal menu, keep the command and arguments and omit the surface.
+An advisory menu now needs an ` + "`" + `expect` + "`" + ` result. Save fresh decisions after
+adding that check.
+
 ` + "`" + "`" + "`" + `yaml
 terminal_workflows:
   - name: reader-contents
@@ -29725,7 +29731,8 @@ A terminal task requires a command and an expectation. Omit ` + "`" + `input` + 
 The driver reads the numbered menu on a fresh screen and sends the
 single digit beside the approved label. For example, it sends 3 for
 ` + "`" + `3. Contents` + "`" + `. Repeated keys or a missing or ambiguous label prevent
-selection. Use ` + "`" + `input` + "`" + ` for a longer sequence.
+selection. If the opening screen shows text listed in ` + "`" + `never` + "`" + `, the
+check fails before sending a menu key. Use ` + "`" + `input` + "`" + ` for a longer sequence.
 
 Use a local emulator and Appium for an Android run.
 
@@ -29747,6 +29754,11 @@ performs the action, a missing required result fails the task. Use
 observed results. Platform events use fingerprints in the shared
 decision file. A changed observation and a failed expectation appear
 separately in the comparison and app verdict.
+
+A receipt already on screen can satisfy the expectation after a click.
+Rewriting the same words and leaving them alone can give the same
+recording. To verify a new order, add an expected write that selects
+the order and the columns you need to compare.
 
 Keep local reports private. Local ` + "`" + `af test` + "`" + ` output, including JSON, can
 quote the full terminal or app screen and show commands for debugging.

@@ -1406,5 +1406,7 @@ platform_goals:
     control: Open
     expect: ['"Chapter list"']
 `)
-	require.ErrorContains(t, err, "platform_goals")
+	for _, guidance := range []string{"platform_goals", "control in workflows", "terminal_workflows", "add expect", "save fresh decisions"} {
+		require.ErrorContains(t, err, guidance)
+	}
 }
