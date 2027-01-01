@@ -11,6 +11,10 @@ The demo installs the browser and any missing test dependencies. Chromium clicks
 instead of one” in the output. The test passes only if the checkout report rejects
 that change.
 
+Use a clean checkout. The report names the commit that supplied the demo.
+If the demo or its code has uncommitted changes, the run stops rather than
+putting the wrong commit on a report.
+
 To try it yourself, run `sh examples/checkout/run.sh manual`. Open the printed
 local link and click **Place order** once within three minutes. The page shows
 the confirmation, then the server stops. Check the terminal for the two saved
@@ -31,6 +35,8 @@ and runs these cases five times each, with a new database each time:
 | Cancellation | Stopped before the click | Not checked | No decision |
 
 The demo uses the CLI's test provider for the app copy and migration comparison.
+The migration case checks infrastructure changes in a temporary Git project,
+not the infrastructure of the repository you ran the demo from.
 It runs the page and SQL locally, not a hosted deployment. It also compares the
 first report from each case and two saved examples (a missing confirmation and
 an unavailable database) across terminal output, JSON, the GitHub comment

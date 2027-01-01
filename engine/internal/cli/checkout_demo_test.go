@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,36 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
+func checkoutSource(t *testing.T, root string) (string, error) {
+	t.Helper()
+	head := gitOut(t, root, "rev-parse", "HEAD")
+	changes := gitOut(t, root, "status", "--porcelain", "--untracked-files=normal", "--",
+		"examples/checkout", "engine", "go.work", "runner", "console/lib", "web/apps/api/src/github")
+	if changes != "" {
+		return "", fmt.Errorf("the checkout demo has uncommitted changes. Commit them or run from a clean checkout so the report names the code you tested:\n%s", changes)
+	}
+	return head, nil
+}
+
+func TestCheckoutSource(t *testing.T) {
+	dir := checkEnv(t, &bytes.Buffer{}).WorkDir
+	head, err := checkoutSource(t, dir)
+	require.NoError(t, err)
+	require.Equal(t, gitOut(t, dir, "rev-parse", "HEAD"), head)
+	path := filepath.Join(dir, "examples", "checkout", "checks.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	require.NoError(t, os.WriteFile(path, []byte("new"), 0600))
+	_, err = checkoutSource(t, dir)
+	require.ErrorContains(t, err, "uncommitted changes")
+	gitOut(t, dir, "add", "examples/checkout")
+	_, err = checkoutSource(t, dir)
+	require.ErrorContains(t, err, "uncommitted changes")
+	gitOut(t, dir, "commit", "-qm", "demo")
+	require.NoError(t, os.WriteFile(path, []byte("edit"), 0600))
+	_, err = checkoutSource(t, dir)
+	require.ErrorContains(t, err, "uncommitted changes")
+}
+
 // TestCheckoutDemo uses the CLI's test provider for infrastructure, Chromium
 // instead of a model, and a fresh Postgres database behind each checkout.
 func TestCheckoutDemo(t *testing.T) {
@@ -32,6 +63,9 @@ func TestCheckoutDemo(t *testing.T) {
 	if url == "" {
 		t.Skip("run sh examples/checkout/run.sh")
 	}
+	source, err := checkoutSource(t, "../../..")
+	require.NoError(t, err)
+	require.Equal(t, source, os.Getenv("AF_CHECKOUT_COMMIT"), "the demo revision changed before the run")
 	admin, err := pgx.Connect(t.Context(), url)
 	require.NoError(t, err)
 	defer func() { _ = admin.Close(context.Background()) }()
@@ -75,6 +109,9 @@ func runCheckout(t *testing.T, admin *pgx.Conn, setup []byte, scenario string, n
 	require.NoError(t, os.Mkdir(dir, 0700))
 	var term bytes.Buffer
 	e := checkEnv(t, &term)
+	// The change checks read the isolated project's Git history. The report
+	// identifies the source checkout that supplied the demo, not this fixture.
+	f.commit = gitOut(t, e.WorkDir, "rev-parse", "HEAD")
 	e.Getenv = func(k string) string {
 		switch k {
 		case "GITHUB_ACTIONS":
@@ -125,6 +162,9 @@ func runCheckout(t *testing.T, admin *pgx.Conn, setup []byte, scenario string, n
 		require.Equal(t, [][]string{{"2"}}, out.Run.Invariants[0].Rows)
 	case "migration":
 		require.True(t, out.failedMigration, term.String())
+		require.Equal(t, "not_ready", out.Run.Conclusion.Answer)
+		require.NotContains(t, strings.Join(out.Run.Notes, "\n"), "cloud setup files did not finish")
+		require.Contains(t, term.String(), "database change stopped")
 	case "cancelled":
 		require.ErrorIs(t, out.stopped, context.Canceled)
 	}
