@@ -721,8 +721,10 @@ export class Session {
     context.on('page', () => { session.#windows++; });
     let batch = 0;
     const started = new WeakMap<PWRequest, number>();
+    const applicationRequest = (r: PWRequest) => r.isNavigationRequest() || CALLS.has(r.resourceType());
+    const writes = (r: PWRequest) => /^(POST|PUT|PATCH|DELETE)$/.test(r.method());
     context.on('request', (r) => {
-      if ((r.isNavigationRequest() || CALLS.has(r.resourceType())) && /^(POST|PUT|PATCH|DELETE)$/.test(r.method())) options.onWrite?.();
+      if (applicationRequest(r) && writes(r)) options.onWrite?.();
       if (options.reply) started.set(r, batch);
       session.#noteElsewhere(r);
     });
@@ -732,6 +734,9 @@ export class Session {
       if (!/ERR_ABORTED/.test(why)) session.#noteLacking(r, /ERR_TUNNEL_CONNECTION_FAILED/.test(why));
     });
     context.on('response', (r) => {
+      // A cross-origin beacon may itself save data. A refused beacon
+      // never reached its destination and cannot have committed a write.
+      if (!applicationRequest(r.request()) && writes(r.request()) && !refusedByGate(r)) options.onWrite?.();
       if (options.reply && ['document', 'xhr', 'fetch'].includes(r.request().resourceType())) {
         // A write flushes earlier replies but does not separate two
         // outstanding reads whose replies both arrive after it.
