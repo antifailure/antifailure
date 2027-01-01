@@ -1428,6 +1428,13 @@ export class Session {
       // document already knows which control submits; asking it is better
       // than adding another word to a list that can never be finished.
       const submits: string[] = [];
+      // Only forms with editable fields can be unlocked by typing. Count
+      // even optional fields so we never probe two plausible owners.
+      const editable = new Set(Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+        'input, textarea, select',
+      )).filter(field => enabled(field) && !field.hasAttribute('readonly') &&
+        !['hidden', 'submit', 'image', 'reset', 'button'].includes(field.type) &&
+        field.checkVisibility({ visibilityProperty: true })).map(field => field.form));
       const disabled = new Set<string>();
       for (const el of document.querySelectorAll(
         'button[type="submit"], input[type="submit"], form button:not([type]), button[form]:not([type])')) {
@@ -1442,7 +1449,7 @@ export class Session {
         }
         // A unique disabled submitter can identify fields that unlock it.
         // It never enters the list of controls available to press.
-        if (out.includes(name)) continue;
+        if (out.includes(name) || !editable.has(input.form)) continue;
         if (disabled.has(name)) {
           submitForms.delete(name);
           continue;
