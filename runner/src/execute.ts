@@ -844,9 +844,11 @@ async function attemptOnce(
 
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
+  let opening: Snapshot | undefined;
   for (let step = 0; step < limit; step++) {
     const snapshot = await session.snapshot();
     observed.visit(snapshot.url);
+    opening ??= snapshot;
     const action = job.planner
       ? await planner.next(workflow, snapshot, history)
       : await tree.next(workflow, snapshot, history, deterministic, job.model ? planner : undefined);
@@ -859,6 +861,10 @@ async function attemptOnce(
     // current screen when the next decision is already terminal.
     if (job.path && !job.path.choose(action, snapshot) && action.kind !== 'done' && action.kind !== 'stuck') {
       return { cause: 'runner-failure', detail: 'Stopped before a different action.', taken };
+    }
+    if ((action.kind === 'done' || action.kind === 'stuck') && history.some(step => step.kind === 'click')
+        && newPlatformError(workflow, snapshot, opening) && (snapshot.status ?? 0) < 400) {
+      return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
     }
     history.push(action);
     switch (action.kind) {
@@ -893,6 +899,10 @@ async function attemptOnce(
 
   const snapshot = await session.snapshot();
   observed.visit(snapshot.url);
+  if (opening && history.some(step => step.kind === 'click') && (snapshot.status ?? 0) < 400 &&
+      newPlatformError(workflow, snapshot, opening)) {
+    return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
+  }
   if (!job.planner && history.some(action => action.kind === 'click') && (snapshot.status ?? 0) < 400 &&
       pendingPlatformLabel(workflow, snapshot, history)) {
     return { cause: 'budget-exhausted', detail: `The budget of ${limit} steps ended before the next named action.`, taken };

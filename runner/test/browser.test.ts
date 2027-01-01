@@ -1779,12 +1779,13 @@ test('a second named action owns its fields even when a stale total and Continue
     `<form method="post" action="/${route}">${editable ? email : ''}<button disabled>Apply coupon</button></form>`;
   const menu = coupon('locked', false) + coupon('coupon', true);
   let choices = menu;
+  let total = 'Total: 18';
   const requests: string[] = [];
   const server = createServer((req, res) => {
     res.setHeader('content-type', 'text/html');
     if (req.method === 'POST') requests.push(req.url!);
     if (req.url === '/') return res.end(`<form method="post" action="/pickup">${email}<button disabled>Choose pickup</button></form>`);
-    if (req.url === '/pickup') return res.end('<p>Total: 18</p><form method="post" action="/other"><button>Continue</button></form>' + choices);
+    if (req.url === '/pickup') return res.end('<p>' + total + '</p><form method="post" action="/other"><button>Continue</button></form>' + choices);
     res.end(req.url === '/coupon' ? 'Total: 18' : '');
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -1814,6 +1815,11 @@ test('a second named action owns its fields even when a stale total and Continue
       assert.deepEqual(requests, ['/input/pickup', '/pickup']);
     }
   }
+  choices = '';
+  total = 'Something went wrong.';
+  assert.equal((await visit()).verdict, 'fail');
+  assert.deepEqual(requests, ['/input/pickup', '/pickup']);
+  total = 'Total: 18';
   choices = menu;
   const restored = await visit(saved.path.events);
   assert.equal(restored.verdict, 'pass');
