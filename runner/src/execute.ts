@@ -81,6 +81,7 @@ export interface Job {
 export interface WorkflowResult {
   readonly scheduling?: { readonly start: number; readonly rank: number };
   readonly workflow: string;
+  readonly alternatives?: readonly string[];
   /** personality is the id of the personality that drove this run, absent for
    *  a neutral run. Present so a report shows which behavioral lens produced a
    *  verdict when several agents drive one workflow. */
@@ -495,7 +496,7 @@ async function runOne(
   const desc = agentFor(job, workflow, assignment);
   const who: Who = { name: workflow.name, there: false };
   const attempts: Attempt[] = [];
-  const tree = new ActionTree();
+  const tree = new ActionTree(workflow.alternatives ? job.baseURL : undefined);
   const steps: string[] = [];
   // Of the attempt the video is of, which is the last one. An attempt that threw
   // leaves the steps of the one before it, and those are not on its video.
@@ -681,6 +682,7 @@ async function runOne(
     };
   }
   return finaliseWorkflowResult({
+    ...(outcome.verdict === 'pass' && tree.alternatives.size ? { alternatives: [...tree.alternatives] } : {}),
     workflow,
     ...(scheduling ? { scheduling } : {}),
     ...(assignment ? { personality: assignment.personality.id } : {}),
@@ -1127,6 +1129,7 @@ export function finalJudgement(
 /** RawWorkflowResult is one workflow's run before its free text is finalised. */
 export interface RawWorkflowResult {
   readonly scheduling?: NonNullable<WorkflowResult['scheduling']>;
+  readonly alternatives?: readonly string[];
   readonly workflow: Workflow;
   readonly personality?: string;
   readonly outcome: Outcome;
@@ -1162,6 +1165,7 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
   const observed = raw.observed;
   return {
     workflow: raw.workflow.name,
+    ...(raw.alternatives ? { alternatives: raw.alternatives.map(scrub) } : {}),
     ...(raw.personality !== undefined ? { personality: raw.personality } : {}),
     outcome: {
       ...scrubbed,

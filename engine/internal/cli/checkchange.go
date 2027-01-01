@@ -968,7 +968,8 @@ func runPhases(
 			offset := rec.Elapsed()
 			queries.count(ctx, o, func() {
 				out.Test, out.TestErr = o.Test(browserCtx, env.TestOptions{
-					Only: plan.Only, Feature: plan.Feature, Priority: plan.Priority, Attempts: opts.attempts, Concurrency: opts.concurrency,
+					Alternatives: !wasUp && !opts.keep && !concurrentLoad,
+					Only:         plan.Only, Feature: plan.Feature, Priority: plan.Priority, Attempts: opts.attempts, Concurrency: opts.concurrency,
 					Headed: opts.headed, RunnerPath: opts.runner, LoadOverlap: concurrentLoad,
 					InterfaceLater: true, Before: asked, LoadRunning: pending.sending.Load,
 				})

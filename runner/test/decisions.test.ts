@@ -66,3 +66,26 @@ test('the runner can check a required radio button even when the adviser cannot'
     { async next() { throw new Error('the adviser has no check action'); } });
   assert.equal(action.kind, 'check');
 });
+
+test('only other navigation choices actually offered by the copy can branch', async () => {
+  const tree = new ActionTree('http://127.0.0.1:8000');
+  const calendar = { ...task, startPath: '/calendar', description: 'Read Month, Week, Day view or Agenda.' };
+  const view = {
+    ...page, url: 'http://127.0.0.1:8000/calendar', submits: [],
+    controls: ['Month', 'Week', 'Day view', 'Agenda', 'Archive'],
+    navigation: [
+      { name: 'Month', path: '/calendar/month' },
+      { name: 'Week', path: '/calendar/week' },
+      { name: 'Day view', path: '/calendar/day-view' },
+      { name: 'Agenda', path: '/elsewhere' },
+      { name: 'Archive', path: '/calendar/archive' },
+    ],
+  };
+  const first = await tree.next(calendar, view, [], rules);
+  assert.equal(first.kind, 'click');
+  assert.deepEqual([...tree.alternatives], ['week', 'day-view']);
+  await tree.next(calendar, { ...view, navigation: view.navigation.slice(0, 2) }, [], rules);
+  assert.deepEqual([...tree.alternatives], ['week']);
+  await tree.next(calendar, { ...view, url: 'https://example.test/' }, [], rules);
+  assert.equal(tree.alternatives.size, 0);
+});

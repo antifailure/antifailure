@@ -6,6 +6,13 @@ import { anchored, answerFor, namedControls, quotedParts, type Action, type Plan
 export class ActionTree {
   readonly #choices: { state: string; control?: RegExp }[] = [];
 
+  readonly alternatives = new Set<string>();
+
+  readonly #copy?: string;
+  constructor(base?: string) {
+    if (base) this.#copy = new URL(base).origin;
+  }
+
   async next(
     task: Workflow, page: Snapshot, history: readonly Action[], rules: Planner, adviser?: Planner,
   ): Promise<Action> {
@@ -30,6 +37,19 @@ export class ActionTree {
       action = { kind: 'click', control: prior.control, why: 'The same page and control appeared on this retry.' };
     } else if (adviser && !decided(task, page, choice, named)) {
       action = await adviser.next(task, page, history);
+    }
+    if (index === 0) this.alternatives.clear();
+    if (this.#copy && page.url.startsWith(this.#copy + '/') && page.navigation && (page.status ?? 200) < 400) {
+      for (const name of named) {
+        if (this.alternatives.size >= 8) break;
+        if (action.kind === 'click' && action.control.test(name)) continue;
+        const slug = name.trim().toLowerCase().replace(/ +/g, '-');
+        const links = page.navigation.filter((link) => link.name === name);
+        if (links.length === 1 && /^[a-z][a-z-]{2,39}$/.test(slug) &&
+            links[0]!.path === (task.startPath ?? '/').replace(/\/$/, '') + '/' + slug) {
+          this.alternatives.add(slug);
+        }
+      }
     }
     const control = action.kind === 'click' ? action.control : undefined;
     if (prior?.control?.source !== control?.source) this.#choices.length = index;

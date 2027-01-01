@@ -2202,3 +2202,22 @@ func TestOrderReasonsUseOnlyPositionsAndKnownRanks(t *testing.T) {
 	require.Contains(t, tree.run.Decisions[0].Why, "visited")
 	require.Contains(t, tree.run.Decisions[0].Why, "before this group")
 }
+
+func TestJourneyScopeAndDatabaseDecisions(t *testing.T) {
+	for _, up := range []bool{false, true} {
+		f := newFakeCopy("app/main.go")
+		f.up = up
+		_, _, err := afTest(t, t.Context(), f, CheckOptions{Scope: "app"})
+		require.NoError(t, err)
+		require.Equal(t, !up, f.seenTest.Alternatives)
+	}
+	for _, status := range []int{200, 503, 0} {
+		f := newFakeCopy("app/main.go")
+		run := &report.Run{}
+		tree := runTree{manifest: f.m, run: run, plan: checkPlan{AutomaticLoad: true}}
+		next := tree.afterTasks(&env.TestReport{Journeys: []env.Journey{{Task: 1, Status: 200}, {Task: 1, Parent: 1, Status: status}}}, false)
+		require.Equal(t, status != 200, next.queries)
+		require.Equal(t, status != 200, next.skipTraffic != "")
+		require.Contains(t, run.Decisions[1].Why, "alternative 1")
+	}
+}

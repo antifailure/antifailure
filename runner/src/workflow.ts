@@ -47,6 +47,7 @@ export interface Workflow {
   readonly independent?: boolean;
   /** The change touches the page where this task starts. */
   readonly changedPage?: boolean;
+  readonly alternatives?: boolean;
   /** answers are what to type into fields this workflow names, keyed by any
    *  part of a field's accessible name and matched case insensitively.
    *
@@ -97,6 +98,7 @@ export interface Snapshot {
   }[];
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
+  readonly navigation?: readonly { name: string; path: string }[];
   /** submits are the controls that submit a form, by accessible name.
    *
    *  A subset of `controls`, kept apart so a planner has an answer on a form
