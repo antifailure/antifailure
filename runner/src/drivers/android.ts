@@ -654,7 +654,7 @@ export async function prepareAndroid(
           still: { run: on(...list), says: 'package:' + doc.id + '\n' },
         });
         stage = 'install the APK';
-        await installApk(serial, doc.app);
+        await keeper.install(serial, doc.app);
       }
       stage = 'verify the installed APK';
       await assertInstalled(serial, doc.id, hash);

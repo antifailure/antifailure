@@ -4,6 +4,7 @@
 import { execFile } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
+import { installApk } from './android.ts';
 import type { Owed } from './keeper.ts';
 
 const run = promisify(execFile);
@@ -12,11 +13,18 @@ const run = promisify(execFile);
 for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM'] as const) process.on(signal, () => undefined);
 
 const owed: Owed[] = [];
-for await (const line of createInterface({ input: process.stdin })) {
-  try { owed.push(JSON.parse(line) as Owed); } catch { /* the end of a line that was never finished */ }
-}
-// Nobody reads this once the runner is gone, and that is no reason to stop.
 process.stdout.on('error', () => undefined);
+for await (const line of createInterface({ input: process.stdin })) {
+  let request: Owed | { install: { serial: string; apk: string } };
+  try { request = JSON.parse(line); } catch { continue; }
+  if ('install' in request) {
+    const { serial, apk } = request.install;
+    const installed = await installApk(serial, apk).then(() => true, () => false);
+    process.stdout.write(installed ? 'ok' : 'failed');
+  } else {
+    owed.push(request);
+  }
+}
 for (const one of owed.reverse()) {
   if (!await undone(one).catch(() => false)) process.stdout.write(`left ${one.name.replace(/\s+/g, ' ')}\n`);
 }

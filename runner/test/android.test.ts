@@ -255,3 +255,40 @@ echo Success
 `, { mode: 0o755 });
   await installApk('emulator-5554', 'probe.apk', { timeoutMs: 10_000 });
 });
+
+test('a killed runner waits for a pending install before cleanup', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'af-pending-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  mkdirSync(join(home, 'platform-tools'));
+  writeFileSync(join(home, 'platform-tools', 'adb'), `#!/bin/sh
+touch "$ANDROID_HOME/started"
+sleep 1
+echo install >> "$ANDROID_HOME/order"
+echo Success
+`, { mode: 0o755 });
+  const script = join(home, 'runner.mjs');
+  writeFileSync(script, `
+import { Keeper } from ${JSON.stringify(new URL('../src/drivers/keeper.ts', import.meta.url).href)};
+const keeper = await Keeper.start();
+await keeper.owe({ name: 'APK', run: ['sh', '-c', 'echo remove >> "$ANDROID_HOME/order"'] });
+await keeper.install('emulator-5554', 'probe.apk');
+`);
+  const runner = spawn(process.execPath, ['--experimental-strip-types', script], {
+    env: { ...process.env, ANDROID_HOME: home },
+  });
+  const waitFor = async (file: string, word: string) => {
+    for (const until = Date.now() + 15_000; Date.now() < until;) {
+      try {
+        const data = readFileSync(join(home, file), 'utf8');
+        if (data.includes(word)) return data;
+      } catch { /* Not created yet. */ }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.fail('Missing ' + file);
+  };
+  await waitFor('started', '');
+  assert.ok(runner.kill('SIGKILL'));
+  assert.equal(await waitFor('order', 'remove'), 'install\nremove\n');
+});

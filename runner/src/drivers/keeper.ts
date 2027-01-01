@@ -62,6 +62,30 @@ export class Keeper {
     });
   }
 
+  /** Wait for installation in the cleanup process. If the runner dies while
+   *  adb is busy, uninstall must follow the commit, not race it. */
+  async install(serial: string, apk: string): Promise<void> {
+    const output = this.#child.stdout!;
+    const answer = new Promise<boolean>(resolve => {
+      const closed = () => resolve(false);
+      this.#child.once('close', closed);
+      output.once('data', (chunk: Buffer) => {
+        this.#child.off('close', closed);
+        resolve(String(chunk) === 'ok');
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      this.#child.stdin!.write(JSON.stringify({ install: { serial, apk } }) + '\n',
+        err => err ? reject(err) : resolve());
+    });
+    this.#child.ref();
+    try {
+      if (!await answer) throw new Error('Android could not install the test APK.');
+    } finally {
+      this.#child.unref();
+    }
+  }
+
   /** settle pays everything, newest first, and answers with the names of what is
    *  left. Never throws: the run has its verdict. */
   settle(): Promise<readonly string[]> {
