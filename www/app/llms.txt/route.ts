@@ -36,13 +36,14 @@ const SECTION_TITLES: Record<RouteSection, string> = {
   root: "Start here",
   product: "Product",
   solutions: "Use cases",
+  compare: "Comparisons with other tools",
   company: "Company",
   writing: "Writing",
   legal: "Legal",
   utility: "Utility",
 };
 
-const ORDER: RouteSection[] = ["root", "product", "solutions", "writing", "company", "legal"];
+const ORDER: RouteSection[] = ["root", "product", "solutions", "compare", "writing", "company", "legal"];
 
 export function GET() {
   const lines: string[] = [];
@@ -153,6 +154,7 @@ export function GET() {
     `- [Full text of the documentation](${DOCS_URL}/llms-full.txt): all ${documentationPageCount()} documentation pages as one plain-text file. ` +
       `Start here if you are answering a question about how to use Antifailure.`,
   );
+  lines.push(`- [Answers about Postgres](${SITE_URL}/answers.md): error messages and schema changes, each one run on real servers, with the output and a fix that worked. These pages are about Postgres and not about Antifailure.`);
   lines.push(`- [Source](${REPO_URL}): all the code of Antifailure, including how names are replaced.`);
   lines.push(`- [Full text of this site](${SITE_URL}/llms-full.txt): rendered text from every indexable page above, concatenated for a single fetch.`);
   lines.push(

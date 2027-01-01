@@ -9,17 +9,13 @@
 #
 # No services, so no environment comes up. Each script is what ci.yml runs for the
 # same suite, and tools/dogfood/suites_test.go holds the two together.
+#
+# The engine's tests and the runner's take too long for one machine. They are beside
+# this folder, in engine and runner, and run in parts.
 version: 1
 name: antifailure-own-suites
 
 checks:
-  - name: runner-tests
-    description: The runner's own test suite passes.
-    command: ./runner.sh
-    # ci.yml runs the same tests in parts. Here they run in one piece, which took between
-    # 36 and 39 minutes.
-    timeout: 50m
-
   - name: control-plane-tests
     description: The tests of the control plane and its packages pass, against a real Postgres.
     command: ./plane.sh
@@ -61,3 +57,8 @@ checks:
     description: The console's own unit tests pass.
     command: ./console.sh
     timeout: 5m
+
+# A pull request from a fork runs too, for the reasons given at fork_policy in the
+# manifest at the root. The two change together.
+github:
+  fork_policy: always

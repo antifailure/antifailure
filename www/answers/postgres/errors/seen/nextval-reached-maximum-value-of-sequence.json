@@ -1,0 +1,38 @@
+{
+ "hash": "aa1e3d7c42ad0175",
+ "ran": "2027-01-01",
+ "names": {
+  "2200H": "sequence_generator_limit_exceeded"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\n   setval   \n------------\n 2147483647\n(1 row)"
+   },
+   {
+    "out": "ERROR:  nextval: reached maximum value of sequence \"events_id_seq\" (2147483647)",
+    "code": "2200H",
+    "from": "nextval_internal, sequence.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER SEQUENCE\n     id     \n------------\n 2147483648\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "CREATE TABLE\n   setval   \n------------\n 2147483647\n(1 row)"
+   },
+   {
+    "out": "ALTER SEQUENCE\n     id      \n-------------\n -2147483648\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " sequencename  | data_type | last_value  | percent_used \n---------------+-----------+-------------+--------------\n events_id_seq | bigint    |  2147483648 |          0.0\n clicks_id_seq | integer   | -2147483648 |       -100.0\n(2 rows)"
+   }
+  ]
+ }
+}

@@ -1,0 +1,43 @@
+{
+ "hash": "2b9fff595a7b4068",
+ "ran": "2027-01-01",
+ "names": {
+  "42704": "undefined_object"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  data type json has no default operator class for access method \"btree\"\nHINT:  You must specify an operator class for the index or define a default operator class for the data type.",
+    "code": "42704",
+    "from": "ResolveOpClass, indexcmds.c"
+   },
+   {
+    "out": "CREATE INDEX"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE INDEX\n id |   name   \n----+----------\n  1 | Red shoe\n(1 row)"
+   },
+   {
+    "out": "ERROR:  data type text has no default operator class for access method \"gin\"\nHINT:  You must specify an operator class for the index or define a default operator class for the data type.",
+    "code": "42704",
+    "from": "ResolveOpClass, indexcmds.c"
+   },
+   {
+    "out": "CREATE EXTENSION\nCREATE INDEX\n id |   name   \n----+----------\n  1 | Red shoe\n(1 row)"
+   },
+   {
+    "out": "CREATE INDEX"
+   }
+  ]
+ }
+}

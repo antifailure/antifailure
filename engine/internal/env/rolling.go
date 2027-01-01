@@ -80,6 +80,9 @@ type rollingInputs struct {
 	Rehearsal *insights.Rehearsal
 	// RunnerPath overrides where the agent runner lives.
 	RunnerPath string
+	// Around, when set, is called instead of applying the migrations and has to call apply
+	// once. af insights live uses the release while it runs.
+	Around func(apply func() ([]insights.Migration, error)) ([]insights.Migration, error)
 }
 
 // rollingCheck answers whether the previous release survives this migration.
@@ -166,7 +169,7 @@ func (o *Orchestrator) rollingCheck(
 	if in.Set.Tool == insights.ToolCommand {
 		measurement.command = &in
 	} else {
-		measurement.set = insights.Locate(os.DirFS(tree), prevManifest)
+		measurement.set = in.Rehearsal.Files(os.DirFS(tree), prevManifest)
 	}
 	migrated, release, err := o.bringUpPreviousRelease(ctx, s, measurement)
 	if release == nil {
@@ -218,7 +221,7 @@ func (o *Orchestrator) rollingCheck(
 	controlFailed := ""
 	if failed := insights.NeedsControl(outcomes); len(failed) > 0 {
 		control, controlFailed = o.rollingControl(ctx, s, failed, controlInputs{
-			tree: tree, manifest: prevManifest, golden: in.Golden,
+			tree: tree, manifest: prevManifest, golden: in.Golden, rehearsal: in.Rehearsal,
 			specs: specs, runner: runner, visitorOnly: migrated.visitorOnly,
 		})
 	}
@@ -238,6 +241,7 @@ type controlInputs struct {
 	tree        string
 	manifest    *schema.Manifest
 	golden      string
+	rehearsal   *insights.Rehearsal
 	specs       []provider.ServiceSpec
 	runner      string
 	visitorOnly bool
@@ -285,7 +289,7 @@ func (o *Orchestrator) rollingControl(
 	base, release, err := o.bringUpPreviousRelease(ctx, s, previousRelease{
 		envID: o.envID + rollingControlSuffix, tree: in.tree, manifest: in.manifest,
 		golden: in.golden, specs: in.specs, only: only,
-		set: insights.Locate(os.DirFS(in.tree), in.manifest),
+		set: in.rehearsal.Files(os.DirFS(in.tree), in.manifest),
 	})
 	if release != nil {
 		defer release()
@@ -326,6 +330,8 @@ type previousRelease struct {
 	applyFn func(ctx context.Context, branch provider.Branch) error
 	// only limits the workflows to these names. Empty runs all of them.
 	only []string
+	// visitors says that nobody signs in, so no test users are made.
+	visitors bool
 }
 
 // stagedRelease is a running previous release and what the runner needs to
@@ -472,10 +478,12 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	//
 	// Never ask the app to sign in a user we could not create.
 	prev.rollingBranch = &branch
-	provisioned, err := prev.provisionPersonas(ctx, s)
-	if err != nil {
-		return nil, release, fmt.Errorf("the previous release's personas could not be "+
-			"created, so no workflow could sign in: %w", err)
+	var provisioned *personas.Result
+	if !in.visitors {
+		if provisioned, err = prev.provisionPersonas(ctx, s); err != nil {
+			return nil, release, fmt.Errorf("the previous release's personas could not be "+
+				"created, so no workflow could sign in: %w", err)
+		}
 	}
 
 	spec, err := o.previousSpec(ctx, s, prev, in, branch, direct)
@@ -862,8 +870,8 @@ func (o *Orchestrator) baseBranch() string {
 // which for a project whose migrations run in its own image happens a few
 // lines below this one.
 //
-// The registration a killed process leaves behind is cleared by `git worktree
-// prune`, which both the cleanup here and af down call.
+// The registration a killed process leaves behind is cleared by pruneWorktree,
+// which both the cleanup here and af down call.
 func (o *Orchestrator) exportCommit(ref string) (string, func(), error) {
 	top, err := o.git("rev-parse", "--show-toplevel")
 	if err != nil {
@@ -887,12 +895,10 @@ func (o *Orchestrator) exportCommit(ref string) (string, func(), error) {
 
 	// Deterministic rather than random, so a second run cleans up after a
 	// first one that was killed instead of leaving a new directory each time.
-	dir := filepath.Join(os.TempDir(), "af-previous-"+o.envID)
+	dir := previousDir(o.envID)
 	// A directory left by an interrupted run holds the path, and git refuses
 	// to add a worktree over one.
-	_, _ = o.git("worktree", "remove", "--force", dir)
-	_ = os.RemoveAll(dir)
-	_, _ = o.git("worktree", "prune")
+	o.pruneWorktree(o.envID)
 
 	if _, err := o.git("worktree", "add", "--detach", dir, ref); err != nil {
 		return "", nil, fmt.Errorf("%s could not be checked out. A shallow checkout is the "+
@@ -946,7 +952,7 @@ func rollingStatements(r *insights.Rehearsal) []insights.Statement {
 	}
 	var out []insights.Statement
 	for _, m := range r.Pending {
-		out = append(out, insights.Split(m.Name, m.SQL)...)
+		out = append(out, m.Statements()...)
 	}
 	if len(out) > 0 {
 		return out
@@ -1018,21 +1024,28 @@ func (o *Orchestrator) closeBranchRecords(ctx context.Context, s *session, envID
 // run that made it, and the registration can outlive the directory, because a
 // temporary directory sweeper takes files away without telling git.
 //
-// `git worktree prune` runs only when git still believes in OUR path, never
-// unconditionally. It is a write to a repository this function does not own,
-// and af down is called on every teardown of every environment, so a prune
-// that fires whether or not this check ever ran is a side effect on somebody
-// else's repository for nothing.
+// Only ours, and only when git still believes in it. `git worktree prune` would
+// forget every worktree whose disk is not there now, also somebody else's, so
+// it is only for a git that cannot remove one whose directory is gone.
 func (o *Orchestrator) pruneWorktree(envID string) {
-	dir := filepath.Join(os.TempDir(), "af-previous-"+envID)
-	if _, err := os.Stat(dir); err == nil {
-		if _, err := o.git("worktree", "remove", "--force", dir); err != nil {
+	dir := previousDir(envID)
+	list, err := o.git("worktree", "list", "--porcelain")
+	if err == nil && slices.Contains(strings.Split(list, "\n"), "worktree "+dir) {
+		// Twice, because git locks one while it is being made.
+		if _, err := o.git("worktree", "remove", "--force", "--force", dir); err != nil {
 			_ = os.RemoveAll(dir)
+			_, _ = o.git("worktree", "prune")
 		}
 	}
-	list, err := o.git("worktree", "list", "--porcelain")
-	if err != nil || !strings.Contains(list, dir) {
-		return
+	_ = os.RemoveAll(dir)
+}
+
+// previousDir is where the previous release is checked out, without a link in it. git
+// writes down where a link leads, and on a Mac the temporary directory is behind one.
+func previousDir(envID string) string {
+	temp := os.TempDir()
+	if real, err := filepath.EvalSymlinks(temp); err == nil {
+		temp = real
 	}
-	_, _ = o.git("worktree", "prune")
+	return filepath.Join(temp, "af-previous-"+envID)
 }

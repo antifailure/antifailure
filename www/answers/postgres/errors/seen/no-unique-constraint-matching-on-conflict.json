@@ -1,0 +1,49 @@
+{
+ "hash": "eb698a0538237369",
+ "ran": "2027-01-01",
+ "names": {
+  "42P10": "invalid_column_reference"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  there is no unique or exclusion constraint matching the ON CONFLICT specification",
+    "code": "42P10",
+    "from": "infer_arbiter_indexes, plancat.c"
+   },
+   {
+    "out": "    index    | indisunique |                           definition                            \n-------------+-------------+-----------------------------------------------------------------\n users_pkey  | t           | CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)\n users_email | f           | CREATE INDEX users_email ON public.users USING btree (email)\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX\nINSERT 0 1"
+   },
+   {
+    "out": "DROP INDEX\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  there is no unique or exclusion constraint matching the ON CONFLICT specification",
+    "code": "42P10",
+    "from": "infer_arbiter_indexes, plancat.c"
+   },
+   {
+    "out": "INSERT 0 0"
+   },
+   {
+    "out": "CREATE INDEX"
+   },
+   {
+    "out": "INSERT 0 0"
+   }
+  ]
+ }
+}

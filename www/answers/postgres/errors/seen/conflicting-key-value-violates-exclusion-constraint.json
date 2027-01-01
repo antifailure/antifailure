@@ -1,0 +1,45 @@
+{
+ "hash": "2e742f578344312d",
+ "ran": "2027-01-01",
+ "names": {
+  "23P01": "exclusion_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE EXTENSION\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  conflicting key value violates exclusion constraint \"no_double_booking\"\nDETAIL:  Key (room, during)=(101, [\"2026-03-01 11:00:00\",\"2026-03-01 13:00:00\")) conflicts with existing key (room, during)=(101, [\"2026-03-01 10:00:00\",\"2026-03-01 12:00:00\")).",
+    "code": "23P01",
+    "from": "check_exclusion_or_unique_constraint, execIndexing.c"
+   },
+   {
+    "out": "ERROR:  conflicting key value violates exclusion constraint \"no_double_booking\"\nDETAIL:  Key (room, during)=(101, [\"2026-03-01 09:00:00\",\"2026-03-01 10:00:00\"]) conflicts with existing key (room, during)=(101, [\"2026-03-01 10:00:00\",\"2026-03-01 12:00:00\")).",
+    "code": "23P01",
+    "from": "check_exclusion_or_unique_constraint, execIndexing.c"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "INSERT 0 0\n id |                    during                     \n----+-----------------------------------------------\n  1 | [\"2026-03-01 10:00:00\",\"2026-03-01 12:00:00\")\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 2\nERROR:  could not create exclusion constraint \"no_overlap\"\nDETAIL:  Key (room, during)=(7, [\"2026-03-01 00:00:00\",\"2026-03-03 00:00:00\")) conflicts with key (room, during)=(7, [\"2026-03-02 00:00:00\",\"2026-03-04 00:00:00\")).",
+    "code": "23P01",
+    "from": "check_exclusion_or_unique_constraint, execIndexing.c"
+   },
+   {
+    "out": " first | second |                    overlap                    \n-------+--------+-----------------------------------------------\n     1 |      2 | [\"2026-03-02 00:00:00\",\"2026-03-03 00:00:00\")\n(1 row)"
+   }
+  ]
+ }
+}

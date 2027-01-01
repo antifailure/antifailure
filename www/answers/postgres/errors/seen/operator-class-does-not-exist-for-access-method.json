@@ -1,0 +1,46 @@
+{
+ "hash": "665a45d907a86ad1",
+ "ran": "2027-01-01",
+ "names": {
+  "42704": "undefined_object"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  operator class \"gin_trgm_ops\" does not exist for access method \"gin\"",
+    "code": "42704",
+    "from": "ResolveOpClass, indexcmds.c"
+   },
+   {
+    "out": "CREATE SCHEMA\nCREATE EXTENSION"
+   },
+   {
+    "out": "ERROR:  operator class \"gin_trgm_ops\" does not exist for access method \"gin\"",
+    "code": "42704",
+    "from": "ResolveOpClass, indexcmds.c"
+   },
+   {
+    "out": " extname |   schema   \n---------+------------\n plpgsql | pg_catalog\n pg_trgm | extensions\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX"
+   },
+   {
+    "out": "SET\nCREATE INDEX"
+   },
+   {
+    "out": "    opcname     | for_type | opcdefault \n----------------+----------+------------\n array_ops      | anyarray | t\n gin_trgm_ops   | text     | f\n jsonb_ops      | jsonb    | t\n jsonb_path_ops | jsonb    | f\n tsvector_ops   | tsvector | t\n(5 rows)"
+   }
+  ]
+ }
+}

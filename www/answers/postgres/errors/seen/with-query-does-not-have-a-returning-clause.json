@@ -1,0 +1,120 @@
+{
+ "hash": "ccef20122452b975",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  WITH query \"added\" does not have a RETURNING clause\nLINE 4: INSERT INTO items SELECT id, product FROM added, unnest('{La...\n                                                  ^",
+    "code": "0A000",
+    "from": "addRangeTableEntryForCTE, parse_relation.c"
+   },
+   {
+    "out": " order_id | product \n----------+---------\n        1 | Lamp\n        1 | Chair\n(2 rows)\n\nINSERT 0 2"
+   },
+   {
+    "out": " graces \n--------\n      0\n(1 row)"
+   },
+   {
+    "out": " id | customer \n----+----------\n  1 | Ada\n  2 | Grace\n(2 rows)"
+   },
+   null
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  WITH query \"added\" does not have a RETURNING clause\nLINE 4: INSERT INTO items SELECT id, product FROM added, unnest('{La...\n                                                  ^",
+    "code": "0A000",
+    "from": "addRangeTableEntryForCTE, parse_relation.c"
+   },
+   {
+    "out": " order_id | product \n----------+---------\n        1 | Lamp\n        1 | Chair\n(2 rows)\n\nINSERT 0 2"
+   },
+   {
+    "out": " graces \n--------\n      0\n(1 row)"
+   },
+   {
+    "out": " id | customer \n----+----------\n  1 | Ada\n  2 | Grace\n(2 rows)"
+   },
+   null
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  WITH query \"added\" does not have a RETURNING clause\nLINE 4: INSERT INTO items SELECT id, product FROM added, unnest('{La...\n                                                  ^",
+    "code": "0A000",
+    "from": "addRangeTableEntryForCTE, parse_relation.c"
+   },
+   {
+    "out": " order_id | product \n----------+---------\n        1 | Lamp\n        1 | Chair\n(2 rows)\n\nINSERT 0 2"
+   },
+   {
+    "out": " graces \n--------\n      0\n(1 row)"
+   },
+   {
+    "out": " id | customer \n----+----------\n  1 | Ada\n  2 | Grace\n(2 rows)"
+   },
+   null
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  WITH query \"added\" does not have a RETURNING clause\nLINE 4: INSERT INTO items SELECT id, product FROM added, unnest('{La...\n                                                  ^",
+    "code": "0A000",
+    "from": "addRangeTableEntryForCTE, parse_relation.c"
+   },
+   {
+    "out": " order_id | product \n----------+---------\n        1 | Lamp\n        1 | Chair\n(2 rows)\n\nINSERT 0 2"
+   },
+   {
+    "out": " graces \n--------\n      0\n(1 row)"
+   },
+   {
+    "out": " id | customer \n----+----------\n  1 | Ada\n  2 | Grace\n(2 rows)"
+   },
+   {
+    "out": " before | after  \n--------+--------\n Ada    | Ada L.\n(1 row)\n\nUPDATE 1"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  WITH query \"added\" does not have a RETURNING clause\nLINE 4: INSERT INTO items SELECT id, product FROM added, unnest('{La...\n                                                  ^",
+    "code": "0A000",
+    "from": "addRangeTableEntryForCTE, parse_relation.c"
+   },
+   {
+    "out": " order_id | product \n----------+---------\n        1 | Lamp\n        1 | Chair\n(2 rows)\n\nINSERT 0 2"
+   },
+   {
+    "out": " graces \n--------\n      0\n(1 row)"
+   },
+   {
+    "out": " id | customer \n----+----------\n  1 | Ada\n  2 | Grace\n(2 rows)"
+   },
+   {
+    "out": " before | after  \n--------+--------\n Ada    | Ada L.\n(1 row)\n\nUPDATE 1"
+   }
+  ]
+ }
+}

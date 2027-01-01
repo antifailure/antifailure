@@ -1,0 +1,48 @@
+{
+ "hash": "7e7f09c8f681dfb1",
+ "ran": "2027-01-01",
+ "names": {
+  "21000": "cardinality_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 3\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  more than one row returned by a subquery used as an expression",
+    "code": "21000",
+    "from": "ExecSetParamPlan, nodeSubplan.c"
+   },
+   {
+    "out": " name  \n-------\n Ada\n Grace\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  more than one row returned by a subquery used as an expression",
+    "code": "21000",
+    "from": "ExecScanSubPlan, nodeSubplan.c"
+   },
+   {
+    "out": " name  | all_orders | last_order \n-------+------------+------------\n Ada   |         14 |          9\n Grace |          7 |          7\n Alan  |            |           \n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ERROR:  more than one row returned by a subquery used as an expression",
+    "code": "21000",
+    "from": "ExecSetParamPlan, nodeSubplan.c"
+   },
+   {
+    "out": "UPDATE 3\n name  | spent \n-------+-------\n Ada   |    14\n Grace |     7\n Alan  |      \n(3 rows)"
+   }
+  ]
+ }
+}

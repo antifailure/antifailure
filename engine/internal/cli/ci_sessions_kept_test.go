@@ -19,6 +19,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/testutil/owncomputer"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
@@ -154,6 +155,7 @@ func TestCI_ADatabaseThatKeepsRealSessionsIsInTheReport(t *testing.T) {
 			extension.Default.AddDatabaseProvider(db)
 			extension.Default.AddRuntimeProvider(rt)
 
+			owncomputer.Use(t)
 			home, dir := t.TempDir(), t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("XDG_CONFIG_HOME", home)
@@ -191,12 +193,6 @@ auth: {sessions: [logins]}
 			md, js := filepath.Join(home, "report.md"), filepath.Join(home, "report.json")
 			code := Execute(ctx, []string{"ci", "--report", md, "--report-json", js}, Options{
 				Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""), Clock: clock.New(), WorkDir: dir,
-				Getenv: func(name string) string {
-					if strings.HasPrefix(name, "GITHUB_") || name == "CI" {
-						return ""
-					}
-					return os.Getenv(name)
-				},
 			})
 			text, err := os.ReadFile(md)
 			require.NoError(t, err, out.String())

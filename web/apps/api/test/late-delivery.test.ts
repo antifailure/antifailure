@@ -1124,6 +1124,79 @@ describe('GitHub events that arrive late', {
     assert.ok(checkOf(pr.sha), 'the first pull request of a new customer never got its check')
   })
 
+  for (const { what, installation, repositories } of [
+    { what: 'of a new customer', installation: false, repositories: false },
+    { what: 'of a customer who installed the App again', installation: false, repositories: true },
+    { what: 'in a repository that was just added', installation: true, repositories: false },
+  ]) {
+    test(`a pull request ${what} that is heard before that is recorded, gets its check`, async () => {
+      const pr = opened()
+      const all = hub.installations.get(installationId)!.repos
+      if (!repositories) await h.admin`DELETE FROM repositories WHERE org_id = ${orgId}`
+      if (!installation) await h.admin`DELETE FROM github_installations WHERE installation_id = ${installationId}`
+      const recorded = installation
+        ? { name: 'installation_repositories', payload: { action: 'added', installation: account(), repositories_added: all, repositories_removed: [] } }
+        : { name: 'installation', payload: installed('created', { repositories: all }) }
+      // On time and for the first time, so nothing says that it is late.
+      const early = await hub.emit('pull_request', event('opened', pr))
+      assert.equal(early.statusCode, 500, 'GitHub was told that the event was taken, so nobody can ask for it again')
+      await heard(recorded.name, recorded.payload)
+      assert.equal((await hub.redeliver(early.id)!).statusCode, 200)
+      assert.ok(checkOf(pr.sha), 'the pull request never got its check')
+    })
+  }
+
+  test('a pull request heard before the new name of its repository gets its check at once', async () => {
+    const old = repository
+    const renamed = `${slug}/renamed`
+    hub.installations.get(installationId)!.repos[0]!.full_name = renamed
+    repository = renamed
+    const pr = opened()
+    // As GitHub sends it: the number of the repository stays, only the name moves.
+    const body = event('opened', pr)
+    ;(body.repository as Record<string, unknown>).id = installationId + 1
+    // The old name leads to the same repository at GitHub.
+    hub.pulls.set(`${old}#${pr.number}`, pr)
+    await heard('pull_request', body)
+    assert.ok(checkOf(pr.sha), 'the pull request never got its check')
+  })
+
+  for (const { what, number } of [
+    { what: 'has one with the same number', number: true },
+    { what: 'has none with that number', number: false },
+  ]) {
+    test(`a new repository took over the old name and ${what}: only the right one gets a check`, async () => {
+      const old = repository
+      const renamed = `${slug}/renamed`
+      const [ours] = hub.installations.get(installationId)!.repos
+      ours!.full_name = renamed
+      hub.installations.get(installationId)!.repos.push(hubRepo(installationId + 9, 'app'))
+      const other = opened()
+      if (!number) hub.pulls.delete(`${old}#${other.number}`)
+      repository = renamed
+      const pr = opened({ number: other.number })
+      const body = event('opened', pr)
+      ;(body.repository as Record<string, unknown>).id = installationId + 1
+      const early = await hub.emit('pull_request', body)
+      assert.equal(checkOf(other.sha), undefined, 'a check was started on a pull request nobody sent an event about')
+      assert.equal(early.statusCode, 500, 'the new name is on its way, and this event was taken as done')
+      await heard('repository', { ...about('renamed', 'renamed'), changes: { repository: { name: { from: 'app' } } } })
+      assert.equal((await hub.redeliver(early.id)!).statusCode, 200)
+      assert.ok(checkOf(pr.sha), 'the pull request never got its check')
+      assert.equal(checkOf(other.sha), undefined)
+    })
+  }
+
+  test('a pull request in a repository the App was taken off is still answered, and not asked for again', async () => {
+    const pr = opened()
+    await h.admin`DELETE FROM github_installations WHERE installation_id = ${installationId}`
+    await h.admin`DELETE FROM repositories WHERE org_id = ${orgId}`
+    const body = event('opened', pr)
+    hub.installations.delete(installationId)
+    await heard('pull_request', body)
+    assert.equal(checkOf(pr.sha), undefined)
+  })
+
   // -------------------------------------------------------------------------
   // Nothing is given on the word of an event, whether or not we know that it is old
   // -------------------------------------------------------------------------

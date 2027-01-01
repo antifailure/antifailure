@@ -23,7 +23,8 @@ export interface SweepResult {
   /** Artifacts whose bytes were removed and whose row now says so. */
   removed: number
   /**
-   * Artifacts due for removal whose backend this process was not given. They
+   * Artifacts due for removal whose backend this process was not given, or
+   * whose backend did not answer. They
    * are left exactly as they are: marking one not retained while its bytes
    * still sit in a store nobody here can reach would be a row saying the
    * evidence is gone when it is not.
@@ -50,7 +51,17 @@ export async function sweepExpiredArtifacts(
         unreachable++
         continue
       }
-      await store.remove(db, { id: artifact.id, locator: artifact.storage_key })
+      try {
+        await store.remove(db, { id: artifact.id, locator: artifact.storage_key })
+      } catch (err) {
+        // A share that does not answer must not keep the other store from being
+        // swept. A failed statement still ends the pass, at the next one.
+        console.error('artifact sweep', {
+          id: artifact.id, backend: artifact.backend, code: (err as NodeJS.ErrnoException)?.code,
+        })
+        unreachable++
+        continue
+      }
       await db.execute(sql`UPDATE artifacts SET retained = false WHERE id = ${artifact.id}::uuid`)
       removed++
     }

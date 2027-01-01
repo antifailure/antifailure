@@ -1,0 +1,37 @@
+{
+ "hash": "816b95286a4d8520",
+ "ran": "2027-01-01",
+ "names": {
+  "42804": "datatype_mismatch"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  recursive query \"tree\" column 2 has type character varying(50) in non-recursive term but type character varying overall\nLINE 2:   SELECT id, name AS path FROM parts WHERE parent_id IS NULL\n                     ^\nHINT:  Cast the output of the non-recursive term to the correct type.",
+    "code": "42804",
+    "from": "analyzeCTE, parse_cte.c"
+   },
+   {
+    "out": " id |        path         \n----+---------------------\n  1 | bike\n  2 | bike > wheel\n  3 | bike > wheel > tyre\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  recursive query \"tree\" column 2 has type integer in non-recursive term but type numeric overall\nLINE 2:   SELECT id, 0 AS weight FROM parts WHERE parent_id IS NULL\n                     ^\nHINT:  Cast the output of the non-recursive term to the correct type.",
+    "code": "42804",
+    "from": "analyzeCTE, parse_cte.c"
+   },
+   {
+    "out": " id | weight \n----+--------\n  1 |      0\n  2 |   1.20\n  3 |   1.80\n(3 rows)"
+   }
+  ]
+ }
+}

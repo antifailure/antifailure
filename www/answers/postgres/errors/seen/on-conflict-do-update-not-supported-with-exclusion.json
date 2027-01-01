@@ -1,0 +1,32 @@
+{
+ "hash": "e1c70ad9a9e9a9db",
+ "ran": "2027-01-01",
+ "names": {
+  "42809": "wrong_object_type"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  ON CONFLICT DO UPDATE not supported with exclusion constraints",
+    "code": "42809",
+    "from": "infer_arbiter_indexes, plancat.c"
+   },
+   {
+    "out": " id \n----\n(0 rows)\n\nINSERT 0 0"
+   },
+   {
+    "out": "BEGIN\nDELETE 2\nINSERT 0 1\nCOMMIT\n guest |          days           \n-------+-------------------------\n Alan  | [2026-01-03,2026-01-07)\n(1 row)"
+   }
+  ]
+ }
+}

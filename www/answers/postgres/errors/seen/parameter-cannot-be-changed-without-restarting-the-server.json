@@ -1,0 +1,151 @@
+{
+ "hash": "049a03c9a70b8873",
+ "ran": "2027-01-01",
+ "names": {
+  "55P02": "cant_change_runtime_param"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "ERROR:  parameter \"shared_buffers\" cannot be changed without restarting the server",
+    "code": "55P02",
+    "from": "set_config_option_ext, guc.c"
+   },
+   {
+    "out": "ALTER SYSTEM\n shared_buffers \n----------------\n 128MB\n(1 row)"
+   },
+   {
+    "out": "      name       |  context   \n-----------------+------------\n autovacuum      | sighup\n max_connections | postmaster\n server_version  | internal\n shared_buffers  | postmaster\n work_mem        | user\n(5 rows)"
+   },
+   {
+    "out": "ERROR:  parameter \"autovacuum\" cannot be changed now",
+    "code": "55P02",
+    "from": "set_config_option_ext, guc.c"
+   },
+   {
+    "out": "ALTER SYSTEM\n pg_reload_conf \n----------------\n t\n(1 row)"
+   },
+   {
+    "out": "      name      | setting |            error             \n----------------+---------+------------------------------\n shared_buffers | 128MB   | \n shared_buffers | 256MB   | setting could not be applied\n(2 rows)"
+   },
+   {
+    "out": "ALTER SYSTEM\nALTER SYSTEM\n pg_reload_conf \n----------------\n t\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "ERROR:  parameter \"shared_buffers\" cannot be changed without restarting the server",
+    "code": "55P02",
+    "from": "set_config_option_ext, guc.c"
+   },
+   {
+    "out": "ALTER SYSTEM\n shared_buffers \n----------------\n 128MB\n(1 row)"
+   },
+   {
+    "out": "      name       |  context   \n-----------------+------------\n autovacuum      | sighup\n max_connections | postmaster\n server_version  | internal\n shared_buffers  | postmaster\n work_mem        | user\n(5 rows)"
+   },
+   {
+    "out": "ERROR:  parameter \"autovacuum\" cannot be changed now",
+    "code": "55P02",
+    "from": "set_config_option_ext, guc.c"
+   },
+   {
+    "out": "ALTER SYSTEM\n pg_reload_conf \n----------------\n t\n(1 row)"
+   },
+   {
+    "out": "      name      | setting |            error             \n----------------+---------+------------------------------\n shared_buffers | 128MB   | \n shared_buffers | 256MB   | setting could not be applied\n(2 rows)"
+   },
+   {
+    "out": "ALTER SYSTEM\nALTER SYSTEM\n pg_reload_conf \n----------------\n t\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "ERROR:  parameter \"shared_buffers\" cannot be changed without restarting the server",
+    "code": "55P02",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "ALTER SYSTEM\n shared_buffers \n----------------\n 128MB\n(1 row)"
+   },
+   {
+    "out": "      name       |  context   \n-----------------+------------\n autovacuum      | sighup\n max_connections | postmaster\n server_version  | internal\n shared_buffers  | postmaster\n work_mem        | user\n(5 rows)"
+   },
+   {
+    "out": "ERROR:  parameter \"autovacuum\" cannot be changed now",
+    "code": "55P02",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "ALTER SYSTEM\n pg_reload_conf \n----------------\n t\n(1 row)"
+   },
+   {
+    "out": "      name      | setting |            error             \n----------------+---------+------------------------------\n shared_buffers | 128MB   | \n shared_buffers | 256MB   | setting could not be applied\n(2 rows)"
+   },
+   {
+    "out": "ALTER SYSTEM\nALTER SYSTEM\n pg_reload_conf \n----------------\n t\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "ERROR:  parameter \"shared_buffers\" cannot be changed without restarting the server",
+    "code": "55P02",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "ALTER SYSTEM\n shared_buffers \n----------------\n 128MB\n(1 row)"
+   },
+   {
+    "out": "      name       |  context   \n-----------------+------------\n autovacuum      | sighup\n max_connections | postmaster\n server_version  | internal\n shared_buffers  | postmaster\n work_mem        | user\n(5 rows)"
+   },
+   {
+    "out": "ERROR:  parameter \"autovacuum\" cannot be changed now",
+    "code": "55P02",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "ALTER SYSTEM\n pg_reload_conf \n----------------\n t\n(1 row)"
+   },
+   {
+    "out": "      name      | setting |            error             \n----------------+---------+------------------------------\n shared_buffers | 128MB   | \n shared_buffers | 256MB   | setting could not be applied\n(2 rows)"
+   },
+   {
+    "out": "ALTER SYSTEM\nALTER SYSTEM\n pg_reload_conf \n----------------\n t\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "ERROR:  parameter \"shared_buffers\" cannot be changed without restarting the server",
+    "code": "55P02",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "ALTER SYSTEM\n shared_buffers \n----------------\n 128MB\n(1 row)"
+   },
+   {
+    "out": "      name       |  context   \n-----------------+------------\n autovacuum      | sighup\n max_connections | postmaster\n server_version  | internal\n shared_buffers  | postmaster\n work_mem        | user\n(5 rows)"
+   },
+   {
+    "out": "ERROR:  parameter \"autovacuum\" cannot be changed now",
+    "code": "55P02",
+    "from": "set_config_with_handle, guc.c"
+   },
+   {
+    "out": "ALTER SYSTEM\n pg_reload_conf \n----------------\n t\n(1 row)"
+   },
+   {
+    "out": "      name      | setting |            error             \n----------------+---------+------------------------------\n shared_buffers | 128MB   | \n shared_buffers | 256MB   | setting could not be applied\n(2 rows)"
+   },
+   {
+    "out": "ALTER SYSTEM\nALTER SYSTEM\n pg_reload_conf \n----------------\n t\n(1 row)"
+   }
+  ]
+ }
+}

@@ -1,0 +1,201 @@
+{
+ "hash": "74e87aae07268870",
+ "ran": "2027-01-01",
+ "names": {
+  "42883": "undefined_function"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  operator does not exist: integer = text\nLINE 1: ...name, happened FROM users JOIN events ON users.id = events.u...\n                                                             ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " name |        happened        \n------+------------------------\n Ada  | 2026-01-10 09:00:00+00\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator does not exist: integer = text\nLINE 1: SELECT name FROM users WHERE id = '2'::text;\n                                        ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " name  \n-------\n Grace\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator does not exist: timestamp with time zone ~~ unknown\nLINE 1: SELECT id FROM events WHERE happened LIKE '2026-01%';\n                                             ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   },
+   {
+    "out": "CREATE SCHEMA\nCREATE EXTENSION\nERROR:  operator does not exist: extensions.hstore -> unknown\nLINE 1: SELECT 'color=>red'::extensions.hstore -> 'color';\n                                               ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": "SET\n color \n-------\n red\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  operator does not exist: integer = text\nLINE 1: ...name, happened FROM users JOIN events ON users.id = events.u...\n                                                             ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " name |        happened        \n------+------------------------\n Ada  | 2026-01-10 09:00:00+00\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator does not exist: integer = text\nLINE 1: SELECT name FROM users WHERE id = '2'::text;\n                                        ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " name  \n-------\n Grace\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator does not exist: timestamp with time zone ~~ unknown\nLINE 1: SELECT id FROM events WHERE happened LIKE '2026-01%';\n                                             ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   },
+   {
+    "out": "CREATE SCHEMA\nCREATE EXTENSION\nERROR:  operator does not exist: extensions.hstore -> unknown\nLINE 1: SELECT 'color=>red'::extensions.hstore -> 'color';\n                                               ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": "SET\n color \n-------\n red\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  operator does not exist: integer = text\nLINE 1: ...name, happened FROM users JOIN events ON users.id = events.u...\n                                                             ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " name |        happened        \n------+------------------------\n Ada  | 2026-01-10 09:00:00+00\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator does not exist: integer = text\nLINE 1: SELECT name FROM users WHERE id = '2'::text;\n                                        ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " name  \n-------\n Grace\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator does not exist: timestamp with time zone ~~ unknown\nLINE 1: SELECT id FROM events WHERE happened LIKE '2026-01%';\n                                             ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   },
+   {
+    "out": "CREATE SCHEMA\nCREATE EXTENSION\nERROR:  operator does not exist: extensions.hstore -> unknown\nLINE 1: SELECT 'color=>red'::extensions.hstore -> 'color';\n                                               ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": "SET\n color \n-------\n red\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  operator does not exist: integer = text\nLINE 1: ...name, happened FROM users JOIN events ON users.id = events.u...\n                                                             ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " name |        happened        \n------+------------------------\n Ada  | 2026-01-10 09:00:00+00\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator does not exist: integer = text\nLINE 1: SELECT name FROM users WHERE id = '2'::text;\n                                        ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " name  \n-------\n Grace\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator does not exist: timestamp with time zone ~~ unknown\nLINE 1: SELECT id FROM events WHERE happened LIKE '2026-01%';\n                                             ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   },
+   {
+    "out": "CREATE SCHEMA\nCREATE EXTENSION\nERROR:  operator does not exist: extensions.hstore -> unknown\nLINE 1: SELECT 'color=>red'::extensions.hstore -> 'color';\n                                               ^\nHINT:  No operator matches the given name and argument types. You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": "SET\n color \n-------\n red\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  operator does not exist: integer = text\nLINE 1: ...name, happened FROM users JOIN events ON users.id = events.u...\n                                                             ^\nDETAIL:  No operator of that name accepts the given argument types.\nHINT:  You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " name |        happened        \n------+------------------------\n Ada  | 2026-01-10 09:00:00+00\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator does not exist: integer = text\nLINE 1: SELECT name FROM users WHERE id = '2'::text;\n                                        ^\nDETAIL:  No operator of that name accepts the given argument types.\nHINT:  You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " name  \n-------\n Grace\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator does not exist: timestamp with time zone ~~ unknown\nLINE 1: SELECT id FROM events WHERE happened LIKE '2026-01%';\n                                             ^\nDETAIL:  No operator of that name accepts the given argument types.\nHINT:  You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   },
+   {
+    "out": "CREATE SCHEMA\nCREATE EXTENSION\nERROR:  operator does not exist: extensions.hstore -> unknown\nLINE 1: SELECT 'color=>red'::extensions.hstore -> 'color';\n                                               ^\nDETAIL:  No operator of that name accepts the given argument types.\nHINT:  You might need to add explicit type casts.",
+    "code": "42883",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": "SET\n color \n-------\n red\n(1 row)"
+   }
+  ]
+ }
+}

@@ -22,6 +22,7 @@ func (f Full) Explain() string {
 	}
 
 	if f.Rehearsal != nil {
+		b.WriteString(SlowText(f.Rehearsal.Slow))
 		b.WriteString(WaitsText(f.Rehearsal.Waits))
 	}
 
@@ -111,7 +112,7 @@ func (r Rehearsal) Explain() string {
 			}
 			line := fmt.Sprintf("  %8s  %s", duration(s.MS), coverage.Flatten(s.SQL))
 			if len(s.Rewrote) > 0 {
-				line += "\n            rewrote " + coverage.Flatten(strings.Join(s.Rewrote, ", ")) +
+				line += "\n            rewrote " + coverage.Flatten(coverage.Names(s.Rewrote)) +
 					", which copies every row under a lock nothing can read through"
 			}
 			fmt.Fprintln(b, line)

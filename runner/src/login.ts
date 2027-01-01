@@ -12,6 +12,7 @@ import { sessionSecrets } from './sessionsecrets.ts';
 import type { Message, InboxSource, Match, SessionBundle } from './inbox.ts';
 import { waitFor, EngineOutputError, InboxTimeout } from './inbox.ts';
 import { totpCode, secondsIntoWindow, PERIOD } from './totp.ts';
+import { saysLoading } from './ui/words.ts';
 
 /** How a persona signs in.
  *
@@ -85,6 +86,21 @@ export interface Page {
    *  assumed: a fill against the wrong page costs ten seconds and reports a
    *  regex, and this costs the caller's own budget and reports a path. */
   has(field: RegExp, timeoutMs: number): Promise<boolean>;
+  /** labelled is `has` for a field that the page names in so many words, and
+   *  not only by a placeholder. Absent where there is no telling them apart. */
+  labelled?(field: RegExp, timeoutMs: number): Promise<boolean>;
+  /** beside answers whether the form that field is in has a button with that
+   *  name, right now, and can be seen. */
+  beside?(field: RegExp, control: RegExp): Promise<boolean>;
+  /** hold remembers the field itself, and the answer says whether it can still be
+   *  seen: a button that says "Signing in..." is still beside the same field. */
+  hold?(field: RegExp): Promise<() => Promise<boolean>>;
+  /** form describes the form that field is in: its fields and its buttons. Two forms
+   *  with the same description are the same form, drawn once or drawn again. */
+  form?(field: RegExp): Promise<string | undefined>;
+  /** answerTo watches for the request that carries all of these values, and says how
+   *  the server answered it: with nothing yet, or with a status. */
+  answerTo?(values: readonly string[]): Answered;
   /** click presses the control whose accessible name matches. */
   click(control: RegExp): Promise<void>;
   /** waitForAny resolves with the first pattern that appears, or null on a
@@ -93,6 +109,9 @@ export interface Page {
   waitForAny(patterns: readonly RegExp[], timeoutMs: number): Promise<RegExp | null>;
   /** text returns the page's visible text, for the assertions. */
   text(): Promise<string>;
+  /** document is the answer the page on the screen came with. A new object for
+   *  each one, so a page that was sent again is told from the same page. */
+  document?(): Landed | undefined;
   url(): string;
   /** lost is the browser's error when the network of its machine changed and the last
    *  page did not load. Undefined when the page did load, or failed for another reason. */
@@ -100,6 +119,19 @@ export interface Page {
   /** Puts a signed in session into the browser's own storage, the way the
    *  application's auth library would have, without using the sign in page. */
   installSession?(bundle: SessionBundle, baseURL: string): Promise<void>;
+}
+
+/** Landed is where a page came from and what the server said to it. */
+export interface Landed {
+  readonly url: string;
+  readonly status: number;
+}
+
+/** Answered is what became of one request. */
+export interface Answered {
+  /** Undefined when nobody made the request. */
+  look(): { readonly status?: number } | undefined;
+  stop(): void;
 }
 
 /** What a sign in attempt produced. */
@@ -113,6 +145,9 @@ export interface LoginResult {
    *  so it is not sent again: the whole attempt begins again. */
   readonly lost?: boolean;
   readonly detail: string;
+  /** formless is that no page showed a sign in form. The caller knows what those
+   *  pages answered, and a server error there is the application's. */
+  readonly formless?: boolean;
   /** The one-time values the sign in minted or was given: a code, a magic
    *  link and what it carries, a session's stored values. The caller keeps them
    *  out of every address it reports, because the page a link lands on carries
@@ -224,25 +259,66 @@ export const SIGN_IN_PATHS = [
  *  is about to be reported blocked regardless. */
 const PROBE_MS = 2_000;
 
+/** The page a workflow begins on, and the form it asks for the sign in with. */
+interface Start {
+  readonly address: string;
+  /** seen is that we were there before the sign in, and it asked for one. */
+  readonly seen: boolean;
+  /** tells is that this page asking for the sign in again says that nobody is signed in.
+   *  A page that is the sign in itself shows its form to anybody. */
+  readonly tells: boolean;
+  /** Where the form was, and what it looked like. */
+  readonly door: string;
+  readonly form: string | undefined;
+  readonly text: string;
+}
+
+/** isSignIn is whether the form that field is in signs somebody in. A page can ask
+ *  for an address for its news. */
+async function isSignIn(page: Page, persona: Persona, wanted: RegExp): Promise<boolean> {
+  const byPassword = persona.login === 'password' || persona.login === 'totp';
+  if (byPassword && await page.has(FIELD.password, 0)) return true;
+  return !page.beside || page.beside(wanted, byPassword ? CONTROL.signIn : CONTROL.sendLink);
+}
+
 /**
  * Navigate to wherever this application's sign-in form actually is, and say
  * whether one was found.
  *
  * The page is left on the candidate that answered, so the caller fills the
  * form it just found rather than navigating again.
+ *
+ * A form whose field has a label comes before one that has only a placeholder,
+ * and one that signs somebody in before one that only asks for an address. The
+ * others are kept until every page was looked at.
  */
 async function openSignIn(
-  page: Page, baseURL: string, first: string | undefined, wanted: RegExp,
-): Promise<{ readonly path: string | null; readonly tried: readonly string[] }> {
+  page: Page, baseURL: string, first: string | undefined, wanted: RegExp, persona: Persona,
+): Promise<{ readonly path: string | null; readonly tried: readonly string[]; readonly from?: string }> {
   const tried: string[] = [];
+  const later: { readonly path: string; readonly rank: number; readonly from?: string }[] = [];
   const candidates = first ? [first, ...SIGN_IN_PATHS] : [...SIGN_IN_PATHS];
   for (const path of candidates) {
     if (tried.includes(path)) continue;
     tried.push(path);
-    await page.goto(join(baseURL, path));
-    if (await page.has(wanted, PROBE_MS)) return { path, tried };
+    const address = join(baseURL, path);
+    await page.goto(address);
+    const labelled = page.labelled ? await page.labelled(wanted, PROBE_MS) : await page.has(wanted, PROBE_MS);
+    if (!labelled && !(page.labelled && await page.has(wanted, 0))) continue;
+    const signs = await isSignIn(page, persona, wanted);
+    const from = path === first && signs && page.beside ? { from: address } : {};
+    if (labelled && signs) return { path, tried, ...from };
+    later.push({ path, rank: labelled ? 0 : signs ? 1 : 2, ...from });
   }
-  return { path: null, tried };
+  const best = later.sort((a, b) => a.rank - b.rank)[0];
+  if (!best) return { path: null, tried };
+  await page.goto(join(baseURL, best.path));
+  await page.has(wanted, PROBE_MS);
+  return { path: best.path, tried, ...(best.from ? { from: best.from } : {}) };
+}
+
+function pathOf(url: string): string {
+  return url.replace(/[?#].*$/, '').replace(/\/+$/, '');
 }
 
 /** watermark is the highest sequence the inbox holds right now.
@@ -357,7 +433,7 @@ export async function signIn(
   // The persona's own path outranks the workflow's, because the persona knows
   // where its form is and the workflow only knows where it is going.
   const found = await openSignIn(
-    page, options.baseURL, persona.signInPath ?? options.signInPath, wanted,
+    page, options.baseURL, persona.signInPath ?? options.signInPath, wanted, persona,
   );
   if (found.path === null) {
     // The environment's problem rather than the change's, and named by path
@@ -365,7 +441,7 @@ export async function signIn(
     // somebody can fix; a run that says `locator.fill: Timeout 10000ms` is one
     // somebody reruns.
     return {
-      ok: false, blocked: true,
+      ok: false, blocked: true, formless: true,
       detail:
         `No sign-in form was found for ${persona.name}. Tried ${found.tried.join(', ')} ` +
         `on ${options.baseURL}, and none of them showed a field labelled for an ` +
@@ -375,17 +451,31 @@ export async function signIn(
 
   options.onForm?.(join(options.baseURL, found.path));
   options.onForm?.(page.url());
+  const door = pathOf(page.url());
+  // The persona's own path was opened first where it has one, so the page the workflow
+  // begins on was not looked at. It can still send us back to the form afterwards.
+  const own = persona.signInPath !== undefined;
+  const first = own ? options.signInPath && page.form && join(options.baseURL, options.signInPath) : found.from;
+  // A workflow that begins on the sign-in page itself may be there to see a sign in
+  // refused, so what a refusal looks like there is left to the words.
+  // A usual address of a sign in that only leads on to it is that page as well.
+  const itself = !!first && (pathOf(first) === door
+    || SIGN_IN_PATHS.some((path) => path !== '/' && pathOf(join(options.baseURL, path)) === pathOf(first)));
+  const start: Start | undefined = !first ? undefined : {
+    address: first, seen: !own, tells: !itself,
+    door, form: await page.form?.(wanted), text: page.form ? await page.text() : '',
+  };
   switch (persona.login) {
     case 'password':
-      return signInWithPassword(page, persona, timeoutMs);
+      return signInWithPassword(page, persona, timeoutMs, start, itself);
     case 'magic_link':
-      return signInWithLink(page, persona, options.inbox, timeoutMs, options.after ?? 0);
+      return signInWithLink(page, persona, options.inbox, timeoutMs, options.after ?? 0, start, itself);
     case 'email_code':
-      return signInWithCode(page, persona, options.inbox, timeoutMs, options.after ?? 0);
+      return signInWithCode(page, persona, options.inbox, timeoutMs, options.after ?? 0, start, itself);
     case 'sms_code':
-      return signInWithCode(page, persona, options.inbox, timeoutMs, options.after ?? 0);
+      return signInWithCode(page, persona, options.inbox, timeoutMs, options.after ?? 0, start, itself);
     case 'totp':
-      return signInWithTOTP(page, persona, timeoutMs, options.now);
+      return signInWithTOTP(page, persona, timeoutMs, options.now, start, itself);
     default:
       return {
         ok: false, blocked: true,
@@ -395,7 +485,7 @@ export async function signIn(
 }
 
 async function signInWithPassword(
-  page: Page, persona: Persona, timeoutMs: number,
+  page: Page, persona: Persona, timeoutMs: number, start?: Start, itself = false,
 ): Promise<LoginResult> {
   if (!persona.password) {
     // The environment's problem, not the application's. A persona with no
@@ -408,13 +498,14 @@ async function signInWithPassword(
   }
   await page.fill(FIELD.email, persona.email);
   await page.fill(FIELD.password, persona.password);
+  const attempt = await about(page, FIELD.password, itself ? [] : [persona.email, persona.password]);
   await page.click(CONTROL.signIn);
-  return settle(page, timeoutMs, persona);
+  return settle(page, timeoutMs, persona, attempt, start);
 }
 
 async function signInWithLink(
   page: Page, persona: Persona, inbox: InboxSource | undefined,
-  timeoutMs: number, after: number,
+  timeoutMs: number, after: number, start?: Start, itself = false,
 ): Promise<LoginResult> {
   if (!inbox) {
     return {
@@ -450,6 +541,7 @@ async function signInWithLink(
       detail: `The message to ${persona.email} carried no link to follow.`,
     };
   }
+  const attempt = await about(page, undefined, []);
   try {
     await page.goto(message.link);
   } catch (err) {
@@ -480,7 +572,7 @@ async function signInWithLink(
       secrets: linkSecrets(message.link),
     };
   }
-  const done = await settle(page, timeoutMs, persona);
+  const done = await settle(page, timeoutMs, persona, attempt, start);
   return { ...done, secrets: linkSecrets(message.link) };
 }
 
@@ -500,7 +592,7 @@ function browserReason(err: unknown): string {
 
 async function signInWithCode(
   page: Page, persona: Persona, inbox: InboxSource | undefined,
-  timeoutMs: number, after: number,
+  timeoutMs: number, after: number, start?: Start, itself = false,
 ): Promise<LoginResult> {
   if (!inbox) {
     return {
@@ -559,15 +651,16 @@ async function signInWithCode(
       secrets: minted,
     };
   }
+  const attempt = await about(page, FIELD.code, itself ? [] : [message.code]);
   await page.click(CONTROL.signIn);
-  return { ...(await settle(page, timeoutMs, persona)), secrets: minted };
+  return { ...(await settle(page, timeoutMs, persona, attempt, start)), secrets: minted };
 }
 
 /** lostCodes is, by secret, the window of the last code whose answer was lost. */
 const lostCodes = new Map<string, number>();
 
 async function signInWithTOTP(
-  page: Page, persona: Persona, timeoutMs: number, now?: () => number,
+  page: Page, persona: Persona, timeoutMs: number, now?: () => number, start?: Start, itself = false,
 ): Promise<LoginResult> {
   if (!persona.totpSecret) {
     // The environment's problem, not the application's. A persona that signs
@@ -585,30 +678,39 @@ async function signInWithTOTP(
     };
   }
 
-  // A second factor comes after the password, which is the flow every
-  // application implements: credentials, then the challenge.
+  // A second factor usually comes after the password: credentials, then the
+  // challenge. Some applications ask for all three on one page, and there the
+  // code goes in with the rest, because the form cannot be sent without it.
   await page.fill(FIELD.email, persona.email);
   await page.fill(FIELD.password, persona.password);
+  if (page.beside && asksForAll(await page.text()) && await page.has(FIELD.code, 0)) {
+    return finishWithCode(page, persona, timeoutMs, now ?? Date.now, start, itself);
+  }
+  const attempt = await about(page, FIELD.password, itself ? [] : [persona.email, persona.password]);
   await page.click(CONTROL.signIn);
 
   // The challenge field is what says the password was accepted. Waiting for
   // either it or a refusal distinguishes "wrong password" from "no second
   // factor was asked for", which are different bugs.
-  const asked = await page.waitForAny([...CHALLENGED, ...STILL_OUT, ...SIGNED_IN], timeoutMs);
+  const answer = await watch(page, timeoutMs, attempt, [...CHALLENGED, ...STILL_OUT, ...SIGNED_IN]);
   const lost = lostAt(page, persona);
   if (lost) return lost;
-  if (asked === null) {
+  if (answer.status !== undefined) return refusedWith(persona, answer.status);
+  const asked = answer.word;
+  // Before the form is looked at, because most applications refuse on the form itself.
+  if (asked && STILL_OUT.some((p) => p.source === asked.source)) {
+    return {
+      ok: false, blocked: false,
+      detail: `Signing in as ${persona.name} was refused by the application.`,
+    };
+  }
+  // A form that is still there has asked for nothing yet, unless it asks for a code.
+  if (asked === undefined || (answer.stayed && !CHALLENGED.includes(asked))) {
     return {
       ok: false, blocked: false,
       detail:
         `After entering the password for ${persona.name}, the page asked for no code and showed ` +
         `no error. The last address was ${page.url()}.`,
-    };
-  }
-  if (STILL_OUT.some((p) => p.source === asked.source)) {
-    return {
-      ok: false, blocked: false,
-      detail: `Signing in as ${persona.name} was refused by the application.`,
     };
   }
   if (SIGNED_IN.some((p) => p.source === asked.source)) {
@@ -624,10 +726,16 @@ async function signInWithTOTP(
     };
   }
 
-  const clock = now ?? Date.now;
+  return finishWithCode(page, persona, timeoutMs, now ?? Date.now, start, itself);
+}
+
+/** finishWithCode types the persona's code, sends it, and says how that went. */
+async function finishWithCode(
+  page: Page, persona: Persona, timeoutMs: number, clock: () => number, start: Start | undefined, itself: boolean,
+): Promise<LoginResult> {
   // The code of a sign in that was lost may have arrived, and an application takes each
   // code once. The next window has a new one.
-  const spent = lostCodes.get(persona.totpSecret);
+  const spent = lostCodes.get(persona.totpSecret!);
   if (spent !== undefined && Math.floor(clock() / 1000 / PERIOD) === spent) {
     await new Promise((resolve) => setTimeout(resolve, (PERIOD - secondsIntoWindow(clock())) * 1000));
   }
@@ -642,7 +750,7 @@ async function signInWithTOTP(
   const at = clock();
   let code: string;
   try {
-    code = totpCode(persona.totpSecret, at);
+    code = totpCode(persona.totpSecret!, at);
   } catch (err) {
     return {
       ok: false, blocked: true,
@@ -666,11 +774,24 @@ async function signInWithTOTP(
       secrets: [code],
     };
   }
+  const attempt = await about(page, FIELD.code, itself ? [] : [code]);
   await page.click(CONTROL.signIn);
-  const done = await settle(page, timeoutMs, persona);
-  if (done.lost) lostCodes.set(persona.totpSecret, Math.floor(at / 1000 / PERIOD));
+  const done = await settle(page, timeoutMs, persona, attempt, start);
+  if (done.lost) lostCodes.set(persona.totpSecret!, Math.floor(at / 1000 / PERIOD));
   return { ...done, secrets: [code] };
 }
+
+/** asksForAll is whether a sign-in page wants the one time code as well. The
+ *  field alone does not say so: a company and a promotion have codes too. */
+function asksForAll(text: string): boolean {
+  return text.split('\n').map((line) => line.replace(/[\s*:]+$/, '').trim())
+    .some((line) => FIELD.code.test(line)
+      // A label in a page's own words: short, and naming a code of this kind.
+      || (line.length <= LABEL_CHARS && /(?<![a-z])(code|otp)(?![a-z])/i.test(line) && CHALLENGED.some((word) => word.test(line))));
+}
+
+/** How long a line can be and still be the label of a field. */
+const LABEL_CHARS = 48;
 
 /** lostAt is the answer of a sign in whose last page this machine lost, and undefined
  *  for every other page, a failed one included. */
@@ -680,32 +801,231 @@ function lostAt(page: Page, persona: Persona): LoginResult | undefined {
   return { ok: false, blocked: true, lost: true, detail: `Signing in as ${persona.name} was not finished. ${pageLost(error)}` };
 }
 
+/** An attempt: the form it was made from, and the page just before the press. */
+interface Attempt {
+  readonly field: RegExp | undefined;
+  readonly form: string | undefined;
+  readonly held: () => Promise<boolean>;
+  readonly before: string;
+  /** coded is whether the page had a field for a code already. */
+  readonly coded: boolean;
+  readonly answer: Answered | undefined;
+}
+
+/** about describes the attempt that is about to be made with that field. `values` is
+ *  what its request carries, and empty when its status is not to be judged. */
+async function about(page: Page, field: RegExp | undefined, values: readonly string[]): Promise<Attempt> {
+  return {
+    field, form: field && await page.form?.(field), before: await page.text(),
+    coded: page.form !== undefined && await page.has(FIELD.code, 0),
+    held: (field && await page.hold?.(field)) ?? (async () => false),
+    answer: values.length > 0 ? page.answerTo?.(values) : undefined,
+  };
+}
+
+function linesOf(text: string): string[] {
+  return text.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+}
+
+/** isStillThere is whether the form the attempt was made from can be seen: the same
+ *  field, or the same form drawn again. A form behind the sign in can ask for an
+ *  address and a password too, and is another one. */
+async function isStillThere(page: Page, attempt: Attempt): Promise<boolean> {
+  if (attempt.field === undefined) return false;
+  if (await attempt.held()) return true;
+  return attempt.form !== undefined && await page.form!(attempt.field) === attempt.form;
+}
+
+/** cameIn is whether the page after the press shows somebody who is signed in, so that no
+ *  form can say otherwise: it has a word of a page behind the sign in that was not there
+ *  before. "Account" is too weak for that, a locked one is an account too. */
+function cameIn(text: string, before: string, start: Start): boolean {
+  return SIGNED_IN.some((word) => !word.test('account') && word.test(text) && !word.test(before) && !word.test(start.text));
+}
+
+/** standsAnyway is whether a page has the form in its header or in a drawer, where it says
+ *  nothing about who is there: the page is at another address than the one it was on, or
+ *  has a new word. */
+function standsAnyway(page: Page, text: string, before: string, start: Start): boolean {
+  return pathOf(page.url()) !== start.door
+    || SIGNED_IN.some((word) => word.test(text) && !word.test(before) && !word.test(start.text));
+}
+
+/** What the page said after the press. */
+interface Answer {
+  /** status is what the server refused the sign in with, while its form stayed. */
+  readonly status?: number;
+  /** word is the first of the known words that the page has. */
+  readonly word?: RegExp;
+  /** stayed is that the form was still there at the end. */
+  readonly stayed?: boolean;
+}
+
+/** How often the page is looked at while it makes up its mind. */
+const LOOK_MS = 250;
+/** How long a form has to stay before it is one that did not go away. An application
+ *  that draws itself can show it for some seconds until it knows who is there. */
+const STAYS_MS = 10_000;
+/** How long the press is given to send its request. */
+const SENT_MS = 750;
+/** How long a page without the form and without a known word is left alone. The step
+ *  between two pages can take some seconds and says nothing that is known. */
+const QUIET_MS = 8_000;
+
+/** watch looks at the page after the press until it says how the attempt went.
+ *
+ * The words decide. A message beside the form is not a refusal by itself: it can be
+ * about an offer, a trial or anything else. What refuses is the server's own no to the
+ * request that carried the sign in, with the form still there after a real wait. */
+async function watch(
+  page: Page, timeoutMs: number, attempt: Attempt, words: readonly RegExp[], start?: Start,
+): Promise<Answer> {
+  if (!page.form) {
+    const word = await page.waitForAny(words, timeoutMs);
+    return word ? { word } : {};
+  }
+  const began = Date.now();
+  const deadline = began + timeoutMs;
+  let since = began;
+  let was = '';
+  try {
+    for (;;) {
+      const here = await isStillThere(page, attempt);
+      const text = await page.text();
+      if (page.lost?.() !== undefined) return {};
+      const late = Date.now() >= deadline;
+      const sent = attempt.answer?.look();
+      const no = sent?.status !== undefined && sent.status >= 400 && sent.status < 500 ? sent.status : undefined;
+      // For a form its staying counts, from the answer on. For any other page, that
+      // nothing changes on it.
+      const now = here ? `form ${sent?.status}` : `${page.url()} ${text}`;
+      if (now !== was) since = Date.now();
+      was = now;
+      const waited = Date.now() - since;
+      let word = words.find((pattern) => pattern.test(text));
+      if (!here) {
+        if (word) return { word };
+        if (late || (start?.seen && text.trim() !== '' && waited >= QUIET_MS)) return {};
+      } else {
+        // A code that is asked for under the password, on the same form.
+        const asked = words.find((pattern) => CHALLENGED.includes(pattern) && pattern.test(text));
+        if (asked && !attempt.coded && attempt.field !== FIELD.code && await page.has(FIELD.code, 0)) return { word: asked, stayed: true };
+        if (asked && !late) word = undefined;
+        if (no !== undefined) {
+          if (waited >= STAYS_MS || late) return { status: no };
+        } else if (late || (start?.tells && sent?.status !== undefined && waited >= STAYS_MS) || (word && (sent === undefined || sent.status !== undefined) && Date.now() - began >= SENT_MS
+          // Leaving the page would end a sign in that is still at work.
+          && (!start?.tells || waited >= STAYS_MS || standsAnyway(page, text, attempt.before, start)))) {
+          return { ...(word ? { word } : {}), stayed: true };
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
+    }
+  } finally {
+    attempt.answer?.stop();
+  }
+}
+
+/** opensNow goes back to the page the workflow begins on, and answers whether it leads to
+ *  the form of the sign in again, or opens without one. */
+async function opensNow(page: Page, persona: Persona, start: Start): Promise<'back' | 'open' | undefined> {
+  await page.goto(start.address);
+  const wanted = persona.login === 'sms_code' ? FIELD.phone : FIELD.email;
+  const deadline = Date.now() + STAYS_MS;
+  let free = 0;
+  for (;;) {
+    if (page.lost?.() !== undefined) return undefined;
+    // Another form, or the same at another address, is not the one we came from.
+    const back = start.form !== undefined && pathOf(page.url()) === start.door && await page.form!(wanted) === start.form;
+    // Twice, because a page that is still being drawn shows its header before its form.
+    // One that says it is loading may still be finding out who is there.
+    const text = await page.text();
+    const loads = saysLoading(text);
+    free = back || loads || text.trim() === '' ? 0 : free + 1;
+    const late = Date.now() >= deadline;
+    // A page that has more on it than that is open, also when one part never comes.
+    if (free >= 3 || (late && !back && loads && !linesOf(text).every((line) => saysLoading(line)))) {
+      return await page.beside!(wanted, CONTROL.signIn) || await page.beside!(wanted, CONTROL.sendLink)
+        || (page.document?.()?.status ?? 200) >= 400 ? undefined : 'open';
+    }
+    if (late) return back ? 'back' : undefined;
+    await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
+  }
+}
+
 /** settle waits for the page to say whether it worked.
  *
  * It waits for either outcome rather than for a fixed time, so a fast sign in
  * is fast and a slow one is not cut off. A timeout with neither outcome is
  * reported as its own thing, because "the page never said" is a different
  * problem from "the password was wrong".
+ *
+ * Where the page the workflow begins on asked for the sign in, that page has the
+ * last word: one that asks again has not let anybody in, and one that does not has.
  */
-async function settle(page: Page, timeoutMs: number, persona: Persona): Promise<LoginResult> {
-  const found = await page.waitForAny([...SIGNED_IN, ...STILL_OUT], timeoutMs);
+async function settle(
+  page: Page, timeoutMs: number, persona: Persona, attempt: Attempt, start: Start | undefined,
+): Promise<LoginResult> {
+  const answer = await watch(page, timeoutMs, attempt, [...SIGNED_IN, ...STILL_OUT], start);
   const lost = lostAt(page, persona);
   if (lost) return lost;
-  if (found === null) {
-    return {
-      ok: false, blocked: false,
-      detail:
-        `After signing in as ${persona.name}, the page showed neither a signed in state nor an ` +
-        `error. The last address was ${page.url()}.`,
-    };
-  }
-  if (STILL_OUT.some((p) => p.source === found.source)) {
+  if (answer.status !== undefined) return refusedWith(persona, answer.status);
+  if (answer.word && STILL_OUT.includes(answer.word)) {
     return {
       ok: false, blocked: false,
       detail: `Signing in as ${persona.name} was refused by the application.`,
     };
   }
-  return { ok: true, blocked: false, detail: `Signed in as ${persona.name}.` };
+  const address = page.url();
+  const text = linesOf(await page.text()).join('\n');
+  // Signed in on the very page the workflow begins on, there is nothing to ask it.
+  const there = start !== undefined && pathOf(address) === pathOf(start.address);
+  const wanted = persona.login === 'sms_code' ? FIELD.phone : FIELD.email;
+  const anyway = start !== undefined && answer.word !== undefined && (cameIn(text, attempt.before, start)
+    || (start.form !== undefined && await page.form!(wanted) === start.form && standsAnyway(page, text, attempt.before, start)));
+  if (start && !anyway && (answer.word ? start.tells && (!there || answer.stayed) : start.seen)) {
+    const now = await opensNow(page, persona, start);
+    const gone = lostAt(page, persona);
+    if (gone) return gone;
+    if (now === 'back' && start.tells) {
+      return {
+        ok: false, blocked: false,
+        detail: `Signing in as ${persona.name} did not let anybody in: ${pathname(start.address)} still asks for the sign in.`,
+      };
+    }
+    // Some applications answer every address with the same page, as while an account
+    // waits for somebody to let it in.
+    const same = !there && linesOf(await page.text()).join('\n') === text;
+    if (!answer.word && now === 'open' && !same && pathOf(page.url()) === pathOf(start.address)) {
+      return {
+        ok: true, blocked: false,
+        detail: `Signed in as ${persona.name}. No page said so, and ${pathname(start.address)} no longer asks for the sign in.`,
+      };
+    }
+  }
+  if (!answer.word) {
+    return {
+      ok: false, blocked: false,
+      detail:
+        `After signing in as ${persona.name}, the page showed neither a signed in state nor an ` +
+        `error. The last address was ${address}.`,
+    };
+  }
+  return {
+    ok: true, blocked: false,
+    detail: `Signed in as ${persona.name}.${answer.stayed ? ' The sign-in form was still there afterwards, so look at whether this is right.' : ''}`,
+  };
+}
+
+function refusedWith(persona: Persona, status: number): LoginResult {
+  return {
+    ok: false, blocked: false,
+    detail: `Signing in as ${persona.name} was refused by the application. The server answered ${status}, and the sign-in form is still there.`,
+  };
+}
+
+function pathname(address: string): string {
+  try { return new URL(address).pathname; } catch { return address; }
 }
 
 function join(base: string, path: string): string {

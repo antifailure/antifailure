@@ -50,6 +50,7 @@ func (s MigrationSet) failureDefinition(where, name, table string, kind keyKind,
 	if name == "" {
 		return AddedKey{}
 	}
+	s.Migrations = s.whole(applied)
 	var candidates []keyAction
 	located := strings.Contains(where, ":") || strings.Contains(where, " statement ")
 	look := func(st Statement, place string) {
@@ -69,7 +70,7 @@ func (s MigrationSet) failureDefinition(where, name, table string, kind keyKind,
 			return AddedKey{}
 		}
 		for _, m := range s.Pending(applied) {
-			for _, st := range Split(m.Name, m.SQL) {
+			for _, st := range m.Statements() {
 				look(st, fmt.Sprintf("%s statement %d", m.Path, st.Index))
 			}
 		}

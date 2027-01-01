@@ -1,0 +1,50 @@
+{
+ "hash": "16bfa34c596978b0",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  INSERT has more expressions than target columns\nLINE 1: INSERT INTO users (id, name) VALUES (1, 'Ada', 'ada@example....\n                                                       ^",
+    "code": "42601",
+    "from": "transformInsertRow, analyze.c"
+   },
+   {
+    "out": "ERROR:  INSERT has more target columns than expressions\nLINE 1: INSERT INTO users (id, name, email) VALUES (1, 'Ada');\n                                     ^",
+    "code": "42601",
+    "from": "transformInsertRow, analyze.c"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "INSERT 0 1\n id | name  |      email      \n----+-------+-----------------\n  1 | Ada   | ada@example.com\n  2 | Grace | \n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  INSERT has more expressions than target columns\nLINE 1: INSERT INTO users VALUES (3, 'Alan', 'alan@example.com');\n                                             ^",
+    "code": "42601",
+    "from": "transformInsertRow, analyze.c"
+   },
+   {
+    "out": "ERROR:  INSERT has more target columns than expressions\nLINE 1: INSERT INTO users (id, name) SELECT (id + 10, name) FROM use...\n                               ^\nHINT:  The insertion source is a row expression containing the same number of columns expected by the INSERT. Did you accidentally use extra parentheses?",
+    "code": "42601",
+    "from": "transformInsertRow, analyze.c"
+   },
+   {
+    "out": "INSERT 0 2\n id | name  \n----+-------\n  1 | Ada\n  2 | Grace\n 11 | Ada\n 12 | Grace\n(4 rows)"
+   }
+  ]
+ }
+}

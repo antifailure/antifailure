@@ -1,0 +1,126 @@
+{
+ "hash": "3cde164543c1b6b6",
+ "ran": "2027-01-01",
+ "names": {
+  "53200": "out_of_memory"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "ERROR:  out of shared memory\nHINT:  You might need to increase max_locks_per_transaction.",
+    "code": "53200",
+    "from": "LockAcquireExtended, lock.c"
+   },
+   {
+    "out": " count \n-------\n  1000\n(1 row)\n\n count \n-------\n  1000\n(1 row)"
+   },
+   {
+    "out": "           name            | setting \n---------------------------+---------\n max_connections           | 100\n max_locks_per_transaction | 64\n max_prepared_transactions | 5\n(3 rows)"
+   },
+   {
+    "out": "BEGIN\n count \n-------\n     3\n(1 row)\n\n locktype |     mode      | count \n----------+---------------+-------\n advisory | ExclusiveLock |     3\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "ALTER SYSTEM"
+   },
+   {
+    "out": "ALTER SYSTEM"
+   }
+  ],
+  "16": [
+   {
+    "out": "ERROR:  out of shared memory\nHINT:  You might need to increase max_locks_per_transaction.",
+    "code": "53200",
+    "from": "LockAcquireExtended, lock.c"
+   },
+   {
+    "out": " count \n-------\n  1000\n(1 row)\n\n count \n-------\n  1000\n(1 row)"
+   },
+   {
+    "out": "           name            | setting \n---------------------------+---------\n max_connections           | 100\n max_locks_per_transaction | 64\n max_prepared_transactions | 5\n(3 rows)"
+   },
+   {
+    "out": "BEGIN\n count \n-------\n     3\n(1 row)\n\n locktype |     mode      | count \n----------+---------------+-------\n advisory | ExclusiveLock |     3\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "ALTER SYSTEM"
+   },
+   {
+    "out": "ALTER SYSTEM"
+   }
+  ],
+  "17": [
+   {
+    "out": "ERROR:  out of shared memory\nHINT:  You might need to increase \"max_locks_per_transaction\".",
+    "code": "53200",
+    "from": "LockAcquireExtended, lock.c"
+   },
+   {
+    "out": " count \n-------\n  1000\n(1 row)\n\n count \n-------\n  1000\n(1 row)"
+   },
+   {
+    "out": "           name            | setting \n---------------------------+---------\n max_connections           | 100\n max_locks_per_transaction | 64\n max_prepared_transactions | 5\n(3 rows)"
+   },
+   {
+    "out": "BEGIN\n count \n-------\n     3\n(1 row)\n\n locktype |     mode      | count \n----------+---------------+-------\n advisory | ExclusiveLock |     3\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "ALTER SYSTEM"
+   },
+   {
+    "out": "ALTER SYSTEM"
+   }
+  ],
+  "18": [
+   {
+    "out": "ERROR:  out of shared memory\nHINT:  You might need to increase \"max_locks_per_transaction\".",
+    "code": "53200",
+    "from": "LockAcquireExtended, lock.c"
+   },
+   {
+    "out": " count \n-------\n  1000\n(1 row)\n\n count \n-------\n  1000\n(1 row)"
+   },
+   {
+    "out": "           name            | setting \n---------------------------+---------\n max_connections           | 100\n max_locks_per_transaction | 64\n max_prepared_transactions | 5\n(3 rows)"
+   },
+   {
+    "out": "BEGIN\n count \n-------\n     3\n(1 row)\n\n locktype |     mode      | count \n----------+---------------+-------\n advisory | ExclusiveLock |     3\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "ALTER SYSTEM"
+   },
+   {
+    "out": "ALTER SYSTEM"
+   }
+  ],
+  "19": [
+   {
+    "out": "ERROR:  out of shared memory\nHINT:  You might need to increase \"max_locks_per_transaction\".",
+    "code": "53200",
+    "from": "LockAcquireExtended, lock.c"
+   },
+   {
+    "out": " count \n-------\n  1000\n(1 row)\n\n count \n-------\n  1000\n(1 row)"
+   },
+   {
+    "out": "           name            | setting \n---------------------------+---------\n max_connections           | 100\n max_locks_per_transaction | 128\n max_prepared_transactions | 5\n(3 rows)"
+   },
+   {
+    "out": "BEGIN\n count \n-------\n     3\n(1 row)\n\n locktype |     mode      | count \n----------+---------------+-------\n advisory | ExclusiveLock |     3\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "ALTER SYSTEM"
+   },
+   {
+    "out": "ALTER SYSTEM"
+   }
+  ]
+ }
+}

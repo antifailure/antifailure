@@ -1,0 +1,45 @@
+{
+ "hash": "9f8df6150491fa53",
+ "ran": "2027-01-01",
+ "names": {
+  "42809": "wrong_object_type"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 3\nCREATE PROCEDURE\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  archive_orders(integer) is a procedure\nLINE 1: SELECT archive_orders(2);\n               ^\nHINT:  To call a procedure, use CALL.",
+    "code": "42809",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "CALL\n id | status \n----+--------\n  2 | open\n  3 | done\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  count_open() is not a procedure\nLINE 1: CALL count_open();\n             ^\nHINT:  To call a function, use SELECT.",
+    "code": "42809",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " count_open \n------------\n          1\n(1 row)"
+   },
+   {
+    "out": "ERROR:  archive_orders(integer) is a procedure\nLINE 1: SELECT archive_orders(3)\n               ^\nHINT:  To call a procedure, use CALL.\nQUERY:  SELECT archive_orders(3)\nCONTEXT:  PL/pgSQL function inline_code_block line 1 at PERFORM",
+    "code": "42809",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "DO\n count \n-------\n     2\n(1 row)"
+   }
+  ]
+ }
+}

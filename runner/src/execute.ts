@@ -6,11 +6,12 @@
 // Every way it can stop maps to a cause, and the causes are what keep a runner
 // problem from reading as an application failure.
 
+import { connect } from 'node:net';
 import { availableParallelism } from 'node:os';
-import { BrowserHost, Session, clipReported } from './browser.ts';
+import { BrowserHost, Session, clipReported, type Asked } from './browser.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
-import type { RefusedRequest } from './gate.ts';
+import { environmentGone, type RefusedRequest } from './gate.ts';
 import {
   DeterministicPlanner, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
@@ -30,7 +31,7 @@ import { tell } from './others.ts';
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
 export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
-  & Partial<Pick<Session, 'filmed' | 'refused' | 'savePages' | 'opened'>>;
+  & Partial<Pick<Session, 'filmed' | 'refused' | 'savePages' | 'opened' | 'fault' | 'errors' | 'ask'>>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -122,6 +123,15 @@ export interface WorkflowResult {
   /** What the egress rules kept the page the workflow ended on from. The engine reads
    *  it beside its own log, and says whether the setup or the application is to blame. */
   readonly refused?: readonly RefusedRequest[];
+  /** The pages that answered with an error of the server, HTTP 500 or above, also when
+   *  the workflow went on and passed. The engine warns about them. */
+  readonly serverErrors?: readonly ServerError[];
+}
+
+/** ServerError is a page the server failed to make. */
+export interface ServerError {
+  readonly page: string;
+  readonly status: number;
 }
 
 const MAX_STEPS = 40;
@@ -176,6 +186,8 @@ function agentFor(job: Job, workflow: Workflow, assignment?: Assignment) {
  *    holds a lock per persona name and address for this.
  *  - artifacts: the file names carry the workflow, the assignment and the
  *    attempt, so no two runs write the same screenshot or trace.
+ *  - whether the application was there: one flag for the run, shared on
+ *    purpose. It only goes from no to yes, and see Seen for what it decides.
  *  - the model cassette: concurrent identical prompts share one answer in
  *    flight, see cassette.ts.
  * Anything added later that keeps per run state at module level must be listed
@@ -202,13 +214,14 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
       headless: job.headless ?? true,
       ...(launchWithinMs === undefined ? {} : { launchWithinMs }),
     });
+  const seen: Seen = { there: false };
   const tasks: Task<WorkflowResult>[] = [];
   for (const workflow of job.workflows) {
     for (const assignment of agentsFor(job.diversity, workflow.name)) {
       tasks.push({
         independent: workflow.independent === true,
         locks: locksFor(workflow, job.personas),
-        run: () => runOne(job, workflow, assignment, host),
+        run: () => runOne(job, workflow, assignment, host, seen),
       });
     }
   }
@@ -262,12 +275,194 @@ function artifactName(workflow: Workflow, assignment: Assignment | undefined, at
     : `${workflow.name}-${attempt}`;
 }
 
+/** Seen is what the whole run knows about the application. One that never took a
+ *  request may never have been up, which is the environment's. One that did and then
+ *  refuses every connection for a while has ended while it was being used. */
+export interface Seen {
+  there: boolean;
+  /** gone is that nobody answered at the application's own address the whole time, and
+   *  that it has not answered since. */
+  gone?: boolean;
+  /** by is the workflow in whose steps it went away, until it answers again. */
+  by?: Who | undefined;
+  /** taken is that a request of its was taken and never answered. */
+  taken?: boolean | undefined;
+}
+
+/** Who is one workflow, or one exploration, while it runs. */
+export interface Who {
+  readonly name: string;
+  /** there is that the application answered it in the attempt that is running. */
+  there: boolean;
+}
+
+/** backAgain is that the application answered: it is there, whatever was found before. */
+export function backAgain(seen: Seen, who: Who): void {
+  who.there = seen.there = true;
+  seen.gone = false;
+  seen.by = seen.taken = undefined;
+}
+
+/** ASKED_AGAIN are the waits before each new try, 15 seconds in all. A server that
+ *  restarts for a changed file, or that somebody starts again after a crash, is back
+ *  by then. A change fails only for what is still so at the end. */
+export const ASKED_AGAIN: readonly number[] = [0, 1_000, 2_000, 3_000, 4_000, 5_000];
+
+/** stays is whether something is so at every try. */
+export async function stays(is: () => Promise<boolean>, waits = ASKED_AGAIN): Promise<boolean> {
+  for (const ms of waits) {
+    if (ms > 0) await new Promise((ok) => setTimeout(ok, ms));
+    if (!await is()) return false;
+  }
+  return true;
+}
+
+/** Asks opens an address the way the browser does. Absent where there is no browser. */
+type Asks = Partial<Pick<Session, 'ask'>> | undefined;
+
+/** asked is what came of opening an address once more. */
+async function asked(url: string, session: Asks): Promise<Asked> {
+  const said = await session?.ask?.(url).catch(() => undefined);
+  if (said) return said;
+  try {
+    const r = await fetch(url, { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(5_000) });
+    await r.body?.cancel();
+    return { url: r.url, status: r.status, later: r.headers.has('retry-after') };
+  } catch (err) {
+    const code = (err as { cause?: { code?: unknown } }).cause?.code;
+    // The same closed connection has four names, by the moment at which it is noticed.
+    return typeof code === 'string' && ['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'].includes(code) ? { hungUp: true } : {};
+  }
+}
+
+/** ended is whether nothing is there at url any more. A slow answer is not that, and
+ *  neither is any other trouble.
+ *
+ *  A connection says enough, and the application never sees it. Only when a page went
+ *  unanswered is a page asked for: what publishes a container's port can take a
+ *  connection for a program that has gone. */
+async function ended(url: string, unanswered: boolean, session: Asks): Promise<boolean> {
+  const at = new URL(url);
+  const refused = await new Promise<boolean>((resolve) => {
+    const socket = connect({
+      host: at.hostname.replace(/^\[|\]$/g, ''), port: Number(at.port) || (at.protocol === 'https:' ? 443 : 80), timeout: 2_000,
+    });
+    const over = (is: boolean) => { socket.destroy(); resolve(is); };
+    socket.once('connect', () => over(false)).once('timeout', () => over(false));
+    socket.once('error', (err: NodeJS.ErrnoException) => over(err.code === 'ECONNREFUSED'));
+  });
+  return refused || (unanswered && (await asked(url, session)).hungUp === true);
+}
+
+/** ONCE_GONE are the waits when the whole application was found gone already. */
+const ONCE_GONE: readonly number[] = [0, 1_000];
+
+/** applicationFault is the attempt's result when the application went away under it,
+ *  and undefined otherwise.
+ *
+ *  A change that crashed the application was reported as blocked: the browser threw,
+ *  and everything thrown was put down to the runner. One that is only starting again
+ *  looks the same for a moment, so it is asked until that is ruled out. The run waits
+ *  for that once, and again only when the application has answered since.
+ *
+ *  Only the workflow in whose steps it went away is failed for it. To one that comes
+ *  later, or that ran beside it, the application was simply not there, so that one is
+ *  blocked and says whose steps it was. */
+export async function applicationFault(
+  job: Pick<Job, 'baseURL'>, session: Partial<Pick<Session, 'fault' | 'ask'>> | undefined, seen: Seen, who: Who, came: Cause, secrets: readonly string[],
+): Promise<{ cause: Cause; detail: string } | undefined> {
+  if (!session || came === 'application-error') return undefined;
+  const page = session.fault?.();
+  if (page?.taken) seen.there = true;
+  if ((came === 'succeeded' && !page) || !seen.there) return undefined;
+  // A page that ends the application each time does so again when it is opened again,
+  // also where something starts the application anew. Anything but opening a page is
+  // not done twice.
+  const own = page?.method === 'GET' && new URL(page.url).origin === new URL(job.baseURL).origin;
+  // The first one it went away under. A request that was taken and never answered says
+  // more than an address that nobody listened at any more.
+  const under = page?.taken === true || who.there;
+  if (under && seen.by !== who && (!seen.by || (page?.taken === true && !seen.gone && !seen.taken))) {
+    seen.by = who;
+    seen.taken = page?.taken === true;
+  }
+  const known = seen.gone === true;
+  const waits = known ? ONCE_GONE : ASKED_AGAIN;
+  const from = Date.now();
+  // When there is no gate, or only the application's own container was lost to the
+  // machine, that still looks like a crash here: a refused connection does not say who
+  // ended the program.
+  if (!await stays(() => ended(own ? page.url : job.baseURL, page !== undefined, session), waits)) {
+    seen.gone = false;
+    seen.by = seen.taken = undefined;
+    return undefined;
+  }
+  const seconds = Math.round((Date.now() - from) / 1_000);
+  // One page that ends it says nothing about the others, once it is there again.
+  if (!known && (!own || await stays(() => ended(job.baseURL, true, session), [0, 1_000, 2_000]))) seen.gone = true;
+  const lost = await environmentLost();
+  if (lost) return lost;
+  if (seen.by ? seen.by !== who : !under) {
+    // What it had to do is done, so nothing kept it from an answer.
+    if (came === 'succeeded') return undefined;
+    return {
+      cause: 'environment-incomplete',
+      detail: `The application did not answer, so this task could not be carried out. ${seen.by
+        ? `It went away while the task ${seen.by.name} ran, and that one says more`
+        : 'It answered earlier in this run, and nobody saw what ended it'}. This says nothing about this task.`,
+    };
+  }
+  return {
+    cause: 'application-error',
+    detail: (page?.taken
+      ? `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}). It took the request and closed the connection`
+      : `The application stopped answering${page ? ` at ${reduceURL(page.url, secrets)}` : ''}. It was there earlier in this run`)
+      + (known ? ', was found gone since, and did not answer now either'
+        : `, and did not answer when it was asked ${waits.length} more times in ${seconds} seconds`)
+      + ', which is what a program that crashed does. Read af logs for the cause.',
+  };
+}
+
+/** stillBroken is whether an address goes on answering with an error of the server.
+ *  Asked like somebody who is not signed in, so only for what comes before a sign in.
+ *  An answer that says when to come back is an application that is away on purpose. */
+async function stillBroken(url: string, session: Asks): Promise<boolean> {
+  return stays(async () => {
+    const r = await asked(url, session);
+    return (r.status ?? 0) >= 500 && !r.later && new URL(r.url ?? url).origin === new URL(url).origin;
+  });
+}
+
+/** pagesFailed are the pages that answered with an error of the server, each one once. */
+function pagesFailed(session: SessionLike | undefined, secrets: readonly string[]): ServerError[] {
+  const all = new Map((session?.errors?.() ?? []).map((e) => [`${reduceURL(e.url, secrets)} ${e.status}`, { page: reduceURL(e.url, secrets), status: e.status! }]));
+  return [...all.values()];
+}
+
+/** onTheWay names them before the last page. The workflow may have been written to meet
+ *  one, so this decides nothing. */
+function onTheWay(all: readonly ServerError[]): string {
+  return all.length === 0 ? '' : ` On the way, ${all.slice(0, 3).map((e) => `${e.page} answered HTTP ${e.status}`).join(', ')}.`;
+}
+
+/** environmentLost is the result when the whole environment went away and not only the
+ *  application, which looks the same from its address. */
+async function environmentLost(): Promise<{ cause: Cause; detail: string } | undefined> {
+  if (!await environmentGone()) return undefined;
+  return {
+    cause: 'environment-incomplete',
+    detail: 'The app copy went away during the run: neither the application nor the container beside it answers any more. ' +
+      'Docker stopped, or the app copy was taken down, so this says nothing about the change.',
+  };
+}
+
 async function runOne(
-  job: Job, workflow: Workflow, assignment: Assignment | undefined, host: BrowserHost | undefined,
+  job: Job, workflow: Workflow, assignment: Assignment | undefined, host: BrowserHost | undefined, seen: Seen,
 ): Promise<WorkflowResult> {
   const started = Date.now();
   const sink = job.live ?? nullSink();
   const desc = agentFor(job, workflow, assignment);
+  const who: Who = { name: workflow.name, there: false };
   const attempts: Attempt[] = [];
   const steps: string[] = [];
   // Of the attempt the video is of, which is the last one. An attempt that threw
@@ -289,6 +484,8 @@ async function runOne(
   // is scrubbed by everything any attempt's sign in held or minted, including
   // values minted after the attempt's own steps were written.
   const attemptSecrets: string[][] = [];
+  // The pages of every attempt that answered with an error of the server.
+  const serverErrors = new Map<string, ServerError>();
   // What the egress rules kept the last attempt from, which is the one judged.
   let refused: readonly RefusedRequest[] = [];
 
@@ -305,6 +502,7 @@ async function runOne(
   for (let attempt = 1; attempt <= total; attempt++) {
     if (deadline !== undefined && Date.now() >= deadline) break;
     publishPages = undefined;
+    who.there = false;
     const at = Date.now();
     let session: SessionLike | undefined;
     let opening: Promise<SessionLike> | undefined;
@@ -342,6 +540,7 @@ async function runOne(
           ...(job.headless === undefined ? {} : { headless: job.headless }),
           live: { sink, agent: desc.id },
           ...(host ? { host } : {}),
+          answered: () => { backAgain(seen, who); },
         });
         session = await opening;
         sink.agent(desc, 'live');
@@ -349,52 +548,54 @@ async function runOne(
           sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter,
         identity, observed, secrets, marks, reader);
       })();
-      // Raced rather than checked between steps, because a check between
-      // steps is not a cap: one page that never answers holds the workflow for
-      // the browser's own thirty second timeout, and a sign in waiting on an
-      // inbox holds it for longer. The losing attempt is left to fail when the
-      // session closes under it below.
-      const settled = deadline === undefined
-        ? await attemptRun
-        : await withinBudget(attemptRun, deadline - Date.now());
-      if (settled === BUDGET_SPENT) {
-        interrupted = true;
-        stopOpening.abort();
-        attemptRun.catch(() => undefined);
-        attempts.push({
-          cause: 'budget-exhausted',
-          detail: budgetDetail(workflow.maxMs!, Date.now() - started, attempt, taken),
-          durationMs: Date.now() - at,
-        });
+      let came: { readonly cause: Cause; readonly detail: string };
+      let threw = false;
+      try {
+        // Raced rather than checked between steps, because a check between
+        // steps is not a cap: one page that never answers holds the workflow for
+        // the browser's own thirty second timeout, and a sign in waiting on an
+        // inbox holds it for longer. The losing attempt is left to fail when the
+        // session closes under it below.
+        const settled = deadline === undefined
+          ? await attemptRun
+          : await withinBudget(attemptRun, deadline - Date.now());
+        if (settled === BUDGET_SPENT) {
+          interrupted = true;
+          stopOpening.abort();
+          attemptRun.catch(() => undefined);
+          came = {
+            cause: 'budget-exhausted',
+            detail: budgetDetail(workflow.maxMs!, Date.now() - started, attempt, taken),
+          };
+        } else {
+          came = settled;
+        }
+      } catch (err) {
+        // What is thrown is the runner's own failure: the browser did not start, a
+        // locator timed out. None of it is evidence about the application, unless
+        // the application is what went away, which is asked next.
+        threw = true;
+        came = { cause: 'runner-failure', detail: err instanceof Error ? err.message : String(err) };
+      }
+      const fault = await applicationFault(job, session, seen, who, came.cause, secrets);
+      const failed = marks.signedIn ? pagesFailed(session, secrets) : [];
+      for (const e of failed) serverErrors.set(`${e.page} ${e.status}`, e);
+      const { cause } = fault ?? came;
+      const detail = fault?.detail ?? came.detail + (cause === 'application-error' || !marks.signedIn ? '' : onTheWay(failed));
+      attempts.push({ cause, detail, durationMs: Date.now() - at });
+      if (!threw || fault) {
         steps.length = 0;
         steps.push(...taken);
         stepsAt = [...marks.at];
-        break;
       }
-      const { cause, detail } = settled;
-      attempts.push({ cause, detail, durationMs: Date.now() - at });
-      steps.length = 0;
-      steps.push(...taken);
-      stepsAt = marks.at;
       if (failing === undefined && failingAttempt(attempts) === attempts.length - 1) {
-        failing = { steps: [...taken], stepsAt: marks.at };
+        failing = { steps: [...taken], stepsAt: [...marks.at] };
         failedHere = true;
       }
-      if (cause === 'succeeded') {
-        // Closed by the finally below, not here. Closing twice returned a
-        // second, emptier evidence record that overwrote the good one, so a
-        // passing run came back with no screenshot and no trace.
-        break;
-      }
-    } catch (err) {
-      // Anything thrown out here is the runner's own failure: the browser did
-      // not start, the page never loaded, a locator timed out. None of it is
-      // evidence about the application.
-      attempts.push({
-        cause: 'runner-failure',
-        detail: err instanceof Error ? err.message : String(err),
-        durationMs: Date.now() - at,
-      });
+      // Closed by the finally below, not here. Closing twice returned a
+      // second, emptier evidence record that overwrote the good one, so a
+      // passing run came back with no screenshot and no trace.
+      if (interrupted || cause === 'succeeded') break;
     } finally {
       if (session) {
         refused = await session.refused?.().catch(() => []) ?? refused;
@@ -459,6 +660,7 @@ async function runOne(
     ...(usage ? { usage } : {}),
     observed: observedAll.snapshot(),
     refused,
+    serverErrors: [...serverErrors.values()].slice(0, 50),
   }, attemptSecrets.flat());
 }
 
@@ -557,8 +759,20 @@ async function attemptOnce(
     // and the sign in leg is not part of what the workflow did. The first page
     // opened after it is the first one reported.
     if (!login.ok) {
+      // The first address tried is the one the persona or the workflow names. The others
+      // are guesses, and what one of them answers says nothing about the application.
+      const named = join(job.baseURL, persona.signInPath ?? workflow.startPath ?? '/');
+      const broken = login.formless ? session.errors?.().find((e) => e.asked === named) : undefined;
       session.markSignedIn();
       marks.signedIn = true;
+      if (broken && await stillBroken(broken.asked, session)) {
+        return {
+          cause: 'application-error',
+          detail: `The page at ${reduceURL(broken.url, secrets)} answered HTTP ${broken.status}, and no page showed a ` +
+            `form to sign in as ${persona.name}. Read af logs for the cause.`,
+          taken,
+        };
+      }
       return {
         cause: login.lost ? 'runner-failure' : login.blocked ? 'environment-incomplete' : 'application-error',
         detail: login.detail,
@@ -602,7 +816,7 @@ async function attemptOnce(
       case 'done':
         if (!planner.read && (snapshot.status ?? 0) < 400) return { cause: 'succeeded', detail: action.why, taken };
       case 'stuck':
-        return finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide);
+        return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
       case 'fill':
         job.complete?.typed?.(action.value);
         await page.fill(action.field, action.value);
@@ -627,6 +841,19 @@ async function attemptOnce(
   const snapshot = await session.snapshot();
   observed.visit(snapshot.url);
   return stepsExhausted(workflow, snapshot, limit, taken, await planner.read?.(workflow, snapshot), job.hide);
+}
+
+/** unlessLost is the judgement, unless what was expected is missing only because the
+ *  model stopped answering on the way there. A model that is down was a failure of
+ *  the change, whenever an expectation was in quotes. A page that answered with an
+ *  error of the server is one whoever was driving. */
+export function unlessLost(planner: Planner, snapshot: Snapshot, judged: AttemptResult): AttemptResult {
+  if (judged.cause !== 'expectation-not-met' || planner.lost === undefined || (snapshot.status ?? 0) >= 500) return judged;
+  return {
+    cause: 'runner-failure',
+    detail: `The agent lost its model before the workflow was done, so this says nothing about the change. ${planner.lost}`,
+    taken: judged.taken,
+  };
 }
 
 /** stepsExhausted is the verdict when a workflow has used every step.
@@ -881,6 +1108,7 @@ export interface RawWorkflowResult {
   readonly usage?: Usage;
   readonly observed: Observed;
   readonly refused?: readonly RefusedRequest[];
+  readonly serverErrors?: readonly ServerError[];
 }
 
 /** finaliseWorkflowResult is the one place a workflow result's free text is
@@ -920,6 +1148,7 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
     finishedAt: raw.finishedAt,
     ...(raw.usage ? { usage: raw.usage } : {}),
     ...(raw.refused?.length ? { refused: raw.refused } : {}),
+    ...(raw.serverErrors?.length ? { serverErrors: raw.serverErrors } : {}),
     // The observer reduces these addresses already; scrubbing them again is
     // what keeps a value the sign in held out of the report if a reduction ever
     // misses it. The method is a token, not text, so it is left alone.

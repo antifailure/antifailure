@@ -34,6 +34,12 @@ func TestRollingWiring_TheNewMigrationsRunBetweenTheStartAndTheWorkflows(t *test
 	one("rollingControl", "driveRelease")
 	one("driveRelease", "driveRunner")
 	require.Empty(t, callsIn(files, "rollingControl", "migrateUnder", ""))
+
+	// Each copy gets the files that the rehearsal chose, which knows the base branch.
+	for _, in := range []string{"rolling", "rollingCheck", "rollingControl"} {
+		one(in, "Files")
+		require.Empty(t, callsIn(files, in, "Locate", ""), in)
+	}
 }
 
 // A database that does not show what the tool changed. Nobody can say that the

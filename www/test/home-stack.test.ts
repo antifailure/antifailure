@@ -6,6 +6,8 @@ import { read } from '../components/home/stack/sql-lint.js'
 import { rewrite } from '../components/home/stack/sql-rewrite.js'
 import { emptyWebsiteDocument, HOME_LEAD_SECTION } from '@antifailure/website'
 import { cmsStyles } from '../lib/cms/styles'
+import { TOOLS, comparisonOf } from '../lib/compare'
+import { HEADER_MENUS } from '../lib/nav'
 
 const here = (path: string) => new URL(`../${path}`, import.meta.url)
 const source = (path: string) => readFileSync(here(path), 'utf8')
@@ -199,6 +201,53 @@ describe('the home page', () => {
     )
     assert.ok(files.length > 100)
     assert.deepEqual(files.filter((file) => source(file).includes('Request a demo')), [])
+  })
+
+  it('leads from the header to a comparison that is written', () => {
+    // the docs are a build of their own, so a link into them is not checked by either build
+    const pages = 'content/compare'
+    const written = readdirSync(here(pages)).filter((f) => f.endsWith('.md')).map((f) => f.replace('.md', ''))
+    const sections = HEADER_MENUS.find(({ id }) => id === 'compare')?.sections ?? []
+    const items = sections.flatMap((section) => section.items)
+    assert.deepEqual(items.at(-1), { id: 'all', title: 'All comparisons', href: '/compare', description: '' })
+    const tools = items.slice(0, -1)
+    // every written comparison is in the menu, once
+    assert.deepEqual(tools.map(({ href }) => href).sort(), written.map((name) => `/compare/${name}`).sort())
+    for (const { id, title, icon, description } of tools) {
+      const name = title.match(/^Why not (.+)\?$/)?.[1] ?? title
+      const page = source(`${pages}/${id}.md`)
+      assert.match(page, new RegExp(`^title: Antifailure vs ${name}$`, 'm'))
+      assert.ok(existsSync(here(`public/home/tools/${icon}`)), `${name} has no logo at ${icon}`)
+      // who asks "why not" gets a reason at once, and a page that says why to choose Antifailure over that tool
+      if (name === title) continue
+      assert.match(description, /^[A-Z][^.]+\. (?:We|Many of our) [^.]+$/, title)
+      assert.match(page, new RegExp(`^## Choose Antifailure if$`, 'm'))
+    }
+    assert.equal(tools.filter(({ description }) => description).length, 8)
+    assert.deepEqual(TOOLS.map(({ slug }) => slug).sort(), written.sort())
+    for (const { slug, name, icon } of TOOLS) {
+      const page = comparisonOf(slug)
+      assert.equal(tools.find(({ id }) => id === slug)!.icon, icon)
+      // a page that only praises us helps nobody choose: the other tool comes first and gets as many reasons
+      const [them, us] = [`Choose ${name} if`, 'Choose Antifailure if'].map((title) => page.parts.findIndex((part) => part.title === title))
+      const reasons = [them!, us!].map((i) => (page.parts[i]!.blocks[0] as { list: string[] }).list.length)
+      assert.ok(them! < us!, slug)
+      assert.deepEqual(reasons, [3, 3], slug)
+      // what we say about it can be checked on its own pages
+      assert.ok([...JSON.stringify(page.parts.at(-1)).matchAll(/\]\(https:/g)].length >= 3, `${slug} names too few sources`)
+      const route = source('lib/routes.ts').split(`path: "/compare/${slug}",`)[1]?.split('path: ')[0] ?? ''
+      assert.ok(route.includes(`"${page.title}"`) && route.includes(`"${page.description}"`), `lib/routes.ts says something else about ${slug}`)
+    }
+    // the first addresses were under /docs, and people may have kept them
+    const moved = JSON.parse(source('public/staticwebapp.config.json')).routes.filter((r: { route: string }) => r.route.startsWith('/docs/compare'))
+    const pagesNow = ['/compare', ...written.map((name) => `/compare/${name}`)]
+    assert.deepEqual(moved.map((r: { route: string; redirect: string }) => `${r.route} ${r.redirect}`).sort(), pagesNow.flatMap((to) => [`/docs${to} ${to}`, `/docs${to}.md ${to}.md`]).sort())
+    // the name and the drawing come first, and the text stands under them
+    const order = ['<h1>{title}</h1>', '<Versus ', '<p>{lead}</p>'].map((part) => source('components/pages/compare/comparison.jsx').indexOf(part))
+    assert.ok(order[0]! > 0 && order[0]! < order[1]! && order[1]! < order[2]!, `title, drawing, text: ${order}`)
+    // each has its two drawings, and they stand still so that the page is quick
+    for (const name of [...written, 'index'])
+      for (const side of ['them', 'us']) assert.doesNotMatch(source(`content/compare/drawings/${name}-${side}.svg`), /<style|<animate|animation|<script/, `${name}-${side}`)
   })
 
   it('shows files that exist', () => {

@@ -1,0 +1,59 @@
+{
+ "hash": "b74d5f91fb237e6e",
+ "ran": "2027-01-01",
+ "names": {
+  "42P01": "undefined_table"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  missing FROM-clause entry for table \"customers\"\nLINE 1: SELECT orders.id, customers.name FROM orders;\n                          ^",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " id | name  \n----+-------\n 10 | Ada\n 11 | Grace\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  missing FROM-clause entry for table \"customers\"\nLINE 1: UPDATE orders SET status = 'stopped' WHERE customers.id = or...\n                                                   ^",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": "UPDATE 1"
+   },
+   {
+    "out": "DELETE 1"
+   },
+   {
+    "out": "ERROR:  missing FROM-clause entry for table \"customers\"\nLINE 1: SELECT customers.name FROM (SELECT name FROM customers WHERE...\n               ^",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " name \n------\n Ada\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  missing FROM-clause entry for table \"new\"\nLINE 1: INSERT INTO log VALUES (new.id)\n                                ^\nQUERY:  INSERT INTO log VALUES (new.id)\nCONTEXT:  PL/pgSQL function log_order() line 3 at EXECUTE",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": "CREATE FUNCTION\nINSERT 0 1\n order_id \n----------\n       12\n(1 row)"
+   }
+  ]
+ }
+}

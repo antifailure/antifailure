@@ -30,15 +30,12 @@ func (s MigrationSet) FailureTargets(where string) []FailureTarget {
 // FailureCodeSource identifies a conversion of an original numbered code.
 // A table-wide match cannot tell us which replacement produced the error.
 func (s MigrationSet) FailureCodeSource(where string, applied map[string]bool) FailureTarget {
+	s.Migrations = s.whole(applied)
 	// Drizzle's journal already rejects a missing entry. For directory
 	// runners, put unreadable files back in order for this check alone.
 	if len(s.unread) != 0 && s.Tool != ToolDrizzle {
 		s.Migrations = slices.Concat(s.Migrations, s.unread)
-		if s.Tool == ToolFlyway {
-			sortByVersion(s.Migrations)
-		} else {
-			sortMigrations(s.Migrations)
-		}
+		s.sort()
 	}
 	hits := s.failureStatements(where)
 	if len(hits) != 1 {
@@ -56,7 +53,7 @@ func (s MigrationSet) FailureCodeSource(where string, applied map[string]bool) F
 		if slices.Contains(s.unread, m) {
 			return FailureTarget{}
 		}
-		for _, st := range Split(m.Path, m.SQL) {
+		for _, st := range Split(m.Path, m.body()) {
 			if st.Migration == hit.Migration && st.Index == hit.Index {
 				return targets[0]
 			}
@@ -139,9 +136,9 @@ func (s MigrationSet) failureStatements(where string) []Statement {
 		return nil
 	}
 	var lines []int
-	from, line := 0, 1
-	statements := scanStatements(hit.Path, strings.TrimRight(hit.SQL, " \t\n\r"), nil, func(end int) {
-		line += strings.Count(hit.SQL[from:end], "\n")
+	from, line, body := 0, 1, hit.body()
+	statements := scanStatements(hit.Path, strings.TrimRight(body, " \t\n\r"), nil, func(end int) {
+		line += strings.Count(body[from:end], "\n")
 		lines = append(lines, line)
 		from = end
 	})

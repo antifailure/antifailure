@@ -1,0 +1,49 @@
+{
+ "hash": "4fa11dcfd274ca97",
+ "ran": "2027-01-01",
+ "names": {
+  "55P03": "lock_not_available"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "BEGIN\n id |     task     \n----+--------------\n  1 | send invoice\n(1 row)"
+   },
+   {
+    "out": "ERROR:  could not obtain lock on row in relation \"jobs\"",
+    "code": "55P03",
+    "from": "heap_lock_tuple, heapam.c"
+   },
+   {
+    "out": " id |     task      \n----+---------------\n  2 | send reminder\n(1 row)"
+   },
+   {
+    "out": "SET\n id |     task      \n----+---------------\n  2 | send reminder\n(1 row)\n\nRESET"
+   },
+   {
+    "out": "BEGIN\nERROR:  could not obtain lock on relation \"jobs\"",
+    "code": "55P03",
+    "from": "RangeVarGetRelidExtended, namespace.c"
+   },
+   {
+    "out": "ROLLBACK\n        state        |     mode     |           last_query           \n---------------------+--------------+--------------------------------\n idle in transaction | RowShareLock | SELECT * FROM jobs WHERE id = \n(1 row)"
+   },
+   {
+    "out": "COMMIT"
+   },
+   {
+    "out": " id |     task     \n----+--------------\n  1 | send invoice\n(1 row)"
+   }
+  ]
+ }
+}

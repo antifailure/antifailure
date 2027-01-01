@@ -1,0 +1,48 @@
+{
+ "hash": "c4bb004640cfeee3",
+ "ran": "2027-01-01",
+ "names": {
+  "42P17": "invalid_object_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  partition \"orders_2026_02\" would overlap partition \"orders_2026_01\"\nLINE 1: ...ders_2026_02 PARTITION OF orders FOR VALUES FROM ('2026-02-0...\n                                                             ^",
+    "code": "42P17",
+    "from": "check_new_partition_bound, partbounds.c"
+   },
+   {
+    "out": "    relname     |                      bounds                      \n----------------+--------------------------------------------------\n orders_2026_01 | FOR VALUES FROM ('2026-01-01') TO ('2026-02-02')\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nALTER TABLE\nALTER TABLE\nCREATE TABLE\nCOMMIT"
+   },
+   {
+    "out": "ERROR:  partition \"orders_2026_2\" would overlap partition \"orders_2026_02\"\nLINE 1: ...rders_2026_2 PARTITION OF orders FOR VALUES FROM ('2026-02-0...\n                                                             ^",
+    "code": "42P17",
+    "from": "check_new_partition_bound, partbounds.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  partition \"orders_other\" conflicts with existing default partition \"orders_rest\"\nLINE 1: CREATE TABLE orders_other PARTITION OF orders DEFAULT;\n                                                      ^",
+    "code": "42P17",
+    "from": "check_new_partition_bound, partbounds.c"
+   },
+   {
+    "out": " default_partition \n-------------------\n orders_rest\n(1 row)"
+   }
+  ]
+ }
+}

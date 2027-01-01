@@ -36,7 +36,7 @@ import {
   DeterministicPlanner, freshIdentity,
   type Action, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
-import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
+import { finalJudgement, stepsExhausted, unlessLost, type WorkflowResult } from '../execute.ts';
 import { classify, failingAttempt, type Attempt, type Cause } from '../verdict.ts';
 import { forTask, ModelPlanner, guarded } from '../model.ts';
 import { ExpectationReader } from '../expect.ts';
@@ -213,13 +213,18 @@ async function runOneDesktop(
       if (failingSteps === undefined && failingAttempt(attempts) === attempts.length - 1) failingSteps = [...taken];
       if (result.cause === 'succeeded') break;
     } catch (err) {
-      // Everything that reaches here is the runner's own failure or the
-      // environment's, never the application's. The two are told apart because
-      // they need different remedies: a missing Accessibility grant is a
-      // person ticking a box, and a crashed reader is a bug here.
-      attempts.push({ cause: causeOf(err), detail: detailOf(err), durationMs: Date.now() - at });
+      // What reaches here is the runner's own failure or the environment's,
+      // unless the application is what went away. A change that crashed it was
+      // reported as blocked. The other two are told apart because they need
+      // different remedies: a missing Accessibility grant is a person ticking
+      // a box, and a crashed reader is a bug here.
+      const ended = await surface?.ended?.().catch(() => undefined);
+      attempts.push({
+        cause: ended ? 'application-error' : causeOf(err), detail: ended ?? detailOf(err), durationMs: Date.now() - at,
+      });
       steps.length = 0;
       steps.push(...taken);
+      if (failingSteps === undefined && failingAttempt(attempts) === attempts.length - 1) failingSteps = [...taken];
     } finally {
       await surface?.close().catch(() => undefined);
     }
@@ -302,7 +307,7 @@ async function attemptOnce(
     switch (action.kind) {
       case 'done':
         if (!planner.read) return { cause: 'succeeded', detail: action.why };
-        return finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide);
+        return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
       case 'stuck': {
         // Not yet a verdict. A planner that finds nothing to press may be
         // looking at a screen that has not finished drawing, and that looks
@@ -314,9 +319,9 @@ async function attemptOnce(
           snapshot = settled.snapshot;
           continue;
         }
-        return withSettling(finalJudgement(
+        return withSettling(unlessLost(planner, settled.snapshot, finalJudgement(
           workflow, settled.snapshot, action.why, taken,
-          await planner.read?.(workflow, settled.snapshot), job.hide), settled);
+          await planner.read?.(workflow, settled.snapshot), job.hide)), settled);
       }
       case 'fill':
         job.complete?.typed?.(action.value);

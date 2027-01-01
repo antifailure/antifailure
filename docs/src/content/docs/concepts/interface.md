@@ -24,6 +24,10 @@ them, so a change to a button reaches every page that shows it. A changed page t
 no link leads to is listed as not reached. In another framework, or when only a
 stylesheet changed, it has no changed pages to put first.
 
+**It says which looks it could not read.** A page is measured with longer text, with larger
+text and in its dark colours when it has what it shows. One that still says it is loading
+after 30 seconds is named in the report, and that alone does not change the answer.
+
 **It opens the application you changed.** With more than one web service in
 `antifailure.yaml`, each one the change can reach is opened. One is left out only when
 every changed file belongs elsewhere and nothing in it uses one of them, and the report
@@ -60,6 +64,12 @@ dialog, a chosen tab, the third step of a form. Every control in every state is
 used once, and forms are really submitted, both filled in and empty. Orders 17
 and 18 count as one place. It maps up to 60 states, eight steps deep, and inspects the
 20 nearest your change. The report says what was left out.
+
+A button that is disabled until its form is filled in is pressed when it can be. A
+"Save" that waits for something to be different gets one change: a name, a number, a
+box or a choice, and never a web address, a user name or the language. A form that has
+you type a name before it ends something is left alone. A button that nothing wakes up
+is named in the report.
 
 **Then it keeps going.** Something can work where you changed it and break
 something else, so it walks on from the change in every order: invite somebody,
@@ -257,10 +267,12 @@ The report says which of them it was.
 
 When no file that git tracks differs from the base, and there is no new one, no
 page is reached. In a pipeline this needs the name of the branch the change goes
-to. GitHub gives it for a pull request, in `GITHUB_BASE_REF`. Elsewhere, set that
-variable to the target branch in the pipeline of the merge request, and only
-there, and fetch the branch. Without it the base would be a guess, and defects
-count as they do for any other change.
+to. It is known for a pull request on GitHub Actions, GitLab CI, Bitbucket
+Pipelines, Azure Pipelines and Jenkins. On another system, set `AF_BASE_BRANCH` to
+the target branch in the pipeline of the pull request, and only there.
+`GITHUB_BASE_REF` still works for that too. The branch has to be fetched. Without
+the name the base would be a guess, and defects count as they do for any other
+change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
 

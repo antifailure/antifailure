@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -536,7 +537,7 @@ func FileAtRef(ctx context.Context, dir, ref, path string) (string, bool, error)
 func ResolveBase(ctx context.Context, dir string, getenv func(string) string) (string, error) {
 	var candidates []string
 	if getenv != nil {
-		if ref := getenv("GITHUB_BASE_REF"); ref != "" {
+		if ref := codehost.Read(getenv).Base; ref != "" {
 			candidates = append(candidates, "origin/"+ref, ref)
 		}
 	}

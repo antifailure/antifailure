@@ -540,6 +540,9 @@ func (o *Orchestrator) refreshGoldenSpec(
 			return maskErr
 		},
 		Verify: func(ctx context.Context, url secrets.Value) (string, error) {
+			if s != nil && s.dbProv != nil && holdsLongRecord(s.dbProv.Name()) {
+				o.limits = o.productionLimits(ctx, source)
+			}
 			var report verify.Report
 			var att string
 			verifyErr := phasetime.Stage(ctx, "verify", func() error {
@@ -981,6 +984,9 @@ func (o *Orchestrator) maskDatabase(
 		events.F("rows", res.Rows), events.F("tables", res.Tables),
 		events.F("percent", 100))
 
+	if note := masking.DescribeNotLooked(res.NotLooked); note != "" {
+		o.progress(note)
+	}
 	o.tellLeftovers(res.Left)
 	o.replacedKeys = exec.Replaced()
 	o.tellReplacedKeys(o.replacedKeys)
@@ -1042,7 +1048,7 @@ func (o *Orchestrator) verifyDatabase(
 
 	report.ReplacedKeys = o.replacedKeys
 	if s != nil && s.dbProv != nil && holdsLongRecord(s.dbProv.Name()) {
-		report.Applied = o.applied
+		report.Applied, report.Limits = o.applied, o.limits
 	}
 	report.Sessions, o.goldenSessions = o.goldenSessions, nil
 

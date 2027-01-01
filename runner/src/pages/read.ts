@@ -94,7 +94,7 @@ export async function readPages(job: PagesJob): Promise<PagesRead> {
     await Promise.all(everybody.slice(0, MOST_PEOPLE).map(async (p) => {
       const s = await Session.open({ artifacts: job.artifacts, host });
       try {
-        const login = await signIn(s.page(), p, { baseURL: job.baseURL, ...(p.signInPath ? { signInPath: p.signInPath } : {}), ...(job.inbox ? { inbox: job.inbox } : {}) });
+        const login = await signIn(s.page(), p, { baseURL: job.baseURL, ...(job.inbox ? { inbox: job.inbox } : {}) });
         if (!login.ok) { absent[p.name] = scrubReported(login.detail, [...credentialsOf(p), ...(login.secrets ?? [])]); return; }
         people.set(p.name, await s.signedInState());
         const at = s.page().url(); if (!asked && at.startsWith(base.origin)) add({ person: p.name, address: local(at) }, 0);

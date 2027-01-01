@@ -1,0 +1,106 @@
+{
+ "hash": "c4a711ee487a02bc",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "ERROR:  extension \"postgis\" is not available\nDETAIL:  Could not open extension control file \"/usr/share/postgresql/15/extension/postgis.control\": No such file or directory.\nHINT:  The extension must first be installed on the system where PostgreSQL is running.",
+    "code": "0A000",
+    "from": "parse_extension_control_file, extension.c"
+   },
+   {
+    "out": "  name   \n---------\n citext\n hstore\n pg_trgm\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  extension \"uuid_ossp\" is not available\nDETAIL:  Could not open extension control file \"/usr/share/postgresql/15/extension/uuid_ossp.control\": No such file or directory.\nHINT:  The extension must first be installed on the system where PostgreSQL is running.",
+    "code": "0A000",
+    "from": "parse_extension_control_file, extension.c"
+   },
+   {
+    "out": "CREATE EXTENSION"
+   }
+  ],
+  "16": [
+   {
+    "out": "ERROR:  extension \"postgis\" is not available\nDETAIL:  Could not open extension control file \"/usr/share/postgresql/16/extension/postgis.control\": No such file or directory.\nHINT:  The extension must first be installed on the system where PostgreSQL is running.",
+    "code": "0A000",
+    "from": "parse_extension_control_file, extension.c"
+   },
+   {
+    "out": "  name   \n---------\n citext\n hstore\n pg_trgm\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  extension \"uuid_ossp\" is not available\nDETAIL:  Could not open extension control file \"/usr/share/postgresql/16/extension/uuid_ossp.control\": No such file or directory.\nHINT:  The extension must first be installed on the system where PostgreSQL is running.",
+    "code": "0A000",
+    "from": "parse_extension_control_file, extension.c"
+   },
+   {
+    "out": "CREATE EXTENSION"
+   }
+  ],
+  "17": [
+   {
+    "out": "ERROR:  extension \"postgis\" is not available\nDETAIL:  Could not open extension control file \"/usr/share/postgresql/17/extension/postgis.control\": No such file or directory.\nHINT:  The extension must first be installed on the system where PostgreSQL is running.",
+    "code": "0A000",
+    "from": "parse_extension_control_file, extension.c"
+   },
+   {
+    "out": "  name   \n---------\n citext\n hstore\n pg_trgm\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  extension \"uuid_ossp\" is not available\nDETAIL:  Could not open extension control file \"/usr/share/postgresql/17/extension/uuid_ossp.control\": No such file or directory.\nHINT:  The extension must first be installed on the system where PostgreSQL is running.",
+    "code": "0A000",
+    "from": "parse_extension_control_file, extension.c"
+   },
+   {
+    "out": "CREATE EXTENSION"
+   }
+  ],
+  "18": [
+   {
+    "out": "ERROR:  extension \"postgis\" is not available\nHINT:  The extension must first be installed on the system where PostgreSQL is running.",
+    "code": "0A000",
+    "from": "parse_extension_control_file, extension.c"
+   },
+   {
+    "out": "  name   \n---------\n citext\n hstore\n pg_trgm\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  extension \"uuid_ossp\" is not available\nHINT:  The extension must first be installed on the system where PostgreSQL is running.",
+    "code": "0A000",
+    "from": "parse_extension_control_file, extension.c"
+   },
+   {
+    "out": "CREATE EXTENSION"
+   }
+  ],
+  "19": [
+   {
+    "out": "ERROR:  extension \"postgis\" is not available\nHINT:  The extension must first be installed on the system where PostgreSQL is running.",
+    "code": "0A000",
+    "from": "parse_extension_control_file, extension.c"
+   },
+   {
+    "out": "  name   \n---------\n citext\n hstore\n pg_trgm\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  extension \"uuid_ossp\" is not available\nHINT:  The extension must first be installed on the system where PostgreSQL is running.",
+    "code": "0A000",
+    "from": "parse_extension_control_file, extension.c"
+   },
+   {
+    "out": "CREATE EXTENSION"
+   }
+  ]
+ }
+}

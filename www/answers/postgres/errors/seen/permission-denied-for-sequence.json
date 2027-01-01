@@ -1,0 +1,151 @@
+{
+ "hash": "ed60da4e7d882ab3",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE ROLE\nCREATE TABLE\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied for sequence orders_id_seq",
+    "code": "42501",
+    "from": "nextval_internal, sequence.c"
+   },
+   {
+    "out": "RESET\nGRANT\nSET\n id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "RESET\nGRANT\nALTER DEFAULT PRIVILEGES"
+   },
+   {
+    "out": "CREATE TABLE\nREVOKE\nGRANT\nSET\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  permission denied for sequence orders_id_seq",
+    "code": "42501",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": "RESET\n setval \n--------\n    100\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE ROLE\nCREATE TABLE\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied for sequence orders_id_seq",
+    "code": "42501",
+    "from": "nextval_internal, sequence.c"
+   },
+   {
+    "out": "RESET\nGRANT\nSET\n id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "RESET\nGRANT\nALTER DEFAULT PRIVILEGES"
+   },
+   {
+    "out": "CREATE TABLE\nREVOKE\nGRANT\nSET\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  permission denied for sequence orders_id_seq",
+    "code": "42501",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": "RESET\n setval \n--------\n    100\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE ROLE\nCREATE TABLE\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied for sequence orders_id_seq",
+    "code": "42501",
+    "from": "nextval_internal, sequence.c"
+   },
+   {
+    "out": "RESET\nGRANT\nSET\n id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "RESET\nGRANT\nALTER DEFAULT PRIVILEGES"
+   },
+   {
+    "out": "CREATE TABLE\nREVOKE\nGRANT\nSET\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  permission denied for sequence orders_id_seq",
+    "code": "42501",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": "RESET\n setval \n--------\n    100\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE ROLE\nCREATE TABLE\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied for sequence orders_id_seq",
+    "code": "42501",
+    "from": "nextval_internal, sequence.c"
+   },
+   {
+    "out": "RESET\nGRANT\nSET\n id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "RESET\nGRANT\nALTER DEFAULT PRIVILEGES"
+   },
+   {
+    "out": "CREATE TABLE\nREVOKE\nGRANT\nSET\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  permission denied for sequence orders_id_seq",
+    "code": "42501",
+    "from": "do_setval, sequence.c"
+   },
+   {
+    "out": "RESET\n setval \n--------\n    100\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE ROLE\nCREATE TABLE\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied for sequence orders_id_seq",
+    "code": "42501",
+    "from": "nextval_internal, sequence.c"
+   },
+   {
+    "out": "RESET\nGRANT\nSET\n id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "RESET\nGRANT\nALTER DEFAULT PRIVILEGES"
+   },
+   {
+    "out": "CREATE TABLE\nREVOKE\nGRANT\nSET\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  permission denied for sequence orders_id_seq",
+    "code": "42501",
+    "from": "SetSequence, sequence.c"
+   },
+   {
+    "out": "RESET\n setval \n--------\n    100\n(1 row)"
+   }
+  ]
+ }
+}

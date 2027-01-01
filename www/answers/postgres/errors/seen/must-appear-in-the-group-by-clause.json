@@ -1,0 +1,126 @@
+{
+ "hash": "40bf28485e05bc50",
+ "ran": "2027-01-01",
+ "names": {
+  "42803": "grouping_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  column \"orders.total\" must appear in the GROUP BY clause or be used in an aggregate function\nLINE 1: SELECT customer_id, total, max(ordered_on) FROM orders GROUP...\n                            ^",
+    "code": "42803",
+    "from": "check_ungrouped_columns_walker, parse_agg.c"
+   },
+   {
+    "out": " customer_id | sum |    max     \n-------------+-----+------------\n           1 |  65 | 2026-03-02\n           2 |  90 | 2026-02-11\n(2 rows)"
+   },
+   {
+    "out": " customer_id | total | ordered_on \n-------------+-------+------------\n           1 |    25 | 2026-03-02\n           2 |    90 | 2026-02-11\n(2 rows)"
+   },
+   {
+    "out": " customer_id | total |    max     \n-------------+-------+------------\n           1 |    25 | 2026-03-02\n           1 |    40 | 2026-01-10\n           2 |    90 | 2026-02-11\n(3 rows)"
+   },
+   {
+    "out": " id | name  | count \n----+-------+-------\n  1 | Ada   |     2\n  2 | Grace |     1\n(2 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  column \"orders.total\" must appear in the GROUP BY clause or be used in an aggregate function\nLINE 1: SELECT customer_id, total, max(ordered_on) FROM orders GROUP...\n                            ^",
+    "code": "42803",
+    "from": "check_ungrouped_columns_walker, parse_agg.c"
+   },
+   {
+    "out": " customer_id | sum |    max     \n-------------+-----+------------\n           1 |  65 | 2026-03-02\n           2 |  90 | 2026-02-11\n(2 rows)"
+   },
+   {
+    "out": " customer_id | total | ordered_on \n-------------+-------+------------\n           1 |    25 | 2026-03-02\n           2 |    90 | 2026-02-11\n(2 rows)"
+   },
+   {
+    "out": " customer_id | total |    max     \n-------------+-------+------------\n           1 |    25 | 2026-03-02\n           1 |    40 | 2026-01-10\n           2 |    90 | 2026-02-11\n(3 rows)"
+   },
+   {
+    "out": " id | name  | count \n----+-------+-------\n  1 | Ada   |     2\n  2 | Grace |     1\n(2 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  column \"orders.total\" must appear in the GROUP BY clause or be used in an aggregate function\nLINE 1: SELECT customer_id, total, max(ordered_on) FROM orders GROUP...\n                            ^",
+    "code": "42803",
+    "from": "check_ungrouped_columns_walker, parse_agg.c"
+   },
+   {
+    "out": " customer_id | sum |    max     \n-------------+-----+------------\n           1 |  65 | 2026-03-02\n           2 |  90 | 2026-02-11\n(2 rows)"
+   },
+   {
+    "out": " customer_id | total | ordered_on \n-------------+-------+------------\n           1 |    25 | 2026-03-02\n           2 |    90 | 2026-02-11\n(2 rows)"
+   },
+   {
+    "out": " customer_id | total |    max     \n-------------+-------+------------\n           1 |    25 | 2026-03-02\n           1 |    40 | 2026-01-10\n           2 |    90 | 2026-02-11\n(3 rows)"
+   },
+   {
+    "out": " id | name  | count \n----+-------+-------\n  1 | Ada   |     2\n  2 | Grace |     1\n(2 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  column \"orders.total\" must appear in the GROUP BY clause or be used in an aggregate function\nLINE 1: SELECT customer_id, total, max(ordered_on) FROM orders GROUP...\n                            ^",
+    "code": "42803",
+    "from": "substitute_grouped_columns_mutator, parse_agg.c"
+   },
+   {
+    "out": " customer_id | sum |    max     \n-------------+-----+------------\n           1 |  65 | 2026-03-02\n           2 |  90 | 2026-02-11\n(2 rows)"
+   },
+   {
+    "out": " customer_id | total | ordered_on \n-------------+-------+------------\n           1 |    25 | 2026-03-02\n           2 |    90 | 2026-02-11\n(2 rows)"
+   },
+   {
+    "out": " customer_id | total |    max     \n-------------+-------+------------\n           1 |    25 | 2026-03-02\n           1 |    40 | 2026-01-10\n           2 |    90 | 2026-02-11\n(3 rows)"
+   },
+   {
+    "out": " id | name  | count \n----+-------+-------\n  1 | Ada   |     2\n  2 | Grace |     1\n(2 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  column \"orders.total\" must appear in the GROUP BY clause or be used in an aggregate function\nLINE 1: SELECT customer_id, total, max(ordered_on) FROM orders GROUP...\n                            ^",
+    "code": "42803",
+    "from": "substitute_grouped_columns_mutator, parse_agg.c"
+   },
+   {
+    "out": " customer_id | sum |    max     \n-------------+-----+------------\n           1 |  65 | 2026-03-02\n           2 |  90 | 2026-02-11\n(2 rows)"
+   },
+   {
+    "out": " customer_id | total | ordered_on \n-------------+-------+------------\n           1 |    25 | 2026-03-02\n           2 |    90 | 2026-02-11\n(2 rows)"
+   },
+   {
+    "out": " customer_id | total |    max     \n-------------+-------+------------\n           1 |    25 | 2026-03-02\n           1 |    40 | 2026-01-10\n           2 |    90 | 2026-02-11\n(3 rows)"
+   },
+   {
+    "out": " id | name  | count \n----+-------+-------\n  1 | Ada   |     2\n  2 | Grace |     1\n(2 rows)"
+   }
+  ]
+ }
+}

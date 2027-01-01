@@ -1,0 +1,41 @@
+{
+ "hash": "f6436f74ed7529a3",
+ "ran": "2027-01-01",
+ "names": {
+  "42702": "ambiguous_column",
+  "42703": "undefined_column"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  column \"customer_id\" specified in USING clause does not exist in left table",
+    "code": "42703",
+    "from": "transformFromClauseItem, parse_clause.c"
+   },
+   {
+    "out": " name | id \n------+----\n Ada  | 10\n(1 row)"
+   },
+   {
+    "out": "ERROR:  common column name \"customer_id\" appears more than once in left table",
+    "code": "42702",
+    "from": "transformFromClauseItem, parse_clause.c"
+   },
+   {
+    "out": " name | payment | level \n------+---------+-------\n Ada  |     100 | gold\n(1 row)"
+   },
+   {
+    "out": " customer_id | id | id  | order_id \n-------------+----+-----+----------\n           1 | 10 | 100 |       10\n(1 row)"
+   }
+  ]
+ }
+}

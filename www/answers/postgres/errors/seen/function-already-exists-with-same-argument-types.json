@@ -1,0 +1,52 @@
+{
+ "hash": "d8b8a97b207ffc1c",
+ "ran": "2027-01-01",
+ "names": {
+  "42723": "duplicate_function"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function \"net\" already exists with same argument types",
+    "code": "42723",
+    "from": "ProcedureCreate, pg_proc.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n net \n-----\n 210\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION\n security_definer \n------------------\n f\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\n whole_number | with_a_point \n--------------+--------------\n          210 |       233.64\n(1 row)\n\n   function   \n--------------\n net(integer)\n net(numeric)\n(2 rows)"
+   },
+   {
+    "out": "DROP FUNCTION\n whole_number | with_a_point \n--------------+--------------\n       233.64 |       233.64\n(1 row)"
+   },
+   {
+    "out": "CREATE SCHEMA\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function net(numeric) already exists in schema \"billing\"",
+    "code": "42723",
+    "from": "IsThereFunctionInNamespace, functioncmds.c"
+   },
+   {
+    "out": "       function       |            prosrc             \n----------------------+-------------------------------\n billing.net(numeric) | SELECT gross\n net(numeric)         | SELECT round(gross / 1.07, 2)\n(2 rows)"
+   },
+   {
+    "out": "DROP FUNCTION\nALTER FUNCTION"
+   }
+  ]
+ }
+}

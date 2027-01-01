@@ -1,0 +1,228 @@
+/* The pages at /compare. Everything stays inside .hm, on the home page's own colors and spaces. */
+/* The name and the drawing come first, and the text stands under them. */
+.hm .vs-top {
+  padding-top: clamp(32px, 3.4vw, 56px);
+}
+.hm .vs-top > .vs {
+  margin-top: clamp(24px, 2.4vw, 40px);
+}
+.hm .vs-top .say {
+  display: grid;
+  gap: 24px var(--gut);
+  margin-top: calc(var(--d) + clamp(28px, 2.6vw, 44px));
+}
+.hm .vs-top .acts {
+  margin-top: 0;
+}
+.hm .vs {
+  display: grid;
+}
+.hm .vs-half {
+  display: flex;
+  flex-direction: column;
+  padding: var(--in);
+  background: #dff5e6;
+  color: var(--pg-ink);
+  overflow: clip;
+}
+.hm .vs-half.dark {
+  color: #fff;
+}
+.hm .vs-half.dark img {
+  filter: invert(1);
+}
+.hm .vs-half + .vs-half {
+  border-top: 1px solid var(--pg-ink);
+}
+.hm .vs-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.hm .vs-who > :is(img, svg) {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+.hm .vs-does {
+  margin-block: 10px 20px;
+  font-size: clamp(22px, 1.9vw, 32px);
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.hm .vs-art {
+  width: 100%;
+  max-width: 540px;
+  margin: auto auto 0;
+}
+.hm .vs-art svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.hm .vs-art :is(path, circle, ellipse) {
+  stroke-width: 0.8px;
+  vector-effect: non-scaling-stroke;
+}
+.hm .vs-art text {
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.hm .vs-table :is(th, td) {
+  width: 36%;
+}
+.hm .vs-table tr > :first-child {
+  width: 28%;
+}
+.hm .vs-list {
+  margin-top: 14px;
+}
+.hm .vs-list li {
+  padding-block: 12px;
+  border-top: 1px solid var(--pg-line-2);
+  font-size: 17px;
+  line-height: 1.45;
+}
+.hm .vs-text {
+  max-width: 62ch;
+  color: var(--pg-ink-2);
+  font-size: 17px;
+  line-height: 1.5;
+}
+.hm .vs-text p + p {
+  margin-top: 12px;
+}
+.hm :is(.vs-text, .vs-list, .vs-table) a {
+  color: var(--pg-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--pg-line-2);
+  text-underline-offset: 0.2em;
+}
+.hm :is(.vs-text, .vs-list, .vs-table) a:hover {
+  text-decoration-color: currentcolor;
+}
+.hm .vs-text code {
+  font-family: var(--pg-mono);
+  font-size: 0.92em;
+}
+.hm .vs-half {
+  min-width: 0;
+}
+
+/* the list of all comparisons */
+.hm .vs-tools {
+  display: grid;
+  gap: 1px;
+  padding: 1px;
+  background: var(--pg-line-2);
+}
+.hm .vs-tools li {
+  position: relative;
+  padding: var(--in);
+  background: var(--pg-paper);
+}
+.hm .vs-tools li:hover {
+  background: var(--pg-mint);
+}
+.hm .vs-tools h3 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 22px;
+  letter-spacing: -0.03em;
+}
+.hm .vs-tools h3 span {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+.hm .vs-tools h3 .dark img {
+  filter: invert(1);
+}
+.hm .vs-tools h3 img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+.hm .vs-tools a::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.hm .vs-tools li p {
+  margin-top: 14px;
+  color: var(--pg-ink-2);
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+@media (min-width: 861px) {
+  .hm .vs-top .say {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .hm .vs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hm .vs-half + .vs-half {
+    border-top: 0;
+    border-left: 1px solid var(--pg-ink);
+  }
+}
+@media (min-width: 640px) {
+  .hm .vs-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* The last one of an odd number takes the whole row, so no empty box is left. */
+  .hm .vs-tools li:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 700px) {
+  /* On a phone each row is a small block, so nobody has to push the table sideways. */
+  .hm .vs-table {
+    min-width: 0;
+  }
+  .hm .vs-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .hm .vs-table :is(tbody, tr, th, td) {
+    display: block;
+    width: auto !important;
+  }
+  .hm .vs-table tr {
+    padding: 18px var(--in);
+    border-top: 1px solid var(--pg-ink);
+  }
+  .hm .vs-table tr > :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+  .hm .vs-table td {
+    margin-top: 12px;
+  }
+  .hm .vs-table tbody tr:first-child {
+    border-top: 0;
+  }
+  .hm .vs-table tr > :first-child {
+    position: static;
+    font-size: 19px;
+    letter-spacing: -0.03em;
+  }
+  .hm .vs-table td::before {
+    content: attr(data-name);
+    display: block;
+    margin-bottom: 2px;
+    color: var(--pg-ink-2);
+    font-size: 15px;
+  }
+}

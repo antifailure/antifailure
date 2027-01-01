@@ -83,6 +83,25 @@ test('a first page that is skipped once and leads elsewhere is not needed again 
   });
 });
 
+test('a welcome page that is skipped once is not needed again when the address does not show the page', { timeout: 120_000 }, async () => {
+  // The first page leads to the welcome page, and once that was skipped to the runs. The
+  // runs have another heading and another button each time, so their address is not known again.
+  let skipped = false; let turn = 0;
+  await serve((q, r) => {
+    if (q.url === '/api/skip') { skipped = true; r.end('{}'); return; }
+    if (q.url === '/') { r.writeHead(302, { location: skipped ? '/runs' : '/start' }); r.end(); return; }
+    if (q.url === '/start') { html(page('Start', `<button onclick="fetch('/api/skip',{method:'POST'}).then(()=>{location.href='/runs'})">Skip for now</button>`))(q, r); return; }
+    if (q.url === '/other') { html(page('Other', '<p>Nothing here</p>'))(q, r); return; }
+    turn++; html(page(`Runs ${'x'.repeat(turn)}`, `<button>Run ${'y'.repeat(turn)}</button>`))(q, r);
+  }, async (url) => {
+    const m = await map(url); assert.equal(skipped, true, 'the control');
+    const runs = at(m, '/runs'); assert.deepEqual(runs.path.map((a) => a.name), ['Skip for now'], 'the control');
+    await stand(runs, async (pw) => assert.equal(new URL(pw.url()).pathname, '/runs'));
+    // Where skipping did not lead, the button that is missing is still said to be missing.
+    const p = await open()(); try { await assert.rejects(goTo(p.pw, { ...runs, addressed: false, start: `${url}other` }, 's'), /"Skip for now" is not on the page/); } finally { await p.close(); }
+  });
+});
+
 // With many checks at once the application itself is slow. Its page had not drawn its
 // heading when the address was given up, and the box that led there was long gone.
 test('a page that draws late is still reached by its address when the way there is gone', { timeout: 180_000 }, async () => {

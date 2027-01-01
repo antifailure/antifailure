@@ -15,7 +15,7 @@ import { gateArgs, MEASURES, names, throughGate, watchRefusals } from '../gate.t
 import type { InboxSource } from '../inbox.ts';
 import type { Viewport } from '../explore.ts';
 import { reduceURL, hideCut, scrubReported } from '../observe.ts';
-import { runCondition } from './conditions.ts';
+import { hasLoaded, runCondition, STILL_LOADING, type Patience } from './conditions.ts';
 import { askAll, lookTwice, oneError, question, type Answer, type Ask, type AskRun, type Looked, type Met, moved, type Origin, type Standing, type Twice } from './asked.ts';
 import { arrive, fewer, hear, mapFlows, PATIENT, template, type FlowMap, type FlowState } from './map.ts';
 import { population, describeUser, drawUser, walkAs, type Crowd } from './population.ts';
@@ -285,6 +285,13 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     }
 
     const enter = (s: FlowState, onFoot = false) => (pw: Watched['pw']) => arrive(pw, s, doc.seed, undefined, undefined, onFoot);
+    const patience: Patience = { endless: new Set(), until: new Map() };
+    /** measured stands a window on a page for a check that reads how it looks. The check runs
+     *  when the page has what it shows, and is named when that never came. */
+    const measured = async (p: Watched, s: FlowState, name: string, check: () => Promise<Reading>): Promise<Reading> => {
+      await enter(s)(p.pw);
+      return await hasLoaded(p.pw, template(s.url), patience) ? check() : { observations: [], missing: [`${STILL_LOADING}${name}.`] };
+    };
     const main = viewports.find((v) => !v.mobile) ?? viewports[0]!; const hand = viewports.find((v) => v.mobile);
     const steps = stepsTo;
     // What to do first when there is not time for everything: tier 0 is how a page
@@ -307,21 +314,20 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         return [...out, ...keep(await p.watch.take(), more)];
       }) });
       // In the other colours, when the page has them.
-      work.push({ id: 'in the dark', state: s, name: `${s.place} in the dark`, tier: 0, near, kind, run: (keep) => using(open({ viewport: LAPTOP, colorScheme: 'dark' }), async (p) => {
-        await enter(s)(p.pw);
+      work.push({ id: 'in the dark', state: s, name: `${s.place} in the dark`, tier: 0, near, kind, run: (keep) => using(open({ viewport: LAPTOP, colorScheme: 'dark' }), async (p) => keep(await measured(p, s, `${s.place} in the dark`, async () => {
         const bg = () => p.pw.evaluate(() => [document.documentElement, document.body].map((e) => { const c = getComputedStyle(e); return c.backgroundColor + c.color; }).join());
         const dark = await bg(); await p.pw.emulateMedia({ colorScheme: 'light' }); const same = await bg() === dark; await p.pw.emulateMedia({ colorScheme: 'dark' });
-        if (same) return [];
+        if (same) return { observations: [], missing: [] };
         const r = await probe(p.pw, { touch: false });
-        return keep({ missing: r.missing, observations: r.observations.filter((x) => x.kind === 'low_contrast') }, { viewport: 'laptop in dark mode', path });
-      }) });
+        return { missing: r.missing, observations: r.observations.filter((x) => x.kind === 'low_contrast') };
+      }), { viewport: 'laptop in dark mode', path })) });
       work.push({ id: 'using', state: s, name: `using ${s.place}`, tier: 0, near, kind, long: true, twice: true, run: async (keep) => keep(await use({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed }), { viewport: LAPTOP.name, path }) });
       work.push({ id: 'says', state: s, name: `what ${s.place} says`, tier: 0, near, kind, look: 2, twice: true, run: async (keep) => keep(await sense({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, ...(hand ? { phone: hand } : {}) }), { viewport: LAPTOP.name, path }) });
       work.push({ id: 'other ways', state: s, name: `other ways of using ${s.place}`, tier: 1, near, kind, twice: true, run: async (keep) => keep(await habits({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, ...(hand ? { phone: hand } : {}) }), { viewport: LAPTOP.name, path }) });
       if (hand && s.path.every((a) => a.kind === 'follow')) work.push({ id: 'phone against laptop', state: s, name: `${s.place} on a phone against a laptop`, tier: 0, near, kind, twice: true, run: async (keep) => keep(await onPhones({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, phone: hand }), { viewport: hand.name, path }) });
       work.push({ id: 'every control', state: s, name: `every control on ${s.place}`, tier: 0, near, kind, long: true, twice: true, run: async (keep) => keep(await sweep({ open: laptop, url: s.url, seed: doc.seed, enter: enter(s), ...(only ? { only } : {}) }), { path }) });
       for (const c of NETWORK.filter((c) => conditions.includes(c))) work.push({ id: `under ${c}`, state: s, name: `${s.place} under ${c}`, tier: c === 'api_error' ? 0 : 1, near, kind, twice: true, run: async (keep) => keep(await runCondition({ open: laptop, url: s.url, condition: c, seed: doc.seed, ...(s.path.some((a) => a.kind !== 'follow') ? { enter: enter(s) } : {}), readText: (pw) => probe(pw, { touch: false }) }), { condition: c, path }) });
-      for (const c of TEXT.filter((c) => conditions.includes(c))) work.push({ id: `under ${c}`, state: s, name: `${s.place} under ${c}`, tier: 2, near, kind, run: (keep) => using(open({ viewport: viewports[0]! }), async (p) => { await enter(s)(p.pw); return keep(await stress(p.pw, c), { viewport: viewports[0]!.name, condition: c, path }); }) });
+      for (const c of TEXT.filter((c) => conditions.includes(c))) work.push({ id: `under ${c}`, state: s, name: `${s.place} under ${c}`, tier: 2, near, kind, run: (keep) => using(open({ viewport: viewports[0]! }), async (p) => keep(await measured(p, s, `${s.place} with ${c === 'text_long' ? 'longer' : 'larger'} text`, () => stress(p.pw, c)), { viewport: viewports[0]!.name, condition: c, path })) });
       return work;
     };
     /** ask looks for findings of another build in this one. */
@@ -405,7 +411,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     const go = async (w: Work): Promise<Found[]> => {
       const origin: Origin = { by: 'check', check: w.id, state: w.state };
       // A reading that says it missed something leaves its page unsure.
-      return (await w.run((r, more) => { if (r.missing.length > 0 && !more.condition) unsure.add(at(w.state)); return keep(r, more); })).map((f) => ({ ...f, origin }));
+      return (await w.run((r, more) => { if (r.missing.length > 0 && (!more.condition || r.missing.some((m) => m.startsWith(STILL_LOADING)))) unsure.add(at(w.state)); return keep(r, more); })).map((f) => ({ ...f, origin }));
     };
     const judge = async (some: readonly Work[], stop: number) => {
       // One that began at the last moment is seen to its end, where there is time for it.
@@ -602,7 +608,7 @@ async function within<T>(until: number, act: Promise<T>): Promise<T> {
 }
 
 /** UNDONE is a check saying that it could not do what it set out to do. */
-export const UNDONE = /\bcould not be\b|\bso (?:the form was not sent|it was not tried in other ways)\.$|^(?:Could not|Did not finish|The network of this machine)|did not answer|\bwas not stopped, so nothing was watched\b|\bso what is left open after it was not checked\.$/;
+export const UNDONE = /\bcould not be\b|\bso (?:the form was not sent|it was not tried in other ways)\.$|^(?:Could not|Did not finish|Still loading after|The network of this machine)|did not answer|\bwas not stopped, so nothing was watched\b|\bso what is left open after it was not checked\.$/;
 /** undone is whether a check left out what it was asked about. "Not looked at" is never
  *  "not there". A line about another control or another kind says nothing of this one. */
 export const undone = (gaps: readonly string[], about: readonly Pick<Ask, 'kind' | 'control'>[]): boolean => gaps.some((g) => UNDONE.test(g)

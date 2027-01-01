@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/internal/volume"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -219,6 +220,8 @@ type Target struct {
 	// compared with. Without a Base everything pending is new.
 	Base  *Base
 	Files fs.FS
+	// Limits are production's time limits, and nil for a copy that did not record them.
+	Limits *verify.ProductionLimits
 }
 
 // Options is everything Run needs.
@@ -311,7 +314,7 @@ func (f Full) Clean() bool {
 	if len(f.Skipped) > 0 {
 		return false
 	}
-	if f.Rehearsal != nil && (f.Rehearsal.Interrupted != "" || f.Rehearsal.Failed || len(f.Rehearsal.Lint) > 0 || len(f.Rehearsal.Records) > 0 ||
+	if f.Rehearsal != nil && (f.Rehearsal.Interrupted != "" || f.Rehearsal.Failed || len(f.Rehearsal.Lint) > 0 || len(f.Rehearsal.Records) > 0 || len(f.Rehearsal.Slow) > 0 ||
 		len(f.Rehearsal.RecordsUnread) > 0) {
 		return false
 	}
@@ -413,6 +416,7 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 			}
 			r.SourceRows = t.sourceRows(&r, opts.Volume)
 			Extrapolate(&r, opts.Volume, opts.VolumeReason)
+			r.compareLimits(t.Limits)
 			f.Rehearsal = &r
 			if r.Interrupted != "" {
 				f.Missing = append(f.Missing, f.Stats.Missing...)

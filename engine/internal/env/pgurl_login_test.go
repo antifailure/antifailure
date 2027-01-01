@@ -176,7 +176,7 @@ func TestCopyServiceTLS(t *testing.T) {
 func TestRehearsalServiceTLS(t *testing.T) {
 	cmd := &insights.ContainerApplier{}
 	got := cmd.Environment(secrets.New("postgres://test@db/app?sslkey=b&SSLPassword=fake"))
-	require.Equal(t, []string{"DATABASE_URL=postgres://test@db/app?sslkey=b"}, got)
+	require.Equal(t, []string{"DATABASE_URL=postgres://test@db/app?sslkey=b", "PGAPPNAME=" + insights.MigrationSession}, got)
 }
 
 func TestRollingServiceTLS(t *testing.T) {

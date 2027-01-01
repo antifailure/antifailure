@@ -1,0 +1,227 @@
+{
+ "hash": "cc1b3b065b840cb7",
+ "ran": "2027-01-01",
+ "names": {
+  "42809": "wrong_object_type",
+  "42P16": "invalid_table_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  cannot add column to a partition",
+    "code": "42809",
+    "from": "ATExecAddColumn, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\n   table_name   | column_name \n----------------+-------------\n orders         | note\n orders_2026_01 | note\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  cannot drop inherited column \"note\"",
+    "code": "42P16",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot rename inherited column \"note\"",
+    "code": "42P16",
+    "from": "renameatt_internal, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot alter inherited column \"total\"",
+    "code": "42P16",
+    "from": "ATPrepAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot drop inherited constraint \"total_positive\" of relation \"orders_2026_01\"",
+    "code": "42P16",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE\nALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE INDEX\nINSERT 0 1\nINSERT 0 1\n id | total \n----+-------\n  1 |      \n  2 |     0\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  cannot add column to a partition",
+    "code": "42809",
+    "from": "ATExecAddColumn, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\n   table_name   | column_name \n----------------+-------------\n orders         | note\n orders_2026_01 | note\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  cannot drop inherited column \"note\"",
+    "code": "42P16",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot rename inherited column \"note\"",
+    "code": "42P16",
+    "from": "renameatt_internal, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot alter inherited column \"total\"",
+    "code": "42P16",
+    "from": "ATPrepAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot drop inherited constraint \"total_positive\" of relation \"orders_2026_01\"",
+    "code": "42P16",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE\nALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE INDEX\nINSERT 0 1\nINSERT 0 1\n id | total \n----+-------\n  1 |      \n  2 |     0\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  cannot add column to a partition",
+    "code": "42809",
+    "from": "ATExecAddColumn, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\n   table_name   | column_name \n----------------+-------------\n orders         | note\n orders_2026_01 | note\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  cannot drop inherited column \"note\"",
+    "code": "42P16",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot rename inherited column \"note\"",
+    "code": "42P16",
+    "from": "renameatt_internal, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot alter inherited column \"total\"",
+    "code": "42P16",
+    "from": "ATPrepAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot drop inherited constraint \"total_positive\" of relation \"orders_2026_01\"",
+    "code": "42P16",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE\nALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE INDEX\nINSERT 0 1\nINSERT 0 1\n id | total \n----+-------\n  1 |      \n  2 |     0\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  cannot add column to a partition",
+    "code": "42809",
+    "from": "ATExecAddColumn, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\n   table_name   | column_name \n----------------+-------------\n orders         | note\n orders_2026_01 | note\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  cannot drop inherited column \"note\"",
+    "code": "42P16",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot rename inherited column \"note\"",
+    "code": "42P16",
+    "from": "renameatt_internal, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot alter inherited column \"total\"\nLINE 1: ALTER TABLE orders_2026_01 ALTER COLUMN total TYPE bigint;\n                                                ^",
+    "code": "42P16",
+    "from": "ATPrepAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot drop inherited constraint \"total_positive\" of relation \"orders_2026_01\"",
+    "code": "42P16",
+    "from": "dropconstraint_internal, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE\nALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE INDEX\nINSERT 0 1\nINSERT 0 1\n id | total \n----+-------\n  1 |      \n  2 |     0\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  cannot add column to a partition",
+    "code": "42809",
+    "from": "ATExecAddColumn, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\n   table_name   | column_name \n----------------+-------------\n orders         | note\n orders_2026_01 | note\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  cannot drop inherited column \"note\"",
+    "code": "42P16",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot rename inherited column \"note\"",
+    "code": "42P16",
+    "from": "renameatt_internal, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot alter inherited column \"total\"\nLINE 1: ALTER TABLE orders_2026_01 ALTER COLUMN total TYPE bigint;\n                                                ^",
+    "code": "42P16",
+    "from": "ATPrepAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": "ERROR:  cannot drop inherited constraint \"total_positive\" of relation \"orders_2026_01\"",
+    "code": "42P16",
+    "from": "dropconstraint_internal, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE\nALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE INDEX\nINSERT 0 1\nINSERT 0 1\n id | total \n----+-------\n  1 |      \n  2 |     0\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   }
+  ]
+ }
+}

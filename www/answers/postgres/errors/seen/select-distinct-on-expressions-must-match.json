@@ -1,0 +1,35 @@
+{
+ "hash": "bde775335ca1efb2",
+ "ran": "2027-01-01",
+ "names": {
+  "42P10": "invalid_column_reference"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  SELECT DISTINCT ON expressions must match initial ORDER BY expressions\nLINE 1: SELECT DISTINCT ON (customer) * FROM orders ORDER BY ordered...\n                            ^",
+    "code": "42P10",
+    "from": "transformDistinctOnClause, parse_clause.c"
+   },
+   {
+    "out": " id | customer | ordered_on \n----+----------+------------\n  3 | Ada      | 2026-03-12\n  4 | Alan     | 2026-05-01\n  2 | Grace    | 2026-04-11\n(3 rows)"
+   },
+   {
+    "out": " id | customer | ordered_on \n----+----------+------------\n  4 | Alan     | 2026-05-01\n  2 | Grace    | 2026-04-11\n  3 | Ada      | 2026-03-12\n(3 rows)"
+   },
+   {
+    "out": "INSERT 0 1\n id | customer | ordered_on \n----+----------+------------\n  3 | Ada      | 2026-03-12\n  4 | Alan     | 2026-05-01\n  2 | Grace    | 2026-04-11\n(3 rows)"
+   }
+  ]
+ }
+}

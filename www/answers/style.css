@@ -1,0 +1,129 @@
+/* The look of /answers. The fonts are put in front of this file when it is written: see html.mjs. The sizes and colors are
+   those of the website: www/app/globals.css and the pages under /compare. Like the website, it is light only. */
+:root { color-scheme: only light; --ink: #0c0d0d; --soft: #494b50; --dim: #61646b; --line: #e4e5e7; --off: #f7f7f5; --green: #33bf00; --deep: #285d49; --red: #a22f2f;
+  --text: GeistSans, "GeistSans Fallback", system-ui, sans-serif; --mono: GeistMono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; --ui: Inter, "Inter Fallback", system-ui, sans-serif; }
+* { box-sizing: border-box; margin: 0; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 80px; }
+body { background: #fff; color: var(--ink); font: 400 17px/1.6 var(--text); -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: underline; text-decoration-color: var(--green); text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
+a:hover { color: var(--deep); }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 16px; top: 12px; z-index: 9; padding: 8px 14px; background: #fff; }
+
+.top, .end { font-family: var(--ui); }
+.top a, .end a, aside nav a, .trail a { text-decoration: none; }
+.logo { display: block; line-height: 0; }
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; height: 64px; padding: 0 32px; background: #fff; border-bottom: 1px solid var(--line); }
+.top > nav { display: flex; margin-left: 78px; }
+.top > nav a { padding: 10px 14px; font-size: 15px; letter-spacing: -.01em; color: #000; }
+.top > nav a:hover { color: var(--dim); }
+.do { display: flex; gap: 14px; margin-left: auto; }
+.top .pill { display: flex; align-items: center; height: 36px; padding: 0 18px; border: 1px solid #94979e; border-radius: 99px; font-size: 14px; font-weight: 500; letter-spacing: -.02em; color: #000; }
+.top .pill:hover { border-color: #000; }
+.top .full { background: #000; border-color: #000; color: #fff; }
+.top .full:hover { background: #303236; }
+.top details { display: none; margin-left: auto; }
+summary { position: relative; width: 44px; height: 44px; margin-right: -10px; cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: ""; position: absolute; inset: 14px 10px; border-block: 2px solid #18191b; background: linear-gradient(#18191b, #18191b) center / 100% 2px no-repeat; }
+[open] > summary::before { inset: 21px 10px; border: 0; rotate: 45deg; height: 2px; }
+[open] > summary::after { content: ""; position: absolute; inset: 21px 10px; height: 2px; rotate: -45deg; background: #18191b; }
+.top details nav { position: absolute; top: 100%; left: 0; right: 0; display: grid; padding: 8px 20px 20px; background: #fff; border-bottom: 1px solid var(--line); }
+.top details nav a { padding: 13px 0; border-bottom: 1px solid var(--line); font-size: 16px; color: #000; }
+
+main { display: grid; grid-template-columns: minmax(0, 800px) minmax(260px, 340px); justify-content: space-between; gap: 64px; max-width: 1440px; margin: 0 auto; padding: 48px 32px 112px; }
+.trail { font: 400 14px/1.5 var(--ui); color: var(--dim); }
+.trail a:hover { color: #000; }
+.trail a + a::before { content: "/"; margin: 0 8px; color: #94979e; }
+h1 { margin: 20px 0 28px; font-size: clamp(32px, 3.5vw, 50px); font-weight: 400; line-height: 1.06; letter-spacing: -.045em; text-wrap: balance; overflow-wrap: anywhere; }
+article > :where(p, ul, ol, pre, figure, .table) { margin-top: 18px; }
+article > p:first-of-type { font-size: 20px; line-height: 1.45; letter-spacing: -.015em; }
+article b, article strong { font-weight: 600; }
+article h2 { margin-top: 52px; font-size: 28px; font-weight: 400; line-height: 1.2; letter-spacing: -.035em; text-wrap: balance; }
+article h3 { margin-top: 28px; font-size: 18px; font-weight: 500; line-height: 1.4; letter-spacing: -.015em; overflow-wrap: anywhere; }
+h3 + p { margin-top: 6px; }
+ul, ol { padding-left: 22px; }
+li + li { margin-top: 8px; }
+li { overflow-wrap: anywhere; }
+li pre, li p { margin-top: 12px; }
+li::marker { color: var(--dim); }
+code { font-family: var(--mono); font-size: .86em; overflow-wrap: anywhere; }
+:not(pre) > code { padding: 2px 5px; background: #f1f2ef; }
+pre { padding: 18px 20px; overflow-x: auto; background: var(--off); border: 1px solid var(--line); font-size: 14px; line-height: 1.6; tab-size: 4; }
+pre code { font-size: inherit; overflow-wrap: normal; }
+pre b { font-weight: 400; color: var(--deep); }
+pre q { quotes: none; color: #71530a; }
+pre q::before, pre q::after { content: none; }
+pre i { font-style: normal; color: #666a73; }
+pre em { font-style: normal; font-weight: 600; color: var(--red); }
+.out { background: #fff; white-space: pre-wrap; }
+.out code { overflow-wrap: anywhere; }
+.wide { white-space: pre; }
+.wide code { overflow-wrap: normal; }
+.wide span { white-space: pre-wrap; overflow-wrap: anywhere; }
+article pre + .out, li pre + .out { margin-top: 0; border-top: 0; }
+
+.table { overflow-x: auto; border-top: 1px solid var(--ink); }
+table { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+th, td { padding: 11px 20px 11px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { font-weight: 500; }
+td:not(:first-child) { white-space: nowrap; }
+td:first-child { min-width: 210px; }
+
+.waits { padding: 22px 24px 24px; border: 1px solid var(--line); background: var(--off); }
+figcaption { font-size: 15px; line-height: 1.45; color: var(--soft); }
+.case { margin-top: 18px; }
+.case p { margin-bottom: 4px; font-weight: 500; }
+.wait { display: grid; grid-template-columns: 44px 1fr 88px; align-items: center; gap: 12px; font-size: 15px; line-height: 1.75; }
+.wait i { height: 10px; width: max(3px, calc(var(--part) * 100%)); background: var(--ink); }
+.wait .free { background: var(--green); }
+.wait b { font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; }
+
+article > .us { margin-top: 52px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--soft); }
+aside { padding-top: 41px; font-size: 15px; line-height: 1.5; }
+aside dl { border-top: 1px solid var(--ink); }
+dt { padding-top: 12px; color: var(--dim); }
+dd { overflow-wrap: anywhere; }
+dd:has(+ dt), dd:last-child { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+dd + dd { margin-top: 6px; }
+dd code { font-size: 13.5px; }
+dd > code { padding: 0; background: none; }
+aside p { margin-top: 14px; color: var(--dim); }
+aside h2 { margin: 36px 0 6px; font-size: 20px; font-weight: 400; letter-spacing: -.03em; }
+aside nav a { display: block; padding: 11px 0; border-bottom: 1px solid var(--line); line-height: 1.4; overflow-wrap: anywhere; }
+
+.end { padding: 48px 32px 32px; border-top: 1px solid var(--line); font-size: 15px; letter-spacing: -.02em; color: var(--dim); }
+.end > div { display: flex; flex-wrap: wrap; gap: 40px 72px; max-width: 1856px; margin: 0 auto; }
+.end div:first-child > .logo { margin-right: auto; }
+.end nav a { display: block; padding: 7px 0; line-height: 1.4; }
+.end a:hover { color: #000; }
+.end h2 { margin-bottom: 12px; font-size: 12px; font-weight: 600; text-transform: uppercase; color: #18191b; }
+.end .legal { justify-content: space-between; margin-top: 44px; padding-top: 28px; border-top: 1px solid var(--line); }
+.legal p { max-width: 440px; font-size: 13px; line-height: 1.4; }
+.end .legal nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
+
+@media (max-width: 1023px) {
+  .top { height: 56px; }
+  .top > nav, .do { display: none; }
+  .top details { display: block; }
+  main { display: block; padding-top: 32px; }
+  aside { max-width: 800px; padding-top: 56px; }
+}
+@media (max-width: 639px) {
+  body { font-size: 16px; }
+  .top, .end { padding-left: 20px; padding-right: 20px; }
+  main { padding: 24px 20px 72px; }
+  h1 { margin: 14px 0 20px; font-size: 32px; }
+  article > p:first-of-type { font-size: 18px; }
+  article h2 { margin-top: 44px; font-size: 25px; }
+  pre { padding: 14px 16px; font-size: 13px; }
+  .waits { padding: 18px 16px; }
+  table { font-size: 14px; }
+  th, td { padding-right: 14px; }
+  td:first-child { min-width: 130px; }
+  .trail a { display: inline-block; padding: 6px 0; }
+  .end > div { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 20px; }
+  .end div:first-child > .logo, .end .legal p, .end .legal nav { grid-column: 1 / -1; }
+  .end nav a { padding: 11px 0; }
+}

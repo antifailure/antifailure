@@ -1,0 +1,46 @@
+{
+ "hash": "b8672e22c5336ee5",
+ "ran": "2027-01-01",
+ "names": {
+  "55000": "object_not_in_prerequisite_state"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  cannot use a deferrable unique constraint for referenced table \"products\"",
+    "code": "55000",
+    "from": "transformFkeyCheckAttrs, tablecmds.c"
+   },
+   {
+    "out": "UPDATE 2"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  cannot use a deferrable primary key for referenced table \"stores\"",
+    "code": "55000",
+    "from": "transformFkeyGetPrimaryKey, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE TABLE"
+   }
+  ]
+ }
+}

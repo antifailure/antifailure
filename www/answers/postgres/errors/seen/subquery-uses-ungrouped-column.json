@@ -1,0 +1,111 @@
+{
+ "hash": "70cdad18884c0809",
+ "ran": "2027-01-01",
+ "names": {
+  "42803": "grouping_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 3\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  subquery uses ungrouped column \"o.id\" from outer query\nLINE 1: ...mer_id, (SELECT sum(price) FROM items WHERE order_id = o.id)\n                                                                  ^",
+    "code": "42803",
+    "from": "check_ungrouped_columns_walker, parse_agg.c"
+   },
+   {
+    "out": " customer_id | sum \n-------------+-----\n           7 |  75\n           8 |  90\n(2 rows)"
+   },
+   {
+    "out": " customer_id | orders | spent \n-------------+--------+-------\n           7 |      2 |    75\n           8 |      1 |    90\n(2 rows)"
+   },
+   {
+    "out": " customer_id | wrong | orders \n-------------+-------+--------\n           7 |     3 |      2\n           8 |     1 |      1\n(2 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 3\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  subquery uses ungrouped column \"o.id\" from outer query\nLINE 1: ...mer_id, (SELECT sum(price) FROM items WHERE order_id = o.id)\n                                                                  ^",
+    "code": "42803",
+    "from": "check_ungrouped_columns_walker, parse_agg.c"
+   },
+   {
+    "out": " customer_id | sum \n-------------+-----\n           7 |  75\n           8 |  90\n(2 rows)"
+   },
+   {
+    "out": " customer_id | orders | spent \n-------------+--------+-------\n           7 |      2 |    75\n           8 |      1 |    90\n(2 rows)"
+   },
+   {
+    "out": " customer_id | wrong | orders \n-------------+-------+--------\n           7 |     3 |      2\n           8 |     1 |      1\n(2 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 3\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  subquery uses ungrouped column \"o.id\" from outer query\nLINE 1: ...mer_id, (SELECT sum(price) FROM items WHERE order_id = o.id)\n                                                                  ^",
+    "code": "42803",
+    "from": "check_ungrouped_columns_walker, parse_agg.c"
+   },
+   {
+    "out": " customer_id | sum \n-------------+-----\n           7 |  75\n           8 |  90\n(2 rows)"
+   },
+   {
+    "out": " customer_id | orders | spent \n-------------+--------+-------\n           7 |      2 |    75\n           8 |      1 |    90\n(2 rows)"
+   },
+   {
+    "out": " customer_id | wrong | orders \n-------------+-------+--------\n           7 |     3 |      2\n           8 |     1 |      1\n(2 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 3\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  subquery uses ungrouped column \"o.id\" from outer query\nLINE 1: ...mer_id, (SELECT sum(price) FROM items WHERE order_id = o.id)\n                                                                  ^",
+    "code": "42803",
+    "from": "substitute_grouped_columns_mutator, parse_agg.c"
+   },
+   {
+    "out": " customer_id | sum \n-------------+-----\n           7 |  75\n           8 |  90\n(2 rows)"
+   },
+   {
+    "out": " customer_id | orders | spent \n-------------+--------+-------\n           7 |      2 |    75\n           8 |      1 |    90\n(2 rows)"
+   },
+   {
+    "out": " customer_id | wrong | orders \n-------------+-------+--------\n           7 |     3 |      2\n           8 |     1 |      1\n(2 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 3\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  subquery uses ungrouped column \"o.id\" from outer query\nLINE 1: ...mer_id, (SELECT sum(price) FROM items WHERE order_id = o.id)\n                                                                  ^",
+    "code": "42803",
+    "from": "substitute_grouped_columns_mutator, parse_agg.c"
+   },
+   {
+    "out": " customer_id | sum \n-------------+-----\n           7 |  75\n           8 |  90\n(2 rows)"
+   },
+   {
+    "out": " customer_id | orders | spent \n-------------+--------+-------\n           7 |      2 |    75\n           8 |      1 |    90\n(2 rows)"
+   },
+   {
+    "out": " customer_id | wrong | orders \n-------------+-------+--------\n           7 |     3 |      2\n           8 |     1 |      1\n(2 rows)"
+   }
+  ]
+ }
+}

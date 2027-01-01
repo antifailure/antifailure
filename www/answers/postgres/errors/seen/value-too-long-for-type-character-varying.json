@@ -1,0 +1,38 @@
+{
+ "hash": "d11b179d7dffb275",
+ "ran": "2027-01-01",
+ "names": {
+  "22001": "string_data_right_truncation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  value too long for type character varying(20)",
+    "code": "22001",
+    "from": "varchar, varchar.c"
+   },
+   {
+    "out": " column_name |     data_type     | max \n-------------+-------------------+-----\n name        | character varying |  10\n city        | character varying |  20\n country     | character         |   2\n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "INSERT 0 1\n length | octet_length \n--------+--------------\n     10 |           20\n(1 row)"
+   },
+   {
+    "out": " name \n------\n Alex\n(1 row)"
+   }
+  ]
+ }
+}

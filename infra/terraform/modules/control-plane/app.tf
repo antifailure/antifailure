@@ -481,6 +481,17 @@ resource "azurerm_container_app" "this" {
       concurrent_requests = tostring(var.concurrent_requests)
     }
 
+    dynamic "volume" {
+      for_each = azurerm_container_app_environment_storage.recordings
+      content {
+        name         = "recordings"
+        storage_name = volume.value.name
+        storage_type = "AzureFile"
+        # Both images run as node.
+        mount_options = "uid=1000,gid=1000,dir_mode=0700,file_mode=0600"
+      }
+    }
+
     container {
       name   = "control-plane"
       image  = local.image
@@ -518,12 +529,29 @@ resource "azurerm_container_app" "this" {
         name  = "AF_TRUSTED_PROXY_HOPS"
         value = tostring(var.trusted_proxy_hops)
       }
+      dynamic "volume_mounts" {
+        for_each = var.recordings_share_enabled ? [1] : []
+        content {
+          name = "recordings"
+          path = "/recordings"
+        }
+      }
       # How much each organization may keep of the run recordings it uploads,
-      # which live in this stack's own database. See
-      # web/apps/api/src/artifacts/routes.ts.
-      env {
-        name  = "AF_ARTIFACT_ORG_QUOTA_MIB"
-        value = tostring(var.artifact_org_quota_mib)
+      # while they are in this stack's own database. On the share the plan of
+      # each organization decides. See web/apps/api/src/artifacts/quota.ts.
+      dynamic "env" {
+        for_each = var.recordings_share_enabled ? [] : [var.artifact_org_quota_mib]
+        content {
+          name  = "AF_ARTIFACT_ORG_QUOTA_MIB"
+          value = tostring(env.value)
+        }
+      }
+      dynamic "env" {
+        for_each = var.recordings_share_enabled ? ["/recordings"] : []
+        content {
+          name  = "AF_ARTIFACT_DIR"
+          value = env.value
+        }
       }
       dynamic "env" {
         for_each = var.app_base_url == "" ? [] : [var.app_base_url]

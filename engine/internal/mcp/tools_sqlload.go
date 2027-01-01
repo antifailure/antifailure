@@ -93,6 +93,8 @@ type sqlWorkloadRequest struct {
 	Seed         int64
 	// Only narrows the mix to these transaction names. Empty means all.
 	Only []string
+	// Compare runs the SQL workload against both this branch and its base branch.
+	Compare bool
 }
 
 // sqlWorkloadOutcome is what the workload measured, with the two thresholds it
@@ -102,8 +104,9 @@ type sqlWorkloadRequest struct {
 // so the result reports each measurement next to the limit it was judged by
 // instead of leaving a caller to guess which manifest produced the verdict.
 type sqlWorkloadOutcome struct {
-	Result *sqlload.Result
-	Plan   *env.SQLLoadPlan
+	Result  *sqlload.Result
+	Plan    *env.SQLLoadPlan
+	Compare *sqlComparison
 	// MeanIncrease and ErrorRate are the manifest's load.sql thresholds.
 	// Zero means the manifest sets none, which is stated in the result rather
 	// than reported as a threshold of zero.
@@ -134,7 +137,9 @@ func newRunSQLWorkloadTool(p *Project, eng *Engine, send sendSQLWorkload) *Tool 
 			"Recorded queries have no values, so it generates values of the right type. " +
 			"Writes are refused unless antifailure.yaml allows them. It never touches " +
 			"production. Needs a running app copy and a load.sql block. Without them it " +
-			"reports INCONCLUSIVE, which says nothing about your change. If you edited " +
+			"reports INCONCLUSIVE, which says nothing about your change. Set compare to " +
+			"true to run the same SQL workload against this branch and its base branch " +
+			"in turns (needs load.comparison in antifailure.yaml). If you edited " +
 			"the code, it first rebuilds the services that changed and keeps the " +
 			"database. It runs for the duration you choose, so it returns a run_id at " +
 			"once. Poll it with get_rehearsal_run.",
@@ -175,6 +180,14 @@ func newRunSQLWorkloadTool(p *Project, eng *Engine, send sendSQLWorkload) *Tool 
 					Description: "Optional. Run only these transactions, by their names in load.sql. Leave " +
 						"it out to run the whole mix, which is closer to production.",
 					Items: nameSchema("The transaction's name, such as \"checkout\"."),
+				},
+				"compare": {
+					Type: "boolean",
+					Description: "Optional. Run the same SQL workload against this branch and its base branch " +
+						"in turns, and compare their transaction latency, throughput and error rates. " +
+						"Both sides branch the same masked database snapshot. It starts what is not " +
+						"running and deletes the base branch's app copy again. Allow several minutes. " +
+						"Needs load.comparison in antifailure.yaml.",
 				},
 				"hypothesis": {
 					Type: "string", MaxLength: 2000,
@@ -250,6 +263,17 @@ func readSQLWorkloadRequest(args map[string]any) (sqlWorkloadRequest, *Fault) {
 		return req, fault
 	}
 	req.Only = names
+	if raw, present := args["compare"]; present {
+		v, ok := raw.(bool)
+		if !ok {
+			return req, fieldFault(FaultInvalidArgument, "compare", "This field must be true or false.")
+		}
+		req.Compare = v
+	}
+	if req.Compare && len(req.Only) > 0 {
+		return req, fieldFault(FaultInvalidArgument, "transaction_names",
+			"transaction_names cannot be combined with compare: true; comparison runs the full load.sql mix on both sides.")
+	}
 	return req, nil
 }
 
@@ -294,6 +318,9 @@ func runSQLWorkload(
 
 	out, err := send(ctx, req)
 	if err != nil {
+		if req.Compare {
+			return "", nil, sqlCompareFault(err)
+		}
 		// Nothing was measured, so this says nothing about how the change
 		// behaves under concurrency. Reporting a pass because no threshold was
 		// crossed would be reporting an experiment that did not happen as one
@@ -308,6 +335,12 @@ func runSQLWorkload(
 			Retryable: true,
 			wrapped:   err,
 		}
+	}
+
+	if req.Compare && out.Compare != nil {
+		eng.Phase(ctx, runID, "comparing SQL performance against the base branch")
+		native, body := describeSQLComparison(out.Compare, hypothesis)
+		return native, body, nil
 	}
 
 	eng.Phase(ctx, runID, "comparing the SQL load with the limits")
@@ -370,6 +403,25 @@ func sqlWorkloadVerdict(out sqlWorkloadOutcome, breaches []sqlload.Breach, inert
 // two rules would send somebody to the wrong block.
 const ruleSQLWorkload = "sql_workload_regression"
 
+// slowerThan is how sqlload.Result.Breaches names a transaction that got slower than
+// load.sql.thresholds.mean_increase allows. The name of the transaction follows.
+const slowerThan = "mean_increase on "
+
+// transactionName is the name of a transaction in the detail. antifailure.yaml gives it,
+// or the first words of a statement that the application ran. It is written the same way
+// in every list, so that one transaction has one name in all of them.
+func transactionName(name string) string {
+	return neutralize(name, 128)
+}
+
+// crossedLimit is what crossed a limit, with the name of its transaction.
+func crossedLimit(what string) string {
+	if name, on := strings.CutPrefix(what, slowerThan); on {
+		return slowerThan + transactionName(name)
+	}
+	return neutralize(what, 128)
+}
+
 // sqlWorkloadFindings writes the sentence for what the run crossed.
 //
 // Nothing here invents a threshold or a level. Which thresholds were breached
@@ -384,10 +436,9 @@ func sqlWorkloadFindings(
 		detail := make([]string, 0, len(breaches))
 		for _, b := range breaches {
 			place := b.What
-			// The rest is the name of a transaction, which antifailure.yaml gives.
-			if name, on := strings.CutPrefix(b.What, "mean_increase on "); on {
+			if name, on := strings.CutPrefix(b.What, slowerThan); on {
 				checked, _ := safeIdentifier(name)
-				place = "mean_increase on " + checked
+				place = slowerThan + checked
 			}
 			where = append(where, place)
 			detail = append(detail, b.Detail)
@@ -781,7 +832,7 @@ func describeSQLWorkload(
 	}
 	for _, tx := range transactions {
 		doc.ByTransaction = append(doc.ByTransaction, sqlTransactionDoc{
-			Name: neutralize(tx.Name, 128), Executed: tx.Executed, Failed: tx.Failed,
+			Name: transactionName(tx.Name), Executed: tx.Executed, Failed: tx.Failed,
 			Retries: tx.Retries, Weight: tx.Weight, Latency: latency(tx.Latency),
 			BaselineMeanMs: tx.Baselines.MeanMs, MeanIncrease: tx.Baselines.MeanIncrease,
 			HasBaseline: tx.Baselines.Has,
@@ -797,7 +848,7 @@ func describeSQLWorkload(
 	}
 	for _, st := range statements {
 		doc.ByStatement = append(doc.ByStatement, sqlStatementDoc{
-			Transaction: neutralize(st.Transaction, 128), Label: neutralize(st.Label, 128),
+			Transaction: transactionName(st.Transaction), Label: neutralize(st.Label, 128),
 			Executed: st.Executed, Errors: st.Errors, Rows: st.Rows,
 			Latency: latency(st.Latency),
 		})
@@ -842,7 +893,7 @@ func describeSQLWorkload(
 
 	for _, b := range breaches {
 		doc.Breaches = append(doc.Breaches, sqlBreachDoc{
-			What: b.What, Detail: b.Detail, Threshold: b.Threshold, Observed: b.Observed,
+			What: crossedLimit(b.What), Detail: b.Detail, Threshold: b.Threshold, Observed: b.Observed,
 		})
 	}
 	if res.Unverified() {
@@ -961,9 +1012,21 @@ func sqlLoadOptions(req sqlWorkloadRequest) env.SQLLoadOptions {
 func (f *orchestratorFactory) sendSQLWorkload(
 	ctx context.Context, req sqlWorkloadRequest,
 ) (sqlWorkloadOutcome, error) {
-	o, err := f.current(ctx)
+	get := f.current
+	if req.Compare {
+		// LoadCompare brings up both sides itself.
+		get = func(context.Context, ...refusal) (*env.Orchestrator, error) { return f.build() }
+	}
+	o, err := get(ctx)
 	if err != nil {
 		return sqlWorkloadOutcome{}, err
+	}
+	if req.Compare {
+		comp, err := f.compareSQL(ctx, o, req)
+		if err != nil {
+			return sqlWorkloadOutcome{}, err
+		}
+		return sqlWorkloadOutcome{Compare: comp}, nil
 	}
 	meanIncrease, errorRate := o.SQLThresholds()
 
@@ -1008,9 +1071,9 @@ func describeSQLContention(res *sqlload.Result) sqlContentionDoc {
 	}
 	for _, w := range pairs {
 		out.Pairs = append(out.Pairs, sqlLockPairDoc{
-			BlockedTransaction:  neutralize(w.BlockedTransaction, 128),
+			BlockedTransaction:  transactionName(w.BlockedTransaction),
 			BlockedStatement:    neutralize(w.BlockedStatement, 128),
-			BlockingTransaction: neutralize(w.BlockingTransaction, 128),
+			BlockingTransaction: transactionName(w.BlockingTransaction),
 			BlockingStatement:   neutralize(w.BlockingStatement, 128),
 			BlockingState:       neutralize(w.BlockingState, 64),
 			BlockingNamed:       w.BlockingNamed,

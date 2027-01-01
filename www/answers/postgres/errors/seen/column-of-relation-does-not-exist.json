@@ -1,0 +1,161 @@
+{
+ "hash": "296fc966a371f8aa",
+ "ran": "2027-01-01",
+ "names": {
+  "42703": "undefined_column"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  column \"u\" of relation \"users\" does not exist\nLINE 1: UPDATE users u SET u.email = i.email FROM imports i WHERE i....\n                           ^",
+    "code": "42703",
+    "from": "transformUpdateTargetList, analyze.c"
+   },
+   {
+    "out": "UPDATE 1\n id | name |      email      \n----+------+-----------------\n  1 | Ada  | ada@example.com\n(1 row)"
+   },
+   {
+    "out": "ERROR:  column \"phone\" of relation \"users\" does not exist\nLINE 1: INSERT INTO users (id, name, phone) VALUES (2, 'Grace', '555...\n                                     ^",
+    "code": "42703",
+    "from": "checkInsertTargets, parse_target.c"
+   },
+   {
+    "out": " column_name | data_type \n-------------+-----------\n id          | integer\n name        | text\n email       | text\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  column \"phone\" of relation \"users\" does not exist",
+    "code": "42703",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "NOTICE:  column \"phone\" of relation \"users\" does not exist, skipping\nALTER TABLE"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  column \"u\" of relation \"users\" does not exist\nLINE 1: UPDATE users u SET u.email = i.email FROM imports i WHERE i....\n                           ^",
+    "code": "42703",
+    "from": "transformUpdateTargetList, analyze.c"
+   },
+   {
+    "out": "UPDATE 1\n id | name |      email      \n----+------+-----------------\n  1 | Ada  | ada@example.com\n(1 row)"
+   },
+   {
+    "out": "ERROR:  column \"phone\" of relation \"users\" does not exist\nLINE 1: INSERT INTO users (id, name, phone) VALUES (2, 'Grace', '555...\n                                     ^",
+    "code": "42703",
+    "from": "checkInsertTargets, parse_target.c"
+   },
+   {
+    "out": " column_name | data_type \n-------------+-----------\n id          | integer\n name        | text\n email       | text\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  column \"phone\" of relation \"users\" does not exist",
+    "code": "42703",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "NOTICE:  column \"phone\" of relation \"users\" does not exist, skipping\nALTER TABLE"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  column \"u\" of relation \"users\" does not exist\nLINE 1: UPDATE users u SET u.email = i.email FROM imports i WHERE i....\n                           ^\nHINT:  SET target columns cannot be qualified with the relation name.",
+    "code": "42703",
+    "from": "transformUpdateTargetList, analyze.c"
+   },
+   {
+    "out": "UPDATE 1\n id | name |      email      \n----+------+-----------------\n  1 | Ada  | ada@example.com\n(1 row)"
+   },
+   {
+    "out": "ERROR:  column \"phone\" of relation \"users\" does not exist\nLINE 1: INSERT INTO users (id, name, phone) VALUES (2, 'Grace', '555...\n                                     ^",
+    "code": "42703",
+    "from": "checkInsertTargets, parse_target.c"
+   },
+   {
+    "out": " column_name | data_type \n-------------+-----------\n id          | integer\n name        | text\n email       | text\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  column \"phone\" of relation \"users\" does not exist",
+    "code": "42703",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "NOTICE:  column \"phone\" of relation \"users\" does not exist, skipping\nALTER TABLE"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  column \"u\" of relation \"users\" does not exist\nLINE 1: UPDATE users u SET u.email = i.email FROM imports i WHERE i....\n                           ^\nHINT:  SET target columns cannot be qualified with the relation name.",
+    "code": "42703",
+    "from": "transformUpdateTargetList, analyze.c"
+   },
+   {
+    "out": "UPDATE 1\n id | name |      email      \n----+------+-----------------\n  1 | Ada  | ada@example.com\n(1 row)"
+   },
+   {
+    "out": "ERROR:  column \"phone\" of relation \"users\" does not exist\nLINE 1: INSERT INTO users (id, name, phone) VALUES (2, 'Grace', '555...\n                                     ^",
+    "code": "42703",
+    "from": "checkInsertTargets, parse_target.c"
+   },
+   {
+    "out": " column_name | data_type \n-------------+-----------\n id          | integer\n name        | text\n email       | text\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  column \"phone\" of relation \"users\" does not exist",
+    "code": "42703",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "NOTICE:  column \"phone\" of relation \"users\" does not exist, skipping\nALTER TABLE"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  column \"u\" of relation \"users\" does not exist\nLINE 1: UPDATE users u SET u.email = i.email FROM imports i WHERE i....\n                           ^\nHINT:  SET target columns cannot be qualified with the relation name.",
+    "code": "42703",
+    "from": "transformUpdateTargetList, analyze.c"
+   },
+   {
+    "out": "UPDATE 1\n id | name |      email      \n----+------+-----------------\n  1 | Ada  | ada@example.com\n(1 row)"
+   },
+   {
+    "out": "ERROR:  column \"phone\" of relation \"users\" does not exist\nLINE 1: INSERT INTO users (id, name, phone) VALUES (2, 'Grace', '555...\n                                     ^",
+    "code": "42703",
+    "from": "checkInsertTargets, parse_target.c"
+   },
+   {
+    "out": " column_name | data_type \n-------------+-----------\n id          | integer\n name        | text\n email       | text\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  column \"phone\" of relation \"users\" does not exist",
+    "code": "42703",
+    "from": "ATExecDropColumn, tablecmds.c"
+   },
+   {
+    "out": "NOTICE:  column \"phone\" of relation \"users\" does not exist, skipping\nALTER TABLE"
+   }
+  ]
+ }
+}

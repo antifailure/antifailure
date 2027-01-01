@@ -1,0 +1,54 @@
+{
+ "hash": "0b8b67d4d3e213cd",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE ROLE\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied for database work",
+    "code": "42501",
+    "from": "aclcheck_error, aclchk.c"
+   },
+   {
+    "out": "RESET\nCREATE SCHEMA\nSET\nCREATE TABLE"
+   },
+   {
+    "out": "RESET\nGRANT\nSET\nCREATE SCHEMA"
+   },
+   {
+    "out": "RESET\nREVOKE\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied for database work",
+    "code": "42501",
+    "from": "aclcheck_error, aclchk.c"
+   },
+   {
+    "out": "DO"
+   },
+   {
+    "out": "RESET\nREVOKE\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to create temporary tables in database \"work\"\nLINE 1: CREATE TEMP TABLE import (id integer);\n                          ^",
+    "code": "42501",
+    "from": "InitTempTableNamespace, namespace.c"
+   },
+   {
+    "out": "RESET\nGRANT\nSET\nCREATE TABLE"
+   }
+  ]
+ }
+}

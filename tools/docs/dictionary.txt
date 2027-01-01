@@ -8,6 +8,7 @@ amcheck
 antifailure
 autocapture
 autocaptured
+Autosana
 autovacuum
 Backblaze
 blockable
@@ -27,6 +28,7 @@ CREATEROLE
 cspell
 ctid
 dblab
+dbmate
 dbname
 dedupe
 depguard
@@ -45,6 +47,7 @@ goleak
 goroutines
 gosec
 govulncheck
+Greptile
 hardlinks
 hypertable
 idor
@@ -57,8 +60,11 @@ lockfile
 lockfiles
 lookback
 lychee
+mabl
 millicores
+Momentic
 msys
+multibranch
 ndjson
 neon
 partitionable
@@ -81,10 +87,12 @@ schedulable
 SCIM
 semgrep
 SIEM
+Signadot
 signups
 Sigstore
 sixel
 Souza
+sqlx
 starlight
 subprocessor
 subsetted

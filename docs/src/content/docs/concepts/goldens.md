@@ -46,6 +46,7 @@ database:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `source_url_env` | none | The name of the variable that holds a read only connection string for production. |
+| `seed` | none | A command that creates and fills the tables, for a project that does not copy production. Set this or `source_url_env`, not both. |
 | `golden.schedule` | none | When a refresh is due, as a five field cron expression. |
 | `golden.max_age` | `168h` | How old the newest copy may be before it is refreshed. |
 | `golden.retain` | `5` | How many versions `af golden gc` keeps, from 1 to 100. |
@@ -55,8 +56,57 @@ database:
 The connection string is read on the machine that runs the refresh, and is never
 stored.
 
-With no source, a refresh makes an empty copy. Your migrations then create the
-schema.
+With neither a source nor a `seed`, a refresh makes an empty copy. Your migrations
+then create the schema.
+
+## No production access?
+
+You can still test with rows, in one of two ways.
+
+**A teammate can read production.** They publish the masked copy, and you fetch it
+with `af golden pull`. See
+[Share one copy with your team and CI](#share-one-copy-with-your-team-and-ci).
+Both machines need the same `antifailure.yaml` and `masking.yaml`. The first says where
+the copy is stored, in `golden.storage` and `golden.storage_url`. It also names the
+production variable in `source_url_env`, and on your machine that one can stay without
+a value. `af up` and `af setup` use the copy that is there. A CI runner starts without
+one, so run `af golden pull` there before the check.
+
+**Nobody can, or there is no production yet.** Set `database.seed` to a command that
+makes test data. `af setup` asks for one when you answer no to copying your real
+database.
+
+```yaml
+database:
+  seed: npm run migrate && npm run seed
+```
+
+Antifailure runs the command in your repository, on the machine that makes the copy,
+with `DATABASE_URL` set to a new, empty database. That is before the environment runs
+your migrations, so the command has to create the tables too. Here `npm run migrate`
+creates them, and `npm run seed` stands for your own script that adds rows. Install
+what the command needs first, also in CI. The rows are masked and scanned like
+production's, so use made-up addresses such as `ada@example.com`. Keep passwords and
+keys out of the command, because `antifailure.yaml` is committed. `af setup` refuses
+to save one that it recognises.
+
+The copy is used again until the text of the command changes. After you change a
+script that it runs, run `af golden refresh`.
+
+It has a cost. When the command runs your migrations, a copy made from your change
+already has the new migration, and there is nothing left to test. So `af ci` does
+not measure how long that migration takes on old rows or what it locks. It can still
+look for lost records, on a second database that the version before your change filled.
+A runner in CI often has no copy yet, so it makes one from your change every time. To
+keep the full check, restore a dump that you saved before the migration, with its
+migration history table:
+
+```yaml
+database:
+  seed: pg_restore --no-owner -d "$DATABASE_URL" testdata/app.dump
+```
+
+Test data also has the size and shape that you gave it, not production's.
 
 ## When a refresh happens
 

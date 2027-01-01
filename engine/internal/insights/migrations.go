@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,6 +54,10 @@ type Migration struct {
 	// Drizzle compares it with the newest one the database has. Zero for every
 	// other tool.
 	When int64 `json:"-"`
+	// forward is what the tool runs of SQL, for a file with a part for each way. above and
+	// undo say that there are statements above its first part and in one for the way back.
+	forward     string
+	above, undo bool
 }
 
 // MigrationSet is what a repository's migrations look like from here.
@@ -78,6 +83,20 @@ type MigrationSet struct {
 	Ledger string `json:"ledger,omitempty"`
 	// Files omitted from replay still matter when ruling out earlier writes.
 	unread []Migration
+	// ups are the files that end in .up.sql, by bothWays, and undoing are the files left out
+	// because they only undo another one. base is nil where nobody knows the base branch.
+	ups     map[string]string
+	undoing []Migration
+	base    *Base
+	// parts is the tool whose lines are in every file. byNumber says that the files run by
+	// number and not by name, and mixed that some numbered ones are not one of a pair.
+	parts           *partLine
+	byNumber, mixed bool
+	// upNames says that a file ends in .up.sql, and paired that one of them has its .down.sql.
+	upNames, paired bool
+	// startedEmpty says that nobody has deployed to this copy. A table called migrations
+	// is there because one of the project's own migrations makes it.
+	startedEmpty bool
 	// shipped are the files applyShipped already ran on an empty copy, by path.
 	shipped map[string]bool
 	// digests is populated only for a rehearsal, using the exact ledger name.
@@ -152,8 +171,9 @@ func Locate(fsys fs.FS, m *schema.Manifest) MigrationSet {
 // number too, for a runner that records one of those instead.
 func Declared(fsys fs.FS, d *schema.Migrations) MigrationSet {
 	dir := path.Clean(d.Dir)
-	set := sqlFilesIn(fsys, dir, func(name string) string { return name })
-	set.Tool = ToolSQLDir
+	set := sqlFilesIn(fsys, dir, func(name string) string { return name }).plain()
+	set.byNumber = false // the manual promises the order of the names
+	set.sort()
 	set.Declared = true
 	set.Ledger = d.Table
 	if len(set.Migrations) == 0 {
@@ -441,6 +461,7 @@ func (l *locator) findFlyway() (MigrationSet, bool) {
 		// ALTER TABLE before the CREATE TABLE it needs.
 		sortByVersion(set.Migrations)
 		set.Tool = ToolFlyway
+		set.leaveOutUndo()
 		return set, true
 	}
 	return MigrationSet{}, false
@@ -503,12 +524,9 @@ func (l *locator) findSQLDir() (MigrationSet, bool) {
 	// Last, because every tool above also has a directory of SQL somewhere
 	// and a project with no tool at all is the case this is for.
 	for _, dir := range []string{"migrations", "migrate", "db/migrations", "sql/migrations"} {
-		set := sqlFilesIn(fsys, dir, stem)
-		if len(set.Migrations) == 0 {
-			continue
+		if set := sqlFilesIn(fsys, dir, stem).plain(); len(set.Migrations) > 0 {
+			return set, true
 		}
-		set.Tool = ToolSQLDir
-		return set, true
 	}
 	return MigrationSet{}, false
 }
@@ -555,9 +573,7 @@ func (l *locator) findNumberedSQLDir() (MigrationSet, bool) {
 	if !ok {
 		return MigrationSet{}, false
 	}
-	set := sqlFilesIn(l.fsys, dir, func(name string) string { return name })
-	set.Tool = ToolSQLDir
-	return set, true
+	return sqlFilesIn(l.fsys, dir, func(name string) string { return name }).plain(), true
 }
 
 // holdsAFlywayMigration reports whether a directory holds a file Flyway would
@@ -631,9 +647,9 @@ func (s *MigrationSet) readSQL(fsys fs.FS, m Migration) {
 	s.Migrations = append(s.Migrations, m)
 }
 
-// sortMigrations puts migrations in the order every one of these tools applies
-// them, which is lexicographic by filename. That is why they all put a
-// timestamp or a zero padded number at the front.
+// sortMigrations puts migrations in the order of their file names, which is how
+// Prisma, Supabase, Drizzle, dbmate and a project's own script apply them. That
+// is why they put a timestamp or a zero padded number at the front.
 func sortMigrations(m []Migration) {
 	sort.Slice(m, func(i, j int) bool { return m[i].Name < m[j].Name })
 }
@@ -772,14 +788,14 @@ func (s MigrationSet) Applied(ctx context.Context, conn *pgx.Conn) (map[string]b
 // A plain SQL directory has no tool to say what its runner writes to the
 // ledger, so a file counts as applied when the ledger holds its name, its stem
 // or its leading number. Those are the three things a forty line runner
-// records, and the leading number is only consulted when it is at least three
-// digits, because a ledger holding "1" says nothing about 1_init.sql.
+// records. A ledger holding "1" says nothing about 1_init.sql, unless the
+// column is one for version numbers: see recordedNumbers.
 func (s MigrationSet) Pending(applied map[string]bool) []Migration {
 	if applied == nil && s.shipped == nil {
 		return s.Migrations
 	}
 	var out []Migration
-	for _, m := range s.Migrations {
+	for _, m := range s.files(applied) {
 		if s.shipped[path.Clean(m.Path)] {
 			continue
 		}
@@ -799,22 +815,28 @@ func (s MigrationSet) Pending(applied map[string]bool) []Migration {
 }
 
 func recordedUnderAnotherName(m Migration, applied map[string]bool) bool {
-	if applied[m.Name] || applied[stem(m.Name)] {
-		return true
-	}
-	if digits := leadingDigits(m.Name); len(digits) >= 3 && applied[digits] {
-		return true
-	}
-	return false
+	return nameRecorded(m, applied) || numberRecorded(m, applied)
 }
 
-// ledgerTables are the names a hand written runner gives its history table,
-// tried in order when the manifest does not say.
-var ledgerTables = []string{"schema_migrations", "migrations"}
+// nameRecorded reports whether a history holds the name of this file, with or without its
+// ending. node-pg-migrate writes 0002_items for 0002_items.up.sql.
+func nameRecorded(m Migration, applied map[string]bool) bool {
+	name := stem(m.Name)
+	return applied[m.Name] || applied[name] || applied[strings.TrimSuffix(name, ".up")]
+}
+
+// ledgerTables are the names of the history table, tried in order when the
+// manifest does not say. A hand written runner, golang-migrate and dbmate use
+// one of the first two. The others are goose, sqlx, sql-migrate and
+// node-pg-migrate.
+var (
+	ledgerTables = append([]string{"schema_migrations", "migrations"}, toolTables...)
+	toolTables   = []string{"goose_db_version", "_sqlx_migrations", "gorp_migrations", "pgmigrations"}
+)
 
 // ledgerColumns are the columns such a table records the file under, tried
 // in order. The first one the table has is read.
-var ledgerColumns = []string{"name", "version", "filename", "migration", "id"}
+var ledgerColumns = []string{"name", "version", "filename", "migration", "version_id", "id"}
 
 // appliedFromLedger reads a plain SQL directory's history from the table the
 // project's own runner keeps.
@@ -834,16 +856,19 @@ func (s MigrationSet) appliedFromLedger(ctx context.Context, conn *pgx.Conn) (ma
 	if s.Ledger != "" {
 		tables = []string{s.Ledger}
 	}
+	var found []keptTable
 	for _, table := range tables {
-		column, ok, err := ledgerColumn(ctx, conn, table)
+		l, err := findLedger(ctx, conn, table)
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
-			continue
+		if l.column != "" {
+			found = append(found, l)
 		}
+	}
+	for _, l := range s.ownFirst(found) {
 		rows, err := conn.Query(ctx,
-			"SELECT "+quoteIdent(column)+"::text FROM "+quoteQualified(table))
+			"SELECT "+quoteIdent(l.column)+"::text FROM "+quoteQualified(l.table))
 		if err != nil {
 			if isUndefinedTable(err) {
 				continue
@@ -863,8 +888,10 @@ func (s MigrationSet) appliedFromLedger(ctx context.Context, conn *pgx.Conn) (ma
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
+		s.judge(l, applied)
+		applied[keptTwice] = !s.startedEmpty && s.keptElsewhere(ctx, conn, l, found)
 		if s.digests != nil {
-			s.readDigests(ctx, conn, "SELECT "+quoteIdent(column)+"::text, digest FROM "+quoteQualified(table))
+			s.readDigests(ctx, conn, "SELECT "+quoteIdent(l.column)+"::text, digest FROM "+quoteQualified(l.table))
 		}
 		return applied, nil
 	}
@@ -876,38 +903,57 @@ func (s MigrationSet) appliedFromLedger(ctx context.Context, conn *pgx.Conn) (ma
 	return nil, nil
 }
 
-// ledgerColumn finds which of the known columns a ledger table has, using the
-// catalog rather than a probing SELECT so that a missing table is a plain
-// false and not an error to classify.
-func ledgerColumn(ctx context.Context, conn *pgx.Conn, table string) (string, bool, error) {
+// keptTable is what the catalog says about a history table. column is the one to read, numbers
+// says that it holds the numbers of the files, identifies that it can say which of them have
+// run whatever is in it, and columns are all of them with their types, sorted.
+type keptTable struct {
+	table, column, columns string
+	numbers, identifies    bool
+}
+
+// findLedger finds which of the known columns a ledger table has, using the
+// catalog rather than a probing SELECT so that a missing table is a plain ""
+// and not an error to classify.
+func findLedger(ctx context.Context, conn *pgx.Conn, table string) (keptTable, error) {
 	schemaName, tableName := splitQualified(table)
 	rows, err := conn.Query(ctx, `
-SELECT column_name FROM information_schema.columns
+SELECT column_name, is_identity = 'YES' OR COALESCE(column_default, '') LIKE 'nextval(%',
+  data_type IN ('text', 'character varying', 'character', 'integer', 'bigint', 'numeric', 'boolean'),
+  data_type
+FROM information_schema.columns
 WHERE table_name = $1
-  AND table_schema = COALESCE($2, current_schema())
-  AND data_type IN ('text', 'character varying', 'character', 'integer', 'bigint', 'numeric')`,
+  AND table_schema = COALESCE($2, current_schema())`,
 		tableName, nullIfEmpty(schemaName))
 	if err != nil {
-		return "", false, err
+		return keptTable{}, err
 	}
 	defer rows.Close()
-	have := map[string]bool{}
+	counts := map[string]bool{}
+	var all []string
 	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			return "", false, err
+		var c, kind string
+		var counted, readable bool
+		if err := rows.Scan(&c, &counted, &readable, &kind); err != nil {
+			return keptTable{}, err
 		}
-		have[c] = true
+		if all = append(all, c+" "+kind); readable {
+			counts[c] = counted
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return "", false, err
+		return keptTable{}, err
 	}
-	for _, c := range ledgerColumns {
-		if have[c] {
-			return c, true, nil
+	slices.Sort(all)
+	// A number that Postgres gives to each row says nothing about a file, so it comes last.
+	for _, counted := range []bool{false, true} {
+		for _, c := range ledgerColumns {
+			if is, ok := counts[c]; ok && is == counted {
+				numbers := strings.HasPrefix(c, "version") && !counted
+				return keptTable{table, c, strings.Join(all, ", "), numbers, numbers || c == "id" && !counted}, nil
+			}
 		}
 	}
-	return "", false, nil
+	return keptTable{}, nil
 }
 
 func splitQualified(name string) (schemaName, table string) {

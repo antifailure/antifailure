@@ -20,6 +20,7 @@ on:
       - .github/workflows/dogfood.yml
       - .github/workflows/dogfood-suites.yml
       - .github/workflows/dogfood-engine.yml
+      - .github/workflows/dogfood-runner.yml
       - .github/workflows/dogfood-proof.yml
 
 concurrency:
@@ -60,8 +61,6 @@ jobs:
       fail-fast: false
       matrix:
         plant:
-          - runner-flaky-is-a-pass
-          - runner-crash-hides-a-failure
           - engine-audit-reaches-no-sink
           - enterprise-one-masked-column-is-enough
           - enterprise-old-approval-still-counts
@@ -72,6 +71,19 @@ jobs:
           - www-marketplaces-page-is-gone
           - www-opt-out-is-forgotten
     uses: ./.github/workflows/dogfood-suites.yml
+    with:
+      plant: ${{ matrix.plant }}
+
+  # The bugs the runner's own tests catch. Only the part with that test runs.
+  planted-in-the-runner:
+    name: ${{ matrix.plant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        plant:
+          - runner-flaky-is-a-pass
+          - runner-crash-hides-a-failure
+    uses: ./.github/workflows/dogfood-runner.yml
     with:
       plant: ${{ matrix.plant }}
 

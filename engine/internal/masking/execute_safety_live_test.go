@@ -432,3 +432,368 @@ ALTER TABLE posts ENABLE REPLICA TRIGGER t;`)
 	require.Zero(t, copied, "the trigger copied real rows while masking ran")
 	require.Equal(t, "R", state)
 }
+
+// copiedRows is a trigger function that keeps the old row in a table. The table
+// sorts before the ones it watches: it is masked as well, and one that came after
+// them would be emptied by its own plan and show nothing.
+const copiedRows = `CREATE TABLE a_copied (was text);
+CREATE FUNCTION keep() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO a_copied VALUES (OLD::text); RETURN COALESCE(NEW, OLD); END $$;
+`
+
+// connectAgain opens a new session on the same database, which takes the settings
+// of the database and the role as they are now.
+func connectAgain(t *testing.T, conn *pgx.Conn, user string) *pgx.Conn {
+	t.Helper()
+	cfg := conn.Config().Copy()
+	if user != "" {
+		cfg.User, cfg.Password = user, "made-up"
+	}
+	again, err := pgx.ConnectConfig(context.Background(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = again.Close(context.Background()) })
+	return again
+}
+
+const replicaSession = copiedRows + `
+CREATE TABLE people (id int PRIMARY KEY, ref uuid UNIQUE, email text);
+INSERT INTO people SELECT i, ('11111111-1111-4111-8111-' || (100000000000 + i))::uuid, 'ann' || i || '@realcorp.com' FROM generate_series(1, 5) i;
+CREATE TABLE kids (id int PRIMARY KEY, ref uuid REFERENCES people (ref) ON UPDATE CASCADE);
+INSERT INTO kids SELECT id, ref FROM people;
+CREATE TRIGGER "Keep it" AFTER UPDATE ON people FOR EACH ROW EXECUTE FUNCTION keep();
+ALTER TABLE people ENABLE REPLICA TRIGGER "Keep it";
+DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET session_replication_role = replica', current_database()); END $$;`
+
+var replicaSessionRules = []masking.Rule{
+	{Table: "people", Column: "email", Transform: "email", Why: "decided"},
+	{Table: "people", Column: "ref", Transform: "uuid_remap", Why: "decided"},
+}
+
+// A database can put every session into the replica role by a setting of its own.
+// A replica trigger then fires on an ordinary write, and a foreign key does not
+// carry a new value to its children. Masking writes outside that role.
+func TestApply_ASessionThatStartsInTheReplicaRoleStoresNoRealRow(t *testing.T) {
+	run := func(t *testing.T, rules []masking.Rule) *pgx.Conn {
+		first, done := openLiveDatabase(t, replicaSession)
+		t.Cleanup(done)
+		conn := connectAgain(t, first, "")
+		_, err := applyRules(t, conn, rules)
+		require.NoError(t, err)
+		require.Empty(t, selectAll(t, conn, `SELECT was FROM a_copied`), "the trigger copied real rows while masking ran")
+		require.Empty(t, selectAll(t, conn, `SELECT email FROM people WHERE email LIKE '%realcorp%'`))
+		require.Equal(t, []string{"R"}, selectAll(t, conn, `SELECT tgenabled::text FROM pg_trigger WHERE tgname = 'Keep it'`))
+		require.Equal(t, []string{"replica"}, selectAll(t, conn, `SHOW session_replication_role`), "the session is left as it was")
+		return conn
+	}
+	t.Run("its trigger", func(t *testing.T) { run(t, replicaSessionRules[:1]) })
+	t.Run("a key with children", func(t *testing.T) {
+		conn := run(t, replicaSessionRules)
+		require.Empty(t, selectAll(t, conn, `SELECT ref::text FROM kids WHERE ref::text LIKE '11111111-1111-4111-8111-1%'`), "a child kept the real value")
+	})
+}
+
+// A role that may not leave the replica role is told so before anything is written.
+func TestApply_ARoleThatCannotLeaveTheReplicaRoleIsStopped(t *testing.T) {
+	first, done := openLiveDatabase(t, replicaSession+`
+DROP ROLE IF EXISTS af_masker_stuck; CREATE ROLE af_masker_stuck LOGIN PASSWORD 'made-up';
+ALTER TABLE people OWNER TO af_masker_stuck; ALTER TABLE kids OWNER TO af_masker_stuck; ALTER TABLE a_copied OWNER TO af_masker_stuck;`)
+	defer done()
+	defer func() {
+		_, _ = first.Exec(context.Background(), "DROP OWNED BY af_masker_stuck")
+		_, _ = first.Exec(context.Background(), "DROP ROLE IF EXISTS af_masker_stuck")
+	}()
+	// The plan says it, and a run with a plan that was made in another session as well.
+	ctx, stuck := context.Background(), connectAgain(t, first, "af_masker_stuck")
+	tables, err := masking.ReadCatalog(ctx, stuck)
+	require.NoError(t, err)
+	said := masking.BuildPlan(tables, mustAssign(t, replicaSessionRules, tables), "test")
+	require.Contains(t, masking.DescribeProblems(said.Problems), "session_replication_role")
+	tables, err = masking.ReadCatalog(ctx, first)
+	require.NoError(t, err)
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t)})
+	require.NoError(t, err)
+	res, err := exec.Apply(ctx, stuck, masking.BuildPlan(tables, mustAssign(t, replicaSessionRules, tables), "test"))
+	require.ErrorContains(t, err, "session_replication_role")
+	require.ErrorContains(t, err, "nothing was written")
+	require.True(t, res.Refused)
+	require.Equal(t, []string{"5"}, selectAll(t, first, `SELECT count(*)::text FROM people WHERE email LIKE '%realcorp%'`))
+	require.Empty(t, selectAll(t, first, `SELECT was FROM a_copied`))
+}
+
+// keyAtAPartition is a table whose partition is pointed at by itself, not through
+// the partitioned table. The table is also the child of another key that is emptied,
+// which is when a run may take the replica role, where no key is enforced.
+const keyAtAPartition = `
+CREATE TABLE cities (name text PRIMARY KEY); INSERT INTO cities VALUES ('Zanzibar');
+CREATE TABLE people (id int, ref uuid, city text REFERENCES cities (name)) PARTITION BY RANGE (id);
+CREATE TABLE people_low PARTITION OF people FOR VALUES FROM (0) TO (100) PARTITION BY RANGE (id);
+CREATE TABLE "People 1" PARTITION OF people_low FOR VALUES FROM (0) TO (100); ALTER TABLE "People 1" ADD UNIQUE (ref);
+INSERT INTO people SELECT i, ('11111111-1111-4111-8111-' || (100000000000 + i))::uuid, 'Zanzibar' FROM generate_series(1, 5) i;
+CREATE TABLE "Kids" (id int PRIMARY KEY, ref uuid); INSERT INTO "Kids" SELECT id, ref FROM people;
+`
+
+func keyAtAPartitionRules(city string) []masking.Rule {
+	return []masking.Rule{
+		{Table: "cities", Column: "name", Transform: "preserve", Why: "decided"},
+		{Table: "people", Column: "city", Transform: city, Why: "decided"},
+		{Table: "people", Column: "ref", Transform: "uuid_remap", Why: "decided"},
+	}
+}
+
+// A foreign key can point at one partition. The rows behind it follow the masked
+// value, or the run stops before it writes. The key is added after the plan was
+// made, so this is the run's own answer and not the plan's.
+func TestApply_AKeyThatPointsAtAPartitionLeavesNoRealValueInItsChild(t *testing.T) {
+	for _, city := range []string{"nullify", "preserve"} {
+		for action, follows := range map[string]bool{
+			"ON UPDATE CASCADE": true, "": false, "ON DELETE CASCADE": false, "ON UPDATE SET NULL": false, "NOT VALID": false,
+		} {
+			t.Run(city+" "+action, func(t *testing.T) {
+				conn, done := openLiveDatabase(t, keyAtAPartition)
+				defer done()
+				ctx := context.Background()
+				tables, err := masking.ReadCatalog(ctx, conn)
+				require.NoError(t, err)
+				plan := masking.BuildPlan(tables, mustAssign(t, keyAtAPartitionRules(city), tables), "test")
+				require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+				_, err = conn.Exec(ctx, `ALTER TABLE "Kids" ADD CONSTRAINT "Kids at one" FOREIGN KEY (ref) REFERENCES "People 1" (ref) `+action)
+				require.NoError(t, err)
+				exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t)})
+				require.NoError(t, err)
+				res, err := exec.Apply(ctx, conn, plan)
+				const kept = `SELECT ref::text FROM "Kids" WHERE ref::text LIKE '11111111-1111-4111-8111-1%'`
+				if follows {
+					require.NoError(t, err)
+					require.Empty(t, selectAll(t, conn, kept), "a child kept the real value")
+					require.Equal(t, []string{"5"}, selectAll(t, conn, `SELECT count(*)::text FROM "Kids" k JOIN "People 1" p USING (ref)`))
+					return
+				}
+				require.ErrorContains(t, err, "Kids at one")
+				require.ErrorContains(t, err, "ON UPDATE CASCADE")
+				require.NotContains(t, err.Error(), "11111111")
+				require.True(t, res.Refused)
+				require.Equal(t, []string{"5"}, selectAll(t, conn, `SELECT count(*)::text FROM people WHERE ref::text LIKE '11111111-1111-4111-8111-1%'`), "nothing was written")
+			})
+		}
+	}
+}
+
+// The check after the run looks at such a key too, on either side: here only the
+// child is rewritten, in the replica role, and its rows no longer have a parent.
+func TestApply_AKeyThatAPartitionHoldsIsCheckedAfterTheRun(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE cities (name text PRIMARY KEY); INSERT INTO cities VALUES ('Zanzibar');
+CREATE TABLE owners (ref uuid PRIMARY KEY); INSERT INTO owners VALUES ('`+realA+`');
+CREATE TABLE posts (id int, ref uuid, city text REFERENCES cities (name)) PARTITION BY RANGE (id);
+CREATE TABLE "Posts 1" PARTITION OF posts FOR VALUES FROM (0) TO (100);
+ALTER TABLE "Posts 1" ADD CONSTRAINT "One holds it" FOREIGN KEY (ref) REFERENCES owners (ref);
+INSERT INTO posts VALUES (1, '`+realA+`', 'Zanzibar');`)
+	defer done()
+	_, err := applyRules(t, conn, []masking.Rule{
+		{Table: "cities", Column: "name", Transform: "preserve", Why: "decided"},
+		{Table: "posts", Column: "city", Transform: "nullify", Why: "decided"},
+		{Table: "posts", Column: "ref", Transform: "uuid_remap", Why: "decided"},
+	})
+	require.ErrorContains(t, err, "One holds it")
+	require.NotContains(t, err.Error(), realA)
+}
+
+// The plan says it too, before anybody starts a run.
+func TestPlan_AKeyThatPointsAtAPartitionIsSaidAtPlanTime(t *testing.T) {
+	conn, done := openLiveDatabase(t, keyAtAPartition+`
+ALTER TABLE "Kids" ADD CONSTRAINT "Kids at one" FOREIGN KEY (ref) REFERENCES "People 1" (ref);`)
+	defer done()
+	tables, err := masking.ReadCatalog(context.Background(), conn)
+	require.NoError(t, err)
+	problem := func(a []masking.Assignment) string {
+		for _, one := range a {
+			if one.Table.Name == "people" && one.Column.Name == "ref" {
+				return one.Problem
+			}
+		}
+		return "no such column"
+	}
+	require.Contains(t, problem(mustAssign(t, keyAtAPartitionRules("nullify"), tables)), "Kids at one")
+	require.Empty(t, problem(mustAssign(t, nil, tables)), "a column that stays as it is needs no key to follow it")
+
+	_, err = conn.Exec(context.Background(), `ALTER TABLE "Kids" DROP CONSTRAINT "Kids at one";
+ALTER TABLE "Kids" ADD FOREIGN KEY (ref) REFERENCES "People 1" (ref) ON UPDATE CASCADE`)
+	require.NoError(t, err)
+	tables, err = masking.ReadCatalog(context.Background(), conn)
+	require.NoError(t, err)
+	require.Empty(t, problem(mustAssign(t, keyAtAPartitionRules("nullify"), tables)))
+}
+
+// moving is a table partitioned by the column that is masked, so that a masked row
+// belongs in another partition about half of the time.
+const moving = copiedRows + `
+CREATE TABLE people (ref uuid, id int, email text) PARTITION BY HASH (ref);
+CREATE TABLE people_a PARTITION OF people FOR VALUES WITH (MODULUS 2, REMAINDER 0);
+CREATE TABLE people_b PARTITION OF people FOR VALUES WITH (MODULUS 2, REMAINDER 1);
+INSERT INTO people SELECT ('11111111-1111-4111-8111-' || (100000000000 + i))::uuid, i, 'ann' || i || '@realcorp.com' FROM generate_series(1, 40) i;
+ALTER TABLE people_a ADD PRIMARY KEY (ref), ADD UNIQUE (id);
+CREATE TABLE kids (id serial PRIMARY KEY, ref uuid, person int);
+INSERT INTO kids (ref, person) SELECT ref, id FROM people_a;
+CREATE TRIGGER "Keep it" AFTER DELETE ON kids FOR EACH ROW EXECUTE FUNCTION keep();
+`
+
+// For a key, a row that leaves its partition can be a DELETE, and the rows that point
+// at it are then deleted or emptied. A run keeps every one of them, or stops before it
+// writes and names the key.
+func TestApply_ARowThatChangesItsPartitionLosesNoRowThatPointsAtIt(t *testing.T) {
+	const real = `LIKE '11111111-1111-4111-8111-1%'`
+	const wholeKey = `ALTER TABLE people ADD PRIMARY KEY (ref); ALTER TABLE kids DISABLE TRIGGER USER; DELETE FROM kids; ALTER TABLE kids ENABLE TRIGGER USER; INSERT INTO kids (ref) SELECT ref FROM people;`
+	for name, c := range map[string]struct {
+		ddl  string
+		rule string
+		// from is the first version that carries the rows, 0 for none.
+		from int
+	}{
+		"a key at one partition":               {`ALTER TABLE kids ADD CONSTRAINT "At one" FOREIGN KEY (ref) REFERENCES people_a (ref) ON UPDATE CASCADE ON DELETE CASCADE`, "people", 0},
+		"a key at one partition that empties":  {`ALTER TABLE kids ADD CONSTRAINT "At one" FOREIGN KEY (ref) REFERENCES people_a (ref) ON UPDATE CASCADE ON DELETE SET NULL`, "people", 0},
+		"a key at one partition that refuses":  {`ALTER TABLE kids ADD CONSTRAINT "At one" FOREIGN KEY (ref) REFERENCES people_a (ref) ON UPDATE CASCADE`, "people", 0},
+		"a key at a column that is not masked": {`ALTER TABLE kids ADD CONSTRAINT "At one" FOREIGN KEY (person) REFERENCES people_a (id) ON DELETE CASCADE`, "people", 0},
+		"a key at a partition below another one": {`CREATE TABLE "Deep" (LIKE people) PARTITION BY RANGE (id); ALTER TABLE people DETACH PARTITION people_b;
+CREATE TABLE deep_1 PARTITION OF "Deep" FOR VALUES FROM (0) TO (100); INSERT INTO "Deep" SELECT * FROM people_b; DROP TABLE people_b;
+ALTER TABLE people ATTACH PARTITION "Deep" FOR VALUES WITH (MODULUS 2, REMAINDER 1); ALTER TABLE deep_1 ADD UNIQUE (ref);
+ALTER TABLE kids DISABLE TRIGGER USER; DELETE FROM kids; ALTER TABLE kids ENABLE TRIGGER USER; INSERT INTO kids (ref) SELECT ref FROM deep_1; ALTER TABLE kids ADD CONSTRAINT "At one" FOREIGN KEY (ref) REFERENCES deep_1 (ref) ON UPDATE CASCADE ON DELETE CASCADE`, "people", 0},
+		"a partition decided by an expression": {`CREATE TABLE typed (ref uuid) PARTITION BY HASH ((ref::text));
+CREATE TABLE typed_a PARTITION OF typed FOR VALUES WITH (MODULUS 2, REMAINDER 0); CREATE TABLE typed_b PARTITION OF typed FOR VALUES WITH (MODULUS 2, REMAINDER 1);
+INSERT INTO typed SELECT ref FROM people; ALTER TABLE typed_a ADD UNIQUE (ref); ALTER TABLE kids DISABLE TRIGGER USER; DELETE FROM kids; ALTER TABLE kids ENABLE TRIGGER USER; INSERT INTO kids (ref) SELECT ref FROM typed_a;
+ALTER TABLE kids ADD CONSTRAINT "At one" FOREIGN KEY (ref) REFERENCES typed_a (ref) ON UPDATE CASCADE ON DELETE CASCADE`, "typed", 0},
+		"a masked value that another key carries there": {`CREATE TABLE owners (ref uuid PRIMARY KEY); INSERT INTO owners SELECT ref FROM people;
+ALTER TABLE people ADD FOREIGN KEY (ref) REFERENCES owners (ref) ON UPDATE CASCADE;
+ALTER TABLE kids ADD CONSTRAINT "At one" FOREIGN KEY (ref) REFERENCES people_a (ref) ON UPDATE CASCADE ON DELETE CASCADE`, "owners", 0},
+		"a key at the whole table": {`ALTER TABLE people_a DROP CONSTRAINT people_a_pkey; ` + wholeKey +
+			`ALTER TABLE kids ADD CONSTRAINT "At one" FOREIGN KEY (ref) REFERENCES people (ref) ON UPDATE CASCADE ON DELETE CASCADE`, "people", 15},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ddl, key, _ := strings.Cut(c.ddl, `ALTER TABLE kids ADD CONSTRAINT "At one"`)
+			conn, done := openLiveDatabase(t, moving+ddl)
+			defer done()
+			const state = `SELECT concat_ws(' ', count(*), count(ref), count(person)) FROM kids`
+			before := selectAll(t, conn, state)
+			rules := []masking.Rule{{Table: c.rule, Column: "ref", Transform: "uuid_remap", Why: "decided"}}
+			var version int
+			require.NoError(t, conn.QueryRow(context.Background(), "SELECT current_setting('server_version_num')::int / 10000").Scan(&version))
+
+			// The key is newer than the plan, so that the run itself has to see it.
+			ctx := context.Background()
+			tables, err := masking.ReadCatalog(ctx, conn)
+			require.NoError(t, err)
+			plan := masking.BuildPlan(tables, mustAssign(t, rules, tables), "test")
+			require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+			_, err = conn.Exec(ctx, `ALTER TABLE kids ADD CONSTRAINT "At one"`+key)
+			require.NoError(t, err)
+			exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t)})
+			require.NoError(t, err)
+			res, err := exec.Apply(ctx, conn, plan)
+			require.Equal(t, before, selectAll(t, conn, state), "a row that points at a masked one was deleted or emptied")
+			require.Empty(t, selectAll(t, conn, `SELECT was FROM a_copied`), "a real row was copied while masking ran")
+			if c.from != 0 && version >= c.from {
+				require.NoError(t, err)
+				require.Empty(t, selectAll(t, conn, `SELECT ref::text FROM kids WHERE ref::text `+real+` UNION ALL SELECT ref::text FROM people WHERE ref::text `+real))
+				return
+			}
+			require.ErrorContains(t, err, "At one")
+			require.ErrorContains(t, err, "nothing was written")
+			require.True(t, res.Refused)
+			require.Equal(t, []string{"40"}, selectAll(t, conn, `SELECT count(*)::text FROM people WHERE ref::text `+real))
+		})
+	}
+}
+
+// The plan says it before anybody starts a run.
+func TestPlan_AColumnThatMovesRowsAwayFromAKeyIsSaidAtPlanTime(t *testing.T) {
+	conn, done := openLiveDatabase(t, moving+`
+ALTER TABLE kids ADD CONSTRAINT "At one" FOREIGN KEY (ref) REFERENCES people_a (ref) ON UPDATE CASCADE ON DELETE CASCADE`)
+	defer done()
+	tables, err := masking.ReadCatalog(context.Background(), conn)
+	require.NoError(t, err)
+	said := map[string]string{}
+	for _, a := range mustAssign(t, []masking.Rule{
+		{Table: "people", Column: "ref", Transform: "uuid_remap", Why: "decided"},
+		{Table: "people", Column: "email", Transform: "email", Why: "decided"},
+	}, tables) {
+		said[a.Table.Name+"."+a.Column.Name] = a.Problem
+	}
+	require.Contains(t, said["people.ref"], "At one")
+	require.Contains(t, said["people.ref"], "partition")
+	require.Empty(t, said["people.email"])
+}
+
+// A masked column that does not decide the partition moves no row, so what the tables
+// behind a key do on a DELETE stands in nobody's way, also when they belong to a role
+// that masking cannot act as.
+func TestApply_AColumnThatMovesNoRowIsMaskedWhateverAChildDoesOnADelete(t *testing.T) {
+	for name, key := range map[string]string{"at the whole table": "people (id)", "at one partition": "people_1 (id)"} {
+		t.Run(name, func(t *testing.T) {
+			conn, done := openLiveDatabase(t, copiedRows+`
+CREATE TABLE people (id int, email text) PARTITION BY RANGE (id);
+CREATE TABLE people_1 PARTITION OF people FOR VALUES FROM (0) TO (100); CREATE TABLE people_2 PARTITION OF people FOR VALUES FROM (100) TO (200);
+ALTER TABLE people ADD PRIMARY KEY (id);
+INSERT INTO people SELECT i, 'ann' || i || '@realcorp.com' FROM generate_series(1, 5) i;
+CREATE TABLE kids (id int PRIMARY KEY, person int REFERENCES `+key+` ON DELETE CASCADE); INSERT INTO kids SELECT id, id FROM people;
+CREATE TRIGGER t AFTER DELETE ON kids FOR EACH ROW EXECUTE FUNCTION keep();
+DROP ROLE IF EXISTS af_masker_other; CREATE ROLE af_masker_other NOLOGIN;
+GRANT USAGE ON SCHEMA public TO af_masker_other; GRANT SELECT ON kids TO af_masker_other;
+ALTER TABLE people OWNER TO af_masker_other; ALTER TABLE people_1 OWNER TO af_masker_other; ALTER TABLE people_2 OWNER TO af_masker_other; ALTER TABLE a_copied OWNER TO af_masker_other;`)
+			defer done()
+			ctx := context.Background()
+			defer func() {
+				_, _ = conn.Exec(ctx, "RESET ROLE")
+				_, _ = conn.Exec(ctx, "DROP OWNED BY af_masker_other")
+				_, _ = conn.Exec(ctx, "DROP ROLE IF EXISTS af_masker_other")
+			}()
+			_, err := conn.Exec(ctx, "SET ROLE af_masker_other")
+			require.NoError(t, err)
+			_, err = applyRules(t, conn, []masking.Rule{{Table: "people", Column: "email", Transform: "email", Why: "decided"}})
+			require.NoError(t, err)
+			require.Empty(t, selectAll(t, conn, `SELECT email FROM people WHERE email LIKE '%realcorp%'`))
+			require.Equal(t, []string{"5"}, selectAll(t, conn, `SELECT count(*)::text FROM kids`))
+		})
+	}
+}
+
+// A run that is killed in the middle of a chunk leaves every trigger as it was, on
+// the table, on its partitions and on the tables its keys reach.
+func TestApply_AKilledRunLeavesNoTriggerSwitchedOff(t *testing.T) {
+	conn, done := openLiveDatabase(t, copiedRows+`
+CREATE FUNCTION stall(ref uuid) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN
+  IF ref::text NOT LIKE '11111111-%' THEN PERFORM pg_sleep(60); END IF; RETURN 0; END $$;
+CREATE TABLE people (id int, ref uuid, slow int GENERATED ALWAYS AS (stall(ref)) STORED, UNIQUE (id, ref)) PARTITION BY RANGE (id);
+CREATE TABLE "People 1" PARTITION OF people FOR VALUES FROM (0) TO (100);
+INSERT INTO people (id, ref) SELECT i, ('11111111-1111-4111-8111-' || (100000000000 + i))::uuid FROM generate_series(1, 5) i;
+CREATE TABLE kids (id int, ref uuid, FOREIGN KEY (id, ref) REFERENCES people (id, ref) ON UPDATE CASCADE); INSERT INTO kids SELECT id, ref FROM people;
+CREATE TRIGGER a AFTER UPDATE ON people FOR EACH ROW EXECUTE FUNCTION keep();
+CREATE TRIGGER b AFTER UPDATE ON "People 1" FOR EACH ROW EXECUTE FUNCTION keep(); ALTER TABLE "People 1" ENABLE ALWAYS TRIGGER b;
+CREATE TRIGGER c AFTER UPDATE ON kids FOR EACH ROW EXECUTE FUNCTION keep();`)
+	defer done()
+	ctx := context.Background()
+	const states = `SELECT concat_ws(' ', tgrelid::regclass, tgname, tgenabled) FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1`
+	before := selectAll(t, conn, states)
+	require.Subset(t, before, []string{`people a O`, `"People 1" b A`, `kids c O`})
+	victim := connectAgain(t, conn, "")
+	ended := make(chan error, 1)
+	go func() {
+		tables, err := masking.ReadCatalog(ctx, victim)
+		if err == nil {
+			var rs *masking.RuleSet
+			rs, err = masking.NewRuleSet([]masking.Rule{{Table: "people", Column: "ref", Transform: "uuid_remap", Why: "decided"}})
+			if err == nil {
+				var exec *masking.Executor
+				if exec, err = masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t)}); err == nil {
+					_, err = exec.Apply(ctx, victim, masking.BuildPlan(tables, rs.Assign(tables), "test"))
+				}
+			}
+		}
+		ended <- err
+	}()
+	require.Eventually(t, func() bool {
+		return len(selectAll(t, conn, `SELECT pid::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'`)) == 1
+	}, 30*time.Second, 50*time.Millisecond, "the run never reached the row it stalls on")
+	require.Len(t, selectAll(t, conn, `SELECT pg_terminate_backend(pid)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'`), 1)
+	require.Error(t, <-ended)
+	require.Equal(t, before, selectAll(t, conn, states))
+	require.Equal(t, []string{"5"}, selectAll(t, conn, `SELECT count(*)::text FROM people WHERE ref::text LIKE '11111111-%'`), "the chunk in flight was rolled back")
+	require.Empty(t, selectAll(t, conn, `SELECT was FROM a_copied`))
+}

@@ -1,0 +1,35 @@
+{
+ "hash": "42f1ec4bf7ad4ebd",
+ "ran": "2027-01-01",
+ "names": {
+  "57014": "query_canceled"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  canceling statement due to user request",
+    "code": "57014",
+    "from": "ProcessInterrupts, postgres.c"
+   },
+   {
+    "out": " pg_cancel_backend \n-------------------\n t\n(1 row)"
+   },
+   {
+    "out": " total \n-------\n    40\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nINSERT 0 1\nROLLBACK\n count \n-------\n     1\n(1 row)"
+   }
+  ]
+ }
+}

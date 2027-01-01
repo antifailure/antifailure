@@ -3,6 +3,8 @@
 //   npm test                             every file, as always
 //   AF_RUNNER_PART=1/2 npm test          the first of two parts
 //   npm run test:times                   every file, and writes test/times.json
+//   node scripts/part.mjs --find test/a.test.ts 2 test/*.test.ts
+//                                        runs nothing, and prints which of two parts has a file
 //
 // The suite took so long that its job ran into its own limit, so two jobs share it. The
 // files are dealt out by the seconds each one took, longest first, always into the part
@@ -77,7 +79,16 @@ function readTimes() {
   return seconds;
 }
 
+function find([file, count, ...patterns]) {
+  const { of } = readPart(`1/${count}`);
+  const at = deal(filesOf(patterns), readTimes(), of).parts.findIndex((p) => p.files.includes(file));
+  if (at < 0) throw new Error(`${file} is in no part, because it is not one of the test files`);
+  console.log(at + 1);
+  return 0;
+}
+
 function main(args) {
+  if (args[0] === '--find') return find(args.slice(1));
   const measure = args[0] === '--measure';
   const all = filesOf(measure ? args.slice(1) : args);
   const asked = process.env['AF_RUNNER_PART'] ?? '';

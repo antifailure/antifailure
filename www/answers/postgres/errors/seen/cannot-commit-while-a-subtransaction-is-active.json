@@ -1,0 +1,37 @@
+{
+ "hash": "2d4a648e36b9180d",
+ "ran": "2027-01-01",
+ "names": {
+  "2D000": "invalid_transaction_termination"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "CREATE PROCEDURE\nERROR:  cannot commit while a subtransaction is active\nCONTEXT:  PL/pgSQL function run_jobs() line 4 at COMMIT",
+    "code": "2D000",
+    "from": "_SPI_commit, spi.c"
+   },
+   {
+    "out": "UPDATE 1\nCREATE PROCEDURE\nNOTICE:  job 2 failed: invalid input syntax for type integer: \"ten\"\nCALL\n id | value | result \n----+-------+--------\n  1 | 10    |     10\n  2 | ten   |       \n  3 | 30    |     30\n(3 rows)"
+   },
+   {
+    "out": "NOTICE:  jobs left: 3\nDO"
+   },
+   {
+    "out": "ERROR:  cannot roll back while a subtransaction is active\nCONTEXT:  PL/pgSQL function inline_code_block line 3 at ROLLBACK",
+    "code": "2D000",
+    "from": "_SPI_rollback, spi.c"
+   }
+  ]
+ }
+}

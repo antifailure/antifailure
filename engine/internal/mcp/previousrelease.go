@@ -81,7 +81,7 @@ func describePreviousRelease(r *insights.Rolling) *previousReleaseDoc {
 func safeRollingNote(note string) string {
 	for _, opening := range []string{
 		gate.RollingNotNeeded, gate.RollingPartly, gate.RollingChecked, insights.RollingVisitors,
-		insights.SharedVersion, insights.ShippedUnknown,
+		insights.SharedVersion, insights.ShippedUnknown, insights.UndoMayRun, insights.UndoRan, insights.AboveLeftOut,
 	} {
 		if strings.HasPrefix(note, opening) {
 			return strings.TrimSuffix(strings.TrimSuffix(opening, ": "), ".") + ". Read the rest with af insights."

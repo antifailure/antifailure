@@ -250,6 +250,23 @@ which is what covers the case where the Azure subscription itself is the
 problem. Its recovery point is however long ago somebody last ran it, so it is
 worth a schedule of its own if you rely on it.
 
+### Back up recordings
+
+The database backup includes recordings stored in Postgres. It does not
+include files in `AF_ARTIFACT_DIR`. Copy that directory separately, including
+the hidden `.antifailure-recordings` marker. Back up and restore the share
+and database together with uploads and sweeps stopped. The database drill
+does not check the share. Check the mount before starting the API, then
+open a restored recording in the console.
+
+With Terraform, `recordings_share_enabled` creates a private share and a
+daily backup. `recordings_share_quota_gb` defaults to 1024 for the whole
+share. `recordings_backup_days` sets both the backup and deleted share
+retention to 14 days by default. With Helm, `recordings.existingClaim`
+mounts a claim you provide and back up yourself. Deleting an organization
+removes its files from the share. A backup keeps deleted recordings until
+it expires.
+
 ### Take a backup
 
 ```
