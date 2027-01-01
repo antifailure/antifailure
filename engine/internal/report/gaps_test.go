@@ -178,6 +178,8 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{`the authz security family was not run: this edition does not license "x".`, "../cli/security.go", "the %s security family was not run: this edition does not license "},
 		{"Interface: 20 screens, 108 flows", "../uiinspect/uiinspect.go", "%s: %d screens, "},
 		{"Interface of my-site: 20 screens, 108 flows", "../uiinspect/uiinspect.go", `"Interface of " + r.Service`},
+		{"Interface: still loading after 30 seconds, so not measured: /rules in the dark.", "../uiinspect/surface.go", "till loading after 30 seconds, so not measured: "},
+		{"Interface of my-site: still loading after 30 seconds, so not measured: /rules in the dark.", "../uiinspect/surface.go", "till loading after 30 seconds, so not measured: "},
 		{"The pages of site were not opened: the change does not reach it.", "../uiinspect/apps.go", `"the change does not reach it"`},
 		{"The pages of site were not opened: every changed file belongs elsewhere or is in no image.", "../uiinspect/apps.go", `"every changed file belongs elsewhere or is in no image"`},
 		{"The pages of site were not opened: no page of it could be listed, and its address answers with data.", "../uiinspect/apps.go", `"no page of it could be listed, and its address answers with data"`},
