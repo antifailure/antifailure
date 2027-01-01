@@ -24,8 +24,3 @@ export function useOrderedSections(group: "page" | "hero", source: readonly Sour
     hidden: cms.isPreview ? [...entries.values()].filter((section) => cms.document.sections.hidden.includes(section.id)) : [],
   };
 }
-
-export function SectionGroup({ group, source }: { group: "page" | "hero"; source: readonly SourceSection[] }) {
-  const { sections, hidden } = useOrderedSections(group, source);
-  return <>{sections.map((section) => <div key={section.id} style={{ display: "contents" }}>{section.content}</div>)}{hidden.map((section) => <div key={section.id} hidden>{section.content}</div>)}</>;
-}

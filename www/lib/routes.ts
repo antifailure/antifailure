@@ -624,8 +624,3 @@ export function breadcrumbTrail(path: string): Route[] {
   }
   return trail;
 }
-
-/** Routes in a section, for the related-pages module and llms.txt grouping. */
-export function routesInSection(section: RouteSection): Route[] {
-  return INDEXABLE_ROUTES.filter((r) => r.section === section);
-}

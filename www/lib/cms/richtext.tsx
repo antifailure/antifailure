@@ -1,11 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { safeHref, type RichTextDocument, type RichTextNode } from "@antifailure/website";
 
-export function richTextPlain(value: RichTextDocument): string {
-  const read = (node: RichTextNode): string => node.type === "text" ? node.text : node.type === "hardBreak" ? "\n" : (node.content ?? []).map(read).join(node.type === "paragraph" ? "" : "\n");
-  return value.content.map(read).join("\n");
-}
-
 export function RichText({ value, inline = false }: { value: RichTextDocument; inline?: boolean }) {
   function render(node: RichTextNode, index: number): ReactNode {
     if (node.type === "hardBreak") return <br key={index} />;
