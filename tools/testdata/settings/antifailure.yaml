@@ -1,0 +1,61 @@
+version: 1
+name: settings
+services:
+  - name: web
+    kind: web
+    path: .
+    port: 3000
+    command: exec python3 /app/app.py
+    build: {strategy: dockerfile, dockerfile: Dockerfile}
+database:
+  provider: docker
+  version: 17
+  seed: docker run --rm -i --network host postgres:17-alpine psql -v ON_ERROR_STOP=1 "$DATABASE_URL" < seed.sql
+personas:
+  - {name: visitor, login: none}
+egress: {default: block}
+ui: {enabled: false}
+workflows:
+  - name: profile-submit
+    description: Save profile and wait for Settings saved.
+    persona: visitor
+    start_path: /profile
+    expect: ['"Settings saved"']
+  - name: profile-confirm
+    description: Read the saved confirmation.
+    persona: visitor
+    independent: true
+    start_path: /profile/saved?check=1
+    expect: ['"Settings saved"']
+  - name: profile-recover
+    description: See if a retry is available.
+    persona: visitor
+    independent: true
+    start_path: /profile/retry?check=1
+    expect: ['"Retry available"']
+  - name: theme-submit
+    description: Save theme and wait for Settings saved.
+    persona: visitor
+    start_path: /theme
+    expect: ['"Settings saved"']
+  - name: theme-confirm
+    description: Read the saved confirmation.
+    persona: visitor
+    independent: true
+    start_path: /theme/saved?check=1
+    expect: ['"Settings saved"']
+  - name: theme-recover
+    description: See if a retry is available.
+    persona: visitor
+    independent: true
+    start_path: /theme/retry?check=1
+    expect: ['"Retry available"']
+invariants:
+  - name: profile-persisted
+    sql: SELECT name FROM settings WHERE name = 'profile' AND value = 'Ada'
+    must_happen: true
+  - name: theme-persisted
+    sql: SELECT name FROM settings WHERE name = 'theme' AND value = 'dark'
+    must_happen: true
+policy:
+  must_happen: fail
