@@ -1171,7 +1171,7 @@ export class Session {
         const names = await found.evaluate(buttonsBeside).catch(() => []);
         return names.some((name) => control.test(name));
       },
-      async click(control: RegExp) {
+      async click(control: RegExp, linkOnly = false) {
         // noWaitAfter, because the wait after a press is settled and quiet
         // below, and Playwright's own wait for "scheduled navigations to
         // finish" is one that can never end. A link to a host the environment
@@ -1181,6 +1181,19 @@ export class Session {
         // blocked with nothing explored. The ten second timeout still bounds
         // finding and pressing the control, which is what it is for.
         const press = async () => {
+          if (linkOnly) {
+            if (self.#baseOrigin === undefined || !insideApp(self.#baseOrigin, pw.url())) return;
+            const target = (await pw.evaluateHandle<Element>(withNames(({ name }, source: string, flags: string) => {
+              const pattern = new RegExp(source, flags);
+              const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')]
+                .filter((el) => el.checkVisibility() && pattern.test(name(el)));
+              const link = links[0];
+              return links.length === 1 && link && link.origin === location.origin &&
+                !link.hasAttribute('download') ? link : null;
+            }, control.source, control.flags))).asElement();
+            if (target) await target.click({ timeout: 10_000, noWaitAfter: true });
+            return;
+          }
           const button = pw.getByRole('button', { name: control });
           if (await button.count() > 0) {
             await button.first().click({ timeout: 10_000, noWaitAfter: true });
@@ -1338,6 +1351,9 @@ export class Session {
           && !(el as HTMLElement).checkVisibility()) continue;
         add(el);
       }
+      for (const input of document.querySelectorAll('input[type=button], input[type=reset], input[type=image]')) {
+        if (input.checkVisibility()) links.delete(called(input).toLowerCase());
+      }
       // Which of those controls submits a form, by name.
       //
       // A deterministic planner knows the words that move a sign up or a
@@ -1374,7 +1390,8 @@ export class Session {
       fields,
       controls: interactive.controls,
       ...(interactive.navigation.length ? { navigation: interactive.navigation } : {}),
-      ...((this.#lastStatus ?? 0) >= 500 ? { recoveryLinks: interactive.recoveryLinks } : {}),
+      ...((this.#lastStatus ?? 0) >= 500 && this.#baseOrigin !== undefined && insideApp(this.#baseOrigin, url)
+        ? { recoveryLinks: interactive.recoveryLinks } : {}),
       submits: interactive.submits,
       also: interactive.also,
       unnamed: interactive.unnamed,
