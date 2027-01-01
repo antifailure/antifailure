@@ -339,7 +339,17 @@ The driver reads the numbered menu on a fresh screen and sends the
 single digit beside the approved label. For example, it sends 3 for
 `3. Contents`. Repeated keys or a missing or ambiguous label prevent
 selection. If the opening screen shows text listed in `never`, the
-check fails before sending a menu key. Use `input` for a longer sequence.
+check fails before sending a menu key. Without further permission, the driver sends no more keys.
+
+To follow menus in the same process, add `follow_controls: [Index, History]`
+beside `control: Contents`. This is a set of permitted labels, not a script.
+If the next screen offers History and the one after that offers Index,
+the driver follows them in that order, using the digit on each new screen.
+It stops when the expected text appears or a forbidden message appears.
+It blocks rather than guessing if a menu offers no permitted label,
+more than one, or repeated digits. Each label may be used once, with
+at most 32 further choices within the task budget. Use `input` instead
+for a fixed sequence of keys.
 
 Use a local emulator and Appium for an Android run.
 
