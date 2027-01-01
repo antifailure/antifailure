@@ -1,0 +1,35 @@
+{
+ "hash": "482cc61228df363e",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  invalid UNION/INTERSECT/EXCEPT ORDER BY clause\nLINE 4: ORDER BY lower(name);\n                 ^\nDETAIL:  Only result column names can be used, not expressions or functions.\nHINT:  Add the expression/function to every SELECT, or move the UNION into a FROM clause.",
+    "code": "0A000",
+    "from": "transformSetOperationStmt, analyze.c"
+   },
+   {
+    "out": "  name   \n---------\n ada\n Alan\n barbara\n Grace\n(4 rows)"
+   },
+   {
+    "out": " part |  name   \n------+---------\n    1 | ada\n    1 | Grace\n    2 | Alan\n    2 | barbara\n(4 rows)"
+   },
+   {
+    "out": " name \n------\n ada\n Alan\n(2 rows)"
+   }
+  ]
+ }
+}

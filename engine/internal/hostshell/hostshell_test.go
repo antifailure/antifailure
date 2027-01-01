@@ -30,3 +30,41 @@ func TestAManifestCommandRunsAsShell(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "SEEDED", string(got))
 }
+
+func TestImageCommand(t *testing.T) {
+	for line, want := range map[string][]string{
+		" /usr/bin/reader\t-migrate ": {"/usr/bin/reader", "-migrate"},
+		"reader -port=8080":           {"reader", "-port=8080"},
+		"./create db":                 {"./create", "db"},
+		"reader cd":                   {"reader", "cd"},
+		"/bin/echo a\u00a0b":          {"/bin/echo", "a\u00a0b"},
+	} {
+		require.Equal(t, want, hostshell.ImageCommand(line), line)
+	}
+	for _, line := range []string{
+		"cd", "exec", "export X", ":", "true", "test -f x", "command -v reader", "wait", "if", "read X",
+		"X=1 reader", "reader 'two words'", "reader \"x\"", "reader a\\ b", "reader $DB", "reader *",
+		"reader a?", "reader a[12]", "reader ~", "reader | tee log", "reader >log", "reader <file",
+		"reader && run", "reader; run", "reader # note", "reader\nrun", "reader $(pwd)", "reader `pwd`",
+	} {
+		require.Equal(t, []string{"/bin/sh", "-c", line}, hostshell.ImageCommand(line), line)
+	}
+}
+
+func TestSeedUsesThePathOfTheCopy(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "tools")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	program, err := os.Executable()
+	require.NoError(t, err)
+	name := filepath.Base(program)
+	target := filepath.Join(dir, name)
+	raw, err := os.ReadFile(program)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(target, raw, 0o700))
+	t.Setenv("PATH", "")
+	cmd, err := hostshell.CommandIn(t.Context(), name+" -test.run=NoSuchTest", root, []string{"PATH=tools"})
+	require.NoError(t, err)
+	require.Equal(t, target, cmd.Path)
+	require.Equal(t, []string{name, "-test.run=NoSuchTest"}, cmd.Args)
+}

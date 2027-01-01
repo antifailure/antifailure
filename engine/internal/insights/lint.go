@@ -1,8 +1,12 @@
 package insights
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -51,6 +55,9 @@ const (
 	RuleDropTable Rule = "drop_table"
 	// RuleTruncate is truncating a table.
 	RuleTruncate Rule = "truncate"
+	// RuleTableRewrite is a new column with a value of its own for every row,
+	// which writes the whole table again.
+	RuleTableRewrite Rule = "rewrites_table"
 )
 
 // AllRules is every rule, in the order the documentation lists them. Kept so
@@ -65,7 +72,7 @@ func AllRules() []Rule {
 		RuleForeignKeyNotValid, RuleCheckNotValid, RuleUniqueConstraint,
 		RuleBackfillWithDDL,
 		RuleRenameColumnInUse, RuleDropColumnInView,
-		RuleVacuumFull, RuleCluster, RuleDropTable, RuleTruncate,
+		RuleVacuumFull, RuleCluster, RuleDropTable, RuleTruncate, RuleTableRewrite,
 		// The database-security rules, declared in lint_security.go. They are
 		// listed here because the findings machinery, the catalogue guard and
 		// the identifier stamping all walk AllRules; they route to their own
@@ -100,6 +107,8 @@ type LintFinding struct {
 	Later []LintFinding `json:"-"`
 	// others says that it is about more statements than this one.
 	others bool
+	// milder says that another action of the same statement can cost more under the same rule.
+	milder bool
 }
 
 // Matches requires the exact statement the linter saw. A display string
@@ -127,13 +136,25 @@ type Schema struct {
 	Rows map[string]int64
 	// ViewsUsing maps "table.column" to the views that select it.
 	ViewsUsing map[string][]string
-	// IndexesUsing maps "table.column" to the indexes built on it.
-	IndexesUsing map[string][]string
+	// IndexesUsing maps "table.column" to the indexes built on it, also those that only name it
+	// in an expression, a WHERE or an INCLUDE. IndexesRemade are the ones with an expression or a
+	// WHERE: Postgres builds them again for every new type of the column.
+	IndexesUsing  map[string][]string
+	IndexesRemade map[string][]string
+	// Checks are the CHECK constraints that name a "table.column". A new type for it makes Postgres
+	// check every row again.
+	Checks map[string][]string
+	// unproved are the ones that are NOT VALID. They count from their VALIDATE CONSTRAINT on.
+	unproved map[string][]string
+	// below are the indexes that only a partition has.
+	below map[string][]string
 	// Columns maps every "table.column" that exists to its type name. The
 	// type is what makes rule two accurate: whether a change rewrites the
 	// table depends on the type it is coming FROM, and the statement only
 	// says what it is going to.
 	Columns map[string]string
+	// Collations has the columns with another order than the usual one.
+	Collations map[string]string
 	// LockTimeout is what the server hands a session that sets nothing, as
 	// current_setting reports it: "0" when there is none.
 	//
@@ -146,6 +167,11 @@ type Schema struct {
 	// decide which safe form there is.
 	Major       int
 	Partitioned map[string]bool
+	// made are the tables that a file creates itself, unsure the columns whose type is not
+	// certain, and utc says that the session is in UTC.
+	made   newTables
+	unsure unsure
+	utc    bool
 	// mixed are the names that a table with partitions and one without both have.
 	mixed map[string]bool
 }
@@ -161,13 +187,19 @@ func (s Schema) cure(f form, st Statement, table string) string {
 // CaptureSchema reads what the lint needs to know about a database.
 func CaptureSchema(ctx context.Context, conn *pgx.Conn) (Schema, error) {
 	s := Schema{
-		Rows:         map[string]int64{},
-		ViewsUsing:   map[string][]string{},
-		IndexesUsing: map[string][]string{},
-		Columns:      map[string]string{},
-		Major:        serverMajor(conn),
-		Partitioned:  map[string]bool{},
-		mixed:        map[string]bool{},
+		Rows:          map[string]int64{},
+		ViewsUsing:    map[string][]string{},
+		IndexesUsing:  map[string][]string{},
+		IndexesRemade: map[string][]string{},
+		Checks:        map[string][]string{},
+		unproved:      map[string][]string{},
+		below:         map[string][]string{},
+		Columns:       map[string]string{},
+		Collations:    map[string]string{},
+		unsure:        unsure{},
+		Major:         serverMajor(conn),
+		Partitioned:   map[string]bool{},
+		mixed:         map[string]bool{},
 	}
 
 	// A failure here is not fatal. The value only decides whether one rule
@@ -204,24 +236,27 @@ WHERE c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_sch
 	}
 
 	rows, err = conn.Query(ctx, `
-SELECT table_name, column_name, udt_name, COALESCE(character_maximum_length, 0)
+SELECT table_name, column_name, udt_name || CASE
+  WHEN character_maximum_length IS NOT NULL THEN '(' || character_maximum_length || ')'
+  WHEN udt_name = 'numeric' AND numeric_precision IS NOT NULL THEN '(' || numeric_precision || ',' || numeric_scale || ')'
+  WHEN udt_name IN ('time', 'timetz', 'timestamp', 'timestamptz') AND datetime_precision < 6 THEN '(' || datetime_precision || ')'
+  ELSE '' END, coalesce(collation_name, '')
 FROM information_schema.columns
 WHERE table_schema NOT IN ('pg_catalog','information_schema')`)
 	if err != nil {
 		return s, err
 	}
 	for rows.Next() {
-		var table, column, udt string
-		var length int
-		if err := rows.Scan(&table, &column, &udt, &length); err != nil {
+		var table, column, name, collation string
+		if err := rows.Scan(&table, &column, &name, &collation); err != nil {
 			rows.Close()
 			return s, err
 		}
-		name := udt
-		if length > 0 {
-			name = fmt.Sprintf("%s(%d)", udt, length)
+		key := table + "." + column
+		if other, twice := s.Columns[key]; twice && (other != name || s.Collations[key] != collation) {
+			s.unsure[key] = true // two schemas have a table of this name
 		}
-		s.Columns[table+"."+column] = name
+		s.Columns[key], s.Collations[key] = name, collation
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -254,24 +289,55 @@ WHERE table_schema NOT IN ('pg_catalog','information_schema')`)
 	}
 
 	rows, err = conn.Query(ctx, `
-SELECT t.relname, a.attname, i.relname
+WITH RECURSIVE up AS (
+  SELECT oid AS part, oid AS whole FROM pg_class WHERE relkind IN ('r', 'p', 'm')
+  UNION SELECT up.part, h.inhparent FROM up JOIN pg_inherits h ON h.inhrelid = up.whole)
+SELECT DISTINCT t.relname, a.attname, i.relname, x.indexprs IS NOT NULL OR x.indpred IS NOT NULL, up.part <> up.whole, false
 FROM pg_index x
 JOIN pg_class i ON i.oid = x.indexrelid
-JOIN pg_class t ON t.oid = x.indrelid
+JOIN up ON up.part = x.indrelid
+JOIN pg_class t ON t.oid = up.whole
 JOIN pg_namespace n ON n.oid = t.relnamespace
-JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(x.indkey)
-WHERE n.nspname NOT IN ('pg_catalog','information_schema')`)
+JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum > 0
+  AND (a.attnum = ANY(x.indkey) OR EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
+    AND d.objid = i.oid AND d.refclassid = 'pg_class'::regclass AND d.refobjid = x.indrelid AND d.refobjsubid = a.attnum))
+WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+  AND (up.part = up.whole OR NOT EXISTS (SELECT FROM pg_inherits h WHERE h.inhrelid = i.oid))
+UNION
+SELECT t.relname, a.attname, c.conname, NOT c.convalidated, false, true
+FROM pg_constraint c
+JOIN up ON up.part = c.conrelid
+JOIN pg_class t ON t.oid = up.whole
+JOIN pg_namespace n ON n.oid = t.relnamespace
+JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+WHERE c.contype = 'c' AND n.nspname NOT IN ('pg_catalog','information_schema')
+ORDER BY 1, 2, 3`)
 	if err != nil {
 		return s, err
 	}
 	for rows.Next() {
 		var table, column, index string
-		if err := rows.Scan(&table, &column, &index); err != nil {
+		// A CHECK has no index to build again. There the first one says that it is NOT VALID.
+		var remade, below, check bool
+		if err := rows.Scan(&table, &column, &index, &remade, &below, &check); err != nil {
 			rows.Close()
 			return s, err
 		}
 		key := table + "." + column
-		s.IndexesUsing[key] = append(s.IndexesUsing[key], index)
+		switch {
+		case check && remade:
+			s.unproved[key] = append(s.unproved[key], index)
+			continue
+		case check:
+			s.Checks[key] = append(s.Checks[key], index)
+		case below:
+			s.below[key] = append(s.below[key], index)
+		default:
+			s.IndexesUsing[key] = append(s.IndexesUsing[key], index)
+		}
+		if remade {
+			s.IndexesRemade[key] = append(s.IndexesRemade[key], index)
+		}
 	}
 	rows.Close()
 	return s, rows.Err()
@@ -285,6 +351,7 @@ WHERE n.nspname NOT IN ('pg_catalog','information_schema')`)
 // count, not our opinion of it.
 func Lint(stmts []Statement, schema Schema, largeRows int) []LintFinding {
 	var out []LintFinding
+	schema.made = findNew(stmts, schema)
 	// The lock_timeout rule is about the migration rather than about any one
 	// statement, and it comes first because it is the one whose absence turns
 	// every other finding here from a pause into an outage.
@@ -292,11 +359,26 @@ func Lint(stmts []Statement, schema Schema, largeRows int) []LintFinding {
 		out = append(out, f)
 	}
 	locking := lockingDDLPerMigration(stmts, schema)
-	for _, st := range stmts {
+	schema.unsure = maps.Clone(schema.unsure)
+	for _, m := range []*map[string][]string{&schema.Checks, &schema.IndexesUsing, &schema.IndexesRemade} {
+		// What the statements change in them is for this run only.
+		if *m = maps.Clone(*m); *m == nil {
+			*m = map[string][]string{}
+		}
+	}
+	if schema.unsure == nil {
+		schema.unsure = unsure{}
+	}
+	for i, st := range stmts {
+		// Another file can be another session.
+		schema.utc = inUTC(schema.utc && i > 0 && stmts[i-1].Migration == st.Migration, st)
 		for _, l := range lintStatement(st, schema, largeRows, locking) {
 			l.Index = st.Index
 			out = append(out, l)
 		}
+		schema.unsure.after(st)
+		schema.followChecks(tokens(masked(st.SQL)))
+		schema.followIndexes(tokens(masked(st.SQL)))
 	}
 	// The identifier is stamped here rather than at each rule, so that a rule
 	// added tomorrow cannot ship a finding with an empty one by forgetting a
@@ -311,127 +393,170 @@ func Lint(stmts []Statement, schema Schema, largeRows int) []LintFinding {
 func lintStatement(
 	st Statement, schema Schema, largeRows int, locking map[string]blockingDDL,
 ) []LintFinding {
-	upper := fold(st.SQL)
+	upper, l := fold(st.SQL), tokens(masked(st.SQL))
 	var out []LintFinding
+	isNew := schema.made.spares(st, l)
 
 	if strings.HasPrefix(upper, "CREATE INDEX") || strings.HasPrefix(upper, "CREATE UNIQUE INDEX") {
-		if !strings.Contains(upper, "CONCURRENTLY") {
-			table := tableAfter(st.SQL, " ON ")
+		// ON ONLY a table with partitions makes an empty index, which takes no time.
+		if table := tableAfter(st.SQL, " ON "); !l.concurrently() && !isNew && (!l.has("ON", "ONLY") || !schema.Partitioned[table] || schema.mixed[table]) {
+			detail, fix := "CREATE INDEX", schema.cure(formIndex, st, table)
+			if l.start("CREATE", "UNIQUE") {
+				detail, fix = "CREATE UNIQUE INDEX", strings.ReplaceAll(fix, "CREATE INDEX", "CREATE UNIQUE INDEX")
+			}
 			out = append(out, LintFinding{
 				Rule: RuleIndexNotConcurrent, Migration: st.Migration, Statement: st.SQL,
 				Table: table, Rows: schema.Rows[table],
-				Detail: "CREATE INDEX takes a SHARE lock on the table, which blocks every " +
+				Detail: detail + " takes a SHARE lock on the table, which blocks every " +
 					"INSERT, UPDATE and DELETE until the index is built. On a large table " +
 					"that is the whole build, not a moment.",
-				Fix: schema.cure(formIndex, st, table),
+				Fix: fix,
 			})
 		}
 	}
 
-	out = append(out, lintMaintenance(st, upper, schema)...)
+	out = append(out, lintMaintenance(st, upper, l, schema)...)
 	out = append(out, lintBackfill(st, upper, schema, locking)...)
 	// The database-security rules run over every statement, not only ALTER
 	// TABLE, because a GRANT, a CREATE POLICY and an ALTER ROLE are none of
 	// them ALTER TABLE and each is a way a migration loosens who reads what.
 	out = append(out, lintSecurity(st, upper)...)
 
-	if !strings.HasPrefix(upper, "ALTER TABLE") {
+	if isNew {
 		return out
 	}
-	table := tableAfter(st.SQL, "ALTER TABLE")
-	rows := schema.Rows[table]
+	table, actions := l.altered()
+	key := slices.ContainsFunc(actions, alteration.buildsKey)
+	for _, a := range actions {
+		if key && a.rewrites() && !a.buildsKey() {
+			continue // the finding about the key says that too
+		}
+		f, ok := lintAction(a, st, table, schema, largeRows)
+		if !ok {
+			continue
+		}
+		// One statement can do several things, and says each kind once: the one that costs most.
+		switch i := slices.IndexFunc(out, func(o LintFinding) bool { return o.Rule == f.Rule }); {
+		case i < 0:
+			out = append(out, f)
+		case out[i].milder && !f.milder:
+			out[i] = f
+		}
+	}
+	return out
+}
 
+// holds says how many rows a table has.
+func (s Schema) holds(what, table string) string {
+	return fmt.Sprintf(" %s holds about %d rows.", what, s.Rows[table])
+}
+
+func lintAction(a alteration, st Statement, table string, schema Schema, largeRows int) (LintFinding, bool) {
+	rows := schema.Rows[table]
+	find := func(rule Rule, detail, fix string) (LintFinding, bool) {
+		return LintFinding{Rule: rule, Migration: st.Migration, Statement: st.SQL,
+			Table: table, Rows: rows, Detail: detail, Fix: fix}, true
+	}
+	milder := func(f LintFinding, ok bool) (LintFinding, bool) {
+		f.milder = true
+		return f, ok
+	}
+	key := table + "." + a.column
 	switch {
-	case strings.Contains(upper, "ADD COLUMN") && strings.Contains(upper, "NOT NULL") &&
-		!strings.Contains(upper, "DEFAULT"):
+	case a.refusedWithRows():
 		detail := "Adding a NOT NULL column with no default is refused outright on a table " +
 			"that has any rows, because every existing row would violate it."
 		if rows > int64(largeRows) {
 			detail += fmt.Sprintf(" This table holds about %d rows.", rows)
 		}
-		out = append(out, LintFinding{
-			Rule: RuleNotNullNoDefault, Migration: st.Migration, Statement: st.SQL,
-			Table: table, Rows: rows, Detail: detail,
-			Fix: "Add the column nullable, backfill it in batches, then add the NOT NULL " +
-				"constraint as NOT VALID and validate it separately. A constant DEFAULT also " +
-				"works from Postgres 11 and does not rewrite the table.",
-		})
+		return find(RuleNotNullNoDefault, detail,
+			"Add the column nullable and backfill it in batches. Then add CHECK (column IS NOT "+
+				"NULL) NOT VALID, run VALIDATE CONSTRAINT in a later migration, and SET NOT NULL "+
+				"after that. A constant DEFAULT also works from Postgres 11 and does not rewrite "+
+				"the table.")
 
-	case strings.Contains(upper, "ALTER COLUMN") && strings.Contains(upper, " TYPE "):
-		column := wordAfter(st.SQL, "ALTER COLUMN")
-		from := schema.Columns[table+"."+column]
-		if to, safe := rewritesTable(from, upper); !safe {
-			out = append(out, LintFinding{
-				Rule: RuleAlterColumnType, Migration: st.Migration, Statement: st.SQL,
-				Table: table, Rows: rows,
-				Detail: fmt.Sprintf(
-					"Changing a column to %s rewrites the whole table under an ACCESS "+
-						"EXCLUSIVE lock, so nothing can read it either. This table holds about "+
-						"%d rows.", to, rows),
-				Fix: schema.cure(formType, st, table),
-			})
+	case a.buildsKey():
+		detail := fmt.Sprintf("A primary key is an index, and adding one builds that index in place, without CONCURRENTLY, "+
+			"under an ACCESS EXCLUSIVE lock held for the whole build. Nothing can read or write %s until it finishes.", table)
+		_, all := tokens(masked(st.SQL)).altered()
+		if slices.ContainsFunc(all, alteration.rewrites) {
+			detail += " Every row also gets a value of its own in the new column, so Postgres writes the whole table again first."
 		}
+		return find(RuleUniqueConstraint, detail+schema.holds("It", table), schema.cureKey(a, table))
 
-	case strings.Contains(upper, "ALTER COLUMN") && strings.Contains(upper, "SET NOT NULL"):
-		out = append(out, LintFinding{
-			Rule: RuleSetNotNull, Migration: st.Migration, Statement: st.SQL,
-			Table: table, Rows: rows,
-			Detail: fmt.Sprintf(
-				"SET NOT NULL reads every row of %s to prove none of them is null, and it "+
-					"holds an ACCESS EXCLUSIVE lock for the whole scan, so nothing can read "+
-					"the table either. This table holds about %d rows.", table, rows),
-			Fix: schema.cure(formNotNull, st, table),
-		})
+	case a.rewrites():
+		return find(RuleTableRewrite, fmt.Sprintf(
+			"Every row gets a value of its own in the new column, so Postgres writes all of %s again under an ACCESS "+
+				"EXCLUSIVE lock, and nothing can read or write it until that is done.", table)+schema.holds("It", table),
+			a.fillLater())
 
-	case strings.Contains(upper, "ADD CONSTRAINT") && strings.Contains(upper, "FOREIGN KEY"),
-		strings.Contains(upper, "ADD FOREIGN KEY"):
-		if !strings.Contains(upper, "NOT VALID") {
-			out = append(out, LintFinding{
-				Rule: RuleForeignKeyNotValid, Migration: st.Migration, Statement: st.SQL,
-				Table: table, Rows: rows,
-				Detail: "Adding a foreign key scans every existing row to validate it, holding " +
-					"a SHARE ROW EXCLUSIVE lock on both tables for the whole scan, which blocks " +
-					"writes to the table being referenced as well.",
-				Fix: schema.cure(formForeign, st, table),
-			})
+	case a.kind == alterType:
+		from := schema.Columns[key]
+		if schema.unsure.has(table, a.column) {
+			from = ""
 		}
-
-	case strings.Contains(upper, "ADD CONSTRAINT") && strings.Contains(upper, "CHECK"),
-		strings.Contains(upper, "ADD CHECK"):
-		if !strings.Contains(upper, "NOT VALID") {
-			out = append(out, LintFinding{
-				Rule: RuleCheckNotValid, Migration: st.Migration, Statement: st.SQL,
-				Table: table, Rows: rows,
-				Detail: fmt.Sprintf(
-					"Adding a CHECK constraint reads every existing row to validate it, under "+
-						"an ACCESS EXCLUSIVE lock held for the whole scan, so nothing can read "+
-						"or write %s while it runs. This table holds about %d rows.", table, rows),
-				Fix: schema.cure(formCheck, st, table),
-			})
+		to, cost := a.typeChange(from)
+		newOrder := cost == keepsRowsInUTC || a.newOrder(from, schema.Collations[key])
+		if cost == keepsRowsInUTC && schema.utc {
+			cost = keepsRows
 		}
-
-	case strings.Contains(upper, "ADD CONSTRAINT") && strings.Contains(upper, "UNIQUE"),
-		strings.Contains(upper, "ADD UNIQUE"):
-		// USING INDEX is the second half of the fix this rule recommends, and
-		// firing on it would warn somebody about the safe form of the change
-		// they made to avoid the unsafe one.
-		if strings.Contains(upper, "USING INDEX") {
+		if cost == keepsRows {
+			if checks := schema.Checks[key]; len(checks) > 0 {
+				return milder(find(RuleAlterColumnType, fmt.Sprintf(
+					"The rows stay as they are, but Postgres reads every one again for the CHECK %s, under an ACCESS EXCLUSIVE "+
+						"lock, so nothing can read or write %s until that is done.", strings.Join(checks, ", "), table)+schema.holds("This table", table),
+					"Drop the CHECK, change the type, and add the CHECK again with NOT VALID. Run VALIDATE CONSTRAINT in a later migration."))
+			}
+			indexes := schema.IndexesRemade[key]
+			if newOrder {
+				indexes = slices.Concat(schema.IndexesUsing[key], schema.below[key])
+			}
+			if len(indexes) > 0 {
+				return milder(find(RuleAlterColumnType, fmt.Sprintf(
+					"The rows stay as they are, but Postgres builds %s again under an ACCESS EXCLUSIVE lock, "+
+						"so nothing can read or write %s until that is done.", strings.Join(indexes, ", "), table)+schema.holds("This table", table),
+					schema.cure(formType, st, table)))
+			}
 			break
 		}
-		out = append(out, LintFinding{
-			Rule: RuleUniqueConstraint, Migration: st.Migration, Statement: st.SQL,
-			Table: table, Rows: rows,
-			Detail: fmt.Sprintf(
-				"A unique constraint is an index with a catalogue entry, and ADD CONSTRAINT "+
-					"builds that index in place, without CONCURRENTLY, under an ACCESS "+
-					"EXCLUSIVE lock held for the whole build. Nothing can read or write %s "+
-					"until it finishes, and it holds about %d rows.", table, rows),
-			Fix: schema.cure(formUnique, st, table),
-		})
+		detail, fix := typeWords(a, st, to, cost, schema, table)
+		f, ok := find(RuleAlterColumnType, detail, fix)
+		f.milder = cost == keepsRowsInUTC
+		return f, ok
 
-	case strings.Contains(upper, "RENAME COLUMN"), bareRenamed(upper) != "":
-		column := renamedColumn(st.SQL)
-		key := table + "." + column
+	case a.kind == alterNotNull:
+		return find(RuleSetNotNull, fmt.Sprintf(
+			"SET NOT NULL reads every row of %s to prove none of them is null, and it "+
+				"holds an ACCESS EXCLUSIVE lock for the whole scan, so nothing can read "+
+				"the table either.", table)+schema.holds("This table", table),
+			schema.cure(formNotNull, st, table))
+
+	case a.kind == alterForeign && !a.rest.has("NOT", "VALID"):
+		return find(RuleForeignKeyNotValid,
+			"Adding a foreign key scans every existing row to validate it, holding "+
+				"a SHARE ROW EXCLUSIVE lock on both tables for the whole scan, which blocks "+
+				"writes to the table being referenced as well.",
+			schema.cure(formForeign, st, table))
+
+	case a.kind == alterCheck && !a.rest.has("NOT", "VALID"):
+		return find(RuleCheckNotValid, fmt.Sprintf(
+			"Adding a CHECK constraint reads every existing row to validate it, under "+
+				"an ACCESS EXCLUSIVE lock held for the whole scan, so nothing can read "+
+				"or write %s while it runs.", table)+schema.holds("This table", table),
+			schema.cure(formCheck, st, table))
+
+	// USING INDEX is the second half of the fix this rule recommends, and
+	// firing on it would warn somebody about the safe form of the change
+	// they made to avoid the unsafe one.
+	case a.kind == alterUnique && !a.rest.start("USING", "INDEX"):
+		return milder(find(RuleUniqueConstraint, fmt.Sprintf(
+			"A unique constraint is an index with a catalogue entry, and adding one "+
+				"builds that index in place, without CONCURRENTLY, under an ACCESS "+
+				"EXCLUSIVE lock held for the whole build. Nothing can read or write %s "+
+				"until it finishes.", table)+schema.holds("It", table),
+			schema.cure(formUnique, st, table)))
+
+	case a.kind == alterRenameColumn:
 		users := append(append([]string{}, schema.ViewsUsing[key]...), schema.IndexesUsing[key]...)
 		detail := "A rename is not backward compatible. Between the migration and the last " +
 			"old instance shutting down, the running application asks for a column that no " +
@@ -439,143 +564,198 @@ func lintStatement(
 		if len(users) > 0 {
 			detail += " In the database it is read by " + strings.Join(users, ", ") + "."
 		}
-		out = append(out, LintFinding{
-			Rule: RuleRenameColumnInUse, Migration: st.Migration, Statement: st.SQL,
-			Table: table, Rows: rows, Detail: detail,
-			Fix: "Add the new column, write to both, migrate readers, then drop the old one. " +
-				"Four deploys instead of one, and none of them has a window where the " +
-				"application is wrong.",
-		})
+		return find(RuleRenameColumnInUse, detail,
+			"Add the new column, write to both, migrate readers, then drop the old one. "+
+				"Four deploys instead of one, and none of them has a window where the "+
+				"application is wrong.")
 
-	case strings.Contains(upper, "DROP COLUMN"):
-		column := droppedColumn(st.SQL)
-		views := schema.ViewsUsing[table+"."+column]
-		if len(views) > 0 {
-			detail := "The view " + strings.Join(views, ", ") + " selects this column. " +
-				"Postgres refuses the drop unless CASCADE is given"
-			if strings.Contains(upper, "CASCADE") {
-				detail = "The view " + strings.Join(views, ", ") + " selects this column, and " +
-					"CASCADE drops the view with it, silently and without a further error"
-			}
-			out = append(out, LintFinding{
-				Rule: RuleDropColumnInView, Migration: st.Migration, Statement: st.SQL,
-				Table: table, Rows: rows, Detail: detail + ".",
-				Fix: "Change or drop the view first, in its own migration, so the dependency is " +
-					"removed deliberately rather than as a side effect.",
-			})
+	case a.kind == alterDropColumn && len(schema.ViewsUsing[key]) > 0:
+		views := strings.Join(schema.ViewsUsing[key], ", ")
+		detail := "The view " + views + " selects this column. " +
+			"Postgres refuses the drop unless CASCADE is given"
+		if a.rest.has("CASCADE") {
+			detail = "The view " + views + " selects this column, and " +
+				"CASCADE drops the view with it, silently and without a further error"
 		}
+		return find(RuleDropColumnInView, detail+".",
+			"Change or drop the view first, in its own migration, so the dependency is "+
+				"removed deliberately rather than as a side effect.")
 	}
-	return out
+	return LintFinding{}, false
 }
 
-// rewritesTable reports the target type and whether changing to it avoids
-// rewriting the table.
-//
-// Postgres skips the rewrite when the two types share an on disk
-// representation and the new one cannot be narrower, which is a short list:
-// widening or unbounding a varchar, varchar or char to text, widening a
-// numeric, and timestamp to timestamptz when the session is UTC. Everything
-// else, int to bigint most notably, rewrites every row under an ACCESS
-// EXCLUSIVE lock.
-//
-// An unknown source type is treated as a rewrite. That is the safe direction
-// to be wrong in: a false warning costs a reader ten seconds and a missed
-// rewrite costs an outage.
-func rewritesTable(from, upperSQL string) (to string, safe bool) {
-	i := strings.Index(upperSQL, " TYPE ")
-	if i < 0 {
-		return "", false
-	}
-	fields := strings.Fields(upperSQL[i+len(" TYPE "):])
-	if len(fields) == 0 {
-		return "", false
-	}
-	to = strings.ToLower(fields[0])
-	if len(fields) > 1 && strings.HasPrefix(fields[1], "(") {
-		to += strings.ToLower(fields[1])
-	}
-	if from == "" {
-		return to, false
-	}
-
-	fromBase, fromLen := splitType(strings.ToLower(from))
-	toBase, toLen := splitType(to)
-
-	switch {
-	case toBase == "text" && (fromBase == "varchar" || fromBase == "bpchar" || fromBase == "char"):
-		return to, true
-	case fromBase == "varchar" && toBase == "varchar":
-		// Unbounded is wider than any bound; a smaller bound rewrites and can
-		// fail partway through.
-		return to, toLen == 0 || (fromLen != 0 && toLen >= fromLen)
-	case fromBase == "text" && toBase == "varchar":
-		return to, toLen == 0
-	case fromBase == "numeric" && toBase == "numeric":
-		return to, toLen == 0
-	case fromBase == "timestamp" && toBase == "timestamptz":
-		return to, true
-	default:
-		return to, false
-	}
-}
-
-// splitType cuts "varchar(64)" into its base name and its length.
-func splitType(t string) (string, int) {
-	base, rest, found := strings.Cut(t, "(")
-	if !found {
-		return base, 0
-	}
-	n := 0
-	for i := 0; i < len(rest) && rest[i] >= '0' && rest[i] <= '9'; i++ {
-		n = n*10 + int(rest[i]-'0')
-	}
-	return base, n
-}
-
-// tableAfter pulls the identifier following a keyword, skipping the noise
-// words that can sit between it and the name.
-func tableAfter(sql, keyword string) string {
-	// Matched word by word rather than as a substring of the folded text.
-	// fold turns " ON " into "ON", and a substring search for that found the
-	// ON inside envirONment_usage_org_idx, so every CREATE INDEX on this
-	// repository's own tables was reported as locking "ment_usage_org_idx",
-	// a table that does not exist, with the row count of one.
-	words := strings.Fields(fold(sql))
-	kw := strings.Fields(fold(keyword))
-	if len(kw) == 0 {
-		return ""
-	}
-	start := -1
-	for i := 0; i+len(kw) <= len(words); i++ {
-		match := true
-		for j := range kw {
-			if words[i+j] != kw[j] {
-				match = false
-				break
+// followIndexes learns which index an earlier statement adds or drops. The database does not have it yet, and
+// a new type for its column makes Postgres build it again all the same.
+func (s Schema) followIndexes(l tokenList) {
+	add := func(table, name string, over tokenList) {
+		depth, remade := 0, over.has("WHERE")
+		for i := range over {
+			switch {
+			case over.at(i, "("):
+				depth++
+				remade = remade || depth > 1 // an expression
+			case over.at(i, ")"):
+				depth--
 			}
 		}
-		if match {
-			start = i + len(kw)
-			break
+		for _, t := range over {
+			if t.literal || !t.quoted && !isIdentByte(t.name[0]) && t.name[0] < 0x80 {
+				continue // no name of a column
+			}
+			key := table + "." + t.name
+			s.IndexesUsing[key] = append(slices.Clone(s.IndexesUsing[key]), name)
+			if remade {
+				s.IndexesRemade[key] = append(slices.Clone(s.IndexesRemade[key]), name)
+			}
 		}
 	}
-	if start < 0 {
-		return ""
+	drop := func(name string) {
+		for _, m := range []map[string][]string{s.IndexesUsing, s.IndexesRemade} {
+			for key, names := range m {
+				m[key] = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == name })
+			}
+		}
 	}
-	for _, word := range words[start:] {
-		switch word {
-		case "IF", "NOT", "EXISTS", "ONLY", "CONCURRENTLY", "TABLE", "VERBOSE":
+	if l.start("DROP", "INDEX") {
+		for _, name := range l.targets(2) {
+			drop(name)
+		}
+		return
+	}
+	const unnamed = "the index that an earlier statement adds"
+	if on := l.find("ON"); on > 0 && (l.start("CREATE", "INDEX") || l.start("CREATE", "UNIQUE", "INDEX")) {
+		name := unnamed
+		if given, next := l.name(l.find("INDEX")); next == on-1 {
+			name = given
+		}
+		table, next := l.name(on)
+		add(table, name, l.from(next))
+		return
+	}
+	table, _ := l.altered()
+	if table == "" {
+		return
+	}
+	_, next := l.name(2)
+	for _, a := range l.from(next).actions() {
+		if a.start("DROP", "CONSTRAINT") {
+			name, _ := a.name(a.find("CONSTRAINT"))
+			drop(name)
+		}
+		if !a.start("ADD") || a.has("USING", "INDEX") || !a.has("UNIQUE") && !a.has("PRIMARY", "KEY") && !a.has("EXCLUDE") {
 			continue
 		}
-		// ON environment_usage(org_id) has no space before the column list,
-		// which is how this repository writes it, so the identifier ends at
-		// the parenthesis rather than at the whitespace.
-		if j := strings.IndexByte(word, '('); j > 0 {
-			word = word[:j]
+		name := unnamed
+		if i := a.find("CONSTRAINT"); i > 0 {
+			name, _ = a.name(i)
 		}
-		return bareTable(unquote(word))
+		add(table, name, a.from(a.find("(")-1))
 	}
-	return ""
+}
+
+// followChecks learns which CHECK an earlier statement adds, validates or drops.
+func (s Schema) followChecks(l tokenList) {
+	table, _ := l.altered()
+	if table == "" {
+		return
+	}
+	_, next := l.name(2)
+	for _, a := range l.from(next).actions() {
+		name := "that the file adds"
+		if i := a.find("CONSTRAINT"); i > 0 {
+			name, _ = a.name(i)
+		}
+		switch {
+		case a.start("DROP", "CONSTRAINT"):
+			for key, checks := range s.Checks {
+				if strings.HasPrefix(key, table+".") {
+					s.Checks[key] = slices.DeleteFunc(slices.Clone(checks), func(c string) bool { return c == name })
+				}
+			}
+		case a.start("VALIDATE", "CONSTRAINT"):
+			for key, checks := range s.unproved {
+				if strings.HasPrefix(key, table+".") && slices.Contains(checks, name) {
+					s.Checks[key] = append(slices.Clone(s.Checks[key]), name)
+				}
+			}
+		case a.start("ADD") && a.has("CHECK"):
+			for _, t := range a {
+				s.Checks[table+"."+t.name] = append(slices.Clone(s.Checks[table+"."+t.name]), name)
+			}
+		}
+	}
+}
+
+// cureKey is how to add a primary key while people use the table.
+func (s Schema) cureKey(a alteration, table string) string {
+	first := ""
+	if a.kind == alterAddColumn {
+		first = "Add the column without the key and without a value for the old rows, fill it in small steps, and make it NOT NULL. "
+	}
+	switch {
+	case s.mixed[table]:
+		return ""
+	case s.Partitioned[table]:
+		return first + "On each partition, build the index with CREATE UNIQUE INDEX CONCURRENTLY, outside a transaction, and add it as " +
+			"PRIMARY KEY USING INDEX. Every column of it has to be NOT NULL already. Then add the key to the table itself, which takes " +
+			"over the ones of its partitions."
+	}
+	return first + "Build it first with CREATE UNIQUE INDEX CONCURRENTLY, outside a transaction. When every column of it is NOT NULL " +
+		"already, add the constraint as PRIMARY KEY USING INDEX."
+}
+
+// typeWords says what a new type costs and what to write instead.
+func typeWords(a alteration, st Statement, to string, cost typeCost, schema Schema, table string) (detail, fix string) {
+	const inUTC = "Postgres 12 and newer then keep the rows as they are, and only build the indexes on the column again."
+	fix = schema.cure(formType, st, table)
+	if cost == keepsRowsInUTC {
+		return "This keeps the rows only while the time zone of the session is UTC. In any other, Postgres takes every " +
+				"stored time for a time in that zone and writes the whole table again under an ACCESS EXCLUSIVE lock, " +
+				"so nothing can read it either." + schema.holds("This table", table),
+			"If the stored times are in UTC, run SET timezone = 'UTC' before this statement. " + inUTC
+	}
+	detail = fmt.Sprintf("Changing a column to %s rewrites the whole table under an ACCESS "+
+		"EXCLUSIVE lock, so nothing can read it either.", to) + schema.holds("This table", table)
+	if cost == worksOutRows {
+		detail += " USING works out a new value for every row, so this is so whatever the old type was."
+		if utcOnly.MatchString(st.SQL) && a.rest.start("timestamptz", "USING") {
+			fix = "Leave out USING, and run SET timezone = 'UTC' before this statement. " + inUTC
+		}
+	}
+	return detail, fix
+}
+
+// utcOnly is the usual way to turn a time without a zone into one with it.
+var utcOnly = regexp.MustCompile(`(?i)\bUSING\s+\(?\s*[\w".]+\s+AT\s+TIME\s+ZONE\s+'(?:UTC|Etc/UTC|GMT)'\s*\)?\s*$`)
+
+// tableAfter is the table that follows a keyword, skipping the noise words that can stand
+// between the two. It goes by words and not by letters: the ON inside envirONment_usage was
+// once taken for the one in front of the table.
+func tableAfter(sql, keyword string) string {
+	plain := masked(sql)
+	l := tokens(plain)
+	i := l.find(strings.Fields(keyword)...)
+	if i < 0 {
+		// The statement can stand in a block, between dollar signs.
+		if from := strings.IndexByte(sql, '$'); plain != sql && from >= 0 {
+			tag, begin := dollarTag(sql, from)
+			body, _, _ := strings.Cut(sql[begin:], tag)
+			for _, st := range Split("", body) {
+				if table := tableAfter(st.SQL, keyword); table != "" {
+					return table
+				}
+			}
+		}
+		return ""
+	}
+	if l.at(i, "(") {
+		i += 2 + len(l.from(i+1).inside()) // the options of a CLUSTER
+	}
+	for l.at(i, "TABLE") || l.at(i, "VERBOSE") {
+		i++
+	}
+	table, _ := l.name(i)
+	return table
 }
 
 // blockingDDL is a statement that takes a lock ordinary traffic cannot pass
@@ -597,30 +777,29 @@ func classify(sql, upper string, schema Schema) (blockingDDL, bool) {
 	hit := func(table, mode string) (blockingDDL, bool) {
 		return blockingDDL{Table: table, Mode: mode, SQL: sql}, true
 	}
+	l := tokens(masked(sql))
+	if table, actions := l.altered(); len(actions) > 0 {
+		mode := alterLock(actions, l)
+		return blockingDDL{Table: table, Mode: mode, SQL: sql}, mode != ""
+	}
 	switch {
-	case strings.HasPrefix(upper, "ALTER TABLE"):
-		return hit(tableAfter(sql, "ALTER TABLE"), "ACCESS EXCLUSIVE")
 	case strings.HasPrefix(upper, "DROP TABLE"):
 		return hit(tableAfter(sql, "DROP TABLE"), "ACCESS EXCLUSIVE")
 	case strings.HasPrefix(upper, "TRUNCATE"):
 		return hit(tableAfter(sql, "TRUNCATE"), "ACCESS EXCLUSIVE")
 	case strings.HasPrefix(upper, "CLUSTER"):
 		return hit(tableAfter(sql, "CLUSTER"), "ACCESS EXCLUSIVE")
+	case strings.HasPrefix(upper, "VACUUM"):
+		table, full := vacuumTarget(l)
+		return blockingDDL{Table: table, Mode: "ACCESS EXCLUSIVE", SQL: sql}, full
+	case l.concurrently():
+		return blockingDDL{}, false
 	case strings.HasPrefix(upper, "DROP INDEX"):
-		if strings.Contains(upper, "CONCURRENTLY") {
-			return blockingDDL{}, false
-		}
 		return hit(tableOfIndex(schema, tableAfter(sql, "DROP INDEX")), "ACCESS EXCLUSIVE")
 	case strings.HasPrefix(upper, "CREATE INDEX"), strings.HasPrefix(upper, "CREATE UNIQUE INDEX"):
-		if strings.Contains(upper, "CONCURRENTLY") {
-			return blockingDDL{}, false
-		}
-		return hit(tableAfter(sql, " ON "), "SHARE")
+		return hit(tableAfter(sql, "ON"), "SHARE")
 	case strings.HasPrefix(upper, "REINDEX"):
-		kind, name := reindexTarget(upper)
-		if strings.Contains(upper, "CONCURRENTLY") {
-			return blockingDDL{}, false
-		}
+		kind, name := reindexTarget(l)
 		switch kind {
 		case "TABLE":
 			return hit(name, "SHARE")
@@ -630,13 +809,6 @@ func classify(sql, upper string, schema Schema) (blockingDDL, bool) {
 		// SCHEMA, DATABASE and SYSTEM name no one table, and SYSTEM cannot be
 		// made concurrent at all, so there is nothing useful to say about
 		// which table waits.
-		return blockingDDL{}, false
-	case strings.HasPrefix(upper, "VACUUM"):
-		table, full := vacuumTarget(upper)
-		if !full {
-			return blockingDDL{}, false
-		}
-		return hit(table, "ACCESS EXCLUSIVE")
 	}
 	return blockingDDL{}, false
 }
@@ -673,37 +845,13 @@ func lintLockTimeout(stmts []Statement, schema Schema) (LintFinding, bool) {
 		upper := fold(st.SQL)
 		s.apply(st, upper)
 		ddl, ok := classify(st.SQL, upper, schema)
-		if !ok {
+		if !ok || schema.made.spares(st, tokens(masked(st.SQL))) {
 			continue
 		}
-		now := s.effective()
-		if now.state == timeoutOn {
+		if s.effective().state == timeoutOn {
 			continue
 		}
-		// The table is unknown when the statement names an index the branch's
-		// catalogue does not have, which is every index the migrations
-		// themselves created. The rule is still right; only the name is
-		// missing, and a sentence with a hole in it reads like a bug.
-		locked := "the table it touches"
-		if ddl.Table != "" {
-			locked = ddl.Table
-		}
-		detail := fmt.Sprintf(
-			"%s. This statement requests a lock on %s in %s mode. "+
-				"If this request has to wait, later work that conflicts with it queues behind the request.",
-			now.sentence(), locked, ddl.Mode)
-		if rows := schema.Rows[ddl.Table]; rows > 0 {
-			detail += fmt.Sprintf(" That table holds about %d rows.", rows)
-		}
-		for _, note := range s.notes {
-			detail += " " + note
-		}
-		finding := LintFinding{
-			Index: st.Index,
-			Rule:  RuleNoLockTimeout, Migration: st.Migration, Statement: st.SQL,
-			Table: ddl.Table, Rows: schema.Rows[ddl.Table], Detail: detail,
-			Fix: "Run SET lock_timeout = '3s' before the first statement. Retry the migration if the wait times out.",
-		}
+		finding := s.unbounded(st, ddl, schema)
 		if first == nil {
 			first = &finding
 		} else {
@@ -715,6 +863,30 @@ func lintLockTimeout(stmts []Statement, schema Schema) (LintFinding, bool) {
 		return LintFinding{}, false
 	}
 	return *first, true
+}
+
+// unbounded is the finding about a lock that no timeout covers.
+func (s *sessionTimeout) unbounded(st Statement, ddl blockingDDL, schema Schema) LintFinding {
+	// The table is unknown when the statement names an index the branch's
+	// catalogue does not have, which is every index the migrations
+	// themselves created. The rule is still right; only the name is
+	// missing, and a sentence with a hole in it reads like a bug.
+	detail := fmt.Sprintf(
+		"%s. This statement requests a lock on %s in %s mode. "+
+			"If this request has to wait, later work that conflicts with it queues behind the request.",
+		s.effective().sentence(), cmp.Or(ddl.Table, "the table it touches"), ddl.Mode)
+	if rows := schema.Rows[ddl.Table]; rows > 0 {
+		detail += fmt.Sprintf(" That table holds about %d rows.", rows)
+	}
+	for _, note := range s.notes {
+		detail += " " + note
+	}
+	return LintFinding{
+		Index: st.Index,
+		Rule:  RuleNoLockTimeout, Migration: st.Migration, Statement: st.SQL,
+		Table: ddl.Table, Rows: schema.Rows[ddl.Table], Detail: detail,
+		Fix: "Run SET lock_timeout = '3s' before the first statement. Retry the migration if the wait times out.",
+	}
 }
 
 // configured reports whether a server setting is set to anything at all.
@@ -743,6 +915,8 @@ const (
 type timeoutValue struct {
 	state timeoutState
 	why   string
+	// written is a value that the migration set itself.
+	written bool
 }
 
 // sentence opens a finding about a lock this value does not cover.
@@ -767,6 +941,7 @@ func (v timeoutValue) sentence() string {
 // a SET made inside the transaction it ends. RESET returns to the value the
 // session started with, which is the server's.
 type sessionTimeout struct {
+	setting string
 	server  timeoutValue
 	session timeoutValue
 	local   *timeoutValue
@@ -783,7 +958,7 @@ func newSessionTimeout(serverSetsIt bool) *sessionTimeout {
 	if serverSetsIt {
 		server.state = timeoutOn
 	}
-	return &sessionTimeout{server: server, session: server, begun: server}
+	return &sessionTimeout{setting: "LOCK_TIMEOUT", server: server, session: server, begun: server}
 }
 
 // effective is the value a statement runs with.
@@ -851,7 +1026,7 @@ func (s *sessionTimeout) apply(st Statement, upper string) {
 		}
 		s.rollback(at)
 	case "RESET":
-		if rest := strings.TrimSpace(strings.TrimPrefix(upper, "RESET")); rest == "LOCK_TIMEOUT" || rest == "ALL" {
+		if rest := strings.TrimSpace(strings.TrimPrefix(upper, "RESET")); rest == s.setting || rest == "ALL" {
 			s.set(false, s.serverValue(at+" resets it to the server's value, which is 0"))
 		}
 	case "SET":
@@ -881,10 +1056,10 @@ func (s *sessionTimeout) applySet(upper, at string) {
 	case strings.HasPrefix(rest, "SESSION "):
 		rest = strings.TrimSpace(strings.TrimPrefix(rest, "SESSION "))
 	}
-	if !strings.HasPrefix(rest, "LOCK_TIMEOUT") {
+	if !strings.HasPrefix(rest, s.setting) {
 		return
 	}
-	rest = strings.TrimSpace(strings.TrimPrefix(rest, "LOCK_TIMEOUT"))
+	rest = strings.TrimSpace(strings.TrimPrefix(rest, s.setting))
 	switch {
 	case strings.HasPrefix(rest, "="):
 		rest = strings.TrimSpace(strings.TrimPrefix(rest, "="))
@@ -919,7 +1094,7 @@ func (s *sessionTimeout) applySetConfig(upper, at string) {
 		unreadable(" calls set_config with a setting name the file does not spell out")
 		return
 	}
-	if name != "LOCK_TIMEOUT" {
+	if name != s.setting {
 		return
 	}
 	if len(args) != 3 {
@@ -970,10 +1145,10 @@ func (s *sessionTimeout) setLiteral(local bool, text, at string) {
 		return
 	}
 	if strings.Trim(number, "0.") == "" {
-		s.set(local, timeoutValue{state: timeoutOff, why: at + " sets it to 0, which turns it off"})
+		s.set(local, timeoutValue{state: timeoutOff, written: true, why: at + " sets it to 0, which turns it off"})
 		return
 	}
-	s.set(local, timeoutValue{state: timeoutOn})
+	s.set(local, timeoutValue{state: timeoutOn, written: true})
 }
 
 // callArguments splits the arguments of a call whose opening parenthesis has
@@ -1025,7 +1200,7 @@ func lockingDDLPerMigration(stmts []Statement, schema Schema) map[string]blockin
 		if _, seen := out[st.Migration]; seen {
 			continue
 		}
-		if ddl, ok := classify(st.SQL, fold(st.SQL), schema); ok {
+		if ddl, ok := classify(st.SQL, fold(st.SQL), schema); ok && !schema.made.holds(st) {
 			out[st.Migration] = ddl
 		}
 	}
@@ -1043,12 +1218,19 @@ func lintBackfill(
 	st Statement, upper string, schema Schema, locking map[string]blockingDDL,
 ) []LintFinding {
 	var table string
+	l := tokens(st.SQL)
 	switch {
 	case strings.HasPrefix(upper, "UPDATE "):
 		table = tableAfter(st.SQL, "UPDATE")
 	case strings.HasPrefix(upper, "DELETE FROM"):
 		table = tableAfter(st.SQL, "DELETE FROM")
-	default:
+	case l.start("WITH"):
+		// The change stands behind the queries that it uses.
+		if f, target := l.read(); f == formRows {
+			table = target
+		}
+	}
+	if table == "" {
 		return nil
 	}
 	ddl, ok := locking[st.Migration]
@@ -1062,8 +1244,8 @@ func lintBackfill(
 			"This migration file also runs %s, and every tool here applies one file in one "+
 				"transaction. The %s lock that statement takes on %s is held until the file "+
 				"commits, which means it is held for the length of this row change rather "+
-				"than for the length of the schema change. %s holds about %d rows.",
-			ddl.SQL, ddl.Mode, ddl.Table, table, schema.Rows[table]),
+				"than for the length of the schema change.",
+			ddl.SQL, ddl.Mode, cmp.Or(ddl.Table, "its table")) + schema.holds(table, table),
 		Fix: "Put the row change in a migration of its own, after the one that changes the " +
 			"schema, and run it in batches with a commit between them. Nothing then holds a " +
 			"lock, or a snapshot, across the whole table at once.",
@@ -1074,7 +1256,7 @@ func lintBackfill(
 // than as part of an ALTER TABLE. None of them is subtle; their absence from a
 // lint is what is conspicuous, because anybody who has read strong_migrations
 // will look for exactly these.
-func lintMaintenance(st Statement, upper string, schema Schema) []LintFinding {
+func lintMaintenance(st Statement, upper string, l tokenList, schema Schema) []LintFinding {
 	find := func(rule Rule, table, detail, fix string) []LintFinding {
 		return []LintFinding{{
 			Rule: rule, Migration: st.Migration, Statement: st.SQL,
@@ -1099,7 +1281,7 @@ func lintMaintenance(st Statement, upper string, schema Schema) []LintFinding {
 
 	switch {
 	case strings.HasPrefix(upper, "DROP INDEX"):
-		if strings.Contains(upper, "CONCURRENTLY") {
+		if l.concurrently() {
 			return nil
 		}
 		table := tableOfIndex(schema, tableAfter(st.SQL, "DROP INDEX"))
@@ -1117,10 +1299,10 @@ func lintMaintenance(st Statement, upper string, schema Schema) []LintFinding {
 				"transaction, so the migration has to be split or the tool told not to wrap it.")
 
 	case strings.HasPrefix(upper, "REINDEX"):
-		if strings.Contains(upper, "CONCURRENTLY") {
+		if l.concurrently() {
 			return nil
 		}
-		kind, name := reindexTarget(upper)
+		kind, name := reindexTarget(l)
 		table := name
 		if kind == "INDEX" {
 			table = tableOfIndex(schema, name)
@@ -1132,7 +1314,7 @@ func lintMaintenance(st Statement, upper string, schema Schema) []LintFinding {
 			schema.cure(formReindex, st, table))
 
 	case strings.HasPrefix(upper, "VACUUM"):
-		table, full := vacuumTarget(upper)
+		table, full := vacuumTarget(l)
 		if !full {
 			return nil
 		}
@@ -1160,29 +1342,50 @@ func lintMaintenance(st Statement, upper string, schema Schema) []LintFinding {
 				"to be re-established on a schedule.")
 
 	case strings.HasPrefix(upper, "DROP TABLE"):
-		table := tableAfter(st.SQL, "DROP TABLE")
-		return find(RuleDropTable, table,
-			"Dropping "+named(table)+" takes an ACCESS EXCLUSIVE lock and the rows are gone "+
-				"when the transaction commits. A rolling deploy also means instances running "+
-				"the old code are still reading this table between the migration and the last "+
-				"one shutting down, and they will fail rather than degrade."+rowsOf(table),
-			"Stop the application reading it and deploy that first. Rename the table out of "+
-				"the way in the next migration, so a rollback is a rename back, and drop it "+
-				"only once nothing has referred to it for a release.")
+		return each(l.targets(2), func(table string) []LintFinding {
+			return find(RuleDropTable, table,
+				"Dropping "+named(table)+" takes an ACCESS EXCLUSIVE lock and the rows are gone "+
+					"when the transaction commits. A rolling deploy also means instances running "+
+					"the old code are still reading this table between the migration and the last "+
+					"one shutting down, and they will fail rather than degrade."+rowsOf(table),
+				"Stop the application reading it and deploy that first. Rename the table out of "+
+					"the way in the next migration, so a rollback is a rename back, and drop it "+
+					"only once nothing has referred to it for a release.")
+		})
 
 	case strings.HasPrefix(upper, "TRUNCATE"):
-		table := tableAfter(st.SQL, "TRUNCATE")
-		return find(RuleTruncate, table,
-			"TRUNCATE takes an ACCESS EXCLUSIVE lock on "+named(table)+" and removes every "+
-				"row at once. Unlike DELETE it leaves nothing to recover from: the only undo "+
-				"is rolling back the transaction it ran in."+rowsOf(table),
-			"Decide explicitly whether these rows are meant to be gone in production, because "+
-				"a migration is applied there too, and a TRUNCATE written to reset a "+
-				"development database deletes production's rows the first time it reaches it. "+
-				"Where the table is genuinely being reloaded, truncate and reload in the same "+
-				"transaction so a failure leaves the old rows in place.")
+		return each(l.targets(1), func(table string) []LintFinding {
+			return find(RuleTruncate, table,
+				"TRUNCATE takes an ACCESS EXCLUSIVE lock on "+named(table)+" and removes every "+
+					"row at once. Unlike DELETE it leaves nothing to recover from: the only undo "+
+					"is rolling back the transaction it ran in."+rowsOf(table),
+				"Decide explicitly whether these rows are meant to be gone in production, because "+
+					"a migration is applied there too, and a TRUNCATE written to reset a "+
+					"development database deletes production's rows the first time it reaches it. "+
+					"Where the table is genuinely being reloaded, truncate and reload in the same "+
+					"transaction so a failure leaves the old rows in place.")
+		})
 	}
 	return nil
+}
+
+// targets are all the tables of a DROP or a TRUNCATE.
+func (l tokenList) targets(i int) (out []string) {
+	if l.at(i, "TABLE") {
+		i++
+	}
+	for _, one := range l.from(i).actions() {
+		table, _ := one.name(0)
+		out = append(out, table)
+	}
+	return out
+}
+
+func each(tables []string, find func(string) []LintFinding) (out []LintFinding) {
+	for _, table := range tables {
+		out = append(out, find(table)...)
+	}
+	return out
 }
 
 // tableOfIndex finds the table an index is built on, so a finding about
@@ -1193,8 +1396,7 @@ func tableOfIndex(schema Schema, index string) string {
 	for key, names := range schema.IndexesUsing {
 		for _, name := range names {
 			if name == index {
-				table, _, _ := strings.Cut(key, ".")
-				return table
+				return key[:strings.LastIndexByte(key, '.')]
 			}
 		}
 	}
@@ -1202,18 +1404,13 @@ func tableOfIndex(schema Schema, index string) string {
 }
 
 // reindexTarget returns what kind of object a REINDEX names and its name.
-func reindexTarget(upper string) (kind, name string) {
-	fields := strings.Fields(upper)
-	for i, f := range fields {
-		switch f {
-		case "INDEX", "TABLE", "SCHEMA", "DATABASE", "SYSTEM":
-			for _, word := range fields[i+1:] {
-				if word == "CONCURRENTLY" {
-					continue
-				}
-				return f, bareTable(unquote(word))
+func reindexTarget(l tokenList) (kind, name string) {
+	for i := range l {
+		for _, k := range []string{"INDEX", "TABLE", "SCHEMA", "DATABASE", "SYSTEM"} {
+			if l.at(i, k) {
+				name, _ := l.name(i + 1)
+				return k, name
 			}
-			return f, ""
 		}
 	}
 	return "", ""
@@ -1223,77 +1420,17 @@ func reindexTarget(upper string) (kind, name string) {
 // names. Both spellings of the options have to be read, the bare keywords and
 // the parenthesised list, because FULL is the word that turns a maintenance
 // command into a table rewrite under a lock nothing can read through.
-func vacuumTarget(upper string) (table string, full bool) {
-	rest := strings.TrimSpace(strings.TrimPrefix(upper, "VACUUM"))
-	if strings.HasPrefix(rest, "(") {
-		end := strings.Index(rest, ")")
-		if end < 0 {
-			return "", false
+func vacuumTarget(l tokenList) (table string, full bool) {
+	i := 1
+	if l.at(i, "(") {
+		for i++; i < len(l) && !l.at(i, ")"); i++ {
+			full = full || l.at(i, "FULL")
 		}
-		for _, opt := range strings.Fields(rest[1:end]) {
-			if strings.Trim(opt, ",") == "FULL" {
-				full = true
-			}
-		}
-		rest = rest[end+1:]
+		i++
 	}
-	for _, word := range strings.Fields(rest) {
-		switch word {
-		case "FULL":
-			full = true
-		case "FREEZE", "VERBOSE", "ANALYZE":
-		default:
-			return bareTable(unquote(word)), full
-		}
+	for ; l.at(i, "FULL") || l.at(i, "FREEZE") || l.at(i, "VERBOSE") || l.at(i, "ANALYZE"); i++ {
+		full = full || l.at(i, "FULL")
 	}
-	return "", full
-}
-
-func renamedColumn(sql string) string {
-	if column := bareRenamed(fold(sql)); column != "" {
-		return column
-	}
-	return wordAfter(sql, "RENAME COLUMN")
-}
-
-// bareRenamed is the column in `ALTER TABLE t RENAME a TO b`, which leaves the
-// word COLUMN out, and empty for any other statement.
-func bareRenamed(upper string) string {
-	if !strings.HasPrefix(upper, "ALTER TABLE") {
-		return ""
-	}
-	for _, action := range splitActions(upper) {
-		if isBareRename(action) {
-			return identAfter(action, "RENAME")
-		}
-	}
-	return ""
-}
-
-func droppedColumn(sql string) string {
-	upper := fold(sql)
-	i := strings.Index(upper, "DROP COLUMN")
-	if i < 0 {
-		return ""
-	}
-	for _, word := range strings.Fields(upper[i+len("DROP COLUMN"):]) {
-		if word == "IF" || word == "EXISTS" {
-			continue
-		}
-		return unquote(word)
-	}
-	return ""
-}
-
-func wordAfter(sql, keyword string) string {
-	upper := fold(sql)
-	i := strings.Index(upper, keyword)
-	if i < 0 {
-		return ""
-	}
-	fields := strings.Fields(upper[i+len(keyword):])
-	if len(fields) == 0 {
-		return ""
-	}
-	return unquote(fields[0])
+	table, _ = l.name(i)
+	return table, full
 }

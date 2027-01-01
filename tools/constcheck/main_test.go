@@ -410,13 +410,13 @@ func TestEveryDeclaredSetResolves(t *testing.T) {
 // The lint rules are the reason this exists, so their real size is asserted
 // here rather than only read. A test that reads the same file the tool reads
 // proves they agree and nothing else.
-func TestLintRulesAreSeventeen(t *testing.T) {
+func TestLintRulesAreEighteen(t *testing.T) {
 	got, err := goSet(filepath.Join("..", "..", "engine", "internal", "insights", "lint.go"), constType, "Rule")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 17 {
-		t.Fatalf("%d lint rules, want 17. If a rule was added, the documentation "+
+	if len(got) != 18 {
+		t.Fatalf("%d lint rules, want 18. If a rule was added, the documentation "+
 			"and this number both need it", len(got))
 	}
 }

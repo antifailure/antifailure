@@ -13,7 +13,7 @@ import (
 // Dockerfile, a compose file, or a dependency list", and directly beneath it
 // were two personas at example.test and a sign-up workflow describing a form,
 // none of which came from anything. detect.defaultPersonas returns the same two
-// accounts for every repository and suggestedWorkflows emits sign-up whatever
+// accounts for every repository and suggestedWorkflows used to emit sign-up whatever
 // the dependencies say.
 //
 // So a first time reader was told the file described their repository, ran the

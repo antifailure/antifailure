@@ -1,0 +1,49 @@
+{
+ "hash": "c9924e16cadbc556",
+ "ran": "2027-01-01",
+ "names": {
+  "40001": "serialization_failure"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "BEGIN\n balance \n---------\n     100\n(1 row)"
+   },
+   {
+    "out": "UPDATE 1"
+   },
+   {
+    "out": "ERROR:  could not serialize access due to concurrent update",
+    "code": "40001",
+    "from": "ExecUpdate, nodeModifyTable.c"
+   },
+   {
+    "out": "ROLLBACK\nBEGIN\n balance \n---------\n      70\n(1 row)\n\nUPDATE 1\nCOMMIT"
+   },
+   {
+    "out": " balance \n---------\n      30\n(1 row)\n\nUPDATE 1"
+   },
+   {
+    "out": "BEGIN\n count \n-------\n     2\n(1 row)"
+   },
+   {
+    "out": "DELETE 1"
+   },
+   {
+    "out": "ERROR:  could not serialize access due to concurrent delete",
+    "code": "40001",
+    "from": "ExecUpdate, nodeModifyTable.c"
+   }
+  ]
+ }
+}

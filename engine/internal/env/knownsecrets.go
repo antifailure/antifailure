@@ -2,10 +2,9 @@ package env
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
-	"net/url"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -65,18 +64,15 @@ func (o *Orchestrator) learnSecrets(ctx context.Context, people []personaDoc) {
 // learn registers one value, and the password inside it when it is an address:
 // a program prints that by itself as often as the whole address.
 func (o *Orchestrator) learn(name, value string) {
-	for _, v := range append([]string{value}, passwordsIn(value)...) {
-		v = strings.TrimSpace(v)
-		if v == "" {
-			continue
-		}
+	for _, s := range storedForms(value) {
+		v := s.text
 		// A browser writes the name of a host in small letters, and a key can be a
 		// part of that name.
 		forms := []string{v}
 		if low := strings.ToLower(v); low != v && !strings.ContainsFunc(v, notInAHost) {
 			forms = append(forms, low)
 		}
-		if o.opts.Redactor.Register(v) {
+		if s.register(o.opts.Redactor) {
 			for _, form := range forms[1:] {
 				o.opts.Redactor.Register(form)
 			}
@@ -95,6 +91,37 @@ func (o *Orchestrator) learn(name, value string) {
 			}
 		}
 	}
+}
+
+// storedForm is a value to look for, and how it was stored. One that comes from a file or
+// from echo ends in a line break that nobody sees, and a program or the code has it
+// without one.
+type storedForm struct{ text, stored string }
+
+// storedForms are a value and each password in it, without the space around them. One that
+// is empty is none.
+func storedForms(value string) (out []storedForm) {
+	for _, stored := range append([]string{value}, redact.PasswordsIn(strings.TrimSpace(value))...) {
+		if text := strings.TrimSpace(stored); text != "" {
+			out = append(out, storedForm{text, stored})
+		}
+	}
+	return out
+}
+
+// register makes a value known to a redactor, and says if it was long enough. The form in
+// which it was stored has the value in it, so it is found too. Only in base64 the two are
+// different texts. The stored form itself would take the line break away with it.
+func (s storedForm) register(known *redact.Redactor) bool {
+	if !known.Register(s.text) {
+		return false
+	}
+	if s.stored != s.text {
+		for _, encoding := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+			known.Register(encoding.EncodeToString([]byte(s.stored)))
+		}
+	}
+	return true
 }
 
 // notInAHost is a character that no name of a host has.
@@ -127,31 +154,6 @@ var ordinaryWords = func() map[string]bool {
 	}
 	return out
 }()
-
-var libpqPassword = regexp.MustCompile(`(?i)(?:^|\s)password\s*=\s*(?:'((?:[^'\\]|\\.)*)'|(\S+))`)
-
-// passwordsIn returns the password a connection string holds, as it is written
-// there and as it reads when it is decoded.
-func passwordsIn(value string) []string {
-	var out []string
-	if u, err := url.Parse(value); err == nil && u.User != nil {
-		if p, ok := u.User.Password(); ok {
-			out = append(out, p)
-		}
-	}
-	if _, rest, ok := strings.Cut(value, "://"); ok {
-		if at := strings.LastIndex(strings.SplitN(rest, "/", 2)[0], "@"); at >= 0 {
-			if _, p, ok := strings.Cut(rest[:at], ":"); ok {
-				out = append(out, p)
-			}
-		}
-	}
-	if m := libpqPassword.FindStringSubmatch(value); m != nil {
-		out = append(out, m[1]+m[2])
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
 
 // declaredSecretNames is every name the manifest says is kept somewhere else.
 //

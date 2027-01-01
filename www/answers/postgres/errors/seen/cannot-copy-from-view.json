@@ -1,0 +1,179 @@
+{
+ "hash": "6c2ae2c5a83a8b4b",
+ "ran": "2027-01-01",
+ "names": {
+  "42809": "wrong_object_type"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot copy from view \"paid_orders\"\nHINT:  Try the COPY (SELECT ...) TO variant.",
+    "code": "42809",
+    "from": "BeginCopyTo, copyto.c"
+   },
+   {
+    "out": "id,total\n1,20\n3,50"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot copy from partitioned table \"events\"\nHINT:  Try the COPY (SELECT ...) TO variant.",
+    "code": "42809",
+    "from": "BeginCopyTo, copyto.c"
+   },
+   null,
+   {
+    "out": "1,2026-01-10"
+   },
+   {
+    "out": "ERROR:  cannot copy to view \"paid_orders\"\nHINT:  To enable copying to a view, provide an INSTEAD OF INSERT trigger.",
+    "code": "42809",
+    "from": "CopyFrom, copyfrom.c"
+   },
+   {
+    "out": "CREATE TABLE\nCOPY 1\nINSERT 0 1\n id | total \n----+-------\n  1 |    20\n  3 |    50\n  4 |    80\n(3 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot copy from view \"paid_orders\"\nHINT:  Try the COPY (SELECT ...) TO variant.",
+    "code": "42809",
+    "from": "BeginCopyTo, copyto.c"
+   },
+   {
+    "out": "id,total\n1,20\n3,50"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot copy from partitioned table \"events\"\nHINT:  Try the COPY (SELECT ...) TO variant.",
+    "code": "42809",
+    "from": "BeginCopyTo, copyto.c"
+   },
+   null,
+   {
+    "out": "1,2026-01-10"
+   },
+   {
+    "out": "ERROR:  cannot copy to view \"paid_orders\"\nHINT:  To enable copying to a view, provide an INSTEAD OF INSERT trigger.",
+    "code": "42809",
+    "from": "CopyFrom, copyfrom.c"
+   },
+   {
+    "out": "CREATE TABLE\nCOPY 1\nINSERT 0 1\n id | total \n----+-------\n  1 |    20\n  3 |    50\n  4 |    80\n(3 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot copy from view \"paid_orders\"\nHINT:  Try the COPY (SELECT ...) TO variant.",
+    "code": "42809",
+    "from": "BeginCopyTo, copyto.c"
+   },
+   {
+    "out": "id,total\n1,20\n3,50"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot copy from partitioned table \"events\"\nHINT:  Try the COPY (SELECT ...) TO variant.",
+    "code": "42809",
+    "from": "BeginCopyTo, copyto.c"
+   },
+   null,
+   {
+    "out": "1,2026-01-10"
+   },
+   {
+    "out": "ERROR:  cannot copy to view \"paid_orders\"\nHINT:  To enable copying to a view, provide an INSTEAD OF INSERT trigger.",
+    "code": "42809",
+    "from": "CopyFrom, copyfrom.c"
+   },
+   {
+    "out": "CREATE TABLE\nCOPY 1\nINSERT 0 1\n id | total \n----+-------\n  1 |    20\n  3 |    50\n  4 |    80\n(3 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot copy from view \"paid_orders\"\nHINT:  Try the COPY (SELECT ...) TO variant.",
+    "code": "42809",
+    "from": "BeginCopyTo, copyto.c"
+   },
+   {
+    "out": "id,total\n1,20\n3,50"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot copy from partitioned table \"events\"\nHINT:  Try the COPY (SELECT ...) TO variant.",
+    "code": "42809",
+    "from": "BeginCopyTo, copyto.c"
+   },
+   null,
+   {
+    "out": "1,2026-01-10"
+   },
+   {
+    "out": "ERROR:  cannot copy to view \"paid_orders\"\nHINT:  To enable copying to a view, provide an INSTEAD OF INSERT trigger.",
+    "code": "42809",
+    "from": "CopyFrom, copyfrom.c"
+   },
+   {
+    "out": "CREATE TABLE\nCOPY 1\nINSERT 0 1\n id | total \n----+-------\n  1 |    20\n  3 |    50\n  4 |    80\n(3 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot copy from view \"paid_orders\"\nHINT:  Try the COPY (SELECT ...) TO variant.",
+    "code": "42809",
+    "from": "BeginCopyTo, copyto.c"
+   },
+   {
+    "out": "id,total\n1,20\n3,50"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   null,
+   {
+    "out": "1,2026-01-10"
+   },
+   {
+    "out": "1,2026-01-10"
+   },
+   {
+    "out": "ERROR:  cannot copy to view \"paid_orders\"\nHINT:  To enable copying to a view, provide an INSTEAD OF INSERT trigger.",
+    "code": "42809",
+    "from": "CopyFrom, copyfrom.c"
+   },
+   {
+    "out": "CREATE TABLE\nCOPY 1\nINSERT 0 1\n id | total \n----+-------\n  1 |    20\n  3 |    50\n  4 |    80\n(3 rows)"
+   }
+  ]
+ }
+}

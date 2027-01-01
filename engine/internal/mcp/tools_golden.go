@@ -72,7 +72,9 @@ type goldenOutcome struct {
 	// Published names the store a refresh copied to, empty when this project
 	// publishes nowhere.
 	Published string
-	Duration  time.Duration
+	// PublishError is why the copy that was made is not in the store.
+	PublishError string
+	Duration     time.Duration
 }
 
 // prepareGolden runs one of the three long operations.
@@ -532,6 +534,7 @@ type goldenDoc struct {
 	TablesMasked int     `json:"tables_masked,omitempty"`
 	BytesPulled  int64   `json:"bytes_pulled,omitempty"`
 	PublishedTo  string  `json:"published_to,omitempty"`
+	PublishError string  `json:"publish_error,omitempty"`
 	DurationSec  float64 `json:"duration_seconds,omitempty"`
 	ScanTables   int     `json:"verification_tables"`
 	ScanColumns  int     `json:"verification_columns"`
@@ -604,6 +607,7 @@ func goldenBody(outcome goldenOutcome) *ResultBody {
 	if outcome.Published != "" {
 		doc.PublishedTo = safeText(outcome.Published, 200)
 	}
+	doc.PublishError = safeText(outcome.PublishError, 600)
 	if outcome.Duration > 0 {
 		doc.DurationSec = outcome.Duration.Seconds()
 	}
@@ -716,6 +720,9 @@ func goldenSummary(outcome goldenOutcome, doc goldenDoc) string {
 	if outcome.Published != "" {
 		b.WriteString("It was published to the store in published_to, so other machines can " +
 			"download it and do not have to read production.")
+	} else if doc.PublishError != "" {
+		b.WriteString("It was NOT published to the store, so other machines cannot download it. " +
+			"publish_error says why.")
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -1026,7 +1033,7 @@ func (f *orchestratorFactory) prepare(
 		if res != nil {
 			out.Version, out.Verified = res.Version, res.Verified
 			out.Report, out.Rows, out.Tables = res.Report, res.Rows, res.Tables
-			out.Published, out.Duration = res.Published, res.Duration
+			out.Published, out.PublishError, out.Duration = res.Published, res.PublishError, res.Duration
 		}
 		return out, err
 

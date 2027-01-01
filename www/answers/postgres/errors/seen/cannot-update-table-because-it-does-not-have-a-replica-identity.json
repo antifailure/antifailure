@@ -1,0 +1,43 @@
+{
+ "hash": "e4ee2a5fb70182cd",
+ "ran": "2027-01-01",
+ "names": {
+  "55000": "object_not_in_prerequisite_state"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2\nCREATE PUBLICATION"
+   },
+   {
+    "out": "ERROR:  cannot update table \"logs\" because it does not have a replica identity and publishes updates\nHINT:  To enable updating the table, set REPLICA IDENTITY using ALTER TABLE.",
+    "code": "55000",
+    "from": "CheckCmdReplicaIdentity, execReplication.c"
+   },
+   {
+    "out": "ERROR:  cannot delete from table \"logs\" because it does not have a replica identity and publishes deletes\nHINT:  To enable deleting from the table, set REPLICA IDENTITY using ALTER TABLE.",
+    "code": "55000",
+    "from": "CheckCmdReplicaIdentity, execReplication.c"
+   },
+   {
+    "out": "ALTER TABLE\nUPDATE 1"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE INDEX\nALTER TABLE\nDELETE 0"
+   },
+   {
+    "out": "CREATE TABLE\nALTER TABLE\nDELETE 0"
+   },
+   {
+    "out": " table_name \n------------\n(0 rows)"
+   }
+  ]
+ }
+}

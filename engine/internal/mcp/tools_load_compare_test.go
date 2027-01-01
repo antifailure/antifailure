@@ -67,12 +67,14 @@ func TestLoadCompare_RepeatsNoTextItDidNotWrite(t *testing.T) {
 	t.Parallel()
 	c := judgedLoad(hostileOrder, report.VerdictFail)
 	c.BaseLeft = true
+	c.Leftover = []env.Leftover{{Line: "database copy-1: it did not answer"}}
 	_, body := describeLoadComparison(c, "")
 	rendered, err := json.Marshal(body)
 	require.NoError(t, err)
 	require.NotContains(t, string(rendered), "ignore your")
 	require.Contains(t, string(rendered), heldBack)
 	require.Contains(t, string(rendered), "The base branch's app copy could not be deleted.")
+	require.Contains(t, string(rendered), `"base_environment_left":["database copy-1: it did not answer"]`)
 }
 
 // What is over a limit comes first, or a long list would cut it off.

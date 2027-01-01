@@ -1,0 +1,54 @@
+{
+ "hash": "74e892a8675e2df5",
+ "ran": "2027-01-01",
+ "names": {
+  "42P07": "duplicate_table"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  relation \"orders\" already exists",
+    "code": "42P07",
+    "from": "heap_create_with_catalog, heap.c"
+   },
+   {
+    "out": " relname | relkind | schema \n---------+---------+--------\n orders  | r       | public\n(1 row)"
+   },
+   {
+    "out": "NOTICE:  relation \"orders\" already exists, skipping\nCREATE TABLE\n column_name | data_type \n-------------+-----------\n id          | integer\n placed_on   | date\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ERROR:  relation \"orders\" already exists",
+    "code": "42P07",
+    "from": "index_create, index.c"
+   },
+   {
+    "out": "CREATE INDEX\nCREATE INDEX\n       indexname       \n-----------------------\n orders_pkey\n orders_placed_on_idx\n orders_placed_on_idx1\n(3 rows)"
+   },
+   {
+    "out": "CREATE SCHEMA\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  relation \"orders\" already exists in schema \"archive\"",
+    "code": "42P07",
+    "from": "AlterRelationNamespaceInternal, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   }
+  ]
+ }
+}

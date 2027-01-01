@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 )
 
 // A docs base appears in both a quoted HTML attribute and a Markdown link.
@@ -74,14 +76,45 @@ func (r Run) Markdown() string {
 // askSection is what changed so much that somebody should say whether it was meant. It
 // is directly under the answer, because the answer can be "ready".
 func (r Run) askSection() string {
-	var b strings.Builder
+	var differs, alone strings.Builder
 	for _, f := range r.asked() {
-		b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+		if !f.Uncompared {
+			differs.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+		}
 	}
-	if b.Len() == 0 {
+	uncompared := r.askedUncompared()
+	for _, f := range uncompared[:min(mostQuestions, len(uncompared))] {
+		alone.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+	}
+	if n := len(uncompared) - mostQuestions; n > 0 {
+		fmt.Fprintf(&alone, "And %d more, listed below.\n\n", n)
+	}
+	var out string
+	if differs.Len() > 0 {
+		out = "**Different from the base branch. Did you mean to?**\n\n" + differs.String()
+	}
+	if alone.Len() > 0 {
+		out += "**Look at this before you merge**\n\n" + alone.String()
+	}
+	return out
+}
+
+// moreAsked are the rest of them, under the fold.
+func (r Run) moreAsked() string {
+	uncompared := r.askedUncompared()
+	if len(uncompared) <= mostQuestions {
 		return ""
 	}
-	return "**Different from the base branch. Did you mean to?**\n\n" + b.String()
+	var b strings.Builder
+	b.WriteString("**More to look at before you merge**\n\n")
+	for _, f := range uncompared[mostQuestions:] {
+		b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+	}
+	return b.String()
+}
+
+func (r Run) askedUncompared() []Finding {
+	return slices.DeleteFunc(r.asked(), func(f Finding) bool { return !f.Uncompared })
 }
 
 func (r Run) asked() []Finding {
@@ -200,6 +233,7 @@ func (r Run) expectedSection() string {
 func (r Run) restSection(docs string) string {
 	var b strings.Builder
 	b.WriteString(r.moreQuestions())
+	b.WriteString(r.moreAsked())
 	b.WriteString(r.comparedSection())
 	b.WriteString(r.warningSection(docs))
 	older := r.olderProblems()
@@ -271,7 +305,7 @@ func (r Run) warningSection(docs string) string {
 		fmt.Fprintf(&b, "This is about the setup, and says nothing about this change. [What the results mean](%s/concepts/verdicts)\n\n", docs)
 	default:
 		fmt.Fprintf(&b,
-			"A warning is a real finding about this change that does not fail the check. "+
+			"A warning is worth a look and does not fail the check. This change is not always its cause. "+
 				"The `policy` block in antifailure.yaml sets which findings fail it. "+
 				"[What the results mean](%s/concepts/verdicts)\n\n",
 			docs)
@@ -341,6 +375,9 @@ func findingBlock(f Finding, again, since string) string {
 	if again != "" || fix != "" {
 		b.WriteString("\n")
 	}
+	if f.FixLine != "" {
+		b.WriteString(codeSpan(f.FixLine) + "\n\n")
+	}
 	return b.String()
 }
 
@@ -358,8 +395,10 @@ func (r Run) workflowSection() string {
 	})
 	for _, w := range sorted {
 		detail := w.Detail
-		if w.Verdict == VerdictPass {
+		if w.Verdict == VerdictPass && w.Cause != "opens-as-before" {
 			detail = ""
+		} else if w.Verdict == VerdictBlocked && detail == NoUsersTable {
+			detail = "Needs a test user."
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(w.Name), symbol(w.Verdict), cell(detail))
 	}
@@ -479,7 +518,7 @@ func (r Run) checksSection() string {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(c.Name), checkSymbol(c), checkTiming(c))
 	}
 	b.WriteString("\n")
-	above := slices.ContainsFunc(r.findingsAt(LevelFail, false), func(f Finding) bool { return f.Rule == ruleCheckFailed })
+	above := slices.ContainsFunc(r.findingsAt(LevelFail, false), isCheckFailed)
 	for _, verdict := range []string{VerdictFail, VerdictFlaky, VerdictBlocked, VerdictUnverified} {
 		if verdict == VerdictFail && above {
 			continue
@@ -525,18 +564,27 @@ func (r Run) migrationSection() string {
 	for _, note := range m.RecordNotes {
 		fmt.Fprintf(&b, "%s\n\n", prose(note))
 	}
-	if m.Pending <= 0 {
+	if m.Pending <= 0 && m.Tool != "command" {
 		// With notes, the notes say what happened, and it may be that nobody
 		// could look for one.
-		if m.Pending == 0 && len(m.Notes) == 0 {
+		if m.Pending == 0 && len(m.Notes) == 0 && !m.Interrupted {
 			b.WriteString("Migrations: nothing pending on this branch.\n\n")
 		}
 		return b.String()
 	}
 
-	fmt.Fprintf(&b, "**%s tried on a test copy, %s in total**\n\n",
-		plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
-	if m.Tool != "" {
+	switch {
+	case m.Interrupted && m.Pending > 0:
+		fmt.Fprintf(&b, "**%s pending when the test started.**\n\n", plural(m.Pending, "migration", "migrations"))
+	case m.Interrupted:
+		// The notes say that the command did not get to its end.
+	case m.Tool == "command":
+		fmt.Fprintf(&b, "**Migration command tried on a test copy in %s**\n\n", duration(m.TotalMS))
+	default:
+		fmt.Fprintf(&b, "**%s tried on a test copy, %s in total**\n\n",
+			plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
+	}
+	if m.Tool != "" && m.Tool != "command" {
 		fmt.Fprintf(&b, "Tool: %s\n\n", codeSpan(m.Tool))
 	}
 	if len(m.Slowest) > 0 {
@@ -552,7 +600,7 @@ func (r Run) migrationSection() string {
 				took = "under 1ms"
 			}
 			fmt.Fprintf(&b, "| %s | %s | %s |",
-				tableSpan(clip(strings.TrimSpace(st.SQL), 120)), took, cell(strings.Join(st.Rewrote, ", ")))
+				tableSpan(clip(strings.TrimSpace(st.SQL), 120)), took, cell(coverage.Names(st.Rewrote)))
 			if hasAdvice {
 				fmt.Fprintf(&b, " %s |", cell(st.Advice))
 			}

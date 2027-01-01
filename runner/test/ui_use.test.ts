@@ -67,6 +67,75 @@ test('a button nothing enables is found, unless the page says what it waits for'
   const [silent, says] = await Promise.all([on(CHOICES('')), on(CHOICES('<p>Tick at least three to continue.</p>'))]);
   assert.ok(silent.kinds.includes('never_enabled'), `${silent.kinds.join()} ${silent.missing}`); assert.ok(!says.kinds.includes('never_enabled'), says.kinds.join());
 });
+// A list, stars, an editor or a file that a page draws itself is answered as a person would.
+// The button that wakes up waited for it. One that already shows an answer, or was answered
+// and woke nothing, is no excuse for a button nothing enables.
+const PROJECT = (more: string, js = '', above = '') => `<h1>New project</h1>${above}<form onsubmit="event.preventDefault()"><label>Name <input id="n"></label>${more}<button id="b" disabled>Save</button></form><script>let c=0;const up=()=>{b.disabled=!(c&&n.value)};${js}</script>`;
+const WAKES = 'n.oninput=up;';
+const LIST = (shows: string) => `<div role="combobox" aria-label="Country" tabindex="0" onclick="l.hidden=false">${shows}</div><div id="l" role="listbox" hidden><div role="option" onclick="document.querySelector('[role=combobox]').textContent='Chile';l.hidden=true;c=1;up()">Chile</div></div>`;
+const STARS = '<div role="radiogroup" aria-label="Rating"><button type="button" role="radio" aria-label="1 star" onclick="c=1;up()">*</button></div>';
+const EDITOR = '<div contenteditable aria-label="Text" style="min-height:40px" oninput="c=1;up()"></div>';
+const LOGO = '<label>Drop your logo here <input type="file" accept="image/*" style="display:none" onchange="c=1;up()"></label>';
+test('a button that waits for something the page draws itself is named, and not called broken', { ...LIMIT, concurrency: true }, async (t) => {
+  const waits: [string, string, RegExp][] = [
+    ['a drawn list', LIST('Choose'), /\(a list the page draws itself\)/],
+    ['a button with a list that cannot be read', '<button type="button" aria-haspopup="listbox">Choose a team</button>', /\(a list the page draws itself\)/],
+    ['stars', STARS, /\(a choice the page draws itself\)/],
+    ['an editor', EDITOR, /\(an editor the page draws itself\)/],
+    ['a file', LOGO, /\(a file\)/],
+    ['a check that a person is there', '<iframe srcdoc="<p>I am not a robot</p>"></iframe><input type="hidden" name="cf-turnstile-response">', /\(a check that a person is there\)/],
+  ];
+  await Promise.all(waits.map(([name, more, says]) => t.test(name, LIMIT, async () => {
+    const r = await on(PROJECT(more, WAKES)); assert.ok(!r.kinds.includes('never_enabled'), r.details.join()); assert.match(r.missing, says); assert.match(r.missing, /is not filled in here/);
+    assert.doesNotMatch(r.missing, /Country|Choose a team|Rating|robot|Chile/, 'nothing the page wrote is repeated');
+  })));
+});
+test('a button nothing enables is broken, whatever else its page shows', { ...LIMIT, concurrency: true }, async (t) => {
+  const never: [string, string, string?][] = [
+    ['a drawn list that already shows a choice', '<button type="button" role="combobox" aria-expanded="false" aria-label="Role">Viewer</button>'],
+    ['a drawn list', LIST('Choose').replace('c=1;up()', '')], ['stars', STARS.replace('c=1;up()', '')], ['an editor', EDITOR.replace('c=1;up()', '')], ['a file', LOGO.replace('c=1;up()', '')],
+    ['a film in a frame', '<iframe srcdoc="<p>A film</p>"></iframe>'],
+    ['a rule for a password', '<label>Password <input type="password" autocomplete="new-password"></label><p>Use at least 8 characters, with letters and numbers.</p>'],
+    ['a bigger plan', '', '<p>Upgrade to add more colours.</p>'],
+  ];
+  await Promise.all(never.map(([name, more, above]) => t.test(name, LIMIT, async () => { const r = await on(PROJECT(more, '', above)); assert.ok(r.kinds.includes('never_enabled'), r.missing); })));
+});
+test('a button that waits for the right code says so, and is not called broken', LIMIT, async () => {
+  const join = (says: string) => on(`<h1>Join</h1><form onsubmit="event.preventDefault()"><label>Invitation code <input id="c" autocomplete="off"></label><button disabled>Join</button></form><p id="o" role="status"></p><script>c.oninput=()=>{o.textContent=c.value?${JSON.stringify(says).replace(/"/g, "'")}:''}</script>`);
+  const [says, silent, counts] = await Promise.all([join('That is not the code in the letter.'), join(''), join('16 of 100 characters')]);
+  assert.ok(!says.kinds.includes('never_enabled'), says.kinds.join()); assert.ok(silent.kinds.includes('never_enabled'), silent.kinds.join()); assert.ok(counts.kinds.includes('never_enabled'), counts.kinds.join());
+});
+
+// What was wrong may be taken away: a password, a code. The right answers beside it may
+// not, and neither may a text somebody wrote.
+test('a login that empties the password is ordinary, and one that empties the address as well is not', LIMIT, async () => {
+  const login = (empties: string) => on(`<h1>Log in</h1><form novalidate onsubmit="event.preventDefault();setTimeout(()=>{o.textContent='Incorrect email or password.';${empties}},40)"><label>Email <input id="e" type="email" autocomplete="email"></label><label>Password <input id="p" type="password" autocomplete="current-password"></label><button>Log in</button></form><p id="o" role="alert"></p>`);
+  const one = (field: string) => on(`<h1>Basket</h1><form onsubmit="event.preventDefault();o.textContent='That is not valid.';c.value=''"><label>Yours ${field}</label><button>Apply</button></form><p id="o" role="status"></p>`);
+  const [ordinary, both, coupon, letter] = await Promise.all([login("p.value=''"), login("p.value='';e.value=''"), one('<input id="c" autocomplete="off">'), one('<textarea id="c"></textarea>')]);
+  assert.deepEqual([ordinary, both, coupon, letter].map((r) => r.kinds.includes('lost_input')), [false, true, false, true], JSON.stringify([ordinary, both, coupon, letter].map((r) => r.kinds)));
+});
+
+// The box goes away with the wrong code, and another one has to be asked for.
+test('a page that takes the box away with a wrong code has not let anybody in', LIMIT, async () => {
+  const box = (says: string) => on(`<h1>Check it is you</h1><div id="step"><form onsubmit="event.preventDefault();step.innerHTML='<p role=status>${says}</p><button type=button onclick=location.reload()>Send another one</button>'"><label>Security code <input id="c" autocomplete="one-time-code" maxlength="6"></label><button>Verify</button></form></div>`);
+  const [wrong, gone, welcome, number] = await Promise.all([box('Wrong code.'), box('This code has expired.'), box('Good to see you again.'), box('Your number has been registered.')]);
+  assert.deepEqual([wrong, gone, welcome, number].map((r) => r.kinds.includes('code_not_checked')), [false, false, true, true], JSON.stringify([wrong.kinds, gone.kinds, welcome.kinds, number.kinds]));
+});
+
+test('the next page of a table that has one page is not a button nothing enables', LIMIT, async () => {
+  const r = await on(`<h1>Tags</h1><div><label>Find a tag <input type="search" autocomplete="off"></label><table><thead><tr><th>Tag</th></tr></thead><tbody><tr><td>blue</td></tr></tbody></table><button type="button" disabled>Previous page</button> <button type="button" disabled>Next page</button></div>`);
+  assert.ok(!r.kinds.includes('never_enabled'), r.details.join());
+  // The same word on the last step of what somebody fills in is a button like any other.
+  const step = await on('<h1>Your team</h1><div><label>Team name <input autocomplete="off"></label><button type="button" disabled>Next</button></div>');
+  assert.ok(step.kinds.includes('never_enabled'), `${step.kinds.join()} ${step.missing}`);
+});
+
+test('a button that waits for a name to be typed is not called broken', LIMIT, async () => {
+  const form = (field: string) => on(`<h1>Project</h1><form onsubmit="event.preventDefault()"><p>This cannot be taken back.</p>${field}<button disabled>Continue</button></form>`);
+  const [label, inside, silent] = await Promise.all([form('<label>Type acme to confirm <input autocomplete="off"></label>'), form('<input autocomplete="off" aria-label="Project" placeholder="Type acme to confirm">'), form('<label>Project <input autocomplete="off"></label>')]);
+  assert.deepEqual([label, inside, silent].map((r) => r.kinds.includes('never_enabled')), [false, false, true], JSON.stringify([label.kinds, inside.kinds, silent.kinds, silent.missing]));
+});
+
 test('a button that is gone, or enabled a moment later, is not one that stays disabled', LIMIT, async () => {
   const form = (rest: string) => `<h1>Runtimes</h1><form onsubmit="event.preventDefault();did('sent')"><label>Name <input id="n" required></label>${rest}</form>`;
   const [gone, late] = await Promise.all([
@@ -75,6 +144,28 @@ test('a button that is gone, or enabled a moment later, is not one that stays di
   ]);
   assert.ok(!gone.kinds.includes('never_enabled'), gone.kinds.join()); assert.match(gone.missing, /The form with "Register" on \/ could not be sent/);
   assert.ok(!late.kinds.includes('never_enabled'), late.kinds.join()); assert.deepEqual(late.touched, ['sent'], late.missing);
+});
+
+test('a rule for what is typed is the reason only when something that keeps it wakes the button', LIMIT, async () => {
+  const form = (js: string) => on(`<h1>Project</h1><form onsubmit="event.preventDefault()"><label>Project <input id="n" autocomplete="off"></label><p>Lowercase letters, digits and hyphens.</p><button id="b" disabled>Continue</button></form><script>${js}</script>`);
+  const [keeps, never] = await Promise.all([form('n.oninput=()=>{b.disabled=!/^[a-z0-9-]+$/.test(n.value)}'), form('')]);
+  assert.deepEqual([keeps, never].map((r) => r.kinds.includes('never_enabled')), [false, true], JSON.stringify([keeps.kinds, never.kinds, never.missing]));
+});
+
+// The page looked the address up before, or marks empty fields from the start. Neither is an
+// answer to what was sent.
+test('good news that speaks of an old link is no refusal, whatever the page asked before', LIMIT, async () => {
+  const says = 'Invitation sent. The earlier link has expired.';
+  const form = (field: string, js: string) => on(`<h1>Invite</h1><form id="f"><label>Name <input id="a" autocomplete="given-name" ${field}></label><label>Email <input id="e" type="email" autocomplete="email" ${field}></label><button>Invite</button></form><p id="o" role="status"></p><script>${js};f.onsubmit=async(x)=>{x.preventDefault();await fetch('/fine',{method:'POST',body:'x'});o.textContent='${says}';f.reset();f.dispatchEvent(new Event('input'))}</script>`, () => Promise.resolve(404));
+  const [asked, posted, marked] = await Promise.all([form('', "e.onchange=()=>fetch('/verify')"), form('', "e.onchange=()=>fetch('/verify',{method:'POST',body:'x'})"), form('aria-invalid="true"', "f.oninput=()=>{for(const i of [a,e])i.setAttribute('aria-invalid',String(!i.value))}")]);
+  assert.deepEqual([asked, posted, marked].map((r) => r.kinds.includes('lost_input')), [false, false, false], JSON.stringify([asked.details, posted.details, marked.details]));
+});
+
+// "Your email has been registered." is good news, and so is an empty form after it.
+test('a form that is empty after it was sent has lost nothing, and one the server refused has', LIMIT, async () => {
+  const form = (says: string, to: string) => on(`<h1>Newsletter</h1><form onsubmit="event.preventDefault();fetch('${to}',{method:'POST',body:'x'}).then(()=>{o.textContent=${JSON.stringify(says).replace(/"/g, "'")};this.reset()})"><label>First name <input autocomplete="given-name"></label><label>Email <input type="email" autocomplete="email"></label><button>Sign up</button></form><p id="o" role="status"></p>`, () => Promise.resolve(to === '/verify' ? 409 : 200));
+  const [email, scan, taken] = await Promise.all([form('Thank you. Your email has been registered.', '/fine'), form('Scan finished. We did not find any problems.', '/fine'), form('That address is already registered.', '/verify')]);
+  assert.deepEqual([email, scan, taken].map((r) => r.kinds.includes('lost_input')), [false, false, true], JSON.stringify([email.kinds, scan.kinds, taken.kinds]));
 });
 
 // On a busy computer the clock runs on while the page has no turn.
@@ -199,6 +290,19 @@ test('a form that opens with what was saved waits for something to change', LIMI
   const [name, tick, days, never] = await Promise.all([on(form('n.oninput=()=>{b.disabled=n.value==="Acme"}')), on(form('k.onchange=()=>{b.disabled=k.checked}')), on(form('d.oninput=()=>{b.disabled=d.value==="30"||!d.validity.valid}')), on(form(''))]);
   assert.deepEqual([name, tick, days, never].map((r) => r.kinds.includes('never_enabled')), [false, false, false, true], never.missing);
 });
+
+test('a form that waits for something to change is changed and sent, whatever its fields do meanwhile', LIMIT, async () => {
+  // What is wrong comes only after it was sent: the page is told no and shows nothing.
+  const form = (fields: string, script: string) => `<h1>Settings</h1><form id="s" onsubmit="event.preventDefault();fetch('/verify',{method:'POST',body:'x'})">${fields}<button id="b" disabled>Save</button></form><script>${script}</script>`;
+  const no = () => Promise.resolve(422);
+  const two = '<label>Name <input id="n" value="Acme"></label><label>Team <input id="t" value="North"></label>'; const both = 'b.disabled=n.value==="Acme"||t.value==="North"';
+  const [one, needsTwo, moves, never] = await Promise.all([
+    on(form(two, 's.oninput=()=>{b.disabled=n.value==="Acme"}'), no), on(form(two, `s.oninput=()=>{${both}}`), no),
+    on(form(two, `n.oninput=()=>{s.insertBefore(n.parentElement,b)};s.addEventListener('input',()=>{${both}})`), no), on(form(two, '')),
+  ]);
+  assert.deepEqual([one, needsTwo, moves, never].map((r) => ['silent_failure', 'never_enabled'].filter((k) => r.kinds.includes(k as never))), [['silent_failure'], ['silent_failure'], ['silent_failure'], ['never_enabled']], JSON.stringify([one, needsTwo, moves, never].map((r) => r.missing)));
+});
+
 // Each waits for a page that is slow on purpose, so they wait together.
 describe('a page that is only slow', { concurrency: 4 }, () => {
 test('a form that opens with what was saved is changed on a page that is busy past the short limit', LIMIT, async () => {
@@ -303,6 +407,19 @@ test('a field that shows a short name is given one', LIMIT, async () => {
   assert.deepEqual([shown.touched, shown.kinds.includes('never_enabled')], [['sent'], false], shown.missing);
   assert.deepEqual([date.touched, date.kinds.includes('never_enabled')], [[], true], date.missing);
 });
+// A busy computer holds a page that draws itself again for longer. The first time here is
+// such a moment, and only the shortest of three says what the page itself does.
+test('a few frames that a busy computer held on the screen once are no message', LIMIT, async () => {
+  // The first answer to each press of the check is slow to go, the later ones are not.
+  const flash = (all: boolean, more = '') => on(`<h1>Tests</h1><button onclick="${more}fetch('/verify',{method:'POST',body:'x'}).then((r)=>{o.textContent='No saved tests of this kind';setTimeout(()=>{o.textContent='Three tests'},r.status===200?15:400)})">Exploration</button><p id="o"></p><p id="q"></p>`, (_, turn) => Promise.resolve(all || turn === 1 ? 201 : 200));
+  // Beside the flash, and after it, stands something that really goes too soon.
+  // The last is held for longer the second time, and its first time is the true one.
+  const longer = on(`<h1>Tests</h1><button onclick="fetch('/verify',{method:'POST',body:'x'}).then((r)=>{o.textContent='Your workload was saved today';setTimeout(()=>{o.textContent=''},r.status===200?1100:400)})">Exploration</button><p id="o"></p>`, (_, turn) => Promise.resolve(turn === 1 ? 201 : 200));
+  const [once, always, both, late] = await Promise.all([flash(false), flash(true), flash(false, "setTimeout(()=>{q.textContent='Your workload was saved for tonight';setTimeout(()=>{q.textContent=''},450)},300);"), longer]);
+  const said = (r: typeof once) => r.details.filter((d) => d.startsWith('message_too_brief')).map((d) => /"([^"]*)"/.exec(d)![1]);
+  assert.deepEqual([said(once), said(always), said(both), said(late)], [[], ['No saved tests of this kind'], ['Your workload was saved for tonight'], ['Your workload was saved today']]);
+});
+
 test('the name of a person is not typed where an address goes', LIMIT, async () => {
   const form = (field: string) => on(`<h1>Invoices</h1><form id="f" novalidate onsubmit="event.preventDefault();const bad=!n.validity.valid;n.setAttribute('aria-invalid',bad);o.textContent=bad?'That is not valid.':'Saved.'"><label>${field}</label><button>Save</button></form><p id="o" role="status"></p>`);
   const [mail, name] = await Promise.all([form('Email address <input id="n" type="email" placeholder="accounts@yourcompany.com">'), form('Full name <input id="n" pattern="[A-Za-z ]+">')]);
@@ -314,6 +431,14 @@ test('a message that goes too soon, and a page that only drew itself again', LIM
   const [soon, redrawn, fair] = await Promise.all([shown(400), shown(15), shown(9_000)]);
   assert.ok(soon.kinds.includes('message_too_brief'), soon.kinds.join());
   assert.ok(!redrawn.kinds.includes('message_too_brief'), redrawn.kinds.join()); assert.ok(!fair.kinds.includes('message_too_brief'), fair.kinds.join());
+});
+
+// A list says it is empty, loads, and says so again: what stays can be read.
+test('a message that is there again at the end is not too short, and one that comes twice and goes is', LIMIT, async () => {
+  const list = (end: string) => on(`<h1>Tests</h1><button onclick="const say=(t,ms)=>setTimeout(()=>{o.textContent=t},ms);say('No saved tests of the kind: Scenario',0);say('',160);say('No saved tests of the kind: Scenario',500);${end}">Scenario</button><p id="o"></p>`);
+  const [stays, goes] = await Promise.all([list(''), list("say('',700)")]);
+  assert.ok(!stays.kinds.includes('message_too_brief'), stays.kinds.join());
+  assert.ok(goes.kinds.includes('message_too_brief'), goes.kinds.join());
 });
 
 // The menu names its parts again a moment after it is opened, as one that is

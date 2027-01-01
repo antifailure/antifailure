@@ -3,6 +3,7 @@ package fault
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -89,43 +90,83 @@ func (i *Injector) processKill(ctx context.Context, c Container, f Fault) (strin
 // starts the container again.
 func (i *Injector) containerKill(ctx context.Context, c Container, f Fault) (string, func(context.Context) error, error) {
 	sig := signalOf(f)
+	ports := i.loopbackPorts(ctx, c)
 	if _, err := i.cli.ContainerKill(ctx, c.ID, client.ContainerKillOptions{Signal: sig}); err != nil {
 		return "", nil, codedExec(f, c, err.Error())
 	}
+	undo := i.startUndo(ctx, c, ports)
 	evidence := fmt.Sprintf("sent SIG%s to the main process of %s", strings.ToUpper(sig), name(c))
 	if state, err := i.inspect(ctx, c.ID); err == nil && state.State != nil {
 		evidence += fmt.Sprintf("; the container is %s with exit code %d",
 			state.State.Status, state.State.ExitCode)
 	}
-	return evidence, i.startUndo(c), nil
+	return evidence, undo, nil
 }
 
 // containerStop asks the container to stop, which is SIGTERM followed by
 // SIGKILL after a grace period. The undo starts it again.
 func (i *Injector) containerStop(ctx context.Context, c Container, f Fault) (string, func(context.Context) error, error) {
+	ports := i.loopbackPorts(ctx, c)
 	if _, err := i.cli.ContainerStop(ctx, c.ID, client.ContainerStopOptions{}); err != nil {
 		return "", nil, codedExec(f, c, err.Error())
 	}
+	undo := i.startUndo(ctx, c, ports)
 	evidence := fmt.Sprintf("stopped %s, which is SIGTERM and then SIGKILL", name(c))
 	if state, err := i.inspect(ctx, c.ID); err == nil && state.State != nil {
 		evidence += fmt.Sprintf("; the container is %s with exit code %d",
 			state.State.Status, state.State.ExitCode)
 	}
-	return evidence, i.startUndo(c), nil
+	return evidence, undo, nil
 }
 
 // startUndo starts a container again, and treats one that is already running
-// as done.
-func (i *Injector) startUndo(c Container) func(context.Context) error {
+// as done. Until then its ports are held, so that nobody else takes them.
+func (i *Injector) startUndo(ctx context.Context, c Container, ports []netip.AddrPort) func(context.Context) error {
+	release := dockerutil.HoldPorts(ctx, ports...)
 	return func(ctx context.Context) error {
+		// First, on every way out of here. Docker needs the ports itself.
+		release()
 		if i.running(ctx, c.ID) {
-			return nil
+			return i.startAgain(ctx, c, dockerutil.BackOnNetworks)
 		}
-		if err := dockerutil.StartAgain(ctx, i.cli, c.ID); err != nil {
+		if err := i.startAgain(ctx, c, dockerutil.StartAgain); err != nil {
 			return fmt.Errorf("fault: starting %s again: %w", name(c), err)
 		}
 		return nil
 	}
+}
+
+// startAgain makes one try, and remembers the networks for the next one if it fails. A
+// container that runs already can be the work of a try that did not put it back on them.
+func (i *Injector) startAgain(ctx context.Context, c Container,
+	try func(context.Context, dockerutil.ContainerStarter, string, dockerutil.Networks) error,
+) error {
+	had, _ := i.networks.LoadOrStore(c.ID, dockerutil.Networks{})
+	if err := try(ctx, i.cli, c.ID, had.(dockerutil.Networks)); err != nil {
+		return err
+	}
+	i.networks.Delete(c.ID)
+	return nil
+}
+
+// loopbackPorts are the ports a container needs when it starts again. It is asked
+// before the stop, because on a busy machine the answer takes seconds. Docker
+// starts a container with a restart policy by itself, so those are left alone.
+func (i *Injector) loopbackPorts(ctx context.Context, c Container) (ports []netip.AddrPort) {
+	state, err := i.inspect(ctx, c.ID)
+	if err != nil || state.HostConfig == nil ||
+		!state.HostConfig.RestartPolicy.IsNone() && state.HostConfig.RestartPolicy.Name != "" {
+		return nil
+	}
+	for _, bindings := range state.HostConfig.PortBindings {
+		for _, b := range bindings {
+			port, err := strconv.ParseUint(b.HostPort, 10, 16)
+			if err == nil && port > 0 && b.HostIP.IsLoopback() {
+				ports = append(ports, netip.AddrPortFrom(b.HostIP, uint16(port)))
+			}
+		}
+	}
+	return ports
 }
 
 // containerPause freezes every process in the container. The undo thaws it.

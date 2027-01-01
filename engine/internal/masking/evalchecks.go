@@ -51,10 +51,8 @@ func evaluateTransform(ctx context.Context, p CheckProber, a Assignment, t Table
 		if !ok {
 			return nil, fmt.Errorf("transform %q does not exist", transform)
 		}
-		col := Column{
-			Schema: a.Table.Schema, Table: a.Table.Name, Name: a.Column.Name,
-			Link: transform, keepKeys: a.KeepKeys, json: holdsJSON(a.Column),
-		}
+		col := (*Keys)(nil).Column(a.Table, a)
+		col.Link = transform
 		return tf.Apply(key, col, in)
 	}
 
@@ -69,6 +67,14 @@ func evaluateTransform(ctx context.Context, p CheckProber, a Assignment, t Table
 		fallback = out
 	}
 
+	evaluate := func(checks []Check, outputs []*string, example bool) (CheckResult, error) {
+		res, err := p.Evaluate(ctx, t, c, checks, outputs, example)
+		// The sampled rows could all be exempt from the check.
+		if fallback != nil && res.partial && err == nil {
+			return CheckResult{}, &UnprovableError{Reason: "the check was not tried on every row"}
+		}
+		return res, err
+	}
 	var result CheckResult
 	if len(single) > 0 {
 		outputs, err := sampleOutputsWithInputs(transform, a, inputs, key)
@@ -78,7 +84,7 @@ func evaluateTransform(ctx context.Context, p CheckProber, a Assignment, t Table
 		if fallback != nil {
 			outputs = append(outputs, fallback)
 		}
-		result, err = p.Evaluate(ctx, t, c, single, outputs, wantExample)
+		result, err = evaluate(single, outputs, wantExample)
 		if err != nil || !result.OK || len(multi) == 0 {
 			return result, err
 		}
@@ -87,7 +93,7 @@ func evaluateTransform(ctx context.Context, p CheckProber, a Assignment, t Table
 	// The fallback has no source row. Try it against the sampled rows
 	// before pairing the actual replacements with their own rows.
 	if fallback != nil {
-		res, err := p.Evaluate(ctx, t, c, multi, []*string{fallback}, false)
+		res, err := evaluate(multi, []*string{fallback}, false)
 		if err != nil || !res.OK {
 			return res, err
 		}

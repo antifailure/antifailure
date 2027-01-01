@@ -41,7 +41,7 @@ func DraftRules(tables []Table, assignments []Assignment) []Rule {
 		// Skip drafted placeholders for platform tables. A user rule with
 		// this Why would outrank the preset and built in rules when production
 		// rows reach the table, so the placeholder must not be written.
-		if a.Why == platformTableWhy || a.vocabulary {
+		if a.Why == platformTableWhy || a.vocabulary || a.codePrefix != "" || a.checkWidth {
 			continue
 		}
 		// A default child of a column this draft rewrites is left to the planner,
@@ -243,11 +243,9 @@ func RulesFile(rules []Rule, source string, tables, columns int) string {
 	b.WriteString("# Written by 'af mask init' from ")
 	b.WriteString(source)
 	fmt.Fprintf(&b, ", %d tables and %d columns.\n", tables, columns)
-	b.WriteString("# One rule per column that carries something about a person, and one per\n")
-	b.WriteString("# column nothing recognised, which is emptied until somebody says otherwise.\n")
-	b.WriteString("# Each rule says why. Edit freely, and 'af mask plan' shows the result column\n")
-	b.WriteString("# by column. A column added later that no rule names is emptied by default and\n")
-	b.WriteString("# listed by the plan, so this file cannot go stale silently.\n")
+	b.WriteString("# Run 'af mask plan' to see what happens to each column. A decision based\n")
+	b.WriteString("# on ordinary words or standard codes stays out of this file so that\n")
+	b.WriteString("# Antifailure checks the values again on each copy.\n")
 	b.WriteString("#\n")
 	b.WriteString("# Numbers, times and identifiers are not listed: nothing is done to them.\n")
 	b.WriteString("\n")

@@ -78,7 +78,6 @@ export {
   connectionSecrets,
   consumeLoginState,
   enabledConnections,
-  memberByEmail,
   rememberAssertion,
   routeForDomain,
   saveLoginState,

@@ -17,7 +17,7 @@ func TestShapeFullCycle(t *testing.T) {
 		for range size {
 			require.False(t, seen[value], start)
 			seen[value] = true
-			value = remapShape(key, value)
+			value = remapShape(key, value, 0)
 		}
 		require.Equal(t, start, value)
 	}

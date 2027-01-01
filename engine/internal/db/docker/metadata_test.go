@@ -3,6 +3,7 @@ package docker_test
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,7 +44,8 @@ func TestGoldenMetadata_SurvivesARoundTrip(t *testing.T) {
 
 	const rules = "abc123def456"
 	const prov = "gp1-metadata-round-trip"
-	const attestation = `{"report":{"columns":84},"golden":"x","signature":"sig"}`
+	// Longer than one line of a commit may be, as it is with a few thousand columns.
+	attestation := `{"report":{"columns":84,"applied":"` + strings.Repeat("rule ", 60000) + `"},"golden":"x","signature":"sig"}`
 
 	gv, err := p.RefreshGolden(ctx, provider.GoldenSpec{
 		Version: 17, RulesHash: rules, Provenance: prov,

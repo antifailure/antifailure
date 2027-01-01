@@ -1,0 +1,38 @@
+{
+ "hash": "d1e0343d50f56605",
+ "ran": "2027-01-01",
+ "names": {
+  "42803": "grouping_error",
+  "42P20": "windowing_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  aggregate function calls cannot contain window function calls\nLINE 1: SELECT customer, avg(ordered_on - lag(ordered_on) OVER (PART...\n                                          ^",
+    "code": "42803",
+    "from": "check_agg_arguments_walker, parse_agg.c"
+   },
+   {
+    "out": " customer |         avg         \n----------+---------------------\n Ada      | 15.0000000000000000\n Grace    |                    \n(2 rows)"
+   },
+   {
+    "out": "ERROR:  window function calls cannot be nested\nLINE 1: SELECT id, sum(CASE WHEN ordered_on - lag(ordered_on) OVER (...\n                                              ^",
+    "code": "42P20",
+    "from": "transformWindowFuncCall, parse_agg.c"
+   },
+   {
+    "out": " id | visit \n----+-------\n  1 |     0\n  2 |     0\n  3 |     1\n(3 rows)"
+   }
+  ]
+ }
+}

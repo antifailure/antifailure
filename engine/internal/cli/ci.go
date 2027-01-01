@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/egress"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/redact"
@@ -364,6 +366,7 @@ func exploreConfigured(
 	}
 	if observed != nil {
 		into.Results = observed.Explorations
+		into.VisitorOnly = slices.Contains(observed.Notes, report.VisitorLimit)
 	}
 }
 
@@ -400,6 +403,13 @@ func accessProbeConfigured(
 		})
 	}
 	observed, err := x.AccessProbe(ctx, opts)
+	if aferrors.Is(err, personas.ErrNoUsersTable) {
+		// Somebody wrote this check, so it is not a normal limit.
+		run.AccessProbe = &report.Exploration{Unavailable: report.NoUsersTable}
+		run.VisitorsOnly()
+		unfinished(report.NoUsersTable)
+		return
+	}
 	if err != nil {
 		unfinished(err.Error())
 		return
@@ -453,6 +463,12 @@ func shouldRunLoad(m *schema.Manifest, forced bool) bool {
 // this a pipeline keeps and "1" tells it nothing.
 func ciExit(run report.Run) error {
 	if run.Verdict() != report.VerdictFail {
+		// An unconfirmed resource code cannot turn a failure into exit zero.
+		for _, f := range run.Findings {
+			if f.NotChecked && insights.InterruptionFor(f.Title) == insights.UnconfirmedResource {
+				return silent(gateError(f))
+			}
+		}
 		return nil
 	}
 	if run.InvariantsViolated() > 0 {
@@ -784,14 +800,24 @@ func branchName(e *Env, override string) string {
 	if override != "" {
 		return override
 	}
-	// The head ref in a pull request, because HEAD is a detached merge commit
+	// The head of a pull request first, because HEAD is a merge commit on no branch
 	// there and reporting that helps nobody.
 	if ref := e.Getenv("GITHUB_HEAD_REF"); ref != "" {
 		return ref
 	}
+	// GitHub Actions also names a branch for a schedule or a merge queue. There the
+	// report goes by what git says.
+	job := codehost.Read(e.Getenv)
+	named := job.Head != "" && job.System != codehost.GitHubActions
+	if named && job.ForPullRequest() {
+		return job.Head
+	}
 	branch, err := currentBranch(e.WorkDir)
 	if err != nil {
 		return "unknown" // for the report of a run that was refused for it
+	}
+	if named && branch == codehost.NoBranch {
+		return job.Head
 	}
 	return branch
 }
@@ -800,8 +826,9 @@ func commitSHA(e *Env) string {
 	if head := pullRequestHead(e); head != "" {
 		return head
 	}
-	if sha := e.Getenv("GITHUB_SHA"); sha != "" {
-		return sha
+	job := codehost.Read(e.Getenv)
+	if job.Commit != "" && (job.System == codehost.GitHubActions || holdsCommit(e, job.Commit)) {
+		return job.Commit
 	}
 	out, err := projectgit.Output(context.Background(), e.WorkDir, "rev-parse", "HEAD")
 	if err != nil {

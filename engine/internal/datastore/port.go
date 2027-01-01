@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	dockerclient "github.com/moby/moby/client"
 )
@@ -61,4 +62,38 @@ func PublishedPort(
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+type remover interface {
+	inspector
+	ContainerRemove(context.Context, string, dockerclient.ContainerRemoveOptions) (dockerclient.ContainerRemoveResult, error)
+}
+
+// RemoveUnstarted removes a container that this run made and could not start. Another
+// af finds it by its name meanwhile, and starts it when its port is free again. Then it
+// is a server in use, and other says so. That is why the removal is not forced: Docker
+// refuses to remove a container that runs, and no start comes between its look and its
+// removal. One that ran and has stopped again would be removed, with the copies in it,
+// so this looks first whether it ever ran.
+func RemoveUnstarted(ctx context.Context, cli remover, id string) (other bool, err error) {
+	insp, err := cli.ContainerInspect(ctx, id, dockerclient.ContainerInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if st := insp.Container.State; st != nil {
+		if at, err := time.Parse(time.RFC3339Nano, st.StartedAt); err == nil && !at.IsZero() {
+			return true, nil
+		}
+	}
+	_, err = cli.ContainerRemove(ctx, id, dockerclient.ContainerRemoveOptions{RemoveVolumes: true})
+	switch {
+	case err == nil, cerrdefs.IsNotFound(err):
+		return false, nil
+	case cerrdefs.IsConflict(err):
+		return true, nil
+	}
+	return false, err
 }

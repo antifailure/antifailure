@@ -1,0 +1,35 @@
+{
+ "hash": "af6720acbbb9e4a8",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2\nALTER TABLE\nCREATE ROLE\nCREATE POLICY\nGRANT"
+   },
+   {
+    "out": "SET\nSET\nERROR:  query would be affected by row-level security policy for table \"notes\"",
+    "code": "42501",
+    "from": "check_enable_rls, rls.c"
+   },
+   {
+    "out": "SET\n id | owner \n----+-------\n  1 | ada\n(1 row)"
+   },
+   {
+    "out": "RESET\nCREATE ROLE\nGRANT\nSET\nSET\n id | owner \n----+-------\n  1 | ada\n  2 | grace\n(2 rows)"
+   },
+   {
+    "out": "RESET\n relname | relrowsecurity | relforcerowsecurity \n---------+----------------+---------------------\n notes   | t              | f\n(1 row)"
+   }
+  ]
+ }
+}

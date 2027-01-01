@@ -396,27 +396,6 @@ export async function sweepOrg(
 // Membership
 // ---------------------------------------------------------------------------
 
-export interface Member {
-  userId: string
-  role: Role
-  source: string
-}
-
-export async function memberByEmail(
-  pool: Pool,
-  orgId: string,
-  email: string,
-): Promise<Member | null> {
-  const rows = await pool.withTenant({ orgId }, async (db) =>
-    db.execute<{ user_id: string; role: Role; source: string }>(sql`
-      SELECT m.user_id, m.role, m.source
-      FROM members m JOIN users u ON u.id = m.user_id
-      WHERE m.org_id = ${orgId} AND lower(u.email) = ${email.toLowerCase()}`),
-  )
-  const row = rows[0]
-  return row ? { userId: row.user_id, role: row.role, source: row.source } : null
-}
-
 export async function seatsUsed(pool: Pool, orgId: string): Promise<number> {
   const rows = await pool.withTenant({ orgId }, async (db) =>
     db.execute<{ n: string }>(sql`SELECT count(*) AS n FROM members WHERE org_id = ${orgId}`),

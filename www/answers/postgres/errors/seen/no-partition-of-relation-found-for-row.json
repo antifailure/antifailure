@@ -1,0 +1,43 @@
+{
+ "hash": "a5b4eb12332dab82",
+ "ran": "2027-01-01",
+ "names": {
+  "23514": "check_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  no partition of relation \"events\" found for row\nDETAIL:  Partition key of the failing row contains (day) = (2026-01-31).",
+    "code": "23514",
+    "from": "ExecFindPartition, execPartition.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "    relname     |                      takes                       \n----------------+--------------------------------------------------\n events_2026_01 | FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\n   stored_in    | id |    day     \n----------------+----+------------\n events_2026_01 |  1 | 2026-01-31\n events_other   |  2 | 2026-02-15\n(2 rows)"
+   },
+   {
+    "out": " count \n-------\n     1\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nERROR:  no partition of relation \"visits\" found for row\nDETAIL:  Partition key of the failing row contains (day) = (null).",
+    "code": "23514",
+    "from": "ExecFindPartition, execPartition.c"
+   }
+  ]
+ }
+}

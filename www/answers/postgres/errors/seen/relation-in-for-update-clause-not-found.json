@@ -1,0 +1,46 @@
+{
+ "hash": "08202abf22b4154e",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error",
+  "42P01": "undefined_table"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  relation \"orders\" in FOR UPDATE clause not found in FROM clause\nLINE 1: ...IN customers c ON c.id = o.customer_id FOR UPDATE OF orders;\n                                                                ^",
+    "code": "42P01",
+    "from": "transformLockingClause, analyze.c"
+   },
+   {
+    "out": " id | name \n----+------\n 10 | Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  FOR UPDATE must specify unqualified relation names\nLINE 1: SELECT orders.id FROM public.orders FOR UPDATE OF public.ord...\n                                                          ^",
+    "code": "42601",
+    "from": "transformLockingClause, analyze.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   },
+   {
+    "out": "ERROR:  relation \"orders\" in FOR UPDATE clause not found in FROM clause\nLINE 1: ...ders WHERE status = 'open') AS waiting FOR UPDATE OF orders;\n                                                                ^",
+    "code": "42P01",
+    "from": "transformLockingClause, analyze.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   }
+  ]
+ }
+}

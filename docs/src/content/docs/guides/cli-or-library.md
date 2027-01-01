@@ -103,7 +103,7 @@ Each check ends in one of three verdicts:
 | --- | --- | --- |
 | `pass` | The command exited with its `expect_exit`, which is `0` unless set. | No. |
 | `fail` | The command exited with another status, or it ran past its `timeout`. | Yes. The run fails with AF-AGT-026, exit code 8. |
-| `blocked` | The command could not start, so nothing was learned about the change. | No. It is reported, and it counts for nothing either way. |
+| `blocked` | The command could not run, because it is not installed, ran no tests, or ends by saying it could not reach Docker while `af` could not reach it either. Nothing was learned about the change. | It is no failure of the change, and it is no pass. The run fails with AF-AGT-007 unless `policy.unevaluated` is `warn` or `ignore`. If every check is blocked and there are no `workflows`, `policy.workflows_unverified` has to be `warn` or `ignore` too. |
 
 `policy.check_failed` decides what a `fail` does to the pull request. It
 defaults to `fail`. Set it to `warn` to record a failing check without blocking
@@ -215,8 +215,8 @@ A result answered from a record is always shown as cached with when it ran.
 
 Reads are on by default on your own machine. They are off in CI, and when the run
 judges a pull request. CI is any of the usual markers, such as `CI`, `GITHUB_ACTIONS`
-or `GITLAB_CI`, and a pull request is a run with `GITHUB_BASE_REF` set or a
-`pull_request` event. Writes happen everywhere, so the next run on a branch can use
+or `GITLAB_CI`, and a pull request is a run whose CI system names the branch it
+goes to, or a `pull_request` event. Writes happen everywhere, so the next run on a branch can use
 them. Set `AF_CHECK_CACHE=1` to turn reads on explicitly, including in CI. Only do
 that where the checks run code you trust. A check that runs as the same user can read
 the signing key, and then it can forge a pass. Set `AF_CHECK_CACHE=0` to turn reads
@@ -246,8 +246,8 @@ and a linter run over source. Leave them off anything else.
 **`check could not start: command not found`**
 
 The program named in `command` is not on the `PATH` of the machine running
-`af ci`. The check is `blocked`, which means it counts for nothing. Install the
-program, or give its full path. A check runs the program directly, so `npm`
+`af ci`. The check is `blocked`, which means it says nothing about the change.
+Install the program, or give its full path. A check runs the program directly, so `npm`
 must be installed for a Node check, and `go` for a Go one.
 
 **`inputs matched no files`**

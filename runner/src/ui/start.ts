@@ -8,6 +8,7 @@
 //
 // A home page that a change has broken looks the same from outside. It is told apart by
 // what the project says: a workflow that starts there, or a page there in the code.
+import { SIGNS_OUT } from '../names.ts';
 import { reduceURL } from '../observe.ts';
 import { NotOpened } from './limit.ts';
 import { UI_KINDS, type OpenedPage, type UIObservation } from './types.ts';
@@ -42,7 +43,8 @@ const list = (all: readonly string[]) => (all.length < 2 ? all.join('') : `${all
 
 /** begin decides where to start. ask opens an address, workflows are the addresses the
  *  project's workflows start from, and home says that the code has a page at the first
- *  address, or had one before the change. listed are the pages found in the code. */
+ *  address, or had one before the change. listed are the pages found in the code. One that
+ *  signs out by being opened is not asked: it would end the session everything here uses. */
 export async function begin(ask: (url: string) => Promise<Answer>, starts: readonly string[], workflows: readonly string[], home: boolean, listed: readonly string[] = []): Promise<Beginning> {
   const nothing = { observations: [], missing: [] };
   const first = await ask(starts[0]!);
@@ -68,7 +70,9 @@ export async function begin(ask: (url: string) => Promise<Answer>, starts: reado
   const pages: string[] = []; const data: Answer[] = []; const silent: string[] = [];
   // An address that was never asked, because no tab opened for it, has not failed to answer.
   const mute = (url: string, e: unknown) => (e instanceof NotOpened ? `${at(url)} was not asked, because ${e.message}` : `${at(url)} did not answer`);
+  const ends = (url: string) => `${at(url)} signs out by being opened`;
   for (const url of others) {
+    if (SIGNS_OUT.test(url)) { silent.push(ends(url)); continue; }
     const a = await ask(url).catch((e: unknown) => mute(url, e));
     if (typeof a === 'string') silent.push(a);
     // An error is not an answer with data. It says nothing about what is there otherwise.
@@ -81,6 +85,7 @@ export async function begin(ask: (url: string) => Promise<Answer>, starts: reado
   const shut = listed.map(plain).filter(valued); const unlike: string[] = [];
   for (const url of new Set(listed.map(plain).filter((u) => !valued(u) && !same(u, first.url) && !others.includes(u)))) {
     if (pages.length > 0) break;
+    if (SIGNS_OUT.test(url)) { unlike.push(ends(url)); continue; }
     const a = await ask(url).catch((e: unknown) => mute(url, e));
     if (typeof a !== 'string' && page(a) && !refused(a)) pages.push(url);
     else unlike.push(typeof a === 'string' ? a : `${at(url)} answers ${a.status}${page(a) ? '' : ` with ${a.type}`}`);

@@ -18,8 +18,7 @@ one.
 ## Turning it on
 
 Storage is off for every organization until somebody turns it on. An owner or
-an administrator does that in the console, under **Settings**, **Artifact
-storage**, and chooses how many days to keep each file, from 1 to 365. The
+an administrator does that in the console, under **Settings**, **Recordings**, and chooses how many days to keep each file, from 1 to 365. The
 default is 30. Every change is written to the audit log with the value it
 replaced.
 
@@ -114,15 +113,20 @@ and leaves the files that are already kept until they expire.
 
 ## Limits
 
-An organization keeps at most 256 MiB of recordings. Recordings of workflows
+With a directory, each organization gets the space on its plan. Free has 1 GB,
+Team has 50 GB and Enterprise has 1000 GB. Each GB here is 1024 MiB. A grant
+can change that allowance. With Postgres the smaller of that allowance and
+256 MiB applies. An operator can set a fixed limit for everyone with
+`AF_ARTIFACT_ORG_QUOTA_MIB` on either store. Settings shows the limit in use
+and counts recordings in both stores together.
+
+Recordings of workflows
 that passed may take half of that, so that there is room for the ones that fail.
 An upload that would go past either is refused, and the report says how much is
 held and how many files stayed on the machine. Nothing is deleted to make room.
 Space comes back as kept files expire. The check and the write happen under one lock
 per organization, so uploads from several runs at once cannot together keep
-more than the quota. A self-hosted installation can change the quota with
-`AF_ARTIFACT_ORG_QUOTA_MIB`; see the
-[control plane reference](/docs/reference/control-plane).
+more than the quota.
 
 One control plane process holds at most 128 MiB of uploads in memory at once.
 One organization may hold at most 64 MiB of that, in at most two uploads, and
@@ -138,18 +142,22 @@ a row the engine stops and leaves the rest on the machine.
 
 ## Where they are stored
 
-In the control plane's Postgres database, in one megabyte chunks in the
-`artifact_chunks` table. That has two consequences for a self-hosted
-installation. A database backup includes the recordings, so plan backup storage
-for up to 256 MiB per organization that turns this on, or for whatever
-`AF_ARTIFACT_ORG_QUOTA_MIB` sets. Restoring a backup also
-restores the recordings it held.
+By default the control plane keeps recordings in Postgres, in one megabyte
+pieces in `artifact_chunks`. A database backup includes these recordings.
 
-Each artifact row names the backend that holds its bytes, and the control plane
-reads and writes through a store interface chosen by that name. Postgres is the
-only backend today. An object store such as Azure Blob Storage can be added as a
-second backend without moving the files already stored, because each row keeps
-the name of the backend that holds it.
+To keep new recordings in files, set `AF_ARTIFACT_DIR` to the absolute path
+of a dedicated directory. Mount the same share on every replica before
+startup. An empty directory gets a marker named `.antifailure-recordings`.
+The control plane refuses a nonempty directory without it. If the marker
+disappears, the control plane can tell a missing mount from a missing file.
+
+Old recordings stay in Postgres and remain available until they expire.
+Keep the share mounted and configured while it holds recordings. Deleting
+an organization removes its files and its database rows. If the share is
+unavailable, deletion waits for it and retries. Back up the
+directory separately, including its marker. A share backup keeps deleted
+recordings until the backup expires. See the
+[control plane reference](/docs/reference/control-plane).
 
 ## What this does not do
 

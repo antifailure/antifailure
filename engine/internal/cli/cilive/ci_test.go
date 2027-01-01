@@ -18,7 +18,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/cli"
 	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
-	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/testutil/owncomputer"
 )
 
 // Every test here is one run of the whole of af ci, and it looks at as much as one run
@@ -44,21 +44,27 @@ const (
 	lost      = "public.orders lost 2 records (5 before, 3 after)"
 	clean     = "No lost record was found in"
 	ownLosses = "public.visits, because the version before this change loses as many there by itself"
+	// Antifailure empties this table at every start, and the app signs people in after that.
+	// A version that signs fewer in has lost nobody's records.
+	signsIn = "psql -q \"$DATABASE_URL\" -c 'CREATE TABLE IF NOT EXISTS logins(token text)' -c \"INSERT INTO logins VALUES ('s')\"\n" +
+		"(while [ \"$(psql -tAc 'SELECT count(*) FROM logins' \"$DATABASE_URL\")\" != 0 ]; do sleep 0.2; done\n" +
+		"psql -q \"$DATABASE_URL\" -c \"INSERT INTO logins SELECT 's' || n FROM generate_series(1, 5) n\") &\n"
+	emptied = "lost records in public.logins, because Antifailure removes real people's sessions and what belongs to them at every start"
 )
 
 // One worker calls a host in both versions, so the call is older than the change. One
 // calls another host since the change. And one loses records in its start script, where
 // no file looks like a migration, so only the databases can tell.
 func TestCI_NewCallsAndALossInAStartScript(t *testing.T) {
-	worker, service := runsSQL+answers+stays, func(name string) string {
+	worker, service := runsSQL+signsIn+answers+stays, func(name string) string {
 		return strings.Replace(script(name), "kind: worker", "kind: web\n    port: 8080", 1)
 	}
 	r := onChange(t, files{
-		"antifailure.yaml": project("calls-live", service("worker"), service("steady"), service("moved")),
+		"antifailure.yaml": project("calls-live", service("worker"), service("steady"), service("moved")) + "auth:\n  sessions: [logins]\n",
 		"worker.sh":        worker, "1.sql": tables, "2.sql": noSQL,
 		"steady.sh": answers + calls("old.corp"), "moved.sh": answers + calls("old.corp"),
 	}, files{
-		"worker.sh": strings.Replace(worker, answers, "psql -q \"$DATABASE_URL\" -c 'DELETE FROM orders WHERE id > 3'\n"+answers, 1),
+		"worker.sh": strings.NewReplacer(answers, "psql -q \"$DATABASE_URL\" -c 'DELETE FROM orders WHERE id > 3'\n"+answers, "(1, 5) n\"", "(1, 2) n\"").Replace(worker),
 		"steady.sh": answers + calls("old.corp") + newLine, "moved.sh": answers + calls("new.corp"),
 	})
 	require.Equal(t, []string{"fail new.corp", "warn old.corp"}, r.found("egress_surprise"), r.out)
@@ -68,6 +74,7 @@ func TestCI_NewCallsAndALossInAStartScript(t *testing.T) {
 	require.Equal(t, []string{"migration_record_loss fail"}, r.records(), r.out)
 	require.Contains(t, r.detail("migration_record_loss", "public.orders"), lost)
 	require.Contains(t, r.out, ownLosses)
+	require.Contains(t, r.out, emptied)
 	require.NotContains(t, r.out, clean)
 	require.NotContains(t, r.out, "Did you mean to?")
 	r.copies(t, true, 1)
@@ -277,9 +284,7 @@ func onChange(t *testing.T, base, edits files) result {
 	if _, err := exec.LookPath("node"); err != nil && os.Getenv("AF_REQUIRE_RUNNER") == "" {
 		t.Skip("skipped: node is not on PATH; set AF_REQUIRE_RUNNER to make this a failure")
 	}
-	// The run is on somebody's own computer, also when a CI job runs the test.
-	markers := map[string]bool{}
-	env.InCI(func(k string) string { markers[k] = true; return "" })
+	owncomputer.Use(t)
 	dir := t.TempDir()
 	put := func(all files) {
 		for name, body := range all {
@@ -294,13 +299,7 @@ func onChange(t *testing.T, base, edits files) result {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 		defer cancel()
 		var out cilive.Buffer
-		code := cli.Execute(ctx, args, cli.Options{Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""), Clock: clock.New(), WorkDir: dir,
-			Getenv: func(name string) string {
-				if markers[name] {
-					return ""
-				}
-				return os.Getenv(name)
-			}})
+		code := cli.Execute(ctx, args, cli.Options{Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""), Clock: clock.New(), WorkDir: dir})
 		return code, out.String()
 	}
 	t.Cleanup(func() {

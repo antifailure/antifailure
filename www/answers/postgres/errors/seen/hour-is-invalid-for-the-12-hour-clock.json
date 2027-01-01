@@ -1,0 +1,46 @@
+{
+ "hash": "16ad7bc225849804",
+ "ran": "2027-01-01",
+ "names": {
+  "22007": "invalid_datetime_format"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "SET"
+   },
+   {
+    "out": "ERROR:  hour \"14\" is invalid for the 12-hour clock\nHINT:  Use the 24-hour clock, or give an hour between 1 and 12.",
+    "code": "22007",
+    "from": "do_to_timestamp, formatting.c"
+   },
+   {
+    "out": "      to_timestamp      \n------------------------\n 2026-03-01 14:30:00+00\n(1 row)"
+   },
+   {
+    "out": "         wrong          |         right          \n------------------------+------------------------\n 2026-03-01 00:15:00+00 | 2026-03-01 12:15:00+00\n(1 row)"
+   },
+   {
+    "out": "      to_timestamp      \n------------------------\n 2026-03-01 14:30:00+00\n(1 row)"
+   },
+   {
+    "out": "ERROR:  conflicting values for \"MM\" field in formatting string\nDETAIL:  This value contradicts a previous setting for the same field type.",
+    "code": "22007",
+    "from": "from_char_set_int, formatting.c"
+   },
+   {
+    "out": " wrong | right \n-------+-------\n 14:03 | 14:30\n(1 row)"
+   },
+   {
+    "out": "          lost          |          kept          \n------------------------+------------------------\n 2026-03-01 00:00:00+00 | 2026-03-01 14:30:00+00\n(1 row)"
+   }
+  ]
+ }
+}

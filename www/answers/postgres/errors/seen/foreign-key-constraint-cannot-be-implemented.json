@@ -1,0 +1,111 @@
+{
+ "hash": "6b7005c5d8986806",
+ "ran": "2027-01-01",
+ "names": {
+  "42804": "datatype_mismatch"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  foreign key constraint \"orders_user_id_fkey\" cannot be implemented\nDETAIL:  Key columns \"user_id\" and \"id\" are of incompatible types: text and uuid.",
+    "code": "42804",
+    "from": "ATAddForeignKeyConstraint, tablecmds.c"
+   },
+   {
+    "out": " id | user_id \n----+---------\n  2 | guest\n(1 row)"
+   },
+   {
+    "out": "UPDATE 1\nALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  foreign key constraint \"orders_user_id_fkey\" cannot be implemented\nDETAIL:  Key columns \"user_id\" and \"id\" are of incompatible types: text and uuid.",
+    "code": "42804",
+    "from": "ATAddForeignKeyConstraint, tablecmds.c"
+   },
+   {
+    "out": " id | user_id \n----+---------\n  2 | guest\n(1 row)"
+   },
+   {
+    "out": "UPDATE 1\nALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  foreign key constraint \"orders_user_id_fkey\" cannot be implemented\nDETAIL:  Key columns \"user_id\" and \"id\" are of incompatible types: text and uuid.",
+    "code": "42804",
+    "from": "ATAddForeignKeyConstraint, tablecmds.c"
+   },
+   {
+    "out": " id | user_id \n----+---------\n  2 | guest\n(1 row)"
+   },
+   {
+    "out": "UPDATE 1\nALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  foreign key constraint \"orders_user_id_fkey\" cannot be implemented\nDETAIL:  Key columns \"user_id\" of the referencing table and \"id\" of the referenced table are of incompatible types: text and uuid.",
+    "code": "42804",
+    "from": "ATAddForeignKeyConstraint, tablecmds.c"
+   },
+   {
+    "out": " id | user_id \n----+---------\n  2 | guest\n(1 row)"
+   },
+   {
+    "out": "UPDATE 1\nALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  foreign key constraint \"orders_user_id_fkey\" cannot be implemented\nDETAIL:  Key columns \"user_id\" of the referencing table and \"id\" of the referenced table are of incompatible types: text and uuid.",
+    "code": "42804",
+    "from": "ATAddForeignKeyConstraint, tablecmds.c"
+   },
+   {
+    "out": " id | user_id \n----+---------\n  2 | guest\n(1 row)"
+   },
+   {
+    "out": "UPDATE 1\nALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   }
+  ]
+ }
+}

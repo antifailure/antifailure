@@ -1,0 +1,45 @@
+{
+ "hash": "d7b2a9be825d3b10",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unterminated quoted string at or near \"'The Players'')\"\nLINE 1: INSERT INTO users (name) VALUES ('The Players'')\n                                         ^\nQUERY:  INSERT INTO users (name) VALUES ('The Players'')\nCONTEXT:  PL/pgSQL function inline_code_block line 4 at EXECUTE",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "DO\n id |     name     \n----+--------------\n  1 | The Players'\n(1 row)"
+   },
+   {
+    "out": "  twice  | dollars \n---------+---------\n O'Brien | O'Brien\n(1 row)"
+   },
+   {
+    "out": " path \n------\n C:\\\n(1 row)"
+   },
+   {
+    "out": "ERROR:  unterminated quoted identifier at or near \"\"users\"\nLINE 1: SELECT name FROM \"users\n                         ^\nQUERY:  SELECT name FROM \"users\nCONTEXT:  PL/pgSQL function inline_code_block line 1 at EXECUTE",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "ERROR:  unterminated dollar-quoted string at or near \"$$ SELECT 1\"\nLINE 1: ...TE FUNCTION one() RETURNS integer LANGUAGE sql AS $$ SELECT ...\n                                                             ^\nQUERY:  CREATE FUNCTION one() RETURNS integer LANGUAGE sql AS $$ SELECT 1\nCONTEXT:  PL/pgSQL function inline_code_block line 1 at EXECUTE",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   }
+  ]
+ }
+}

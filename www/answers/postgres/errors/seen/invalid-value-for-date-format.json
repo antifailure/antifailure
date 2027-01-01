@@ -1,0 +1,40 @@
+{
+ "hash": "7d022d4c6cb13057",
+ "ran": "2027-01-01",
+ "names": {
+  "22007": "invalid_datetime_format"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  invalid value \"N/A\" for \"YYYY\"\nDETAIL:  Value must be an integer.",
+    "code": "22007",
+    "from": "from_char_parse_int_len, formatting.c"
+   },
+   {
+    "out": " line |    day     \n------+------------\n    1 | 2026-03-01\n    2 | 2026-03-02\n    3 | \n    4 | \n(4 rows)"
+   },
+   {
+    "out": "    to_date    \n---------------\n 0001-01-01 BC\n(1 row)"
+   },
+   {
+    "out": "ERROR:  source string too short for \"MM\" formatting field\nDETAIL:  Field requires 2 characters, but only 1 remain.\nHINT:  If your source string is not fixed-width, try using the \"FM\" modifier.",
+    "code": "22007",
+    "from": "from_char_parse_int_len, formatting.c"
+   },
+   {
+    "out": " fixed_width | with_separator \n-------------+----------------\n 2026-03-01  | 2026-03-01\n(1 row)"
+   }
+  ]
+ }
+}

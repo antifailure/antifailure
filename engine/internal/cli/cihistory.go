@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
@@ -27,9 +28,12 @@ type checkHistory interface {
 // baseBranch is the branch a pull request would merge into, when the CI system
 // says. Without it the control plane uses the repository's default branch.
 func baseBranch(e *Env) string {
-	for _, name := range []string{
-		"GITHUB_BASE_REF", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "BUILDKITE_PULL_REQUEST_BASE_BRANCH",
-	} {
+	if job := codehost.Read(e.Getenv); job.Base != "" && !job.BaseAssumed {
+		return job.Base
+	}
+	// What codehost does not read: Buildkite, and GitLab's variable without the
+	// one that says this is GitLab.
+	for _, name := range []string{"CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "BUILDKITE_PULL_REQUEST_BASE_BRANCH"} {
 		if branch := e.Getenv(name); branch != "" {
 			return branch
 		}

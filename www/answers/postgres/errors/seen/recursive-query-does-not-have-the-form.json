@@ -1,0 +1,51 @@
+{
+ "hash": "55e33ba932936989",
+ "ran": "2027-01-01",
+ "names": {
+  "42P19": "invalid_recursion",
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  recursive query \"team\" does not have the form non-recursive-term UNION [ALL] recursive-term\nLINE 1: WITH RECURSIVE team AS (\n                       ^",
+    "code": "42P19",
+    "from": "checkWellFormedRecursion, parse_cte.c"
+   },
+   {
+    "out": " id |  name   \n----+---------\n  1 | Ada\n  2 | Grace\n  3 | Alan\n  4 | Barbara\n(4 rows)"
+   },
+   {
+    "out": "ERROR:  recursive reference to query \"team\" must not appear within its non-recursive term\nLINE 2:   SELECT u.id, u.name FROM users u JOIN team ON u.manager_id...\n                                                ^",
+    "code": "42P19",
+    "from": "checkWellFormedRecursionWalker, parse_cte.c"
+   },
+   {
+    "out": "ERROR:  ORDER BY in a recursive query is not implemented\nLINE 5:   ORDER BY name\n                   ^",
+    "code": "0A000",
+    "from": "checkWellFormedRecursion, parse_cte.c"
+   },
+   {
+    "out": " id |  name   |       way        \n----+---------+------------------\n  1 | Ada     | {Ada}\n  4 | Barbara | {Ada,Barbara}\n  2 | Grace   | {Ada,Grace}\n  3 | Alan    | {Ada,Grace,Alan}\n(4 rows)"
+   },
+   {
+    "out": "ERROR:  LIMIT in a recursive query is not implemented\nLINE 4:   SELECT i + 1 FROM n LIMIT 3\n                                    ^",
+    "code": "0A000",
+    "from": "checkWellFormedRecursion, parse_cte.c"
+   },
+   {
+    "out": " i \n---\n 1\n 2\n 3\n(3 rows)"
+   }
+  ]
+ }
+}

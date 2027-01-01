@@ -660,6 +660,32 @@ func TestInspectsHost_RespectsAPortRestriction(t *testing.T) {
 	require.False(t, e.InspectsHost("api.example.com", 443))
 }
 
+func TestInspectsAnyHost_SeesNon443InspectionRules(t *testing.T) {
+	t.Parallel()
+	// A non-443 HTTPS rule in an inspecting mode (or scoped by path/method)
+	// still needs a CA so af-proxy inspects the CONNECT tunnel instead of
+	// tunnelling credentials in the clear or refusing with 403.
+	sandbox := engine(t, schema.ModeBlock, schema.EgressRule{
+		Host:       "api.stripe.com:8443",
+		Mode:       schema.ModeSandbox,
+		Credential: "STRIPE_KEY",
+	})
+	require.True(t, sandbox.InspectsAnyHost())
+
+	capture := engine(t, schema.ModeBlock, rule("api.example.com:8443", schema.ModeCapture))
+	require.True(t, capture.InspectsAnyHost())
+
+	scopedAllow := engine(t, schema.ModeBlock, schema.EgressRule{
+		Host:  "api.example.com:8443",
+		Mode:  schema.ModeAllow,
+		Paths: []string{"/v1/*"},
+	})
+	require.True(t, scopedAllow.InspectsAnyHost())
+
+	redis := engine(t, schema.ModeBlock, rule("redis.internal:6379", schema.ModeAllow))
+	require.False(t, redis.InspectsAnyHost())
+}
+
 func TestInspectsHost_MatchesAnAddressRule(t *testing.T) {
 	t.Parallel()
 	e := engine(t, schema.ModeBlock, rule("10.0.0.5", schema.ModeCapture))

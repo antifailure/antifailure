@@ -1,0 +1,43 @@
+{
+ "hash": "1fb7733037d3697d",
+ "ran": "2027-01-01",
+ "names": {
+  "42P17": "invalid_object_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  empty range bound specified for partition \"orders_2026_01_31\"\nLINE 1: ...s_2026_01_31 PARTITION OF orders FOR VALUES FROM ('2026-01-3...\n                                                             ^\nDETAIL:  Specified lower bound ('2026-01-31') is greater than or equal to upper bound ('2026-01-31').",
+    "code": "42P17",
+    "from": "check_new_partition_bound, partbounds.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  empty range bound specified for partition \"orders_2026_12\"\nLINE 1: ...ders_2026_12 PARTITION OF orders FOR VALUES FROM ('2026-12-0...\n                                                             ^\nDETAIL:  Specified lower bound ('2026-12-01') is greater than or equal to upper bound ('2026-01-01').",
+    "code": "42P17",
+    "from": "check_new_partition_bound, partbounds.c"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "      relname      |                      bounds                      \n-------------------+--------------------------------------------------\n orders_2026_01_31 | FOR VALUES FROM ('2026-01-31') TO ('2026-02-01')\n orders_2026_11    | FOR VALUES FROM ('2026-11-01') TO ('2026-12-01')\n orders_2026_12    | FOR VALUES FROM ('2026-12-01') TO ('2027-01-01')\n orders_2027_01    | FOR VALUES FROM ('2027-01-01') TO ('2027-02-01')\n(4 rows)"
+   },
+   {
+    "out": "CREATE TABLE"
+   }
+  ]
+ }
+}

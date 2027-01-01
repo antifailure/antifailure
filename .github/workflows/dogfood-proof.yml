@@ -18,6 +18,9 @@ on:
       - scenarios/**
       - tools/dogfood/**
       - .github/workflows/dogfood.yml
+      - .github/workflows/dogfood-suites.yml
+      - .github/workflows/dogfood-engine.yml
+      - .github/workflows/dogfood-runner.yml
       - .github/workflows/dogfood-proof.yml
 
 concurrency:
@@ -54,27 +57,49 @@ jobs:
   # The bugs our own test suites catch. Only the suites run for these.
   planted-in-a-suite:
     name: ${{ matrix.plant }}
-    # What the called workflow asks for, even for its jobs that do not run here.
-    permissions:
-      contents: read
-      id-token: write
-      pull-requests: write
     strategy:
       fail-fast: false
       matrix:
         plant:
-          - runner-flaky-is-a-pass
-          - runner-crash-hides-a-failure
-          - engine-golden-is-cut-short
           - engine-audit-reaches-no-sink
           - enterprise-one-masked-column-is-enough
+          - enterprise-old-approval-still-counts
           - edition-community-binary-has-paid-code
           - edition-tools-need-the-paid-folder
           - plane-member-approves-own-network-rule
           - plane-expired-invitations-hold-seats
           - www-marketplaces-page-is-gone
           - www-opt-out-is-forgotten
-    uses: ./.github/workflows/dogfood.yml
+    uses: ./.github/workflows/dogfood-suites.yml
     with:
       plant: ${{ matrix.plant }}
-      suites: true
+
+  # The bugs the runner's own tests catch. Only the part with that test runs.
+  planted-in-the-runner:
+    name: ${{ matrix.plant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        plant:
+          - runner-flaky-is-a-pass
+          - runner-crash-hides-a-failure
+    uses: ./.github/workflows/dogfood-runner.yml
+    with:
+      plant: ${{ matrix.plant }}
+
+  # The bugs the engine's own tests catch. Only the part with that test runs.
+  planted-in-the-engine:
+    name: ${{ matrix.plant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        plant:
+          - engine-shared-host-is-reached
+          - engine-dead-run-passes
+          - engine-golden-is-cut-short
+          - engine-copy-opens-a-closed-function
+          - engine-events-read-while-written
+          - engine-half-built-copy-stays
+    uses: ./.github/workflows/dogfood-engine.yml
+    with:
+      plant: ${{ matrix.plant }}

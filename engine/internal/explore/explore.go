@@ -40,6 +40,8 @@ const (
 	KindRevisit Kind = "revisit"
 	// KindUnnamedControl is an interactive element with no accessible name.
 	KindUnnamedControl Kind = "unnamed_control"
+	// KindServerError is a page answered with an error of the server.
+	KindServerError Kind = "server_error"
 	// KindSlowResponse is a step that took longer than the goal allows.
 	KindSlowResponse Kind = "slow_response"
 	// KindUnpressableControl is a control that could not be pressed because
@@ -59,7 +61,7 @@ const (
 func AllKinds() []Kind {
 	return []Kind{
 		KindNoEffect, KindDeadEnd, KindRevisit, KindUnnamedControl,
-		KindSlowResponse, KindUnpressableControl, KindGoalUnreached,
+		KindSlowResponse, KindUnpressableControl, KindServerError, KindGoalUnreached,
 	}
 }
 
@@ -78,6 +80,8 @@ func (k Kind) Title() string {
 		return "slow to answer"
 	case KindUnpressableControl:
 		return "could not be pressed"
+	case KindServerError:
+		return "error of the server"
 	case KindGoalUnreached:
 		return "goal not reached"
 	default:

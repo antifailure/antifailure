@@ -184,7 +184,7 @@ egress hooks.slack.com: an added line names hooks.slack.com, which no rule for
 outside calls matches, so the default of block applies
 ```
 
-Only added lines are read, and only in source, configuration and the manifest.
+For this, only added lines are read, and only in source, configuration and the manifest.
 A URL in a README is a link and not a call.
 
 ## Teaching it your layout
@@ -221,6 +221,11 @@ report names them in one line.
 A `Dockerfile`, a `Makefile`, a workflow file and an executable text without that
 first line are not read by the code review.
 
+The code review also gets what a change takes away: the lines it removes, the
+files it deletes, and a file that moves to where no check reads it. A permission
+check that is gone is as much a change as a new line. Files that are only renamed
+are listed with both names.
+
 A list of packages, such as `package.json` or `requirements.txt`, is read by the
 dependency check in any folder, whatever a rule calls it.
 
@@ -254,15 +259,44 @@ read them. These are ordinary and hold nothing:
 Of a link, a pointer of Git LFS, a file too large to read or one with bytes that are
 not text, only the name says what it is. When the name does not say it, such as
 `bin/tool` or `setup.bin`, the file can be a program, and it keeps the change from
-being ready. The name of a picture, a table or a document does say so. A link is let
+being ready. The name of a picture, a table, a SQLite database or a document does say
+so. A link is let
 go when a check reads the file it leads to.
+
+To keep such a file in your repository, such as a `.jar`, take it as it comes with
+the same rule as for a submodule, by its exact path and in the `antifailure.yaml` of
+your base branch. The report shows the line to add. Source code, a migration and a
+list of packages that nobody can read cannot be taken this way. The rule counts for what your base branch
+has at that path. A new file is held once, and so is a file, a link, a pointer or a
+submodule that takes the place of another one of these, and so is text that becomes
+something nobody can read. A link or a pointer that you accept may lead somewhere
+else after a change.
 
 The pieces of a video that end in `.ts` have the ending of source code, and their
 bytes cannot be read. They keep a change from being ready.
 
-When a change is larger than the code review can read, your application's own
-code comes first. If only source in a folder of tests or documents is left over,
-the report names those files and the change can still be ready, up to 200 files.
+A change that is too large for one call to the model is reviewed in up to four
+parts, each a call that your model provider bills, and the report says how many
+there were. When a part gets no answer, the report names its files, and the change
+is not ready.
+
+Your application's own code comes first, then source in a folder of tests or
+documents, then files whose first lines say `Code generated ... DO NOT EDIT`. If
+only source in a folder of tests or documents is left over, the report names it and
+the change can still be ready, up to 200 files. The generated line sets the order and
+nothing else: a file that has it and finds no room keeps the change from being ready,
+because anybody can write that line.
+
+To let one file go when it finds no room, such as a large one that your pipeline
+makes again and compares, name it with the same rule as a submodule, by its exact
+path and with `surface: dependency` in the `antifailure.yaml` of your base branch. It
+is still read when there is room, and the report names it when it was not. The rule
+does not count for a new file, for one that was moved to that path or away from it,
+or for one that a new link leads to.
+
+What is taken away has a limit of its own, about 120 KB in each part, so that a large
+file you delete takes no room from your new code. What does not fit in the last part
+is named, and the report then says that it could not tell.
 
 Three things a rule cannot do. It cannot assign `service`, `manifest`,
 `masking`, `egress`, `auth`, `database_config`, `capacity` or `network_rule`.
@@ -324,7 +358,7 @@ the same list as a comma separated string.
 Stated in the report itself, on every run, because a report that implies
 coverage it does not have is worse than no report:
 
-- It reads paths and added lines. It does not run the program, so a one line
+- The plan is made from paths and added lines. It does not run the program, so a one line
   change to a configuration default can change behaviour nothing here can see,
   and a thousand line refactor that changes nothing will still select every
   check its files touch.
@@ -334,7 +368,8 @@ coverage it does not have is worse than no report:
   checked whether they will need a masking rule once they carry production
   data. The masking check reads the golden, not the diff.
 - A rename is classified by the new path, so moving a file between categories
-  changes the classification without changing a line of code.
+  changes the classification without changing a line of code. The code review is
+  still shown what the file held, when nothing reads it at the new path.
 - A binary file has no added lines to read.
 - Nothing in a run applies your infrastructure as code. The environment stands
   in for the runtime a Terraform change describes, so the checks it selects

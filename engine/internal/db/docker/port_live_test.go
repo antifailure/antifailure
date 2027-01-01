@@ -54,7 +54,7 @@ func TestStoppedBranchKeepsItsPortAcrossProviders(t *testing.T) {
 	require.NotEqual(t, addr.Port(), other.Port())
 
 	// Keep B running while A serves a query at its original address.
-	require.NoError(t, dockerutil.StartAgain(ctx, cli, first.ProviderRef))
+	require.NoError(t, dockerutil.StartAgain(ctx, cli, first.ProviderRef, dockerutil.Networks{}))
 	c := clock.New()
 	require.NoError(t, pgcopy.WaitReady(ctx, original, time.Minute, c.Now, c.Sleep))
 	require.NoError(t, pgcopy.Exec(ctx, original, "INSERT INTO only_on_a VALUES (1)"))

@@ -114,10 +114,10 @@ func (s *azureStore) Put(ctx context.Context, name string, size int64, body io.R
 	req.Header.Set("x-ms-version", azureAPIVersion)
 	req.Header.Set("x-ms-blob-type", "BlockBlob")
 	req.Header.Set("Content-Type", "application/octet-stream")
-	if size >= 0 {
-		// Set explicitly, because a PUT with an unknown length becomes a
-		// chunked request and the Blob service refuses those.
-		req.ContentLength = size
+	// This sets the length too, because a PUT with an unknown length becomes a
+	// chunked request and the Blob service refuses those.
+	if err := exactRequest(req, size); err != nil {
+		return fmt.Errorf("golden: reading %s to upload: %w", name, err)
 	}
 	resp, err := s.send(req)
 	if err != nil {

@@ -1,0 +1,38 @@
+{
+ "hash": "1e25559231bfe55e",
+ "ran": "2027-01-01",
+ "names": {
+  "42710": "duplicate_object"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  trigger \"set_updated_at\" for relation \"orders\" already exists",
+    "code": "42710",
+    "from": "CreateTriggerFiringOn, trigger.c"
+   },
+   {
+    "out": "CREATE TRIGGER"
+   },
+   {
+    "out": "     tgname     |                                                                    definition                                                                     \n----------------+---------------------------------------------------------------------------------------------------------------------------------------------------\n set_updated_at | CREATE TRIGGER set_updated_at BEFORE UPDATE ON public.orders FOR EACH ROW WHEN ((old.* IS DISTINCT FROM new.*)) EXECUTE FUNCTION set_updated_at()\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TRIGGER"
+   }
+  ]
+ }
+}

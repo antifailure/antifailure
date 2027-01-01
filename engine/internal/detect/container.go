@@ -49,10 +49,12 @@ func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 			Finding{Kind: KindCommand, Subject: name, Value: "apache2-foreground", Confidence: High, Evidence: "index.php"},
 			Finding{Kind: KindPort, Subject: name, Value: "80", Confidence: High, Evidence: "index.php"})
 	}
-	for _, p := range r.Glob(dockerfileNames...) {
-		// A Dockerfile inside a test or example directory describes something
-		// other than the application.
-		if isExamplePath(p) || helperFolder.MatchString(p) {
+	files, skipped := imageFiles(r)
+	for _, file := range skipped {
+		out = append(out, Finding{Kind: KindNote, Subject: "docker.unused", Evidence: file, Confidence: High})
+	}
+	for _, p := range files {
+		if !slices.Contains(dockerfileNames, path.Base(p)) && !releaseImage.MatchString(p) {
 			continue
 		}
 		body, ok := r.ReadString(p)
@@ -60,10 +62,13 @@ func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 			continue
 		}
 		dir := dirOf(p)
-		name := sanitizeServiceName(baseNameFor(dir, r))
 
 		df := parseDockerfile(body)
 		inDir, ambiguous, why := contextFor(dir, df.copySources, r)
+		if (ambiguous || !inDir) && rootProgramImage(r, p) {
+			dir, inDir, ambiguous = "", false, false
+		}
+		name := sanitizeServiceName(baseNameFor(dir, r))
 		extra := map[string]string{
 			"dir":        dir,
 			"dockerfile": p,
@@ -633,14 +638,20 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 						Extra:  map[string]string{"image": composeDefault(svc.image)},
 					})
 			} else {
-				if svc.hasBuild && svc.dockerfile == "" && (svc.target != "" || helperFolder.MatchString(path.Join(dirOf(p), svc.buildContext, "Dockerfile"))) {
-					svc.dockerfile = "Dockerfile"
+				if svc.hasBuild && svc.dockerfile == "" {
+					file := path.Join(dirOf(p), svc.buildContext, "Dockerfile")
+					if svc.target != "" || helperFolder.MatchString(file) || packageDir.MatchString(file) {
+						svc.dockerfile = "Dockerfile"
+					}
 				}
 				if svc.dockerfile != "" && showable(svc.dockerfile) {
 					context := normalizeDir(path.Join(dirOf(p), svc.buildContext))
 					file := path.Join(context, svc.dockerfile)
 					if r.Exists(file) && !strings.HasPrefix(file, "../") && !strings.HasPrefix(context, "..") {
 						svc.buildContext = dirOf(file)
+						if context == "" && rootProgramImage(r, file) {
+							svc.buildContext = ""
+						}
 						svc.dockerfile = file
 						body, _ := r.ReadString(file)
 						df := dockerStage(body, svc.target)

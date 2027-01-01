@@ -23,6 +23,7 @@ import {
   Field,
   LinkButton,
   Loaded,
+  NavLink,
   Page,
   When,
   inputClass,
@@ -58,6 +59,8 @@ interface ArtifactStorage {
   usedBytes: number;
   kept: number;
   quotaBytes: number;
+  nextExpiry: string | null;
+  limitFrom: "operator" | "plan" | "store";
   minRetentionDays: number;
   maxRetentionDays: number;
 }
@@ -217,7 +220,11 @@ function StartCard({ orgId }: { orgId: string }) {
  * plane refuses an upload until this says yes, and the switch is written to
  * the audit log either way.
  */
-function ArtifactStorageCard({ csrf, mayEdit }: { csrf: string; mayEdit: boolean }) {
+function ArtifactStorageCard({ csrf, mayEdit, showPlans }: {
+  csrf: string;
+  mayEdit: boolean;
+  showPlans: boolean;
+}) {
   const state = useApi<ArtifactStorage>(() => query("org.artifactStorage"), []);
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [days, setDays] = useState<string | null>(null);
@@ -248,6 +255,16 @@ function ArtifactStorageCard({ csrf, mayEdit }: { csrf: string; mayEdit: boolean
                   {loaded.kept === 1 ? "" : "s"}
                 </Fact>
               </dl>
+              {loaded.usedBytes >= loaded.quotaBytes * 0.9 ? (
+                <p className="max-w-[72ch] text-[13px] leading-5 text-ink">
+                  Almost full.
+                  {loaded.nextExpiry ? ` The next recording is deleted on ${new Date(loaded.nextExpiry)
+                    .toLocaleDateString("en-GB", { dateStyle: "long", timeZone: "UTC" })}.` : null}
+                  {showPlans && loaded.limitFrom === "plan" ? (
+                    <> <NavLink href="/plan" className="underline underline-offset-4">See plans</NavLink></>
+                  ) : null}
+                </p>
+              ) : null}
 
               <p className="max-w-[72ch] text-[12.5px] leading-5 text-muted">
                 A recording shows whatever your app showed, including test data. While this is
@@ -464,7 +481,11 @@ export default function SettingsPage() {
             />
             {session.data?.orgId ? <StartCard orgId={session.data.orgId} /> : null}
             {session.data?.orgId && <MergeRuleCard key={session.data.orgId} csrf={csrf} />}
-            <ArtifactStorageCard csrf={csrf} mayEdit={mayEditSettings} />
+            <ArtifactStorageCard
+              csrf={csrf}
+              mayEdit={mayEditSettings}
+              showPlans={mayBill && settings.plan !== "enterprise"}
+            />
             {mayBill ? <BillingContactCard csrf={csrf} /> : null}
             {maySessions ? <Sessions csrf={csrf} /> : null}
             {mayExport ? <ExportCard csrf={csrf} slug={settings.slug} /> : null}

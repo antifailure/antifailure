@@ -91,6 +91,11 @@ test('two real parts run every file once between them, and without a part all of
   assert.deepEqual([...said.join('')].sort(), ['a', 'b', 'c', 'd'], `the parts ran ${said.join(' and ')}`);
   const sum = run(dir, 'partscheck.mjs', ['reports', pattern]);
   assert.equal(sum.status, 0, sum.said); assert.match(sum.said, /4 files, each in exactly one of 2 parts/);
+  // Asked where a file is, it names the part that ran it.
+  for (const f of ['a', 'b', 'c', 'd']) {
+    const found = run(dir, 'part.mjs', ['--find', `test/${f}.test.mjs`, '2', pattern]);
+    assert.equal(found.status, 0, found.said); assert.equal(found.said, `${said.findIndex((p) => p.includes(f)) + 1}\n`);
+  }
   const all = run(dir, 'part.mjs', [pattern]);
   assert.equal(all.status, 0, all.said);
   for (const f of ['a', 'b', 'c', 'd']) assert.match(all.said, new RegExp(`${f} ran`));
@@ -114,6 +119,8 @@ test('a run that would examine nothing is a failure', () => {
     [['test/*.nothing.mjs'], {}, /matches no test file/], [[], {}, /no pattern was given/],
     [[pattern], { AF_RUNNER_PART: '2/2' }, /part 2\/2 has no file/], [[pattern], { AF_RUNNER_PART: 'two' }, /a part is written 1\/2/],
     [['--measure', pattern], { AF_RUNNER_PART: '1/2' }, /a part cannot be measured/],
+    [['--find', 'test/no.test.mjs', '2', pattern], {}, /test\/no\.test\.mjs is in no part/],
+    [['--find', 'test/a.test.mjs', 'two', pattern], {}, /a part is written 1\/2/],
   ] as [string[], Record<string, string>, RegExp][]) {
     const r = run(dir, 'part.mjs', args, env);
     assert.equal(r.status, 2, r.said); assert.match(r.said, why);
@@ -140,8 +147,10 @@ test('no result is lost, however slowly the results are read', { timeout: 120_00
   const child = spawn(process.execPath, [join(scripts, 'part.mjs'), pattern], { cwd: dir, env: inherited, stdio: ['ignore', 'pipe', 'inherit'] });
   const ended = new Promise<number | null>((ok) => { child.on('close', ok); });
   let said = '';
+  // A piece can end inside the three bytes of a tick.
+  child.stdout.setEncoding('utf8');
   // Every piece is taken a moment late, so the pipe is full when the run is over.
-  child.stdout.on('data', (piece: Buffer) => { said += piece; child.stdout.pause(); setTimeout(() => child.stdout.resume(), 5); });
+  child.stdout.on('data', (piece: string) => { said += piece; child.stdout.pause(); setTimeout(() => child.stdout.resume(), 5); });
   assert.equal(await ended, 0, said.slice(-2000));
   assert.equal(said.match(/^. \d+ x{2000} /gm)?.length, 3200);
   assert.match(said.slice(-2000), /tests 3200\b/);

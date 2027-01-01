@@ -25,16 +25,31 @@ import (
 // pending" and went on. The previous release then ran on the OLD schema, passed,
 // and the check said that it survives a schema it never met.
 //
-// THE ORDER is the one a deploy has. The previous release starts on the schema
-// it was deployed with and answers a few requests. Then the new migrations run
-// under it. It used to start on the new schema, which no old instance does, and
-// that hid a break of its own: Rails and others read a table's columns once and
-// keep them, so an old instance goes on writing a column that is gone, and one
-// that starts afterwards never learns of it.
+// For tools with a history, migrate under the running release so it keeps
+// any columns it cached. For a command without one, test a rolling restart.
 
-// migrateLimit bounds the new migrations. They run while a release is up, and a
-// connection that never lets go of a table would hold them for ever.
+// A connection that never lets go of a table could hold the migration forever.
 const migrateLimit = 10 * time.Minute
+
+var errRollingCommand = errors.New("could not apply the change's migration command")
+
+func (o *Orchestrator) applyRollingCommand(
+	ctx context.Context, s *session, branch provider.Branch, direct secrets.Value, in *rollingInputs,
+) error {
+	ctx, cancel := context.WithTimeout(ctx, migrateLimit)
+	defer cancel()
+	applier, why, err := o.applierFor(ctx, s, in.Set, branch)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errRollingCommand, err)
+	}
+	if applier == nil {
+		return fmt.Errorf("%w: %s", errRollingCommand, why)
+	}
+	if err := insights.RepeatCommand(ctx, direct, applier, in.Statements); err != nil {
+		return fmt.Errorf("%w: %w", errRollingCommand, notAppliedHere(err, InCI(o.getenv)))
+	}
+	return nil
+}
 
 // migrateUnder runs the pull request's migrations under the running previous
 // release. Nil means that they are applied and the workflows can be driven.
@@ -75,11 +90,41 @@ func (o *Orchestrator) migrateUnder(
 		up.cold = "the previous release was not in use when the new migrations ran, because none of its " +
 			"start pages opened. A break that only a running copy shows would be missed"
 	}
+	// The personas are signed in by now, and their sessions have to stay. So a table that
+	// was emptied before keeps its rows, and what the migrations bring to light is emptied.
+	// A row that they add to such a table can be anybody's.
+	rules := up.rules
+	rules.Ours = up.emptied.Names()
+	before, err := o.emptySessionsBy(ctx, s, up.branch, rules, true)
+	if err != nil {
+		return blocked(err.Error())
+	}
 	c, cancel := context.WithTimeout(ctx, migrateLimit)
 	defer cancel()
-	applied, err := o.applyPending(c, s, in.Set, up.branch, up.direct, up.applied)
+	apply := func() ([]insights.Migration, error) {
+		return o.applyPending(c, s, in.Set, up.branch, up.direct, up.applied)
+	}
+	if in.Around != nil {
+		plain := apply
+		apply = func() ([]insights.Migration, error) { return in.Around(plain) }
+	}
+	applied, err := apply()
 	if err != nil {
 		return blocked("while the previous release was running, " + err.Error())
+	}
+	rules.Before = before.Ours
+	after, err := o.emptySessionsBy(ctx, s, up.branch, rules, true)
+	if err != nil {
+		return blocked(err.Error())
+	}
+	if views := append(before.Views, after.Views...); len(views) > 0 {
+		return blocked("while the previous release was running, a stored view was " + viewsNotCleaned(views))
+	}
+	for _, t := range after.Ours {
+		if t.Added > 0 {
+			return blocked(fmt.Sprintf("while the migrations ran, %d rows in %s were added or changed. They can be real people's sessions, "+
+				"so the previous release was not used any further", t.Added, t.Table))
+		}
 	}
 	if in.Set.SQLAvailable() {
 		if len(applied) == 0 {
@@ -164,8 +209,18 @@ func notAppliedHere(err error, shared bool) error {
 	if shared {
 		said = report.SharedMigrationError(said)
 	}
-	return errors.New(report.NotApplied + said)
+	return &notAppliedError{said: report.NotApplied + said, cause: err}
 }
+
+// notAppliedError keeps the cause for a caller that asks whose fault it was. Its text is
+// the only part that may be shown.
+type notAppliedError struct {
+	said  string
+	cause error
+}
+
+func (e *notAppliedError) Error() string { return e.said }
+func (e *notAppliedError) Unwrap() error { return e.cause }
 
 // recorded is what the project's tool says is on the previous release's branch.
 func recorded(ctx context.Context, up *stagedRelease, tool insights.Tool) (map[string]bool, error) {

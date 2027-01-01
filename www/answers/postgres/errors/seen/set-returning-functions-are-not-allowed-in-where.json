@@ -1,0 +1,48 @@
+{
+ "hash": "25d7a20b92b0e4d9",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  set-returning functions are not allowed in WHERE\nLINE 1: SELECT title FROM posts WHERE unnest(tags) = 'news';\n                                      ^",
+    "code": "0A000",
+    "from": "check_srf_call_placement, parse_func.c"
+   },
+   {
+    "out": " title \n-------\n Hello\n(1 row)"
+   },
+   {
+    "out": "ERROR:  set-returning functions are not allowed in WHERE\nLINE 1: SELECT title FROM posts WHERE (jsonb_array_elements(comments...\n                                       ^",
+    "code": "0A000",
+    "from": "check_srf_call_placement, parse_func.c"
+   },
+   {
+    "out": " title \n-------\n Hello\n(1 row)"
+   },
+   {
+    "out": "ERROR:  set-returning functions are not allowed in CASE\nLINE 1: ...CT title, CASE WHEN tags IS NULL THEN 'none' ELSE unnest(tag...\n                                                             ^\nHINT:  You might be able to move the set-returning function into a LATERAL FROM item.",
+    "code": "0A000",
+    "from": "transformCaseExpr, parse_expr.c"
+   },
+   {
+    "out": " title | tag  \n-------+------\n Hello | home\n Hello | news\n Again | home\n Empty | none\n(4 rows)"
+   },
+   {
+    "out": " title | tag  \n-------+------\n Hello | home\n Hello | news\n Again | home\n(3 rows)"
+   }
+  ]
+ }
+}

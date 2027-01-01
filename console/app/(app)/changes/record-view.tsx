@@ -11,7 +11,7 @@ import { markTone, markWord } from "@/lib/checkshapes";
 import { when } from "@/lib/format";
 import { ReportMarkdown } from "@/lib/reportmarkdown";
 
-export function Download({ path, format }: { path: string; format: "CSV" | "JSON" }) {
+export function Download({ path, format, disabled = false }: { path: string; format: "CSV" | "JSON"; disabled?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   async function download() {
@@ -37,7 +37,7 @@ export function Download({ path, format }: { path: string; format: "CSV" | "JSON
   }
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button busy={busy} onClick={download}>{busy ? "Preparing file" : `Export ${format}`}</Button>
+      <Button busy={busy} disabled={disabled} onClick={download}>{busy ? "Preparing file" : `Export ${format}`}</Button>
       {notice && <p role="status" className="max-w-[42ch] text-sm text-warn">{notice}</p>}
     </div>
   );

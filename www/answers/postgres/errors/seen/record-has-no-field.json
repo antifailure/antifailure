@@ -1,0 +1,46 @@
+{
+ "hash": "822f44db6df054a1",
+ "ran": "2027-01-01",
+ "names": {
+  "42703": "undefined_column"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE FUNCTION\nCREATE TABLE\nCREATE TABLE\nCREATE TRIGGER\nCREATE TRIGGER"
+   },
+   {
+    "out": " id | name | updated_at \n----+------+------------\n  1 | Ada  | 2026-03-01\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  record \"new\" has no field \"updated_at\"\nCONTEXT:  PL/pgSQL assignment \"NEW.updated_at := '2026-03-01'\"\nPL/pgSQL function set_updated_at() line 3 at assignment",
+    "code": "42703",
+    "from": "plpgsql_exec_get_datum_type_info, pl_exec.c"
+   },
+   {
+    "out": " table_name | has_column \n------------+------------\n users      | t\n orders     | f\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\n id | total | updated_at \n----+-------+------------\n  1 |     5 | 2026-03-01\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ERROR:  record \"new\" has no field \"updated_at\"\nCONTEXT:  PL/pgSQL function set_updated_at() line 3 at assignment",
+    "code": "42703",
+    "from": "exec_assign_value, pl_exec.c"
+   },
+   {
+    "out": "    proname     \n----------------\n set_updated_at\n(1 row)"
+   }
+  ]
+ }
+}

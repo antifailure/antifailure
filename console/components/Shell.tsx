@@ -26,6 +26,7 @@ import { organizationDestination, organizationLabel } from "@/lib/organizations"
 import { ApiError, rest, type Session } from "@/lib/api";
 import { sendFailure } from "@/lib/signin-errors";
 import { useSessionContext } from "@/components/session";
+import { PATIENCE_MS } from "@/lib/patience";
 import { may, mayReadAnalytics } from "@/lib/roles";
 import { Button, Field, Lede, LinkButton, Standalone, inputClass, selectClass, NavLink } from "@/components/ui";
 
@@ -188,7 +189,7 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
           className="rounded-lg border border-rule bg-card px-3.5 py-3 text-[13px] leading-6 text-muted"
         >
           Check your mail. If {email} has an account here, a sign-in link is on its way. It works
-          for fifteen minutes.
+          for fifteen minutes. If nothing arrives, ask an administrator of your organization.
         </p>
         <div className="mt-4">
           <Button
@@ -707,7 +708,7 @@ function MenuDrawer({
 
 export function Shell({ children }: { children: ReactNode }) {
   const session = useSessionContext();
-  // Ten seconds, counted again each time somebody asks again.
+  // Counted again each time somebody asks again.
   const [slow, setSlow] = useState(false);
   const [asked, setAsked] = useState(0);
   const waiting = session.status === "loading";
@@ -716,7 +717,7 @@ export function Shell({ children }: { children: ReactNode }) {
       setSlow(false);
       return undefined;
     }
-    const timer = setTimeout(() => setSlow(true), 10_000);
+    const timer = setTimeout(() => setSlow(true), PATIENCE_MS);
     return () => clearTimeout(timer);
   }, [waiting, asked]);
   const pathname = usePathname();

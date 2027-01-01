@@ -1,0 +1,146 @@
+{
+ "hash": "d30c500d30cfcf59",
+ "ran": "2027-01-01",
+ "names": {
+  "42804": "datatype_mismatch"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  structure of query does not match function result type\nDETAIL:  Returned type character varying(50) does not match expected type text in column 2.\nCONTEXT:  SQL statement \"SELECT id, name FROM users\"\nPL/pgSQL function all_users() line 3 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n user_id | user_name \n---------+-----------\n       1 | Ada\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nERROR:  structure of query does not match function result type\nDETAIL:  Returned type bigint does not match expected type integer in column 1.\nCONTEXT:  SQL statement \"SELECT count(*) FROM users\"\nPL/pgSQL function number_of_users() line 3 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n user_id \n---------\n       1\n(1 row)\n\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  structure of query does not match function result type\nDETAIL:  Returned type numeric does not match expected type bigint in column 1.\nCONTEXT:  SQL statement \"SELECT id FROM users\"\nPL/pgSQL function ids() line 1 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  structure of query does not match function result type\nDETAIL:  Returned type character varying(50) does not match expected type text in column 2.\nCONTEXT:  SQL statement \"SELECT id, name FROM users\"\nPL/pgSQL function all_users() line 3 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n user_id | user_name \n---------+-----------\n       1 | Ada\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nERROR:  structure of query does not match function result type\nDETAIL:  Returned type bigint does not match expected type integer in column 1.\nCONTEXT:  SQL statement \"SELECT count(*) FROM users\"\nPL/pgSQL function number_of_users() line 3 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n user_id \n---------\n       1\n(1 row)\n\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  structure of query does not match function result type\nDETAIL:  Returned type numeric does not match expected type bigint in column 1.\nCONTEXT:  SQL statement \"SELECT id FROM users\"\nPL/pgSQL function ids() line 1 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  structure of query does not match function result type\nDETAIL:  Returned type character varying(50) does not match expected type text in column 2.\nCONTEXT:  SQL statement \"SELECT id, name FROM users\"\nPL/pgSQL function all_users() line 3 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n user_id | user_name \n---------+-----------\n       1 | Ada\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nERROR:  structure of query does not match function result type\nDETAIL:  Returned type bigint does not match expected type integer in column 1.\nCONTEXT:  SQL statement \"SELECT count(*) FROM users\"\nPL/pgSQL function number_of_users() line 3 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n user_id \n---------\n       1\n(1 row)\n\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  structure of query does not match function result type\nDETAIL:  Returned type numeric does not match expected type bigint in column 1.\nCONTEXT:  SQL statement \"SELECT id FROM users\"\nPL/pgSQL function ids() line 1 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  structure of query does not match function result type\nDETAIL:  Returned type character varying(50) does not match expected type text in column \"user_name\" (position 2).\nCONTEXT:  SQL statement \"SELECT id, name FROM users\"\nPL/pgSQL function all_users() line 3 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n user_id | user_name \n---------+-----------\n       1 | Ada\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nERROR:  structure of query does not match function result type\nDETAIL:  Returned type bigint does not match expected type integer in column \"\" (position 1).\nCONTEXT:  SQL statement \"SELECT count(*) FROM users\"\nPL/pgSQL function number_of_users() line 3 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n user_id \n---------\n       1\n(1 row)\n\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  structure of query does not match function result type\nDETAIL:  Returned type numeric does not match expected type bigint in column \"\" (position 1).\nCONTEXT:  SQL statement \"SELECT id FROM users\"\nPL/pgSQL function ids() line 1 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  structure of query does not match function result type\nDETAIL:  Returned type character varying(50) does not match expected type text in column \"user_name\" (position 2).\nCONTEXT:  SQL statement \"SELECT id, name FROM users\"\nPL/pgSQL function all_users() line 3 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n user_id | user_name \n---------+-----------\n       1 | Ada\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nERROR:  structure of query does not match function result type\nDETAIL:  Returned type bigint does not match expected type integer in column \"\" (position 1).\nCONTEXT:  SQL statement \"SELECT count(*) FROM users\"\nPL/pgSQL function number_of_users() line 3 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n user_id \n---------\n       1\n(1 row)\n\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  structure of query does not match function result type\nDETAIL:  Returned type numeric does not match expected type bigint in column \"\" (position 1).\nCONTEXT:  SQL statement \"SELECT id FROM users\"\nPL/pgSQL function ids() line 1 at RETURN QUERY",
+    "code": "42804",
+    "from": "build_attrmap_by_position, attmap.c"
+   }
+  ]
+ }
+}

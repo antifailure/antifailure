@@ -1,0 +1,201 @@
+{
+ "hash": "16d0312a80e7a254",
+ "ran": "2027-01-01",
+ "names": {
+  "22P04": "bad_copy_file_format"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 1: \"A1,Lamp,250\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 1: \"A2;Chair;120\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   },
+   {
+    "out": "ERROR:  missing data for column \"price\"\nCONTEXT:  COPY products, line 1: \"A3,Shelf\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1\n sku | name  | price \n-----+-------+-------\n A1  | Lamp  |   250\n A2  | Chair |   120\n A3  | Shelf |      \n(3 rows)"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 2: \"\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 1: \"A1,Lamp,250\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 1: \"A2;Chair;120\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   },
+   {
+    "out": "ERROR:  missing data for column \"price\"\nCONTEXT:  COPY products, line 1: \"A3,Shelf\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1\n sku | name  | price \n-----+-------+-------\n A1  | Lamp  |   250\n A2  | Chair |   120\n A3  | Shelf |      \n(3 rows)"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 2: \"\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 1: \"A1,Lamp,250\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 1: \"A2;Chair;120\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   },
+   {
+    "out": "ERROR:  missing data for column \"price\"\nCONTEXT:  COPY products, line 1: \"A3,Shelf\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1\n sku | name  | price \n-----+-------+-------\n A1  | Lamp  |   250\n A2  | Chair |   120\n A3  | Shelf |      \n(3 rows)"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 2: \"\"",
+    "code": "22P04",
+    "from": "NextCopyFrom, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 1: \"A1,Lamp,250\"",
+    "code": "22P04",
+    "from": "CopyFromTextLikeOneRow, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 1: \"A2;Chair;120\"",
+    "code": "22P04",
+    "from": "CopyFromTextLikeOneRow, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   },
+   {
+    "out": "ERROR:  missing data for column \"price\"\nCONTEXT:  COPY products, line 1: \"A3,Shelf\"",
+    "code": "22P04",
+    "from": "CopyFromTextLikeOneRow, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1\n sku | name  | price \n-----+-------+-------\n A1  | Lamp  |   250\n A2  | Chair |   120\n A3  | Shelf |      \n(3 rows)"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 2: \"\"",
+    "code": "22P04",
+    "from": "CopyFromTextLikeOneRow, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 1: \"A1,Lamp,250\"",
+    "code": "22P04",
+    "from": "CopyFromTextLikeOneRow, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 1: \"A2;Chair;120\"",
+    "code": "22P04",
+    "from": "CopyFromTextLikeOneRow, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   },
+   {
+    "out": "ERROR:  missing data for column \"price\"\nCONTEXT:  COPY products, line 1: \"A3,Shelf\"",
+    "code": "22P04",
+    "from": "CopyFromTextLikeOneRow, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1\n sku | name  | price \n-----+-------+-------\n A1  | Lamp  |   250\n A2  | Chair |   120\n A3  | Shelf |      \n(3 rows)"
+   },
+   {
+    "out": "ERROR:  missing data for column \"name\"\nCONTEXT:  COPY products, line 2: \"\"",
+    "code": "22P04",
+    "from": "CopyFromTextLikeOneRow, copyfromparse.c"
+   },
+   {
+    "out": "COPY 1"
+   }
+  ]
+ }
+}

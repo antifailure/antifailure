@@ -11,35 +11,22 @@ import {
 } from 'playwright';
 import type { Request as PWRequest, Response as PWResponse } from 'playwright';
 import * as nodePath from 'node:path';
-import type { Page } from './login.ts';
+import type { Landed, Page } from './login.ts';
 import type { Snapshot } from './workflow.ts';
+import { PRESSABLE, withNames } from './names.ts';
 import type { SessionBundle } from './inbox.ts';
 import { applySessionBundle } from './sessionstore.ts';
+import { buttonsBeside, canBeSeen, FIELDS, findField, formOf, nameOf, onField, readFields } from './fields.ts';
 import { FramePump, type LiveSink } from './live.ts';
-import { retryNetworkChange } from './navigate.ts';
+import { MACHINE, PageLost, isNetworkChanged, retryNetworkChange } from './navigate.ts';
 import { ReachedLog, reduceURL } from './observe.ts';
 import { sameHouse } from './house.ts';
 import { cleanTrace } from './tracezip.ts';
 import {
-  MEASURES, SPARE, file, gateArgs, gateSecrets, introduce, refusedByGate, savePages, throughGate, watchRefusals,
+  MEASURES, SPARE, file, gateArgs, gateSecrets, insideApp, introduce, refusedByGate, savePages, throughGate, watchRefusals,
   type Refusals, type RefusedRequest,
 } from './gate.ts';
 
-/** The same pattern with its anchors taken off.
- *
- * The patterns in FIELD are anchored on purpose: an unanchored /email/ matches
- * the newsletter box on a marketing page and /email address/ almost never
- * does. What anchoring also excludes, and nobody noticed until this
- * repository's own console was driven, is a field whose label carries its own
- * hint text. A wrapping label computes ONE accessible name out of everything
- * inside it, so
- *
- *     <label>Email address <input> We send a link that signs you in.</label>
- *
- * is named "Email address We send a link that signs you in.", the anchored
- * pattern matches nothing at all, and the fill times out after ten seconds
- * with an error naming the regex and not the reason.
- */
 // artifactPath names a workflow's evidence file inside the artifacts directory.
 // It joins with the platform's own separator, because the engine hands this
 // runner a native directory and prints the path it gets back: a forward slash
@@ -48,44 +35,6 @@ import {
 // platform can hold it to Windows' rules.
 export function artifactPath(dir: string, file: string, path: typeof nodePath = nodePath): string {
   return path.join(dir, file);
-}
-
-function unanchored(field: RegExp): RegExp {
-  return new RegExp(field.source.replace(/^\^/, '').replace(/\$$/, ''), field.flags);
-}
-
-/**
- * The field with exactly this accessible name, or failing that the one whose
- * name merely contains it.
- *
- * The exact match is waited for rather than counted, because a page that
- * renders its form after a fetch has no fields at all for the first few
- * hundred milliseconds, and counting would fall through to the loose pattern
- * every time on exactly the applications where precision matters most.
- */
-export async function locate(pw: PWPage, field: RegExp, timeoutMs: number) {
-  const exact = pw.getByLabel(field).first();
-  const loose = pw.getByLabel(unanchored(field)).first();
-  const deadline = Date.now() + timeoutMs;
-  // How long a visible loose match gives the exact one to appear before it is
-  // chosen. Long enough for a page that renders both a moment apart, short
-  // enough that a field that only loosely matches is not billed as slow.
-  const graceMs = 250;
-  let looseSeenAt: number | undefined;
-  for (;;) {
-    if (await exact.isVisible().catch(() => false)) return exact;
-    if (await loose.isVisible().catch(() => false)) {
-      if (looseSeenAt === undefined) looseSeenAt = Date.now();
-      if (Date.now() - looseSeenAt >= graceMs) return loose;
-    } else {
-      looseSeenAt = undefined;
-    }
-    if (Date.now() >= deadline) {
-      if (await exact.isVisible().catch(() => false)) return exact;
-      return loose;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
 }
 
 /** How long a page gets to finish rendering before anything reads it.
@@ -324,6 +273,42 @@ async function quiet(
   }
 }
 
+/** Fault is a page the application did not serve: it answered with an error of its
+ *  own, or the connection was refused, or taken and closed with no answer. */
+export interface Fault {
+  readonly url: string;
+  /** why is the browser's own short name for it. */
+  readonly why: string;
+  /** status is the error it answered with, 500 or above. */
+  readonly status?: number;
+  /** taken is that the connection was accepted first, so something was there. */
+  readonly taken: boolean;
+  /** asked is where the browser was going before the application sent it on to url. */
+  readonly asked: string;
+  readonly method: string;
+}
+
+/** Asked is what came of opening an address once more. Empty when nothing can be said,
+ *  as after a slow answer. */
+export interface Asked {
+  readonly url?: string;
+  readonly status?: number;
+  /** later is that the answer says when to come back. */
+  readonly later?: boolean;
+  /** hungUp is that the connection was refused, or closed without an answer. */
+  readonly hungUp?: boolean;
+}
+
+function faultOf(r: PWRequest, rest: Pick<Fault, 'why' | 'taken'> & Partial<Fault>): Fault {
+  let first = r;
+  for (let from = r.redirectedFrom(); from; from = from.redirectedFrom()) first = from;
+  return { url: r.url(), asked: first.url(), method: r.method(), ...rest };
+}
+
+/** The ways a connection to a program that has ended goes wrong. A timeout is not
+ *  one: a busy machine does that too. */
+const HUNG_UP = /net::(ERR_(?:EMPTY_RESPONSE|CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_CLOSED|SOCKET_NOT_CONNECTED))/;
+
 /** placeOf is the host and port of a web address, as the gate names a place. */
 function placeOf(url: string): string {
   const u = new URL(url);
@@ -473,11 +458,26 @@ export class Session {
   #inFlight = 0;
   /** The main frame's navigation that has not answered yet, if any. See click. */
   #navigating: PWRequest | undefined;
+  /** The error of a page this machine lost when its network changed, until the next
+   *  page is asked for. */
+  #lost: string | undefined;
+  /** The document the main frame is showing. A new object for each one, so a
+   *  caller can tell a page that was answered again from the same page. */
+  #document: Landed | undefined;
   /** lastStatus is the HTTP status of the last document navigated to,
    *  undefined until the first goto. See snapshot's own field for why this
    *  exists at all. */
   #lastStatus: number | undefined;
   readonly #documents = new Set<string>();
+  /** The first page the application hung up on, since the sign in. */
+  #fault: Fault | undefined;
+  /** Whether it is a phone, which has another name for itself. */
+  #phone = false;
+  /** The pages it answered with an error of its own, since the sign in. */
+  #errors: Fault[] = [];
+  /** answered is the document that lastStatus is of. A page can put another address
+   *  in the bar without asking the server for it. */
+  #answered: { readonly url: string; readonly method: string } | undefined;
   /** When this session's video began, on the clock performance.now reads.
    *  Undefined when that is not known closely enough. */
   #filmFrom: number | undefined;
@@ -571,6 +571,8 @@ export class Session {
     /** unrecorded makes no video, no trace and no picture, for a session that opens
      *  what belongs to somebody and would leave it in a file. */
     readonly unrecorded?: boolean;
+    /** answered is called each time the application answers anything. */
+    readonly answered?: () => void;
   }): Promise<Session> {
     const host = options.host;
     if (host && options.headless !== undefined && options.headless !== host.headless) {
@@ -727,6 +729,7 @@ export class Session {
       session.#inFlight++;
       if (r.isNavigationRequest() && r.frame() === page.mainFrame()) {
         session.#navigating = r;
+        session.#lost = undefined;
         // The first document the page navigated to fixes the origin every later
         // capture is measured against, so a third party the page pulls in is
         // never mistaken for the application's own surface.
@@ -735,6 +738,7 @@ export class Session {
     });
     page.on('response', (r) => {
       session.#noteNavigation(r);
+      if (originOf(r.url()) === session.#baseOrigin) options.answered?.();
       void session.#record(r);
     });
     page.on('requestfinished', (r) => {
@@ -748,7 +752,12 @@ export class Session {
     });
     page.on('requestfailed', (r) => {
       session.#inFlight--;
-      if (r === session.#navigating) session.#navigating = undefined;
+      if (r === session.#navigating) {
+        session.#navigating = undefined;
+        const why = r.failure()?.errorText ?? '';
+        if (MACHINE.test(why)) session.#lost = why;
+      }
+      session.#noteFault(r);
       // The egress policy is the usual cause, and naming the request is the
       // difference between a mystery and a one line fix.
       if (!keepLine(session.#failed, `${r.method()} ${r.url()}: ${r.failure()?.errorText ?? 'failed'}`)) {
@@ -768,6 +777,7 @@ export class Session {
       );
       session.#pump.start();
     }
+    session.#phone = options.mobile === true;
     options.stop?.removeEventListener('abort', stopped);
     return session;
   }
@@ -858,12 +868,58 @@ export class Session {
       const req = resp.request();
       if (!req.isNavigationRequest()) return;
       if (req.frame() !== this.#page.mainFrame()) return;
+      this.#document = { url: resp.url(), status: resp.status() };
       this.#lastStatus = resp.status();
+      this.#answered = { url: req.url(), method: req.method() };
+      // A 4xx can be the right answer: a page behind a sign in says 401 first.
+      if (resp.status() >= 500 && this.#baseOrigin !== undefined && insideApp(this.#baseOrigin, req.url())) {
+        if (this.#errors.length < 20) this.#errors.push(faultOf(req, { why: `HTTP ${resp.status()}`, status: resp.status(), taken: true }));
+      }
       if (req.method() === 'GET' && this.#documents.size < MAX_REACHED) this.#documents.add(req.url());
     } catch {
       // A response that raced teardown says nothing about the document.
     }
   }
+
+  /** noteFault keeps the first page the application hung up on. A page of somebody
+   *  else's says nothing about this application. */
+  #noteFault(r: PWRequest): void {
+    const why = HUNG_UP.exec(r.failure()?.errorText ?? '')?.[1];
+    if (!why || this.#fault || this.#baseOrigin === undefined) return;
+    try {
+      if (!r.isNavigationRequest() || r.frame() !== this.#page.mainFrame()) return;
+    } catch {
+      return;
+    }
+    if (insideApp(this.#baseOrigin, r.url())) this.#fault = faultOf(r, { why, taken: why === 'ERR_EMPTY_RESPONSE' });
+  }
+
+  /** fault is the first page the application hung up on, or undefined. */
+  fault(): Fault | undefined { return this.#fault; }
+
+  /** ask opens an address once more, in a window of its own without the sign in, and
+   *  nothing of it is recorded. A program can hang up on what is no browser, so a
+   *  browser asks. Undefined when this one cannot open a window. */
+  async ask(url: string): Promise<Asked | undefined> {
+    const browser = this.#context.browser();
+    if (!browser) return undefined;
+    const window = await browser.newContext({
+      ignoreHTTPSErrors: true, ...(this.#phone ? { userAgent: PHONE_USER_AGENT } : {}), ...throughGate(),
+    }).catch(() => undefined);
+    if (!window) return undefined;
+    try {
+      const page = await window.newPage();
+      const r = await page.goto(url, { waitUntil: 'commit', timeout: 5_000 });
+      return r ? { url: r.url(), status: r.status(), later: r.headers()['retry-after'] !== undefined } : {};
+    } catch (err) {
+      return HUNG_UP.test(String(err)) ? { hungUp: true } : {};
+    } finally {
+      await window.close().catch(() => undefined);
+    }
+  }
+
+  /** errors are the pages it answered with 500 or above. */
+  errors(): readonly Fault[] { return this.#errors; }
 
   /** record folds one response into the run's evidence: the request that
    *  reached the server, so a POST or fetch route can be fuzzed and not only a
@@ -951,6 +1007,8 @@ export class Session {
     this.#reached.clear();
     this.#opened.clear();
     this.#documents.clear();
+    this.#fault = undefined;
+    this.#errors = [];
   }
 
   /** opened are the addresses that answered well since the sign in. */
@@ -1031,7 +1089,8 @@ export class Session {
     const self = this;
     return {
       async goto(url: string) {
-        const response = await retryNetworkChange(() => pw.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }));
+        const response = await retryNetworkChange(() => pw.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }))
+          .catch((err: unknown) => { throw isNetworkChanged(err) ? new PageLost(String(err)) : err; });
         // The status of the document itself, not of every request the page
         // goes on to make. This is what tells a health check answering
         // SELECT 1 apart from the page it fronts answering with a stack
@@ -1042,50 +1101,75 @@ export class Session {
         await settled(pw);
       },
       async fill(field: RegExp, value: string) {
-        // Three seconds to prefer the exact name, then ten for whichever
-        // locator that settled on. The loose pattern matches everything the
-        // exact one does, so the first wait buys precision rather than
-        // reachability and does not need to be long.
-        const target = await locate(pw, field, 3_000);
-        // A dropdown cannot be typed into. Its answer is the option to choose,
-        // matched by value or by label.
-        const tag = await target.evaluate((el) => el.tagName, undefined, { timeout: 10_000 });
-        if (tag === 'SELECT') {
-          await target.selectOption(value, { timeout: 10_000 });
-          return;
-        }
-        await target.fill(value, { timeout: 10_000 });
+        await onField(pw, field, 'type', async (found, timeout) => {
+          // A dropdown cannot be typed into. Its answer is the option to choose,
+          // matched by value or by label.
+          if (await found.evaluate((el) => el.tagName) === 'SELECT') await found.selectOption(value, { timeout });
+          else await found.fill(value, { timeout });
+        });
       },
       async check(field: RegExp) {
         // A checkbox and a radio are not filled, they are chosen, and `fill`
         // on either throws. Separated here rather than branched inside `fill`
         // because the caller already knows which it wants: a planner that
         // decided to tick an acknowledgment has not decided to type into it.
-        const target = await locate(pw, field, 3_000);
-        // A dropdown is chosen too, by its first real option: the first one
-        // with a value, since an empty one is the "Choose..." placeholder the
-        // browser counts as no answer, and not disabled, by itself or by its
-        // <optgroup>, since nobody could choose it.
-        const tag = await target.evaluate((el) => el.tagName, undefined, { timeout: 10_000 });
-        if (tag === 'SELECT') {
-          const values = await target.evaluate(
-            (el) => [...(el as HTMLSelectElement).options]
-              .filter((o) => !o.matches(':disabled') && o.value !== '').map((o) => o.value),
-          );
+        await onField(pw, field, 'choose', async (found, timeout) => {
+          // A dropdown is chosen too, by its first real option: the first one
+          // with a value, since an empty one is the "Choose..." placeholder the
+          // browser counts as no answer, and not disabled, by itself or by its
+          // <optgroup>, since nobody could choose it.
+          const values = await found.evaluate((el) => (el.tagName !== 'SELECT' ? undefined
+            : [...(el as HTMLSelectElement).options]
+              .filter((o) => !o.matches(':disabled') && o.value !== '').map((o) => o.value)));
+          if (values === undefined) {
+            await found.check({ timeout });
+            return;
+          }
           if (values.length === 0) throw new Error(`The dropdown ${field.source} offers no option to choose.`);
-          await target.selectOption(values[0]!, { timeout: 10_000 });
-          return;
-        }
-        await target.check({ timeout: 10_000 });
+          await found.selectOption(values[0]!, { timeout });
+        });
       },
       async has(field: RegExp, timeoutMs: number) {
-        const half = Math.max(250, Math.floor(timeoutMs / 2));
-        try {
-          await (await locate(pw, field, half)).waitFor({ state: 'visible', timeout: half });
-          return true;
-        } catch {
-          return false;
-        }
+        // Whether it is there, not whether it can be typed into yet: a form
+        // that is disabled until its script has loaded is still the form.
+        return typeof (await findField(pw, field, 'type', timeoutMs, { enabled: false })) !== 'string';
+      },
+      async labelled(field: RegExp, timeoutMs: number) {
+        return typeof (await findField(pw, field, 'type', timeoutMs, { enabled: false, labelled: true })) !== 'string';
+      },
+      async hold(field: RegExp) {
+        const found = await findField(pw, field, 'type', 0, { enabled: false });
+        return async () => typeof found !== 'string' && await found.evaluate(canBeSeen).catch(() => false);
+      },
+      async form(field: RegExp) {
+        const found = await findField(pw, field, 'type', 0, { enabled: false });
+        if (typeof found === 'string' || !await found.evaluate(canBeSeen).catch(() => false)) return undefined;
+        return found.evaluate(formOf).catch(() => undefined);
+      },
+      answerTo(values: readonly string[]) {
+        // The ways a page sends a value: as it is, in an address or a form, and in JSON.
+        const ways = values.map((v) => [v, encodeURIComponent(v), new URLSearchParams({ v }).toString().slice(2), JSON.stringify(v).slice(1, -1)].map((way) => way.toLowerCase()));
+        let last: { of: PWRequest; status?: number } | undefined;
+        const asked = (of: PWRequest) => {
+          try {
+            const all = `${of.url()}\n${of.postData() ?? ''}`.toLowerCase();
+            if (ways.every((one) => one.some((way) => all.includes(way)))) last = { of };
+          } catch { /* A body that cannot be read says nothing. */ }
+        };
+        const answered = (resp: PWResponse) => { if (last && resp.request() === last.of) last.status = resp.status(); };
+        // One that failed was answered by nobody, and is not waited for.
+        const failed = (of: PWRequest) => { if (last?.of === of) last.status ??= 0; };
+        pw.on('request', asked); pw.on('response', answered); pw.on('requestfailed', failed);
+        return {
+          look: () => last && (last.status === undefined ? {} : { status: last.status }),
+          stop: () => { pw.off('request', asked); pw.off('response', answered); pw.off('requestfailed', failed); },
+        };
+      },
+      async beside(field: RegExp, control: RegExp) {
+        const found = await findField(pw, field, 'type', 0, { enabled: false });
+        if (typeof found === 'string' || !await found.evaluate(canBeSeen).catch(() => false)) return false;
+        const names = await found.evaluate(buttonsBeside).catch(() => []);
+        return names.some((name) => control.test(name));
       },
       async click(control: RegExp) {
         // noWaitAfter, because the wait after a press is settled and quiet
@@ -1105,6 +1189,16 @@ export class Session {
           const link = pw.getByRole('link', { name: control });
           if (await link.count() > 0) {
             await link.first().click({ timeout: 10_000, noWaitAfter: true });
+            return;
+          }
+          // An icon drawn by a font is a letter in the name the browser gives, so
+          // neither of them finds "Users" there. The snapshot called it that, so what
+          // the snapshot meant is pressed.
+          const meant = (await pw.evaluateHandle<Element>(withNames(({ name }, all: string, source: string, flags: string) =>
+            [...document.querySelectorAll(all)].find((e) => e.checkVisibility() && new RegExp(source, flags).test(name(e))) ?? null,
+          PRESSABLE, control.source, control.flags))).asElement();
+          if (meant) {
+            await meant.click({ timeout: 10_000, noWaitAfter: true });
             return;
           }
           // Falls back to anything with that accessible name, which covers the
@@ -1137,6 +1231,8 @@ export class Session {
       async waitForAny(patterns: readonly RegExp[], timeoutMs: number) {
         const deadline = Date.now() + timeoutMs;
         for (;;) {
+          // The error page in its place never shows what is waited for.
+          if (self.#lost !== undefined) return null;
           const text = await pw.locator('body').innerText().catch(() => '');
           const found = patterns.find((p) => p.test(text));
           if (found) return found;
@@ -1147,8 +1243,14 @@ export class Session {
       async text() {
         return pw.locator('body').innerText().catch(() => '');
       },
+      document() {
+        return self.#document;
+      },
       url() {
         return pw.url();
+      },
+      lost() {
+        return self.#lost;
       },
       async installSession(bundle: SessionBundle, baseURL: string) {
         await applySessionBundle(self.#context, bundle, baseURL);
@@ -1178,80 +1280,23 @@ export class Session {
     // Again here and not only after a navigation, because a press that starts
     // a client side transition changes the page without one.
     await settled(pw);
-    const fields = await pw.evaluate(() => {
-      // Read in the page rather than through many round trips, because a form
-      // with thirty fields would otherwise cost thirty messages.
-      const named = (el: Element): string => {
-        const label = el.getAttribute('aria-label');
-        if (label) return label;
-        const id = el.getAttribute('id');
-        if (id) {
-          const forLabel = document.querySelector(`label[for="${CSS.escape(id)}"]`);
-          if (forLabel?.textContent) return forLabel.textContent.trim();
-        }
-        const wrapping = el.closest('label');
-        if (wrapping?.textContent) return wrapping.textContent.trim();
-        return el.getAttribute('placeholder') ?? el.getAttribute('name') ?? '';
-      };
-      // A checkbox and a radio carry a `value` whether or not anybody chose
-      // them: an unticked <input type=checkbox> reads "on" and an unchosen
-      // radio reads whatever the markup gave it. So `filled: !!input.value`
-      // was TRUE for every one of them, always, and a planner that skips
-      // filled fields skipped every acknowledgment and every option group on
-      // every page. That is the reason this repository's own careers form
-      // could not be completed by its own agent: the required "I understand
-      // there is no salary" box and the role radios all reported themselves
-      // as already answered.
-      //
-      // A radio is answered when its GROUP has a chosen member rather than
-      // when this particular option is the chosen one. Reported per option it
-      // would send a planner to tick the second role after the first, which
-      // in a radio group means changing its mind rather than making progress.
-      const chosenInGroup = (input: HTMLInputElement): boolean => {
-        const scope = input.form ?? document;
-        if (!input.name) return input.checked;
-        return Array.from(
-          scope.querySelectorAll<HTMLInputElement>(
-            `input[type="radio"][name="${CSS.escape(input.name)}"]`),
-        ).some((option) => option.checked);
-      };
-      const answered = (input: HTMLInputElement): boolean => {
-        if (input.type === 'checkbox') return input.checked;
-        if (input.type === 'radio') return chosenInGroup(input);
-        return !!input.value;
-      };
-      const out: {
-        name: string; type: string; filled: boolean; required: boolean;
-      }[] = [];
-      for (const el of document.querySelectorAll('input, textarea, select')) {
-        const input = el as HTMLInputElement;
-        if (input.type === 'hidden' || input.disabled) continue;
-        // A field the browser will not let anybody interact with is not a
-        // field. The honeypot on this repository's own careers form is the
-        // case: it is a labelled text input inside a `hidden` div, so it
-        // reported itself as ordinary here, and a planner that filled it
-        // would either time out against an invisible element or, worse,
-        // succeed and be refused by the server as a bot.
-        if (typeof input.checkVisibility === 'function' && !input.checkVisibility()) continue;
-        const name = named(el);
-        if (!name) continue;
-        out.push({
-          name,
-          type: input.type || el.tagName.toLowerCase(),
-          filled: answered(input),
-          required: input.required,
-        });
-      }
-      return out;
-    }).catch(unlessSilent([] as {
-      name: string; type: string; filled: boolean; required: boolean;
-    }[]));
+    // Nothing on the browser's own error page may be judged as the application.
+    if (this.#lost !== undefined) throw new PageLost(this.#lost);
+    // In one read rather than through many round trips, because a form with
+    // thirty fields would otherwise cost thirty messages.
+    const fields = (await pw.locator(FIELDS).evaluateAll(readFields).catch(unlessSilent([])))
+      .filter((field) => field.visible && field.enabled && nameOf(field) !== '')
+      .map((field) => ({
+        name: nameOf(field), type: field.type, filled: field.filled, required: field.required,
+      }));
 
-    const interactive = await pw.evaluate(() => {
+    type Interactive = Required<Pick<Snapshot, 'controls' | 'unnamed' | 'submits' | 'also'>>;
+    const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads }, pressable: string) => {
       const out: string[] = [];
+      const also = new Map<string, string[]>();
       let unnamed = 0;
-      const add = (s: string | null | undefined) => {
-        const name = (s ?? '').trim();
+      const add = (el: Element) => {
+        const name = called(el);
         if (!name) {
           // An icon button with no label, a link whose only child is an image
           // with no alt text. A screen reader announces nothing here and
@@ -1260,10 +1305,14 @@ export class Session {
           unnamed++;
           return;
         }
-        if (name.length < 60 && !out.includes(name)) out.push(name);
+        if (name.length >= 60) return;
+        if (!out.includes(name)) out.push(name);
+        // Two controls with one name are one to whoever presses by name, so what
+        // either of them says counts.
+        const more = [...names(el), leads(el)].filter((n) => n && n !== name);
+        if (more.length > 0) also.set(name, [...new Set([...(also.get(name) ?? []), ...more])]);
       };
-      for (const el of document.querySelectorAll(
-        'button, a[href], [role="button"], [role="link"], input[type="submit"]')) {
+      for (const el of document.querySelectorAll(pressable)) {
         // Only what a person could press. A control that is not rendered, the
         // mobile menu button a desktop layout hides with display: none, was
         // offered here anyway, and pressing it could never work: the role
@@ -1275,8 +1324,7 @@ export class Session {
         // planner chooses from did not.
         if (typeof (el as HTMLElement).checkVisibility === 'function'
           && !(el as HTMLElement).checkVisibility()) continue;
-        add(el.getAttribute('aria-label') ?? el.getAttribute('title')
-          ?? el.textContent ?? (el as HTMLInputElement).value);
+        add(el);
       }
       // Which of those controls submits a form, by name.
       //
@@ -1293,12 +1341,12 @@ export class Session {
         const input = el as HTMLInputElement;
         if (input.disabled) continue;
         if (typeof input.checkVisibility === 'function' && !input.checkVisibility()) continue;
-        const name = (el.getAttribute('aria-label') ?? el.getAttribute('title')
-          ?? el.textContent ?? input.value ?? '').trim();
+        const name = called(el);
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
-      return { controls: out, unnamed, submits };
-    }).catch(unlessSilent({ controls: [] as string[], unnamed: 0, submits: [] as string[] }));
+      // From entries, because a control may be called "__proto__".
+      return { controls: out, unnamed, submits, also: Object.fromEntries(also) };
+    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], unnamed: 0, submits: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known
@@ -1314,9 +1362,11 @@ export class Session {
       fields,
       controls: interactive.controls,
       submits: interactive.submits,
+      also: interactive.also,
       unnamed: interactive.unnamed,
       text,
       status: this.#lastStatus,
+      ...(this.#answered ? { answered: this.#answered } : {}),
     };
   }
 

@@ -1,0 +1,111 @@
+{
+ "hash": "2844ae5b507027da",
+ "ran": "2027-01-01",
+ "names": {
+  "22P04": "bad_copy_file_format"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unterminated CSV quoted field\nCONTEXT:  COPY products, line 6: \"2,Screen 24\",900\n3,Chair,120\n4,Shelf,300\n\\.\n\"",
+    "code": "22P04",
+    "from": "CopyReadAttributesCSV, copyfromparse.c"
+   },
+   {
+    "out": "CREATE TABLE\nCOPY 4\n n |       line       \n---+------------------\n 2 | 2,Screen 24\",900\n(1 row)"
+   },
+   {
+    "out": "COPY 4\n id |    name    \n----+------------\n  2 | Screen 24\"\n(1 row)"
+   },
+   {
+    "out": "COPY 1"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unterminated CSV quoted field\nCONTEXT:  COPY products, line 6: \"2,Screen 24\",900\n3,Chair,120\n4,Shelf,300\n\\.\n\"",
+    "code": "22P04",
+    "from": "CopyReadAttributesCSV, copyfromparse.c"
+   },
+   {
+    "out": "CREATE TABLE\nCOPY 4\n n |       line       \n---+------------------\n 2 | 2,Screen 24\",900\n(1 row)"
+   },
+   {
+    "out": "COPY 4\n id |    name    \n----+------------\n  2 | Screen 24\"\n(1 row)"
+   },
+   {
+    "out": "COPY 1"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unterminated CSV quoted field\nCONTEXT:  COPY products, line 6: \"2,Screen 24\",900\n3,Chair,120\n4,Shelf,300\n\\.\n\"",
+    "code": "22P04",
+    "from": "CopyReadAttributesCSV, copyfromparse.c"
+   },
+   {
+    "out": "CREATE TABLE\nCOPY 4\n n |       line       \n---+------------------\n 2 | 2,Screen 24\",900\n(1 row)"
+   },
+   {
+    "out": "COPY 4\n id |    name    \n----+------------\n  2 | Screen 24\"\n(1 row)"
+   },
+   {
+    "out": "COPY 1"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unterminated CSV quoted field\nCONTEXT:  COPY products, line 5: \"2,Screen 24\",900\n3,Chair,120\n4,Shelf,300\n\"",
+    "code": "22P04",
+    "from": "CopyReadAttributesCSV, copyfromparse.c"
+   },
+   {
+    "out": "CREATE TABLE\nCOPY 4\n n |       line       \n---+------------------\n 2 | 2,Screen 24\",900\n(1 row)"
+   },
+   {
+    "out": "COPY 4\n id |    name    \n----+------------\n  2 | Screen 24\"\n(1 row)"
+   },
+   {
+    "out": "COPY 1"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  unterminated CSV quoted field\nCONTEXT:  COPY products, line 5: \"2,Screen 24\",900\n3,Chair,120\n4,Shelf,300\n\"",
+    "code": "22P04",
+    "from": "CopyReadAttributesCSV, copyfromparse.c"
+   },
+   {
+    "out": "CREATE TABLE\nCOPY 4\n n |       line       \n---+------------------\n 2 | 2,Screen 24\",900\n(1 row)"
+   },
+   {
+    "out": "COPY 4\n id |    name    \n----+------------\n  2 | Screen 24\"\n(1 row)"
+   },
+   {
+    "out": "COPY 1"
+   }
+  ]
+ }
+}

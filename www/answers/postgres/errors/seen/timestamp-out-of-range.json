@@ -1,0 +1,46 @@
+{
+ "hash": "f78774cddc523a76",
+ "ran": "2027-01-01",
+ "names": {
+  "22008": "datetime_field_overflow"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "SET"
+   },
+   {
+    "out": "ERROR:  timestamp out of range: \"1.77238e+15\"",
+    "code": "22008",
+    "from": "float8_timestamptz, timestamp.c"
+   },
+   {
+    "out": "      to_timestamp      \n------------------------\n 2026-03-01 14:30:00+00\n(1 row)"
+   },
+   {
+    "out": "      to_timestamp       \n-------------------------\n 58134-05-05 04:00:00+00\n(1 row)"
+   },
+   {
+    "out": "      to_timestamp      \n------------------------\n 2026-03-01 14:30:00+00\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  timestamp out of range",
+    "code": "22008",
+    "from": "timestamp_pl_interval, timestamp.c"
+   },
+   {
+    "out": " later \n-------\n t\n(1 row)"
+   }
+  ]
+ }
+}

@@ -111,6 +111,12 @@ func (o *Orchestrator) tryOld(ctx context.Context, command, data, changes, from 
 	}
 	o.progress("running the command of the version before this change twice, to see whether the " + data + " would be the same")
 	got, err := compare(ctx, from)
+	// A busy machine can hold up one of them, and its rows are then older than the others.
+	// The next time that is over. A command that the change made slow is slow every time.
+	for again := 0; again < 2 && err == nil && got.HeldUp; again++ {
+		o.progress("the command as it is now took unusually long, and only times differ (" + few(got.How) + "). Running all three again")
+		got, err = compare(ctx, from)
+	}
 	switch {
 	case ctx.Err() != nil:
 		return unknown + "the time ran out"
@@ -122,6 +128,9 @@ func (o *Orchestrator) tryOld(ctx context.Context, command, data, changes, from 
 	case len(got.Differs) > 0:
 		why := changes + " as it is now fills " + few(got.Differs) + " differently than before the change"
 		o.progress(why)
+		if len(got.How) > 0 {
+			o.progress("not the same: " + few(got.How))
+		}
 		return why
 	}
 	line := "the same " + data + " as before the change"
@@ -311,11 +320,15 @@ func (o *Orchestrator) scratchCopy(ctx context.Context, s *session, golden, id s
 		if conn != nil {
 			_ = conn.Close(c)
 		}
-		if err := o.guardedDestroy(c, s, id, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) }); err != nil {
+		if err := o.dropCopy(c, s, branch); err != nil {
 			o.progress("a copy of the test data was not removed: " + o.shareLog(err.Error()))
 		}
 	}
 	if err = o.clearMailOnBranch(ctx, s, branch); err == nil {
+		// The old command and that of the change run on this copy.
+		_, err = o.emptySessions(ctx, s, branch, nil)
+	}
+	if err == nil {
 		url, err = s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	}
 	if err == nil {
@@ -468,7 +481,7 @@ func (o *Orchestrator) runSeedAlone(ctx context.Context, s *session, from string
 		<-ctx.Done()
 		return "", errSeedRead
 	}
-	if _, err = s.dbProv.RefreshGolden(ctx, spec); err == nil {
+	if _, err = was.makeGolden(ctx, s, spec); err == nil {
 		err = errSeedRead
 	}
 	return err

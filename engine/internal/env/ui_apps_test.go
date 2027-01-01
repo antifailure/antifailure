@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -67,7 +68,9 @@ func inspectChange(t *testing.T, prepare func(*ownOrderRuntime), changed ...stri
 	require.NoError(t, os.WriteFile(runner, nil, 0o600))
 
 	env.o.opts.Redactor.Register("hidden-word-1234")
-	rep, findings, err := env.o.InspectInterface(context.Background(), TestOptions{RunnerPath: runner})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	rep, findings, err := env.o.InspectInterface(ctx, TestOptions{RunnerPath: runner})
 	got.err = err
 	for _, f := range findings {
 		require.NotContains(t, f.Detail, "hidden-word-1234")
@@ -103,6 +106,7 @@ func TestAChangeOpensTheAppsItTouches(t *testing.T) {
 	require.NoError(t, got.err)
 	require.Len(t, jobs, 1)
 	require.Equal(t, []string{"/only-api"}, jobs[api].UI.Changed)
+	require.Greater(t, jobs[api].UI.MoreMs, (5 * time.Minute).Milliseconds(), "the closed site takes no share")
 	require.ElementsMatch(t, []string{"/", "/login", "/only-api"}, jobs[api].UI.Routes)
 	require.Equal(t, "api", got.first)
 	require.Len(t, got.titles, 1)
@@ -120,6 +124,12 @@ func TestAChangeOpensTheAppsItTouches(t *testing.T) {
 	jobs, got = inspectChange(t, nil, "shared/x.ts")
 	require.NoError(t, got.err)
 	require.Len(t, jobs, 2)
+	var planned int64
+	for _, job := range jobs {
+		require.Positive(t, job.UI.MoreMs)
+		planned += job.UI.MaxMs + job.UI.MoreMs
+	}
+	require.LessOrEqual(t, planned, (10 * time.Minute).Milliseconds())
 	require.Equal(t, 1, got.also)
 	require.Len(t, got.titles, 2)
 	require.Empty(t, got.closed)
@@ -227,9 +237,9 @@ func TestAFileNameStaysOnOneLineOfTheProgress(t *testing.T) {
 	}
 	gitIn(t, root, "add", "-A")
 	gitIn(t, root, "commit", "-qm", "change")
-	_, _, err := env.o.inspectApps(context.Background(), func(context.Context, string, []coverage.Route) (*uiinspect.Report, error) {
+	_, _, err := env.o.inspectApps(context.Background(), func(context.Context, string, []coverage.Route, int) (*uiinspect.Report, error) {
 		return &uiinspect.Report{Verdict: "pass"}, nil
-	}, nil)
+	}, nil, nil)
 	require.NoError(t, err)
 	said := strings.Join(lines, "|")
 	require.Contains(t, said, "because api/a ::error::b.tsx is part of it")
@@ -276,12 +286,12 @@ func TestAnAPIThatWasOpenedToBeSureIsNoGap(t *testing.T) {
 	put("site/app/page.tsx", "export default function P() { return null }\n")
 	put("api/views/index.html", "")
 	look := func() *uiinspect.Report {
-		rep, _, err := env.o.inspectApps(context.Background(), func(_ context.Context, service string, _ []coverage.Route) (*uiinspect.Report, error) {
+		rep, _, err := env.o.inspectApps(context.Background(), func(_ context.Context, service string, _ []coverage.Route, _ int) (*uiinspect.Report, error) {
 			if service == "api" {
 				return &uiinspect.Report{Verdict: "skipped", Detail: "/ answers with application/json rather than a page, so there is no interface to inspect."}, nil
 			}
 			return &uiinspect.Report{Verdict: "pass"}, nil
-		}, nil)
+		}, nil, nil)
 		require.NoError(t, err)
 		return rep
 	}
@@ -303,12 +313,12 @@ func TestAShortKeyIsHiddenInWhatEveryAppShowed(t *testing.T) {
 	const pin = "8k2q"
 	env, _, _ := twoApps(t)
 	env.o.learn("PIN", pin)
-	rep, findings, err := env.o.inspectApps(context.Background(), func(_ context.Context, service string, _ []coverage.Route) (*uiinspect.Report, error) {
+	rep, findings, err := env.o.inspectApps(context.Background(), func(_ context.Context, service string, _ []coverage.Route, _ int) (*uiinspect.Report, error) {
 		return &uiinspect.Report{Verdict: "fail", Inspected: []string{"/orders/" + pin}, Findings: []uiinspect.Finding{{
 			Kind: "uncaught_error", Severity: "blocking", Confidence: "high", URL: "/orders/" + pin, Control: "Pay " + pin,
 			Detail: "the page of " + service + " showed " + pin + " to everybody",
 		}}}, nil
-	}, nil)
+	}, nil, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, findings)
 	said, err := json.Marshal([]any{rep, findings})

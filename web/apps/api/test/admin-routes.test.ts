@@ -18,6 +18,8 @@ import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { appRouter } from '../src/routers/index.ts'
+import { refuseOverLimits } from '../src/routers/dispatch.ts'
+import { PLAN_QUOTAS } from '../src/limits.ts'
 import { adminSignIn, hashPassword, hashAdminToken } from '../src/admin/session.ts'
 import { type AdminRole } from '../src/admin/permissions.ts'
 import { assertOperatorRoutesAreGuarded } from './admin-matrix.ts'
@@ -277,6 +279,61 @@ describe('the operator routes', { skip: hasDb ? false : 'no Postgres at AF_TEST_
         SELECT count(*)::text AS n FROM admin_audit_entries`
       assert.equal(after!.n, before!.n, 'an audit entry survived a refused action')
     })
+  })
+
+  test('a plan is one of the price list, spelled as there, and anything else changes nothing', async () => {
+    const { caller } = await callerFor('billing')
+    const plan = async () => (await h.admin<{ plan: string }[]>`
+      SELECT plan FROM organizations WHERE id = ${alice.orgId}::uuid`)[0]!.plan
+    const set = (name: string) =>
+      caller.admin.tenants.setPlan({ orgId: alice.orgId, plan: name, reason: 'signed an order form' })
+    const was = await plan()
+    for (const name of ['Enterprise', ' enterprise', 'enterprise plan', 'pro', '']) {
+      await assert.rejects(() => set(name), { code: 'BAD_REQUEST' }, JSON.stringify(name))
+      assert.equal(await plan(), was, `${JSON.stringify(name)} was saved`)
+    }
+    for (const name of Object.keys(PLAN_QUOTAS)) {
+      await set(name)
+      assert.equal(await plan(), name)
+    }
+    await set(was)
+  })
+
+  // From the operator's form to the refusal a customer meets, because each half was
+  // right by itself: the form saved "Enterprise", and the limits knew "enterprise".
+  test('the limits of the plan an operator sets are the ones an app copy is refused by', async () => {
+    const { caller } = await callerFor('billing')
+    const org = await seedOrg(h.admin, 'planlimits')
+    const [repo] = await h.admin<{ id: string }[]>`SELECT id FROM repositories WHERE org_id = ${org.orgId}::uuid LIMIT 1`
+    const [person] = await h.admin<{ id: string }[]>`
+      INSERT INTO users (github_id, github_login, email) VALUES (${Math.floor(Math.random() * 1e9)}, ${`limits-${randomUUID()}`}, ${`${randomUUID()}@example.test`}) RETURNING id`
+    const holding = async (n: number) => {
+      await h.admin`DELETE FROM environments WHERE org_id = ${org.orgId}::uuid`
+      await h.admin`
+        INSERT INTO environments (org_id, repository_id, env_id, branch, state)
+        SELECT ${org.orgId}::uuid, ${repo!.id}::uuid, ${`${org.orgId}-`}::text || i, 'main', 'running' FROM generate_series(1, ${n}::int) i`
+    }
+    const now = { now: () => new Date() }
+    const refusal = () => h.pool.withTenant({ orgId: org.orgId } as never, (db) =>
+      refuseOverLimits(db, { actor: { orgId: org.orgId, userId: person!.id }, clock: now } as never, repo!.id, 0.001))
+      .then(() => '', (e: Error) => e.message)
+    for (const [name, { environments }] of Object.entries(PLAN_QUOTAS)) {
+      await caller.admin.tenants.setPlan({ orgId: org.orgId, plan: name, reason: 'an order form' })
+      await holding(environments - 1)
+      assert.equal(await refusal(), '', `${name} with room for one more`)
+      await holding(environments)
+      assert.match(await refusal(), new RegExp(`holding ${environments} of ${environments} app copies on the ${name} plan`))
+    }
+
+    // One saved before the form refused it. The free limits, and the log says so once.
+    await h.admin`UPDATE organizations SET plan = 'Enterprise' WHERE id = ${org.orgId}::uuid`
+    await holding(3)
+    const said: string[] = []; const real = console.error
+    console.error = (...a: unknown[]) => { said.push(a.join(' ')) }
+    try { assert.match(await refusal(), /holding 3 of 3/); await refusal() } finally { console.error = real }
+    const about = said.filter((s) => s.includes(org.orgId))
+    assert.equal(about.length, 1, about.join('\n'))
+    assert.match(about[0]!, /a plan that does not exist, "Enterprise", so it gets the free limits/)
   })
 
   test('changing the plan records what it changed from', async () => {

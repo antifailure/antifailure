@@ -88,6 +88,10 @@
     {
       "id": "LINT-022",
       "first_named": "db_role_privilege_broadened"
+    },
+    {
+      "id": "LINT-023",
+      "first_named": "rewrites_table"
     }
   ]
 }

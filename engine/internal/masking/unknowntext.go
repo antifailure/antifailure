@@ -8,8 +8,8 @@ import (
 	"unicode/utf8"
 )
 
-// A column no rule names is replaced, whatever text it holds and whether or not
-// it accepts NULL.
+// Text no rule names is replaced unless the database proves it belongs
+// to a fixed vocabulary.
 //
 // It used to be emptied only when it accepts NULL. A NOT NULL column was copied
 // as it was, with a line in the plan saying so, and the plan of a real
@@ -25,7 +25,11 @@ import (
 // masked by string_fpe or postcode.
 // 3 emptied nullable text and changed the shape of other text without a rule.
 // 4 could expose short lists of answers and produce real-looking values.
-const DefaultsVersion = 5
+// 5 could erase ordinary words such as order states.
+// 6 changed even a shared business prefix on numbered codes.
+// 7 could keep the digit count of a private measurement.
+// 8 could keep a private status such as a failed application.
+const DefaultsVersion = 9
 
 const chunkedWhy = "The indexed table is too large for a whole table swap or has no row estimate. With string_remap the length can change and digits can become letters."
 
@@ -137,7 +141,7 @@ func hideShape(a *Assignment, c ColumnInfo, p CheckProber, probeKey *Key) string
 		return prose
 	}
 	if c.ShapeBlocked {
-		return " A key, index, generated column, constraint or collation rules out keeping the format."
+		return " A key, index, generated column, materialized view, constraint or collation rules out keeping the format."
 	}
 	limit, limited := charLimit(c)
 	if limited && limit < remapShort {
@@ -218,6 +222,10 @@ func hideShape(a *Assignment, c ColumnInfo, p CheckProber, probeKey *Key) string
 		if numberedCode.MatchString(*v) && !numberedCode.MatchString(*out) {
 			return private
 		}
+	}
+	// A sample can rule out a shared prefix, never prove one.
+	if stats.prefixes == 1 && businessPrefix(stats.prefix) {
+		a.sampledPrefix = stats.prefix
 	}
 	return ""
 }
@@ -363,10 +371,7 @@ func proveDomain(a Assignment, cc ColumnInfo, prober CheckProber, probeKey *Key)
 	if prober == nil {
 		return refuse("what it accepts could not be tested because planning had no database connection")
 	}
-	// Always true, which leaves the question every evaluation asks first: does
-	// the value cast to the column's type.
-	legal := []Check{{Name: typeName(a.Column), Expr: "true", Definition: "CHECK (true)", Columns: []string{a.Column.Name}}}
-	winner, tried, err := proveChecks(context.Background(), prober, a, cc, legal, probeKey)
+	winner, tried, err := proveChecks(context.Background(), prober, a, cc, domainCheck(a.Column), probeKey)
 	if err != nil || winner == "" {
 		return refuse("no replacement passed. Tried: " + strings.Join(tried, ", "))
 	}
@@ -376,6 +381,11 @@ func proveDomain(a Assignment, cc ColumnInfo, prober CheckProber, probeKey *Key)
 		a.Why = "The domain required a different replacement. It uses " + winner + "." + a.shapeLoss()
 	}
 	return a
+}
+
+// Even a check that always passes must cast the value to the domain.
+func domainCheck(c ColumnInfo) []Check {
+	return []Check{{Name: typeName(c), Expr: "true", Definition: "CHECK (true)", Columns: []string{c.Name}}}
 }
 
 // settleTextKeys decides the text columns that hold another table's key, once

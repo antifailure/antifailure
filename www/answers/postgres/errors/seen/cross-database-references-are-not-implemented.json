@@ -1,0 +1,48 @@
+{
+ "hash": "bb6efc0f4b80126a",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE DATABASE\nYou are now connected to database \"shop\" as user \"postgres\".\nCREATE TABLE\nINSERT 0 1\nYou are now connected to database \"work\" as user \"postgres\"."
+   },
+   {
+    "out": "ERROR:  cross-database references are not implemented: \"shop.public.users\"\nLINE 1: SELECT * FROM shop.public.users;\n                      ^",
+    "code": "0A000",
+    "from": "RangeVarGetRelidExtended, namespace.c"
+   },
+   {
+    "out": "ERROR:  cross-database references are not implemented: shop.public.total_of_today\nLINE 1: SELECT shop.public.total_of_today();\n               ^",
+    "code": "0A000",
+    "from": "DeconstructQualifiedName, namespace.c"
+   },
+   {
+    "out": "CREATE SCHEMA\nCREATE TABLE\n count \n-------\n     0\n(1 row)"
+   },
+   {
+    "out": "CREATE EXTENSION\nCREATE SERVER\nCREATE USER MAPPING\nCREATE SCHEMA\nIMPORT FOREIGN SCHEMA\n id | name \n----+------\n  1 | Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  cross-database references are not implemented: \"shop.users.archive\"\nLINE 1: CREATE TABLE shop.users.archive (id integer);\n                     ^",
+    "code": "0A000",
+    "from": "RangeVarGetAndCheckCreationNamespace, namespace.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "DROP DATABASE"
+   }
+  ]
+ }
+}

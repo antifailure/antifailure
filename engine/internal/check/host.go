@@ -90,7 +90,13 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	if cmd.ProcessState == nil {
 		return outcome{blocked: fmt.Sprintf("could not read the exit status of %s: %v", s.Command, waitErr)}
 	}
-	return outcome{exitCode: cmd.ProcessState.ExitCode(), signal: signalOf(cmd.ProcessState), output: out.String(), seam: out.seam()}
+	o := outcome{exitCode: cmd.ProcessState.ExitCode(), signal: signalOf(cmd.ProcessState), output: out.String(), seam: out.seam()}
+	if o.signal == "" && blamesDocker(o.exitCode, o.output) && r.DockerDown != nil && r.DockerDown(ctx) {
+		// A fixed sentence, so that ten checks stopped by one missing Docker read as
+		// one cause.
+		o.blocked = "it needs Docker, and Docker could not be reached"
+	}
+	return o
 }
 
 // resolveCwd turns a check's working directory into a real path inside the

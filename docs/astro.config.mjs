@@ -276,6 +276,8 @@ export default defineConfig({
         },
         { label: "Enterprise", items: [{ autogenerate: { directory: "enterprise" } }] },
         { label: "Contributing", items: [{ autogenerate: { directory: "contributing" } }] },
+        // Not documentation of this product, so it is not in the docs. Written by www/answers/build.mjs.
+        { label: "Postgres errors and changes", link: "https://antifailure.dev/answers" },
       ],
     }),
     sitemapRootWithoutSlash,

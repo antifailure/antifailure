@@ -1,0 +1,136 @@
+{
+ "hash": "b755bfa32a40b7cc",
+ "ran": "2027-01-01",
+ "names": {
+  "54001": "statement_too_complex"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": ""
+   },
+   {
+    "out": "ERROR:  stack depth limit exceeded\nHINT:  Increase the configuration parameter \"max_stack_depth\" (currently 2048kB), after ensuring the platform's stack depth limit is adequate.",
+    "code": "54001",
+    "from": "check_stack_depth, postgres.c"
+   },
+   {
+    "out": "DROP TRIGGER\nCREATE FUNCTION\nCREATE TRIGGER\n id |  name  | changed \n----+--------+---------\n  1 | Ada L. |       1\n(1 row)\n\nUPDATE 1"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER\nCREATE TRIGGER\nINSERT 0 1\nINSERT 0 1\nUPDATE 1\n a  | b  \n----+----\n 12 | 12\n(1 row)"
+   },
+   {
+    "out": "ERROR:  stack depth limit exceeded\nHINT:  Increase the configuration parameter \"max_stack_depth\" (currently 2048kB), after ensuring the platform's stack depth limit is adequate.",
+    "code": "54001",
+    "from": "check_stack_depth, postgres.c"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": ""
+   },
+   {
+    "out": "ERROR:  stack depth limit exceeded\nHINT:  Increase the configuration parameter \"max_stack_depth\" (currently 2048kB), after ensuring the platform's stack depth limit is adequate.",
+    "code": "54001",
+    "from": "check_stack_depth, postgres.c"
+   },
+   {
+    "out": "DROP TRIGGER\nCREATE FUNCTION\nCREATE TRIGGER\n id |  name  | changed \n----+--------+---------\n  1 | Ada L. |       1\n(1 row)\n\nUPDATE 1"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER\nCREATE TRIGGER\nINSERT 0 1\nINSERT 0 1\nUPDATE 1\n a  | b  \n----+----\n 12 | 12\n(1 row)"
+   },
+   {
+    "out": "ERROR:  stack depth limit exceeded\nHINT:  Increase the configuration parameter \"max_stack_depth\" (currently 2048kB), after ensuring the platform's stack depth limit is adequate.",
+    "code": "54001",
+    "from": "check_stack_depth, postgres.c"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": ""
+   },
+   {
+    "out": "ERROR:  stack depth limit exceeded\nHINT:  Increase the configuration parameter \"max_stack_depth\" (currently 2048kB), after ensuring the platform's stack depth limit is adequate.",
+    "code": "54001",
+    "from": "check_stack_depth, postgres.c"
+   },
+   {
+    "out": "DROP TRIGGER\nCREATE FUNCTION\nCREATE TRIGGER\n id |  name  | changed \n----+--------+---------\n  1 | Ada L. |       1\n(1 row)\n\nUPDATE 1"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER\nCREATE TRIGGER\nINSERT 0 1\nINSERT 0 1\nUPDATE 1\n a  | b  \n----+----\n 12 | 12\n(1 row)"
+   },
+   {
+    "out": "ERROR:  stack depth limit exceeded\nHINT:  Increase the configuration parameter \"max_stack_depth\" (currently 2048kB), after ensuring the platform's stack depth limit is adequate.",
+    "code": "54001",
+    "from": "check_stack_depth, postgres.c"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": ""
+   },
+   {
+    "out": "ERROR:  stack depth limit exceeded\nHINT:  Increase the configuration parameter \"max_stack_depth\" (currently 2048kB), after ensuring the platform's stack depth limit is adequate.",
+    "code": "54001",
+    "from": "check_stack_depth, stack_depth.c"
+   },
+   {
+    "out": "DROP TRIGGER\nCREATE FUNCTION\nCREATE TRIGGER\n id |  name  | changed \n----+--------+---------\n  1 | Ada L. |       1\n(1 row)\n\nUPDATE 1"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER\nCREATE TRIGGER\nINSERT 0 1\nINSERT 0 1\nUPDATE 1\n a  | b  \n----+----\n 12 | 12\n(1 row)"
+   },
+   {
+    "out": "ERROR:  stack depth limit exceeded\nHINT:  Increase the configuration parameter \"max_stack_depth\" (currently 2048kB), after ensuring the platform's stack depth limit is adequate.",
+    "code": "54001",
+    "from": "check_stack_depth, stack_depth.c"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": ""
+   },
+   {
+    "out": "ERROR:  stack depth limit exceeded\nHINT:  Increase the configuration parameter \"max_stack_depth\" (currently 2048kB), after ensuring the platform's stack depth limit is adequate.",
+    "code": "54001",
+    "from": "check_stack_depth, stack_depth.c"
+   },
+   {
+    "out": "DROP TRIGGER\nCREATE FUNCTION\nCREATE TRIGGER\n id |  name  | changed \n----+--------+---------\n  1 | Ada L. |       1\n(1 row)\n\nUPDATE 1"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER\nCREATE TRIGGER\nINSERT 0 1\nINSERT 0 1\nUPDATE 1\n a  | b  \n----+----\n 12 | 12\n(1 row)"
+   },
+   {
+    "out": "ERROR:  stack depth limit exceeded\nHINT:  Increase the configuration parameter \"max_stack_depth\" (currently 2048kB), after ensuring the platform's stack depth limit is adequate.",
+    "code": "54001",
+    "from": "check_stack_depth, stack_depth.c"
+   }
+  ]
+ }
+}

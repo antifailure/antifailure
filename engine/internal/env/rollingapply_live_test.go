@@ -199,3 +199,127 @@ func TestMigrateUnder_SQLFilesTheReleaseBroughtRunOnce(t *testing.T) {
 	require.Nil(t, r.env.o.migrateUnder(t.Context(), r.s, r.up, rollingInputs{Set: set}))
 	require.Contains(t, r.up.cold, "none of its start pages opened")
 }
+
+type rollingCopies struct {
+	provider.Database
+	t                 *testing.T
+	envID             string
+	migrated, control secret.Value
+}
+
+func (d rollingCopies) Inventory(context.Context) ([]provider.Resource, error) {
+	return []provider.Resource{{EnvID: d.envID, Labels: map[string]string{"golden": "same"}}}, nil
+}
+
+func (d rollingCopies) ListGoldens(context.Context) ([]provider.GoldenVersion, error) {
+	return []provider.GoldenVersion{{ID: "newer", Verified: true}, {ID: "same", Verified: true}}, nil
+}
+
+func (d rollingCopies) ConnString(_ context.Context, b provider.Branch, _ provider.ConnMode) (secret.Value, error) {
+	require.Equal(d.t, "same", b.From)
+	if strings.HasSuffix(b.EnvID, rollingControlSuffix) {
+		return d.control, nil
+	}
+	return d.migrated, nil
+}
+
+type rollingStart struct {
+	provider.Runtime
+	refuse bool
+}
+
+func (s *rollingStart) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, error) {
+	env, err := s.Runtime.Up(ctx, spec)
+	if err != nil {
+		return env, err
+	}
+	conn, err := pgx.Connect(ctx, spec.DatabaseURL.Reveal())
+	if err != nil {
+		return env, err
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	if _, err := conn.Exec(ctx, "SELECT note FROM shop"); err == nil {
+		env.Services[0].URL += "/pass"
+	} else if s.refuse {
+		env.Services[0].Ready = false
+		env.Services[0].Detail = "database is newer than this release"
+	} else {
+		env.Services[0].URL += "/fail"
+	}
+	return env, nil
+}
+
+func TestRollingCommandRunsBeforeStartAndOnlyOnOneCopy(t *testing.T) {
+	r, base := newUnderRig(t), newUnderRig(t)
+	o, ctx := r.env.o, t.Context()
+	r.s.dbProv = rollingCopies{r.s.dbProv, t, o.envID, r.up.direct, base.up.direct}
+	start := &rollingStart{Runtime: r.s.runtime, refuse: true}
+	r.s.runtime = start
+	c := checkout{t: t, root: o.opts.Root}
+	c.git("init", "-q", "-b", "main")
+	c.write("antifailure.yaml", `version: 1
+name: built
+services:
+  - name: web
+    kind: web
+    port: 3000
+    command: start
+    migrate: 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE old_copy AS SELECT note FROM shop"'
+    build:
+      strategy: image
+      image: postgres:17-alpine
+database:
+  provider: docker
+  version: 17
+personas:
+  - name: reader
+workflows:
+  - name: browse
+    description: Open the start page and check that the list of orders is shown.
+    start_path: /
+`)
+	c.git("add", "antifailure.yaml")
+	c.git("commit", "-qm", "base")
+	c.write("runner.cjs", `const job = JSON.parse(require("fs").readFileSync(0, "utf8"))
+const verdict = job.base_url.split("/").pop()
+console.log(JSON.stringify({results: [{workflow: job.workflows[0].name, outcome: {verdict}}]}))`)
+	c.git("add", "runner.cjs")
+	c.git("commit", "-qm", "change")
+
+	const drop = "ALTER TABLE shop DROP COLUMN note"
+	run := func() *insights.Rolling {
+		full := insights.Full{Rehearsal: &insights.Rehearsal{Tool: insights.ToolCommand, External: true,
+			Statements: []insights.StatementTiming{{SQL: drop}}}}
+		got, _ := o.rolling(ctx, r.s, insights.Configure(nil), full,
+			InsightsOptions{Against: "previous-commit", RunnerPath: c.root + "/runner.cjs"})
+		return got
+	}
+	svc := &o.opts.Manifest.Services[0]
+	svc.Migrate = "true"
+	got := run()
+	require.Equal(t, insights.GapNotApplied, got.Gap, got.Reason)
+	require.Empty(t, r.env.rt.ups)
+
+	o.opts.Manifest.Database.URLEnv = "SHOP_URL"
+	svc.Migrate = `psql "$SHOP_URL" -v ON_ERROR_STOP=1 -c "` + drop + `"`
+	got = run()
+	require.Equal(t, insights.GapNotStarted, got.Gap, got.Reason)
+	require.Contains(t, got.Reason, "database is newer")
+	require.False(t, got.Failed())
+
+	_, err := r.conn.Exec(ctx, "ALTER TABLE shop ADD COLUMN note text")
+	require.NoError(t, err)
+	start.refuse = false
+	got = run()
+	require.Equal(t, insights.RollingFail, got.Verdict, got.Explain())
+	require.True(t, got.VisitorOnly)
+	require.Equal(t, "pass", got.Workflows[0].Control)
+	require.Contains(t, got.Explain(), drop)
+	_, err = base.conn.Exec(ctx, "SELECT note FROM old_copy")
+	require.NoError(t, err)
+	require.Len(t, r.env.rt.ups, 3)
+	for _, spec := range r.env.rt.ups {
+		require.Empty(t, spec.Services[0].Migrate)
+		require.Equal(t, "start", spec.Services[0].Command)
+	}
+}

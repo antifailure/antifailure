@@ -1,0 +1,166 @@
+{
+ "hash": "4be33b9267c8878f",
+ "ran": "2027-01-01",
+ "names": {
+  "08006": "connection_failure"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "WARNING:  tables were not subscribed, you will have to run ALTER SUBSCRIPTION ... REFRESH PUBLICATION to subscribe the tables\nCREATE SUBSCRIPTION"
+   },
+   {
+    "out": "ERROR:  could not connect to publisher when attempting to drop replication slot \"orders_copy\": connection to server at \"127.0.0.1\", port 1 failed: Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?\nHINT:  Use ALTER SUBSCRIPTION ... DISABLE to disable the subscription, and then use ALTER SUBSCRIPTION ... SET (slot_name = NONE) to disassociate it from the slot.",
+    "code": "08006",
+    "from": "ReportSlotConnectionError, subscriptioncmds.c"
+   },
+   {
+    "out": "ALTER SUBSCRIPTION\nALTER SUBSCRIPTION\nDROP SUBSCRIPTION"
+   },
+   {
+    "out": "WARNING:  tables were not subscribed, you will have to run ALTER SUBSCRIPTION ... REFRESH PUBLICATION to subscribe the tables\nCREATE SUBSCRIPTION"
+   },
+   {
+    "out": "ERROR:  could not drop replication slot \"orders_slot\" on publisher: ERROR:  replication slot \"orders_slot\" does not exist",
+    "code": "08006",
+    "from": "ReplicationSlotDropAtPubNode, subscriptioncmds.c"
+   },
+   {
+    "out": "ALTER SUBSCRIPTION\nDROP SUBSCRIPTION"
+   },
+   {
+    "out": " pg_create_logical_replication_slot \n------------------------------------\n (orders_slot,0/19D574E0)\n(1 row)"
+   },
+   {
+    "out": "  slot_name  | active \n-------------+--------\n orders_slot | f\n(1 row)\n\n pg_drop_replication_slot \n--------------------------\n \n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "WARNING:  subscription was created, but is not connected\nHINT:  To initiate replication, you must manually create the replication slot, enable the subscription, and refresh the subscription.\nCREATE SUBSCRIPTION"
+   },
+   {
+    "out": "ERROR:  could not connect to publisher when attempting to drop replication slot \"orders_copy\": connection to server at \"127.0.0.1\", port 1 failed: Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?\nHINT:  Use ALTER SUBSCRIPTION ... DISABLE to disable the subscription, and then use ALTER SUBSCRIPTION ... SET (slot_name = NONE) to disassociate it from the slot.",
+    "code": "08006",
+    "from": "ReportSlotConnectionError, subscriptioncmds.c"
+   },
+   {
+    "out": "ALTER SUBSCRIPTION\nALTER SUBSCRIPTION\nDROP SUBSCRIPTION"
+   },
+   {
+    "out": "WARNING:  subscription was created, but is not connected\nHINT:  To initiate replication, you must manually create the replication slot, enable the subscription, and refresh the subscription.\nCREATE SUBSCRIPTION"
+   },
+   {
+    "out": "ERROR:  could not drop replication slot \"orders_slot\" on publisher: ERROR:  replication slot \"orders_slot\" does not exist",
+    "code": "08006",
+    "from": "ReplicationSlotDropAtPubNode, subscriptioncmds.c"
+   },
+   {
+    "out": "ALTER SUBSCRIPTION\nDROP SUBSCRIPTION"
+   },
+   {
+    "out": " pg_create_logical_replication_slot \n------------------------------------\n (orders_slot,0/1A083C50)\n(1 row)"
+   },
+   {
+    "out": "  slot_name  | active \n-------------+--------\n orders_slot | f\n(1 row)\n\n pg_drop_replication_slot \n--------------------------\n \n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "WARNING:  subscription was created, but is not connected\nHINT:  To initiate replication, you must manually create the replication slot, enable the subscription, and refresh the subscription.\nCREATE SUBSCRIPTION"
+   },
+   {
+    "out": "ERROR:  could not connect to publisher when attempting to drop replication slot \"orders_copy\": connection to server at \"127.0.0.1\", port 1 failed: Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?\nHINT:  Use ALTER SUBSCRIPTION ... DISABLE to disable the subscription, and then use ALTER SUBSCRIPTION ... SET (slot_name = NONE) to disassociate it from the slot.",
+    "code": "08006",
+    "from": "ReportSlotConnectionError, subscriptioncmds.c"
+   },
+   {
+    "out": "ALTER SUBSCRIPTION\nALTER SUBSCRIPTION\nDROP SUBSCRIPTION"
+   },
+   {
+    "out": "WARNING:  subscription was created, but is not connected\nHINT:  To initiate replication, you must manually create the replication slot, enable the subscription, and refresh the subscription.\nCREATE SUBSCRIPTION"
+   },
+   {
+    "out": "ERROR:  could not drop replication slot \"orders_slot\" on publisher: ERROR:  replication slot \"orders_slot\" does not exist",
+    "code": "08006",
+    "from": "ReplicationSlotDropAtPubNode, subscriptioncmds.c"
+   },
+   {
+    "out": "ALTER SUBSCRIPTION\nDROP SUBSCRIPTION"
+   },
+   {
+    "out": " pg_create_logical_replication_slot \n------------------------------------\n (orders_slot,0/19F56FE0)\n(1 row)"
+   },
+   {
+    "out": "  slot_name  | active \n-------------+--------\n orders_slot | f\n(1 row)\n\n pg_drop_replication_slot \n--------------------------\n \n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "WARNING:  subscription was created, but is not connected\nHINT:  To initiate replication, you must manually create the replication slot, enable the subscription, and refresh the subscription.\nCREATE SUBSCRIPTION"
+   },
+   {
+    "out": "ERROR:  could not connect to publisher when attempting to drop replication slot \"orders_copy\": connection to server at \"127.0.0.1\", port 1 failed: Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?\nHINT:  Use ALTER SUBSCRIPTION ... DISABLE to disable the subscription, and then use ALTER SUBSCRIPTION ... SET (slot_name = NONE) to disassociate it from the slot.",
+    "code": "08006",
+    "from": "ReportSlotConnectionError, subscriptioncmds.c"
+   },
+   {
+    "out": "ALTER SUBSCRIPTION\nALTER SUBSCRIPTION\nDROP SUBSCRIPTION"
+   },
+   {
+    "out": "WARNING:  subscription was created, but is not connected\nHINT:  To initiate replication, you must manually create the replication slot, enable the subscription, and refresh the subscription.\nCREATE SUBSCRIPTION"
+   },
+   {
+    "out": "ERROR:  could not drop replication slot \"orders_slot\" on publisher: ERROR:  replication slot \"orders_slot\" does not exist",
+    "code": "08006",
+    "from": "ReplicationSlotDropAtPubNode, subscriptioncmds.c"
+   },
+   {
+    "out": "ALTER SUBSCRIPTION\nDROP SUBSCRIPTION"
+   },
+   {
+    "out": " pg_create_logical_replication_slot \n------------------------------------\n (orders_slot,0/1AA90168)\n(1 row)"
+   },
+   {
+    "out": "  slot_name  | active \n-------------+--------\n orders_slot | f\n(1 row)\n\n pg_drop_replication_slot \n--------------------------\n \n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "WARNING:  subscription was created, but is not connected\nHINT:  To initiate replication, you must manually create the replication slot, enable the subscription, and alter the subscription to refresh publications.\nCREATE SUBSCRIPTION"
+   },
+   {
+    "out": "ERROR:  could not connect to publisher when attempting to drop replication slot \"orders_copy\": connection to server at \"127.0.0.1\", port 1 failed: Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?\nHINT:  Use ALTER SUBSCRIPTION ... DISABLE to disable the subscription, and then use ALTER SUBSCRIPTION ... SET (slot_name = NONE) to disassociate it from the slot.",
+    "code": "08006",
+    "from": "ReportSlotConnectionError, subscriptioncmds.c"
+   },
+   {
+    "out": "ALTER SUBSCRIPTION\nALTER SUBSCRIPTION\nDROP SUBSCRIPTION"
+   },
+   {
+    "out": "WARNING:  subscription was created, but is not connected\nHINT:  To initiate replication, you must manually create the replication slot, enable the subscription, and alter the subscription to refresh publications.\nCREATE SUBSCRIPTION"
+   },
+   {
+    "out": "ERROR:  could not drop replication slot \"orders_slot\" on publisher: ERROR:  replication slot \"orders_slot\" does not exist",
+    "code": "08006",
+    "from": "ReplicationSlotDropAtPubNode, subscriptioncmds.c"
+   },
+   {
+    "out": "ALTER SUBSCRIPTION\nDROP SUBSCRIPTION"
+   },
+   {
+    "out": " pg_create_logical_replication_slot \n------------------------------------\n (orders_slot,0/1A8FD4B0)\n(1 row)"
+   },
+   {
+    "out": "  slot_name  | active \n-------------+--------\n orders_slot | f\n(1 row)\n\n pg_drop_replication_slot \n--------------------------\n \n(1 row)"
+   }
+  ]
+ }
+}

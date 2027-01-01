@@ -78,12 +78,12 @@ func TestLocksByFile(t *testing.T) {
 func TestRewriteAttribution(t *testing.T) {
 	const sql = "ALTER TABLE customers ALTER COLUMN phone TYPE varchar(20)"
 	for _, tc := range []struct {
-		name, statement  string
-		twice, uncertain bool
+		name, statement           string
+		twice, uncertain, guessed bool
 	}{
-		{"exact", sql, false, false},
-		{"fallback", "ALTER TABLE customers ALTER COLUMN phone TYPE varchar(30)", false, true},
-		{"duplicate", sql, true, true},
+		{"exact", sql, false, false, false},
+		{"fallback", "ALTER TABLE customers ALTER COLUMN phone TYPE varchar(30)", false, true, true},
+		{"duplicate", sql, true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := StatementTiming{SQL: sql, raw: sql}
@@ -94,6 +94,7 @@ func TestRewriteAttribution(t *testing.T) {
 			attachRewrites(&r, []recordedRewrite{{Table: "customers", Statement: tc.statement}})
 			require.Equal(t, []string{"customers"}, r.Rewrote())
 			require.Equal(t, tc.uncertain, r.Statements[0].RewriteUncertain)
+			require.Equal(t, tc.guessed, r.Statements[0].RewriteGuessed)
 		})
 	}
 }

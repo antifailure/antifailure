@@ -12,7 +12,13 @@
 // at the database.
 
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test'
-import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { ArtifactStores } from '../src/artifacts/store.ts'
+import { FileArtifactStore } from '../src/artifacts/file-store.ts'
+import { PostgresArtifactStore } from '../src/artifacts/postgres-store.ts'
+import { recordingRun } from './recording-fixture.ts'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {
   available,
@@ -56,12 +62,19 @@ describe(
     let h: ApiHarness
     let billing: Billing
     let deps: DeletionDeps
+    let root: string
+    let files: FileArtifactStore
 
     before(async () => {
       const stripe = await stripeAgainstMockPack()
       billing = stripe.billing
-      h = await startApi({ stripe: billing })
+      root = await mkdtemp(join(tmpdir(), 'test-recording-purge-'))
+      files = new FileArtifactStore(root)
+      await files.prepare()
+      const artifactStores = new ArtifactStores(files, [new PostgresArtifactStore()])
+      h = await startApi({ stripe: billing, artifactStores })
       deps = {
+        artifactStores,
         pool: h.pool,
         clock: h.clock,
         github: h.github,
@@ -74,6 +87,7 @@ describe(
     })
     after(async () => {
       await h.close()
+      await rm(root, { recursive: true, force: true })
     })
 
     let org: Org
@@ -163,6 +177,25 @@ describe(
     // -----------------------------------------------------------------------
     // The request itself
     // -----------------------------------------------------------------------
+
+    it('waits for a company taking over the organization, and then asks for its new name', async () => {
+      let asked!: ReturnType<typeof callProcedure>
+      await h.admin.begin(async (tx) => {
+        await tx`SELECT 1 FROM organizations WHERE id = ${org.orgId} FOR UPDATE`
+        asked = callProcedure(h, owner, 'deletion.request', 'mutation', { confirm: org.slug })
+        for (let i = 0; ; i++) {
+          const [w] = await h.admin`SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`
+          if (w!.n > 0) break
+          assert.ok(i < 200, 'the request did not wait')
+          await new Promise((r) => setTimeout(r, 25))
+        }
+        await tx`UPDATE organizations SET slug = ${`${org.slug}-new`} WHERE id = ${org.orgId}`
+      })
+      assert.match(message((await asked).body), new RegExp(`Type ${org.slug}-new to confirm`))
+      const rows = await h.admin`SELECT 1 FROM organization_deletions WHERE org_id = ${org.orgId}`
+      assert.equal(rows.length, 0)
+    })
 
     it('refuses a wrong confirmation and writes nothing', async () => {
       const { body } = await callProcedure(h, owner, 'deletion.request', 'mutation', {
@@ -379,6 +412,94 @@ describe(
       assert.equal(await held('artifacts'), 0, 'an artifact row outlived its organization')
       assert.equal(await held('artifact_chunks'), 0, 'a recording\'s bytes outlived its organization')
     })
+
+    it('removes only the directory of the deleted organization', async () => {
+      const other = await seedOrg(h.admin, 'test-other-files')
+      try {
+        for (const tenant of [org, other]) {
+          const run = await recordingRun(h, tenant)
+          assert.equal((await run.upload()).status, 201)
+        }
+        const kept = await readdir(join(root, other.orgId))
+        assert.equal(kept.length, 1)
+        assert.equal((await request()).deletion.step, 'done')
+        await assert.rejects(readdir(join(root, org.orgId)), { code: 'ENOENT' })
+        assert.deepEqual(await readdir(join(root, other.orgId)), kept)
+      } finally {
+        await files.removeOrganization(other.orgId)
+        await dropOrg(h.admin, other.orgId)
+      }
+    })
+
+    it('retries a failed share purge before marking the organization gone', async (t) => {
+      const run = await recordingRun(h, org)
+      assert.equal((await run.upload()).status, 201)
+      const fail = t.mock.method(files, 'removeOrganization', async () => { throw new Error('test offline') })
+      const { body } = await callProcedure(h, owner, 'deletion.request', 'mutation', { confirm: org.slug })
+      assert.equal(errorCode(body), 'INTERNAL_SERVER_ERROR')
+      const stopped = await record()
+      assert.equal(stopped.last_error_step, 'purge')
+      assert.equal(stopped.purged_at, null)
+      assert.ok(await orgExists())
+      assert.equal((await readdir(join(root, org.orgId))).length, 1)
+      fail.mock.restore()
+      h.clock.advance(5 * 60 * 1000)
+      await resumeDeletions(deps)
+      assert.ok((await record()).purged_at)
+      assert.equal(await orgExists(), false)
+      await assert.rejects(readdir(join(root, org.orgId)), { code: 'ENOENT' })
+    })
+
+    it('keeps purge pending if the file store was removed from configuration', async () => {
+      const run = await recordingRun(h, org)
+      assert.equal((await run.upload()).status, 201)
+      await h.admin`INSERT INTO organization_deletions
+        (org_id, org_slug, org_name, requested_by_label, work_stopped_at,
+         subscription_cancelled_at, credentials_revoked_at, exported_at)
+        VALUES (${org.orgId}, ${org.slug}, 'test', 'test', now(), now(), now(), now())`
+      await assert.rejects(advanceDeletion({
+        ...deps, artifactStores: new ArtifactStores(new PostgresArtifactStore()),
+      }, org.orgId), /AF_ARTIFACT_DIR/)
+      assert.equal((await record()).purged_at, null)
+      assert.ok(await orgExists())
+      assert.equal((await advanceDeletion(deps, org.orgId)).view?.step, 'done')
+      await assert.rejects(readdir(join(root, org.orgId)), { code: 'ENOENT' })
+    })
+
+    for (const first of ['upload', 'purge']) {
+      it(`queues ${first} first on the organization lock and leaves no recording`, async () => {
+        const run = await recordingRun(h, org)
+        // Start at purge to model an upload that already passed authentication.
+        await h.admin`INSERT INTO organization_deletions
+          (org_id, org_slug, org_name, requested_by_label, work_stopped_at,
+           subscription_cancelled_at, credentials_revoked_at, exported_at)
+          VALUES (${org.orgId}, ${org.slug}, 'test', 'test', now(), now(), now(), now())`
+        const key = 'artifact-org:' + org.orgId
+        const waitFor = async (count: number) => {
+          const deadline = Date.now() + 10_000
+          while (Date.now() < deadline) {
+            const [row] = await h.admin`SELECT count(*)::int AS waiting FROM pg_locks
+              WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+                AND ((classid::bigint << 32) | objid::bigint) = hashtextextended(${key}, 0)`
+            if (row?.waiting === count) return
+          }
+          assert.fail(`Expected ${count} waiters on the recording lock`)
+        }
+        const pending = await h.admin.begin(async (tx) => {
+          await tx`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`
+          const upload = first === 'upload' ? run.upload() : null
+          const purge = first === 'purge' ? advanceDeletion(deps, org.orgId) : null
+          await waitFor(1)
+          const both = { upload: upload ?? run.upload(), purge: purge ?? advanceDeletion(deps, org.orgId) }
+          await waitFor(2)
+          return both
+        })
+        const [response, result] = await Promise.all([pending.upload, pending.purge])
+        assert.equal(response.status, first === 'upload' ? 201 : 403)
+        assert.equal(result.view?.step, 'done')
+        await assert.rejects(readdir(join(root, org.orgId)), { code: 'ENOENT' })
+      })
+    }
 
     // -----------------------------------------------------------------------
     // Step 1, against work that is running

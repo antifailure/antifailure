@@ -50,6 +50,7 @@ const run = promisify(execFile)
 export const APP_ROLE = 'antifailure_app'
 
 export interface BackupManifest {
+  recordingsNotice?: string
   createdAt: string
   database: string
   serverVersion: string
@@ -360,7 +361,13 @@ export async function backup(options: BackupOptions): Promise<BackupResult> {
     await writeFile(rolesPath, roles, 'utf8')
 
     const { size } = await stat(dumpPath)
+    // The backup command can run on a different host from the serving process.
+    const external = process.env.AF_ARTIFACT_DIR?.trim() || (described.schemaVersion >= 52 &&
+      (await sql`SELECT 1 FROM artifacts WHERE backend = 'files' AND retained LIMIT 1`).length > 0)
     const manifest: BackupManifest = {
+      ...(external ? {
+        recordingsNotice: 'Recordings in AF_ARTIFACT_DIR are outside this database backup and need a separate copy.',
+      } : {}),
       createdAt: new Date().toISOString(),
       database,
       serverVersion: versions.server,
@@ -924,6 +931,7 @@ export async function rehearse(options: RehearsalOptions): Promise<Rehearsal> {
 
   log('taking a backup')
   const taken = await backup(options)
+  if (taken.manifest.recordingsNotice) log(taken.manifest.recordingsNotice)
   log(`backed up ${taken.manifest.bytes} bytes in ${taken.seconds.toFixed(1)}s`)
 
   log(`restoring into ${options.targetDatabase}`)

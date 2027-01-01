@@ -18,15 +18,15 @@
 
 import { judgeAll, DeterministicPlanner, freshIdentity, anchored,
   type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
-import { classify, type Attempt, type Cause } from '../verdict.ts';
-import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
+import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
+import { stays, finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { nullSink, type LiveSink } from '../live.ts';
 import { snapshotFrom, type AxLocation, type AxNode } from './ax.ts';
 import { Patience, withSettling, type SettleOptions } from './settle.ts';
 import {
-  WebDriverSession, WebDriverUnreachable, ping,
+  WebDriverSession, ping,
   type Locator,
 } from './webdriver.ts';
 
@@ -56,6 +56,9 @@ export interface MobilePlatform {
    *  not theorised: it is exactly what the first end to end run of this
    *  driver did. */
   restart(session: WebDriverSession): Promise<void>;
+  /** ended is whether the application is no longer running. Throws when the driver
+   *  cannot say. Absent means nobody can. */
+  ended?(session: WebDriverSession): Promise<boolean>;
 }
 
 /** A screen recording in progress. */
@@ -207,6 +210,8 @@ async function runOneMobile(
   const limit = workflow.maxSteps ?? job.maxSteps ?? DEFAULT_MAX_STEPS;
 
   let session: WebDriverSession | undefined;
+  let launched = false;
+  let pressed = '';
   let recorder: Recorder | undefined;
   let video: string | undefined;
   let outcome: { cause: Cause; detail: string };
@@ -221,6 +226,7 @@ async function runOneMobile(
     // Every workflow starts from the application's launch state. See the
     // restart docstring on MobilePlatform for what happens without this.
     await platform.restart(session);
+    launched = true;
     record(`Launch the ${platform.surface} application`, 'launch');
 
     // Started after the session exists, so the recording covers the run rather
@@ -329,6 +335,7 @@ async function runOneMobile(
         await session.sendKeys(element, action.value);
         record(`Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
       } else {
+        pressed = target;
         await session.click(element);
         record(`Press ${target}`, action.kind === 'check' ? 'check' : 'click');
       }
@@ -347,10 +354,20 @@ async function runOneMobile(
       outcome = withSettling(stepsExhausted(workflow, settled.snapshot, limit, steps), settled);
     }
   } catch (err) {
-    outcome = {
-      cause: err instanceof WebDriverUnreachable ? 'runner-failure' : 'runner-failure',
-      detail: err instanceof Error ? err.message : String(err),
-    };
+    outcome = { cause: 'runner-failure', detail: err instanceof Error ? err.message : String(err) };
+  }
+  try {
+    // A phone whose application crashed shows its home screen, so what comes of it is
+    // nothing to press or an error of the driver's, and neither says crash. The driver
+    // knows. One that is gone too cannot answer, and then nothing is said of the app.
+    if (launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
+      && !MAY_END.test(pressed) && platform.ended && await stays(() => platform.ended!(session!).catch(() => false), [0, 1_000, 2_000, 3_000])) {
+      outcome = {
+        cause: 'application-error',
+        detail: 'The application is no longer running. It was started for this workflow and nothing asked it to end, ' +
+          'which is what an app that crashed looks like.',
+      };
+    }
   } finally {
     // Stopped before the session is quit: on both platforms the recorder is a
     // child process writing a file, and quitting the session can take the
@@ -376,6 +393,14 @@ async function runOneMobile(
     finishedAt: new Date().toISOString(),
   };
 }
+
+/** MAY_END are the names of controls after which an app may end or start again as it
+ *  should. Nobody can tell that from a crash, so nothing is said of the app then. */
+const MAY_END = /\b(?:quit|exit|close|leave|finish|done|re-?start|re-?launch|re-?load|re-?boot|reset|update|upgrade|install|(?:log|sign) ?out)\b/i;
+
+/** NOT_RUNNING is what both drivers answer to `mobile: queryAppState` for an app that
+ *  is installed and has no process. One in the background has another number. */
+export const NOT_RUNNING = 1;
 
 /** nameFor resolves the pattern the planner chose back to the exact accessible
  *  name on the screen.

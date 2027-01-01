@@ -1,0 +1,112 @@
+{
+ "hash": "96af50a0faa77b93",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error",
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"VALUE\"\nLINE 1: ALTER TYPE order_status DROP VALUE 'waiting';\n                                     ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "BEGIN\nUPDATE 1\nALTER TYPE\nCREATE TYPE\nALTER TABLE\nALTER TABLE\nALTER TABLE\nDROP TYPE\nCOMMIT\n id | status |  pg_typeof   \n----+--------+--------------\n  1 | paid   | order_status\n  2 | open   | order_status\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TYPE\n id | status \n----+--------\n  1 | done\n  2 | open\n(2 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  syntax error at or near \"VALUE\"\nLINE 1: ALTER TYPE order_status DROP VALUE 'waiting';\n                                     ^",
+    "code": "42601",
+    "from": "scanner_yyerror, scan.l"
+   },
+   {
+    "out": "BEGIN\nUPDATE 1\nALTER TYPE\nCREATE TYPE\nALTER TABLE\nALTER TABLE\nALTER TABLE\nDROP TYPE\nCOMMIT\n id | status |  pg_typeof   \n----+--------+--------------\n  1 | paid   | order_status\n  2 | open   | order_status\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TYPE\n id | status \n----+--------\n  1 | done\n  2 | open\n(2 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  dropping an enum value is not implemented\nLINE 1: ALTER TYPE order_status DROP VALUE 'waiting';\n                                ^",
+    "code": "0A000",
+    "from": "base_yyparse, gram.y"
+   },
+   {
+    "out": "BEGIN\nUPDATE 1\nALTER TYPE\nCREATE TYPE\nALTER TABLE\nALTER TABLE\nALTER TABLE\nDROP TYPE\nCOMMIT\n id | status |  pg_typeof   \n----+--------+--------------\n  1 | paid   | order_status\n  2 | open   | order_status\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TYPE\n id | status \n----+--------\n  1 | done\n  2 | open\n(2 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  dropping an enum value is not implemented\nLINE 1: ALTER TYPE order_status DROP VALUE 'waiting';\n                                ^",
+    "code": "0A000",
+    "from": "base_yyparse, gram.y"
+   },
+   {
+    "out": "BEGIN\nUPDATE 1\nALTER TYPE\nCREATE TYPE\nALTER TABLE\nALTER TABLE\nALTER TABLE\nDROP TYPE\nCOMMIT\n id | status |  pg_typeof   \n----+--------+--------------\n  1 | paid   | order_status\n  2 | open   | order_status\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TYPE\n id | status \n----+--------\n  1 | done\n  2 | open\n(2 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  dropping an enum value is not implemented\nLINE 1: ALTER TYPE order_status DROP VALUE 'waiting';\n                                ^",
+    "code": "0A000",
+    "from": "base_yyparse, gram.y"
+   },
+   {
+    "out": "BEGIN\nUPDATE 1\nALTER TYPE\nCREATE TYPE\nALTER TABLE\nALTER TABLE\nALTER TABLE\nDROP TYPE\nCOMMIT\n id | status |  pg_typeof   \n----+--------+--------------\n  1 | paid   | order_status\n  2 | open   | order_status\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TYPE\n id | status \n----+--------\n  1 | done\n  2 | open\n(2 rows)"
+   }
+  ]
+ }
+}

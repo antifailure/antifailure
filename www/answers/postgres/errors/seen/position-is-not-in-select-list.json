@@ -1,0 +1,40 @@
+{
+ "hash": "abd42946760b275e",
+ "ran": "2027-01-01",
+ "names": {
+  "42P10": "invalid_column_reference"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  ORDER BY position 3 is not in select list\nLINE 1: SELECT id, name FROM products ORDER BY 3;\n                                               ^",
+    "code": "42P10",
+    "from": "findTargetlistEntrySQL92, parse_clause.c"
+   },
+   {
+    "out": " id | name  \n----+-------\n  3 | Desk\n  1 | Lamp\n  2 | Chair\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  ORDER BY position 0 is not in select list\nLINE 1: SELECT id, name FROM products ORDER BY 0;\n                                               ^",
+    "code": "42P10",
+    "from": "findTargetlistEntrySQL92, parse_clause.c"
+   },
+   {
+    "out": " id | name  \n----+-------\n  3 | Desk\n  2 | Chair\n  1 | Lamp\n(3 rows)"
+   },
+   {
+    "out": "PREPARE\n id | name  | price \n----+-------+-------\n  3 | Desk  |    25\n  1 | Lamp  |    40\n  2 | Chair |    90\n(3 rows)\n\n id | name  | price \n----+-------+-------\n  2 | Chair |    90\n  3 | Desk  |    25\n  1 | Lamp  |    40\n(3 rows)"
+   }
+  ]
+ }
+}

@@ -336,8 +336,7 @@ func TestGoBuildpack_BuildsFromTheNearestModule(t *testing.T) {
 	require.False(t, ok, "a module beside the program is not its module")
 }
 
-// The runtime starts a command through /bin/sh. The image had none, so every Go
-// service whose manifest named a command failed to start.
+// A Go command can name the program or use the go run wrapper.
 func TestGoBuildpack_TheCommandCanStart(t *testing.T) {
 	t.Parallel()
 	files := mapFS{"go.mod": "module x\n\ngo 1.24\n"}
@@ -458,7 +457,7 @@ func TestShellForm_QuotesArgumentsThatNeedIt(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, `["python", "-m", "uvicorn", "app:app"]`,
 		shellForm("python -m uvicorn app:app"))
-	require.Contains(t, shellForm(`node "my file.js"`), `"\"my"`)
+	require.Equal(t, `["/bin/sh", "-c", "node \"my file.js\""]`, shellForm(`node "my file.js"`))
 }
 
 func TestBuildpackNames_ListsEveryOne(t *testing.T) {

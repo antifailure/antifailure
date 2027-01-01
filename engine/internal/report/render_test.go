@@ -359,7 +359,7 @@ func TestTheReadersOfThisReportStillFindWhatTheyRead(t *testing.T) {
 		require.Regexp(t, "(?m)"+strings.TrimSpace(reason), caught, bug)
 	}
 	require.Equal(t, 7, compared)
-	require.Equal(t, 14, fromSuites)
+	require.Equal(t, 17, fromSuites)
 
 	noted := run(pass("a"))
 	noted.Notes = []string{strings.Repeat("words ", 30) + "the access probe could not run"}

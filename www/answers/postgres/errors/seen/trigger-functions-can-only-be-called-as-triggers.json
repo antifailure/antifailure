@@ -1,0 +1,111 @@
+{
+ "hash": "f6f53833a44a526e",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  trigger functions can only be called as triggers\nCONTEXT:  compilation of PL/pgSQL function \"clean_email\" near line 1",
+    "code": "0A000",
+    "from": "do_compile, pl_comp.c"
+   },
+   {
+    "out": "BEGIN\n      email      \n-----------------\n ada@example.com\n(1 row)\n\nINSERT 0 1\nROLLBACK"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION\n     cleaned     \n-----------------\n ada@example.com\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1\nALTER TABLE\nUPDATE 1\n id |       email       \n----+-------------------\n  2 | grace@example.com\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  trigger functions can only be called as triggers\nCONTEXT:  compilation of PL/pgSQL function \"clean_email\" near line 1",
+    "code": "0A000",
+    "from": "do_compile, pl_comp.c"
+   },
+   {
+    "out": "BEGIN\n      email      \n-----------------\n ada@example.com\n(1 row)\n\nINSERT 0 1\nROLLBACK"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION\n     cleaned     \n-----------------\n ada@example.com\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1\nALTER TABLE\nUPDATE 1\n id |       email       \n----+-------------------\n  2 | grace@example.com\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  trigger functions can only be called as triggers\nCONTEXT:  compilation of PL/pgSQL function \"clean_email\" near line 1",
+    "code": "0A000",
+    "from": "do_compile, pl_comp.c"
+   },
+   {
+    "out": "BEGIN\n      email      \n-----------------\n ada@example.com\n(1 row)\n\nINSERT 0 1\nROLLBACK"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION\n     cleaned     \n-----------------\n ada@example.com\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1\nALTER TABLE\nUPDATE 1\n id |       email       \n----+-------------------\n  2 | grace@example.com\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  trigger functions can only be called as triggers\nCONTEXT:  compilation of PL/pgSQL function \"clean_email\" near line 1",
+    "code": "0A000",
+    "from": "plpgsql_compile_callback, pl_comp.c"
+   },
+   {
+    "out": "BEGIN\n      email      \n-----------------\n ada@example.com\n(1 row)\n\nINSERT 0 1\nROLLBACK"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION\n     cleaned     \n-----------------\n ada@example.com\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1\nALTER TABLE\nUPDATE 1\n id |       email       \n----+-------------------\n  2 | grace@example.com\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  trigger functions can only be called as triggers\nCONTEXT:  compilation of PL/pgSQL function \"clean_email\" near line 1",
+    "code": "0A000",
+    "from": "plpgsql_compile_callback, pl_comp.c"
+   },
+   {
+    "out": "BEGIN\n      email      \n-----------------\n ada@example.com\n(1 row)\n\nINSERT 0 1\nROLLBACK"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION\n     cleaned     \n-----------------\n ada@example.com\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1\nALTER TABLE\nUPDATE 1\n id |       email       \n----+-------------------\n  2 | grace@example.com\n(1 row)"
+   }
+  ]
+ }
+}

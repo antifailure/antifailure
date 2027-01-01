@@ -66,10 +66,13 @@ func hostedRuns() map[string]report.Run {
 		"refused, only prose":                 {Skipped: "a fork", NothingToCheck: "why"},
 		"interface inspected":                 {InterfaceInspected: true},
 		"interface has a defect":              {InterfaceInspected: true, Findings: []report.Finding{{Rule: "ui.blank_page", Level: report.LevelFail}}},
-		"stopped":                             {Declared: 1, Stopped: "the migration failed"},
-		"stopped after the checks passed":     {Declared: 1, Stopped: "the migration failed", Checks: []report.Check{pass}},
-		"declared and never ran":              {Declared: 2, Checks: []report.Check{pass}},
-		"one of two never ran":                with(workflow(report.VerdictPass), func(r *report.Run) { r.Declared = 2 }),
+		"interface has a defect nobody compared": {InterfaceInspected: true,
+			Unfinished: []report.Unfinished{{Check: report.ComparisonNotMade, Reason: "the change touches the manifest"}},
+			Findings:   []report.Finding{{Rule: "ui.blank_page", Level: report.LevelFail, NotChecked: true}}},
+		"stopped":                         {Declared: 1, Stopped: "the migration failed"},
+		"stopped after the checks passed": {Declared: 1, Stopped: "the migration failed", Checks: []report.Check{pass}},
+		"declared and never ran":          {Declared: 2, Checks: []report.Check{pass}},
+		"one of two never ran":            with(workflow(report.VerdictPass), func(r *report.Run) { r.Declared = 2 }),
 		"flaky beside a pass": with(workflow(report.VerdictPass), func(r *report.Run) {
 			r.Declared, r.Workflows = 2, append(r.Workflows, report.Workflow{Name: "pay", Verdict: report.VerdictFlaky})
 		}),

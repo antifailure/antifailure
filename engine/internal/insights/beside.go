@@ -28,6 +28,9 @@ type Counts struct {
 	// hidden is how many calls came from database users whose statements this one
 	// may not read.
 	hidden int64
+	// reset is when the server last forgot all its counts. It is zero when the
+	// server cannot say, as before Postgres 14.
+	reset  time.Time
 	tables map[string]table
 }
 
@@ -101,6 +104,9 @@ LIMIT $1`, countDepth+1)
 	if err != nil {
 		return Counts{}, err
 	}
+	if err := conn.QueryRow(ctx, "SELECT stats_reset FROM pg_stat_statements_info").Scan(&c.reset); err != nil {
+		c.reset = time.Time{}
+	}
 	c.tables, err = readTables(ctx, conn)
 	return c, err
 }
@@ -169,9 +175,14 @@ func (c Counts) Since(earlier Counts) (Work, error) {
 	if c.hidden > earlier.hidden {
 		return Work{}, errors.New("this database user may not read the queries that another user ran")
 	}
+	dropped := errors.New("the database dropped some of its query counts while the tasks ran")
+	// A new copy has no counts yet that could go down. Only the time tells it.
+	if !c.reset.Equal(earlier.reset) {
+		return Work{}, dropped
+	}
 	for key, before := range earlier.statements {
 		if c.statements[key].Calls < before.Calls {
-			return Work{}, errors.New("the database dropped some of its query counts while the tasks ran")
+			return Work{}, dropped
 		}
 	}
 	for key, q := range c.statements {

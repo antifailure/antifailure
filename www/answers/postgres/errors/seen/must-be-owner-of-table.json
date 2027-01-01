@@ -1,0 +1,51 @@
+{
+ "hash": "7ad3fe5ab5e28c4c",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE ROLE\nCREATE ROLE\nGRANT\nSET\nCREATE TABLE\nRESET\nGRANT\nSET"
+   },
+   {
+    "out": "ERROR:  must be owner of table orders",
+    "code": "42501",
+    "from": "aclcheck_error, aclchk.c"
+   },
+   {
+    "out": "ERROR:  must be owner of table orders",
+    "code": "42501",
+    "from": "aclcheck_error, aclchk.c"
+   },
+   {
+    "out": "RESET\nCREATE SCHEMA\nGRANT\nSET\nCREATE VIEW\nCREATE SEQUENCE\nCREATE TYPE\nCREATE FUNCTION\nSET"
+   },
+   {
+    "out": "ERROR:  must be owner of view big\nERROR:  must be owner of sequence numbers\nERROR:  must be owner of type reports.size\nERROR:  must be owner of function reports.one\nERROR:  must be owner of index orders_pkey\nERROR:  must be owner of schema reports",
+    "code": "42501",
+    "from": "aclcheck_error, aclchk.c"
+   },
+   {
+    "out": " tablename | tableowner \n-----------+------------\n orders    | ada\n(1 row)"
+   },
+   {
+    "out": "RESET\nALTER TABLE\nSET\nALTER TABLE"
+   },
+   {
+    "out": "RESET\nREASSIGN OWNED"
+   },
+   {
+    "out": "CREATE ROLE\nGRANT ROLE\nALTER TABLE\nSET\nALTER TABLE"
+   }
+  ]
+ }
+}

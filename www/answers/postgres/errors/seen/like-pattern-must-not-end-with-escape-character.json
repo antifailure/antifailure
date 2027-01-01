@@ -1,0 +1,41 @@
+{
+ "hash": "05a6789ebac4106e",
+ "ran": "2027-01-01",
+ "names": {
+  "22025": "invalid_escape_sequence"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  LIKE pattern must not end with escape character",
+    "code": "22025",
+    "from": "UTF8_MatchText, like_match.c"
+   },
+   {
+    "out": " path \n------\n(0 rows)"
+   },
+   {
+    "out": " path \n------\n(0 rows)"
+   },
+   {
+    "out": "  escaped   \n------------\n C:\\\\data\\\\\n(1 row)\n\n     path      \n---------------\n C:\\data\\\n C:\\data\\a.txt\n(2 rows)"
+   },
+   {
+    "out": "    path     \n-------------\n D:\\100%.txt\n D:\\1000.txt\n(2 rows)\n\n    path     \n-------------\n D:\\100%.txt\n(1 row)"
+   },
+   {
+    "out": "     path      \n---------------\n C:\\data\\\n C:\\data\\a.txt\n(2 rows)\n\n    path     \n-------------\n D:\\100%.txt\n(1 row)"
+   }
+  ]
+ }
+}

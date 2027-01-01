@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/stretchr/testify/require"
@@ -47,10 +48,46 @@ func inspectedWith(t *testing.T, o *Orchestrator, service, findings string) (doc
 	require.NoError(t, os.WriteFile(runner, []byte(`import { readFileSync } from "node:fs";
 console.log(JSON.stringify({ ui: { verdict: "pass", detail: JSON.stringify(JSON.parse(readFileSync(0, "utf8")).ui), findings: [`+findings+`] } }))`), 0o600))
 	routes := routesOf(o, service)
-	rep, err := o.inspectUI(context.Background(), runner, jobDocument{Artifacts: t.TempDir()}, service, routes)
+	rep, err := o.inspectUI(context.Background(), runner, jobDocument{Artifacts: t.TempDir()}, service, routes, 1)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal([]byte(rep.Detail), &doc), rep.Detail)
 	return doc, rep
+}
+
+func TestOnlyTheDefaultGivesPageChecksMoreTime(t *testing.T) {
+	o := pullRequest(t).orchestrator()
+	doc, _ := asked(t, o)
+	require.Equal(t, int64(180_000), doc.MaxMs)
+	require.Equal(t, int64(540_000), doc.MoreMs)
+	o.opts.Manifest.UI = &schema.UI{Duration: "3m"}
+	doc, rep := inspectedWith(t, o, "", "")
+	require.Equal(t, int64(180_000), doc.MaxMs)
+	require.NotContains(t, rep.Detail, "moreMs")
+}
+
+func TestPageChecksShareHalfTheTimeLeft(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		duration string
+		services int
+		left     time.Duration
+		want     time.Duration
+		extra    time.Duration
+	}{
+		{"", 1, 30 * time.Minute, 3 * time.Minute, 9 * time.Minute},
+		{"", 1, 10 * time.Minute, 3 * time.Minute, 2 * time.Minute},
+		{"", 1, 6 * time.Minute, 3 * time.Minute, 0},
+		{"", 1, 2 * time.Minute, time.Minute, 0},
+		{"", 1, -time.Second, 0, 0},
+		{"", 2, 20 * time.Minute, 3 * time.Minute, 2 * time.Minute},
+		{"", 2, 15 * time.Minute, 3 * time.Minute, 45 * time.Second},
+		{"24m", 2, 10 * time.Minute, 24 * time.Minute, 0},
+	} {
+		target, extra, err := inspectionTime(&schema.UI{Duration: tc.duration}, now, now.Add(tc.left), tc.services)
+		require.NoError(t, err)
+		require.Equal(t, tc.want.Milliseconds(), target, "%+v", tc)
+		require.Equal(t, tc.extra.Milliseconds(), extra, "%+v", tc)
+	}
 }
 
 func TestTheRunnerIsToldWhereTheWorkflowsStart(t *testing.T) {
@@ -181,7 +218,7 @@ func missingHomeOf(t *testing.T, o *Orchestrator, service string) (warned string
 	runner := filepath.Join(t.TempDir(), "runner.ts")
 	require.NoError(t, os.WriteFile(runner, []byte(`console.log(JSON.stringify({ ui: { verdict: "skipped", homeMissing: 404, findings: [] } }))`), 0o600))
 	routes := routesOf(o, service)
-	rep, err := o.inspectUI(context.Background(), runner, jobDocument{Artifacts: t.TempDir()}, service, routes)
+	rep, err := o.inspectUI(context.Background(), runner, jobDocument{Artifacts: t.TempDir()}, service, routes, 1)
 	require.NoError(t, err)
 	for _, f := range rep.Findings {
 		require.Equal(t, "home_missing", f.Kind)
@@ -362,14 +399,14 @@ func TestALostHomePageIsSaidOfAnApplicationThatAnswersWithData(t *testing.T) {
 	c.write("api/templates/orders.html", "<h1>Orders</h1>\n")
 	c.commit()
 	for _, lost := range []bool{true, false} {
-		rep, findings, err := two(c).inspectApps(context.Background(), func(_ context.Context, service string, _ []coverage.Route) (*uiinspect.Report, error) {
+		rep, findings, err := two(c).inspectApps(context.Background(), func(_ context.Context, service string, _ []coverage.Route, _ int) (*uiinspect.Report, error) {
 			got := &uiinspect.Report{Verdict: "skipped"}
 			if service == "api" && lost {
 				got.HomeMissing = 404
 				got.HomeUnknown("this change deletes api/templates/home.html")
 			}
 			return got, nil
-		}, nil)
+		}, nil, nil)
 		require.NoError(t, err)
 		if !lost {
 			require.Empty(t, findings)

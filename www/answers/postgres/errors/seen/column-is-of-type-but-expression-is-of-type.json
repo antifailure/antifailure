@@ -1,0 +1,50 @@
+{
+ "hash": "71d4c50f6a61873d",
+ "ran": "2027-01-01",
+ "names": {
+  "42804": "datatype_mismatch"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  column \"status\" is of type order_status but expression is of type text\nLINE 1: ...E set_status (text) AS UPDATE orders SET status = $1 WHERE i...\n                                                             ^\nHINT:  You will need to rewrite or cast the expression.",
+    "code": "42804",
+    "from": "transformAssignedExpr, parse_target.c"
+   },
+   {
+    "out": "ERROR:  column \"settings\" is of type jsonb but expression is of type text\nLINE 1: ...t_settings (text) AS UPDATE orders SET settings = $1 WHERE i...\n                                                             ^\nHINT:  You will need to rewrite or cast the expression.",
+    "code": "42804",
+    "from": "transformAssignedExpr, parse_target.c"
+   },
+   {
+    "out": "PREPARE\nUPDATE 1\n id | status |    settings     |    due     \n----+--------+-----------------+------------\n  1 | paid   | {\"gift\": false} | 2026-01-10\n(1 row)"
+   },
+   {
+    "out": "ERROR:  column \"due\" is of type date but expression is of type order_status\nLINE 1: INSERT INTO orders (id, due, status) VALUES (2, 'open'::orde...\n                                                        ^\nHINT:  You will need to rewrite or cast the expression.",
+    "code": "42804",
+    "from": "transformAssignedExpr, parse_target.c"
+   },
+   {
+    "out": "ERROR:  column \"due\" is of type date but expression is of type text\nLINE 1: UPDATE orders SET due = CASE WHEN id = 1 THEN '2026-03-12' E...\n                                ^\nHINT:  You will need to rewrite or cast the expression.",
+    "code": "42804",
+    "from": "transformAssignedExpr, parse_target.c"
+   },
+   {
+    "out": "UPDATE 1\n id |    due     \n----+------------\n  1 | 2026-03-12\n(1 row)"
+   }
+  ]
+ }
+}

@@ -418,8 +418,8 @@ func mayForgetStatistics(ctx context.Context, conn *pgx.Conn) (bool, error) {
 // refuseStoredStatistics refuses, before anything is written, a plan over a
 // materialized view that would store statistics this role can neither delete nor
 // replace.
-func refuseStoredStatistics(ctx context.Context, conn *pgx.Conn, plan Plan) error {
-	if len(rewrittenColumns(plan)) == 0 {
+func refuseStoredStatistics(ctx context.Context, conn *pgx.Conn, plan Plan, emptied bool) error {
+	if len(rewrittenColumns(plan)) == 0 && !emptied {
 		return nil
 	}
 	if may, err := mayForgetStatistics(ctx, conn); err != nil || may {

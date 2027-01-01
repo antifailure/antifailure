@@ -138,3 +138,24 @@ func TestInsightsBrief_WithoutAdviceThereIsNoLineForIt(t *testing.T) {
 	}
 	require.NotContains(t, briefInsights(&Output{}, full), "  fix  ")
 }
+
+func TestGoMigrationSummary(t *testing.T) {
+	full := insights.Full{
+		Rehearsal: &insights.Rehearsal{External: true, Tool: insights.ToolCommand, TotalMS: 250},
+		Missing:   []string{insights.NoMigrationFiles},
+	}
+	for _, text := range []string{briefInsights(NewOutput(io.Discard, io.Discard), full), full.Explain()} {
+		require.Contains(t, text, "migration command ran")
+		require.Contains(t, text, "SQL migration files")
+		require.NotContains(t, text, "could not be measured")
+		require.NotContains(t, text, "Not measured")
+		require.NotContains(t, text, "nothing pending")
+	}
+	line, err := insightsSummary(full)
+	require.NoError(t, err)
+	require.Empty(t, line)
+	full = insights.Full{Blocked: []string{"The migration checks did not run."}}
+	require.Contains(t, briefInsights(NewOutput(io.Discard, io.Discard), full), "did not run")
+	_, err = insightsSummary(full)
+	require.Error(t, err)
+}

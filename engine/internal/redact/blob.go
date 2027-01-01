@@ -74,7 +74,7 @@ func (r *Redactor) applyPEMBlocks(s string) string {
 		lower := strings.ToLower(s)
 		for _, lit := range rule.Require {
 			if strings.Contains(lower, lit) {
-				return applyRule(rule, s)
+				return applyRule(rule, s, nil)
 			}
 		}
 		return s

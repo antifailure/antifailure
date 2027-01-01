@@ -69,6 +69,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver
 
 	"github.com/antifailure/antifailure/ee/engine/cloudauth"
+	"github.com/antifailure/antifailure/ee/engine/db/managed/tagged"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
@@ -514,7 +515,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	// does not publish.
 	publish := false
 	defer func() {
-		if publish {
+		if publish || errors.Is(retErr, provider.ErrKeepDatabase) {
 			return
 		}
 		// As long as an instance may take to come up, because removing one
@@ -529,7 +530,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		}
 	}()
 
-	live, err := p.provision(ctx, cluster)
+	live, err := p.provision(ctx, cluster, spec.AskToWrite)
 	if err != nil {
 		return provider.GoldenVersion{}, err
 	}
@@ -631,7 +632,7 @@ func (p *Provider) refreshError(err error) error {
 
 // provision brings a freshly cloned cluster up: a writer instance, a rotated
 // master password, and a cluster that answers.
-func (p *Provider) provision(ctx context.Context, cluster string) (dbCluster, error) {
+func (p *Provider) provision(ctx context.Context, cluster string, mayWrite func(context.Context, secret.Value) error) (dbCluster, error) {
 	if err := p.api.createInstance(ctx, cluster, writerOf(cluster), p.instanceClass, map[string]string{
 		tagMarker: Name,
 	}); err != nil {
@@ -640,8 +641,22 @@ func (p *Provider) provision(ctx context.Context, cluster string) (dbCluster, er
 	if err := p.waitInstance(ctx, writerOf(cluster)); err != nil {
 		return dbCluster{}, err
 	}
-	if _, err := p.waitCluster(ctx, cluster); err != nil {
+	cloned, err := p.waitCluster(ctx, cluster)
+	if err != nil {
 		return dbCluster{}, err
+	}
+	if mayWrite != nil {
+		// Before the password is set and waited for: a server that is not the clone
+		// refuses it, and the wait would end without the question. Logins by IAM are
+		// turned off with the password, so they are no reason to have no address yet.
+		cloned.IAMEnabled = false
+		address, err := p.connString(cloned)
+		if err != nil {
+			return dbCluster{}, err
+		}
+		if err := mayWrite(ctx, address); err != nil {
+			return dbCluster{}, err
+		}
 	}
 	// Rotated before anything connects and before anything is published. A
 	// clone inherits the source's master password, so the window in which this
@@ -885,7 +900,7 @@ func (p *Provider) Branch(ctx context.Context, version string, envID string) (pr
 		}
 		return provider.Branch{EnvID: envID, From: version, ProviderRef: name + "#" + tags[tagAttempt], CreatedAt: created, New: true}, err
 	}
-	live, err := p.provision(ctx, name)
+	live, err := p.provision(ctx, name, nil)
 	if err != nil {
 		// The cluster exists and is named in the error's own resource, and the
 		// inventory reports it, so teardown and the leak detector can both
@@ -1123,6 +1138,14 @@ func loopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// BranchByRef implements provider.BranchFinder.
+func (p *Provider) BranchByRef(ctx context.Context, b provider.Branch, _ string) (provider.BranchState, error) {
+	return tagged.BranchByRef(ctx, b, "the region "+p.api.region, func(ctx context.Context, name string) (bool, error) {
+		_, there, err := p.api.describeCluster(ctx, name)
+		return there, err
+	}, p.Inventory)
 }
 
 // Inventory lists every cluster this provider holds.

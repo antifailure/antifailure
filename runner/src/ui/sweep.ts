@@ -6,8 +6,8 @@
 
 import type { Locator, Page as PWPage, Request, Route } from 'playwright';
 import { destructive } from '../explore.ts';
-import { answered, asking, click, controls, find, patiently, repeats, toldWithin, type Control } from './control.ts';
-import { fillForm, readState, settle } from './conditions.ts';
+import { answered, asking, click, controls, find, orAsleep, patiently, repeats, StaysOff, toldWithin, type Control } from './control.ts';
+import { ready, readState, settle } from './conditions.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
 import { ofTheBrowser } from './limit.ts';
 import { holding, type Watch } from './watch.ts';
@@ -137,12 +137,14 @@ export function doubleSubmit(url: string, name: string, hit: { readonly request:
   };
 }
 
-interface Listed { readonly name: string; readonly role: 'button' | 'link'; readonly as: Control['role']; readonly form: boolean; readonly state: boolean; readonly away: boolean }
-export async function listControls(pw: PWPage): Promise<Listed[]> {
+interface Listed { readonly name: string; readonly role: 'button' | 'link'; readonly as: Control['role']; readonly form: boolean; readonly state: boolean; readonly away: boolean; /** waits is that its form has to be filled in first. */ readonly waits?: true }
+/** listControls is what can be pressed now, and with asleep also what can be pressed once
+ *  its form is filled in. */
+export async function listControls(pw: PWPage, asleep = false): Promise<Listed[]> {
   const out: Listed[] = [];
-  for (const c of await controls(pw)) {
+  for (const c of asleep ? await orAsleep(pw) : await controls(pw)) {
     if (c.name.length > 60 || out.some((o) => o.name === c.name)) continue;
-    out.push({ name: c.name, role: c.role === 'link' ? 'link' : 'button', as: c.role, form: c.form, state: c.state, away: c.away });
+    out.push({ name: c.name, role: c.role === 'link' ? 'link' : 'button', as: c.role, form: c.form, state: c.state, away: c.away, ...(c.waits ? { waits: true as const } : {}) });
   }
   return out;
 }
@@ -274,7 +276,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
   };
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
 
-  const found = await visit(async ({ pw }) => ({ controls: await listControls(pw), searches: await searchBoxes(pw) }));
+  const found = await visit(async ({ pw }) => ({ controls: await listControls(pw, true), searches: await searchBoxes(pw) }));
   const safe = found.controls.filter((c) => {
     if (!destructive(c.name)) return true;
     missing.push(`Did not press "${c.name}" on ${o.url}: it looks like it destroys state.`);
@@ -282,7 +284,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
   });
   const cap = o.maxControls ?? 25;
   const all = safe.filter((c) => !c.away);
-  const choices = all.slice(0, cap).filter((c) => c.role === 'button' && !c.form).slice(0, 8);
+  const choices = all.slice(0, cap).filter((c) => c.role === 'button' && !c.form && !c.waits).slice(0, 8);
   // What is asked about is pressed wherever it stands on the page. Two choices in a hurry
   // are pressed by themselves first, because that tells which of them ask something.
   const chosen = (o.only ? all.filter((c) => o.only!.controls.has(c.name) || (o.only!.hurried && choices.includes(c))) : all).slice(0, cap);
@@ -297,7 +299,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
     const at = (pw: PWPage) => find(pw, { name: c.name, role: c.as });
     // Once and once more, for a control that does nothing. The form is left
     // empty: a form that refuses to send moves the focus, and that is an answer.
-    if (!c.state) {
+    if (!c.state && !c.waits) {
       try {
         let wired = false;
         const press = (patient: boolean) => visit(async ({ pw }) => {
@@ -344,7 +346,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
       // By hand, and for a form from the keyboard as well: a button that ignores
       // a second press says nothing about a second Enter.
       for (const how of c.form ? ['press', 'enter'] as const : ['press'] as const) if (await visit(async ({ pw }) => {
-        if (c.form) await fillForm(pw, o.seed);
+        if ((c.form || c.waits) && !(await ready(pw, { name: c.name, role: c.as }, o.seed)).on) throw new StaysOff(c.name);
         const posts = await trackPosts(pw);
         // The answer is held back until both presses are made, and then for the length of
         // an ordinary slow one. It would come back between the two on a local machine, and
@@ -372,7 +374,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
         if (hit) observations.push(doubleSubmit(o.url, c.name, hit, how));
         return !!hit;
       })) break;
-    } catch (e) { if (e instanceof Unkept) notTwice.add(c.name); else missing.push(`Could not compare two quick presses of "${c.name}" on ${o.url}: ${why(e)}`); }
+    } catch (e) { if (e instanceof Unkept) notTwice.add(c.name); else if (e instanceof StaysOff) missing.push(`Did not press "${c.name}" on ${o.url}: it stays disabled with what the agents type.`); else missing.push(`Could not compare two quick presses of "${c.name}" on ${o.url}: ${why(e)}`); }
   });
 
   // Two choices made one after the other, with the first answered last. What is

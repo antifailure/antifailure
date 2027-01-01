@@ -1,0 +1,43 @@
+{
+ "hash": "1a36677aa7bdfc2b",
+ "ran": "2027-01-01",
+ "names": {
+  "55000": "object_not_in_prerequisite_state"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  currval of sequence \"orders_id_seq\" is not yet defined in this session",
+    "code": "55000",
+    "from": "currval_oid, sequence.c"
+   },
+   {
+    "out": "ERROR:  lastval is not yet defined in this session",
+    "code": "55000",
+    "from": "lastval, sequence.c"
+   },
+   {
+    "out": " id \n----\n  2\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " currval \n---------\n       2\n(1 row)"
+   },
+   {
+    "out": " last_value | is_called \n------------+-----------\n          2 | t\n(1 row)"
+   }
+  ]
+ }
+}

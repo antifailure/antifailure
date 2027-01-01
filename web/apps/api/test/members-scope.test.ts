@@ -120,4 +120,20 @@ describe('members.list answers for one organization', {
     assert.equal(status, 200, `the forged cursor was refused rather than tested: ${JSON.stringify(body).slice(0, 300)}`)
     assertOnlyMine(page(body).members, await membersOf(mine.orgId), 'forged cursor')
   })
+
+  test('says that the directory could not remove somebody, to the people who manage members', async () => {
+    const owner = await signInAs(h, mine, 'owner')
+    const entry = async (orgId: string, userId: string) => h.admin`
+      INSERT INTO scim_resources (org_id, user_id, user_name, removal_refused_at)
+      VALUES (${orgId}, ${userId}, ${`${userId}@example.test`}, now())`
+    await entry(mine.orgId, owner.userId)
+    // Another organization's directory, about somebody who is a member here too.
+    await entry(theirs.orgId, viewer.userId)
+    const refused = async (who: typeof owner) => {
+      const { body } = await callProcedure(h, who, 'members.list', 'query', {})
+      return page(body).members.filter((m) => (m as { removal_refused?: boolean }).removal_refused).map((m) => m.user_id)
+    }
+    assert.deepEqual(await refused(owner), [owner.userId])
+    assert.deepEqual(await refused(viewer), [])
+  })
 })

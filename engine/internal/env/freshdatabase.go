@@ -326,6 +326,12 @@ func (o *Orchestrator) removeForFresh(ctx context.Context, s *session) (bool, er
 		return false, err
 	}
 	if there {
+		if !unproven {
+			// Before anything is stopped for it.
+			if err := o.notProduction(ctx, s, o.branchFor(ctx, s, o.envID)); err != nil {
+				return false, err
+			}
+		}
 		if err := o.openElsewhere(ctx, s, !unproven); err != nil {
 			return false, err
 		}
@@ -464,7 +470,8 @@ func (o *Orchestrator) log(s *session) *journal.Journal {
 
 // dropCopy deletes a temporary copy, and closes its record when it is gone.
 func (o *Orchestrator) dropCopy(ctx context.Context, s *session, b provider.Branch) error {
-	err := o.guardedDestroy(ctx, s, b.EnvID, b.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, b) })
+	err := o.stillHeld(ctx, s, b.EnvID, o.guardedDestroy(ctx, s, b.EnvID, b.ProviderRef,
+		func(c context.Context) error { return s.dbProv.Destroy(c, b) }))
 	if err != nil || s.journal == nil {
 		return err
 	}

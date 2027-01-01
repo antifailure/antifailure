@@ -1,0 +1,163 @@
+{
+ "sql": [
+  "",
+  "CREATE INDEX CONCURRENTLY orders_created_at_idx ON orders (created_at);"
+ ],
+ "runs": [
+  {
+   "version": 15,
+   "rows": 10000000,
+   "full": "15.20",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 204297192,
+     "ms": 4098.1,
+     "readMs": 0.6,
+     "writeMs": 1,
+     "output": "CREATE INDEX\nTime: 4098.067 ms (00:04.098)"
+    }
+   ]
+  },
+  {
+   "version": 16,
+   "rows": 10000000,
+   "full": "16.16",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 204286040,
+     "ms": 4181.6,
+     "readMs": 0.5,
+     "writeMs": 0.7,
+     "output": "CREATE INDEX\nTime: 4181.624 ms (00:04.182)"
+    }
+   ]
+  },
+  {
+   "version": 17,
+   "rows": 10000000,
+   "full": "17.12",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 203284632,
+     "ms": 4038.3,
+     "readMs": 0.6,
+     "writeMs": 0.8,
+     "output": "CREATE INDEX\nTime: 4038.293 ms (00:04.038)"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 1000000,
+   "full": "18.7",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 177782784,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 20420672,
+     "ms": 347.9,
+     "readMs": 0.7,
+     "writeMs": 0.8,
+     "output": "CREATE INDEX\nTime: 347.867 ms"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 1000000,
+   "disk": true,
+   "full": "18.7",
+   "measured": "2027-01-01",
+   "machine": "4 of 16 cores of an Azure Standard_D16ps_v6, Premium SSD",
+   "tableBytes": 177782784,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 20420696,
+     "ms": 382.3,
+     "readMs": 0.5,
+     "writeMs": 37.7,
+     "output": "CREATE INDEX\nTime: 382.264 ms"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 10000000,
+   "full": "18.7",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 203281704,
+     "ms": 3587.9,
+     "readMs": 0.6,
+     "writeMs": 0.8,
+     "output": "CREATE INDEX\nTime: 3587.883 ms (00:03.588)"
+    }
+   ]
+  },
+  {
+   "version": 19,
+   "rows": 10000000,
+   "full": "19.0",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 203286312,
+     "ms": 3464.5,
+     "readMs": 0.6,
+     "writeMs": 0.7,
+     "output": "CREATE INDEX\nTime: 3464.484 ms (00:03.464)"
+    }
+   ]
+  }
+ ]
+}

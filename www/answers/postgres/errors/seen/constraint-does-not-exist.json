@@ -1,0 +1,151 @@
+{
+ "hash": "74bd20f03bb7fc76",
+ "ran": "2027-01-01",
+ "names": {
+  "42704": "undefined_object"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  constraint \"users_email_unique\" of relation \"users\" does not exist",
+    "code": "42704",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "     conname     |       rule       \n-----------------+------------------\n users_email_key | UNIQUE (email)\n users_pkey      | PRIMARY KEY (id)\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "NOTICE:  constraint \"users_email_unique\" of relation \"users\" does not exist, skipping\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  constraint \"users_team_unique\" of relation \"users\" does not exist",
+    "code": "42704",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "DROP INDEX"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  constraint \"users_email_unique\" of relation \"users\" does not exist",
+    "code": "42704",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "     conname     |       rule       \n-----------------+------------------\n users_email_key | UNIQUE (email)\n users_pkey      | PRIMARY KEY (id)\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "NOTICE:  constraint \"users_email_unique\" of relation \"users\" does not exist, skipping\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  constraint \"users_team_unique\" of relation \"users\" does not exist",
+    "code": "42704",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "DROP INDEX"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  constraint \"users_email_unique\" of relation \"users\" does not exist",
+    "code": "42704",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "     conname     |       rule       \n-----------------+------------------\n users_email_key | UNIQUE (email)\n users_pkey      | PRIMARY KEY (id)\n(2 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "NOTICE:  constraint \"users_email_unique\" of relation \"users\" does not exist, skipping\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  constraint \"users_team_unique\" of relation \"users\" does not exist",
+    "code": "42704",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "DROP INDEX"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  constraint \"users_email_unique\" of relation \"users\" does not exist",
+    "code": "42704",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "      conname      |       rule       \n-------------------+------------------\n users_email_key   | UNIQUE (email)\n users_id_not_null | NOT NULL id\n users_pkey        | PRIMARY KEY (id)\n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "NOTICE:  constraint \"users_email_unique\" of relation \"users\" does not exist, skipping\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  constraint \"users_team_unique\" of relation \"users\" does not exist",
+    "code": "42704",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "DROP INDEX"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  constraint \"users_email_unique\" of relation \"users\" does not exist",
+    "code": "42704",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "      conname      |       rule       \n-------------------+------------------\n users_email_key   | UNIQUE (email)\n users_id_not_null | NOT NULL id\n users_pkey        | PRIMARY KEY (id)\n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "NOTICE:  constraint \"users_email_unique\" of relation \"users\" does not exist, skipping\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  constraint \"users_team_unique\" of relation \"users\" does not exist",
+    "code": "42704",
+    "from": "ATExecDropConstraint, tablecmds.c"
+   },
+   {
+    "out": "DROP INDEX"
+   }
+  ]
+ }
+}

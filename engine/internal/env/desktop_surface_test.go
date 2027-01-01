@@ -196,7 +196,7 @@ func TestTest_ADesktopOnlyRunIsNotRefusedAsDeclaringNoWorkflows(t *testing.T) {
 	src := string(body)
 	for _, line := range []string{
 		"if len(workflows)+len(terminals) == 0 {",
-		`o.reportRunStarted(rs, id, "workflows", runStartedAt, len(workflows)+len(terminals))`,
+		`o.reportRunStarted(rs, id, "workflows", runStartedAt, len(workflows)+len(terminals)+len(blocked))`,
 		"Desktop:   o.desktopApp(workflows),",
 		"Desktop:   job.Desktop,",
 	} {

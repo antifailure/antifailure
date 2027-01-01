@@ -101,6 +101,30 @@ UPDATE counters SET amount = 99;`)
 	require.NoError(t, err)
 	require.EqualValues(t, 10, queryOne(t, conn, `SELECT total::bigint FROM counter_totals`),
 		"the view was refreshed by a run that rewrote nothing")
+
+	// Rows were removed before the run, and the view can hold them.
+	exec, err = masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: matViewClock(), Emptied: true})
+	require.NoError(t, err)
+	_, err = exec.Apply(context.Background(), conn, plan)
+	require.NoError(t, err)
+	require.EqualValues(t, 99, queryOne(t, conn, `SELECT total::bigint FROM counter_totals`))
+}
+
+// The same refusal as for a plan that rewrites something, and also before anything is written.
+func TestApply_RowsRemovedBeforeTheRunCountAsARewriteForStoredStatistics(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE counters (id integer PRIMARY KEY, amount bigint);
+INSERT INTO counters SELECT g, g FROM generate_series(1, 20) g;
+CREATE MATERIALIZED VIEW amounts AS SELECT amount FROM counters; ANALYZE;
+CREATE MATERIALIZED VIEW a_stats AS SELECT histogram_bounds::text AS b FROM pg_stats;`)
+	defer done()
+	plan := defaultPlan(t, conn)
+	owner := asOwner(t, conn)
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: matViewClock(), Emptied: true})
+	require.NoError(t, err)
+	res, err := exec.Apply(context.Background(), owner, plan)
+	require.ErrorContains(t, err, "public.a_stats reads the statistics of the planner")
+	require.True(t, res.Refused)
 }
 
 // A parallel run has its own way out of Apply, so it has its own place to

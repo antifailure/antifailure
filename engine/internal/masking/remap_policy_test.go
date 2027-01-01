@@ -151,20 +151,30 @@ func TestShapeBlocksRealFormats(t *testing.T) {
 }
 
 func TestShapeRetryIsOneToOne(t *testing.T) {
+	for _, prefix := range []string{"", "PO"} {
+		checkShapeRetry(t, prefix)
+	}
+}
+
+func checkShapeRetry(t *testing.T, prefix string) {
+	t.Helper()
 	// Follow a 16 digit shape for ten steps, including
 	// candidates the first draw would have turned into a valid card.
 	key, err := NewKeyFromBytes([]byte("test-shape-retry-key"))
 	require.NoError(t, err)
-	c := Column{Link: shapeRemap}
+	c := Column{Link: shapeRemap, codePrefix: prefix}
 	tr, _ := Lookup(shapeRemap)
 	sub := key.Sub(c)
 	retried := 0
 	for i := 0; i < 50; i++ {
 		start := fmt.Sprintf("410000000000-%04d", i)
+		if prefix != "" {
+			start = prefix + "-" + start
+		}
 		seen := map[string]bool{}
 		v := start
 		for j := 0; j < 10; j++ {
-			next := remapShape(sub, v)
+			next := remapShape(sub, v, len(prefix))
 			got, err := tr.Apply(key, c, &v)
 			if unsafeShape(v) {
 				require.NoError(t, err)
@@ -176,6 +186,7 @@ func TestShapeRetryIsOneToOne(t *testing.T) {
 				require.NoError(t, err)
 				require.False(t, unsafeShape(*got))
 				require.NotEqual(t, v, *got)
+				require.True(t, strings.HasPrefix(*got, prefix))
 				require.False(t, seen[*got])
 				seen[*got] = true
 				again, err := tr.Apply(key, c, &v)

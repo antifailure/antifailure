@@ -8,6 +8,7 @@ import (
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
@@ -16,6 +17,9 @@ import (
 // there, once. The log of a CI run is for everybody who can read the project.
 func (o *Orchestrator) shareLog(output string) string {
 	whole := o.hide(redact.PlainText(output))
+	if strings.Contains(whole, "invalid input syntax for type ") || strings.Contains(whole, `value "`) || strings.Contains(whole, " is out of range for type ") {
+		return report.MigrationLog(whole)
+	}
 	shared := redact.Log(whole)
 	if shared != whole && !InCI(o.getenv) {
 		if _, again := o.shown.LoadOrStore(whole, true); !again {
@@ -36,12 +40,19 @@ func (o *Orchestrator) shareStart(env provider.Env, err error) (provider.Env, er
 		if program := clean.Fields["program"]; program != "" {
 			clean.Fields["program"] = o.hide(program)
 		}
-		code, log, ok := strings.Cut(o.shareLog(coded.Fields["code"]), "\n")
+		// See conflicting errors before the first row value cuts off the log.
+		code := o.hide(redact.PlainText(coded.Fields["code"]))
 		clean.Fields["code"] = code
-		if ok {
-			clean.Fields["code"] += "\n" + startExcerpt(log)
+		if len(report.MigrationSentences(code)) == 0 || !strings.HasSuffix(coded.Fields["service"], " migration") {
+			clean.Fields["code"] = o.shareLog(code)
 		}
-		err = &clean
+		err = safeMigrationStart(&clean, coded.Fields["code"])
+		// Shorten last, once every private value is out of the log.
+		if errors.As(err, &coded) {
+			if status, log, ok := strings.Cut(coded.Fields["code"], "\n"); ok {
+				coded.Fields["code"] = status + "\n" + startExcerpt(log)
+			}
+		}
 	}
 	for i := range env.Services {
 		if s := &env.Services[i]; said != "" && s.Detail == said {

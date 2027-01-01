@@ -16,6 +16,7 @@ func TestRecordModel(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			full := insights.Full{Rehearsal: &insights.Rehearsal{Pending: []insights.Migration{{}}, Records: []insights.RecordChange{{Table: attack, Kind: kind, Detail: attack}}}}
 			fs, m := gate.MigrationFindings(full, report.Configure(nil))
+			fs[0].FixLine = "-- antifailure: removes records from " + attack + " because <reason>"
 			page, n := safeFindings(fs, m)
 			native := nativeVerdict(full, fs)
 			s := migrationSummary(full, m, fs, native, n, nil, "")
@@ -117,5 +118,36 @@ func TestRecordNotesReachTheAgentWithoutNames(t *testing.T) {
 		if strings.Contains(got, "not checked for lost records") != (notes != nil) || strings.Contains(got, "private_name") {
 			t.Errorf("notes for %d unchecked tables: %q", len(notes), got)
 		}
+	}
+}
+
+func TestAgentRemovalLine(t *testing.T) {
+	const line = "-- antifailure: removes records from public.order_items because <reason>"
+	fs := []report.Finding{{Rule: gate.RuleRecordLoss, Level: report.LevelFail, Where: "public.order_items", FixLine: line}}
+	page, _ := safeFindings(fs, nil)
+	for name, p := range map[string]FindingPage{"migration": page, "change": changeFindings(report.Run{Findings: fs})} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.HasSuffix(p.Items[0].Fix, "\n"+line) {
+				t.Error(p.Items[0].Fix)
+			}
+		})
+	}
+}
+
+func TestAgentCloudLine(t *testing.T) {
+	const line = "# antifailure: intended data_loss aws_dynamodb_table.sessions"
+	fs := []report.Finding{{Rule: "security.cloud_setup.data_loss", Level: report.LevelFail, FixLine: line}}
+	page := changeFindings(report.Run{Findings: fs})
+	body, err := json.Marshal(storedResult{Findings: page})
+	if err != nil {
+		t.Fatal(err)
+	}
+	security := securityFindingsOf(Run{Result: body}, []string{"cloud_setup"}, securityQuestion{})
+	for name, fix := range map[string]string{"change": page.Items[0].Fix, "security": security[0].Fix} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.HasSuffix(fix, "\n"+line) {
+				t.Error(fix)
+			}
+		})
 	}
 }

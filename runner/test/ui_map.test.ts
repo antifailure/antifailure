@@ -26,12 +26,22 @@ const serve = async (site: (p: string) => string | undefined): Promise<{ url: st
 };
 
 let browser: Browser; const servers: Server[] = [];
-const map = async (site: (p: string) => string | undefined): Promise<FlowMap> => {
+const once = async (site: (p: string) => string | undefined): Promise<FlowMap> => {
   const { url, server } = await serve(site); servers.push(server);
   return mapFlows({
     starts: [`${url}/`], seed: 's', routes: ['/', '/orders', '/orders/[id]', '/checkout', '/team', '/admin/audit'],
     open: () => watchedWindow(browser),
   });
+};
+/** map makes the map again when it says that the browser did not open a tab. The map is
+ *  honest then and shorter than the application, and that is not what is asked here. It is
+ *  made again for two minutes at most, and the last one counts whatever it says. */
+const map = async (site: (p: string) => string | undefined): Promise<FlowMap> => {
+  for (const began = Date.now(); ;) {
+    const m = await once(site); const unopened = m.missing.find((s) => s.includes('the browser did not finish'));
+    if (unopened === undefined || Date.now() - began > 120_000) return m;
+    process.stderr.write(`${unopened}, so the map is made again\n`);
+  }
 };
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser.close(); for (const s of servers) { s.closeAllConnections(); s.close(); } });
@@ -57,12 +67,16 @@ test('the map stands in every place, and says which it did not', async () => {
 
 // The name of the step used to be read from a variable that was not there, and the
 // whole inspection ended with the first step nobody could take.
-test('a step that cannot be taken is named, and the map goes on', { timeout: 60_000 }, async () => {
+test('a step that cannot be taken is named, and the map goes on', { timeout: 240_000 }, async () => {
   const page = (body: string) => `<!doctype html><title>x</title><body>${body}</body>`;
   const m = await map((path) => (path === '/' ? page('<h1>Home</h1><button id="b">Under a cover</button><a href="/orders">Orders</a><div style="position:fixed;left:0;top:300px;width:300px;height:200px"></div><style>#b{position:absolute;top:340px;left:20px}</style>') : path === '/orders' ? page('<h1>Orders</h1>') : undefined));
   assert.ok(m.missing.some((s) => s.startsWith('Could not take "Under a cover" on /: ')), m.missing.join('\n'));
   assert.ok(m.states.some((s) => s.place === '/orders'));
 });
+
+const end = '/ > Checkout > Continue > Pay now > Home';
+/** ways is what a map found, and what it says it did not. */
+const ways = (m: FlowMap): string => [...m.flows.map((f) => f.name), 'missing:', ...m.missing].join('\n');
 
 // On a machine that is busy a field sometimes takes no value in its time. The form was sent
 // without it, the page refused it, and the map ended there as if nothing came after.
@@ -70,11 +84,40 @@ test('a field that could not be filled in in time is tried again, and then said'
   const probe = await windowOf(browser); const proto = Object.getPrototypeOf(probe.pw.locator('x')) as { fill: (...a: unknown[]) => Promise<void> }; await probe.c.close();
   const fill = proto.fill; t.after(() => { proto.fill = fill; });
   const slow = (times: number) => { let left = times; proto.fill = function (this: unknown, ...a) { return left-- > 0 ? Promise.reject(Object.assign(new Error('Timeout 5000ms exceeded.'), { name: 'TimeoutError' })) : fill.apply(this, a); }; };
-  const end = '/ > Checkout > Continue > Pay now > Home';
   slow(1); const once = await map(shop({ invite: false }));
-  assert.ok(once.flows.some((f) => f.name === end), once.flows.map((f) => f.name).join('\n')); assert.deepEqual(once.missing, []);
+  assert.ok(once.flows.some((f) => f.name === end), ways(once)); assert.deepEqual(once.missing, []);
   slow(Infinity); const never = await map(shop({ invite: false }));
   assert.ok(!never.flows.some((f) => f.name === end)); assert.deepEqual(never.missing, ['A field on /checkout could not be filled in in time, so "Continue" was tried without it.']);
+});
+
+// Whether the field can be typed into at all was asked next, and on the same busy machine
+// that question can run out of time as well. No answer counted as a no: the form was sent
+// without the field, and the map ended there without a word.
+test('a field that is asked about in vain is still one that was not filled in', { timeout: 120_000 }, async (t) => {
+  const probe = await windowOf(browser); const proto = Object.getPrototypeOf(probe.pw.locator('x')) as Record<'fill' | 'isEditable', (...a: unknown[]) => Promise<unknown>>; await probe.c.close();
+  const { fill, isEditable } = proto; t.after(() => { Object.assign(proto, { fill, isEditable }); });
+  const late = () => Promise.reject(Object.assign(new Error('Timeout 5000ms exceeded.'), { name: 'TimeoutError' }));
+  proto.isEditable = late;
+  let left = 1; proto.fill = function (this: unknown, ...a) { return left-- > 0 ? late() : fill.apply(this, a); };
+  const once = await map(shop({ invite: false }));
+  assert.ok(once.flows.some((f) => f.name === end), ways(once)); assert.deepEqual(once.missing, []);
+  proto.fill = late;
+  const never = await map(shop({ invite: false }));
+  assert.deepEqual(never.missing, ['A field on /checkout could not be filled in in time, so "Continue" was tried without it.']);
+});
+
+// A field that takes nothing on purpose, or that went away meanwhile, is no slow one.
+test('a field that is read only, or gone, is not one that was too slow', { timeout: 120_000 }, async (t) => {
+  type Field = { evaluate: (f: (e: Element) => void) => Promise<void> };
+  const probe = await windowOf(browser); const proto = Object.getPrototypeOf(probe.pw.locator('x')) as Record<'fill', (...a: unknown[]) => Promise<unknown>>; await probe.c.close();
+  const { fill } = proto; t.after(() => { proto.fill = fill; });
+  const page = '<!doctype html><title>x</title><body><h1>x</h1><form onsubmit="event.preventDefault();o.textContent=\'Saved\'"><label>Code <input name="a"></label><button>Save</button></form><p id="o"></p></body>';
+  for (const meanwhile of [(e: Element) => { (e as HTMLInputElement).readOnly = true; }, (e: Element) => { e.remove(); }]) {
+    proto.fill = async function (this: unknown) { await (this as Field).evaluate(meanwhile); throw Object.assign(new Error('Timeout 5000ms exceeded.'), { name: 'TimeoutError' }); };
+    const m = await map((path) => (path === '/' ? page : undefined));
+    assert.deepEqual(m.missing, []);
+    assert.ok(m.transitions.some((x) => x.action.kind === 'submit' && x.result !== 'failed'));
+  }
 });
 
 test('which parts of an address name a record', () => {

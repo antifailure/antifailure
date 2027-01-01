@@ -434,6 +434,21 @@ workflows:
       - '"The basket was empty after paying."'
     tags: [smoke]
 
+  - name: read-what-masking-replaces
+    description: >-
+      As the owner, open masking for one repository and check that it lists the
+      columns that are replaced and the copies of the database that were made.
+    persona: owner
+    # The repository is named, because the page opens on the first by name and
+    # the other names are masked, so which one that is changes with the golden.
+    start_path: /masking?repo=preview%2Fstorefront
+    expect:
+      # One row of each table, both planted by personas.mjs. The headings are on
+      # the page whether or not anything is under them.
+      - '"buyer_email"'
+      - '"gv_storefront_copy"'
+    tags: [smoke]
+
   - name: invite-a-teammate
     description: >-
       As the owner, open the members page, type an email address into the
@@ -1269,6 +1284,18 @@ infrastructure:
 # The longer walks end by themselves, so a fast machine does not take the 24.
 ui:
   duration: 24m
+
+# The code review reads this file when it has room, and it is larger than one call to
+# the model may be. When it finds no room, the review may go without it: the test
+# TestTheGeneratedFileIsWhatTheGeneratorMakes in tools/proxysrc makes the file again and
+# compares every byte, so nothing can stand in it that is not in the sources it is made
+# from, and those are reviewed as the files they are. The required check "engine" runs
+# that test. If the test goes, this entry goes too.
+change:
+  rules:
+    - path: engine/internal/proxyimage/sources.gen.go
+      surface: dependency
+      note: packaged by tools/proxysrc, whose test compares the whole file
 
 github:
   mode: actions
