@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { request } from 'node:http';
-import type { ApprovedChoice, DecisionPath } from './decisions.ts';
+import type { ApprovedChoice, DecisionPath, Observation } from './decisions.ts';
 import type { JobDocument } from './jobdoc.ts';
 
 type Selection = Pick<JobDocument, 'base_url' | 'choiceService'>;
@@ -17,17 +17,26 @@ export function verifiedCopies(): number {
 
 // The opted-in service owns an exclusive copy at its usual address. Never
 // accept a new address, follow a redirect, send labels or read response bodies.
-function receipt(base: string, stage: 'open' | 'seal', id: string, deadline: number): Promise<string | undefined> {
+interface Receipt {
+  digest: string;
+  effect: string | undefined;
+}
+
+function receipt(base: string, stage: 'open' | 'seal', id: string, deadline: number, label?: string): Promise<Receipt | undefined> {
   return new Promise(resolve => {
     const req = request(base + '/.well-known/af/choices/' + stage, {
       method: 'POST', agent: false, signal: AbortSignal.timeout(Math.max(1, Math.min(2000, deadline - Date.now()))),
-      headers: { 'AF-Choice-Copy': id },
+      headers: {
+        'AF-Choice-Copy': id,
+        ...(label === undefined ? {} : { 'AF-Choice-Label': createHash('sha256').update(id + '\0' + label).digest('hex') }),
+      },
     }, res => {
       const digest = res.headers['af-choice-digest'];
+      const effect = res.headers['af-choice-effect'];
       const valid = res.statusCode === 204 && res.headers['af-choice-copy'] === id &&
         typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest);
       res.destroy();
-      resolve(valid ? digest : undefined);
+      resolve(valid && !Array.isArray(effect) ? { digest, effect } : undefined);
     });
     req.on('error', () => resolve(undefined));
     req.end();
@@ -36,30 +45,38 @@ function receipt(base: string, stage: 'open' | 'seal', id: string, deadline: num
 
 export function serviceForChoices(surface: string, deadline: number, path?: DecisionPath) {
   const selection = job.getStore();
-  let baseline: string | undefined;
-  return async <T>(choice: ApprovedChoice, drive: (choice: ApprovedChoice, remaining: number) => Promise<T>) => {
+  let baseline: Receipt | undefined;
+  return async (choice: ApprovedChoice, drive: (choice: ApprovedChoice, remaining: number) => Promise<Observation>): Promise<Observation | undefined> => {
     if (!selection) return;
     if (selection.choiceService === 'none') return drive(choice, deadline - Date.now());
     const base = selection.base_url;
     if (selection.choiceService !== 'local-v1' || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(base) ||
         Number(base.split(':')[2]) > 65535) return;
     const id = randomUUID();
-    const before = await receipt(base, 'open', id, deadline);
+    const before = await receipt(base, 'open', id, deadline, choice.label);
     if (!before) return;
     baseline ??= before;
     const key = ['service', choice.ordinal, choice.count, choice.label];
-    let after: string | undefined;
-    let result: T;
+    const required = before.effect === 'required';
+    let after: Receipt | undefined;
+    let result: Observation;
     try {
-      if (before !== baseline || path?.platform(surface, 'setup', ...key, before) === false) return;
+      if (before.digest !== baseline.digest || before.effect !== baseline.effect || (!required && before.effect !== undefined)) return;
+      if (required) key.push('checked');
+      if (path?.platform(surface, 'setup', ...key, before.digest) === false) return;
       const remaining = deadline - Date.now();
       if (remaining <= 0) return;
       result = await drive(choice, remaining);
     } finally {
       after = await receipt(base, 'seal', id, deadline);
     }
-    if (!after || path?.platform(surface, 'result', ...key, before, after) === false || Date.now() > deadline) return;
+    if (!after || Date.now() > deadline) return;
+    if (required ? after.effect !== 'match' && after.effect !== 'mismatch' : after.effect !== undefined) return;
+    if (path?.platform(surface, 'result', ...key, before.digest, after.digest, ...(required ? [after.effect] : [])) === false) return;
     selection.verified++;
+    if (after.effect === 'mismatch' && result.cause === 'succeeded') {
+      return { ...result, cause: 'expectation-not-met', detail: 'The saved result did not match the approved choice.' };
+    }
     return result;
   };
 }

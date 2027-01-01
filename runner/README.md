@@ -37,6 +37,21 @@ starting and ending fingerprints on replay. It never sends the file contents
 to the report or deletes a copy. If interrupted, discard the disposable
 instance rather than reusing it.
 
+`File` records changes for replay but does not know which write is right.
+To check the saved result even on the first run, use `choicecopy.CheckedFile`
+with one more argument. For a file containing just the selected label:
+
+```go
+func(want choicecopy.Choice, saved []byte) (bool, error) {
+    return want.Is(string(saved)), nil
+}
+```
+
+For structured data, parse the file and check the intended fields. Return
+`false, nil` for a wrong order or an error for unreadable evidence. The former
+fails the choice; the latter blocks the run. The file and error text stay in
+the service.
+
 ## No build step
 
 Node runs the TypeScript directly by stripping the types. That rules out

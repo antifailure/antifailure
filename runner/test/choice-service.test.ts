@@ -42,3 +42,33 @@ test('unknown and nonlocal services are not service-free', async () => {
   assert.equal((await withChoiceService({ base_url, choiceService: 'local-v1' }, run)).outcome.cause, 'environment-incomplete');
   assert.deepEqual((await withChoiceService({ base_url: '', choiceService: 'none' }, run)).controlVerdicts, ['pass', 'pass']);
 });
+
+test('a required effect cannot disappear or turn into free text on seal', async t => {
+  let effect: string | undefined;
+  const server = createServer((req, res) => {
+    if (req.url?.endsWith('/open')) {
+      assert.match(String(req.headers['af-choice-label']), /^[a-f0-9]{64}$/);
+      res.setHeader('AF-Choice-Effect', 'required');
+    } else if (effect) {
+      res.setHeader('AF-Choice-Effect', effect);
+    }
+    res.writeHead(204, {
+      'AF-Choice-Copy': req.headers['af-choice-copy'],
+      'AF-Choice-Digest': 'a'.repeat(64),
+    }).end();
+  });
+  t.after(() => { server.close(); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base_url = 'http://127.0.0.1:' + address.port;
+  for (effect of [undefined, 'private-record']) {
+    const path = new DecisionPath();
+    const result = await withChoiceService({ base_url, choiceService: 'local-v1' }, () =>
+      exploreControls('web', ['Pickup', 'Delivery'], Date.now() + 5000, path,
+        async () => ({ cause: 'succeeded', detail: '', output: 'Order confirmed' })));
+    assert.deepEqual(result.controlVerdicts, ['blocked']);
+    assert.doesNotMatch(JSON.stringify([result, path.events]), /private-record/);
+  }
+});

@@ -1,6 +1,8 @@
 package env
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,8 +48,8 @@ func TestChoiceServiceReplay(t *testing.T) {
 	require.NoError(t, os.WriteFile(original, []byte(seed), 0600))
 	var mu sync.Mutex
 	var files, starts []string
-	var changed, unavailable bool
-	store := choicecopy.File([]byte(seed), scratch, http.NotFoundHandler(), func(w http.ResponseWriter, r *http.Request, file string) {
+	var changed, unavailable, checked, unreadable bool
+	serve := func(w http.ResponseWriter, r *http.Request, file string) {
 		mu.Lock()
 		defer mu.Unlock()
 		data, err := os.ReadFile(file)
@@ -58,22 +60,36 @@ func TestChoiceServiceReplay(t *testing.T) {
 		files = append(files, file)
 		starts = append(starts, string(data))
 		effect := r.URL.Path
-		if changed {
-			effect += "-changed"
+		if changed && effect == "/2" {
+			effect = "/1"
 		}
 		if err := os.WriteFile(file, append(data, effect...), 0600); err != nil {
 			w.WriteHeader(500)
 		}
+	}
+	store := choicecopy.File([]byte(seed), scratch, http.NotFoundHandler(), serve)
+	orders := choicecopy.CheckedFile([]byte(seed), scratch, http.NotFoundHandler(), serve, func(choice choicecopy.Choice, state []byte) (bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if unreadable {
+			return false, errors.New("private-order-error")
+		}
+		return choice.Is("Pickup") && string(state) == seed+"/1" ||
+			choice.Is("Delivery") && string(state) == seed+"/2", nil
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		noReceipt := unavailable && strings.HasSuffix(r.URL.Path, "/seal")
+		handler := store
+		if checked {
+			handler = orders
+		}
 		mu.Unlock()
 		if noReceipt {
 			w.WriteHeader(503)
 			return
 		}
-		store.ServeHTTP(w, r)
+		handler.ServeHTTP(w, r)
 	}))
 	defer server.Close()
 	const menu = `
@@ -105,7 +121,10 @@ console.log('1. Pickup\n2. Delivery');
 		}, false)
 		require.NoError(t, err)
 		require.Len(t, report.Results, 1)
-		require.NotContains(t, strings.Join(report.PathEvents, " "), seed)
+		body, err := json.Marshal(report)
+		require.NoError(t, err)
+		require.NotContains(t, string(body), seed)
+		require.NotContains(t, string(body), "private-order-error")
 		return report
 	}
 	first := drive(nil)
@@ -115,10 +134,42 @@ console.log('1. Pickup\n2. Delivery');
 	mu.Lock()
 	changed = true
 	mu.Unlock()
+	// The same UI receipt and bad order still pass without a stored expectation.
+	require.Equal(t, 1, drive(nil).Passed)
 	drift := drive(first.PathEvents)
-	require.Equal(t, first.PathEvents[:3], drift.PathEvents[:3])
-	require.NotEqual(t, first.PathEvents[3], drift.PathEvents[3])
+	require.Equal(t, first.PathEvents[:7], drift.PathEvents[:7])
+	require.NotEqual(t, first.PathEvents[7], drift.PathEvents[7])
 	require.Equal(t, 1, drift.Blocked)
+	mu.Lock()
+	checked = true
+	mu.Unlock()
+	wrong := drive(nil)
+	require.Equal(t, []string{"pass", "fail"}, wrong.Results[0].ControlVerdicts)
+	require.Equal(t, 1, wrong.Failed)
+	require.Contains(t, wrong.Results[0].Outcome.Detail, "Delivery")
+	again := drive(wrong.PathEvents)
+	require.Equal(t, 1, again.Failed)
+	require.Equal(t, wrong.PathEvents, again.PathEvents)
+	mu.Lock()
+	changed = false
+	mu.Unlock()
+	repair := drive(wrong.PathEvents)
+	require.Equal(t, []string{"pass", "blocked"}, repair.Results[0].ControlVerdicts)
+	require.Equal(t, wrong.PathEvents[:7], repair.PathEvents[:7])
+	require.NotEqual(t, wrong.PathEvents[7], repair.PathEvents[7])
+	fixed := drive(nil)
+	require.Equal(t, []string{"pass", "pass"}, fixed.Results[0].ControlVerdicts)
+	require.Equal(t, wrong.PathEvents[:7], fixed.PathEvents[:7])
+	require.NotEqual(t, wrong.PathEvents[7], fixed.PathEvents[7])
+	replay := drive(fixed.PathEvents)
+	require.Equal(t, 1, replay.Passed)
+	require.Equal(t, fixed.PathEvents, replay.PathEvents)
+	mu.Lock()
+	unreadable = true
+	mu.Unlock()
+	incomplete := drive(nil)
+	require.Equal(t, []string{"blocked"}, incomplete.Results[0].ControlVerdicts)
+	require.Equal(t, "environment-incomplete", incomplete.Results[0].Outcome.Cause)
 	status.Services[0].Ready = false
 	require.Equal(t, 1, drive(nil).Blocked)
 	status.Services[0].Ready = true
@@ -128,7 +179,10 @@ console.log('1. Pickup\n2. Delivery');
 	require.Equal(t, 1, drive(nil).Blocked)
 	mu.Lock()
 	defer mu.Unlock()
-	require.Equal(t, []string{seed, seed, seed, seed, seed, seed}, starts)
+	require.Len(t, starts, 20)
+	for _, start := range starts {
+		require.Equal(t, seed, start)
+	}
 	require.NotEqual(t, files[0], files[1])
 	for file, want := range map[string]string{original: seed, files[0]: seed + "/1", files[1]: seed + "/2"} {
 		got, err := os.ReadFile(file)

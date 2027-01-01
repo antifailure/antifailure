@@ -11,7 +11,7 @@ export interface ApprovedChoice {
   resolve<T extends { label: string }>(visible: readonly T[]): T | undefined;
 }
 
-interface Observation {
+export interface Observation {
   readonly cause: Cause;
   readonly detail: string;
   readonly output: string;
