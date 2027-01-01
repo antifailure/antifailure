@@ -1010,7 +1010,7 @@ jobs:
       # which fails on a name here with no manifest behind it, on an example on
       # disk that this list leaves out, and on the root going missing.
       matrix:
-        manifest: ['.', examples/django-api, examples/go-api, examples/next-app]
+        manifest: ['.', examples/django-api, examples/go-api, examples/next-app, examples/stack-journeys]
 
     # The database the '.' leg copies its golden from.
     #
@@ -1193,7 +1193,15 @@ jobs:
           docker images antifailure/golden --format '{{.Tag}}' | sort > "$RUNNER_TEMP/goldens-before.txt"
           echo "goldens before the pipeline: $(grep -c . "$RUNNER_TEMP/goldens-before.txt")"
 
+      - name: Run the host journeys on fresh copies
+        if: matrix.manifest == 'examples/stack-journeys'
+        working-directory: examples/stack-journeys
+        run: |
+          "$GITHUB_WORKSPACE/bin/af" ci --report-json "$GITHUB_WORKSPACE/dogfood-report.json"
+          python3 verify.py "$GITHUB_WORKSPACE/bin/af" "$RUNNER_TEMP/journeys"
+
       - name: The pipeline, with load
+        if: matrix.manifest != 'examples/stack-journeys'
         # --refresh-golden, because there is no golden here to find otherwise.
         # The control plane job above refreshes one in its own step and this
         # one never did, so the first scheduled run reached `af ci` and got

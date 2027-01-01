@@ -408,3 +408,16 @@ func TestCache_ReadsAreOffUnlessAskedFor(t *testing.T) {
 		t.Fatalf("the check ran %d times, want 2", got)
 	}
 }
+
+func TestPlanFeedbackRequiresFreshEvidence(t *testing.T) {
+	root, counter, spec := cacheRepo(t)
+	r, _ := cacheRunner(t, root)
+	require.Equal(t, VerdictPass, one(t, r, spec).Verdict)
+	fail := helperSpec("worker", 1, "record", counter, "worker")
+	plan := Plan{Observe: func(result Result) bool { return result.Verdict == VerdictFail }}
+	results := r.RunPlanned(t.Context(), []Spec{fail, spec}, plan)
+	require.Equal(t, VerdictFail, results[0].Verdict)
+	require.Equal(t, VerdictPass, results[1].Verdict)
+	require.False(t, results[1].Cached)
+	require.True(t, one(t, r, spec).Cached)
+}

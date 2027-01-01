@@ -61,9 +61,15 @@ func reportChecks(results []check.Result, now time.Time) []report.Check {
 	out := make([]report.Check, 0, len(results))
 	for _, r := range results {
 		c := report.Check{
-			Name: r.Name, Verdict: r.Verdict, Detail: checkDetailText(r), Command: r.Command,
+			AdapterReported:  len(r.Timeline) > 0 && !r.DirectOutbox,
+			DirectOutbox:     r.DirectOutbox,
+			DeliveryRequired: r.DeliveryRequired,
+			Name:             r.Name, Verdict: r.Verdict, Detail: checkDetailText(r), Command: r.Command,
 			Service: r.Service, DurationMs: r.Duration.Milliseconds(), ExitCode: r.ExitCode,
 			Cached: r.Cached, CachedSHA: r.CachedSHA,
+		}
+		if len(r.Timeline) > 0 && r.Verdict == check.VerdictFail && strings.HasPrefix(r.Detail, "first failed path: ") {
+			c.JourneyFailure = r.Detail
 		}
 		if r.Cached {
 			c.CachedAgo = checkAgo(now.Sub(r.CachedAt))
@@ -193,7 +199,7 @@ func printChecksSummary(e *Env, results []check.Result) {
 		plural(blocked, "check", "checks"), took.Round(time.Second))
 	if blocked > 0 {
 		e.Out.Println(e.Out.Wrap(
-			"  A blocked check could not be run, so it says nothing about the change. "+
+			"  A blocked check lacked the setup or evidence needed for a verdict. "+
 				"policy.unevaluated decides whether that fails the run.", 2))
 	}
 }

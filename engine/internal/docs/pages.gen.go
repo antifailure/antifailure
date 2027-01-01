@@ -324,11 +324,11 @@ So an infrastructure change now brings the environment up and drives the
 application inside it, and the added lines are read for what they actually say.
 
 ` + "`" + "`" + "`" + `
-4 files changed, touching infrastructure, the database's configuration, capacity and a network rule. 4 checks will run, and 1 more is selected and not configured.
+4 files changed, touching infrastructure, the database's configuration, capacity and a network rule. 5 checks will run, and 1 more is selected and not configured.
 
   run   environment  infra/ecs.tf: an added line sets desired_count, which is how much of the application is there to serve traffic, and load is the check that puts production shaped traffic through it (and 9 more)
   run   migration    infra/rds.tf: an added line sets a database engine version of 16 and antifailure.yaml declares 15, so the migration test applies this change's migrations to 15 and not to 16. Whether this is the database antifailure.yaml means is not visible from a diff (and 1 more)
-  skip  invariants   nothing this change touches is exercised by it
+  run   invariants   the selected tasks run with the declared data rules
   run   workflows    infra/ecs.tf: it is infrastructure as code (and 3 more)
   gap   load         load is off in antifailure.yaml, so af ci runs it only when it is handed --load
   run   egress       infra/security.tf: an added line declares the network rule aws_security_group_rule, which decides what this application may reach and what may reach it, and the check of outside calls is where an outbound request meets the policy and gets a decision (and 2 more)
@@ -5390,8 +5390,8 @@ check.
 | ` + "`" + `pass` + "`" + ` | Everything asked, nothing found. | 0 |
 | ` + "`" + `warn` + "`" + ` | Something is worth a look and does not stop the merge. | 0 |
 | ` + "`" + `flaky` + "`" + ` | A workflow passed only sometimes. | 0 |
-| ` + "`" + `blocked` + "`" + ` | The runner or the environment could not evaluate something. | 0, unless every workflow was |
-| ` + "`" + `unverified` + "`" + ` | A workflow ran and proved nothing either way. | 0, unless every workflow was |
+| ` + "`" + `blocked` + "`" + ` | The runner or the environment could not evaluate something. | 9 for missing required setup under the default policy |
+| ` + "`" + `unverified` + "`" + ` | A workflow ran and proved nothing either way. | 9 for missing required setup under the default policy |
 | ` + "`" + `fail` + "`" + ` | A workflow failed, an invariant did not hold, or a finding your policy puts at ` + "`" + `fail` + "`" + `. | non zero |
 
 When more than one applies, the run reports the worst: ` + "`" + `fail` + "`" + `, then ` + "`" + `flaky` + "`" + `,
@@ -5409,14 +5409,19 @@ priority.
 
 ## Blocked is not a failure
 
-` + "`" + `blocked` + "`" + ` is the one worth reading twice. It means a browser did not start, an
-environment did not come up, or an invariant could not be asked. That is a fact
-about our tooling and not about your change, so it exits zero and the comment
-says so in as many words.
+When a workflow declares ` + "`" + `expect` + "`" + `, a missing tool or an incomplete environment
+can prevent the runner from checking that expectation. With the default
+` + "`" + `policy.workflows_unverified: fail` + "`" + `, both ` + "`" + `af test` + "`" + ` and ` + "`" + `af ci` + "`" + ` exit 9 in
+that case. For example, a terminal task can pass while two iOS tasks are
+blocked because the machine lacks Xcode. The report keeps the terminal result
+and marks the run incomplete. A proven application failure still exits 8.
 
-This is deliberate. A check that failed a build because our runner could not
-start is a check people route around, and a check people route around is a
-check that stops finding anything.
+If a required task uses a response invented by a model, the task stays
+` + "`" + `unverified` + "`" + ` and the run also exits 9. Supply a mock fixture and run it again.
+
+For a mixed run, ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` makes these gaps advisory. An optional
+view or a task without expectations can still be skipped beside a passing task
+without changing the exit code.
 
 ## A whole run that verified nothing is a failure
 
@@ -5441,8 +5446,7 @@ not be drafted for. The one exception is ` + "`" + `fork_policy: never` + "`" + 
 because the owner chose not to check forks. Such a pull request is
 [not protected](/docs/guides/github#where-it-is-enforced).
 
-Individual verdicts are untouched by this. One blocked workflow beside one that
-passed is still a passing run, because the run did test the application.
+Individual verdicts remain visible, including passes beside blocked tasks.
 
 If your project has no workflows yet, say so rather than being told:
 
@@ -11875,6 +11879,243 @@ than that is a job, not a check.
 
 Related: [terminal workflows](/docs/guides/terminal), [GitHub](/docs/guides/github),
 [the manifest reference](/docs/reference/manifest), [the CLI reference](/docs/reference/cli).
+
+## Follow a change through several checks
+
+A check can offer the engine a choice after each action. Try the example
+in ` + "`" + `examples/stack-journeys` + "`" + ` with Python 3.10 or later and a build of this
+branch. From the repository root on Linux, run
+
+` + "`" + "`" + "`" + `bash
+go build -o /tmp/af ./engine/cmd/af
+cd examples/stack-journeys
+/tmp/af test
+/tmp/af test --scope feature:gateway
+/tmp/af test --scope app
+/tmp/af ci --report /tmp/orders.md
+python3 verify.py /tmp/af /tmp/orders-runs
+python3 verify.py /tmp/af /tmp/orders-runs --replay --verbose
+` + "`" + "`" + "`" + `
+
+The gateway and service talk over local HTTP. A worker step copies events
+to receipts in SQLite. The other examples use SQLite with simulated clients,
+workers and bank replies. The commands run on the host. Only use a host check
+with code you trust. Each example creates its own data. No bank account,
+cloud account or running application is needed.
+
+In a project of independent journey checks, a changed file such as
+` + "`" + `gateway.tf` + "`" + ` moves checks like ` + "`" + `gateway-orders` + "`" + ` ahead of the other checks.
+A changed file that matches a check's ` + "`" + `inputs` + "`" + ` also moves it forward.
+If the diff identifies a changed service, the engine follows ` + "`" + `depends_on` + "`" + `
+to its consumers. It also includes the services they need. For example,
+a change to the gateway can move checkout and its stock service ahead
+of other checks. These checks run in manifest order.
+The engine still runs the other checks because they may use the same data.
+A name match says nothing about what the cloud would do with that file.
+If a file only matches a broad infrastructure rule, the engine runs all
+declared journeys in order. An unrelated file in the same directory can
+produce the same plan. The engine needs a task or a check to submit an order.
+It cannot infer a checkout from a deadline alone.
+App scope uses manifest order. Feature scope selects the named group.
+
+A check inside a running service can inspect the results of browser tasks.
+For example, name the check ` + "`" + `order-receipt` + "`" + ` and the expected write
+` + "`" + `order-created` + "`" + `. In app scope the first word before the dash groups them.
+In feature scope the selected feature name groups them. Offer both
+` + "`" + `inspect-write` + "`" + ` and ` + "`" + `inspect-worker` + "`" + ` at the start. If every expected write
+in the group appeared, the engine checks the worker first. If a write is
+missing, it checks storage first. If the database could not answer, it
+keeps the normal order. Both inspections still run. A row seen during
+several tasks does not prove which request wrote it.
+
+Service checks share the active copy. Keep inspections read only. If a
+step sends a retry, use a stable ID for that retry so later calls can read
+its result without sending another request. The next run needs a fresh
+copy to repeat the experiment.
+
+The last argument ` + "`" + `--af-journey-v1` + "`" + ` opts a check into this protocol. Use
+zero as the expected exit status. The engine
+adds action names after the marker. The adapter must rebuild the starting
+state, perform those actions in order and print one JSON array. Include
+the starting observation and one observation for each action. For example,
+the first call for a profile might return
+
+` + "`" + "`" + "`" + `json
+[{"facts":["synthetic","ready"],"offers":["save"]}]
+` + "`" + "`" + "`" + `
+
+The next call adds ` + "`" + `save` + "`" + `. Return the same starting observation followed
+by what happened. A final observation gives a verdict of ` + "`" + `pass` + "`" + `, ` + "`" + `fail` + "`" + `
+or ` + "`" + `blocked` + "`" + ` instead of offers. Use ` + "`" + `blocked` + "`" + ` when evidence is missing.
+For the allowed words and selection rules see ` + "`" + `engine/internal/check/journey.go` + "`" + `.
+A run stops after 64 calls per check or at its timeout. The timeline
+counts completed paths separately from the calls that built them.
+
+To resume a local host check, list its adapter, settings and synthetic
+data in ` + "`" + `inputs` + "`" + `. For example, use ` + "`" + `inputs: [adapter.py, settings.json]` + "`" + `
+for the queue. After an interruption, repeat the same command in the
+same checkout. The private check cache holds the paths and observations
+of unfinished journeys, including completed siblings. Declare every input
+that can affect a result. Use this only for repeatable checks with no
+outside state. Each new process checks all earlier observations on its
+own path. A difference blocks that path. A saved failure still counts.
+The timeline says how many prefixes were restored. Completed paths include
+the restored paths. Started calls count only the current invocation.
+New checkpoints also retain the synthetic delivery slots. The first
+run after upgrading from a checkpoint format that omitted those slots
+starts the journey again, including completed siblings.
+
+Each invocation can make 64 new calls. A journey with 73 prefixes needs
+two invocations, with nine new calls on the second. At 256 total prefixes
+the engine stops with any remaining work marked unexplored. Split a larger
+job into smaller checks. A finished journey clears its checkpoint.
+Use ` + "`" + `--no-cache` + "`" + ` for a fresh run. Without inputs or with cache reads off,
+every call runs again.
+
+The example verifier records each case and compares two more fresh runs.
+Run it again with the same directory to finish interrupted cases. Use
+` + "`" + `--replay` + "`" + ` to compare a new build with the saved decisions. A repeated
+failure counts as a match. A changed observation reports the first differing
+decision. Keep the checkout with the record. The record contains file
+digests and decisions, so it cannot restore source files by itself.
+
+Use ` + "`" + `option-1` + "`" + ` through ` + "`" + `option-32` + "`" + ` for project actions. For example, bind
+one slot to an employee checking a balance and another to a customer reading
+a receipt. Offer only the actions the current person can take. Built-in
+actions have priority, then the numbered slots run in numeric order.
+The engine tries shorter paths first. The host examples start each path with a fresh copy.
+
+An observation can include a ` + "`" + `state` + "`" + ` object with whole numbers from 0 to
+65535. Use stable synthetic numbers for ` + "`" + `actor` + "`" + `, ` + "`" + `permission` + "`" + `, ` + "`" + `goal` + "`" + `,
+` + "`" + `personality` + "`" + `, ` + "`" + `tick` + "`" + `, ` + "`" + `pending` + "`" + `, ` + "`" + `seed` + "`" + `, ` + "`" + `response` + "`" + `, ` + "`" + `rule` + "`" + `, ` + "`" + `service` + "`" + `,
+` + "`" + `job` + "`" + ` and ` + "`" + `revision` + "`" + `. Use ` + "`" + `posts` + "`" + `, ` + "`" + `retries` + "`" + ` and ` + "`" + `rows` + "`" + ` for observed counts.
+When the same observation includes both ` + "`" + `pending` + "`" + ` and ` + "`" + `unavailable` + "`" + `, set ` + "`" + `personality` + "`" + `
+before offering both actions. A value of 1 tries a retry first and 2 tries
+waiting first. The engine keeps the other choice for comparison. A timeout
+alone does not establish that the payment is still pending. Without both
+facts the default order is retry, then wait.
+
+For a queue with two distinct events, put ` + "`" + `--af-expect-once=2` + "`" + ` immediately
+before ` + "`" + `--af-journey-v1` + "`" + ` in the check arguments. The engine consumes this
+option. On each passing path it requires two saved rows and two downstream
+notifications. Report these counts in ` + "`" + `rows` + "`" + ` and ` + "`" + `posts` + "`" + ` at the last step.
+Include ` + "`" + `"rowEvents":[1,2]` + "`" + ` and ` + "`" + `"postEvents":[1,2]` + "`" + ` alongside ` + "`" + `state` + "`" + `
+in that observation. Assign synthetic slots 1 through the declared count
+at the source and preserve them across both effects. Never send real IDs.
+The counts and event lists are **adapter-reported evidence**. The engine
+checks the supplied lists against the declaration. A false list can pass
+and match on replay. For example, the adapter may report both deliveries
+even though the worker sent both notifications to the first recipient.
+In contrast, a declared database write that the engine queries before and
+after checkout provides direct evidence for that write. It establishes
+nothing about who received a notification.
+
+To require a separate observation of local delivery, use
+` + "`" + `--af-require-delivery --af-expect-once=2 --af-journey-v1` + "`" + ` on a host
+check. The engine gives each fresh copy an empty file at
+` + "`" + `AF_DELIVERY_SINK` + "`" + `. Have the notification consumer write its actual
+synthetic slots as a JSON array in this file before it exits. Use
+` + "`" + `[1,2]` + "`" + ` for two deliveries and ` + "`" + `[]` + "`" + ` for a completed run with none.
+Write in place and wait for the consumer before returning the final
+observation. The engine reads the file directly, removes it and records
+a count and fingerprint. A missing, empty or malformed file blocks a
+pass. A duplicate such as ` + "`" + `[1,1]` + "`" + ` fails even if the adapter reports
+` + "`" + `[1,2]` + "`" + `. The project controls the writer. This checks a local sink and
+cannot prove delivery to real recipients or detect a fabricated sink.
+
+The engine checks each list independently. Reordering is allowed, but
+replay compares fingerprints in the observed order. A repeated slot, an
+unexpected slot or an incorrect final count fails the check. A passing
+adapter with missing counts or incomplete identity evidence is blocked.
+A blocked inspection can still prove excess effects. Without this option the adapter judges
+whether repeated effects are allowed.
+Keep the mapping with the adapter. A clock tick
+cannot go backwards. The engine compares these values on each rebuilt
+prefix, so two identical screens can lead to different checks. Leave
+customer identifiers, response bodies and credentials out of observations.
+
+In a mixed project, checks keep their declared order. If a command fails
+or lacks evidence, later checks run again even if the cache holds a pass.
+
+
+An infrastructure edit can select all declared journeys when the diff
+does not identify a narrower starting point. In the receipt example a
+deadline change starts checkout because the project declares that task.
+Remove the workflow and there is no browser submission. Remove the receipt
+check and the engine has no retry to select. The Python adapter sends
+the retry when selected and reports request, order and receipt counts.
+Worker inspection only reads the results. The engine queries the database
+directly for the declared order write. To confirm delivery independently,
+check the receipt table or the destination against the original events.
+A passing adapter can still give an inaccurate account of delivery.
+
+In the CI report, ` + "`" + `MustHappen` + "`" + ` lists the expected writes by name. A write
+can happen even when a later worker check fails. Read the failed path
+and counts in the finding. ` + "`" + `Invariants` + "`" + ` lists rules about bad rows.
+
+A passing journey answers only the checks it ran. The overall report may
+still say it could not tell if the change is ready to merge. For example,
+outside a Git checkout the engine may be unable to list files for a
+repository check. Read the missing evidence in the report before deciding
+whether another run can help.
+
+### Follow delivery on the same copy
+
+The receipt example uses a PostgreSQL queue. The order handler commits
+synthetic order 37 and adds pending work for that order. A late retry
+adds a second item for the same order. The engine runs the declared
+service checks in order, so the receipt check can finish recovery before
+the delivery check starts.
+
+For a local Docker PostgreSQL copy, end a service check's arguments with
+` + "`" + `--af-follow-outbox --af-journey-v1` + "`" + `. Expose a view named
+` + "`" + `public.af_delivery_state` + "`" + ` with exactly one source row. Return a stable
+synthetic integer ` + "`" + `slot` + "`" + ` from 1 through 65535 and the ` + "`" + `pending` + "`" + ` and
+` + "`" + `delivered` + "`" + ` counts for that same slot. Use a test slot, never a customer
+identifier. The engine queries the view directly in a read-only
+transaction. It calls the service command with ` + "`" + `deliver SLOT` + "`" + ` for one
+pending item, then reads the view again. The command must process one
+item and wait for the result. Zero pending items leads to inspection
+without another delivery. One delivery is required. A different source,
+missing delivery or duplicate fails. An unreadable or ambiguous source,
+stalled queue or remaining work after 64 actions blocks the check.
+
+The decision file stores counts and fingerprints of the slot and the
+PostgreSQL view definitions. Replay follows nested views recorded in
+the PostgreSQL catalog and compares their definitions even when counts
+match. Changes inside functions can escape this comparison. Replay
+rebuilds the copy and repeats the decisions. A global count can hide delivery to the wrong recipient. Count only
+records for the selected order. The view defines which
+queue and consumer the engine observes. Separate Redis probes have no
+implicit link to browser orders.
+
+Browser discovery records observed outcomes for comparison. A matching
+screen and a verified order write can still hide a lost or repeated
+receipt. Configure the delivery check to require that evidence. For
+example, a worker can publish a final Redis depth in the view alongside
+a count of persisted receipts. That depth is a snapshot. The engine
+does not monitor Redis or discover the order mapping from that value.
+When an adapter reports a missing or duplicate effect with a positive
+order row count and offers history inspection, the engine inspects
+history. The adapter or a configured requirement determines the verdict.
+
+### Local checkout measurements
+
+At revision ` + "`" + `8d9ed8c3` + "`" + `, the checkout benchmark ran Chromium, a local
+gateway, PostgreSQL and a separate worker on an Ubuntu VM with two CPUs
+and 7.75 GiB of RAM. After warming the build and database caches, each
+round saved a change-scoped run and replayed it on a fresh copy. Four
+rounds per deadline used 16 copies in total.
+
+| Deadline | Median save plus replay | Median sampled peak per copy | Matching replays |
+| --- | --- | --- | --- |
+| 1,000 ms | 15.00 s | 303 MiB | 4 passes |
+| 15 ms | 15.20 s | 312 MiB | 4 repeated failures |
+
+Startup took about three seconds per copy. The benchmark sampled memory
+across the CLI, browser and Docker groups about every 10 ms, including
+charged cache. Brief peaks can fall between samples. These figures describe
+the local fixture. Production capacity and dollar costs were unmeasured.
 `,
 	"guides/dashboard.md": `---
 title: Watching a run
@@ -22515,8 +22756,8 @@ product exists to prevent. It happens before the report is written, so a clean
 up that left something behind is in the report rather than after it.
 
 A real finding exits non zero, and so does a run that checked nothing, with a
-code of its own. One blocked task beside one that passed says what was missing
-and exits zero, so a gap in the app copy does not read as a broken change.
+code of its own. If setup blocks a task with an expectation, the default
+policy returns 9 even when another task passed. Optional skips can still exit zero.
 
 'af test' runs the checks your change needs and leaves the environment up. 'af ci' runs every check, then deletes it.
 
@@ -24879,7 +25120,8 @@ removes the app copy.
 A task is blocked when it could not be tested, for example because the browser
 crashed. Blocked does not count as a failure of your app, and it is never a pass.
 The command exits 8 when a task or a data rule fails, and 9 when nothing could be
-tested. Any other problem exits as it does in af ci.
+tested. Under the default policy, missing setup for a task with an expectation
+also exits 9. Any other problem exits as it does in af ci.
 
 If you use a control plane and your organization turned on Artifact storage,
 videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to keep

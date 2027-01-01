@@ -135,16 +135,13 @@ func TestExecInContainer_ATimeoutIsReportedNotReturnedAsAnError(t *testing.T) {
 	require.True(t, timedOut)
 }
 
-// A binary the container does not have. The daemon either refuses to start it,
-// which is an error, or starts it and reports it could not run, which is a
-// non zero status. It must never read as a pass.
-func TestExecInContainer_AMissingBinaryIsNeverAPass(t *testing.T) {
+func TestExecInContainer_DistinguishesMissingBinaryFromExit127(t *testing.T) {
 	id, _, cleanup := execFixture(t)
 	t.Cleanup(cleanup)
-
-	_, code, timedOut, _, err := runInFixture(t, id, []string{"af-no-such-binary-in-the-image"}, "", time.Minute)
-	if err == nil {
-		require.False(t, timedOut)
-		require.NotEqual(t, 0, code, "a command that did not run must not exit zero")
-	}
+	_, _, _, _, err := runInFixture(t, id, []string{"af-no-such-binary-in-the-image"}, "", time.Minute)
+	require.Error(t, err)
+	_, code, timedOut, _, err := runInFixture(t, id, []string{"sh", "-c", "exit 127"}, "", time.Minute)
+	require.NoError(t, err)
+	require.False(t, timedOut)
+	require.Equal(t, 127, code)
 }

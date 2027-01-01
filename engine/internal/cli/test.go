@@ -88,7 +88,8 @@ removes the app copy.
 A task is blocked when it could not be tested, for example because the browser
 crashed. Blocked does not count as a failure of your app, and it is never a pass.
 The command exits 8 when a task or a data rule fails, and 9 when nothing could be
-tested. Any other problem exits as it does in af ci.
+tested. Under the default policy, missing setup for a task with an expectation
+also exits 9. Any other problem exits as it does in af ci.
 
 If you use a control plane and your organization turned on Artifact storage,
 videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to keep

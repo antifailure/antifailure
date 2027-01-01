@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const dockerUnavailable = "it needs Docker, and Docker could not be reached"
+
 // killGrace is how long a host check's output may stay open after its process
 // has exited before the wait gives up on it. A child that daemonised and kept
 // the pipe is the case it exists for; without it the wait would hang on a pipe
@@ -58,6 +60,9 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = AllowedEnv(os.Environ(), s.Env, r.Env, r.Refused)
+	if s.deliverySink != "" {
+		cmd.Env = append(cmd.Env, "AF_DELIVERY_SINK="+s.deliverySink)
+	}
 	if venv != "" {
 		cmd.Env = append(cmd.Env, venvEnv(venv)...)
 	}
@@ -66,8 +71,17 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	// nobody can answer is a hang, not a finding.
 	cmd.Stdin = nil
 	cmd.Stdout = &out
-	cmd.Stderr = &out
+	var diagnostic Output
+	cmd.Stderr = &diagnostic
+	if !s.journeyPrefix {
+		cmd.Stderr = &out
+	}
 	cmd.WaitDelay = killGrace
+	if s.journeyPrefix {
+		// A helper can inherit stderr after the adapter returns. Bound the drain
+		// per invocation because all prefixes share the timeout.
+		cmd.WaitDelay = 25 * time.Millisecond
+	}
 	configureProcessGroup(cmd)
 
 	if err := cmd.Start(); err != nil {
@@ -91,10 +105,16 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 		return outcome{blocked: fmt.Sprintf("could not read the exit status of %s: %v", s.Command, waitErr)}
 	}
 	o := outcome{exitCode: cmd.ProcessState.ExitCode(), signal: signalOf(cmd.ProcessState), output: out.String(), seam: out.seam()}
-	if o.signal == "" && blamesDocker(o.exitCode, o.output) && r.DockerDown != nil && r.DockerDown(ctx) {
+	failureText := o.output
+	// Separate pipes have no reliable relative order. A diagnostic alone
+	// can explain a failure only when the adapter supplied no other output.
+	if s.journeyPrefix && strings.TrimSpace(failureText) == "" {
+		failureText = diagnostic.String()
+	}
+	if o.signal == "" && blamesDocker(o.exitCode, failureText) && r.DockerDown != nil && r.DockerDown(ctx) {
 		// A fixed sentence, so that ten checks stopped by one missing Docker read as
 		// one cause.
-		o.blocked = "it needs Docker, and Docker could not be reached"
+		o.blocked = dockerUnavailable
 	}
 	return o
 }

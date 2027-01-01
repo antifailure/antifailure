@@ -7,6 +7,8 @@ package report
 // be green under a comment that said "Could not tell". It now takes the stricter
 // of its own count and this answer.
 type Conclusion struct {
+	EvidenceSource string `json:"evidenceSource,omitempty"`
+
 	// Answer is ready, could_not_tell or not_ready, and never disagrees with the
 	// first line of the comment.
 	Answer string `json:"answer"`
@@ -31,10 +33,11 @@ var answers = map[readiness]string{
 func (r Run) Conclude(p Policy) *Conclusion {
 	answer := r.readiness()
 	return &Conclusion{
-		Answer:       answers[answer],
-		GapsAccepted: answer == couldNotTell && accepted(p.Unevaluated) && r.onlyUnevaluated(),
-		CheckFailed:  p.CheckFailed,
-		Unevaluated:  p.Unevaluated,
+		EvidenceSource: r.EvidenceSource(),
+		Answer:         answers[answer],
+		GapsAccepted:   answer == couldNotTell && accepted(p.Unevaluated) && r.onlyUnevaluated(),
+		CheckFailed:    p.CheckFailed,
+		Unevaluated:    p.Unevaluated,
 	}
 }
 

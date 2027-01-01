@@ -59,10 +59,8 @@ func TestAnalyze_AnInfrastructureOnlyChangeSelectsChecksRatherThanNothing(t *tes
 	assert.True(t, p.Selects(change.CheckEgress),
 		"an added line declares a security group rule")
 
-	// The two nothing in this diff touches, so that "selects something" has not
-	// quietly become "selects everything".
-	assert.False(t, p.Selects(change.CheckInvariants),
-		"no schema changed, so nothing is asked of the data")
+	assert.True(t, p.Selects(change.CheckInvariants),
+		"the selected tasks run with the declared data rules")
 	assert.False(t, p.Selects(change.CheckMasking),
 		"the masking rules file is not in this diff")
 

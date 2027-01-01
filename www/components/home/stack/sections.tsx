@@ -22,8 +22,8 @@ import "./stack.css";
  */
 
 const STEPS: { title: string; text: string; pic?: ShotName }[] = [
-  { title: "We copy your app.", text: "Your real data, with made-up names.", pic: "copied" },
-  { title: "We close it off.", text: "No real card is charged. No real email is sent.", pic: "closed" },
+  { title: "We copy your app.", text: "Choose test data or a masked copy.", pic: "copied" },
+  { title: "We close it off.", text: "Use simulated replies for payments and email.", pic: "closed" },
   { title: "We try your change there.", text: "If something breaks, only the copy breaks.", pic: "tried" },
   { title: "You see what broke.", text: "One message on GitHub, with a way to fix it." },
 ];
@@ -46,8 +46,8 @@ export function FirstScreen() {
             <span>Stop your customers</span> from finding your bugs.
           </h1>
           <p className="lead">
-            Add one line to GitHub. Every code change is then tried on a private copy of your app, by AI agents and with
-            realistic data, before a customer sees it.
+            Test pull requests on a private copy of your app. Choose which services to start, which data to use and
+            which tasks agents should try.
           </p>
           <div className="acts">
             <Go to={LINKS.requestDemo}>Book a demo</Go>
@@ -138,8 +138,8 @@ export function WhyNow() {
     <div className="hm in">
       <Section
         id="why"
-        title="Other tools test part of your app. We test it all together."
-        lead="Each part can pass alone and still break with the others. Antifailure runs them all at once, the way your customers do, before you ship."
+        title="Test how your services work together."
+        lead="A page can say “Settings saved” even when the database missed the update. Check the page and the saved row in the same run."
       >
         <Board>
           <Whole />
@@ -180,14 +180,14 @@ const PARTS: { name: string; text: string; more: string; href: string; pic: Shot
   },
   {
     name: "Your speed",
-    text: "We send it the same kind of traffic your real app gets and show you which parts slow down.",
+    text: "Run a traffic sample against the copy and compare response times with the base version.",
     more: "How speed is tested",
     href: LINKS.load,
     pic: "speed",
   },
   {
     name: "Your data",
-    text: "We run your database changes on realistic data, with made-up names. You see which ones would freeze your app.",
+    text: "Run migrations on a test database and check for slow queries and locking risks.",
     more: "How data changes are tested",
     href: LINKS.insights,
     pic: "data",
@@ -199,8 +199,8 @@ export function Parts() {
     <div className="hm in">
       <Section
         id="parts"
-        title="Every part of your app gets tested."
-        lead="Turn on the checks you need. They run together on every code change, and you get one answer."
+        title="Choose which parts of your app to test."
+        lead="See which checks passed, which failed and where the run lacked evidence."
       >
         <Board>
           {[PARTS.slice(0, 2), PARTS.slice(2)].map((row) => (
@@ -236,7 +236,7 @@ export function OneTool() {
             All those tools to test your app. <span>Or just one.</span>
           </>
         }
-        lead="Your engineers stop buying, connecting and hosting a separate tool for every kind of test. Antifailure tests every code change and gives you one answer: safe to ship, or not yet."
+        lead="Review the results of the checks you configured in one pull request report."
       >
         <Tools />
       </Section>

@@ -1,0 +1,467 @@
+package check
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Each request rebuilds a synthetic copy from the root. The adapter returns
+// one observation per prefix, including the empty prefix. Never trust a
+// reconstructed state to be the one from which we selected an action.
+type observation struct {
+	Facts   []string `json:"facts"`
+	Offers  []string `json:"offers"`
+	Verdict string   `json:"verdict"`
+	// Synthetic slot numbers, never customer identifiers. The adapter owns
+	// their meanings and must keep the mapping stable across fresh copies.
+	State      map[string]uint16 `json:"state,omitempty"`
+	RowEvents  []uint16          `json:"rowEvents"`
+	PostEvents []uint16          `json:"postEvents"`
+}
+
+type branch struct {
+	path   []string
+	before []observation
+}
+
+// This order is also the tie breaker. Only these literals may enter argv
+// or a report. A reply cannot supply a shell command or a customer value.
+var actions = strings.Fields("inspect-write inspect-order inspect-worker inspect-payment inspect-views inspect-history retry deliver-duplicate advance-clock recover reload submit deliver save reserve-first reserve-second wait")
+var facts = strings.Fields("ready synthetic local row-present no-row timeout accepted committed missing duplicate single pending ordered reordered delayed delivered saved unchanged unavailable reserved rejected consistent inconsistent late recovered paid notified patient impatient")
+
+// Keep built-in evidence rules first. Projects can bind additional
+// transitions to stable slots without exposing their labels or changing Go.
+func actionOrder() []string {
+	order := slices.Clone(actions)
+	for i := 1; i <= 32; i++ {
+		order = append(order, fmt.Sprintf("option-%d", i))
+	}
+	return order
+}
+
+var orderedActions = actionOrder()
+var stateFields = strings.Fields("actor permission goal personality tick pending seed response rule service job revision posts retries rows")
+
+func (o observation) summary() string {
+	parts := slices.Clone(o.Facts)
+	for _, field := range stateFields {
+		if value, ok := o.State[field]; ok {
+			parts = append(parts, fmt.Sprintf("%s=%d", field, value))
+		}
+	}
+	for _, effects := range []struct {
+		name   string
+		events []uint16
+	}{{"rowEvents", o.RowEvents}, {"postEvents", o.PostEvents}} {
+		if effects.events != nil {
+			parts = append(parts, fmt.Sprintf("%s=%x", effects.name, sha256.Sum256([]byte(fmt.Sprint(effects.events)))))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Event slots are assigned at the source and preserved through delivery.
+// A blocked inspection can still establish a repeated effect.
+func (o observation) once(expected int) (string, string) {
+	if slices.Contains(o.Facts, "duplicate") {
+		return VerdictFail, "Duplicate effect reported"
+	}
+	incomplete := false
+	for _, effect := range []struct {
+		name   string
+		events []uint16
+	}{{"rows", o.RowEvents}, {"posts", o.PostEvents}} {
+		count, known := o.State[effect.name]
+		if len(effect.events) > expected || known && (int(count) > expected || o.Verdict == VerdictPass && int(count) < expected) {
+			return VerdictFail, fmt.Sprintf("Unexpected count for %s", effect.name)
+		}
+		seen := make(map[uint16]bool)
+		for _, slot := range effect.events {
+			if slot == 0 {
+				incomplete = true
+				continue
+			}
+			if int(slot) > expected {
+				return VerdictFail, "Unexpected event in " + effect.name
+			}
+			if seen[slot] {
+				return VerdictFail, "Repeated event in " + effect.name
+			}
+			seen[slot] = true
+		}
+		if !known || len(effect.events) != expected {
+			incomplete = true
+		}
+	}
+	if o.Verdict == VerdictPass && incomplete {
+		return VerdictBlocked, "Missing event identities or counts"
+	}
+	return o.Verdict, "Inspection " + o.Verdict
+}
+
+func validTokens(values, allowed []string) bool {
+	if len(values) > len(allowed) {
+		return false
+	}
+	for i, v := range values {
+		if !slices.Contains(allowed, v) || slices.Contains(values[:i], v) {
+			return false
+		}
+	}
+	return true
+}
+
+func (o observation) valid() bool {
+	for key := range o.State {
+		if !slices.Contains(stateFields, key) {
+			return false
+		}
+	}
+	if len(o.Facts) == 0 || !validTokens(o.Facts, facts) || !validTokens(o.Offers, orderedActions) {
+		return false
+	}
+	switch o.Verdict {
+	case "":
+		return len(o.Offers) > 0
+	case VerdictPass, VerdictFail, VerdictBlocked:
+		return len(o.Offers) == 0
+	}
+	return false
+}
+
+func observe(body string, b branch) ([]observation, string) {
+	var history []observation
+	// Two lists of 65535 decimal slots fit below one MiB, including separators.
+	if len(body) > 1<<20 || json.Unmarshal([]byte(body), &history) != nil || len(history) != len(b.path)+1 {
+		return nil, "missing or malformed journey evidence"
+	}
+	var lastTick uint16
+	for i, o := range history {
+		if !o.valid() {
+			return nil, fmt.Sprintf("invalid observation at step %d", i)
+		}
+		if tick, observed := o.State["tick"]; observed {
+			if tick < lastTick {
+				return nil, fmt.Sprintf("clock moved backwards at step %d", i)
+			}
+			lastTick = tick
+		}
+		if i < len(b.before) {
+			prev := b.before[i]
+			if (prev.RowEvents == nil) != (o.RowEvents == nil) || (prev.PostEvents == nil) != (o.PostEvents == nil) ||
+				!slices.Equal(prev.RowEvents, o.RowEvents) || !slices.Equal(prev.PostEvents, o.PostEvents) ||
+				!maps.Equal(prev.State, o.State) || prev.Verdict != o.Verdict || !slices.Equal(prev.Facts, o.Facts) || !slices.Equal(prev.Offers, o.Offers) {
+				return nil, fmt.Sprintf("copy changed at step %d", i)
+			}
+		}
+	}
+	return history, ""
+}
+
+// Rules restrict the available actions using evidence across the entire prefix.
+// A new action must be offered by the copy, even if a rule requires it.
+func nextActions(history []observation) ([]string, string) {
+	current := history[len(history)-1]
+	has := func(fact string) bool { return slices.Contains(current.Facts, fact) }
+	var required, why string
+	switch {
+	case has("saved"):
+		required, why = "inspect-write", "a success message needs a write"
+	case (has("missing") || has("duplicate")) && current.State["rows"] > 0 && slices.Contains(current.Offers, "inspect-history"):
+		required, why = "inspect-history", "the write exists, inspect the reported effect"
+	case has("missing") && current.State["rows"] == 0:
+		required, why = "reload", "the write was missing"
+	case has("committed") && slices.ContainsFunc(history, func(o observation) bool { return slices.Contains(o.Facts, "timeout") }):
+		required, why = "retry", "the client timed out before learning about the commit"
+	case has("committed") && slices.Contains(current.Offers, "inspect-worker"):
+		required, why = "inspect-worker", "the client saw the commit"
+	case has("committed"):
+		required, why = "inspect-history", "the write exists"
+	}
+	if required != "" {
+		if !slices.Contains(current.Offers, required) {
+			return nil, "missing required action " + required
+		}
+		return []string{required}, why
+	}
+	var next []string
+	for _, action := range orderedActions {
+		if slices.Contains(current.Offers, action) {
+			next = append(next, action)
+		}
+	}
+	reason := selectionReason(current, next)
+	if has("unavailable") && has("pending") && slices.Contains(next, "retry") && slices.Contains(next, "wait") {
+		var preferred string
+		switch current.State["personality"] {
+		case 1:
+			preferred = "retry"
+			reason += ". The impatient customer retries first"
+		case 2:
+			preferred = "wait"
+			reason += ". The patient customer waits first"
+		}
+		if i := slices.Index(next, preferred); i > 0 {
+			copy(next[1:i+1], next[:i])
+			next[0] = preferred
+		}
+	}
+	return next, reason
+}
+
+func selectionReason(o observation, next []string) string {
+	switch {
+	case slices.Contains(o.Facts, "unavailable") && slices.Contains(o.Facts, "pending"):
+		return "the bank has not confirmed payment, so compare a retry with waiting"
+	case slices.Contains(o.Facts, "delayed"):
+		return "the next event is due later, so advance the clock before checking order"
+	case len(next) == 2 && next[0] == "reserve-first" && next[1] == "reserve-second":
+		return "two people want the last slot, so try both arrival orders"
+	}
+	switch next[0] {
+	case "reserve-first", "reserve-second":
+		return "the other person has already tried to book the slot"
+	case "inspect-views":
+		return "both people got replies, so compare each reply with the reservation"
+	case "inspect-payment":
+		return "after recovery the order, payment and notification must agree"
+	case "recover":
+		return "a late bank reply can complete an earlier attempt"
+	case "deliver-duplicate":
+		return "redelivery must not repeat a downstream effect"
+	case "deliver":
+		return "a queued event is ready for the worker"
+	case "inspect-order":
+		return "all events are due, so compare saved and downstream order"
+	case "inspect-write":
+		return "the client response alone cannot prove a commit"
+	case "inspect-worker":
+		return "a retry may produce a second receipt"
+	case "save":
+		return "the profile change needs a visible result and a durable write"
+	case "submit":
+		return "the copy is ready to accept a request"
+	}
+	return "the copy offered this action"
+
+}
+
+const maxPrefixes = 64
+
+// A service journey can inspect the live effects of the tasks. Reorder
+// only the two offered reads. Never drop an alternative or override a
+// required action selected by nextActions.
+func (p Plan) startService(s Spec, actions []string, reason string) string {
+	written, observed := p.Writes[s.Name]
+	write, worker := slices.Index(actions, "inspect-write"), slices.Index(actions, "inspect-worker")
+	if s.Service == "" || !observed || write < 0 || worker < 0 {
+		return reason
+	}
+	if !written {
+		return "the task missed an expected write, so inspect storage before worker effects"
+	}
+	actions[write], actions[worker] = actions[worker], actions[write]
+	return "the expected write appeared during the task, so inspect the downstream worker first"
+}
+
+func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
+	start := r.now()
+	ctx, cancel := context.WithTimeout(parent, s.Timeout)
+	defer cancel()
+	if s.ExpectExit != 0 {
+		return r.finish(s, outcome{blocked: "journeys require zero exit status"}, start)
+	}
+	res := r.finish(s, outcome{}, start)
+	res.Verdict = VerdictPass
+	res.Detail = ""
+	var files []inputFile
+	if len(s.Inputs) > 0 {
+		var err error
+		files, err = inputFiles(r.Root, s.Inputs)
+		if err != nil {
+			return r.finish(s, outcome{blocked: err.Error()}, start)
+		}
+	}
+	checkpoint := r.checkpoint(s, files)
+	args := s.Args
+	var expected uint64
+	if len(args) >= 2 {
+		if count, ok := strings.CutPrefix(args[len(args)-2], "--af-expect-once="); ok {
+			n, err := strconv.ParseUint(count, 10, 16)
+			if err != nil || n == 0 {
+				return r.finish(s, outcome{blocked: "expected event count must be between 1 and 65535"}, start)
+			}
+			expected = n
+			args = slices.Delete(slices.Clone(args), len(args)-2, len(args)-1)
+		}
+	}
+	direct := slices.Contains(args, "--af-require-delivery")
+	res.DeliveryRequired = direct
+	if direct {
+		if expected == 0 || len(args) < 2 || args[len(args)-2] != "--af-require-delivery" || s.Image != "" || s.Service != "" {
+			return r.finish(s, outcome{blocked: "required delivery needs a host journey with --af-require-delivery before --af-expect-once=N"}, start)
+		}
+		args = slices.Delete(slices.Clone(args), len(args)-2, len(args)-1)
+	}
+	resumed := 0
+	frontier := []branch{{}}
+	completed, started, generated, skipped, interrupted := 0, 0, 1, 0, 0
+	distinct := map[string]bool{}
+	gap := func(reason string) {
+		if res.Verdict == VerdictPass {
+			res.Verdict = VerdictBlocked
+			res.Detail = reason
+		}
+		res.Timeline = append(res.Timeline, Step{"Stop branch", reason})
+	}
+	for len(frontier) > 0 {
+		if started+resumed >= maxJourneyPrefixes {
+			gap(fmt.Sprintf("hard limit of %d prefixes left %d branches unexplored. Split this check into smaller journeys", maxJourneyPrefixes, len(frontier)))
+			break
+		}
+		if started >= maxPrefixes || ctx.Err() != nil {
+			gap(fmt.Sprintf("budget or cancellation left %d branches unexplored", len(frontier)))
+			break
+		}
+		b := frontier[0]
+		frontier = frontier[1:]
+		history, deliveries, restored := checkpoint.restore(resumed+started, b)
+		if restored {
+			resumed++
+		} else {
+			request := s
+			request.journeyPrefix = true
+			request.Args = append(slices.Clone(args), b.path...)
+			started++
+			var raw outcome
+			if direct {
+				raw, deliveries = r.runWithSink(ctx, request)
+			} else {
+				raw = r.runOne(ctx, request)
+			}
+			if parent.Err() != nil {
+				interrupted++
+				gap("journey cancelled")
+				break
+			}
+			if ctx.Err() != nil {
+				raw = outcome{timedOut: true}
+			}
+			if raw.blocked != "" || raw.signal != "" || raw.timedOut || raw.exitCode != 0 {
+				interrupted++
+				// Preserve normal command semantics without reporting adapter output.
+				raw.output, raw.seam, raw.setupNote = "", "", ""
+				failure := r.finish(s, raw, start)
+				if failure.Verdict == VerdictFail && res.Verdict != VerdictFail {
+					res.Verdict, res.Detail, res.ExitCode = failure.Verdict, failure.Detail, failure.ExitCode
+				}
+				if failure.Verdict == VerdictBlocked && raw.blocked != dockerUnavailable {
+					gap("the adapter could not run")
+				} else {
+					gap(failure.Detail)
+				}
+				continue
+			}
+			var why string
+			history, why = observe(raw.output, b)
+			if why != "" {
+				// The copy could not confirm its ancestry. Never use that
+				// frontier again, even if we exhaust the batch below.
+				checkpoint.clear()
+				checkpoint = nil
+				interrupted++
+				gap(why)
+				continue
+			}
+		}
+		current := history[len(b.path)]
+		label := "Start copy"
+		if len(b.path) > 0 {
+			label = strings.Join(b.path, " / ")
+		}
+		evidence := "adapter-reported effects, " + current.summary()
+		if expected > 0 && current.Verdict != "" {
+			var why string
+			current.Verdict, why = current.once(int(expected))
+			evidence += fmt.Sprintf(", expected one row and one notification for each of %d events. %s", expected, why)
+			if direct {
+				current.Verdict, why = deliveryEvidence(current, deliveries, int(expected))
+				evidence += ". " + why
+			}
+		}
+		if current.Verdict != "" {
+			evidence += " (" + current.Verdict + ")"
+		}
+		if slices.Contains(history[0].Facts, "local") {
+			evidence = "local HTTP, " + evidence
+		} else if slices.Contains(history[0].Facts, "synthetic") {
+			evidence = "simulation, " + evidence
+		}
+		res.Timeline = append(res.Timeline, Step{label, evidence})
+		switch current.Verdict {
+		case VerdictBlocked:
+			interrupted++
+			if direct && deliveries == nil {
+				gap("required delivery sink unavailable")
+			} else {
+				gap("required evidence unavailable")
+			}
+		case VerdictFail:
+			if res.Verdict != VerdictFail {
+				res.Detail = "first failed path: " + label + ". Evidence from " + evidence
+			}
+			res.Verdict = VerdictFail
+			completed++
+		case VerdictPass:
+			if len(b.path) == 0 {
+				interrupted++
+				gap("no action ran")
+			} else {
+				completed++
+			}
+		default:
+			next, reason := nextActions(history)
+			if len(b.path) == 0 {
+				reason = plan.startService(s, next, reason)
+			}
+			if len(next) == 0 {
+				interrupted++
+				gap(reason)
+				continue
+			}
+			res.Timeline[len(res.Timeline)-1].Why += ". Next " + strings.Join(next, ", ") + " because " + reason
+			skipped += len(current.Offers) - len(next)
+			for _, action := range next {
+				generated++
+				distinct[action] = true
+				frontier = append(frontier, branch{append(slices.Clone(b.path), action), history})
+			}
+		}
+		if !restored && len(frontier) > 0 {
+			checkpoint.save(resumed+started-1, b.path, history[len(b.path)], deliveries)
+		}
+	}
+	if resumed > 0 {
+		res.CacheNote = fmt.Sprintf("Resumed %d recorded prefixes including completed paths. Each new copy rechecks its own prefix.", resumed)
+		res.Timeline = append([]Step{{"Resume journey", res.CacheNote}}, res.Timeline...)
+	}
+	if ctx.Err() == nil && len(frontier) == 0 {
+		checkpoint.clear()
+	}
+	res.Duration = r.now().Sub(start)
+	res.Timeline = append(res.Timeline, Step{"Finish journey", fmt.Sprintf("%d completed paths, %d distinct actions, %d prefixes generated, %d started, %d interrupted, %d alternatives skipped by rules, %d pending", completed, len(distinct), generated, started, interrupted, skipped, len(frontier))})
+	return res
+}
+
+type Step struct{ Action, Why string }
+
+// IsJourney reports whether a command accepts the fresh prefix protocol.
+func IsJourney(args []string) bool {
+	return len(args) > 0 && args[len(args)-1] == "--af-journey-v1"
+}

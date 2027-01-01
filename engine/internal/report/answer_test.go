@@ -87,3 +87,10 @@ func TestAnswer_QuotesNothingOutsideNameAndReason(t *testing.T) {
 	}
 	require.Greater(t, carried, 12, "the reasons did not come through at all")
 }
+
+func TestMissingDeliveryEvidence(t *testing.T) {
+	run := report.Run{Checks: []report.Check{{Name: "queue", Verdict: report.VerdictBlocked, DeliveryRequired: true}}}
+	require.NotContains(t, run.Headline(), "could not be run")
+	require.Contains(t, run.Headline(), "project-written")
+	require.Contains(t, run.Answer().Gaps[0].Says, "project-written")
+}

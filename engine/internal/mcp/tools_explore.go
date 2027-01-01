@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
@@ -1174,7 +1175,9 @@ func (f *orchestratorFactory) driveWorkflows(
 	// The checks run after the browser pass with the same --only selection, as
 	// they do under af test. A selection that names only workflows runs no
 	// check, which is the behaviour a caller asking for one flow expects.
-	checks, err := o.RunChecks(ctx, only)
+	checks, err := o.RunPlannedChecks(ctx, only, check.Plan{Observe: func(result check.Result) bool {
+		return result.Verdict != check.VerdictPass
+	}})
 	if err != nil {
 		return nil, err
 	}

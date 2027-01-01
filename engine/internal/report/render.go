@@ -34,7 +34,7 @@ func (r Run) Markdown() string {
 	answer := r.readiness()
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", answer, r.because(answer)+r.toRead())
+	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", r.heading(answer), r.because(answer)+r.toRead())
 
 	for _, d := range r.Decisions {
 		fmt.Fprintf(&b, "%s because %s.\n\n", prose(d.Action), prose(d.Why))
@@ -249,6 +249,19 @@ func (r Run) restSection(docs string) string {
 	b.WriteString(r.workflowSection())
 	b.WriteString(r.checksSection())
 	b.WriteString(r.invariantSection())
+	if len(r.MustHappen) > 0 {
+		b.WriteString("| Expected write (direct database query) | Result |\n| --- | --- |\n")
+		for _, write := range r.MustHappen {
+			result := "Missing"
+			if write.Unavailable {
+				result = "Unverified"
+			} else if write.Happened {
+				result = "Happened"
+			}
+			fmt.Fprintf(&b, "| %s | %s |\n", tableSpan(write.Name), result)
+		}
+		b.WriteString("\n")
+	}
 
 	b.WriteString(r.expectedSection())
 

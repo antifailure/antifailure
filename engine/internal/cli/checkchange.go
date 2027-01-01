@@ -167,7 +167,7 @@ type copyTarget interface {
 	CountsRecords() bool
 	CountRecords(ctx context.Context, schema bool) *insights.Records
 	CompareStartRecords(ctx context.Context, rev, golden string, ttl time.Duration) (env.StartRecords, error)
-	RunChecks(context.Context, []string) ([]check.Result, error)
+	RunPlannedChecks(context.Context, []string, check.Plan) ([]check.Result, error)
 	RunChaos(context.Context, report.Policy) (*env.ChaosRun, error)
 	Decisions(context.Context, int) ([]local.Decision, error)
 	BrowserNotes() []string
@@ -678,7 +678,7 @@ func runPhases(
 		if plan.Checks != nil && len(plan.Checks) == 0 {
 			return
 		}
-		out.Checks, out.ChecksErr = o.RunChecks(ctx, plan.Checks)
+		out.Checks, out.ChecksErr = tree.executeChecks(ctx, o, root, env.ChangeOptions{Head: head, Getenv: e.Getenv}, opts.command == "af ci" || plan.Scope == "", out.Test)
 		if out.ChecksErr != nil {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{
 				Check: "The checks did not run", Reason: redact.Log(clean(out.ChecksErr.Error()))})
@@ -704,10 +704,7 @@ func runPhases(
 	// single named check must go through Up so an older copy is refused
 	// before any project command runs with its old credentials.
 	pgurl := m.Database != nil && m.Database.Provider == schema.DBPgURL
-	serviceCheck := pgurl && slices.ContainsFunc(m.Checks, func(c schema.Check) bool {
-		return c.Service != "" && (plan.Checks == nil || slices.Contains(plan.Checks, c.Name))
-	})
-	if m.ChecksOnly() || (!plan.copyNeeded() && !serviceCheck) {
+	if !tree.setup(pgurl) {
 		tornDown = true
 		runChecks()
 		finish()
@@ -839,8 +836,9 @@ func runPhases(
 	// What becomes of the services from here on. Each look is told what the base
 	// twin gets of the part of the run before it. A run of named workflows has no
 	// base and does not answer for the change, so nothing follows them there.
+	work := tree.work(opts.throwaway)
 	var services serviceWatch
-	if plan.App && whole {
+	if work.monitor {
 		services = steps.watchServices(ctx)
 		defer services.Close()
 	}
@@ -848,14 +846,14 @@ func runPhases(
 	// Decided once, here, so the paths below cannot disagree about whether load
 	// runs and where it runs.
 	browserCtx := ctx
-	if plan.AutomaticLoad {
+	if work.recordVisits {
 		browserCtx = visits.Record(ctx)
 	}
 	baseCtx := browserCtx
 	if cfg := loadComparisonConfig(m); cfg != nil && ((cfg.Enabled != nil && !*cfg.Enabled) || cfg.BaseRef != "" || cfg.Baseline == schema.BaselineRef) {
 		baseCtx = ctx
 	}
-	concurrentLoad := plan.Load && !plan.AutomaticLoad && loadDuringAgents(m, opts.loadWithAgents)
+	concurrentLoad := work.load && loadDuringAgents(m, opts.loadWithAgents)
 
 	// The environment the security phase compares this one with, brought up and
 	// driven while this one is.
@@ -897,7 +895,7 @@ func runPhases(
 	// Before the workflows, not after. The scan is about what came out of the
 	// golden, and an agent that types a plausible email address into a signup form
 	// would otherwise be indistinguishable from a masking rule that missed.
-	if plan.Masking {
+	if work.mask {
 		_ = rec.Run("verify-masking", func() error {
 			run.Verification = steps.verifyMasking(ctx, e, gate, run)
 			return nil
@@ -916,7 +914,7 @@ func runPhases(
 
 	// Exploration can submit forms. Run it before Test so the final invariants
 	// observe those writes instead of blessing earlier data.
-	if run.Exploration != nil {
+	if work.explore {
 		_ = rec.Run("explore", func() error {
 			e.Out.Section("Exploring your goals")
 			exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: opts.runner}, run.Exploration)
@@ -932,7 +930,7 @@ func runPhases(
 	// differential has observations to assess, and it is what turns that
 	// differential from a reader with no producer into a live check. Off entirely
 	// when no fixtures are declared, which is every manifest that has not opted in.
-	if plan.App && whole && env.HasAccessProbes(m) {
+	if work.access {
 		_ = rec.Run("access-probes", func() error {
 			e.Out.Section("Checking who can open which records")
 			accessProbeConfigured(ctx, o, env.AccessProbeOptions{RunnerPath: opts.runner}, clean, run)
@@ -945,7 +943,7 @@ func runPhases(
 		services.Look(ctx, servicehealth.Repeated)
 	}
 
-	driveTasks := plan.App && (!opts.throwaway || run.Declared > 0 || len(m.Invariants) > 0)
+	driveTasks := work.drive
 	if driveTasks {
 		e.Out.Section("Running tasks")
 	}
@@ -1020,6 +1018,9 @@ func runPhases(
 			}
 		}
 		run.Invariants = append(run.Invariants, reportInvariants(out.Test.Invariants)...)
+		for _, write := range out.Test.MustHappen {
+			run.MustHappen = append(run.MustHappen, report.WriteResult{Name: write.Name, Happened: write.Happened, Unavailable: write.Error != "" || write.NotJudged != ""})
+		}
 		run.Findings = append(run.Findings, out.Test.InvariantFindings...)
 		run.Findings = append(run.Findings, env.ServerErrorFindings(out.Test.Results)...)
 		if !opts.quietRows {
@@ -1030,6 +1031,13 @@ func runPhases(
 		services.Look(ctx, partOfAgents(concurrentLoad))
 	}
 	next := tree.afterTasks(out.Test, out.TestErr != nil)
+	if next.fresh {
+		o.MarkNoCache()
+	}
+	runChecks()
+	next = tree.afterChecks(next, out.Checks, out.ChecksErr != nil)
+	// One snapshot after both sources includes queries from a failed
+	// command even when a workflow already required the read.
 	if next.queries {
 		out.Plan.Skipped = slices.DeleteFunc(out.Plan.Skipped, func(part skippedPart) bool { return part.Check == queryStatistics })
 		_ = rec.Run("query-statistics", func() error {
@@ -1040,10 +1048,6 @@ func runPhases(
 			return err
 		})
 	}
-	if next.fresh {
-		o.MarkNoCache()
-	}
-	runChecks()
 
 	// Joined here, after the agents have returned and before anything else reads or
 	// writes the run. Waiting is unconditional: the load is not cancelled when the
@@ -1062,7 +1066,7 @@ func runPhases(
 
 	// After the workflows, because the query regression and the plan statements come
 	// from what this environment actually ran.
-	if plan.Migration {
+	if work.migrate {
 		_ = rec.Run("db-insights", func() error {
 			migration = steps.readDatabase(ctx, e, gate,
 				insights.Configure(m.Insights), run, opts.baseline, opts.saveBaseline, queries.compares)
@@ -1070,7 +1074,7 @@ func runPhases(
 		})
 	}
 
-	if plan.Load && !plan.AutomaticLoad && !concurrentLoad {
+	if work.load && !concurrentLoad {
 		_ = rec.Run("load", func() error {
 			e.Out.Section("Generating load")
 			p95, errorRate := o.Thresholds()
@@ -1081,7 +1085,7 @@ func runPhases(
 	// Read the complete decision stream after load, while the sidecar is still
 	// running. A bounded or early snapshot can report a clean run despite outbound
 	// behavior that occurred under load.
-	if plan.App && whole {
+	if work.compare {
 		held := &heldBaseline{changeReader: log, schema: records.schema}
 		if early != nil {
 			held.changeReader = early
@@ -1170,7 +1174,7 @@ func runPhases(
 
 	// Run faults only after the checks that need an undisturbed copy.
 	faults := false
-	if plan.Faults {
+	if work.faults {
 		_ = rec.Run("chaos", func() error {
 			chaos, cErr := o.RunChaos(ctx, gate)
 			faults = cErr != nil || chaos != nil && chaos.Report.Skipped == ""
@@ -1188,10 +1192,8 @@ func runPhases(
 	}
 	// Use only time left after all configured checks. Faults hit this copy
 	// and not the one it is compared with, so after them its times say nothing.
-	if next.skipTraffic != "" {
-		skipPages(out, next.skipTraffic)
-	} else if plan.AutomaticLoad && faults {
-		skipPages(out, "this run includes faults, which only hit the new copy")
+	if why := tree.trafficReason(next, faults, inspected.err != nil); why != "" {
+		skipPages(out, why)
 	} else if plan.AutomaticLoad {
 		_ = rec.Run("load", func() error {
 			in := env.PageCheck{URL: run.URL, Visits: &visits}
@@ -1204,7 +1206,7 @@ func runPhases(
 	}
 
 	// Include outbound calls from the last checks and the interface copy.
-	if plan.App && whole {
+	if work.compare {
 		ds, _, dErr := log.decisions(ctx)
 		ds = append(ds, inspected.decisions...)
 		if outside != nil {

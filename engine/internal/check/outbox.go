@@ -1,0 +1,120 @@
+package check
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+)
+
+// ErrWorkerNotStarted distinguishes a refused launch from exit status 127.
+var ErrWorkerNotStarted = errors.New("the delivery command did not start")
+
+// Outbox is one synthetic source event in the application copy. The slot
+// connects the queued work to its consumer and never enters shared output.
+type Outbox struct {
+	Slot       uint16
+	Pending    int64
+	Delivered  int64
+	Definition [sha256.Size]byte
+}
+
+// An outbox follows earlier writes on this copy. It cannot run as an
+// independent prefix or move ahead of the check which produced the work.
+func FollowsOutbox(args []string) bool {
+	return IsJourney(args) && len(args) > 1 && args[len(args)-2] == "--af-follow-outbox"
+}
+
+func (state Outbox) evidence() string {
+	slot := sha256.Sum256([]byte(strconv.Itoa(int(state.Slot))))
+	return fmt.Sprintf("direct PostgreSQL outbox event=%x pending=%d delivered=%d view=%x", slot, state.Pending, state.Delivered, state.Definition)
+}
+
+func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
+	start := r.now()
+	ctx, cancel := context.WithTimeout(parent, s.Timeout)
+	defer cancel()
+	res := r.finish(s, outcome{}, start)
+	res.DirectOutbox = true
+	// Keep the integer report contract. No process status exists until a
+	// worker exits, including when the first inspection finds no pending work.
+	res.ExitCode = -1
+	finish := func(verdict, detail string) Result {
+		res.Verdict = verdict
+		res.Duration = r.now().Sub(start)
+		res.Detail = detail
+		if verdict == VerdictFail {
+			res.Detail = "first failed path: inspect-worker. " + detail
+		}
+		res.Timeline = append(res.Timeline, Step{"inspect-worker", detail + " (" + verdict + ")"})
+		return res
+	}
+	if s.Service == "" || r.ReadOutbox == nil || s.ExpectExit != 0 {
+		return finish(VerdictBlocked, "outbox delivery requires a service and the local PostgreSQL copy")
+	}
+	if _, err := inputFiles(r.Root, s.Inputs); err != nil {
+		return finish(VerdictBlocked, err.Error())
+	}
+	var first Outbox
+	var previous int64
+	for step := 0; ; step++ {
+		state, err := r.ReadOutbox(ctx)
+		if err != nil || state.Slot == 0 || state.Pending < 0 || state.Delivered < 0 {
+			return finish(VerdictBlocked, "could not observe one source event and its pending and delivered counts")
+		}
+		if step == 0 {
+			first = state
+		}
+		if state.Definition != first.Definition {
+			return finish(VerdictBlocked, "the PostgreSQL delivery view definition changed during inspection")
+		}
+		if state.Slot != first.Slot {
+			return finish(VerdictFail, "the source event changed during delivery")
+		}
+		evidence := state.evidence()
+		if state.Delivered > 1 {
+			return finish(VerdictFail, evidence+", duplicate delivery")
+		}
+		if state.Pending == 0 {
+			if state.Delivered == 0 {
+				return finish(VerdictFail, evidence+", missing delivery")
+			}
+			return finish(VerdictPass, evidence)
+		}
+		if step > 0 && state.Pending >= previous {
+			return finish(VerdictBlocked, evidence+", pending work did not decrease")
+		}
+		if step >= maxPrefixes {
+			return finish(VerdictBlocked, evidence+", delivery budget exhausted")
+		}
+		previous = state.Pending
+		res.Timeline = append(res.Timeline, Step{"deliver", evidence + ", process one pending item for the same event"})
+		request := s
+		request.Args = append(slices.Clone(s.Args[:len(s.Args)-2]), "deliver", strconv.Itoa(int(state.Slot)))
+		raw := r.runInService(ctx, request)
+		if raw.blocked != "" {
+			res.ExitCode = -1
+			if raw.blocked == ErrWorkerNotStarted.Error() {
+				return finish(VerdictBlocked, raw.blocked)
+			}
+			return finish(VerdictBlocked, "the delivery command did not confirm completion")
+		}
+		if raw.timedOut {
+			res.ExitCode = -1
+			return finish(VerdictFail, "the delivery command timed out")
+		}
+		res.ExitCode = raw.exitCode
+		if raw.exitCode != 0 {
+			// A worker can commit and then exit unsuccessfully. Observe once
+			// without retrying the delivery or hiding the original failure.
+			failure := fmt.Sprintf("the delivery command exited with status %d", raw.exitCode)
+			after, err := r.ReadOutbox(ctx)
+			if err != nil || after.Slot != first.Slot || after.Definition != first.Definition || after.Pending < 0 || after.Delivered < 0 {
+				return finish(VerdictFail, failure+", comparable delivery counts unavailable")
+			}
+			return finish(VerdictFail, after.evidence()+", "+failure)
+		}
+	}
+}

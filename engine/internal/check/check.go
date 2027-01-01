@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,9 +40,11 @@ const (
 // the manifest's schema.Check by FromSchema so the two cannot drift apart in
 // the fields they share.
 type Spec struct {
-	Name    string
-	Command string
-	Args    []string
+	journeyPrefix bool
+	deliverySink  string
+	Name          string
+	Command       string
+	Args          []string
 	// Cwd is relative to the repository root, or relative to the service's
 	// working directory when Service is set. Empty is the root or the service's
 	// own working directory.
@@ -79,8 +82,11 @@ func FromSchema(c schema.Check) Spec {
 
 // Result is the outcome of one check.
 type Result struct {
-	Name    string
-	Verdict string
+	DirectOutbox     bool `json:",omitempty"`
+	DeliveryRequired bool `json:",omitempty"`
+	Timeline         []Step
+	Name             string
+	Verdict          string
 	// Detail says why the check did not pass: the status it exited with for a
 	// failure, or the reason it could not start or was stopped. Empty for a pass.
 	// It is written by the engine and never contains what the command printed.
@@ -148,6 +154,7 @@ type ServiceExecer interface {
 
 // Runner runs checks against a repository.
 type Runner struct {
+	ReadOutbox func(context.Context) (Outbox, error)
 	// Root is the repository root. Every check's working directory must resolve
 	// inside it.
 	Root string
@@ -235,15 +242,63 @@ type Runner struct {
 // was running is blocked as not run, and so is every check after it, so the
 // report says what did not happen rather than leaving rows out.
 func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
+	return r.RunPlanned(ctx, specs, Plan{})
+}
+
+// Plan preserves one batch for credential registration, service access and
+// cleanup. Observe runs before dispatching the next command and can require
+// fresh evidence for the rest of this batch.
+type Plan struct {
+	// Writes maps a service check to whether the selected tasks made
+	// all its feature's expected writes. Absence means unknown.
+	Writes   map[string]bool
+	Priority []string
+	Observe  func(Result) bool
+}
+
+// Order keeps declaration order within both groups.
+func (p Plan) Order(specs []Spec) []Spec {
+	if len(p.Priority) == 0 {
+		return specs
+	}
+	ordered := make([]Spec, 0, len(specs))
+	for _, first := range []bool{true, false} {
+		for _, s := range specs {
+			if slices.Contains(p.Priority, s.Name) == first {
+				ordered = append(ordered, s)
+			}
+		}
+	}
+	return ordered
+}
+
+func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result {
+	previous := r.NoCache
+	// A failure invalidates saved passes. Independent journeys still need
+	// their unfinished frontier. An explicit no-cache applies to both.
+	fresh := previous
+	defer func() { r.NoCache = previous }()
 	defer r.removePython()
 	defer r.closeContained()
 	results := make([]Result, 0, len(specs))
-	for _, s := range specs {
-		if err := ctx.Err(); err != nil {
-			results = append(results, r.finish(s, outcome{blocked: "was not run: " + err.Error()}, r.now()))
-			continue
+	for _, s := range p.Order(specs) {
+		var result Result
+		switch {
+		case ctx.Err() != nil:
+			result = r.finish(s, outcome{blocked: "was not run: " + ctx.Err().Error()}, r.now())
+		case FollowsOutbox(s.Args):
+			result = r.followOutbox(ctx, s)
+		case IsJourney(s.Args):
+			r.NoCache = previous
+			result = r.journey(ctx, s, p)
+		default:
+			r.NoCache = fresh
+			result = r.runSpec(ctx, s)
 		}
-		results = append(results, r.runSpec(ctx, s))
+		results = append(results, result)
+		if p.Observe != nil && p.Observe(result) {
+			fresh = true
+		}
 	}
 	return results
 }

@@ -429,7 +429,7 @@ func (f *fakeCopy) CompareStartRecords(_ context.Context, rev, golden string, _ 
 	return f.lost, f.lostErr
 }
 
-func (f *fakeCopy) RunChecks(_ context.Context, only []string) ([]check.Result, error) {
+func (f *fakeCopy) RunPlannedChecks(_ context.Context, only []string, plan check.Plan) ([]check.Result, error) {
 	f.seenChecks = only
 	f.checksFresh = f.noCache
 	if f.checksErr != nil {
@@ -438,8 +438,12 @@ func (f *fakeCopy) RunChecks(_ context.Context, only []string) ([]check.Result, 
 	if err := f.fails("checks"); err != nil {
 		return nil, err
 	}
-	var out []check.Result
+	var specs []check.Spec
 	for _, c := range f.m.Checks {
+		specs = append(specs, check.FromSchema(c))
+	}
+	var out []check.Result
+	for _, c := range plan.Order(specs) {
 		if only == nil || slices.Contains(only, c.Name) {
 			f.did("check " + c.Name)
 			one := check.Result{Name: c.Name, Verdict: check.VerdictPass}
@@ -447,6 +451,9 @@ func (f *fakeCopy) RunChecks(_ context.Context, only []string) ([]check.Result, 
 				one.Verdict, one.Detail = check.VerdictFail, f.checkSays
 			}
 			out = append(out, one)
+			if plan.Observe != nil && plan.Observe(one) {
+				f.checksFresh = true
+			}
 		}
 	}
 	return out, nil

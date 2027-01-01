@@ -76,6 +76,15 @@ test('a rehearsal or an inspection can finish without passing', () => {
   assert.equal(failed.ran[0]?.result, 'fail')
 })
 
+test('selecting and ordering tasks is not evidence that they ran', () => {
+  const report = { Declared: 2, Workflows: [{ Name: 'Save', Verdict: 'pass' }] }
+  assert.deepEqual(factsOf({
+    ...report,
+    scope: 'feature:private',
+    decisions: [{ action: 'Start task 2 in position 2', why: 'private reason' }],
+  }), factsOf(report))
+})
+
 const engine = (file: string) =>
   readFile(new URL('../../../../engine/internal/report/' + file, import.meta.url), 'utf8')
 
@@ -84,6 +93,9 @@ test('every Go Run field has a reader or a reason to stay out', async () => {
   const body = /type Run struct \{([\s\S]*?)\n\}/.exec(source)?.[1]
   assert.ok(body)
   const omitted: Record<string, string> = {
+    Scope: 'The requested scope can name a private feature. Results show what actually ran.',
+    Decisions: 'Reasons for choosing tasks belong in the full report, not the list of results.',
+    RequiredBlocked: 'The count controls readiness. Each blocked task supplies its own gap.',
     Environment: 'Already stored alongside facts.',
     URL: 'Preview addresses expire and can carry credentials.',
     Branch: 'The pull request supplies the branch.',
@@ -314,4 +326,21 @@ test('a finding about one fault is counted once and leaves the others alone', ()
     assert.equal(facts.notChecked.length, broken ? 0 : 1)
     assert.equal(facts.broke.length, broken ? 1 : 0)
   }
+})
+
+test('named database checks show the observed result and required counts add no executions', () => {
+  const facts = factsOf({ requiredBlocked: 2, MustHappen: [
+    { Name: 'order', Happened: true }, { Name: 'receipt', Happened: false },
+    { Name: 'refund', Happened: false, Unavailable: true },
+  ] })
+  assert.deepEqual(facts.ran.map(item => [item.name, item.result]), [
+    ['order', 'pass'], ['receipt', 'fail'], ['refund', 'none'],
+  ])
+  assert.deepEqual(facts.broke, [])
+  for (const Level of ['warn', 'fail']) {
+    const policy = factsOf({ MustHappen: [{ Name: 'receipt', Happened: false }],
+      Findings: [{ Rule: 'must_happen', Title: 'Missing receipt', Level }] })
+    assert.deepEqual(policy.broke.map(item => item.level), [Level])
+  }
+  assert.ok(facts.notChecked.some(item => item.what === 'refund'))
 })

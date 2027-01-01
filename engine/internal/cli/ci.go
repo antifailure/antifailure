@@ -93,8 +93,8 @@ product exists to prevent. It happens before the report is written, so a clean
 up that left something behind is in the report rather than after it.
 
 A real finding exits non zero, and so does a run that checked nothing, with a
-code of its own. One blocked task beside one that passed says what was missing
-and exits zero, so a gap in the app copy does not read as a broken change.
+code of its own. If setup blocks a task with an expectation, the default
+policy returns 9 even when another task passed. Optional skips can still exit zero.
 `),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -450,9 +450,8 @@ func shouldRunLoad(m *schema.Manifest, forced bool) bool {
 
 // ciExit turns the verdict into an exit status.
 //
-// Only fail is non zero. A blocked workflow exits zero and that is deliberate:
-// it means the runner or the environment could not carry a workflow through,
-// and a gap in the workflow tooling does not by itself fail somebody's build.
+// Missing setup for required expectations has its own incomplete exit.
+// Optional skips and budget gaps beside a pass can still exit zero.
 // An invariant that could not be evaluated and a check that could not run are
 // different. Nobody looked at the data or ran the command, so they are a
 // finding at policy.unevaluated, which defaults to fail; only a project that
@@ -463,6 +462,9 @@ func shouldRunLoad(m *schema.Manifest, forced bool) bool {
 // this a pipeline keeps and "1" tells it nothing.
 func ciExit(run report.Run) error {
 	if run.Verdict() != report.VerdictFail {
+		if run.RequiredBlocked > 0 {
+			return silent(aferrors.Coded(aferrors.AFAGT007, "detail", "a required task lacks setup or a verified response"))
+		}
 		// An unconfirmed resource code cannot turn a failure into exit zero.
 		for _, f := range run.Findings {
 			if f.NotChecked && insights.InterruptionFor(f.Title) == insights.UnconfirmedResource {

@@ -1,0 +1,420 @@
+package check
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestJourneyRebuildsEveryPrefix(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX test adapter")
+	}
+	root := t.TempDir()
+	script := `case "$2" in
+ "") printf '[{"facts":["ready"],"offers":["wait","retry"]}]' ;;
+ retry) printf '[{"facts":["ready"],"offers":["wait","retry"]},{"facts":["duplicate"],"verdict":"fail"}]' ;;
+ wait) printf '[{"facts":["ready"],"offers":["wait","retry"]},{"facts":["single"],"verdict":"pass"}]' ;;
+ esac`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte(script), 0600))
+	r := Runner{Root: root}
+	s := Spec{Name: "orders", Command: "sh", Args: []string{"adapter", "--af-journey-v1"}, Timeout: time.Minute}
+	got := r.Run(context.Background(), []Spec{s})[0]
+	require.Equal(t, VerdictFail, got.Verdict)
+	require.Contains(t, got.Timeline[1].Why, "adapter-reported effects")
+	require.Equal(t, "retry", got.Timeline[1].Action)
+	require.Equal(t, "wait", got.Timeline[2].Action)
+	require.Empty(t, got.Output)
+	for _, body := range []string{"private text", `[{"facts":["ready"],"verdict":"pass"}]`, `[{"facts":["unavailable"],"verdict":"blocked"}]`, `[{"facts":["ready"],"offers":["private text"]}]`} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte("echo '"+body+"'"), 0600))
+		result := r.Run(context.Background(), []Spec{s})[0]
+		require.Equal(t, VerdictBlocked, result.Verdict)
+		require.NotContains(t, result.Detail, "private")
+		require.Empty(t, result.Output)
+	}
+}
+
+func TestJourneyRejectsChangedCopy(t *testing.T) {
+	b := branch{path: []string{"retry"}, before: []observation{{Facts: []string{"timeout"}, Offers: []string{"retry"}}}}
+	_, reason := observe(`[{"facts":["accepted"],"offers":["retry"]},{"facts":["single"],"verdict":"pass"}]`, b)
+	require.Equal(t, "copy changed at step 0", reason)
+}
+
+func TestGatewayJourney(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("needs Python 3")
+	}
+	root := t.TempDir()
+	app, err := os.ReadFile("../../../examples/stack-journeys/adapter.py")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter.py"), app, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "settings.json"), []byte(`{"observable":true}`), 0600))
+	r := Runner{Root: root}
+	s := Spec{Name: "orders", Command: "python3", Args: []string{"adapter.py", "gateway", "--af-journey-v1"}, Timeout: time.Minute}
+	for _, timeout := range []string{"1000", "15", "80", "1000"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "gateway.auto.tfvars.json"), []byte(`{"timeout_ms":`+timeout+"}"), 0600))
+		got := r.Run(context.Background(), []Spec{s})[0]
+		t.Log(got.Timeline)
+		if timeout != "1000" {
+			require.Contains(t, got.Timeline[1].Why, "timeout, no-row")
+			require.Contains(t, got.Timeline[2].Why, "committed, late")
+			require.Equal(t, VerdictFail, got.Verdict)
+			require.Contains(t, got.Detail, "retry")
+		} else {
+			require.Equal(t, VerdictPass, got.Verdict)
+		}
+	}
+}
+
+func TestMalformedSiblingDoesNotHideFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	r := Runner{Root: t.TempDir()}
+	script := `case "$2" in
+ "") echo '[{"facts":["pending"],"offers":["retry","wait"]}]' ;;
+ retry) echo malformed ;;
+ wait) echo '[{"facts":["pending"],"offers":["retry","wait"]},{"facts":["duplicate"],"verdict":"fail"}]' ;;
+ esac`
+	got := r.Run(t.Context(), []Spec{{Command: "sh", Args: []string{"-c", script, "adapter", "--af-journey-v1"}, Timeout: time.Minute}})[0]
+	require.Equal(t, VerdictFail, got.Verdict)
+	require.Contains(t, got.Detail, "wait")
+}
+
+func TestJourneyCommandFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	r := Runner{Root: t.TempDir()}
+	for _, script := range []string{"echo private; exit 7", "kill -TERM $$", "sleep 5"} {
+		got := r.Run(t.Context(), []Spec{{Command: "sh", Args: []string{"-c", script, "--af-journey-v1"}, Timeout: 300 * time.Millisecond}})[0]
+		require.Equal(t, VerdictFail, got.Verdict)
+		require.Empty(t, got.Output)
+		require.NotContains(t, got.Detail, "private")
+	}
+}
+
+func TestJourneyHostDiagnostic(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	r := Runner{Root: t.TempDir()}
+	script := `echo private >&2
+ case "$2" in
+ "") echo '[{"facts":["ready"],"offers":["save"]}]' ;;
+ save) echo '[{"facts":["ready"],"offers":["save"]},{"facts":["consistent"],"verdict":"pass"}]' ;;
+ esac`
+	got := r.Run(t.Context(), []Spec{{Command: "sh", Args: []string{"-c", script, "adapter", "--af-journey-v1"}, Timeout: time.Minute}})[0]
+	require.Equal(t, VerdictPass, got.Verdict)
+	require.Empty(t, got.Output)
+}
+
+func TestJourneyDockerDiagnostic(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	r := Runner{Root: t.TempDir(), DockerDown: func(context.Context) bool { return true }}
+	script := "echo Cannot connect to the Docker daemon >&2; exit 1"
+	got := r.Run(t.Context(), []Spec{{Command: "sh", Args: []string{"-c", script, "--af-journey-v1"}, Timeout: time.Minute}})[0]
+	require.Equal(t, VerdictBlocked, got.Verdict)
+	require.Contains(t, got.Detail, "Docker could not be reached")
+	require.Empty(t, got.Output)
+}
+
+func TestJourneyStateAffectsReplay(t *testing.T) {
+	original := observation{Facts: []string{"ready"}, Offers: []string{"option-10", "option-2"}, State: map[string]uint16{"tick": 3, "pending": 1}}
+	require.True(t, original.valid())
+	next, _ := nextActions([]observation{original})
+	require.Equal(t, []string{"option-2", "option-10"}, next)
+	require.Equal(t, "ready, tick=3, pending=1", original.summary())
+	b := branch{path: []string{"option-2"}, before: []observation{original}}
+	_, why := observe(`[{"facts":["ready"],"offers":["option-10","option-2"],"state":{"tick":3,"pending":0}},{"facts":["consistent"],"verdict":"pass"}]`, b)
+	require.Equal(t, "copy changed at step 0", why)
+	original.State = map[string]uint16{"rows": 1, "retries": 1, "posts": 2}
+	require.True(t, original.valid())
+	require.Equal(t, "ready, posts=2, retries=1, rows=1", original.summary())
+	original.State["private"] = 1
+	require.False(t, original.valid())
+}
+
+func TestJourneyResume(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	root := t.TempDir()
+	script := `echo call >> calls
+case "$2" in
+ "") echo '[{"facts":["ready"],"offers":["wait"]}]' ;;
+ wait) if test -f pause; then exec sleep 8; fi
+ if test -f changed; then
+ echo '[{"facts":["accepted"],"offers":["wait"]},{"facts":["single"],"verdict":"pass"}]'
+ else
+ echo '[{"facts":["ready"],"offers":["wait"]},{"facts":["duplicate"],"verdict":"fail"}]'
+ fi ;;
+esac`
+	write := func(name, body string) {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(body), 0600))
+	}
+	write("adapter", script)
+	r := Runner{Root: root, CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
+	s := Spec{Name: "orders", Command: "sh", Args: []string{"adapter", "--af-journey-v1"}, Inputs: []string{"adapter"}, Timeout: time.Minute}
+	for _, mode := range []string{"resume", "changed", "input", "fresh", "tampered"} {
+		t.Run(mode, func(t *testing.T) {
+			write("pause", "")
+			r.NoCache = false
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			require.Equal(t, VerdictBlocked, r.Run(ctx, []Spec{s})[0].Verdict)
+			require.NoError(t, os.Remove(filepath.Join(root, "pause")))
+			write("calls", "")
+			switch mode {
+			case "changed":
+				write("changed", "")
+			case "input":
+				write("adapter", script+"\n")
+			case "fresh":
+				r.NoCache = true
+			case "tampered":
+				require.NoError(t, os.WriteFile(entryPath(filepath.Join(r.CacheDir, "journey-v1"), s.Name), []byte("{}"), 0600))
+			}
+			fresh := Runner{Root: root, CacheDir: r.CacheDir, CacheKey: r.CacheKey, RepoID: r.RepoID, ReadCache: true, NoCache: r.NoCache}
+			got := fresh.Run(t.Context(), []Spec{s})[0]
+			if mode == "changed" {
+				require.Equal(t, VerdictBlocked, got.Verdict)
+				require.Contains(t, got.Detail, "copy changed at step 0")
+				require.NoError(t, os.Remove(filepath.Join(root, "changed")))
+			} else {
+				require.Equal(t, VerdictFail, got.Verdict)
+			}
+			calls, err := os.ReadFile(filepath.Join(root, "calls"))
+			require.NoError(t, err)
+			if mode == "resume" || mode == "changed" {
+				require.Equal(t, "call\n", string(calls))
+				require.Contains(t, got.CacheNote, "Resumed 1")
+			} else {
+				require.Equal(t, "call\ncall\n", string(calls))
+			}
+		})
+	}
+}
+
+func TestJourneyResumeAcrossBudget(t *testing.T) {
+	for _, verdict := range []string{VerdictFail, VerdictBlocked} {
+		t.Run(verdict, func(t *testing.T) { resumeAcrossBudget(t, verdict) })
+	}
+}
+
+func resumeAcrossBudget(t *testing.T, verdict string) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	root := t.TempDir()
+	// Eight choices at each of two levels need 73 calls. The first
+	// completed path fails or blocks. The remaining nine calls must preserve it.
+	script := `node='{"facts":["ready"],"offers":["option-1","option-2","option-3","option-4","option-5","option-6","option-7","option-8"]}'
+echo call >> calls
+case "$#" in
+1) echo "[$node]" ;;
+2) echo "[$node,$node]" ;;
+3) verdict=pass
+   if test "$2/$3" = option-1/option-1; then verdict=` + verdict + `; fi
+   printf '[%s,%s,{"facts":["ready"],"verdict":"%s"}]' "$node" "$node" "$verdict" ;;
+esac`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte(script), 0600))
+	r := Runner{Root: root, CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
+	s := Spec{Name: "orders", Command: "sh", Args: []string{"adapter", "--af-journey-v1"}, Inputs: []string{"adapter"}, Timeout: time.Minute}
+	run := func() Result {
+		fail := Spec{Name: "earlier", Command: "sh", Args: []string{"-c", "exit 1"}, Timeout: time.Minute}
+		results := r.RunPlanned(t.Context(), []Spec{fail, s}, Plan{Observe: func(result Result) bool { return result.Verdict != VerdictPass }})
+		require.Equal(t, VerdictFail, results[0].Verdict)
+		return results[1]
+	}
+	first := run()
+	require.Equal(t, verdict, first.Verdict)
+	require.Contains(t, first.Timeline[len(first.Timeline)-1].Why, "9 pending")
+	second := run()
+	require.Equal(t, verdict, second.Verdict)
+	require.Equal(t, first.Detail, second.Detail)
+	require.Contains(t, second.CacheNote, "Resumed 64")
+	completed := "64 completed paths"
+	if verdict == VerdictBlocked {
+		completed = "63 completed paths"
+	}
+	require.Contains(t, second.Timeline[len(second.Timeline)-1].Why, completed)
+	calls, err := os.ReadFile(filepath.Join(root, "calls"))
+	require.NoError(t, err)
+	require.Equal(t, 73, strings.Count(string(calls), "call\n"))
+	require.NoFileExists(t, entryPath(filepath.Join(r.CacheDir, "journey-v1"), s.Name))
+}
+
+func TestJourneyHardLimitDoesNotRepeatLastCall(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "input"), []byte("v1"), 0600))
+	r := Runner{Root: root, CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
+	s := Spec{Name: "limit", Command: "unused", Args: []string{"--af-journey-v1"}, Inputs: []string{"input"}, Timeout: time.Minute}
+	files, err := inputFiles(root, s.Inputs)
+	require.NoError(t, err)
+	c := r.checkpoint(s, files)
+	var path []string
+	o := observation{Facts: []string{"ready"}, Offers: []string{"wait"}}
+	for i := 0; i < maxJourneyPrefixes-1; i++ {
+		c.saved = append(c.saved, savedPrefix{Path: path, Result: o})
+		path = append(path, "wait")
+	}
+	c.save(len(c.saved), path, o, nil)
+	got := r.Run(t.Context(), []Spec{s})[0]
+	require.Equal(t, VerdictBlocked, got.Verdict)
+	require.Contains(t, got.Detail, "hard limit")
+	require.Contains(t, got.Timeline[len(got.Timeline)-1].Why, ", 0 started,")
+}
+
+func TestServiceJourneyEvidenceOrder(t *testing.T) {
+	s := Spec{Name: "order-receipts", Service: "worker"}
+	for _, tc := range []struct {
+		writes map[string]bool
+		first  string
+		reason string
+	}{
+		{nil, "inspect-write", "default"},
+		{map[string]bool{s.Name: false}, "inspect-write", "missed an expected write"},
+		{map[string]bool{s.Name: true}, "inspect-worker", "downstream worker first"},
+	} {
+		actions := []string{"inspect-write", "inspect-worker"}
+		why := Plan{Writes: tc.writes}.startService(s, actions, "default")
+		require.Contains(t, why, tc.reason)
+		require.Equal(t, tc.first, actions[0])
+		require.ElementsMatch(t, []string{"inspect-write", "inspect-worker"}, actions)
+	}
+}
+
+func TestJourneyClockAcrossMissingObservations(t *testing.T) {
+	const first = `[{"facts":["ready"],"offers":["wait"],"state":{"tick":10}},`
+	const gap = `{"facts":["ready"],"offers":["wait"]},`
+	const blocked = `{"facts":["unavailable"],"verdict":"blocked"}]`
+	const reversed = `{"facts":["unavailable"],"state":{"tick":0},"verdict":"blocked"}]`
+	b := branch{path: []string{"wait"}}
+	history, why := observe(first+blocked, b)
+	require.Empty(t, why)
+	require.Equal(t, VerdictBlocked, history[1].Verdict)
+	require.Nil(t, history[1].State)
+	_, why = observe(first+reversed, b)
+	require.Equal(t, "clock moved backwards at step 1", why)
+	b.path = append(b.path, "wait")
+	_, why = observe(first+gap+reversed, b)
+	require.Equal(t, "clock moved backwards at step 2", why)
+}
+
+func TestBankPreferencesKeepBothChoices(t *testing.T) {
+	for personality, want := range map[uint16][]string{1: {"retry", "wait"}, 2: {"wait", "retry"}} {
+		current := observation{Facts: []string{"pending", "unavailable"}, Offers: []string{"wait", "retry"}, State: map[string]uint16{"personality": personality}}
+		next, why := nextActions([]observation{current})
+		require.Equal(t, want, next)
+		require.Contains(t, why, "first")
+		current.Facts = []string{"timeout", "unavailable"}
+		next, _ = nextActions([]observation{current})
+		require.Equal(t, []string{"retry", "wait"}, next)
+		current.Offers = []string{"wait"}
+		next, _ = nextActions([]observation{current})
+		require.Equal(t, []string{"wait"}, next)
+	}
+}
+
+func TestDeclaredOncePerEvent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	r := Runner{Root: t.TempDir()}
+	for _, tc := range []struct{ fact, state, adapter, want string }{
+		{"ordered", `{"rows":2,"posts":2}`, VerdictPass, VerdictBlocked},
+		{"ordered", `{"rows":2,"posts":2},"rowEvents":[1,2],"postEvents":[2,1]`, VerdictPass, VerdictPass},
+		{"ordered", `{"rows":2,"posts":2},"rowEvents":[1,2],"postEvents":[1,1]`, VerdictPass, VerdictFail},
+		{"ordered", `{"rows":2,"posts":2},"rowEvents":[1,2],"postEvents":[1,0]`, VerdictPass, VerdictBlocked},
+		{"ordered", `{"rows":2,"posts":3}`, VerdictPass, VerdictFail},
+		{"duplicate", `{"rows":2,"posts":2}`, VerdictPass, VerdictFail},
+		{"ordered", `{"rows":2}`, VerdictPass, VerdictBlocked},
+		{"unavailable", `{"rows":3}`, VerdictBlocked, VerdictFail},
+		{"unavailable", `{},"postEvents":[1,2,0]`, VerdictBlocked, VerdictFail},
+		{"unavailable", `{"rows":1}`, VerdictBlocked, VerdictBlocked},
+		{"duplicate", `{}`, VerdictBlocked, VerdictFail},
+	} {
+		script := `test "$1" = --af-journey-v1 || exit 1
+if test -z "$2"; then
+ echo '[{"facts":["ready"],"offers":["deliver"]}]'
+else
+ echo '[{"facts":["ready"],"offers":["deliver"]},{"facts":["` + tc.fact + `"],"state":` + tc.state + `,"verdict":"` + tc.adapter + `"}]'
+fi`
+		s := Spec{Name: "delivery", Command: "sh", Args: []string{"-c", script, "adapter", "--af-expect-once=2", "--af-journey-v1"}, Timeout: time.Minute}
+		require.Equal(t, tc.want, r.Run(context.Background(), []Spec{s})[0].Verdict)
+		s.Args = append(s.Args[:3], "--af-journey-v1")
+		require.Equal(t, tc.adapter, r.Run(context.Background(), []Spec{s})[0].Verdict)
+	}
+}
+
+func TestMaximumEventBatch(t *testing.T) {
+	const count = 65535
+	slots := make([]uint16, count)
+	for i := range slots {
+		slots[i] = uint16(i + 1)
+	}
+	data, err := json.Marshal([]observation{{Facts: []string{"ordered"}, Verdict: VerdictPass,
+		State: map[string]uint16{"rows": count, "posts": count}, RowEvents: slots, PostEvents: slots}})
+	require.NoError(t, err)
+	history, problem := observe(string(data), branch{})
+	require.Empty(t, problem)
+	verdict, reason := history[0].once(count)
+	require.Equal(t, VerdictPass, verdict, reason)
+}
+
+func TestRequiredDeliverySink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX test adapter")
+	}
+	root := t.TempDir()
+	r := Runner{Root: root}
+	s := Spec{Name: "queue", Command: "sh", Args: []string{"adapter", "--af-require-delivery", "--af-expect-once=2", "--af-journey-v1"}, Timeout: time.Minute}
+	for _, tc := range []struct{ sink, verdict string }{
+		{"[1,2]", VerdictPass}, {"[2,1]", VerdictPass}, {"[1,1]", VerdictFail}, {"[]", VerdictFail}, {"[1,3]", VerdictFail}, {"", VerdictBlocked}, {"private", VerdictBlocked},
+	} {
+		script := `if test -z "$2"; then
+ echo '[{"facts":["ready"],"offers":["retry"]}]'
+ else
+ echo '` + tc.sink + `' > "$AF_DELIVERY_SINK"
+ echo '[{"facts":["ready"],"offers":["retry"]},{"facts":["ordered"],"state":{"rows":2,"posts":2},"rowEvents":[1,2],"postEvents":[1,2],"verdict":"pass"}]'
+ fi`
+		require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte(script), 0600))
+		got := r.Run(context.Background(), []Spec{s})[0]
+		require.Equal(t, tc.verdict, got.Verdict, "%+v", got)
+		require.Contains(t, got.Timeline[1].Why, "delivery sink")
+		require.NotContains(t, got.Timeline[1].Why, "private")
+	}
+}
+
+func TestPersistedOrderWithUnexpectedEffect(t *testing.T) {
+	for _, fact := range []string{"missing", "duplicate"} {
+		current := observation{Facts: []string{fact}, State: map[string]uint16{"rows": 1}, Offers: []string{"reload", "inspect-history"}}
+		actions, why := nextActions([]observation{current})
+		require.Equal(t, []string{"inspect-history"}, actions)
+		require.Contains(t, why, "write exists")
+	}
+}
+
+func TestCheckpointPreservesConsumerEvidence(t *testing.T) {
+	r := Runner{CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
+	s := Spec{Name: "sink", Inputs: []string{"input"}}
+	for _, slots := range [][]uint16{nil, {}, {1, 1}, {1, 2}} {
+		c := r.checkpoint(s, nil)
+		c.save(0, nil, observation{Facts: []string{"ready"}, Verdict: VerdictPass}, slots)
+		_, got, ok := r.checkpoint(s, nil).restore(0, branch{})
+		require.True(t, ok)
+		require.Equal(t, slots, got)
+		c.clear()
+	}
+}

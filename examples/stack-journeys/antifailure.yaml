@@ -1,0 +1,18 @@
+version: 1
+name: stack-journeys
+checks:
+  - name: gateway-orders
+    command: python3
+    args: [adapter.py, gateway, --af-journey-v1]
+  - name: queue-delivery
+    command: python3
+    args: [adapter.py, queue, --af-journey-v1]
+  - name: profile-save
+    command: python3
+    args: [adapter.py, profile, --af-journey-v1]
+  - name: appointment-reserve
+    command: python3
+    args: [adapter.py, appointment, --af-journey-v1]
+  - name: bank-payment
+    command: python3
+    args: [adapter.py, bank, --af-journey-v1]

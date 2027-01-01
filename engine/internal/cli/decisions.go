@@ -102,19 +102,51 @@ type followUp struct {
 	fresh       bool
 }
 
+// Only selected tasks can report an unmet setup requirement. Discovery and
+// optional views have no required expectation of their own.
+func (t runTree) blockedExpectations(results []env.WorkflowResult) int {
+	if report.Configure(t.manifest.Policy).WorkflowsUnverified != report.LevelFail {
+		return 0
+	}
+	required := map[string]bool{}
+	for _, w := range t.manifest.Workflows {
+		required[w.Name] = len(w.Expect) > 0
+	}
+	for _, w := range t.manifest.TerminalWorkflows {
+		required[w.Name] = len(w.Expect) > 0
+	}
+	count := 0
+	for _, r := range results {
+		setup := r.Outcome.Verdict == report.VerdictBlocked && (r.Outcome.Cause == "environment-incomplete" || r.Outcome.Cause == "runner-failure")
+		invented := r.Outcome.Verdict == report.VerdictUnverified && r.Outcome.Cause == "synthesized-response"
+		if required[r.Workflow] && (setup || invented) {
+			count++
+		}
+	}
+	return count
+}
+
 func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	var next followUp
-	if r == nil && !stopped {
+	if r == nil && !stopped && !t.run.Exploration.Incomplete() {
 		return next
 	}
 	if r != nil {
 		t.explainOrder(r.Results)
+		t.run.RequiredBlocked = t.blockedExpectations(r.Results)
+		if t.run.RequiredBlocked > 0 {
+			t.choose("Report incomplete coverage", "a required task lacks setup or a verified response")
+		}
 	}
 	why := ""
 	uncertain := true
 	switch {
 	case stopped:
 		why = "the task runner stopped"
+	case t.run.RequiredBlocked > 0:
+		why = "a required task lacks setup or a verified response"
+	case t.run.Exploration.Incomplete():
+		why = "the browser could not confirm every exploration goal"
 	case r.InvariantsViolated() > 0 || r.InvariantsFailed() != nil || slices.ContainsFunc(r.MustHappen, env.MustHappenResult.Never):
 		why = "the saved data did not match a rule"
 	case r.InvariantsBlocked() > 0:

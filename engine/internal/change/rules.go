@@ -270,7 +270,7 @@ var pathRules = []pathRule{
 		name: "path.infrastructure", surface: SurfaceInfrastructure,
 		why: "it is infrastructure as code",
 		match: func(p, base, ext string) bool {
-			if hasExt(ext, ".tf", ".tfvars", ".bicep", ".hcl") {
+			if hasExt(ext, ".tf", ".tfvars", ".bicep", ".hcl") || strings.HasSuffix(base, ".tfvars.json") || strings.HasSuffix(base, ".tf.json") {
 				return true
 			}
 			if segment(p, "terraform", "infra", "infrastructure", "helm", "charts",

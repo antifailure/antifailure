@@ -759,6 +759,10 @@ func plan(p *Profile, m *schema.Manifest) []Selection {
 		}
 	}
 
+	if selected[CheckWorkflows] && m != nil && len(m.Invariants) > 0 && !selected[CheckInvariants] {
+		add(CheckInvariants, "the selected tasks run with the declared data rules")
+	}
+
 	out := make([]Selection, 0, len(Checks()))
 	for _, c := range Checks() {
 		s := Selection{Check: c, Selected: selected[c], Because: because[c]}

@@ -444,6 +444,7 @@ func InputMatches(pattern, file string) (bool, error) {
 // or a copy put in place cannot carry a MAC that verifies, so no field of it is
 // used until the MAC has been checked.
 type cacheEntry struct {
+	Prefixes   string    `json:"prefixes,omitempty"`
 	V          int       `json:"v"`
 	Repo       string    `json:"repo"`
 	Name       string    `json:"name"`
@@ -477,6 +478,9 @@ func entryMAC(e cacheEntry, macKey []byte) string {
 	writeField(m, e.SHA)
 	writeField(m, strconv.FormatInt(e.At.UnixNano(), 10))
 	writeField(m, strconv.FormatInt(e.DurationMs, 10))
+	if e.Prefixes != "" {
+		writeField(m, e.Prefixes)
+	}
 	return hex.EncodeToString(m.Sum(nil))
 }
 

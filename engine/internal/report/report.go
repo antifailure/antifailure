@@ -43,6 +43,9 @@ type Run struct {
 	Commit      string
 	Golden      string
 	Workflows   []Workflow
+	// RequiredBlocked counts selected expectations that missing setup or fixtures prevented
+	// the runner from checking under the project's blocking policy.
+	RequiredBlocked int `json:"requiredBlocked,omitempty"`
 	// Checks are the plain commands the manifest declared and the run executed
 	// or answered from cache. They sit beside Workflows rather than inside it
 	// because a check is judged by its exit status and not by an agent's
@@ -71,6 +74,8 @@ type Run struct {
 	// and the runner they could not find was the actual cause.
 	Declared   int
 	Invariants []Invariant
+	// Expected writes have their own policy and carry no row data.
+	MustHappen []WriteResult `json:",omitempty"`
 	// Findings are what the run noticed about the change that is not a
 	// workflow or an invariant: migration locks, rewrites, lint, plans, query
 	// counts, an unknown destination, unmasked data, a resource left behind.
@@ -196,7 +201,7 @@ func (e *Exploration) Incomplete() bool {
 // completeResult reports whether one goal ran, reached a page and kept the trace
 // that proves it.
 func completeResult(x explore.Exploration) bool {
-	return x.Outcome.Verdict == VerdictPass && len(x.Visited) > 0 && x.Evidence.Trace != ""
+	return (x.Goal == "" || x.Reached) && x.Outcome.Verdict == VerdictPass && len(x.Visited) > 0 && x.Evidence.Trace != ""
 }
 
 // Workflow is one agent result.
@@ -220,6 +225,13 @@ type Workflow struct {
 	Requests []explore.Request `json:"requests,omitempty"`
 }
 
+// WriteResult records a declared write without exposing the saved row.
+type WriteResult struct {
+	Name        string
+	Happened    bool
+	Unavailable bool `json:",omitempty"`
+}
+
 // Check is the outcome of one plain command the manifest declared.
 //
 // Verdict is pass, fail or blocked, with the same meanings as a workflow's. A
@@ -232,8 +244,13 @@ type Workflow struct {
 // nothing it reads has changed, and Cached, CachedAgo and CachedSHA say so
 // rather than presenting an old answer as a new one.
 type Check struct {
-	Name    string
-	Verdict string
+	DirectOutbox     bool `json:",omitempty"`
+	DeliveryRequired bool `json:",omitempty"`
+	AdapterReported  bool `json:",omitempty"`
+	// JourneyFailure contains only validated action labels, facts and counts.
+	JourneyFailure string `json:"-"`
+	Name           string
+	Verdict        string
 	// Detail says why the check did not pass: the output of a failure, or the
 	// reason it could not be started or was stopped.
 	Detail string
@@ -660,7 +677,7 @@ func (r Run) Verdict() string {
 	switch {
 	case counts[VerdictFail] > 0, r.InvariantsViolated() > 0, fail > 0:
 		return VerdictFail
-	case r.Load != nil && r.Load.Unavailable != "", r.Exploration.Incomplete():
+	case r.RequiredBlocked > 0, r.Load != nil && r.Load.Unavailable != "", r.Exploration.Incomplete():
 		return VerdictBlocked
 	case counts[VerdictFlaky] > 0:
 		return VerdictFlaky
@@ -736,7 +753,29 @@ func (r Run) NothingVerified() bool {
 }
 
 // Headline is the first line, which is the only line most people read.
+// EvidenceSource describes who observed effects, independently of the verdict.
+func (r Run) EvidenceSource() string {
+	var sources []string
+	if slices.ContainsFunc(r.Checks, func(c Check) bool { return c.DirectOutbox }) {
+		sources = append(sources, "Configured outbox checks query the project’s PostgreSQL view directly. The view defines the order link and may report a queue snapshot. Aggregate counts can hide delivery to the wrong recipient.")
+	}
+	if r.hasAdapterEvidence() {
+		sources = append(sources, "Journey checks rely on adapter-reported effects. A matching report can miss an incorrect delivery.")
+	}
+	if slices.ContainsFunc(r.Checks, func(c Check) bool { return c.DeliveryRequired }) {
+		sources = append(sources, "Required delivery checks use a project-written delivery sink. The project controls its writer.")
+	}
+	if len(r.MustHappen) > 0 {
+		sources = append(sources, "Expected writes use direct database queries.")
+	}
+	return strings.Join(sources, " ")
+}
+
 func (r Run) Headline() string {
+	return strings.TrimSpace(r.headline() + " " + r.EvidenceSource())
+}
+
+func (r Run) headline() string {
 	counts := map[string]int{}
 	for _, w := range r.Workflows {
 		counts[read(w.Verdict)]++
@@ -805,6 +844,9 @@ func (r Run) Headline() string {
 		}
 		return "Nothing failed" + with
 	case VerdictBlocked:
+		if r.RequiredBlocked > 0 {
+			return fmt.Sprintf("Missing setup or fixtures prevented verification of %s.", plural(r.RequiredBlocked, "required task", "required tasks"))
+		}
 		if r.Exploration.Incomplete() {
 			return "Configured exploration could not be completed. Nothing here counts against the change."
 		}
@@ -930,7 +972,18 @@ func (r Run) checksBlockedHeadline() string {
 	if n := r.allowedChecks(); n > 0 {
 		parts = append(parts, checksAllowed(n))
 	}
-	parts = append(parts, plural(r.checksWith(VerdictBlocked), "check", "checks")+" could not be run")
+	var unavailable int
+	for _, c := range r.Checks {
+		if c.missingDeliveryEvidence() {
+			unavailable++
+		}
+	}
+	if unavailable > 0 {
+		parts = append(parts, plural(unavailable, "check lacked required delivery evidence", "checks lacked required delivery evidence"))
+	}
+	if other := r.checksWith(VerdictBlocked) - unavailable; other > 0 {
+		parts = append(parts, plural(other, "check", "checks")+" could not be run")
+	}
 	line := strings.Join(parts, ", ")
 	if last := len(parts) - 1; last > 0 {
 		line = strings.Join(parts[:last], ", ") + ", and " + parts[last]
@@ -1137,7 +1190,14 @@ func checkTiming(c Check) string {
 }
 
 // checkOutcome is the phrase that says how a check that did not pass ended.
+func (c Check) missingDeliveryEvidence() bool {
+	return c.Verdict == VerdictBlocked && (c.DirectOutbox || c.DeliveryRequired)
+}
+
 func checkOutcome(c Check) string {
+	if c.missingDeliveryEvidence() {
+		return "lacked required delivery evidence"
+	}
 	switch read(c.Verdict) {
 	case VerdictFail:
 		return "failed"
