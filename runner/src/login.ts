@@ -12,6 +12,7 @@ import { sessionSecrets } from './sessionsecrets.ts';
 import type { Message, InboxSource, Match, SessionBundle } from './inbox.ts';
 import { waitFor, EngineOutputError, InboxTimeout } from './inbox.ts';
 import { totpCode, secondsIntoWindow, PERIOD } from './totp.ts';
+import { saysLoading } from './ui/words.ts';
 
 /** How a persona signs in.
  *
@@ -693,6 +694,13 @@ async function signInWithTOTP(
   if (lost) return lost;
   if (answer.status !== undefined) return refusedWith(persona, answer.status);
   const asked = answer.word;
+  // Before the form is looked at, because most applications refuse on the form itself.
+  if (asked && STILL_OUT.some((p) => p.source === asked.source)) {
+    return {
+      ok: false, blocked: false,
+      detail: `Signing in as ${persona.name} was refused by the application.`,
+    };
+  }
   // A form that is still there has asked for nothing yet, unless it asks for a code.
   if (asked === undefined || (answer.stayed && !CHALLENGED.includes(asked))) {
     return {
@@ -700,12 +708,6 @@ async function signInWithTOTP(
       detail:
         `After entering the password for ${persona.name}, the page asked for no code and showed ` +
         `no error. The last address was ${page.url()}.`,
-    };
-  }
-  if (STILL_OUT.some((p) => p.source === asked.source)) {
-    return {
-      ok: false, blocked: false,
-      detail: `Signing in as ${persona.name} was refused by the application.`,
     };
   }
   if (SIGNED_IN.some((p) => p.source === asked.source)) {
@@ -933,12 +935,17 @@ async function opensNow(page: Page, persona: Persona, start: Start): Promise<'ba
     // Another form, or the same at another address, is not the one we came from.
     const back = start.form !== undefined && pathOf(page.url()) === start.door && await page.form!(wanted) === start.form;
     // Twice, because a page that is still being drawn shows its header before its form.
-    free = back || (await page.text()).trim() === '' ? 0 : free + 1;
-    if (free >= 3) {
+    // One that says it is loading may still be finding out who is there.
+    const text = await page.text();
+    const loads = saysLoading(text);
+    free = back || loads || text.trim() === '' ? 0 : free + 1;
+    const late = Date.now() >= deadline;
+    // A page that has more on it than that is open, also when one part never comes.
+    if (free >= 3 || (late && !back && loads && !linesOf(text).every((line) => saysLoading(line)))) {
       return await page.beside!(wanted, CONTROL.signIn) || await page.beside!(wanted, CONTROL.sendLink)
         || (page.document?.()?.status ?? 200) >= 400 ? undefined : 'open';
     }
-    if (Date.now() >= deadline) return back ? 'back' : undefined;
+    if (late) return back ? 'back' : undefined;
     await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
   }
 }

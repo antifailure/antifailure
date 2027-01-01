@@ -19,9 +19,10 @@ const CRED = '<label>Email <input name="email" type="email"></label><label>Passw
 const form = (h = 'Acme', more = '') => `<h1>${h}</h1>${more}<form method="post" action="/login">${CRED}<button>Sign in</button></form>`;
 const owner = { name: 'owner', email: 'owner@example.test', password: 'correct horse', login: 'password' };
 const HOME = { to: '/home' };
+const LOADS = "<p>Loading...</p><script>setTimeout(()=>{location.href='/login'},2000)</script>";
 const NAV = '<nav>Dashboard Projects Settings</nav>';
 interface R { cookie?: boolean; body?: string; to?: string; status?: number; wait?: number; }
-interface Case { guard?: Record<string, R>; pages: Record<string, R>; post?: R; persona?: any; start?: string; code?: string; want: boolean }
+interface Case { guard?: Record<string, R>; pages: Record<string, R>; post?: R; persona?: any; start?: string; code?: string; want: boolean; says?: RegExp }
 
 // A sign-in in place: the form is in an overlay over the shop.
 const overlay = (hide: string) => `<h1>Shop</h1><div id="m"><form onsubmit="event.preventDefault();setTimeout(()=>{${hide};hi.textContent='Welcome back, Ada'},300)">${CRED}<button>Sign in</button></form></div><p id="hi">Shoes and bags</p>`;
@@ -129,6 +130,10 @@ const cases: Record<string, Case> = {
   rGuardUsual: { want: false, start: '/orders', guard: { '/orders': { body: '<h1>Orders</h1>' } }, pages: { '/login': { body: form('Acme', '<p>No account? Sign up</p>') } }, post: { body: form('Acme', '<p>No account? Sign up</p><p>Invalid email or password.</p>') } },
   nRefusedUsual: { want: false, pages: { '/login': { body: form() } }, post: { body: form('Acme', '<p>Invalid email or password.</p>') } },
   nRefusedGuard401: { want: false, start: '/orders', guard: { '/orders': { body: '<h1>Orders</h1>' } }, pages: { '/login': { body: form() } }, post: { status: 401, body: form() } },
+  tRefusedInWords: { want: false, says: /was refused by the application/, persona: { ...owner, login: 'totp', totpSecret: 'JBSWY3DPEHPK3PXP' }, pages: { '/login': { body: form() } }, post: { body: form('Acme', '<p>Invalid email or password.</p>') } },
+  // The page the workflow begins on finds out by itself who is there, and says that it loads meanwhile.
+  lGuardLoads: { want: false, start: '/orders', pages: { '/orders': { body: LOADS }, '/login': { body: form() } }, post: { body: '<h1>Waiting for approval</h1>' } },
+  lListLoads: { want: true, start: '/orders', guard: { '/orders': { body: '<h1>Orders</h1><p>Loading...</p>' }, '/home': { body: '<h1>Overview</h1><p>3 open</p>' } }, pages: { '/login': { body: form() } }, post: { to: '/home', cookie: true } },
   phone: { want: false, persona: { ...owner, login: 'sms_code', phone: '+15550100123' }, code: '482913', pages: { '/login': { body: '<h1>Acme</h1><form method="post" action="/code"><label>Phone <input name="phone"></label><button>Send code</button></form>' }, '/code': { body: '<form method="post" action="/login"><label>Code <input name="code"></label><button>Continue</button></form>' } }, post: { body: '<form method="post" action="/login"><p>Wrong code for +1 (555) 010-0123</p><label>Code <input name="code"></label><button>Continue</button></form>' } },
 };
 
@@ -185,6 +190,7 @@ for (const [id, c] of Object.entries(cases)) {
     const result = results.get(id)!;
     if (result instanceof Error) throw result;
     assert.equal(result.ok, c.want, result.detail);
+    if (c.says) assert.match(result.detail, c.says);
     // What stood on the page can be about anybody, so none of it is repeated.
     if (!c.want) assert.doesNotMatch(result.detail, /555|locked|gesperrt|Bad details|couldn't find|Those details|off\./i);
   });
