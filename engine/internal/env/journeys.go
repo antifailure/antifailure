@@ -156,6 +156,10 @@ func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflow
 			deadline = start.Add(time.Duration(min(remaining, 3000)) * time.Millisecond)
 		}
 		step, stop := context.WithDeadline(ctx, deadline)
+		if step.Err() != nil {
+			stop()
+			continue
+		}
 		status, children := readView(step, base+b.path, w)
 		stop()
 		r.Journeys = append(r.Journeys, Journey{b.index + 1, b.parent, status})

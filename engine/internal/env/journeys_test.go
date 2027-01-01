@@ -66,7 +66,7 @@ func TestJourneyLimits(t *testing.T) {
 	w := workflowDoc{Name: "reports", Alternatives: true, Description: "View maps lists labels files charts tables notes calendar summary"}
 	o := orchestratorFor(t, t.TempDir(), &schema.Manifest{Name: "app"})
 	run := func(ctx context.Context, w workflowDoc) []Journey {
-		result := WorkflowResult{Workflow: "reports", Alternatives: views, Steps: []string{"open"}}
+		result := WorkflowResult{Workflow: "reports", DurationMs: 1, Alternatives: views, Steps: []string{"open"}}
 		result.Outcome.Verdict = "pass"
 		report := TestReport{Results: []WorkflowResult{result}}
 		o.followJourneys(ctx, copy.URL, []workflowDoc{w}, &report)
@@ -77,7 +77,9 @@ func TestJourneyLimits(t *testing.T) {
 	require.Equal(t, []Journey{{1, 0, 204}}, run(t.Context(), w))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	require.Equal(t, []Journey{{1, 0, 0}}, run(ctx, w))
+	require.Empty(t, run(ctx, w))
+	w.MaxMs = 1
+	require.Empty(t, run(t.Context(), w))
 }
 
 func TestJourneyEligibility(t *testing.T) {
