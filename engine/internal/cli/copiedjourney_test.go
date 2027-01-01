@@ -12,12 +12,14 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 func orderCopy() *fakeCopy {
 	f := newFakeCopy()
+	f.rehearsal = &insights.Full{Blocked: []string{insights.NoMigrations}, Missing: []string{insights.NoMigrations}}
 	f.results = []env.WorkflowResult{passing("order-submit")}
 	f.m.Runtime = &schema.Runtime{Provider: schema.RuntimeLocal}
 	f.m.Egress = &schema.Egress{Default: schema.ModeBlock}
@@ -118,6 +120,11 @@ func TestCopiedJourneyFreshChecks(t *testing.T) {
 	m.Checks = m.Checks[:2]
 	require.False(t, saved.validCopy(m, opts, "order-bank"))
 	m = orderCopy().m
+	target = &journeyTarget{fakeCopy: orderCopy(), events: events}
+	target.rehearsal = nil
+	_, _, err = saved.runCopy(t.Context(), e, target, m, plan, opts)
+	require.ErrorContains(t, err, "unverified")
+	require.True(t, target.didIt("down"))
 	target = &journeyTarget{fakeCopy: orderCopy(), events: events, blocked: true}
 	_, _, err = saved.runCopy(t.Context(), e, target, m, plan, opts)
 	require.ErrorContains(t, err, "unverified")

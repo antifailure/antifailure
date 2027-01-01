@@ -478,3 +478,70 @@ test('unsupported drivers cannot ignore approved opening choices', async () => {
   assert.equal(stdout, '');
   assert.match(stderr, /does not support alternative_controls/);
 });
+
+test('saved decisions replay only a currently approved link across fresh ports', { timeout: 120_000 }, async t => {
+  const artifacts = mkdtempSync(join(tmpdir(), 'af-approved-'));
+  t.after(() => rmSync(artifacts, { recursive: true, force: true }));
+  const listen = async (server: ReturnType<typeof createServer>) => {
+    await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    return '127.0.0.1:' + (server.address() as AddressInfo).port;
+  };
+  let calls = 0;
+  let target = 'View seats';
+  const stub = await listen(createServer((req, res) => {
+    calls++;
+    req.resume();
+    const content = JSON.stringify({ action: 'click', target, why: 'private explanation' });
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  }));
+  const label = '<a href="/seats">View seats</a>';
+  const approvals = JSON.stringify({ capacity: [{ name: target, path: '/seats' }] });
+  const run = async (html: string, setting?: string, expected?: string[]) => {
+    const visits: string[] = [];
+    const host = await listen(createServer((req, res) => {
+      visits.push(req.url!);
+      res.writeHead(req.url === '/' ? 200 : 503, { 'Content-Type': 'text/html' });
+      res.end(req.url === '/' ? html + '<a href="/other">Other</a>' : 'Unavailable');
+    }));
+    const { stdout, stderr } = await runMain({
+      artifacts, base_url: 'http://' + host, attempts: 1, decisions: { expected },
+      gate: { proxy: 'http://127.0.0.1:1', own: [host] },
+      workflows: [{ name: 'capacity', description: 'Find the private capacity.', expect: ['"Seats 5"'] }],
+    }, {
+      ...process.env, ANTHROPIC_API_KEY: '', OPENAI_API_KEY: 'local-stub', OPENAI_BASE_URL: 'http://' + stub,
+      AF_DECISION_LINKS: setting, AF_MODEL_CASSETTE: '',
+    });
+    assert.doesNotMatch(stdout + stderr, /private capacity|private explanation|View seats/);
+    const doc = JSON.parse(stdout);
+    return { visits, events: doc.pathEvents as string[], outcome: doc.results[0].outcome };
+  };
+  const ordinary = await run(label);
+  assert.deepEqual(ordinary.visits, ['/']);
+  assert.equal(calls, 0);
+  const saved = await run(label, approvals);
+  assert.equal(calls, 1);
+  assert.deepEqual(saved.visits, ['/', '/seats']);
+  assert.equal(saved.outcome.cause, 'application-error');
+  assert.match(saved.outcome.detail, /HTTP 503/);
+  assert.ok(saved.events.some(event => /^click advised [a-f0-9]{64}$/.test(event)));
+  const replay = await run(label, approvals, saved.events);
+  assert.deepEqual(replay.events, saved.events);
+  assert.deepEqual(replay.visits, saved.visits);
+  assert.equal(replay.outcome.cause, 'application-error');
+  assert.match(replay.outcome.detail, /HTTP 503/);
+  for (const [html, setting] of [
+    [label, undefined], [label, approvals.replace(']}', ',{"name":"Other","path":"/other"}]}')],
+    [label + label, approvals], [label.replace('/seats', '/other'), approvals], [label.replace('View', 'Show'), approvals],
+  ] as const) {
+    const result = await run(html, setting, saved.events);
+    assert.deepEqual(result.visits, ['/']);
+    assert.equal(result.outcome.verdict, 'blocked');
+  }
+  assert.equal(calls, 1);
+  target = 'Other';
+  const refused = await run(label, approvals);
+  assert.equal(calls, 2);
+  assert.deepEqual(refused.visits, ['/']);
+  assert.equal(refused.outcome.verdict, 'blocked');
+});

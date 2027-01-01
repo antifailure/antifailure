@@ -1,7 +1,7 @@
 import { withChoiceService } from '../src/choice-service.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ActionTree, DecisionPath, exploreControls } from '../src/decisions.ts';
+import { ActionTree, DecisionPath, approvedLinks, exploreControls } from '../src/decisions.ts';
 import { DeterministicPlanner, freshIdentity, type Planner, type Snapshot } from '../src/workflow.ts';
 
 const task = { name: 'profile', description: 'Save my profile.', expect: ['"saved"'] };
@@ -379,4 +379,33 @@ test('nested approvals share one limit and one deadline with the opening menu', 
     { after: 'Delivery', controls: ['A', 'B'] });
   assert.equal(expired.outcome.cause, 'budget-exhausted');
   assert.deepEqual(expired.leaves.map(leaf => leaf.status), ['blocked', 'not-run', 'not-run']);
+});
+
+test('saved link advice cannot expand approval or resolve an ambiguous or forbidden action', async () => {
+  const link = { name: 'Apply', path: '/apply' };
+  const offered = { ...page, submits: [], navigation: [link] };
+  const settings = (links: unknown[]) => JSON.stringify({ profile: links });
+  assert.equal(approvedLinks(undefined, task), undefined);
+  assert.equal(approvedLinks('{}', task), undefined);
+  assert.deepEqual(approvedLinks(settings([link]), task), [link]);
+  for (const value of ['invalid', settings([link, link]), settings([{ ...link, path: '//other' }]), settings([null])]) {
+    assert.deepEqual(approvedLinks(value, task), []);
+  }
+  const never = async (): Promise<never> => assert.fail('must not ask the model');
+  for (const snapshot of [
+    { ...offered, ambiguous: ['Apply'] }, { ...offered, controls: ['Apply', 'apply'] },
+    { ...offered, submits: ['Apply'] }, { ...offered, navigation: [] },
+  ]) {
+    assert.equal(await new DecisionPath().advisedLink(task, snapshot, [link], never), undefined);
+  }
+  assert.equal(await new DecisionPath().advisedLink({ ...task, description: 'Do not press Apply.' },
+    offered, [link], never), undefined);
+  assert.equal(await new DecisionPath().advisedLink(task, offered, [link], never, /^Other$/), undefined);
+  const saved = new DecisionPath();
+  assert.deepEqual(await saved.advisedLink(task, offered, [link], async () => 'Apply'), link);
+  const replay = () => new DecisionPath(saved.events);
+  assert.equal(await replay().advisedLink({ ...task, persona: 'someone else' }, offered, [link], never), undefined);
+  assert.equal(await replay().advisedLink(task, offered, [], never), undefined);
+  assert.equal(await new DecisionPath([]).advisedLink(task, offered, [link], never), undefined);
+  assert.deepEqual(await replay().advisedLink(task, offered, [link], never), link);
 });

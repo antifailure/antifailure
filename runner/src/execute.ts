@@ -6,7 +6,7 @@
 // Every way it can stop maps to a cause, and the causes are what keep a runner
 // problem from reading as an application failure.
 
-import { ActionTree, exploreControls, type ApprovedChoice, type DecisionPath } from './decisions.ts';
+import { ActionTree, approvedLinks, exploreControls, type ApprovedChoice, type DecisionPath } from './decisions.ts';
 import { connect } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported, type Asked } from './browser.ts';
@@ -14,14 +14,14 @@ import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import { environmentGone, type RefusedRequest } from './gate.ts';
 import {
-  DeterministicPlanner, goalChoice, pendingPlatformLabel, newPlatformError, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
+  anchored, DeterministicPlanner, goalChoice, pendingPlatformLabel, newPlatformError, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
 import { ExpectationReader, contradiction, openQuestions, proof, type Reading } from './expect.ts';
 import { Observation, reduceURL, hideQuoted, scrubReported, type ObservedRequest } from './observe.ts';
 import type { Observed } from './observe.ts';
 import { classify, failingAttempt, type Attempt, type Cause, type Outcome } from './verdict.ts';
-import { forTask, ModelPlanner, guarded } from './model.ts';
+import { forTask, ModelPlanner, guarded, requestLink, type ModelConfig } from './model.ts';
 import { UsageMeter, type Usage } from './usage.ts';
 import { agentsFor, traits, type Assignment, type ResolvedDiversity } from './personality.ts';
 import { nullSink, type LiveSink } from './live.ts';
@@ -57,6 +57,7 @@ export interface Job {
    *  flaky or failed. Two is the useful number: one retry distinguishes a
    *  genuine failure from a fluke, and more just makes a slow suite slower. */
   readonly path?: DecisionPath;
+  readonly advice?: { approvals: string; model: ModelConfig | undefined };
   readonly attempts?: number;
   readonly headless?: boolean;
   readonly stepTimeoutMs?: number;
@@ -875,7 +876,7 @@ async function attemptOnce(
   // A selected alternative authorizes one button, not form completion,
   // a different control suggested by the planner, or a second click.
   if (approved) {
-    const before = await session.snapshot(true);
+    const before = await session.snapshot(false, true);
     const visible = before.controls.filter(label => !before.ambiguous?.includes(label)).map(label => ({ label }));
     const choice = approved.resolve(visible) && goalChoice(approved.label, before, []);
     if (job.path && !job.path.screen(before)) {
@@ -898,7 +899,7 @@ async function attemptOnce(
     if (job.path && !job.path.choose({ ...choice, reason: 'named-control' }, before)) {
       return { cause: 'runner-failure', detail: 'Stopped before a different action.', taken };
     }
-    await page.click(choice.control, false, true);
+    await page.click(choice.control, false, undefined, true);
     record(`Press ${approved.label}: ${choice.why}`, 'click');
     const after = await session.snapshot();
     observed.visit(after.url);
@@ -911,6 +912,29 @@ async function attemptOnce(
     }
     const reading = await (job.planner?.read?.(workflow, after) ?? reader?.read(workflow.expect, after.text));
     return finalJudgement(workflow, after, choice.why, taken, reading, job.hide);
+  }
+  const links = approvedLinks(job.advice?.approvals, workflow);
+  if (job.path && (links || job.path.expectsAdvice)) {
+    const blocked = (): AttemptResult => {
+      job.path!.choose({ kind: 'stuck', reason: 'no-control', why: 'No approved link.' });
+      return { cause: 'runner-failure', detail: 'No unique approved link matched the decision.', taken };
+    };
+    if (!links?.length || workflow.openOnly || workflow.control) return blocked();
+    const opening = await session.snapshot(true);
+    const origin = new URL(job.baseURL).origin;
+    if (!opening.url.startsWith(origin + '/') || opening.url !== join(job.baseURL, workflow.startPath ?? '/')) return blocked();
+    const required = await new DeterministicPlanner(identity).next(workflow, opening, []);
+    if (required.kind === 'stuck' && required.missingControl) return blocked();
+    if (required.openingAction && required.kind !== 'click') return blocked();
+    const link = await job.path.advisedLink(workflow, opening, links, names =>
+      requestLink(workflow, names, job.advice?.model, job.complete, meter),
+      required.openingAction && required.kind === 'click' ? required.control : undefined);
+    if (!link) return blocked();
+    await page.click(anchored(link.name), true, link.path);
+    record('Follow the approved link.', 'click');
+    const result = await session.snapshot();
+    observed.visit(result.url);
+    return finalJudgement(workflow, result, '', taken);
   }
   // Opening the start page does not ask us to submit a form on it.
   if (workflow.openOnly && workflow.expect.length === 0) {

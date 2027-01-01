@@ -166,6 +166,72 @@ class StackReplay(unittest.TestCase):
                 migration.write_text(healthy)
                 self.compare(project, scope, saved, "pass")
 
+    def test_feature_migration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            project = home / "receipts"
+            shutil.copytree(ROOT / "tools/internal/testdata/receipts", project)
+            manifest = project / "antifailure.yaml"
+            source = manifest.read_text()
+            delivery = source[source.index("  - name: order-delivery"):source.index("policy:")]
+            manifest.write_text(source.split("personas:")[0].replace(
+                "version: 17}", "version: 17, migrations: {dir: migrations}}") +
+                "checks:\n" + delivery + "  - {name: docs-format, command: grep, args: [Orders, README.md]}\n"
+                "ui: {enabled: false}\n")
+            (project / "README.md").write_text("Orders\n")
+            for args in (["init", "-qb", "main"], ["add", "."], ["commit", "-qm", "Base"],
+                         ["switch", "-qc", "candidate-" + home.name]):
+                subprocess.run(["git", *args], cwd=project, check=True)
+            migration = project / "migrations/001.sql"
+            migration.parent.mkdir()
+            healthy = "CREATE TABLE IF NOT EXISTS orders(id integer primary key, recipient text);"
+            migration.write_text(healthy)
+            # Bootstrap the copy from the working schema. The worker reads
+            # orders.recipient, but cannot tell whether a fresh install works.
+            app = project / "app.py"
+            app.write_text(app.read_text().replace(
+                "create table if not exists orders(id integer primary key, recipient text);",
+                migration.read_text()).replace("        HTTPServer(",
+                """        sql("insert into orders values(37, 'synthetic-target'); insert into pending values(37)")
+        HTTPServer("""))
+            subprocess.run(["git", "add", "."], cwd=project, check=True)
+            subprocess.run(["git", "commit", "-qm", "Create orders"], cwd=project, check=True)
+            scope = "feature:order"
+            good, bad = home / "good.json", home / "bad.json"
+            self.record(project, scope, good, "pass")
+            self.assertIn("completed", json.loads(good.read_text())["migration"])
+            migration.write_text(healthy.replace("recipient text", "recipient text NOT INVALID"))
+            control = self.run_test(project, "feature:docs")
+            self.assertEqual(control.returncode, 0, control.stdout + control.stderr)
+            docs = json.loads(control.stdout)
+            self.assertFalse(docs["started"])
+            self.assertEqual([c["name"] for c in docs["checks"]], ["docs-format"])
+            try:
+                run = self.run_test(project, scope)
+                self.assertEqual(run.returncode, 8, run.stdout + run.stderr)
+                result = json.loads(run.stdout)
+                self.assertEqual([c["name"] for c in result["checks"]], ["order-delivery"])
+                self.assertEqual(result["checks"][0]["verdict"], "pass")
+                self.assertIn("migration_failed", [f["rule"] for f in result["findings"]])
+            finally:
+                self.af(project, "down").check_returncode()
+            self.record(project, scope, bad, "fail")
+            self.assertEqual(json.loads(bad.read_text())["migration"], "failed")
+            self.assertIn("notification=matched", bad.read_text())
+            changed = self.compare(project, scope, good, "fail", different=True)
+            self.assertIn("migration rehearsal", changed["firstDifference"])
+            self.compare(project, scope, bad, "fail")
+            migration.write_text(healthy)
+            self.compare(project, scope, good, "pass")
+            # Without the column supplied by the migration, the delivery
+            # check itself cannot verify the recipient.
+            app.write_text(app.read_text().replace("        HTTPServer(",
+                '        sql("alter table orders drop column recipient")\n        HTTPServer('))
+            missing = self.run_test(project, scope, "--save-decisions", str(home / "missing.json"))
+            self.assertEqual(missing.returncode, 9, missing.stdout + missing.stderr)
+            self.assertEqual(json.loads(missing.stdout)["verdict"], "blocked")
+            self.assertIn("notification=unverified", (home / "missing.json").read_text())
+
     def test_notification_target(self):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)

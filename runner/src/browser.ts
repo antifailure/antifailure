@@ -1211,7 +1211,7 @@ export class Session {
         const button = pw.getByRole('button', { name: control, disabled: false });
         return await button.count() === 1 && await button.isVisible();
       },
-      async click(control: RegExp, linkOnly = false, buttonOnly = false) {
+      async click(control: RegExp, linkOnly = false, approvedPath?: string, buttonOnly = false) {
         // noWaitAfter, because the wait after a press is settled and quiet
         // below, and Playwright's own wait for "scheduled navigations to
         // finish" is one that can never end. A link to a host the environment
@@ -1222,15 +1222,21 @@ export class Session {
         // finding and pressing the control, which is what it is for.
         const press = async () => {
           if (linkOnly) {
-            if (self.#baseOrigin === undefined || !insideApp(self.#baseOrigin, pw.url())) return;
-            const target = (await pw.evaluateHandle<Element>(withNames(({ name, enabled }, source: string, flags: string) => {
+            if (self.#baseOrigin === undefined || !insideApp(self.#baseOrigin, pw.url())) {
+              if (approvedPath) throw new Error('The approved link is outside the copy.');
+              return;
+            }
+            const target = (await pw.evaluateHandle<Element>(withNames(({ name, enabled }, source: string, flags: string, path: string) => {
               const pattern = new RegExp(source, flags);
               const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')]
                 .filter((el) => enabled(el) && el.checkVisibility({ visibilityProperty: true }) && pattern.test(name(el)));
               const link = links[0];
+              if (path && (!link || link.href !== location.origin + path || link.getAttribute('href') !== path ||
+                  link.hasAttribute('onclick') || link.hasAttribute('target'))) return null;
               return links.length === 1 && link && link.origin === location.origin &&
                 !link.hasAttribute('download') ? link : null;
-            }, control.source, control.flags))).asElement();
+            }, control.source, control.flags, approvedPath ?? ''))).asElement();
+            if (approvedPath && !target) throw new Error('The approved link is no longer available.');
             if (target) await target.click({ timeout: 10_000, noWaitAfter: true });
             return;
           }
@@ -1340,7 +1346,7 @@ export class Session {
   }
 
   /** snapshot describes the page in the terms a decision is made in. */
-  async snapshot(openingButtons = false): Promise<Snapshot> {
+  async snapshot(includePlainLinks = false, openingButtons = false): Promise<Snapshot> {
     const pw = this.#page;
     // Again here and not only after a navigation, because a press that starts
     // a client side transition changes the page without one.
@@ -1357,7 +1363,7 @@ export class Session {
       }));
 
     type Interactive = Required<Pick<Snapshot, 'controls' | 'formOwners' | 'submitForms' | 'submissions' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'navigation' | 'recoveryLinks'>>;
-    const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads, enabled }, pressable: string) => {
+    const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads, enabled }, pressable: string, plainLinks: boolean) => {
       const out: string[] = [];
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
@@ -1406,7 +1412,7 @@ export class Session {
             submissions.set(name, JSON.stringify([method, 'invalid', destination]));
           }
         }
-        if (navigation.length < 32 && el instanceof HTMLAnchorElement && el.closest('nav') &&
+        if (navigation.length < 32 && el instanceof HTMLAnchorElement && (plainLinks || el.closest('nav')) &&
             !el.hasAttribute('download') && !el.hasAttribute('onclick') && !el.hasAttribute('target') &&
             el.origin === location.origin && el.href === location.origin + el.pathname &&
             el.getAttribute('href') === el.pathname && /^\/[a-z/-]{1,80}$/.test(el.pathname)) {
@@ -1478,7 +1484,7 @@ export class Session {
       }
       // From entries, because a control may be called "__proto__".
       return { controls: out, formOwners, submitForms: Object.fromEntries(submitForms), recoveryLinks: [...links.values()].filter(Boolean), submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, navigation, also: Object.fromEntries(also) };
-    }, openingButtons ? PRESSABLE + ', input[type="button"]' : PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], formOwners: [], submitForms: {}, recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], navigation: [], also: {} }));
+    }, openingButtons ? PRESSABLE + ', input[type="button"]' : PRESSABLE, includePlainLinks)).catch(unlessSilent<Interactive>({ controls: [], formOwners: [], submitForms: {}, recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], navigation: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known
