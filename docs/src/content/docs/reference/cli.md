@@ -188,8 +188,8 @@ product exists to prevent. It happens before the report is written, so a clean
 up that left something behind is in the report rather than after it.
 
 A real finding exits non zero, and so does a run that checked nothing, with a
-code of its own. One blocked task beside one that passed says what was missing
-and exits zero, so a gap in the app copy does not read as a broken change.
+code of its own. If setup blocks a task with an expectation, the default
+policy returns 9 even when another task passed. Optional skips can still exit zero.
 
 'af test' runs the checks your change needs and leaves the environment up. 'af ci' runs every check, then deletes it.
 
@@ -2552,7 +2552,8 @@ removes the app copy.
 A task is blocked when it could not be tested, for example because the browser
 crashed. Blocked does not count as a failure of your app, and it is never a pass.
 The command exits 8 when a task or a data rule fails, and 9 when nothing could be
-tested. Any other problem exits as it does in af ci.
+tested. Under the default policy, missing setup for a task with an expectation
+also exits 9. Any other problem exits as it does in af ci.
 
 If you use a control plane and your organization turned on Artifact storage,
 videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to keep

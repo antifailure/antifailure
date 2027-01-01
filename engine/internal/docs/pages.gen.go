@@ -5390,8 +5390,8 @@ check.
 | ` + "`" + `pass` + "`" + ` | Everything asked, nothing found. | 0 |
 | ` + "`" + `warn` + "`" + ` | Something is worth a look and does not stop the merge. | 0 |
 | ` + "`" + `flaky` + "`" + ` | A workflow passed only sometimes. | 0 |
-| ` + "`" + `blocked` + "`" + ` | The runner or the environment could not evaluate something. | 0, unless every workflow was |
-| ` + "`" + `unverified` + "`" + ` | A workflow ran and proved nothing either way. | 0, unless every workflow was |
+| ` + "`" + `blocked` + "`" + ` | The runner or the environment could not evaluate something. | 9 for missing required setup under the default policy |
+| ` + "`" + `unverified` + "`" + ` | A workflow ran and proved nothing either way. | 9 for missing required setup under the default policy |
 | ` + "`" + `fail` + "`" + ` | A workflow failed, an invariant did not hold, or a finding your policy puts at ` + "`" + `fail` + "`" + `. | non zero |
 
 When more than one applies, the run reports the worst: ` + "`" + `fail` + "`" + `, then ` + "`" + `flaky` + "`" + `,
@@ -5409,14 +5409,16 @@ priority.
 
 ## Blocked is not a failure
 
-` + "`" + `blocked` + "`" + ` is the one worth reading twice. It means a browser did not start, an
-environment did not come up, or an invariant could not be asked. That is a fact
-about our tooling and not about your change, so it exits zero and the comment
-says so in as many words.
+When a workflow declares ` + "`" + `expect` + "`" + `, a missing tool or an incomplete environment
+can prevent the runner from checking that expectation. With the default
+` + "`" + `policy.workflows_unverified: fail` + "`" + `, both ` + "`" + `af test` + "`" + ` and ` + "`" + `af ci` + "`" + ` exit 9 in
+that case. For example, a terminal task can pass while two iOS tasks are
+blocked because the machine lacks Xcode. The report keeps the terminal result
+and marks the run incomplete. A proven application failure still exits 8.
 
-This is deliberate. A check that failed a build because our runner could not
-start is a check people route around, and a check people route around is a
-check that stops finding anything.
+For a mixed run, ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` makes that setup gap advisory. An optional
+view or a task without expectations can still be skipped beside a passing task
+without changing the exit code.
 
 ## A whole run that verified nothing is a failure
 
@@ -11929,6 +11931,23 @@ Run it again with the same directory to finish interrupted cases. Use
 failure counts as a match. A changed observation reports the first differing
 decision. Keep the checkout with the record. The record contains file
 digests and decisions, so it cannot restore source files by itself.
+
+Use ` + "`" + `option-1` + "`" + ` through ` + "`" + `option-32` + "`" + ` for project actions. For example, bind
+one slot to an employee checking a balance and another to a customer reading
+a receipt. Offer only the actions the current person can take. Built-in
+actions have priority, then the numbered slots run in numeric order.
+The engine tries shorter paths first. Each path starts with a fresh copy.
+
+An observation can include a ` + "`" + `state` + "`" + ` object with whole numbers from 0 to
+65535. Use stable synthetic numbers for ` + "`" + `actor` + "`" + `, ` + "`" + `permission` + "`" + `, ` + "`" + `goal` + "`" + `,
+` + "`" + `personality` + "`" + `, ` + "`" + `tick` + "`" + `, ` + "`" + `pending` + "`" + `, ` + "`" + `seed` + "`" + `, ` + "`" + `response` + "`" + `, ` + "`" + `rule` + "`" + `, ` + "`" + `service` + "`" + `,
+` + "`" + `job` + "`" + ` and ` + "`" + `revision` + "`" + `. Keep the mapping with the adapter. A clock tick
+cannot go backwards. The engine compares these values on each rebuilt
+prefix, so two identical screens can lead to different checks. Leave
+customer identifiers, response bodies and credentials out of observations.
+
+In a mixed project, checks keep their declared order. If a command fails
+or lacks evidence, later checks run again even if the cache holds a pass.
 `,
 	"guides/dashboard.md": `---
 title: Watching a run
@@ -22569,8 +22588,8 @@ product exists to prevent. It happens before the report is written, so a clean
 up that left something behind is in the report rather than after it.
 
 A real finding exits non zero, and so does a run that checked nothing, with a
-code of its own. One blocked task beside one that passed says what was missing
-and exits zero, so a gap in the app copy does not read as a broken change.
+code of its own. If setup blocks a task with an expectation, the default
+policy returns 9 even when another task passed. Optional skips can still exit zero.
 
 'af test' runs the checks your change needs and leaves the environment up. 'af ci' runs every check, then deletes it.
 
@@ -24933,7 +24952,8 @@ removes the app copy.
 A task is blocked when it could not be tested, for example because the browser
 crashed. Blocked does not count as a failure of your app, and it is never a pass.
 The command exits 8 when a task or a data rule fails, and 9 when nothing could be
-tested. Any other problem exits as it does in af ci.
+tested. Under the default policy, missing setup for a task with an expectation
+also exits 9. Any other problem exits as it does in af ci.
 
 If you use a control plane and your organization turned on Artifact storage,
 videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to keep

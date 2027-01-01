@@ -43,6 +43,9 @@ type Run struct {
 	Commit      string
 	Golden      string
 	Workflows   []Workflow
+	// RequiredBlocked counts selected expectations that setup prevented
+	// the runner from checking under the project's blocking policy.
+	RequiredBlocked int `json:"requiredBlocked,omitempty"`
 	// Checks are the plain commands the manifest declared and the run executed
 	// or answered from cache. They sit beside Workflows rather than inside it
 	// because a check is judged by its exit status and not by an agent's
@@ -660,7 +663,7 @@ func (r Run) Verdict() string {
 	switch {
 	case counts[VerdictFail] > 0, r.InvariantsViolated() > 0, fail > 0:
 		return VerdictFail
-	case r.Load != nil && r.Load.Unavailable != "", r.Exploration.Incomplete():
+	case r.RequiredBlocked > 0, r.Load != nil && r.Load.Unavailable != "", r.Exploration.Incomplete():
 		return VerdictBlocked
 	case counts[VerdictFlaky] > 0:
 		return VerdictFlaky
