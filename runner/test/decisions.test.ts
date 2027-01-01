@@ -209,6 +209,7 @@ test('a legacy POST compares the route while new recordings also compare submitt
   assert.equal(moved.different, true);
   const saved = new DecisionPath();
   saved.reply('POST', url, 200, undefined, 0, [true]);
+  assert.match(saved.events[0]!, / presence [a-f0-9]{64}$/);
   const cleared = new DecisionPath(saved.events);
   cleared.reply('POST', url, 200, undefined, 0, [false]);
   assert.equal(cleared.different, true);

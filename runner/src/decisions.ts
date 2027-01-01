@@ -114,13 +114,21 @@ export class DecisionPath {
   readonly reply = (method: string, url: string, status: number, from?: string, batch = 0, filled?: readonly boolean[]): void => {
     const verb = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER';
     if (this.different || this.observed.length > 2048) return;
-    const evidence: unknown[] = [from ? route(from) : null, route(url)];
-    const legacy = filled && this.#expected ? `reply ${verb} ${status} ${fingerprint(JSON.stringify(evidence))}` : undefined;
-    if (filled) evidence.push(filled);
-    const event = `reply ${verb} ${status} ${fingerprint(JSON.stringify(evidence))}`;
+    const routes = [from ? route(from) : null, route(url)];
+    const prefix = `reply ${verb} ${status} `;
+    const routeEvent = prefix + fingerprint(JSON.stringify(routes));
+    let event = routeEvent;
+    if (filled && verb === 'POST') {
+      this.#flush();
+      const expected = this.#expected?.[this.#events.length];
+      const combined = prefix + fingerprint(JSON.stringify([...routes, filled]));
+      // Earlier runners saved either just the route or one combined digest.
+      if (expected === combined) event = combined;
+      else if (expected !== routeEvent) event += ' presence ' + fingerprint(JSON.stringify(filled));
+    }
     // Only reads started before any response in this group can commute.
     if (verb !== 'GET' || from || (status >= 300 && status < 400)) {
-      this.#note(event, legacy);
+      this.#note(event);
       return;
     }
     if (batch !== this.#batch) this.#flush();
@@ -151,8 +159,13 @@ export class DecisionPath {
   choose(action: Action, page?: Snapshot): boolean {
     let target = action.kind === 'click' ? action.control.source
       : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
+    const event = (value: string) => `${action.kind} ${action.reason ?? 'unknown'}${value ? ' ' + fingerprint(value) : ''}`;
     let previous: string | undefined;
     if ((action.kind === 'fill' || action.kind === 'check') && action.formIndex !== undefined) {
+      this.#flush();
+      if (this.#expected?.[this.#events.length] === event(target)) {
+        return this.#note('ownership-unrecorded');
+      }
       const form = Object.values(page?.submitForms ?? {}).find(entry => entry.index === action.formIndex);
       target = JSON.stringify([target, form?.owner ?? action.formIndex]);
     }
@@ -165,7 +178,6 @@ export class DecisionPath {
           : [target, page.submissions[name]]);
       }
     }
-    const event = (value: string) => `${action.kind} ${action.reason ?? 'unknown'}${value ? ' ' + fingerprint(value) : ''}`;
     return this.#note(event(target), this.#expected && previous && target !== previous ? event(previous) : undefined);
   }
 }

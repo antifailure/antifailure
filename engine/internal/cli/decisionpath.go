@@ -45,7 +45,8 @@ const digest = "[a-f0-9]{64}"
 
 var browserEvent = regexp.MustCompile("^(task " + digest + " attempt [12]|open " + digest +
 	"|reply (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|OTHER) [1-5][0-9]{2} " + digest +
-	"|option " + digest +
+	"|reply POST [1-5][0-9]{2} " + digest + " presence " + digest +
+	"|ownership-unrecorded|option " + digest +
 	"|(goal|screen|discover (click|goto|fill)) " + digest +
 	"|fill (workflow-answer|known-field|required-field) " + digest +
 	"|check (required-radio|required-option|required-box) " + digest +
@@ -391,6 +392,17 @@ func firstEvent(name string, a, b []string) string {
 			if name == "browser" {
 				if strings.HasPrefix(a[i], "screen ") && strings.HasPrefix(b[i], "screen ") {
 					return fmt.Sprintf("browser event %d: observed screen changed during exploration", i+1)
+				}
+				if b[i] == "ownership-unrecorded" {
+					return fmt.Sprintf("browser event %d: saved field has no form owner. Save new decisions on the original checkout before comparing", i+1)
+				}
+				oldRoute, _, oldPresence := strings.Cut(a[i], " presence ")
+				newRoute, _, newPresence := strings.Cut(b[i], " presence ")
+				if oldPresence && newPresence && oldRoute == newRoute {
+					return fmt.Sprintf("browser event %d: submitted field presence changed after POST (empty or nonempty in submission order)", i+1)
+				}
+				if !oldPresence && newPresence && strings.HasPrefix(a[i], "reply POST ") {
+					return fmt.Sprintf("browser event %d: older POST recording cannot separate destination and field changes. Save new decisions on the original checkout", i+1)
 				}
 				show := func(s string) string { return regexp.MustCompile(digest).ReplaceAllString(s, "[target]") }
 				if show(a[i]) != show(b[i]) {

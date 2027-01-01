@@ -178,3 +178,14 @@ func TestDecisionGoalWithBlockedService(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, report.VerdictBlocked, f.Verdict)
 }
+
+func TestSubmissionEvidenceDifference(t *testing.T) {
+	base := "reply POST 200 " + pathID("route") + " presence "
+	a := []string{"task " + pathID("task") + " attempt 1", base + pathID("filled")}
+	b := []string{a[0], base + pathID("empty")}
+	require.True(t, validBrowser(a))
+	require.Contains(t, firstEvent("browser", a, b), "submitted field presence changed")
+	b[1] = "ownership-unrecorded"
+	require.True(t, validBrowser(b))
+	require.Contains(t, firstEvent("browser", a, b), "Save new decisions")
+}
