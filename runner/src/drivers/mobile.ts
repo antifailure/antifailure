@@ -56,6 +56,8 @@ export interface MobilePlatform {
    *  not theorised: it is exactly what the first end to end run of this
    *  driver did. */
   restart(session: WebDriverSession): Promise<void>;
+  /** Positive crash evidence since launch, even if the app is already back. */
+  crashed?(session: WebDriverSession): Promise<boolean>;
   /** ended is whether the application is no longer running. Throws when the driver
    *  cannot say. Absent means nobody can. */
   ended?(session: WebDriverSession): Promise<boolean>;
@@ -360,7 +362,9 @@ async function runOneMobile(
     // A phone whose application crashed shows its home screen, so what comes of it is
     // nothing to press or an error of the driver's, and neither says crash. The driver
     // knows. One that is gone too cannot answer, and then nothing is said of the app.
-    if (launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
+    if (session && await platform.crashed?.(session).catch(() => false)) {
+      outcome = { cause: 'application-error', detail: 'The device recorded an application crash during this workflow.' };
+    } else if (launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
       && !MAY_END.test(pressed) && platform.ended && await stays(() => platform.ended!(session!).catch(() => false), [0, 1_000, 2_000, 3_000])) {
       outcome = {
         cause: 'application-error',

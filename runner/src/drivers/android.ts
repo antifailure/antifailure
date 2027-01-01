@@ -57,8 +57,14 @@ export interface AndroidTarget {
   readonly appActivity?: string;
 }
 
+async function deviceOutput(serial: string, args: string[]): Promise<string> {
+  const { stdout } = await run(adbPath(), ['-s', serial, ...args], { timeout: 3_000 });
+  return stdout;
+}
+
 /** androidPlatform is everything the shared mobile loop needs for Android. */
-export function androidPlatform(target: AndroidTarget): MobilePlatform {
+export function androidPlatform(target: AndroidTarget, read = deviceOutput): MobilePlatform {
+  const launches = new WeakMap<WebDriverSession, string>();
   return {
     surface: 'android',
 
@@ -109,11 +115,28 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
       return await session.execute('mobile: queryAppState', [{ appId: target.appPackage }]) === NOT_RUNNING;
     },
 
+    async crashed(session: WebDriverSession): Promise<boolean> {
+      const since = launches.get(session);
+      if (!since) return false;
+      // Only read am_crash from the system UID (ActivityManager).
+      // The third field identifies the process. Never report the payload.
+      const events = await read(target.serial, [
+        'logcat', '-b', 'events', '--uid=1000', '-d', '-T', since, '-v', 'raw', '-v', 'printable', 'am_crash:I', '*:S',
+      ]);
+      return events.split('\n').some((line) => {
+        const process = /^\[\d+,\d+,([^,]+),/.exec(line)?.[1];
+        return process === target.appPackage || process?.startsWith(target.appPackage + ':');
+      });
+    },
+
     async restart(session: WebDriverSession): Promise<void> {
       // Same reason as the iOS driver: a session attaches to a running app,
       // so without this the second workflow starts on the first one's screen.
       // UiAutomator2 spells the argument `appId`, not `bundleId`.
       await session.execute('mobile: terminateApp', [{ appId: target.appPackage }]);
+      // Use the device clock, not the host's. A crash during activation counts too.
+      const since = (await read(target.serial, ['shell', 'date', '+%s.%N']).catch(() => '')).trim();
+      if (/^\d+\.\d{9}$/.test(since)) launches.set(session, since);
       await session.execute('mobile: activateApp', [{ appId: target.appPackage }]);
     },
   };

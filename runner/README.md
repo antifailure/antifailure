@@ -62,7 +62,9 @@ was proved against.
 Android's code is written and unit tested against the tree UiAutomator2
 produces, and no run has driven a real application with it yet. Until one does,
 the registry marks it unavailable and a job that names it is refused by name
-instead of passing having tested nothing.
+instead of passing having tested nothing. The driver checks Android's system
+crash events since launch, so a crash counts even if the app reopens. It
+checks locally and reports the crash without copying the event text.
 
 The pseudo terminal is `@lydell/node-pty`, whose per platform binaries are
 ordinary npm packages rather than a compile step, and the terminal emulator is
