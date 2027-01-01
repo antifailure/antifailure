@@ -1015,7 +1015,7 @@ func runPhases(
 		}
 	}
 	if out.Test != nil {
-		run.Workflows = append(run.Workflows, reportWorkflows(out.Test.Results)...)
+		run.Workflows = append(run.Workflows, reportWorkflows(sharedPlatformResults(m, out.Test.Results))...)
 		// What the run noticed that belongs to no single workflow. A synthesized
 		// response nobody's window claimed is the case this exists for, and dropping
 		// it here would put the run back where it started: the fact reaching the
@@ -1178,7 +1178,7 @@ func runPhases(
 		uiResults = append(uiResults, pages.findings(ctx, e, run, m, gate, uiResults)...)
 		if out.Test != nil && held.twin != nil && pages.got != nil && inspected.err == nil {
 			out.Test.CountOpenings(m, pages.got, held.twin.Workflows)
-			run.Workflows = reportWorkflows(out.Test.Results)
+			run.Workflows = reportWorkflows(sharedPlatformResults(m, out.Test.Results))
 		}
 	}
 

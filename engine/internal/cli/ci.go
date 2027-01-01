@@ -594,6 +594,44 @@ func verificationOf(rep verify.Report) (*report.Verification, string) {
 		len(rep.Skipped), strings.Join(rep.Skipped, ", "))
 }
 
+// Platform drivers can quote an entire private screen in both the diagnostic
+// and the reproduction. Keep the original result available to local af test.
+func sharedPlatformResults(m *schema.Manifest, results []env.WorkflowResult) []env.WorkflowResult {
+	platforms := make(map[string]schema.Surface)
+	for _, w := range m.TerminalWorkflows {
+		platforms[w.Name] = schema.SurfaceTerminal
+	}
+	for _, w := range m.Workflows {
+		switch w.Surface {
+		case schema.SurfaceDesktop, schema.SurfaceIOS, schema.SurfaceAndroid:
+			platforms[w.Name] = w.Surface
+		}
+	}
+	if len(platforms) == 0 {
+		return results
+	}
+	shared := slices.Clone(results)
+	for i, r := range shared {
+		surface, ok := platforms[r.Workflow]
+		if !ok {
+			continue
+		}
+		safe := env.WorkflowResult{Workflow: r.Workflow, DurationMs: r.DurationMs, Personality: r.Personality, Usage: r.Usage}
+		safe.Outcome.Verdict = r.Outcome.Verdict
+		safe.Outcome.Cause = r.Outcome.Cause
+		switch {
+		case r.Outcome.Cause == "expectation-not-met":
+			safe.Outcome.Detail = "The " + string(surface) + " screen did not meet the declared expectation. Run this task locally to inspect the result."
+		case r.Outcome.Verdict == report.VerdictBlocked:
+			safe.Outcome.Detail = "Check the " + string(surface) + " driver, application and required controls locally."
+		case r.Outcome.Verdict != report.VerdictPass:
+			safe.Outcome.Detail = "Run the " + string(surface) + " task locally to inspect the result."
+		}
+		shared[i] = safe
+	}
+	return shared
+}
+
 // reportWorkflows carries the runner's results into the comment.
 //
 // Its own function for the same reason as verificationOf: the runner is a

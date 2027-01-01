@@ -320,7 +320,7 @@ func attachCoverage(e *Env, m *schema.Manifest, run *report.Run, since time.Time
 // results alone, because af test runs no load, exploration or cron fire of its
 // own, and it never fails the command it is part of.
 func testCoverage(e *Env, m *schema.Manifest, results []env.WorkflowResult, since time.Time) *coverage.Report {
-	run := report.Run{Workflows: reportWorkflows(results), Declared: len(m.Workflows)}
+	run := report.Run{Workflows: reportWorkflows(sharedPlatformResults(m, results)), Declared: len(m.Workflows)}
 	return buildCoverage(e, m, &run, since, "test")
 }
 

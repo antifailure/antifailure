@@ -351,6 +351,9 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 
 	// Decided above from what came back, and printed from here on without secrets.
 	rep, out = redactedTest(e, rep, out)
+	if sharedLog(e) {
+		rep.Results = sharedPlatformResults(m, rep.Results)
+	}
 	if e.Out.Format == FormatJSON {
 		if stopped != nil {
 			older := slices.ContainsFunc(out.Run.Findings, func(f report.Finding) bool { return f.Older })
