@@ -24,6 +24,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -64,7 +65,10 @@ type setupDeps struct {
 	// draft is af init, quiet, with the answers and the mode decided by the caller.
 	draft func(ctx context.Context, d setupDraft) (*initOutcome, error)
 	// missing lists the names the chain cannot supply. Nothing here reads a value.
-	missing      func(ctx context.Context) ([]env.MissingSecret, error)
+	missing func(ctx context.Context) ([]env.MissingSecret, error)
+	// usableCopy is the masked copy af up would use as antifailure.yaml is now, or
+	// nil when there is none.
+	usableCopy   func(ctx context.Context) (*provider.GoldenVersion, error)
 	randomSecret func() (string, error)
 	// writeGenerated appends one generated value to the generated file.
 	writeGenerated func(root, name, value string) error
@@ -165,6 +169,22 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 				return nil, err
 			}
 			return o.MissingSecrets(ctx)
+		},
+		usableCopy: func(ctx context.Context) (*provider.GoldenVersion, error) {
+			o, err := orch()
+			if err != nil {
+				return nil, err
+			}
+			want, err := o.GoldenIdentity()
+			if err != nil {
+				return nil, err
+			}
+			goldens, err := o.Goldens(ctx)
+			if err != nil {
+				return nil, err
+			}
+			found, _ := env.SelectGolden(goldens, want)
+			return found, nil
 		},
 		randomSecret: secrets.RandomSecret,
 		writeGenerated: func(root, name, value string) error {
@@ -435,7 +455,8 @@ func draftFacts(out *initOutcome) []string {
 }
 
 // database asks whether production is copied, and where its connection string
-// is read from. A manifest that already names a source is only checked.
+// is read from. Without production it asks for a command that makes test data. A
+// manifest that already names one of the two is only checked.
 func (r *setupRun) database(ctx context.Context) (setupOutcome, error) {
 	m := r.loadManifest()
 	if m == nil {
@@ -444,14 +465,49 @@ func (r *setupRun) database(ctx context.Context) (setupOutcome, error) {
 	if !m.HasPostgres() {
 		return setupOutcome{state: stepSkipped, detail: "no Postgres database to copy"}, nil
 	}
+	seed, seedGiven := r.answers["database.seed"]
+	seed = seedAnswer(seed)
 	if name := m.Database.SourceURLEnv; name != "" {
+		if seed != "" {
+			return setupOutcome{}, fmt.Errorf("setup: database.seed was answered, but antifailure.yaml copies the database named by %s. "+
+				"To use the command, remove database.source_url_env first", name)
+		}
 		return r.sourceValue(ctx, name, stepDone, "source "+name+" is named in antifailure.yaml")
+	}
+	if have := m.Database.Seed; have != "" {
+		if wants, err := r.wantsProduction(); err != nil {
+			return setupOutcome{}, err
+		} else if wants {
+			return setupOutcome{}, errors.New("setup: antifailure.yaml fills every copy with database.seed. " +
+				"To copy production, remove database.seed first")
+		}
+		out := setupOutcome{state: stepDone, detail: "database.seed in antifailure.yaml fills the database copy"}
+		if seed != "" && seed != have {
+			out.notes = []string{"antifailure.yaml already has a command, so the answer for database.seed was not used"}
+		}
+		return out, nil
+	}
+	if seed != "" {
+		if wants, err := r.wantsProduction(); err != nil {
+			return setupOutcome{}, err
+		} else if wants {
+			return setupOutcome{}, errors.New("setup: a database copy is made from production or by database.seed, never both. Answer one of them")
+		}
+		return r.saveSeed(seed)
 	}
 	copyIt, err := r.askSourceCopy()
 	if err != nil {
 		return setupOutcome{}, err
 	}
 	if !copyIt {
+		if !seedGiven {
+			if seed, err = r.askSeed(); err != nil {
+				return setupOutcome{}, err
+			}
+			if seed != "" {
+				return r.saveSeed(seed)
+			}
+		}
 		return setupOutcome{
 			state:  stepSkipped,
 			detail: "database.source = no, so app copies start from the schema alone",
@@ -467,14 +523,59 @@ func (r *setupRun) database(ctx context.Context) (setupOutcome, error) {
 	return r.sourceValue(ctx, name, stepOK, "database.source_url_env is "+name)
 }
 
-// askSourceCopy reads database.source. An answer for the variable name counts as
-// a yes, because it cannot mean anything else.
-func (r *setupRun) askSourceCopy() (bool, error) {
+// wantsProduction reports whether the answers ask for a copy of production. An
+// answer for the variable name counts as a yes, because it cannot mean anything
+// else.
+func (r *setupRun) wantsProduction() (bool, error) {
 	if v, ok := r.answers["database.source"]; ok {
 		return parseYesNo(v)
 	}
-	if _, named := r.answers["database.source_url_env"]; named {
-		return true, nil
+	_, named := r.answers["database.source_url_env"]
+	return named, nil
+}
+
+// askSeed asks for the command that makes test data. An empty line means none,
+// which is also the answer when nobody can be asked.
+func (r *setupRun) askSeed() (string, error) {
+	if r.opts.yes || !r.deps.interactive {
+		return "", nil
+	}
+	ans, err := r.deps.prompt("Which command creates your tables and fills them with test data? It gets DATABASE_URL. [none]")
+	return seedAnswer(ans), err
+}
+
+// seedAnswer is the command somebody gave. The question shows [none], and the one
+// before it takes a typed no, so neither word is a command.
+func seedAnswer(ans string) string {
+	ans = strings.TrimSpace(ans)
+	switch strings.ToLower(ans) {
+	case "none", "no", "n":
+		return ""
+	}
+	return ans
+}
+
+// saveSeed writes database.seed. The caller has seen that there is none yet.
+// The file is committed, so a command that holds a password is refused, and the
+// refusal does not repeat it.
+func (r *setupRun) saveSeed(seed string) (setupOutcome, error) {
+	if manifest.CommandHoldsCredential(seed) {
+		return setupOutcome{}, errors.New("setup: the command for database.seed holds a password or a key, and antifailure.yaml is committed. " +
+			"Nothing was saved. The command gets the address of the new database in DATABASE_URL. " +
+			"For anything else, name a variable, such as $SEED_TOKEN, and set it where the command runs")
+	}
+	if err := setManifestScalar(r.manifestPath(), []string{"database", "seed"}, seed); err != nil {
+		return setupOutcome{}, err
+	}
+	r.seedSaved = true
+	return setupOutcome{state: stepOK, detail: "database.seed is " + seed}, nil
+}
+
+// askSourceCopy reads database.source, or asks.
+func (r *setupRun) askSourceCopy() (bool, error) {
+	_, answered := r.answers["database.source"]
+	if wants, err := r.wantsProduction(); answered || wants || err != nil {
+		return wants, err
 	}
 	if !r.deps.interactive {
 		return false, nil
@@ -521,6 +622,9 @@ func (r *setupRun) askSourceVariable() (string, error) {
 // sourceValue checks that the chain holds the connection string for a source,
 // and reads it from a hidden prompt when there is a terminal. The value stays in
 // memory: the overlay is what every later orchestrator reads.
+//
+// A copy that is already here is enough without the value, as it is for af up: the
+// machine that pulls a shared copy never has the login for production.
 func (r *setupRun) sourceValue(ctx context.Context, name, state, detail string) (setupOutcome, error) {
 	missing, err := r.deps.missing(ctx)
 	if err != nil {
@@ -529,7 +633,19 @@ func (r *setupRun) sourceValue(ctx context.Context, name, state, detail string) 
 	if !hasMissing(missing, name) {
 		return setupOutcome{state: state, detail: detail}, nil
 	}
-	need := fmt.Sprintf("%s is not set. Set it in this shell or in .env to a read only connection string for production, then run af setup again", name)
+	here, lookErr := r.deps.usableCopy(ctx)
+	if here != nil {
+		r.copyHere = here
+		return setupOutcome{state: state, detail: fmt.Sprintf("%s has no value here, so this run uses the masked copy %s", name, copyMade(here))}, nil
+	}
+	none := "no masked copy for this project is here"
+	if lookErr != nil {
+		none = "setup could not look for a masked copy (" + lookErr.Error() + ")"
+	}
+	need := fmt.Sprintf("%s is not set, and %s. Do one of these three, then run af setup again. "+
+		"Set it in this shell or in .env to a read only connection string for production. "+
+		"Or run af golden pull, when a machine that can read production publishes its copy. "+
+		"Or remove database.source_url_env and set database.seed to a command that creates and fills the tables", name, none)
 	if !r.deps.interactive {
 		return setupOutcome{state: stepNeeds, detail: detail, needs: []string{need}}, nil
 	}
@@ -542,6 +658,11 @@ func (r *setupRun) sourceValue(ctx context.Context, name, state, detail string) 
 	}
 	r.overlay[name] = strings.TrimSpace(value)
 	return setupOutcome{state: state, detail: detail + ". You typed the value, and it is kept in memory only"}, nil
+}
+
+// copyMade names a copy and when it was made.
+func copyMade(g *provider.GoldenVersion) string {
+	return g.ID + ", made " + madeAt(g)
 }
 
 // values makes every value the application needs that can be made, and asks
@@ -677,6 +798,15 @@ func (r *setupRun) masking(ctx context.Context) (setupOutcome, error) {
 	m := r.loadManifest()
 	if !m.HasPostgres() || m.Database.SourceURLEnv == "" {
 		return setupOutcome{state: stepSkipped, detail: "no source is named, so there is no schema to write rules from"}, nil
+	}
+	if r.copyHere != nil {
+		out := setupOutcome{state: stepSkipped, detail: "the copy that is here is masked already. New rules need the value of " + m.Database.SourceURLEnv}
+		for _, key := range sortedAnswerKeys(r.answers) {
+			if strings.HasPrefix(key, "mask.") {
+				out.notes = append(out.notes, "the answer "+key+" was not used, because the columns could not be read")
+			}
+		}
+		return out, nil
 	}
 	out := setupOutcome{state: stepOK}
 	var open []maskingUndecided
@@ -836,8 +966,14 @@ func (r *setupRun) golden(ctx context.Context) (setupOutcome, error) {
 	if m != nil && !m.HasPostgres() {
 		return setupOutcome{state: stepSkipped, detail: "no database to copy"}, nil
 	}
+	if m != nil && m.Database.Seed != "" {
+		return setupOutcome{state: stepSkipped, detail: "no source is named, so af up makes the first database copy with database.seed"}, nil
+	}
 	if m == nil || m.Database.SourceURLEnv == "" {
 		return setupOutcome{state: stepSkipped, detail: "no source is named, so af up makes the first database copy from the schema"}, nil
+	}
+	if r.copyHere != nil {
+		return setupOutcome{state: stepDone, detail: copyMade(r.copyHere)}, nil
 	}
 	if s := r.stage("a golden"); s.state == StageDone {
 		return setupOutcome{state: stepDone, detail: s.detail}, nil
@@ -862,7 +998,11 @@ func (r *setupRun) environment(ctx context.Context) (setupOutcome, error) {
 		if res, err := r.deps.status(ctx); err == nil {
 			if detail, up := servicesUp(m, res); up {
 				r.alreadyUp = detail
-				return setupOutcome{state: stepDone, detail: detail}, nil
+				out := setupOutcome{state: stepDone, detail: detail}
+				if r.seedSaved {
+					out.notes = []string{"It keeps the database it has. For the test data, run af down, then af setup again"}
+				}
+				return out, nil
 			}
 		}
 	}

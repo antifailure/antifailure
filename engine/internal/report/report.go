@@ -1270,10 +1270,15 @@ const DraftedSentence = "**No antifailure.yaml in this repository.** This run us
 // EmptySourceSentence is the block that precedes the workflow table when the
 // golden held no production data. The same words the engine prints during
 // `af up`, so a reader who saw it in a terminal recognises it here.
-const EmptySourceSentence = "**This ran on an empty database.** `database.source_url_env` names " +
-	"nothing, so the migrations built the schema and no production data was copied. " +
-	"Set `database.source_url_env: PRODUCTION_DATABASE_URL` and add that secret " +
-	"to the repository."
+const EmptySourceSentence = "**This ran on an empty database.** `antifailure.yaml` names no production database " +
+	"and no seed command, so the migrations built the schema and it has no rows. " +
+	"There are three ways to get rows. " +
+	"(1) Set `database.seed` to a command that creates and fills the tables. " +
+	"(2) Set `database.source_url_env: PRODUCTION_DATABASE_URL` and add that secret " +
+	"to the repository. " +
+	"(3) On your machine, use the masked copy that a teammate publishes: set " +
+	"`database.golden.storage` and `storage_url`, name that variable without giving it a value, " +
+	"and run `af golden pull`. A CI runner needs the same pull before the check."
 
 // Marker identifies this comment so an update replaces it.
 //

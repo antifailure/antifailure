@@ -1721,6 +1721,7 @@ database:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `source_url_env` + "`" + ` | none | The name of the variable that holds a read only connection string for production. |
+| ` + "`" + `seed` + "`" + ` | none | A command that creates and fills the tables, for a project that does not copy production. Set this or ` + "`" + `source_url_env` + "`" + `, not both. |
 | ` + "`" + `golden.schedule` + "`" + ` | none | When a refresh is due, as a five field cron expression. |
 | ` + "`" + `golden.max_age` + "`" + ` | ` + "`" + `168h` + "`" + ` | How old the newest copy may be before it is refreshed. |
 | ` + "`" + `golden.retain` + "`" + ` | ` + "`" + `5` + "`" + ` | How many versions ` + "`" + `af golden gc` + "`" + ` keeps, from 1 to 100. |
@@ -1730,8 +1731,57 @@ database:
 The connection string is read on the machine that runs the refresh, and is never
 stored.
 
-With no source, a refresh makes an empty copy. Your migrations then create the
-schema.
+With neither a source nor a ` + "`" + `seed` + "`" + `, a refresh makes an empty copy. Your migrations
+then create the schema.
+
+## No production access?
+
+You can still test with rows, in one of two ways.
+
+**A teammate can read production.** They publish the masked copy, and you fetch it
+with ` + "`" + `af golden pull` + "`" + `. See
+[Share one copy with your team and CI](#share-one-copy-with-your-team-and-ci).
+Both machines need the same ` + "`" + `antifailure.yaml` + "`" + ` and ` + "`" + `masking.yaml` + "`" + `. The first says where
+the copy is stored, in ` + "`" + `golden.storage` + "`" + ` and ` + "`" + `golden.storage_url` + "`" + `. It also names the
+production variable in ` + "`" + `source_url_env` + "`" + `, and on your machine that one can stay without
+a value. ` + "`" + `af up` + "`" + ` and ` + "`" + `af setup` + "`" + ` use the copy that is there. A CI runner starts without
+one, so run ` + "`" + `af golden pull` + "`" + ` there before the check.
+
+**Nobody can, or there is no production yet.** Set ` + "`" + `database.seed` + "`" + ` to a command that
+makes test data. ` + "`" + `af setup` + "`" + ` asks for one when you answer no to copying your real
+database.
+
+` + "`" + "`" + "`" + `yaml
+database:
+  seed: npm run migrate && npm run seed
+` + "`" + "`" + "`" + `
+
+Antifailure runs the command in your repository, on the machine that makes the copy,
+with ` + "`" + `DATABASE_URL` + "`" + ` set to a new, empty database. That is before the environment runs
+your migrations, so the command has to create the tables too. Here ` + "`" + `npm run migrate` + "`" + `
+creates them, and ` + "`" + `npm run seed` + "`" + ` stands for your own script that adds rows. Install
+what the command needs first, also in CI. The rows are masked and scanned like
+production's, so use made-up addresses such as ` + "`" + `ada@example.com` + "`" + `. Keep passwords and
+keys out of the command, because ` + "`" + `antifailure.yaml` + "`" + ` is committed. ` + "`" + `af setup` + "`" + ` refuses
+to save one that it recognises.
+
+The copy is used again until the text of the command changes. After you change a
+script that it runs, run ` + "`" + `af golden refresh` + "`" + `.
+
+It has a cost. When the command runs your migrations, a copy made from your change
+already has the new migration, and there is nothing left to test. So ` + "`" + `af ci` + "`" + ` does
+not measure how long that migration takes on old rows or what it locks. It can still
+look for lost records, on a second database that the version before your change filled.
+A runner in CI often has no copy yet, so it makes one from your change every time. To
+keep the full check, restore a dump that you saved before the migration, with its
+migration history table:
+
+` + "`" + "`" + "`" + `yaml
+database:
+  seed: pg_restore --no-owner -d "$DATABASE_URL" testdata/app.dump
+` + "`" + "`" + "`" + `
+
+Test data also has the size and shape that you gave it, not production's.
 
 ## When a refresh happens
 
@@ -9304,8 +9354,11 @@ can be compared. Left unset, every runner generates its own.
 ` + "`" + `database.source_url_env` + "`" + ` chooses, such as ` + "`" + `PRODUCTION_DATABASE_URL` + "`" + `. Add a
 secret of that name and the workflow passes it automatically, because the
 action reads the manifest and exports the variable it names. Nothing in the
-workflow file changes when the name does. Without it the check runs on an
-empty database, and the report says so at the top.
+workflow file changes when the name does. When the manifest names the variable
+and the secret is missing, the check stops with ` + "`" + `AF-DB-016` + "`" + `, unless a masked
+copy for this project is already there. A new GitHub runner has none. To run
+without production, see
+[No production access?](/docs/concepts/goldens#no-production-access).
 
 ` + "`" + `STRIPE_TEST_SECRET_KEY` + "`" + ` is needed only when the manifest sets a host to
 ` + "`" + `sandbox` + "`" + ` mode. The action exports it as ` + "`" + `STRIPE_SECRET_KEY` + "`" + `, which is the name
@@ -9332,15 +9385,22 @@ and a comment naming the reason, with ` + "`" + `af init` + "`" + ` as the next 
 
 ## An empty database
 
-When ` + "`" + `database.source_url_env` + "`" + ` is unset, the report opens with this sentence:
+When the manifest sets neither ` + "`" + `database.source_url_env` + "`" + ` nor ` + "`" + `database.seed` + "`" + `, the
+report says this near the top:
 
-> This ran on an empty database. database.source_url_env names nothing, so the
-> migrations built the schema and no production data was masked or branched.
-> Set ` + "`" + `database.source_url_env: PRODUCTION_DATABASE_URL` + "`" + ` and add that secret
-> to the repository.
+> **This ran on an empty database.** ` + "`" + `antifailure.yaml` + "`" + ` names no production
+> database and no seed command, so the migrations built the schema and it has no
+> rows. There are three ways to get rows. (1) Set ` + "`" + `database.seed` + "`" + ` to a command
+> that creates and fills the tables. (2) Set
+> ` + "`" + `database.source_url_env: PRODUCTION_DATABASE_URL` + "`" + ` and add that secret to the
+> repository. (3) On your machine, use the masked copy that a teammate
+> publishes: set ` + "`" + `database.golden.storage` + "`" + ` and ` + "`" + `storage_url` + "`" + `, name that variable
+> without giving it a value, and run ` + "`" + `af golden pull` + "`" + `. A CI runner needs the same
+> pull before the check.
 
-It is rendered before the workflow table. ` + "`" + `af up` + "`" + ` prints the same sentence on a
-workstation.
+It is rendered before the workflow table. ` + "`" + `af up` + "`" + ` prints the same words on a
+workstation. [No production access?](/docs/concepts/goldens#no-production-access)
+explains the first and the third way.
 
 ## Turn the integration on
 
@@ -9535,7 +9595,8 @@ result. If the scan finds personal data, the copy is not saved. Your environment
 never see the connection string.
 
 Without this step, the environment has your tables. It has data only if you set
-` + "`" + `database.seed` + "`" + `. [Masking](/docs/concepts/masking) explains how to choose what is
+` + "`" + `database.seed` + "`" + ` or fetch a copy from a teammate. See
+[No production access?](/docs/concepts/goldens#no-production-access). [Masking](/docs/concepts/masking) explains how to choose what is
 replaced.
 
 ### 5. Start an environment
@@ -24283,6 +24344,11 @@ runs your tests.
 You can stop and run it again. It skips the steps that are already done. Secrets
 it makes for you are random and never printed. Secrets only you have, such as a
 provider key, are asked for without being shown.
+
+Without access to production, answer no and give a command that creates your
+tables and fills them with test data. It is saved as database.seed. Without a
+terminal, pass it with --answer. If production is named but has no value here,
+setup uses a masked copy that is already on this machine.
 
 --yes accepts the default for every question that has one. If a question has no
 default, or a column needs a decision about personal details, it stops and prints
