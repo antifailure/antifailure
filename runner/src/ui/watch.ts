@@ -266,10 +266,10 @@ export class Watch {
 /** placeOf is the file, line and column a line of a stack ends with, and nothing when it
  *  ends otherwise. The page writes that line and can make it as long as it likes, so only
  *  its end is read. */
-export function placeOf(thrown: string, named: (file: string) => string = same): string | undefined {
+export function placeOf(thrown: string, named: (file: string) => string = (file) => same(file.split('?')[0]!)): string | undefined {
   const end = thrown.slice(-2_000); const spot = /:\d+:\d+\)*$/.exec(end); if (!spot) return undefined;
   const before = end.slice(0, spot.index); const file = before.slice(Math.max(...[' ', '\t', '(', ')'].map((c) => before.lastIndexOf(c))) + 1);
-  return file ? `${named(file.split('?')[0]!)}${spot[0].replace(/\)+$/, '')}` : undefined;
+  return file ? `${named(file)}${spot[0].replace(/\)+$/, '')}` : undefined;
 }
 
 /** wayTo is where an error was thrown and how the code came there: the last five places
