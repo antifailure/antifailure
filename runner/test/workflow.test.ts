@@ -605,3 +605,35 @@ test('a missing Send to review action never selects Send', async () => {
     assert.equal(action.kind, 'stuck');
   }
 });
+
+test('a purpose with an explicit object follows the opening label', async () => {
+  const task = { ...review, description: 'Press Continue to confirm your order.' };
+  const action = await next(task, page({ controls: ['Continue'] }));
+  assert.equal(action.kind, 'click');
+  if (action.kind === 'click') assert.match('Continue', action.control);
+});
+
+test('a missing Continue to review your order never selects Continue', async () => {
+  const task = { ...review, description: 'Press Continue to review your order.' };
+  assert.equal((await next(task, page({ controls: ['Continue'] }))).kind, 'stuck');
+});
+
+test('a custom validated submit uses the supplied answers for its own form', async () => {
+  const task = { ...review, description: 'Press Send application.', answers: { Email: 'a@example.test' } };
+  const screen = page({
+    controls: ['Send application'], submits: ['Send application'],
+    submitForms: { 'Send application': { index: 1, skipsValidation: true } },
+    fields: [
+      { name: 'Phone', type: 'text', formIndex: 1, required: true, filled: false },
+      { name: 'Resume', type: 'file', formIndex: 1, required: true, filled: false },
+      { name: 'Email', type: 'email', formIndex: 1, required: true, filled: false },
+    ],
+  });
+  const fill = await next(task, screen);
+  assert.equal(fill.kind, 'fill');
+  if (fill.kind === 'fill') {
+    assert.equal(fill.value, 'a@example.test');
+    assert.equal(fill.formIndex, 1);
+  }
+  assert.equal((await next(task, screen, [fill])).kind, 'click');
+});

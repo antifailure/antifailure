@@ -1123,15 +1123,15 @@ export class Session {
         self.#lastStatus = response ? response.status() : undefined;
         await settled(pw);
       },
-      async fill(field: RegExp, value: string) {
+      async fill(field: RegExp, value: string, formIndex?: number) {
         await onField(pw, field, 'type', async (found, timeout) => {
           // A dropdown cannot be typed into. Its answer is the option to choose,
           // matched by value or by label.
           if (await found.evaluate((el) => el.tagName) === 'SELECT') await found.selectOption(value, { timeout });
           else await found.fill(value, { timeout });
-        });
+        }, formIndex);
       },
-      async check(field: RegExp) {
+      async check(field: RegExp, formIndex?: number) {
         // A checkbox and a radio are not filled, they are chosen, and `fill`
         // on either throws. Separated here rather than branched inside `fill`
         // because the caller already knows which it wants: a planner that
@@ -1152,7 +1152,7 @@ export class Session {
           const { value, label } = values[0]!;
           if (self.#option && !self.#option(value, label, values.every((o, i) => i === 0 || o.label !== label))) throw new Error('Saved option differs.');
           await found.selectOption({ value }, { timeout });
-        });
+        }, formIndex);
       },
       async has(field: RegExp, timeoutMs: number) {
         // Whether it is there, not whether it can be typed into yet: a form
@@ -1334,7 +1334,7 @@ export class Session {
       const out: string[] = [];
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
-      const submitForms = new Map<string, number>();
+      const submitForms = new Map<string, { index: number; skipsValidation: boolean }>();
       const navigation: { name: string; path: string }[] = [];
       const links = new Map<string, string>();
       const also = new Map<string, string[]>();
@@ -1358,7 +1358,10 @@ export class Session {
         else ambiguous.add(name);
         if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
             (el.type === 'submit' || el.type === 'image') && el.form) {
-          submitForms.set(name, Array.from(document.forms).indexOf(el.form));
+          submitForms.set(name, {
+            index: Array.from(document.forms).indexOf(el.form),
+            skipsValidation: el.formNoValidate || el.form.noValidate,
+          });
           const method = el.hasAttribute('formmethod') ? el.formMethod : el.form.method;
           const destination = el.hasAttribute('formaction') ? el.formAction : el.form.action;
           const url = URL.parse(destination, location.href);
@@ -1409,9 +1412,9 @@ export class Session {
       // than adding another word to a list that can never be finished.
       const submits: string[] = [];
       for (const el of document.querySelectorAll(
-        'button[type="submit"], input[type="submit"], form button:not([type])')) {
+        'button[type="submit"], input[type="submit"], form button:not([type]), button[form]:not([type])')) {
         const input = el as HTMLInputElement;
-        if (input.disabled) continue;
+        if (!input.form || input.matches(':disabled')) continue;
         if (typeof input.checkVisibility === 'function' && !input.checkVisibility({ visibilityProperty: true })) continue;
         const name = called(el);
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);

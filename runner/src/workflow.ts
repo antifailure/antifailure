@@ -71,12 +71,12 @@ export interface Workflow {
 
 /** One thing to do next. */
 export type Action = { readonly reason?: string } & (
-  | { readonly kind: 'fill'; readonly field: RegExp; readonly value: string; readonly why: string }
+  | { readonly kind: 'fill'; readonly field: RegExp; readonly formIndex?: number; readonly value: string; readonly why: string }
   /** check chooses a checkbox or a radio. Separate from `fill` because the
    *  browser refuses to type into either, and because the two are different
    *  decisions: typing an answer and agreeing to a term are not the same act
    *  even when they are the same element to a selector. */
-  | { readonly kind: 'check'; readonly field: RegExp; readonly why: string }
+  | { readonly kind: 'check'; readonly field: RegExp; readonly formIndex?: number; readonly why: string }
   | { readonly kind: 'click'; readonly control: RegExp; readonly linkOnly?: boolean; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
@@ -102,7 +102,8 @@ export interface Snapshot {
   readonly controls: readonly string[];
   /** Names shared by multiple visible controls in a deduplicated menu. */
   readonly recoveryLinks?: readonly string[];
-  readonly submitForms?: Readonly<Record<string, number>>;
+  /** Keep the owner even when the application handles validation. */
+  readonly submitForms?: Readonly<Record<string, { index: number; skipsValidation: boolean }>>;
   readonly ambiguous?: readonly string[];
   /** Fingerprints of the declared method and destination of visible submitters. */
   readonly submissions?: Readonly<Record<string, string>>;
@@ -288,11 +289,12 @@ export class DeterministicPlanner implements Planner {
     const quoted = instruction?.match(/^(["'])(.+?)\1(?:\s+to\s+.+)?$/i);
     const target = quoted?.[2] ?? instruction;
     let opening: Action | undefined;
+    let formIndex: number | undefined;
     if (target && history.every(action => action.kind === 'fill' || action.kind === 'check')) {
       // Keep "to" in labels like Send to review. Only strip an explicit
       // purpose clause after trying the entire unquoted label.
       const label = quoted || snapshot.controls.some(name => anchored(target).test(name))
-        ? target : target.replace(/\s+to\s+(?:start|begin|finish)\s+\w+ing\b.*$/i, '');
+        ? target : target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|confirm\s+(?:your|the|a|an)\s+\S+).*$/i, '');
       opening = goalChoice(label, snapshot, []);
       if (!opening) {
         return {
@@ -304,8 +306,14 @@ export class DeterministicPlanner implements Planner {
       const submit = snapshot.controls.find(name => anchored(label).test(name));
       if (!submit) return opening;
       const form = snapshot.submitForms?.[submit];
-      if (typeof form === 'number') {
-        snapshot = { ...snapshot, fields: snapshot.fields.filter(field => field.formIndex === form) };
+      if (form && typeof form.index === 'number') {
+        formIndex = form.index;
+        // For a draft, supply only explicit answers. Guessing would change
+        // the unfinished work the user asked to save.
+        const fields = snapshot.fields.filter(field =>
+          field.formIndex === formIndex && (!form.skipsValidation ||
+            (field.type !== 'file' && answerFor(workflow, field.name) !== undefined)));
+        snapshot = { ...snapshot, fields };
       } else if (!snapshot.submits.includes(submit)) {
         return opening;
       }
@@ -329,7 +337,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
+        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
         value: answer, reason: 'workflow-answer',
         why: `${field.name} is answered by this workflow.`,
       };
@@ -351,7 +359,7 @@ export class DeterministicPlanner implements Planner {
       if (already) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
+        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
         value: rule.pick(this.#identity), reason: 'known-field',
         why: `${field.name} is empty and this workflow needs it filled.`,
       };
@@ -369,7 +377,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
+        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
         value: this.#identity.statement, reason: 'required-field',
         why:
           `${field.name} is required and empty, and nothing here recognises what it wants. ` +
@@ -391,7 +399,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'check' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'check',
-        field: anchored(field.name),
+        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
         reason: field.type === 'radio' ? 'required-radio' : field.type.startsWith('select') ? 'required-option' : 'required-box',
         why: field.type === 'radio'
           ? `${field.name} is one option of a required choice that has not been made.`

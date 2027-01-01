@@ -1126,7 +1126,12 @@ test('discovery stops before input on a duplicate Pay label', async () => {
     site.snapshot = async () => ({ ...await read(), ambiguous: duplicate ? ['Pay'] : [] });
     let clicks = 0;
     site.click = async () => { clicks++; };
-    await pursue(goal(), site, clock, undefined, [], path);
+    const result = await pursue(goal(), site, clock, undefined, [], path);
+    if (duplicate && !path.different) {
+      assert.ok(result.blocked);
+      assert.equal(result.taken, 0);
+      assert.equal(result.explorer.reached, false);
+    }
     assert.equal(clicks, duplicate ? 0 : 1);
     return path;
   }

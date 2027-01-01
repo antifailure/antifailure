@@ -479,6 +479,10 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
         <button type="button" aria-label="Open the menu">&#9776;</button>
       </header>
       <h1>Members</h1>
+      <form><label>Email<input name="early"></label></form>
+      <form novalidate><label>Email<input name="chosen"></label></form>
+      <button form="absent">Unbound</button>
+      <form><button>Submit invitation</button></form>
       <a href="/invitations">Invitations</a>
     </body></html>`);
   });
@@ -492,6 +496,10 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
   try {
     await session.page().goto(`${baseURL}/`);
     const seen = await session.snapshot();
+    assert.deepEqual(seen.submits, ['Submit invitation']);
+    await session.page().fill(/^Email$/, 'a@example.test', 1);
+    const after = await session.snapshot();
+    assert.deepEqual(after.fields.map(field => field.filled), [false, true]);
     // Both halves, so a snapshot that offered nothing at all cannot pass.
     assert.ok(seen.controls.includes('Invitations'), `the visible link is missing from ${seen.controls.join(', ')}`);
     assert.ok(!seen.controls.includes('Open the menu'),
@@ -1753,6 +1761,7 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   t.after(() => rmSync(artifacts, { recursive: true, force: true }));
   const pickup = '<button formaction="/pickup">Choose pickup</button>';
   let choice = pickup;
+  let external = '';
   let receipt = 'Delivery: pickup';
   const posts: string[] = [];
   const server = createServer((req, res) => {
@@ -1763,7 +1772,7 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
       return;
     }
     res.end(`<form action="http://["><input type="file" name="upload" required><button>Other</button></form>
-      <form method="post" action="/checkout"><button>Add another</button>
+      ${external}<form method="post" action="/checkout"><button>Add another</button>
       <button>Apply coupon</button>${choice}<button>Place order</button><button>Cancel order</button></form>`);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -1787,6 +1796,18 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   choice = pickup + pickup.replace('<button', '<button style="visibility:hidden"');
   assert.equal((await visit(saved.path.events)).verdict, 'pass');
   assert.deepEqual(posts, ['/pickup']);
+  choice = '';
+  external = '<form method="post" id="external" action="/pickup"><button hidden>Choose pickup</button></form>' +
+    '<button form="external">Choose pickup</button>';
+  receipt = 'Still working';
+  assert.equal((await visit()).verdict, 'fail');
+  assert.deepEqual(posts, ['/pickup']);
+  receipt = 'Delivery: pickup';
+  external = '<form method="post" id="draft" action="/draft"><input type="file" name="file" required></form>' +
+    '<button form="draft" formnovalidate>Save draft</button>';
+  assert.equal((await visit(undefined, 'Press Save draft.')).verdict, 'pass');
+  assert.deepEqual(posts, ['/draft']);
+  external = '';
   const second = pickup.replace('/pickup', '/pickup2');
   for (choice of ['', pickup + second, second + pickup, pickup.replace('<button', '<button disabled')]) {
     for (const expected of [undefined, saved.path.events]) {

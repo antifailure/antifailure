@@ -191,7 +191,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"The pages were not compared with the version before this change. The version before this change would have run with other settings: x.", "../cli/cisamepages.go", `"The version before this change would have run with other settings: "`},
 		{"Pages compared with the version before this change, over the same data: 4.", "../cli/cisamepages.go", "Pages compared with the version before this change, over the same data: "},
 		{"Pages not measured, because no safe read-only page was available.", "../cli/pagecompare.go", "Pages not measured, because "},
-		{"Pages not measured, because this run includes faults, which only hit the new copy.", "../cli/checkchange.go", "this run includes faults, which only hit the new copy"},
+		{"Pages not measured, because this run includes faults, which only hit the new copy.", "../cli/phasechoices.go", "this run includes faults, which only hit the new copy"},
 		{"Pages not measured, because too little time was left (89 seconds, 90 needed).", "../cli/pagecompare.go", "too little time was left (%d seconds, %d needed)"},
 		{"load ran at the same time as the agents, so speed", "../cli/ciload.go", "load ran at the same time as the agents, "},
 		{"a model invented 2 responses outside any workflow's run, for x", "../env/test.go", "a model invented %d responses outside any workflow's run"},

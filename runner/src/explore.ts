@@ -1052,6 +1052,7 @@ export interface Surface {
 
 /** Pursuit is what driving one goal produced, before the verdict is decided. */
 export interface Pursuit {
+  readonly blocked?: string;
   readonly explorer: Explorer;
   readonly steps: readonly string[];
   readonly journey: readonly Move[];
@@ -1190,9 +1191,9 @@ export async function pursue(
     }
 
     if (move.kind === 'click' && !uniqueControl(before, anchor(move.control))) {
-      exhausted = true;
-      record('No unique control for the selected action.', before.url);
-      break;
+      const blocked = 'No unique control for the selected action.';
+      record(blocked, before.url);
+      return { explorer, steps, journey, taken: step, lastURL, blocked };
     }
     let sameAddress = false;
     if (move.kind === 'click' && surface.sameAddress) {
@@ -1423,7 +1424,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
     };
     // Not a pass, because what is behind such a page was not explored. Not a failure
     // either, because no exploration fails a build.
-    const { failed } = pursuit.explorer;
+    const failed = pursuit.blocked ?? pursuit.explorer.failed;
     if (failed) attempt = { ...attempt, cause: 'environment-incomplete', detail: failed };
   } catch (err) {
     // The same split the declared runner makes. A browser that would not open

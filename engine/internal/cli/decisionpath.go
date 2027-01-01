@@ -484,6 +484,9 @@ func (f decisionFile) difference(g decisionFile) string {
 		if a != nil && b != nil && a[1] == b[1] && a[2] != b[2] {
 			return fmt.Sprintf("%s: expected %s, got %s", b[1], a[2], b[2])
 		}
+		if strings.HasPrefix(after.Why, "the delivery command did not start") {
+			return fmt.Sprintf("delivery worker at follow-up %d did not start", i+1)
+		}
 		oldView, newView := outboxView.FindStringSubmatch(before.Why), outboxView.FindStringSubmatch(after.Why)
 		if oldView != nil && newView != nil && oldView[1] != newView[1] {
 			return fmt.Sprintf("PostgreSQL delivery view definition changed at follow-up %d", i+1)

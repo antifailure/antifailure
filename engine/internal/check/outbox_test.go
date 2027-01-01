@@ -36,6 +36,11 @@ func TestFollowOutbox(t *testing.T) {
 			got := r.Run(t.Context(), []Spec{s})[0]
 			require.Equal(t, tc.verdict, got.Verdict)
 			require.Len(t, service.argv, tc.commands)
+			if tc.commands == 0 {
+				require.Equal(t, -1, got.ExitCode)
+			} else {
+				require.Zero(t, got.ExitCode)
+			}
 			for _, args := range service.argv {
 				require.Equal(t, []string{"worker", "deliver", "37"}, args)
 			}
@@ -49,7 +54,11 @@ func TestDeliveryWorkerFailure(t *testing.T) {
 		r := Runner{Service: &fakeService{result: result}, ReadOutbox: func(context.Context) (Outbox, error) { return Outbox{Slot: 1, Pending: 1}, nil }}
 		got := r.followOutbox(t.Context(), Spec{Service: "worker", Args: []string{"--af-follow-outbox", "--af-journey-v1"}, Timeout: time.Minute})
 		require.Equal(t, VerdictFail, got.Verdict)
-		require.Equal(t, result.ExitCode, got.ExitCode)
+		if result.TimedOut {
+			require.Equal(t, -1, got.ExitCode)
+		} else {
+			require.Equal(t, result.ExitCode, got.ExitCode)
+		}
 	}
 }
 
@@ -80,4 +89,14 @@ func TestWorkerCommitBeforeError(t *testing.T) {
 		require.Contains(t, got.Timeline[1].Why, tc.counts)
 		require.Contains(t, got.Timeline[1].Why, "status 17")
 	}
+}
+
+func TestUnstartedOutboxWorkerHasNoExitStatus(t *testing.T) {
+	r := Runner{Service: &fakeService{err: ErrWorkerNotStarted}, ReadOutbox: func(context.Context) (Outbox, error) {
+		return Outbox{Slot: 1, Pending: 1}, nil
+	}}
+	got := r.followOutbox(t.Context(), Spec{Service: "worker", Args: []string{"--af-follow-outbox", "--af-journey-v1"}, Timeout: time.Minute})
+	require.Equal(t, VerdictBlocked, got.Verdict)
+	require.Equal(t, -1, got.ExitCode)
+	require.Contains(t, got.Detail, "did not start")
 }

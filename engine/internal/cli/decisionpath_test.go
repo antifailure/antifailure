@@ -278,6 +278,9 @@ func TestOutboxCountsReplay(t *testing.T) {
 	global := trace("pending=0 delivered=1 view=" + pathID("global query"))
 	require.Equal(t, "PostgreSQL delivery view definition changed at follow-up 1", scoped.difference(global))
 	before := trace("pending=0 delivered=1")
+	missing := trace("")
+	missing.Follow[0].Why = "the delivery command did not start (blocked)"
+	require.Equal(t, "delivery worker at follow-up 1 did not start", before.difference(missing))
 	for _, counts := range []string{"pending=0 delivered=0", "pending=2 delivered=1"} {
 		require.Equal(t, "PostgreSQL view at follow-up 1: expected pending=0 delivered=1, got "+counts, before.difference(trace(counts)))
 	}

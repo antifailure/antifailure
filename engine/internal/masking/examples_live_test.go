@@ -19,6 +19,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/masking"
+	afschema "github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // djangoExampleSchema is what `manage.py sqlmigrate orders 0001` prints in
@@ -73,12 +74,14 @@ func TestEveryExampleMasksASourceWithRows(t *testing.T) {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			body, err := os.ReadFile(path)
 			require.NoError(t, err)
-			var manifest struct {
-				Database struct {
-					MaskingRules string `yaml:"masking_rules"`
-				} `yaml:"database"`
-			}
+			var manifest afschema.Manifest
 			require.NoError(t, yaml.Unmarshal(body, &manifest))
+			if manifest.ChecksOnly() {
+				// Host commands have no source database to copy or mask.
+				require.Nil(t, manifest.Database)
+				return
+			}
+			require.NotNil(t, manifest.Database)
 			require.NotEmpty(t, manifest.Database.MaskingRules, "the example names no masking rules")
 			body, err = os.ReadFile(filepath.Join(dir, manifest.Database.MaskingRules))
 			require.NoError(t, err)
