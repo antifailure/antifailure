@@ -734,3 +734,13 @@ test('an unquoted expected failure can appear beside a separate quoted action', 
   const task = { ...review, expect: ['Network error "Retry"'] };
   assert.equal(newPlatformError(task, page({ text: 'Network error.\nRetry' }), page()), false);
 });
+
+test('a matching transaction can follow a past decline in payment history', () => {
+  const task = { ...review, expect: ['"Today: Payment completed"'] };
+  const text = 'Payment history\nYesterday: Payment declined\nToday: Payment completed';
+  const changed = (text: string) => newPlatformError(task, page({ text }), page());
+  assert.equal(changed(text), false);
+  assert.equal(changed(text.replace('Yesterday', 'Today')), true);
+  assert.equal(changed(text + '\nNetwork error.'), true);
+  assert.equal(changed(text.replace('Payment history', 'Checkout')), true);
+});

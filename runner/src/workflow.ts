@@ -635,9 +635,13 @@ export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Sn
   const original = new Set(opening.text.split(split).map(line => line.trim()));
   return page.text.split(split).some(line => {
     if (original.has(line.trim()) || !failureSentence(line)) return false;
-    // A payment status can be an entry in the history the user requested.
-    if (/\bpayment (failed|declined)\b/i.test(line) && workflow.expect.some(e => /\bhistory\b/i.test(e))
-        && judgeAll(workflow.expect, page.text) === 'met') return false;
+    // A history page can show a past decline alongside the requested transaction.
+    if (/\bpayment (failed|declined)\b/i.test(line)) {
+      const pastEntry = /^\s*(?:yesterday|last (?:week|month|year)|\d+ days? ago):\s*payment (failed|declined)\.?$/i.test(line.trim())
+        && /^\s*payment history\s*$/im.test(page.text);
+      if ((pastEntry || workflow.expect.some(e => /\bhistory\b/i.test(e)))
+          && judgeAll(workflow.expect, page.text) === 'met') return false;
+    }
     return !workflow.expect.some(e => {
       if (!expectsFailure(e)) return false;
       if (judge(e, line) === 'met') return true;
