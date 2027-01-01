@@ -283,7 +283,7 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 		}
 		if f.Verdict != report.VerdictFail {
 			f.Verdict = report.VerdictBlocked
-			if complete && len(r.Results) == 0 {
+			if rules, checks := run.Unevaluated(); complete && rules+checks == 0 && len(r.Results) == 0 {
 				f.Verdict = report.VerdictUnverified
 			}
 		}
