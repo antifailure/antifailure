@@ -319,7 +319,14 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			return r.finish(s, outcome{blocked: err.Error()}, start)
 		}
 	}
-	checkpoint := r.checkpoint(s, files, plan.DecisionRun)
+	if s.Service != "" && plan.RebuildFrom != "" {
+		if digest, ok := r.keyDigest(ctx, s); ok {
+			plan.RebuildFrom += ":" + digest
+		} else {
+			plan.RebuildFrom = ""
+		}
+	}
+	checkpoint := r.checkpoint(s, files, plan)
 	if checkpoint != nil && plan.retain != nil {
 		plan.retain(checkpoint)
 	}
@@ -343,7 +350,8 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		}
 		args = slices.Delete(slices.Clone(args), len(args)-2, len(args)-1)
 	}
-	resumed := 0
+	resumed, rebuilt, unverified := 0, 0, 0
+	service := s.Service != "" && checkpoint != nil
 	frontier := []branch{{}}
 	completed, started, generated, skipped, interrupted := 0, 0, 1, 0, 0
 	distinct := map[string]bool{}
@@ -355,18 +363,32 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		res.Timeline = append(res.Timeline, Step{"Stop branch", reason})
 	}
 	for len(frontier) > 0 {
+		if service && checkpoint != nil && checkpoint.changed {
+			checkpoint.clear()
+			checkpoint = nil
+			gap("the browser or an earlier check changed before service work")
+			break
+		}
 		if started+resumed >= maxJourneyPrefixes {
 			gap(fmt.Sprintf("hard limit of %d prefixes left %d branches unexplored. Split this check into smaller journeys", maxJourneyPrefixes, len(frontier)))
 			break
 		}
-		if started >= maxPrefixes || ctx.Err() != nil {
+		if started-rebuilt >= maxPrefixes || ctx.Err() != nil {
 			gap(fmt.Sprintf("budget or cancellation left %d branches unexplored", len(frontier)))
 			break
 		}
 		b := frontier[0]
 		frontier = frontier[1:]
+		verifying := service && checkpoint != nil && started < len(checkpoint.saved)
 		history, deliveries, restored := checkpoint.restore(resumed+started, b)
-		if restored {
+		if verifying && !restored {
+			checkpoint.clear()
+			checkpoint = nil
+			frontier = append([]branch{b}, frontier...)
+			gap("service path changed before the next action")
+			break
+		}
+		if restored && !service {
 			resumed++
 		} else {
 			request := s
@@ -401,13 +423,24 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				} else {
 					gap(failure.Detail)
 				}
-				if raw.timedOut {
+				if ctx.Err() != nil {
+					frontier = append([]branch{b}, frontier...)
+					break
+				}
+				if verifying {
+					checkpoint.clear()
+					checkpoint = nil
 					frontier = append([]branch{b}, frontier...)
 					break
 				}
 				continue
 			}
 			var why string
+			if verifying {
+				// Verify the current step as well as its parents. Never skip a
+				// service action: it may have changed this copy's database.
+				b.before = history
+			}
 			history, why = observe(raw.output, b)
 			if why != "" {
 				// The copy could not confirm its ancestry. Never use that
@@ -416,7 +449,18 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				checkpoint = nil
 				interrupted++
 				gap(why)
+				if verifying {
+					frontier = append([]branch{b}, frontier...)
+					break
+				}
+				if service {
+					// Inspect siblings, but never finalize a trace with a hole.
+					unverified++
+				}
 				continue
+			}
+			if verifying {
+				rebuilt++
 			}
 		}
 		current := history[len(b.path)]
@@ -482,7 +526,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				frontier = append(frontier, branch{append(slices.Clone(b.path), action), history})
 			}
 		}
-		if !restored && len(frontier) > 0 {
+		if !restored && (len(frontier) > 0 || service) {
 			checkpoint.save(resumed+started-1, b.path, history[len(b.path)], deliveries)
 		}
 	}
@@ -496,11 +540,13 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 	res.Duration = r.now().Sub(start)
 	res.Journey = &JourneyCounts{
 		Completed: completed, Actions: len(distinct), Generated: generated,
-		Started: started, Restored: resumed, Interrupted: interrupted,
-		Skipped: skipped, Pending: len(frontier),
+		Started: started - rebuilt, Rebuilt: rebuilt, Restored: resumed, Interrupted: interrupted,
+		Skipped: skipped, Pending: len(frontier) + unverified,
 	}
-	if len(frontier) > 0 {
+	if res.Journey.Pending > 0 {
 		switch {
+		case service && checkpoint == nil:
+			res.Journey.Next = "Could not verify the fresh copy. Repeat to start over."
 		case started+resumed >= maxJourneyPrefixes:
 			res.Journey.Next = "Split this journey into smaller checks. It reached the total call limit."
 		case checkpoint == nil || !checkpoint.persisted:
@@ -509,7 +555,9 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			res.Journey.Next = "Repeat the same command to continue on fresh copies."
 		}
 	}
-	res.Timeline = append(res.Timeline, Step{"Finish journey", res.Journey.Summary()})
+	total := *res.Journey
+	total.Started += rebuilt
+	res.Timeline = append(res.Timeline, Step{"Finish journey", total.Summary()})
 	return res
 }
 
@@ -520,6 +568,7 @@ type JourneyCounts struct {
 	Generated   int    `json:"generated"`
 	Started     int    `json:"started"`
 	Restored    int    `json:"restored"`
+	Rebuilt     int    `json:"rebuilt"`
 	Interrupted int    `json:"interrupted"`
 	Skipped     int    `json:"skipped"`
 	Pending     int    `json:"pending"`

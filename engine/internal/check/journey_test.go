@@ -99,6 +99,11 @@ func TestJourneyCommandFailure(t *testing.T) {
 		require.Equal(t, VerdictFail, got.Verdict)
 		require.Empty(t, got.Output)
 		require.NotContains(t, got.Detail, "private")
+		if script == "sleep 5" {
+			require.Equal(t, 1, got.Journey.Pending, "shared journey deadline expired")
+		} else {
+			require.Zero(t, got.Journey.Pending, "adapter exits are terminal")
+		}
 	}
 }
 
@@ -143,6 +148,95 @@ func TestJourneyStateAffectsReplay(t *testing.T) {
 	require.Equal(t, "ready, posts=2, retries=1, rows=1", original.summary())
 	original.State["private"] = 1
 	require.False(t, original.valid())
+}
+
+type resumeService struct {
+	calls     int
+	cancel    context.CancelFunc
+	fact      string
+	malformed bool
+}
+
+func (*resumeService) ImageDigest(context.Context, string) (string, error) { return "image", nil }
+
+func (s *resumeService) Exec(_ context.Context, _ string, argv []string, _ string, _ time.Duration) (ExecResult, error) {
+	s.calls++
+	if s.malformed && s.calls == 2 {
+		return ExecResult{Output: "invalid"}, nil
+	}
+	const root = `{"facts":["ready"],"offers":["wait","retry"]}`
+	body := root
+	if len(argv) > 2 {
+		body += `,{"facts":["` + s.fact + `"],"verdict":"pass"}`
+	}
+	if s.cancel != nil && s.calls == 3 {
+		s.cancel()
+	}
+	return ExecResult{Output: "[" + body + "]", ImageDigest: "image"}, nil
+}
+
+func TestJourneyResumeAfterFailure(t *testing.T) {
+	failure := Result{Verdict: VerdictFail, Journey: &JourneyCounts{Completed: 1}}
+	anchor := afterService("browser", failure)
+	require.NotEmpty(t, anchor)
+	require.Equal(t, anchor, afterService("browser", failure))
+	failure.Journey.Interrupted++
+	require.Empty(t, afterService("browser", failure))
+}
+
+func TestJourneyMalformedServiceSibling(t *testing.T) {
+	service := &resumeService{fact: "single", malformed: true}
+	r := Runner{Root: t.TempDir(), CacheDir: t.TempDir(), RepoID: "test", CacheKey: make([]byte, cacheKeySize), ReadCache: true, NoCache: true, Service: service}
+	plan := Plan{DecisionRun: "save", RebuildFrom: "browser"}
+	specs := []Spec{{Name: "order", Service: "web", Command: "inspect", Args: []string{"--af-journey-v1"}, Timeout: time.Minute}}
+	got := r.RunPlanned(t.Context(), specs, plan)[0]
+	require.Equal(t, VerdictBlocked, got.Verdict)
+	require.Equal(t, 3, service.calls)
+	require.Equal(t, 1, got.Journey.Pending)
+	require.Contains(t, got.Journey.Next, "start over")
+	require.Equal(t, 1, got.Journey.Completed)
+	require.Equal(t, 1, got.Journey.Interrupted)
+}
+
+func TestJourneyResumeService(t *testing.T) {
+	for _, mode := range []string{"match", "browser changed", "service changed", "missing browser"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			first := &resumeService{cancel: cancel, fact: "single"}
+			r := Runner{Root: t.TempDir(), CacheDir: t.TempDir(), RepoID: "test", CacheKey: make([]byte, cacheKeySize), ReadCache: true, NoCache: true, Service: first}
+			plan := Plan{DecisionRun: "save", RebuildFrom: "browser"}
+			specs := []Spec{{Name: "order", Service: "web", Command: "inspect", Args: []string{"--af-journey-v1"}, Timeout: time.Minute}}
+			stopped := r.RunPlanned(ctx, specs, plan)[0]
+			require.Equal(t, 1, stopped.Journey.Pending)
+			fresh := &resumeService{fact: "single"}
+			r.Service = fresh
+			switch mode {
+			case "browser changed":
+				plan.RebuildFrom = "other"
+			case "service changed":
+				fresh.fact = "duplicate"
+			case "missing browser":
+				plan.RebuildFrom = ""
+			}
+			got := r.RunPlanned(t.Context(), specs, plan)[0]
+			require.Zero(t, got.Journey.Restored)
+			switch mode {
+			case "match":
+				require.Equal(t, 3, fresh.calls)
+				require.Equal(t, 2, got.Journey.Rebuilt)
+				require.Equal(t, 1, got.Journey.Started)
+				require.Zero(t, got.Journey.Pending)
+			case "missing browser":
+				require.Zero(t, got.Journey.Rebuilt)
+				require.Equal(t, 3, got.Journey.Started)
+			default:
+				require.Equal(t, VerdictBlocked, got.Verdict)
+				require.Positive(t, got.Journey.Pending)
+				require.Less(t, fresh.calls, 3)
+			}
+		})
+	}
 }
 
 func TestJourneyResume(t *testing.T) {
@@ -265,7 +359,7 @@ func TestJourneyHardLimitDoesNotRepeatLastCall(t *testing.T) {
 	s := Spec{Name: "limit", Command: "unused", Args: []string{"--af-journey-v1"}, Inputs: []string{"input"}, Timeout: time.Minute}
 	files, err := inputFiles(root, s.Inputs)
 	require.NoError(t, err)
-	c := r.checkpoint(s, files, "")
+	c := r.checkpoint(s, files, Plan{})
 	var path []string
 	o := observation{Facts: []string{"ready"}, Offers: []string{"wait"}}
 	for i := 0; i < maxJourneyPrefixes-1; i++ {
@@ -413,9 +507,9 @@ func TestCheckpointPreservesConsumerEvidence(t *testing.T) {
 	r := Runner{CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
 	s := Spec{Name: "sink", Inputs: []string{"input"}}
 	for _, slots := range [][]uint16{nil, {}, {1, 1}, {1, 2}} {
-		c := r.checkpoint(s, nil, "")
+		c := r.checkpoint(s, nil, Plan{})
 		c.save(0, nil, observation{Facts: []string{"ready"}, Verdict: VerdictPass}, slots)
-		_, got, ok := r.checkpoint(s, nil, "").restore(0, branch{})
+		_, got, ok := r.checkpoint(s, nil, Plan{}).restore(0, branch{})
 		require.True(t, ok)
 		require.Equal(t, slots, got)
 		c.clear()
