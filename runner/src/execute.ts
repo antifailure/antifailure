@@ -862,7 +862,7 @@ async function attemptOnce(
         record(`Choose ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'check');
         break;
       case 'click':
-        await page.click(action.control);
+        await page.click(action.control, action.linkOnly);
         record(`Press ${action.control.source.replace(/[\^$]/g, '')}: ${action.why}`, 'click');
         break;
       case 'goto':
