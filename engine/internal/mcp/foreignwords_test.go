@@ -76,6 +76,13 @@ var closedWords = map[string][]string{
 	"controlplane.Environment.EnvID": {"abcd"},
 }
 
+// overItsLimit are the measured numbers that a limit is compared with. Every other number
+// is 1, the limit too, so without these no answer ever says what crossed one.
+var overItsLimit = map[string]bool{
+	"sqlload.Baseline.MeanIncrease": true, "sqlload.Result.ErrorRate": true,
+	"load.RouteResult.P95Increase": true, "load.Result.ErrorRate": true,
+}
+
 // fixedWords are the fields that have to match, or the tool refuses the call.
 var fixedWords = map[string]string{"replay.Incident.Project": "repo"}
 
@@ -146,6 +153,9 @@ func (f *filler) fill(v reflect.Value, name string) {
 		v.SetUint(1)
 	case reflect.Float32, reflect.Float64:
 		v.SetFloat(1)
+		if f.sweep%4 == 0 && overItsLimit[name] {
+			v.SetFloat(2)
+		}
 	case reflect.Pointer:
 		if f.sparse && f.depth() > 0 {
 			return

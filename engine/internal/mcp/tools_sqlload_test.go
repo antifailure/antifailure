@@ -311,6 +311,32 @@ func TestSQLWorkloadFindings_ABreachIsAFailureWhateverThePolicySaysAboutLoad(t *
 	require.Equal(t, report.VerdictFail, sqlWorkloadVerdict(out, breaches, false))
 }
 
+func TestDescribeSQLWorkload_NamesATransactionTheSameWayInEveryList(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"checkout", "SELECT id FROM \"orders\x1b[2K\u202e\"  WHERE id = $1", strings.Repeat("a", 150)} {
+		out := sqlOutcome()
+		out.MeanIncrease, out.ErrorRate = 0.2, 0.01
+		out.Result.ErrorRate = 0.05
+		out.Result.PerTransaction = []sqlload.TransactionResult{{
+			Name: name, Executed: 100, Baselines: sqlload.Baseline{MeanMs: 10, Has: true, MeanIncrease: 0.9},
+		}}
+		out.Result.PerStatement = []sqlload.StatementResult{{Transaction: name, Label: "one", Executed: 100}}
+		waits := 1
+		out.Result.LockWaits = &waits
+		out.Result.LockWaitPairs = []sqlload.LockWait{{BlockedTransaction: name, BlockingTransaction: name, Waits: 1}}
+		doc := describeSQLWorkload(out, out.Result.Breaches(out.MeanIncrease, out.ErrorRate), false)
+		require.Len(t, doc.Breaches, 2)
+		require.Equal(t, "error_rate", doc.Breaches[0].What)
+		shown := doc.ByTransaction[0].Name
+		require.Equal(t, "mean_increase on "+shown, doc.Breaches[1].What)
+		require.Equal(t, shown, doc.ByStatement[0].Transaction)
+		require.Equal(t, shown, doc.Contention.Pairs[0].BlockedTransaction)
+		require.Equal(t, shown, doc.Contention.Pairs[0].BlockingTransaction)
+		require.NotContains(t, shown, "\x1b")
+		require.NotContains(t, shown, "\u202e")
+	}
+}
+
 func TestSQLWorkloadFindings_AnInertThresholdIsReportedAsItsOwnFinding(t *testing.T) {
 	t.Parallel()
 	// A threshold in force that evaluated nothing is a different fact from a
