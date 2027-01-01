@@ -1753,6 +1753,7 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   t.after(() => rmSync(artifacts, { recursive: true, force: true }));
   const pickup = '<button formaction="/pickup">Choose pickup</button>';
   let choice = pickup;
+  let external = '';
   let receipt = 'Delivery: pickup';
   const posts: string[] = [];
   const server = createServer((req, res) => {
@@ -1763,7 +1764,7 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
       return;
     }
     res.end(`<form action="http://["><input type="file" name="upload" required><button>Other</button></form>
-      <form method="post" action="/checkout"><button>Add another</button>
+      ${external}<form method="post" action="/checkout"><button>Add another</button>
       <button>Apply coupon</button>${choice}<button>Place order</button><button>Cancel order</button></form>`);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -1787,6 +1788,14 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   choice = pickup + pickup.replace('<button', '<button style="visibility:hidden"');
   assert.equal((await visit(saved.path.events)).verdict, 'pass');
   assert.deepEqual(posts, ['/pickup']);
+  choice = '';
+  external = '<form method="post" id="external" action="/pickup"><button hidden>Choose pickup</button></form>' +
+    '<button form="external">Choose pickup</button>';
+  receipt = 'Still working';
+  assert.equal((await visit()).verdict, 'fail');
+  assert.deepEqual(posts, ['/pickup']);
+  receipt = 'Delivery: pickup';
+  external = '';
   const second = pickup.replace('/pickup', '/pickup2');
   for (choice of ['', pickup + second, second + pickup, pickup.replace('<button', '<button disabled')]) {
     for (const expected of [undefined, saved.path.events]) {

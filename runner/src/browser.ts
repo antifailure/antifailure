@@ -1386,7 +1386,7 @@ export class Session {
       // than adding another word to a list that can never be finished.
       const submits: string[] = [];
       for (const el of document.querySelectorAll(
-        'button[type="submit"], input[type="submit"], form button:not([type])')) {
+        'button[type="submit"], input[type="submit"], form button:not([type]), button[form]:not([type])')) {
         const input = el as HTMLInputElement;
         if (input.disabled) continue;
         if (typeof input.checkVisibility === 'function' && !input.checkVisibility({ visibilityProperty: true })) continue;
