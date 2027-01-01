@@ -263,3 +263,10 @@ test('a recovery link records a named click', async () => {
   path.choose(action);
   assert.match(path.events[0]!, /^click named-control [0-9a-f]{64}$/);
 });
+
+test('a later recovery link cannot replace the required opening action', async () => {
+  const failed = { ...page, controls: ['Orders'], status: 500, recoveryLinks: ['Orders'] };
+  const action = await new ActionTree().next({ ...task, description: 'Click Pay. Open Orders.' }, failed, [], rules);
+  assert.equal(action.kind, 'stuck');
+  assert.ok(action.missingControl);
+});
