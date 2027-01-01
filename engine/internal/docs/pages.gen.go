@@ -11996,10 +11996,14 @@ For a queue with two distinct events, put ` + "`" + `--af-expect-once=2` + "`" +
 before ` + "`" + `--af-journey-v1` + "`" + ` in the check arguments. The engine consumes this
 option. On each passing path it requires two saved rows and two downstream
 notifications. Report these counts in ` + "`" + `rows` + "`" + ` and ` + "`" + `posts` + "`" + ` at the last step.
-Missing counts block the check. A different count or a ` + "`" + `duplicate` + "`" + ` fact
-fails it even if the adapter says it passed. Counts alone cannot prove
-which events ran. Compare event identities inside the adapter and report
-` + "`" + `duplicate` + "`" + ` if an event ran twice. Without this option the adapter judges
+Include ` + "`" + `"rowEvents":[1,2]` + "`" + ` and ` + "`" + `"postEvents":[1,2]` + "`" + ` alongside ` + "`" + `state` + "`" + `
+in that observation. Assign synthetic slots 1 through the declared count
+at the source and preserve them across both effects. Never send real IDs.
+The engine checks each list independently. Reordering is allowed, but
+replay compares fingerprints in the observed order. A repeated slot, an
+unexpected slot or an incorrect final count fails the check. A passing
+adapter with missing counts or incomplete identity evidence is blocked.
+A blocked inspection can still prove excess effects. Without this option the adapter judges
 whether repeated effects are allowed.
 Keep the mapping with the adapter. A clock tick
 cannot go backwards. The engine compares these values on each rebuilt
