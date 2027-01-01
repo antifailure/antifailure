@@ -922,7 +922,7 @@ var Surfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS
 // schema. A lane that finishes a driver adds its surface here and flips its
 // entry in the runner's registry, and TestTheDriveableSurfacesMatchTheRunnersRegistry
 // fails if it does only one of the two.
-var DriveableSurfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS}
+var DriveableSurfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS, SurfaceAndroid}
 
 // CanDrive reports whether this build has a driver for a surface.
 func CanDrive(s Surface) bool {

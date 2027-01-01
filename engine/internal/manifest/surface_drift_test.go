@@ -46,11 +46,16 @@ func runnerRegistry(t *testing.T) map[string]bool {
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err, "the runner's driver registry is missing, so this checked nothing")
 
-	matches := registryEntry.FindAllStringSubmatch(string(raw), -1)
+	return parseRegistry(t, string(raw))
+}
+
+func parseRegistry(t *testing.T, source string) map[string]bool {
+	t.Helper()
+	matches := registryEntry.FindAllStringSubmatch(source, -1)
 	require.NotEmpty(t, matches,
-		"no registry entry parsed out of %s. The shape this reads has changed, and a "+
+		"no registry entry parsed out of the registry. The shape this reads has changed, and a "+
 			"gate that parses nothing reports agreement about an empty set, so fix the "+
-			"pattern rather than deleting this test.", path)
+			"pattern rather than deleting this test.")
 
 	out := map[string]bool{}
 	for _, m := range matches {
@@ -114,36 +119,17 @@ func TestTheDriveableSurfacesMatchTheRunnersRegistry(t *testing.T) {
 // The reading itself is checked, because the two tests above compare it
 // against DriveableSurfaces and would BOTH pass against a parse that read
 // every flag as false, or as true, or as the same value for everything.
-//
-// What is asserted here is deliberately the part that cannot go stale. An
-// earlier version named desktop as the unbuilt one, and the desktop driver
-// landed that afternoon and turned a control into a false alarm about a lane
-// that had done nothing wrong. So: web is driveable, because a build with no
-// browser driver is not a build; at least one surface is NOT driveable, which
-// is what proves the parse distinguishes the flags at all rather than
-// answering one value for everything; and android has a row, because a surface
-// the manifest can name and the registry has never heard of is refused as a
-// typo rather than as a surface waiting for its driver.
 func TestTheRegistryReadingCanSayNo(t *testing.T) {
 	t.Parallel()
-	registry := runnerRegistry(t)
-	require.Truef(t, registry["web"], "the registry says web is not driveable, which cannot be right")
-
-	var yes, no []string
-	for name, ok := range registry {
-		if ok {
-			yes = append(yes, name)
-			continue
-		}
-		no = append(no, name)
-	}
-	require.NotEmptyf(t, yes, "the parse read every surface as undriveable, so it is reading nothing")
-	require.NotEmptyf(t, no,
-		"the parse read every surface as driveable. Either every driver is finished, in which "+
-			"case delete this assertion and say so, or the parse is answering one value for "+
-			"everything and the two comparisons above are measuring nothing.")
-
-	require.Contains(t, registry, "android",
-		"android is missing from the registry, so a manifest naming it is refused as a typo "+
-			"rather than as a surface this build cannot drive yet")
+	registry := parseRegistry(t, `
+  web: {
+    surface: 'web',
+    available: true,
+  },
+  pending: {
+    surface: 'pending',
+    available: false,
+  },
+`)
+	require.Equal(t, map[string]bool{"web": true, "pending": false}, registry)
 }
