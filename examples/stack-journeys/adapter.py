@@ -166,25 +166,26 @@ def profile(db, path, config):
 
 def appointment(db, path, config):
     constraint = "unique" if config["exclusive"] else ""
-    db.execute(f"create table bookings(slot integer {constraint}, owner text)")
-    actors = ["reserve-first", "reserve-second"]
-    replies = {}
-    yield state("synthetic", "ready", offers=actors)
+    db.execute(f"create table bookings(slot integer {constraint}, owner integer)")
+    actors = [1, 2]
+    marker = "simulate-contention"
+    yield dict(state("synthetic", "ready", marker),
+               readyActors=[dict(actor=actor, permitted=True) for actor in actors])
     for action in path:
         if action == "inspect-views":
             if not config["observable"]:
-                yield state("unavailable", verdict="blocked")
+                yield state(marker, "unavailable")
                 return
-            owners = db.execute("select owner from bookings").fetchall()
-            ok = owners == [(path[0],)] and replies == {path[0]: "reserved", path[1]: "rejected"}
-            yield state("consistent" if ok else "inconsistent", verdict="pass" if ok else "fail")
+            owners = db.execute("select owner from bookings where slot=1").fetchall()
+            yield state(marker, "committed", rows=len(owners),
+                        owner=owners[0][0] if len(owners) == 1 else 0)
         else:
+            actor = int(action.removeprefix("actor-"))
+            if actor not in actors:
+                raise ValueError("unknown actor")
             with db:
-                result = db.execute("insert or ignore into bookings values(1,?)", (action,))
-            replies[action] = "reserved" if result.rowcount else "rejected"
-            remaining = [actor for actor in actors if actor not in replies]
-            yield state(replies[action], offers=remaining or ["inspect-views"],
-                        actor=actors.index(action) + 1, permission=1, goal=1)
+                result = db.execute("insert or ignore into bookings values(1,?)", (actor,))
+            yield state(marker, "accepted" if result.rowcount else "rejected", actor=actor)
 
 
 def bank(db, path, config):
