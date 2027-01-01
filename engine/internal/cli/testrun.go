@@ -337,7 +337,7 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 	if failure == nil {
 		failure = unevalFailure
 	}
-	verdict := testVerdict(rep, failure, noWorkflows)
+	verdict := testVerdict(rep, failure, noWorkflows || observedGoals(m, rep))
 	open := rep.UIFailed()
 	if verdict == nil || rep.Failed == 0 && open != nil && open.NotChecked {
 		// What af test did not look at before: the migrations, the masking, the

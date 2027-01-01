@@ -21,6 +21,7 @@ import type { Page } from './login.ts';
 
 /** What a workflow asks for. */
 export interface Workflow {
+  readonly control?: string;
   readonly name: string;
   readonly description: string;
   readonly persona?: string;
@@ -510,6 +511,15 @@ export function answerFor(workflow: Workflow, field: string): string | undefined
 }
 
 /** anchored turns an accessible name into a pattern that matches it exactly. */
+/** Resolve a declared alternative on this launch. Never fall back to a
+ *  generic submit action when the requested control is missing or ambiguous. */
+export function goalChoice(label: string, page: Snapshot, history: readonly Action[]): Action | undefined {
+  if (history.length) return { kind: 'done', why: 'Observed the result of the approved choice.' };
+  const control = anchored(label);
+  if (page.controls.filter(name => control.test(name)).length !== 1) return undefined;
+  return { kind: 'click', control, why: 'The opening screen offers the approved choice.' };
+}
+
 export function anchored(name: string): RegExp {
   return new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
 }

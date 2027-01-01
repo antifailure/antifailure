@@ -50,6 +50,7 @@ export interface TerminalScreen {
 /** A terminal workflow: a program to run, what to type at it, and the words its
  *  output must show for the workflow to have passed. */
 export interface TerminalWorkflow {
+  readonly control?: string;
   readonly name: string;
   readonly command: string;
   readonly args?: readonly string[];
@@ -79,6 +80,7 @@ export interface TerminalWorkflow {
 
 /** What one terminal run needs. */
 export interface TerminalJob {
+  readonly path?: import('../decisions.ts').DecisionPath;
   readonly workflows: readonly TerminalWorkflow[];
   readonly cwd?: string;
   readonly live?: LiveSink;
@@ -209,6 +211,7 @@ export async function runTerminal(job: TerminalJob): Promise<WorkflowResult[]> {
   }
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
+    if (job.path && !job.path.platform('terminal', workflow.name, workflow.control, workflow.command, workflow.args, workflow.input, workflow.screen, workflow.expect, workflow.never)) break;
     results.push(await runOneTerminal(workflow, job, sink));
   }
   return results;
@@ -240,9 +243,10 @@ async function runOneTerminal(
 
   const cwd = workflow.cwd ?? job.cwd;
   const outcome = workflow.screen
-    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, job.hide)
+    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, job.hide, job.path)
     : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record, job.hide);
 
+  job.path?.platform('terminal', outcome.cause, outcome.output);
   const attempt: Attempt = {
     cause: outcome.cause,
     detail: outcome.detail,
@@ -535,6 +539,23 @@ function driveThroughAPipe(
  * is a completed workflow, not an exhausted budget: the budget is only spent
  * when the clock runs out with keys still to send. Reporting a TUI as blocked
  * for failing to exit would make every honest pass unreachable. */
+export function menuKey(opening: string, control: string): string | undefined {
+  const keys = new Set<string>();
+  let selected: string | undefined;
+  for (const line of opening.split('\n')) {
+    const match = /^([1-9])\. (.+)$/.exec(line.trim());
+    if (!match) continue;
+    const key = match[1]!;
+    if (keys.has(key)) return undefined;
+    keys.add(key);
+    if (match[2] === control) {
+      if (selected) return undefined;
+      selected = key;
+    }
+  }
+  return selected;
+}
+
 async function driveOnAScreen(
   workflow: TerminalWorkflow,
   size: TerminalScreen,
@@ -544,6 +565,7 @@ async function driveOnAScreen(
   desc: { id: string; workflow: string; surface: 'terminal' },
   record: (text: string, action?: string) => void,
   hide: (text: string) => string = plain,
+  path?: TerminalJob['path'],
 ): Promise<Outcome> {
   const budgetMs = workflow.maxMs ?? DEFAULT_MAX_MS;
   const deadline = Date.now() + budgetMs;
@@ -878,7 +900,10 @@ async function driveOnAScreen(
   capture();
 
   let ranOutOfTime = false;
-  for (const entry of workflow.input ?? []) {
+  let stepsSent = false;
+  const key = workflow.control ? menuKey(screen.screen(), workflow.control) : undefined;
+  const input = workflow.control ? (key ? [key] : []) : workflow.input ?? [];
+  for (const entry of input) {
     if (Date.now() >= deadline) {
       ranOutOfTime = true;
       break;
@@ -891,6 +916,7 @@ async function driveOnAScreen(
       record(`The program exited before ${describeEntry(entry).toLowerCase()}`, 'note');
       break;
     }
+    if (path && !path.platform('terminal', screen.screen(), entry)) break;
     record(describeEntry(entry), 'input');
     // The cursor key encoding is read again for every key, because the program
     // decides it and decides it while it is starting: reading it once before
@@ -899,6 +925,7 @@ async function driveOnAScreen(
     // and encodes a key event for the program itself; see win32KeyPress.
     const sentAt = Date.now();
     child.write(encodeKeys(entry, screen.cursorKeys(), screen.keyProtocol()));
+    stepsSent = true;
     await settle(sentAt, KEY_RESPONSE_MS);
     capture();
   }
@@ -943,6 +970,15 @@ async function driveOnAScreen(
   tail.close();
   screen.dispose();
 
+  if (path?.different) {
+    return { cause: 'runner-failure', detail: 'The recorded screen changed before the next key.', output: transcript };
+  }
+  if (workflow.control && (!key || ranOutOfTime || !stepsSent)) {
+    return { cause: 'environment-incomplete', detail: 'Could not select a unique approved menu entry.', output: transcript };
+  }
+  if (workflow.control && !workflow.expect.length) {
+    return { cause: 'page-unreadable', detail: 'Observed a menu result without a required expectation.', output: transcript };
+  }
   const drew = size.rows + ' by ' + size.cols;
   // A forbidden string on any screen the program drew, or in any byte it wrote,
   // is a failure whatever else is true, including a budget that ran out: what

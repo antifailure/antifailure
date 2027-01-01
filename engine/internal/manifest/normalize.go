@@ -135,6 +135,7 @@ func normalize(m *schema.Manifest, root string) {
 	normalizeEgress(m)
 	normalizePersonas(m)
 	normalizeAuth(m)
+	normalizePlatformGoals(m)
 	normalizeWorkflows(m)
 	normalizeTerminalWorkflows(m)
 	normalizeDesktop(m)
@@ -513,6 +514,28 @@ func normalizeDesktop(m *schema.Manifest) {
 		return
 	}
 	m.Desktop.Process = strings.TrimSuffix(filepath.Base(m.Desktop.Application), ".app")
+}
+
+// Compile before selection so preview, feature matching and execution use
+// the same names. Consume the declarations once to keep normalization idempotent.
+func normalizePlatformGoals(m *schema.Manifest) {
+	for _, goal := range m.PlatformGoals {
+		if goal.Expect == nil {
+			goal.Expect = []string{}
+		}
+		description := "Find and select the control " + goal.Control
+		if goal.Surface == schema.SurfaceTerminal {
+			m.TerminalWorkflows = append(m.TerminalWorkflows, schema.TerminalWorkflow{
+				Name: goal.Name, Description: description, Command: goal.Command, Screen: &schema.TerminalScreen{},
+				Control: goal.Control, Expect: goal.Expect,
+			})
+		} else {
+			m.Workflows = append(m.Workflows, schema.Workflow{
+				Name: goal.Name, Description: description, Surface: goal.Surface, Control: goal.Control, Expect: goal.Expect,
+			})
+		}
+	}
+	m.PlatformGoals = nil
 }
 
 func normalizeWorkflows(m *schema.Manifest) {

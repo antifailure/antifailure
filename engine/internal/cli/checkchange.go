@@ -458,7 +458,7 @@ func runPhases(
 	// whole is a run that answers for the change. A run of named workflows does
 	// not, so nothing that judges the whole of it is asked.
 	whole := len(plan.Only) == 0
-	if plan.App && (whole || opts.decisions != nil && len(m.Workflows) == 0) {
+	if plan.App && (whole || opts.decisions != nil && len(m.Workflows)+len(m.TerminalWorkflows) == 0) {
 		run.Exploration = declaredExploration(m)
 	}
 	switch {
@@ -614,7 +614,7 @@ func runPhases(
 		run.Findings = append(run.Findings, egressResults...)
 		// A run that was asked for no workflow has not failed to run one.
 		var unverified *report.Finding
-		if opts.throwaway || (plan.App && !m.ChecksOnly()) {
+		if (opts.throwaway || (plan.App && !m.ChecksOnly())) && !observedGoals(m, out.Test) {
 			unverified = workflowsUnverifiedFinding(*run, gate)
 			if out.failedMigration && unverified != nil {
 				unverified.Title = "The migration stopped the app before any task ran."
@@ -920,7 +920,7 @@ func runPhases(
 	// observe those writes instead of blessing earlier data.
 	var asked *env.InvariantsBefore
 	if work.explore {
-		if opts.decisions != nil && len(m.Workflows) == 0 && len(m.Invariants) > 0 {
+		if opts.decisions != nil && len(m.Workflows)+len(m.TerminalWorkflows) == 0 && len(m.Invariants) > 0 {
 			asked = o.AskBeforeWorkflows(ctx)
 		}
 		_ = rec.Run("explore", func() error {

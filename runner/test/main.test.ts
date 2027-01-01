@@ -294,7 +294,7 @@ for (const surface of ['ios', 'android'] as const) {
     t.after(() => rmSync(empty, { recursive: true, force: true }));
     const names = ['sign in', 'place order'];
     const { code, stdout, stderr } = await runMain({
-      surface, base_url: 'http://unused.invalid', personas: [],
+      surface, decisions: {}, base_url: 'http://unused.invalid', personas: [],
       mobile: { id: 'dev.antifailure.probe' },
       workflows: names.map(name => ({ name, description: name, expect: ['Done'] })),
     }, { ...process.env, PATH: empty, ANDROID_HOME: empty });
@@ -304,6 +304,7 @@ for (const surface of ['ios', 'android'] as const) {
     assert.ok(!stdout.includes(empty));
     const out = JSON.parse(stdout);
     assert.equal(out.blocked, 2);
+    assert.equal(out.pathEvents.length, 2);
     assert.equal(out.failed, 0);
     assert.equal(out.passed, 0);
     assert.equal(out.results.length, 2);
@@ -416,4 +417,38 @@ test('the addresses that a page check was shown go to the private pipe', { timeo
     const seen = told.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as unknown);
     assert.deepEqual(seen, [{ seen: { persona: 'buyer', path: '/api/receipts/88', data: true } }]);
   } finally { server.closeAllConnections(); server.close(); }
+});
+
+test('terminal decisions detect private output changes on replay', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'af-terminal-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'receipt');
+  const run = async (receipt: string, expected?: string[]) => {
+    writeFileSync(file, receipt);
+    const { code, stdout, stderr } = await runMain({
+      surface: 'terminal', base_url: 'http://unused.invalid', personas: [], workflows: [],
+      decisions: { expected },
+      terminal: [{ name: 'private task', command: process.execPath,
+        args: ['-e', 'console.log("Received", require("fs").readFileSync(process.argv[1], "utf8"))', file], expect: ['"Received"'] }],
+    });
+    assert.equal(code, 0, stderr);
+    return JSON.parse(stdout).pathEvents as string[];
+  };
+  const saved = await run('private receipt');
+  assert.equal(saved.length, 2);
+  assert.doesNotMatch(JSON.stringify(saved), /private/);
+  assert.deepEqual(await run('private receipt', saved), saved);
+  const changed = await run('different receipt', saved);
+  assert.equal(changed[0], saved[0]);
+  assert.notEqual(changed[1], saved[1]);
+});
+
+test('terminal discovery resolves only unique visible choices', async () => {
+  const { menuKey } = await import('../src/drivers/terminal.ts');
+  const menu = 'Reader\n7. Contents\n3. Next page';
+  assert.equal(menuKey(menu, 'Next page'), '3');
+  assert.equal(menuKey(menu, 'Contents'), '7');
+  assert.equal(menuKey(menu, 'Unknown'), undefined);
+  assert.equal(menuKey(menu + '\n4. Next page', 'Next page'), undefined);
+  assert.equal(menuKey(menu + '\n3. Delete', 'Next page'), undefined);
 });

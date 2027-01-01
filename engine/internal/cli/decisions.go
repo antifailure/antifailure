@@ -225,3 +225,24 @@ func (t runTree) explainOrder(results []env.WorkflowResult) {
 		}
 	}
 }
+
+// An observed goal without a declared assertion is advisory. A missing
+// driver, interrupted observation or unrelated task still needs a verdict.
+func observedGoals(m *schema.Manifest, r *env.TestReport) bool {
+	if r == nil || len(r.Results) == 0 {
+		return false
+	}
+	goals := map[string]bool{}
+	for _, w := range m.Workflows {
+		goals[w.Name] = w.Control != "" && len(w.Expect) == 0
+	}
+	for _, w := range m.TerminalWorkflows {
+		goals[w.Name] = w.Control != "" && len(w.Expect) == 0
+	}
+	for _, result := range r.Results {
+		if !goals[result.Workflow] || result.Outcome.Verdict != report.VerdictUnverified || result.Outcome.Cause != "page-unreadable" {
+			return false
+		}
+	}
+	return true
+}

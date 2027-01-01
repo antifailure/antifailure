@@ -515,7 +515,8 @@ type jobDocument struct {
 }
 
 type workflowDoc struct {
-	Alternatives   bool `json:"alternatives,omitempty"`
+	Control        string `json:"control,omitempty"`
+	Alternatives   bool   `json:"alternatives,omitempty"`
 	defaultPersona bool
 	// surface is unexported and never marshalled. The runner dispatches ONE
 	// driver per run from the job document's own `surface`, so a per workflow
@@ -552,6 +553,7 @@ type workflowDoc struct {
 // the program prints rather than draws, and that selects a pipe over a pseudo
 // terminal.
 type terminalDoc struct {
+	Control string   `json:"control,omitempty"`
 	Name    string   `json:"name"`
 	Command string   `json:"command"`
 	Args    []string `json:"args,omitempty"`
@@ -1385,7 +1387,8 @@ func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
 			continue
 		}
 		doc := workflowDoc{
-			Name: w.Name, Description: w.Description, Persona: w.Persona,
+			Control: w.Control,
+			Name:    w.Name, Description: w.Description, Persona: w.Persona,
 			defaultPersona: w.Persona != "" && !o.opts.Manifest.AskedForPersona(w),
 			OpenOnly:       w.OpensStartPage(),
 			Personas:       w.Personas, Expect: w.Expect, StartPath: w.StartPath,
@@ -1424,7 +1427,8 @@ func (o *Orchestrator) terminalDocs(only []string) []terminalDoc {
 			continue
 		}
 		doc := terminalDoc{
-			Name: w.Name, Command: w.Command, Args: w.Args,
+			Control: w.Control,
+			Name:    w.Name, Command: w.Command, Args: w.Args,
 			Input: w.Input, Expect: w.Expect, Never: w.Never,
 			Cwd: o.opts.Root,
 		}

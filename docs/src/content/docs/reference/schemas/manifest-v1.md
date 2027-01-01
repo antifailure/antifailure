@@ -33,6 +33,7 @@ This page is generated from `schemas/manifest.v1.json`. Edit the schema, then ru
 | `name` | string | no | A short name for this application, used in environment hostnames and in the control plane. Defaults to the repository directory name. Max length 40, matches `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`. |
 | `oracle` | [Oracle](#oracle) | no | Deploy a baseline version alongside the candidate, send both the same requests, and report every difference in what came back and in what ended up in the database. |
 | `personas` | list of [Persona](#persona) | no | The accounts agents log in as. Each is created or reconciled in the golden by the authentication adapter, so a persona is a real user of the application rather than a bypass. Max items 50. |
+| `platform_goals` | list of object | no | Open each approved control on its own launch. The driver discovers its button or numbered menu key from the opening screen. Supply a command only for terminal goals. An expectation makes the result required. Max items 32. |
 | `policy` | [Policy](#policy) | no | What each class of finding does to the pull request check. |
 | `runtime` | [Runtime](#runtime) | no | Where and how long the environment runs. |
 | `security` | [Security](#security) | no | Fixtures the dynamic security suite needs and the engine cannot infer from a diff. |

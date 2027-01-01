@@ -47,14 +47,14 @@ const digest = "[a-f0-9]{64}"
 var browserEvent = regexp.MustCompile("^(task " + digest + " attempt [12]|open " + digest +
 	"|reply (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|OTHER) [1-5][0-9]{2} " + digest +
 	"|option " + digest +
-	"|(goal|screen|discover (click|goto|fill)) " + digest +
+	"|(platform|goal|screen|discover (click|goto|fill)) " + digest +
 	"|fill (workflow-answer|known-field|required-field) " + digest +
 	"|check (required-radio|required-option|required-box) " + digest +
 	"|click (submit-form|named-control|progress-control|retry) " + digest +
 	"|done expectation-met|stuck (no-control|server-error|unchanged-form))$")
 
 func validBrowser(events []string) bool {
-	return len(events) > 0 && len(events) <= 2048 && (strings.HasPrefix(events[0], "task ") || strings.HasPrefix(events[0], "goal ")) &&
+	return len(events) > 0 && len(events) <= 2048 && (strings.HasPrefix(events[0], "task ") || strings.HasPrefix(events[0], "goal ") || strings.HasPrefix(events[0], "platform ")) &&
 		!slices.ContainsFunc(events, func(s string) bool { return !browserEvent.MatchString(s) })
 }
 
@@ -195,7 +195,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	if m.ChecksOnly() || out.Run.Exploration != nil && got.Verdict == report.VerdictUnverified {
 		return ciExit(out.Run)
 	}
-	if err := testVerdict(out.Test, nil, false); err != nil {
+	if err := testVerdict(out.Test, nil, observedGoals(m, out.Test)); err != nil {
 		return err
 	}
 	return ciExit(out.Run)
@@ -232,22 +232,27 @@ func decisionPlan(m *schema.Manifest, opts CheckOptions) (checkPlan, error) {
 	}) {
 		return p, fmt.Errorf("set egress to block by default and use only blocked or mocked services")
 	}
-	if len(m.TerminalWorkflows) > 0 || len(m.Workflows) > 32 || m.Diversity != nil {
-		return p, fmt.Errorf("use at most 32 browser tasks without terminal tasks or agent diversity")
+	if len(m.TerminalWorkflows)+len(m.Workflows) > 32 || m.Diversity != nil {
+		return p, fmt.Errorf("use at most 32 tasks without agent diversity")
 	}
 	var names []string
+	for _, w := range m.TerminalWorkflows {
+		if p.Feature == "" || env.InFeature(w.Name, p.Feature) {
+			names = append(names, w.Name)
+		}
+	}
 	for _, w := range m.Workflows {
 		if p.Feature != "" && !env.InFeature(w.Name, p.Feature) {
 			continue
 		}
-		if w.Surface != schema.SurfaceWeb || w.Budget != nil && w.Budget.Steps > 64 {
-			return p, fmt.Errorf("use browser tasks of at most 64 steps")
+		if w.Budget != nil && w.Budget.Steps > 64 {
+			return p, fmt.Errorf("use tasks of at most 64 steps")
 		}
 		names = append(names, w.Name)
 	}
 	if len(names) == 0 {
 		if len(m.Workflows) != 0 || p.Feature != "" || m.Explore == nil || !m.Explore.Enabled || len(m.Explore.Goals) == 0 || len(m.Explore.Goals) > 32 {
-			return p, fmt.Errorf("no browser tasks in this scope or unsupported number of exploration goals")
+			return p, fmt.Errorf("no tasks in this scope or unsupported number of exploration goals")
 		}
 		for _, goal := range m.Explore.Goals {
 			if goal.Budget != nil && goal.Budget.Steps > 64 {
@@ -451,6 +456,9 @@ func firstEvent(name string, a, b []string) string {
 	for i := range min(len(a), len(b)) {
 		if a[i] != b[i] {
 			if name == "browser" {
+				if strings.HasPrefix(b[i], "platform ") || strings.HasPrefix(a[i], "platform ") {
+					return fmt.Sprintf("platform event %d: task, screen or choice changed", i+1)
+				}
 				if strings.HasPrefix(a[i], "screen ") && strings.HasPrefix(b[i], "screen ") {
 					return fmt.Sprintf("browser event %d: observed screen changed during exploration", i+1)
 				}

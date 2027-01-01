@@ -34,7 +34,7 @@
 
 import {
   DeterministicPlanner, freshIdentity,
-  type Action, type Planner, type Snapshot, type Workflow,
+  goalChoice, type Action, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
 import { finalJudgement, stepsExhausted, unlessLost, type WorkflowResult } from '../execute.ts';
 import { classify, failingAttempt, type Attempt, type Cause } from '../verdict.ts';
@@ -74,6 +74,7 @@ export type DesktopApp =
  * workflows were given AF_BASE_URL for, and the answer here is the same one.
  */
 export interface DesktopJob {
+  readonly path?: import('../decisions.ts').DecisionPath;
   readonly app: DesktopApp;
   readonly workflows: readonly Workflow[];
   /** baseURL is the address of the environment this run is rehearsing. An
@@ -175,6 +176,7 @@ export async function runDesktop(job: DesktopJob): Promise<WorkflowResult[]> {
   }
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
+    if (job.path?.different) break;
     results.push(await runOneDesktop(job, workflow, sink));
   }
   return results;
@@ -203,6 +205,10 @@ async function runOneDesktop(
     let surface: AxSurface | undefined;
     try {
       sink.agent(desc, 'connecting');
+      if (job.path && !job.path.platform('desktop', workflow.name, attempt, workflow.control, workflow.expect)) {
+        attempts.push({ cause: 'runner-failure', detail: 'The recorded task changed before launch.', durationMs: 0 });
+        break;
+      }
       surface = await (job.open ?? openFor)(withEnvironmentAddress(job.app, job.baseURL));
       sink.agent(desc, 'live');
       const result = await attemptOnce(job, workflow, surface, attempt, taken, (text, url, action) =>
@@ -211,7 +217,7 @@ async function runOneDesktop(
       steps.length = 0;
       steps.push(...taken);
       if (failingSteps === undefined && failingAttempt(attempts) === attempts.length - 1) failingSteps = [...taken];
-      if (result.cause === 'succeeded') break;
+      if (workflow.control || job.path || result.cause === 'succeeded') break;
     } catch (err) {
       // What reaches here is the runner's own failure or the environment's,
       // unless the application is what went away. A change that crashed it was
@@ -301,12 +307,22 @@ async function attemptOnce(
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
   for (let step = 0; step < limit; step++) {
-    const action = await planner.next(workflow, snapshot, history);
+    if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
+    const action = workflow.control
+      ? goalChoice(workflow.control, snapshot, history)
+      : await planner.next(workflow, snapshot, history);
+    if (!action) {
+      job.path?.platform('desktop', snapshot.controls, 'unavailable');
+      return { cause: 'environment-incomplete', detail: 'No unique approved control on the opening screen.' };
+    }
+    if (job.path && !job.path.platformStep('desktop', snapshot, action) && action.kind !== 'done' && action.kind !== 'stuck') {
+      return { cause: 'runner-failure', detail: 'The screen or choice changed before the next action.' };
+    }
     history.push(action);
 
     switch (action.kind) {
       case 'done':
-        if (!planner.read) return { cause: 'succeeded', detail: action.why };
+        if (!workflow.control && !planner.read) return { cause: 'succeeded', detail: action.why };
         return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
       case 'stuck': {
         // Not yet a verdict. A planner that finds nothing to press may be

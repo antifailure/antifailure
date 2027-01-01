@@ -166,7 +166,7 @@ async function main(): Promise<number> {
     process.stderr.write('af-runner: received a saved report, not a job. Send the original job to run the checks again.\n');
     return 2;
   }
-  if (doc.decisions && !doc.gate) {
+  if (doc.decisions && !doc.gate && (!doc.surface || doc.surface === 'web')) {
     process.stderr.write('Decision runs need the local network gate.\n');
     return 2;
   }
@@ -305,6 +305,7 @@ async function main(): Promise<number> {
   const terminalWorkflows = doc.terminal ?? [];
   if (terminalWorkflows.length > 0) {
     results = await runTerminal({
+      ...(path ? { path } : {}),
       workflows: terminalWorkflows,
       live,
       hide: (text) => hideSecrets(text, known),
@@ -331,6 +332,7 @@ async function main(): Promise<number> {
     // command keeps both sets of results instead of the later one erasing the
     // earlier.
     results = [...results, ...await runDesktop({
+      ...(path ? { path } : {}),
       app: doc.desktop,
       // Where the environment is, for an application that talks to one. The
       // terminal branch above sends the same address for the same reason.
@@ -370,12 +372,14 @@ async function main(): Promise<number> {
       process.stderr.write(`af-runner: ${platform}\n`);
       for (const workflow of workflows) {
         live.agent({ id: workflow.name, workflow: workflow.name, surface }, 'pending');
+        path?.platform(surface, workflow.name, 'unavailable');
         results.push(blockedMobile(surface, workflow, live, {
           cause: 'environment-incomplete', detail: platform, durationMs: 0,
         }));
       }
     } else {
       results.push(...await runMobile({
+        ...(path ? { path } : {}),
         platform, workflows,
         serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
         artifacts: doc.artifacts,

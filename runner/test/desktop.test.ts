@@ -1045,3 +1045,31 @@ test('a flaky desktop workflow reports the steps of the attempt that failed', as
   assert.ok(r.steps.some((s) => /Sign in/.test(s)),
     `the steps are not the failing attempt's: ${JSON.stringify(r.steps)}`);
 });
+
+test('approved desktop goals reopen the menu and compare the chosen result', async () => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const run = async (receipt: string, expected?: readonly string[]) => {
+    const path = new DecisionPath(expected);
+    const surfaces = ['Saved', receipt].map(text => scripted([
+      screen({ controls: ['Save', 'Cancel'] }), screen({ text }),
+    ]));
+    let opened = 0;
+    const results = await runDesktop({
+      path, app: { kind: 'electron', executablePath: 'unused' },
+      open: async () => surfaces[opened++]!,
+      workflows: ['Save', 'Cancel'].map((control, i) => ({
+        name: control, description: 'Choose an approved option', control,
+        expect: [i ? '"Cancelled"' : '"Saved"'],
+      })),
+    });
+    assert.deepEqual(surfaces.map(s => s.acted), [['click ^Save$'], ['click ^Cancel$']]);
+    assert.doesNotMatch(JSON.stringify(path.events), /Save|Cancel|private/);
+    return { events: path.events, verdicts: results.map(r => r.outcome.verdict) };
+  };
+  const good = await run('Cancelled');
+  assert.deepEqual(good.verdicts, ['pass', 'pass']);
+  assert.deepEqual(await run('Cancelled', good.events), good);
+  const broken = await run('private error', good.events);
+  assert.deepEqual(broken.verdicts, ['pass', 'fail']);
+  assert.notDeepEqual(broken.events, good.events);
+});

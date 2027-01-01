@@ -30,6 +30,7 @@ what it deliberately does not cover.
 | `egress` | block | What the environment may reach. |
 | `personas` | list | Users the agents sign in as. |
 | `workflows` | list | What the agents do. |
+| `platform_goals` | list | Approved controls to discover on separate launches. |
 | `terminal_workflows` | list | What the agents do at a command line. |
 | `checks` | list | Plain commands, such as a unit suite, a type checker or a linter, whose exit status counts toward the verdict. A project with only checks brings no environment up. |
 | `desktop` | block | The application the workflows driving the desktop surface are driven in. |
@@ -312,6 +313,47 @@ rather than resolved to whichever was seen first.
 A service receives what it declares and nothing else. The engine's own
 environment is not passed through, or a preview would inherit whatever is
 exported on the laptop that started it.
+
+## `platform_goals`
+
+Name up to 32 visible choices to discover on the opening screen. Each
+entry supplies a unique task `name`, a `surface` and a `control` label.
+The preview includes them with the tasks. Use a separate name for each
+alternative so you can run it with `--only`.
+
+```yaml
+platform_goals:
+  - name: reader-contents
+    surface: terminal
+    command: ./reader
+    control: Contents
+    expect: ['"Chapter list"']
+  - name: reader-next
+    surface: terminal
+    command: ./reader
+    control: Next page
+```
+
+A terminal goal requires a command. The driver reads the numbered menu
+on a fresh screen and sends the single digit beside the approved label.
+For example, it sends 3 for `3. Next page`. Repeated keys or a missing or
+ambiguous label prevent selection. Use a written terminal workflow for
+a longer sequence.
+
+For `desktop`, `ios` or `android`, omit `command`. Declare the desktop
+or mobile app and a test persona as for a written task. Each launch
+looks for one matching button in the accessibility tree. Keep one
+graphical surface per manifest. The driver opens the configured app
+on the host or test device. The local service copy is fresh on replay.
+Reset any persistent device or desktop data in the test fixture.
+
+An `expect` list makes the result required. Otherwise the observation
+is advisory. Missing tools leave coverage blocked. Use
+`af test --save-decisions ../run.json` and
+`af test --replay-decisions ../run.json` to compare the choices and
+observed results. Platform events use fingerprints in the shared
+decision file. A changed observation and a failed expectation appear
+separately in the comparison and app verdict.
 
 ## `terminal_workflows`
 

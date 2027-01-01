@@ -146,6 +146,17 @@ export class DecisionPath {
     return this.#note(`option ${fingerprint(JSON.stringify([stable, label]))}`);
   };
 
+  platform(surface: string, ...observation: unknown[]): boolean {
+    return this.#note(`platform ${fingerprint(JSON.stringify([surface, ...observation]))}`);
+  }
+
+  platformStep(surface: string, page: Snapshot, action: Action): boolean {
+    const target = action.kind === 'click' ? action.control.source
+      : action.kind === 'fill' || action.kind === 'check' ? action.field.source
+      : action.kind === 'goto' ? route(action.url) : '';
+    return this.platform(surface, page.title, page.text, page.controls, page.fields, action.kind, target);
+  }
+
   goal(name: string, seed: string, description: string): boolean {
     return this.#note(`goal ${fingerprint(JSON.stringify([name, seed, description]))}`);
   }

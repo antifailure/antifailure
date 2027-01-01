@@ -17,7 +17,7 @@
 // which surface produced which kind of verdict.
 
 import { judgeAll, DeterministicPlanner, freshIdentity, anchored, namedControls,
-  type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
+  goalChoice, type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
 import { stays, finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { readFile } from 'node:fs/promises';
@@ -70,6 +70,7 @@ export interface Recorder {
 }
 
 export interface MobileJob {
+  readonly path?: import('../decisions.ts').DecisionPath;
   readonly platform: MobilePlatform;
   readonly workflows: readonly Workflow[];
   /** Where the Appium server is listening. */
@@ -161,6 +162,7 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
 
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
+    if (job.path && !job.path.platform(job.platform.surface, workflow.name, workflow.control, workflow.expect, reachable)) break;
     results.push(reachable
       ? await runOneMobile(job, workflow, sink)
       : unreachable(job, workflow, sink));
@@ -276,9 +278,20 @@ async function runOneMobile(
           choices = { ...snapshot, controls: controls.slice(0, 1) };
         }
       }
-      const action = choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
+      if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
+      const action = workflow.control ? goalChoice(workflow.control, snapshot, history)
+        : choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
         ? await planner.next(workflow, choices, history, true)
         : await planner.next(workflow, choices, history);
+      if (!action) {
+        job.path?.platform(platform.surface, snapshot.controls, 'unavailable');
+        stopped = { cause: 'environment-incomplete', detail: 'No unique approved control on the opening screen.' };
+        break;
+      }
+      if (job.path && !job.path.platformStep(platform.surface, snapshot, action) && action.kind !== 'done' && action.kind !== 'stuck') {
+        stopped = { cause: 'runner-failure', detail: 'The screen or choice changed before the next action.' };
+        break;
+      }
       history.push(action);
 
       if (action.kind === 'done') {

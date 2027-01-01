@@ -711,6 +711,7 @@ const defaultTuning = `{
         "diversity.personalities[].id": "skeptic",
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
+        "platform_goals[].name": "menu-entry",
         "desktop.kind": "macos",
         "workflows[].surface": "desktop",
         "terminal_workflows[].expect[]": "\"Applied 3 changes\"",
@@ -799,6 +800,7 @@ const defaultTuning = `{
         "diversity.personalities[].id": "skeptic",
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
+        "platform_goals[].name": "menu-entry",
         "desktop.kind": "macos",
         "workflows[].surface": "desktop",
         "terminal_workflows[].expect[]": "\"Applied 3 changes\"",
@@ -879,6 +881,7 @@ const defaultTuning = `{
         "diversity.personalities[].id": "skeptic",
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
+        "platform_goals[].name": "menu-entry",
         "desktop.kind": "macos",
         "workflows[].surface": "desktop",
         "terminal_workflows[].expect[]": "\"Applied 3 changes\"",
@@ -966,6 +969,7 @@ const defaultTuning = `{
         "diversity.personalities[].id": "skeptic",
         "workflows[].personality": "skeptic",
         "terminal_workflows[].name": "deploy-plan",
+        "platform_goals[].name": "menu-entry",
         "desktop.kind": "macos",
         "workflows[].surface": "ios",
         "terminal_workflows[].expect[]": "\"Applied 3 changes\"",
@@ -1745,7 +1749,7 @@ func TestSchemaConstraintReport(t *testing.T) {
 //
 // 1025 is that plus auth.keep_sessions: an array, its length, and its strings with
 // theirs. All four come back ENFORCED.
-const wantConstraints = 1025
+const wantConstraints = 1045
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

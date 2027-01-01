@@ -205,3 +205,12 @@ func TestDecisionGoalWithBlockedService(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, report.VerdictBlocked, f.Verdict)
 }
+
+func TestPlatformDecisionPlan(t *testing.T) {
+	m := &schema.Manifest{Runtime: &schema.Runtime{Provider: schema.RuntimeLocal}, Egress: &schema.Egress{Default: schema.ModeBlock}, TerminalWorkflows: []schema.TerminalWorkflow{{Name: "menu"}}}
+	p, err := decisionPlan(m, CheckOptions{Scope: "app"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"menu"}, p.Only)
+	require.True(t, validBrowser([]string{"platform " + pathID("menu")}))
+	require.False(t, validBrowser([]string{"platform private data"}))
+}
