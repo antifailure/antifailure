@@ -915,7 +915,11 @@ func runPhases(
 
 	// Exploration can submit forms. Run it before Test so the final invariants
 	// observe those writes instead of blessing earlier data.
+	var asked *env.InvariantsBefore
 	if run.Exploration != nil {
+		if opts.decisions != nil && len(m.Workflows) == 0 && len(m.Invariants) > 0 {
+			asked = o.AskBeforeWorkflows(ctx)
+		}
 		_ = rec.Run("explore", func() error {
 			e.Out.Section("Exploring your goals")
 			exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: opts.runner, Decisions: opts.decisions}, run.Exploration)
@@ -952,10 +956,11 @@ func runPhases(
 	// thresholds are read here and handed over by value, so the goroutine reads
 	// nothing af ci writes. Its phase is recorded from inside the goroutine, which
 	// is what lets the phase table show the two overlapping.
-	var asked *env.InvariantsBefore
 	if concurrentLoad {
 		// Asked before the load starts, so that it is not measured.
-		asked = o.AskBeforeWorkflows(ctx)
+		if asked == nil {
+			asked = o.AskBeforeWorkflows(ctx)
+		}
 		e.Out.Section("Generating load")
 		p95, errorRate := o.Thresholds()
 		pending.start(func() loadOutcome {

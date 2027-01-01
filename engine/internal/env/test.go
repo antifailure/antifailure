@@ -643,7 +643,11 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	inspect, _ := o.inspects(opts)
 	if len(o.workflowDocs(opts.Only))+len(o.terminalDocs(opts.Only)) == 0 && !inspect && o.declaresChecksOrInvariants() {
 		report := &TestReport{}
-		o.askAfterWorkflows(ctx, report, nil)
+		var watch *invariantWatch
+		if opts.Decisions != nil && opts.Before != nil {
+			watch = &invariantWatch{expected: opts.Before.expected}
+		}
+		o.askAfterWorkflows(ctx, report, watch)
 		return report, nil
 	}
 
