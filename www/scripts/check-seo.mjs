@@ -631,7 +631,7 @@ if (JSON.parse(read("cms-version.json")).revision === 0) {
   for (const passage of [
     "from finding your bugs.",
     "If something breaks, only the copy breaks.",
-    "Every part of your app gets tested.",
+    "Choose which parts of your app to test.",
     "It stays in your browser.",
   ]) {
     assert(
