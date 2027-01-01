@@ -1721,3 +1721,27 @@ test('an evidence path is joined in the platform separator, not with a forward s
     '/work/app/.antifailure/artifacts/env/flow-1.png',
   );
 });
+
+test('a cross-origin beacon that reaches its server prevents another submission', { timeout: 120_000 }, async () => {
+  let writes = 0;
+  const sink = createServer((_req, res) => res.writeHead(204).end());
+  const destination = await listen(sink);
+  const site = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<script>navigator.sendBeacon('${destination}/submit', 'sample')</script>`);
+  });
+  const origin = await listen(site);
+  const session = await Session.open({
+    artifacts: mkdtempSync(join(tmpdir(), 'af-beacon-')),
+    onWrite: () => { writes++; },
+  });
+  try {
+    await session.page().goto(origin);
+    await poll(() => writes > 0, 20_000);
+    assert.equal(writes, 1);
+  } finally {
+    sink.close();
+    site.close();
+    await session.close('beacon');
+  }
+});
