@@ -374,7 +374,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		if expected > 0 && current.Verdict != "" {
 			var why string
 			current.Verdict, why = current.once(int(expected))
-			evidence += fmt.Sprintf(", expected one row and one notification for each of %d events. %s", expected, why)
+			evidence = "adapter-reported effects, " + evidence + fmt.Sprintf(", expected one row and one notification for each of %d events. %s", expected, why)
 		}
 		if current.Verdict != "" {
 			evidence += " (" + current.Verdict + ")"
