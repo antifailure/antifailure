@@ -145,9 +145,17 @@ func (c *recordCheck) findings(
 }
 
 // alreadySaid is that the migration test found the same in that table. A question about
-// changed values does not hide a loss.
+// changed values does not hide a loss. Keep the instructions from startup when the
+// rehearsal saw the loss but did not know how to declare it in code.
 func alreadySaid(rehearsed []report.Finding, f report.Finding) bool {
-	return slices.ContainsFunc(rehearsed, func(r report.Finding) bool {
+	i := slices.IndexFunc(rehearsed, func(r report.Finding) bool {
 		return r.Where == f.Where && (r.Rule == gates.RuleRecordLoss || r.Rule == gates.RuleRecordRemoval || r.Rule == gates.RuleRecordRewrite && f.Rule == r.Rule)
 	})
+	if i < 0 {
+		return false
+	}
+	if r := &rehearsed[i]; r.Rule != gates.RuleRecordRemoval && f.FixLine != "" {
+		r.Fix, r.FixLine = f.Fix, f.FixLine
+	}
+	return true
 }

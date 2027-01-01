@@ -22,6 +22,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/antifailure/antifailure/engine/internal/detect"
 	"github.com/antifailure/antifailure/engine/internal/iac"
@@ -769,12 +770,18 @@ func (c *comparison) findings() []report.Finding {
 		}
 		if p.intended {
 			f.Detail += " A comment in this change says that it is intended."
-		} else if level == report.LevelFail {
+		} else if level == report.LevelFail && rule != NotChecked {
 			place := p.places[0]
 			if place == "." {
 				place = "the main folder"
 			}
-			f.Fix += fmt.Sprintf(" If it is meant to happen, add this line to a setup file in %s in the same change: # antifailure: intended %s", place, p.mark())
+			line := "antifailure: intended " + p.mark()
+			if mark.FindString(line) == line && strings.IndexFunc(line, func(r rune) bool { return !unicode.IsPrint(r) }) < 0 {
+				f.Fix += fmt.Sprintf(" If this is intended, add this line to a setup file in %s in the same change.", place)
+				f.FixLine = "# " + line
+			} else {
+				f.Fix += " See https://antifailure.dev/docs/concepts/cloud-setup#when-it-is-meant-to-happen"
+			}
 		}
 		out = append(out, f)
 	}

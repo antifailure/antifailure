@@ -5,6 +5,7 @@ import { cn } from '@/utils/cn';
 
 import MenuBanner from '@/components/shared/header/menu-banner';
 import MenuFeatureCards from '@/components/shared/header/menu-feature-cards';
+import ToolMark from '@/components/shared/header/tool-mark';
 
 const Submenu = ({
   menus,
@@ -87,26 +88,41 @@ const Submenu = ({
                         />
                       ) : (
                         <ul
-                          className="flex flex-col gap-y-6"
+                          className={cn(
+                            'flex flex-col gap-y-6',
+                            variant === 'tools' && 'grid grid-cols-[auto_auto] gap-x-9 xl:gap-x-5'
+                          )}
                           role="group"
                           aria-labelledby={
                             title ? `submenu-${index}-section-${sectionIndex}` : undefined
                           }
                         >
-                          {items?.map(({ id, title, description, href, isExternal }) => (
+                          {items?.map(({ id, title, description, href, icon, isExternal }) => (
                             <li key={id} role="none">
                               <Link
-                                className={`group ${submenuLinkClassName} -mx-1 -my-3 grid min-w-[224px] gap-y-2 rounded px-1 py-3 text-[13px] leading-tight tracking-extra-tight text-gray-new-40 dark:text-gray-new-60`}
+                                className={cn(
+                                  `group ${submenuLinkClassName} -mx-1 -my-3 grid gap-y-2 rounded px-1 py-3 text-[13px] leading-tight tracking-extra-tight text-gray-new-40 dark:text-gray-new-60`,
+                                  variant !== 'tools' && 'min-w-[224px]',
+                                  variant !== 'tools' && icon && 'max-w-[330px] xl:max-w-[232px]'
+                                )}
                                 to={href}
                                 isExternal={isExternal}
                                 role="menuitem"
                                 tabIndex={isActive ? 0 : -1}
                                 onKeyDown={handleSubmenuNavigation(index)}
                               >
-                                <span className="flex items-center gap-x-2 text-lg leading-none font-medium text-black-pure transition-colors duration-200 group-hover:text-gray-new-20 dark:text-white dark:group-hover:text-gray-new-80">
+                                <span
+                                  className={cn(
+                                    'flex items-center gap-x-2 text-lg leading-none font-medium text-black-pure transition-colors duration-200 group-hover:text-gray-new-20 dark:text-white dark:group-hover:text-gray-new-80',
+                                    variant === 'tools' && 'text-base whitespace-nowrap'
+                                  )}
+                                >
+                                  {icon && <ToolMark file={icon} />}
                                   <span data-cms-key={`header.menus.${menu.id}.sections.${sectionId}.items.${id}.title`}>{title}</span>
-                                                                  </span>
-                                <span data-cms-key={`header.menus.${menu.id}.sections.${sectionId}.items.${id}.description`}>{description}</span>
+                                </span>
+                                {description && (
+                                  <span data-cms-key={`header.menus.${menu.id}.sections.${sectionId}.items.${id}.description`}>{description}</span>
+                                )}
                               </Link>
                             </li>
                           ))}

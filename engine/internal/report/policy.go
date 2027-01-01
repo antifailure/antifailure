@@ -375,6 +375,8 @@ type Finding struct {
 	Quoted string `json:",omitempty"`
 	// Fix is what to write instead, when there is something to write.
 	Fix string
+	// FixLine is a literal line to copy after the instructions in Fix.
+	FixLine string `json:",omitempty"`
 	// Count is how many things this finding covers: hosts, resources,
 	// thresholds. It is on the finding rather than recomputed from Where,
 	// because the error code that names the exit needs it and splitting a
