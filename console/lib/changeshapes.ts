@@ -178,6 +178,18 @@ function commit(row: ObjectRow) {
 
 export type Commit = NonNullable<ReturnType<typeof commit>>;
 
+export function approvalOnlyOf(value: unknown, id: string) {
+  const row = object(object(value)?.approvalOnly);
+  if (!row || row.id !== id) return null;
+  const repository = text(row.repository);
+  const number = count(row.number);
+  const headSha = text(row.headSha);
+  const baseRef = text(row.baseRef);
+  const attempt = count(row.attempt);
+  if (!repository || !number || !headSha || !baseRef || !attempt) return null;
+  return { id, repository, number, headSha, baseRef, attempt };
+}
+
 export function recordOf(value: unknown) {
   const body = object(value);
   const pr = change(object(body?.pullRequest) ?? {});

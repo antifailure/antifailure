@@ -189,6 +189,31 @@ describe('approval before merge', { skip: await available() ? false : 'no Postgr
     assert.equal((await approve()).status, 402)
   })
 
+  it('offers only the current approval to eligible reviewers without history or exports', async () => {
+    await h.admin`INSERT INTO entitlement_overrides
+      (scope, scope_id, org_id, feature, value, reason, created_by_label)
+      VALUES ('organization', ${org.orgId}, ${org.orgId}, 'change_record', 'false'::jsonb,
+              'No change history for this team', 'ops@antifailure.test')`
+    await put('admin')
+    await publish()
+    assert.equal(check().conclusion, 'action_required')
+    for (const url of ['/enterprise/changes', '/enterprise/changes/export.csv', record() + '/export']) {
+      assert.equal((await request(url)).status, 402)
+    }
+    assert.equal((await request(record(), member)).status, 402)
+    api.pushedBefore.set(`${org.repository}@test`, [{ by: await githubId(admin), at: h.clock.now().toISOString() }])
+    assert.equal((await request(record(), admin)).status, 402)
+    api.pushedBefore.clear()
+    assert.deepEqual(await (await request(record(), admin)).json(), {
+      approvalOnly: { id, repository: org.repository, number: 1, headSha: head, baseRef: 'main', attempt: 1 },
+    })
+    assert.equal((await approve(member)).status, 403)
+    assert.equal(check().conclusion, 'action_required')
+    assert.equal((await approve(admin)).status, 200)
+    assert.equal(check().conclusion, 'success')
+    assert.equal((await request(record(), admin)).status, 402)
+  })
+
   it('uses the current role, never accepts a viewer and explains a refusal on the record', async () => {
     await put('owner')
     assert.equal((await approve(admin)).status, 403)

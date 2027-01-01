@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerLine, holdLine, ruleOf, countWord, earlierFailures, filtersOf, pageOf, recordOf } from "./changeshapes.ts";
+import { approvalOnlyOf, answerLine, holdLine, ruleOf, countWord, earlierFailures, filtersOf, pageOf, recordOf } from "./changeshapes.ts";
 
 const pr = { id: "test", repository: "test/app", number: "12", baseRef: "main", headSha: "new", broke: "2", notChecked: "3" };
 const old = { headSha: "old", state: "passed", facts: null, markdown: "Old report" };
@@ -122,4 +122,16 @@ test("only approval for this target can be pending and a sibling hold still name
   assert.equal(ended.approvalHold, "admin");
   assert.equal(ended.approvals[0].counts, false);
   assert.equal(holdLine(read("admin:14", "release").approvalHold)?.word, "Waiting for approval on #14");
+});
+
+test("approval only requires the requested change and a specific attempt", () => {
+  const approvalOnly = { ...pr, attempt: 2 };
+  assert.deepEqual(approvalOnlyOf({ approvalOnly }, pr.id), {
+    id: pr.id, repository: pr.repository, number: 12, headSha: pr.headSha, baseRef: pr.baseRef, attempt: 2,
+  });
+  assert.equal(approvalOnlyOf({ approvalOnly }, "another"), null);
+  for (const key of ["attempt", "headSha", "baseRef", "number", "repository"]) {
+    assert.equal(approvalOnlyOf({ approvalOnly: { ...approvalOnly, [key]: null } }, pr.id), null);
+  }
+  assert.equal(recordOf({ approvalOnly }), null);
 });
