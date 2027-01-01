@@ -17,7 +17,7 @@
 // Everything else is "no answer", and nobody may read that as either.
 
 import { fnv1a } from '../random.ts';
-import { template, type Action, type FlowState } from './map.ts';
+import { errorPage, template, type Action, type FlowState } from './map.ts';
 import { inBatches } from './sweep.ts';
 import type { Condition, UIKind, UIObservation } from './types.ts';
 
@@ -40,7 +40,7 @@ export interface Met { readonly o: UIObservation; readonly viewport?: string; re
 interface Sight { readonly viewport: string; readonly says: string; readonly parts: readonly string[]; /** size is how bad it is, where that can be measured. */ readonly size: readonly number[]; /** places is from how many places in the code it came, or how often one page shows it. */ readonly places: number; /** lists is that number with the rows of a list as one. */ readonly lists: number; readonly from: readonly Origin[] }
 /** Ask is a finding as a question. It holds raw addresses and names, so it goes
  *  from the runner to the engine and back and is never written down. */
-export interface Ask { readonly at: string; readonly kind: string; readonly page: string; readonly condition: string; readonly control: string; readonly sights: readonly Sight[] }
+export interface Ask { readonly at: string; readonly kind: string; readonly page: string; readonly address?: string; readonly condition: string; readonly control: string; readonly sights: readonly Sight[] }
 export type Verdict = 'seen' | 'not seen' | 'no answer';
 /** Aside is set on a finding nobody asked about to its end, because another one already
  *  holds the change back. */
@@ -63,7 +63,18 @@ export function same(s: string): string {
  *  "90d" and "30d" are two buttons. */
 const ERRORS: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch', 'raw_error']);
 /** THROWN are the errors that come from a place in the code. */
-const THROWN: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch']);
+export const THROWN: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch']);
+/** NUMBERED is a number that names what went wrong. A 404 is another error than a 500, while
+ *  the number of an order is only which one it was. */
+const NUMBERED = /\b(?:HTTP|status|error|code)\b[\s:=#(]*(?:code\b[\s:=#(]*)?\d+|\([45]\d{2}\)/gi;
+/** oneError is equal for two pages that have one error: the same words with the numbers and
+ *  ids left out, thrown at the same place and reached the same way. It is undefined for one
+ *  whose place is not known each time, because the same words alone are not the same error. */
+export function oneError(all: readonly Met[], seed: string): string | undefined {
+  const { o, condition } = all[0]!; const spots = all.map((m) => m.o.spot);
+  if (!THROWN.has(o.kind) || spots.includes(undefined)) return undefined;
+  return hash(seed, JSON.stringify([o.kind, condition ?? '', same(o.control ?? ''), o.control?.match(NUMBERED) ?? [], [...new Set(spots)].sort()]));
+}
 const REQUESTS: ReadonlySet<string> = new Set(['server_error', 'request_storm']);
 /** file is the address of a file without the server and the hash of what is in it. */
 const file = (s: string): string => s.replace(/https?:\/\/[^\s/)"']+/g, '').replace(/([-._/])(?:(?=\w*[a-f])(?=\w*\d)[0-9a-f]{8,}|(?=\w+[A-Z])(?=\w*[a-z])\w{8,})(?=[-./])/g, '$1#');
@@ -125,15 +136,17 @@ const hash = (seed: string, s: string): string => fnv1a(`${seed}|${s}`).toString
 
 /** question is everything that was met of one finding, so that it can be looked
  *  for again. A person of the crowd and a walk are only asked about when no check
- *  met it, because a check goes to the page and they wander there. */
+ *  met it, unless the same script also threw during the interaction. */
 export function question(all: readonly Met[], at: string, seed: string): Ask | undefined {
   const worst = all.filter((m) => m.o.severity === 'defect');
   const plain = worst.filter((m) => m.origin && m.origin.by !== 'user' && m.origin.by !== 'walk');
-  const use = plain.length > 0 ? plain : worst.filter((m) => m.origin);
+  const shared = plain.length > 0 && oneError(worst, seed) !== undefined;
+  const use = plain.length > 0 && !shared ? plain : worst.filter((m) => m.origin);
   const first = use[0]; if (!first) return undefined;
   const by = new Map<string, { viewport: string; says: string; parts: Set<string>; size: number[]; places: Set<string>; times: number; lists: number; from: Origin[] }>();
   for (const m of use) {
-    const [viewport, words] = [screenOf(m), hash(seed, says(m.o))]; const key = `${viewport}|${words}`;
+    const [viewport, words] = [screenOf(m), hash(seed, says(m.o))];
+    const key = JSON.stringify([viewport, words, shared ? m.origin!.by : '']);
     const s = by.get(key) ?? { viewport, says: words, parts: new Set<string>(), size: [], places: new Set<string>(), times: 0, lists: 0, from: [] };
     for (const p of m.o.parts ?? []) s.parts.add(hash(seed, partOf(p)));
     s.size = sizeOf(m.o).map((x, i) => Math.max(x, s.size[i] ?? 0));
@@ -145,7 +158,8 @@ export function question(all: readonly Met[], at: string, seed: string): Ask | u
     if (s.from.length < 3 || fresh) s.from.push(m.origin!);
     by.set(key, s);
   }
-  return { at, kind: first.o.kind, page: template(first.o.url), condition: first.condition ?? '', control: first.o.control ?? '', sights: [...by.values()].map(({ times, ...s }) => ({ ...s, parts: [...s.parts].sort(), places: Math.max(s.places.size, times) })) };
+  const exact = THROWN.has(first.o.kind) && use.some((m) => m.origin?.by === 'user');
+  return { at, kind: first.o.kind, page: template(first.o.url), ...(exact ? { address: errorPage(first.o.url) } : {}), condition: first.condition ?? '', control: first.o.control ?? '', sights: [...by.values()].map(({ times, ...s }) => ({ ...s, parts: [...s.parts].sort(), places: Math.max(s.places.size, times) })) };
 }
 
 /** partsOf is what has to be there one by one. A finding that stands for itself has
@@ -181,6 +195,8 @@ function placesOf(sight: Sight, like: readonly Met[]): Set<string> {
 /** alike is what was met of the same finding, whichever parts of it. */
 function alike(ask: Ask, sight: Sight, met: readonly Met[], seed: string): Met[] {
   return met.filter((m) => m.o.severity === 'defect' && m.o.kind === ask.kind && template(m.o.url) === ask.page && (m.condition ?? '') === ask.condition
+    && (ask.address === undefined || errorPage(m.o.url) === ask.address)
+    && (!THROWN.has(ask.kind) || m.o.control?.match(NUMBERED)?.join('|') === ask.control.match(NUMBERED)?.join('|'))
     && screenOf(m) === sight.viewport && (wholePage(ask.kind) || sample(ask.kind, sight.parts) || called(ask.kind, m.o.control) === called(ask.kind, ask.control)) && hash(seed, says(m.o)) === sight.says && asBad(ask.kind, sight.size, sizeOf(m.o)));
 }
 
@@ -206,7 +222,9 @@ export function moved<T extends { readonly at: string }>(ask: T, to: string): T 
 
 /** Standing is whether the place a check begins at is there on the target branch. */
 export type Standing = 'there' | 'absent' | 'unknown';
-export interface Looked { readonly met: readonly Met[]; /** whole is false when the check could not be made to its end. */ readonly whole: boolean }
+export interface Looked { readonly met: readonly Met[]; readonly visited?: ReadonlySet<string>; /** whole is false when the check could not be made to its end. */ readonly whole: boolean }
+// One simulated visit can answer several questions, but only on pages it reached.
+const reached = (ask: Ask, visited: Looked['visited']) => !visited || ask.address === undefined || visited.has(ask.address);
 /** Asked is a set of questions and where to look. */
 export interface Asked {
   readonly asks: readonly { readonly key: string; readonly ask: Ask; /** looks is whether it only looks wrong. */ readonly looks?: boolean }[];
@@ -254,8 +272,9 @@ function jobsOf<T>(asks: Asked['asks'], more: () => T): { readonly jobs: (Job & 
 }
 
 export async function askAll(r: AskRun): Promise<Answer[]> {
-  interface On { tries: number; whole: number; absent: boolean; late: boolean; stopped: boolean }
-  const { jobs, of } = jobsOf<On>(r.asks, () => ({ tries: 0, whole: 0, absent: false, late: false, stopped: false }));
+  interface On { tries: number; whole: Looked['visited'][]; absent: boolean; late: boolean; stopped: boolean }
+  const { jobs, of } = jobsOf<On>(r.asks, () => ({ tries: 0, whole: [], absent: false, late: false, stopped: false }));
+  const complete = (j: On, i: number) => j.whole.filter((visited) => reached(r.asks[i]!.ask, visited)).length;
   /** had is what the target branch has of it, once what it showed a single time where
    *  that is not enough, and met whether it was there at all. few are the lists of which it
    *  has a row or some, and too few to be named as a list. */
@@ -265,7 +284,7 @@ export async function askAll(r: AskRun): Promise<Answer[]> {
    *  and compared by number, so had holds the places it showed. */
   const lost = (i: number, s: number) => { const [sight, { had }] = [r.asks[i]!.ask.sights[s]!, states[i]![s]!]; return sight.parts.length > 0 ? sight.parts.filter((p) => !had.has(p)) : partsOf(sight).slice(had.size); };
   const half = (i: number, s: number) => { const { had, once } = states[i]![s]!; return lost(i, s).length > 0 && [...once.keys()].some((p) => !had.has(p)); };
-  const looked = (i: number, s: number, times: number) => of(i, s).every((j) => j.absent || j.whole >= times);
+  const looked = (i: number, s: number, times: number) => of(i, s).every((j) => j.absent || complete(j, i) >= times);
   /** times is how often each part the target branch lacks showed on this change. */
   const times = (i: number, s: number, again: Twice) => lost(i, s).map((p) => again.looks.filter((l) => l?.includes(p)).length);
   type Stands = 'seen' | 'absent' | 'new' | 'once' | 'gone' | 'unlike' | 'open';
@@ -292,7 +311,7 @@ export async function askAll(r: AskRun): Promise<Answer[]> {
   /** needs is how many whole looks at the target branch a sight takes: two, and two
    *  more when it showed only once on either side. */
   const needs = (i: number, s: number) => { const { again } = states[i]![s]!; return again && !again.looks.includes(null) && (half(i, s) || times(i, s, again).some((n) => n === 1)) ? 4 : 2; };
-  const open = (j: Job & On) => !j.absent && j.about.some(({ i, s }) => stands(i, s) === 'open' && j.whole < needs(i, s) && j.tries <= needs(i, s));
+  const open = (j: Job & On) => !j.absent && j.about.some(({ i, s }) => stands(i, s) === 'open' && complete(j, i) < needs(i, s) && j.tries <= needs(i, s));
   const run = async (j: Job & On, until: number) => {
     if (!open(j)) return;
     if (Date.now() > until) { j.late = true; return; }
@@ -314,7 +333,7 @@ export async function askAll(r: AskRun): Promise<Answer[]> {
     // Something was not met. That says something only of a page the check stood on.
     const place = await before(until, r.standing(j.origin)) ?? 'unknown';
     if (place === 'absent') j.absent = true;
-    if (place === 'there' && got?.whole) j.whole++;
+    if (place === 'there' && got?.whole) j.whole.push(got.visited);
     if (Date.now() >= until) j.late = true;
   };
   /** confirm looks at this change again for what the target branch did not show. */
@@ -361,7 +380,7 @@ export async function askAll(r: AskRun): Promise<Answer[]> {
     if (!r.asks[i]!.looks) return { key, answer, why: `${it} did not show again when this change was looked at twice more` };
     // The sight that showed most often speaks for the finding.
     const [s, shown] = all.filter((s) => ['gone', 'once'].includes(stands(i, s))).map((s) => [s, Math.max(...times(i, s, states[i]![s]!.again!))] as const).reduce((a, b) => (b[1] > a[1] ? b : a));
-    const there = Math.min(...of(i, s).filter((j) => !j.absent).map((j) => j.whole));
+    const there = Math.min(...of(i, s).filter((j) => !j.absent).map((j) => complete(j, i)));
     return { key, answer, why: `${it} showed in ${shown} of 2 more looks at this change and in 0 of ${there} looks at the target branch` };
   });
 
@@ -386,14 +405,14 @@ export async function lookTwice(r: Asked): Promise<Twice[]> {
   const names = new Map<string, string>();
   const there = (i: number, s: number, l: Pick<Looked, 'met'>) => present(r.asks[i]!.ask, r.asks[i]!.ask.sights[s]!, l.met, r.seed, names);
   // A look that stood on the page and met nothing counts, and so does any that met it.
-  const counts = (j: On, i: number, s: number) => j.tries.filter((l) => l.whole || there(i, s, l) !== undefined);
+  const counts = (j: On, i: number, s: number) => j.tries.filter((l) => (l.whole && reached(r.asks[i]!.ask, l.visited)) || there(i, s, l) !== undefined);
   const open = (j: Job & On) => !j.absent && j.tries.length < 3 && j.about.some(({ i, s }) => counts(j, i, s).length < 2);
   const run = async (j: Job & On) => {
     if (Date.now() > r.until || !open(j)) return;
     const got = await before(r.until, r.look(j.origin, [...new Set(j.about.map((a) => a.i))].map((i) => r.asks[i]!.ask)));
     const place = await before(r.until, r.standing(j.origin)) ?? 'unknown';
     if (place === 'absent') j.absent = true;
-    j.tries.push({ met: got?.met ?? [], whole: got?.whole === true && place === 'there' });
+    j.tries.push({ ...got, met: got?.met ?? [], whole: got?.whole === true && place === 'there' });
   };
   const calm = jobs.filter((j) => !isLast(j.origin));
   await inBatches(calm, r.atOnce, run);

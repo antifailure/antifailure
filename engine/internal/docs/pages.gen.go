@@ -2786,6 +2786,12 @@ It is removed afterwards.
 | Shows some of the things a finding names | Only the others count, and the report names them |
 | Could not be asked, or not within two minutes | Something that does not work is listed under "Could not be checked", so the check does not pass. Something that only looks wrong is a warning. Both say why |
 
+An error that nothing caught can show on many pages. It is one problem in the report when it has
+the same words and comes from the same place in the script, and the report names every page.
+Numbers and ids in the words do not count, so "Order 12 is not there" and "Order 7 is not there"
+are one error. Each page is still compared with the target branch by itself: an error that is new
+on one page fails the check, also when other pages had it before.
+
 A check on the target branch can leave something out, such as a button whose two quick
 presses could not be compared, or a menu on a phone that could not be opened. Then nobody
 knows whether the defect is old, and it counts as one that could not be asked about. It is

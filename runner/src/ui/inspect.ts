@@ -16,7 +16,7 @@ import type { InboxSource } from '../inbox.ts';
 import type { Viewport } from '../explore.ts';
 import { reduceURL, hideCut, scrubReported } from '../observe.ts';
 import { hasLoaded, runCondition, STILL_LOADING, type Patience } from './conditions.ts';
-import { askAll, lookTwice, question, type Answer, type Ask, type AskRun, type Looked, type Met, moved, type Origin, type Standing, type Twice } from './asked.ts';
+import { askAll, lookTwice, oneError, question, THROWN, type Answer, type Ask, type AskRun, type Looked, type Met, moved, type Origin, type Standing, type Twice } from './asked.ts';
 import { arrive, fewer, hear, mapFlows, PATIENT, template, type FlowMap, type FlowState } from './map.ts';
 import { population, describeUser, drawUser, walkAs, type Crowd } from './population.ts';
 import { focusWalk, probe } from './probe.ts';
@@ -31,6 +31,7 @@ import { onPhones, use } from './use.ts';
 import { UI_KINDS, type Condition, type OpenOptions, type Reading, type UIFinding, type UIJobDoc, type UIObservation, type UIReport, type UserRate } from './types.ts';
 import { answerOf, begin } from './start.ts';
 import { tell } from '../others.ts';
+import { rate } from './stats.ts';
 import { changedStates, knownKey, takeWalks, walkAgain, type WalkReport } from './walks.ts';
 import { duringOutage, outageOver, watched } from './outage.ts';
 import { FILES, Kept, unpacked } from './kept.ts';
@@ -338,6 +339,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       // nothing of the build. What was seen before it still counts.
       let gone = false;
       const look = async (origin: Origin, about: readonly Ask[]): Promise<Looked> => {
+        let visited: ReadonlySet<string> | undefined;
         if (gone) return { met: [], whole: false };
         const gaps: string[] = []; const tabs = unopened.length; const hold = into(gaps); let met: Met[] = []; let whole = true;
         switch (origin.by) {
@@ -354,6 +356,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
             const user = drawUser(doc.seed, origin.user);
             const went = await walkAs({ open, starts: origin.starts, seed: doc.seed, steps: origin.steps, inspect: (pw, touch) => probe(pw, { touch }) }, user);
             // Whoever could not press something went another way from there.
+            visited = went.visited;
             gaps.push(...went.missing); whole = !went.choices.some((c) => c.startsWith('could not press '));
             met = went.found.map((o) => ({ o, screen: user.viewport.name })); break;
           }
@@ -370,7 +373,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         const unmoved = about.some((a) => a.kind === 'layout_shift' && [...moves.held].some((u) => template(u) === a.page));
         // A check that says it could not do its part has not found nothing, and one that
         // carried on without a tab does not always say so.
-        return { met, whole: whole && !unmoved && unopened.length === tabs && !undone(gaps, about) };
+        return { met, ...(visited ? { visited } : {}), whole: whole && !unmoved && unopened.length === tabs && !undone(gaps, about) };
       };
       const run = {
         asks: asks.map((a) => ({ ...a, ask: moved(a.ask, job.baseURL) })), seed: doc.seed, atOnce, until, look,
@@ -520,7 +523,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
 
   function report(): UIReport {
   const say = (t: string) => hideCut(scrubReported(t, secrets), secrets);
-  const findings = merge(found, { at: job.baseURL, seed: doc.seed }).map(({ parts: _parts, place: _place, many: _many, ...f }): UIFinding => ({
+  const findings = merge(found, { at: job.baseURL, seed: doc.seed }).map(({ parts: _parts, place: _place, spot: _spot, many: _many, ...f }): UIFinding => ({
     ...f, url: reduceURL(f.url, secrets), detail: say(f.detail), fix: say(f.fix),
     ...(f.control !== undefined ? { control: say(f.control) } : {}),
     measured: {
@@ -723,17 +726,23 @@ const WHOLE_PAGE: ReadonlySet<string> = new Set(['blank_page']);
 /** merge folds one problem seen many times into one finding. */
 export function merge(found: readonly Found[], asking?: { readonly at: string; readonly seed: string }): UIFinding[] {
   const by = new Map<string, Found[]>();
-  for (const f of found) { const k = [f.o.kind, template(f.o.url), WHOLE_PAGE.has(f.o.kind) ? '' : f.o.control ?? '', f.condition ?? ''].join('|'); by.set(k, [...(by.get(k) ?? []), f]); }
+  // Two pages can share a route. Keep each reportable address until the engine lists them.
+  const page = (o: UIObservation) => asking && THROWN.has(o.kind) ? o.url : template(o.url);
+  for (const f of found) { const k = [f.o.kind, page(f.o), WHOLE_PAGE.has(f.o.kind) ? '' : f.o.control ?? '', f.condition ?? ''].join('|'); by.set(k, [...(by.get(k) ?? []), f]); }
+  // An error that names an order has another number each time, and was a finding and a
+  // question to the target branch each time. On one page it is one.
+  const once = new Map<string, Found[]>();
+  for (const [k, all] of by) { const one = asking && oneError(all, asking.seed); const key = one ? `${page(all[0]!.o)}|${one}` : k; once.set(key, [...(once.get(key) ?? []), ...all]); }
   const kinds = Object.keys(UI_KINDS);
-  return gather([...by.values()].map((all): UIFinding => {
+  return gather([...once.values()].map((all): UIFinding => {
     const worst = all.find((f) => f.o.severity === 'defect') ?? all[0]!;
     const told = all.find((f) => f.path.length > 0) ?? worst;
-    const users = all.find((f) => f.users);
-    const ask = asking && question(all, asking.at, asking.seed);
+    const users = all.find((f) => f.users); const people = new Set(all.flatMap((f) => (f.origin?.by === 'user' ? [f.origin.user] : [])));
+    const ask = asking && question(all, asking.at, asking.seed); const same = asking && oneError(all, asking.seed);
     const others = WHOLE_PAGE.has(worst.o.kind) ? new Set(all.flatMap((f) => (f.o.control && f.o.control !== worst.o.control ? [f.o.control] : []))).size : 0;
     return {
-      ...worst.o, ...(ask ? { ask } : {}), ...(others > 0 ? { detail: `${worst.o.detail} So ${others === 1 ? 'does one other control' : `do ${others} other controls`} there.` } : {}), viewports: [...new Set(all.flatMap((f) => (f.viewport ? [f.viewport] : [])))],
-      ...(worst.condition ? { condition: worst.condition } : {}), ...(users?.users ? { users: users.users } : {}),
+      ...worst.o, ...(ask ? { ask } : {}), ...(same ? { same } : {}), ...(others > 0 ? { detail: `${worst.o.detail} So ${others === 1 ? 'does one other control' : `do ${others} other controls`} there.` } : {}), viewports: [...new Set(all.flatMap((f) => (f.viewport ? [f.viewport] : [])))],
+      ...(worst.condition ? { condition: worst.condition } : {}), ...(users?.users ? { users: people.size > users.users.affected ? { ...rate([...people], users.users.exposed), first: users.users.first } : users.users } : {}),
       measured: { ...all.find((f) => f.o.measured['walk'])?.o.measured, ...worst.o.measured, ...(users?.devices ? { devices: users.devices } : {}) }, reproduction: told.path,
     };
   })).sort((a, b) => (a.severity === b.severity ? kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || (a.url < b.url ? -1 : 1) : a.severity === 'defect' ? -1 : 1));

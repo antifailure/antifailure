@@ -341,6 +341,13 @@ const toSeeIt = " To see it: "
 // merge or could not look is bold and a warning is not.
 func findingBlock(f Finding, again, since string) string {
 	detail := f.Says()
+	// The inspection removes newlines from page text before adding its list of affected pages.
+	var pages string
+	if f.FromPage && (f.Rule == "ui.uncaught_error" || f.Rule == "ui.hydration_mismatch") {
+		if list, rest, ok := strings.Cut(detail, "\n"); ok {
+			pages, detail = AsText(list), rest
+		}
+	}
 	// Only the inspection writes its steps this way. Any other finding can quote
 	// the application, and the application can write anything.
 	if i := strings.LastIndex(detail, toSeeIt); i >= 0 && strings.HasPrefix(f.Rule, "ui.") {
@@ -363,6 +370,9 @@ func findingBlock(f Finding, again, since string) string {
 		b.WriteString("." + since)
 	}
 	b.WriteString("\n\n")
+	if pages != "" {
+		b.WriteString(pages + "\n\n")
+	}
 	if detail != "" {
 		b.WriteString(detail + "\n\n")
 	}
