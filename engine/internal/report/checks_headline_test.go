@@ -91,7 +91,7 @@ func TestChecks_AFailedCheckThatThePolicyAllowsIsStillSaid(t *testing.T) {
 		{"ignore, beside two warnings", report.Run{Declared: 2, Workflows: flow, Checks: ignored, Findings: []report.Finding{warn, warn}},
 			"1 check failed, which policy.check_failed allows, with 2 warnings."},
 		{"nothing failed, and there is a question", report.Run{Declared: 2, Workflows: flow, Findings: []report.Finding{question}},
-			"Nothing failed."},
+			"Nothing failed, with 1 question to answer."},
 		{"ignore, only a failed check", report.Run{Checks: ignored},
 			"1 check failed, which policy.check_failed allows."},
 		{"ignore, only a failed check and a rule", report.Run{Checks: ignored, Invariants: []report.Invariant{{Name: "no-orphans", Held: true}}},
