@@ -17081,13 +17081,17 @@ af login --scope environments.view,runs.view,events.write,providers.view,provide
 ` + "`" + "`" + "`" + `
 
 The scopes that exist are ` + "`" + `environments.view` + "`" + `, ` + "`" + `runs.view` + "`" + `, ` + "`" + `events.write` + "`" + `,
-` + "`" + `providers.view` + "`" + `, ` + "`" + `providers.write` + "`" + ` and ` + "`" + `tokens.manage` + "`" + `. A name that is not one
+` + "`" + `providers.view` + "`" + `, ` + "`" + `providers.write` + "`" + `, ` + "`" + `workflows.run` + "`" + ` and ` + "`" + `tokens.manage` + "`" + `. A name that is not one
 of those is refused in the terminal, before a code is printed, rather than
 producing a token that cannot do the thing you asked for.
 
 What you asked for is shown on the screen where the login is approved, so nobody
 grants provider-key management or the ability to mint a credential without
 reading the words.
+
+` + "`" + `workflows.run` + "`" + ` lets a terminal use the Azure model included on a paid plan.
+To keep the default scopes as well, run
+` + "`" + `af login --scope environments.view,runs.view,events.write,workflows.run` + "`" + `.
 
 ` + "`" + `providers.write` + "`" + ` lets a terminal store, rotate, remove and cap a key. There is
 no scope that reads one back, and there is no route that would serve it. See
