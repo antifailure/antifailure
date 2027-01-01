@@ -18242,14 +18242,15 @@ af test --scope feature:profile --save-decisions ../profile.json
 af test --scope feature:profile --replay-decisions ../profile.json
 ` + "`" + "`" + "`" + `
 
-For expected writes, replay compares fingerprints of the rule, the starting
-rows and up to five new rows seen by the check. The recording omits SQL and
-cell values. Include the columns you need to compare and use a stable order
-when more than five rows can appear. Above 20,000 starting rows the check
-uses counts. A write visible only as a count increase gives no evidence of
-which row changed. A different row can satisfy the rule and still differ on
-replay. The comparison runs after the task, so it can already have written
-data when an older recording prompts you to save again.
+For expected writes, replay compares fingerprints of the rule and the
+rows it selects before the task and after the checks settle. The first
+successful observation still satisfies the rule. A temporary write that
+disappears before the final query can therefore pass without leaving a
+row to compare. The recording omits SQL and cell values. Include the
+columns you need to compare. Above 20,000 rows a sample gives only a
+count and replay reports an incomplete comparison. A different row can satisfy the rule and still differ on replay.
+An older recording can prompt you to save again after the task has
+already written data.
 
 Decision save and replay run one task at a time. Parallel runs can
 start tasks in a different order when two tasks need the same user.

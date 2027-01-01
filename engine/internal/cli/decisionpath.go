@@ -545,6 +545,12 @@ func (f decisionFile) difference(g decisionFile) string {
 		}
 	}
 	for i := range min(len(f.Writes), len(g.Writes)) {
+		if strings.HasPrefix(g.Writes[i].Before, "count-only:") || strings.HasPrefix(g.Writes[i].Observed, "count-only:") {
+			return fmt.Sprintf("expected write %d: only counts available above 20000 rows, row comparison incomplete", i+1)
+		}
+		if g.Writes[i].Observed == "unavailable" {
+			return fmt.Sprintf("expected write %d: final row evidence unavailable", i+1)
+		}
 		if f.Writes[i].Observed != g.Writes[i].Observed {
 			return fmt.Sprintf("expected write %d: observed row evidence changed", i+1)
 		}

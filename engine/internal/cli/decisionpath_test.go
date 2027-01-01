@@ -11,6 +11,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/replay"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
@@ -353,4 +354,14 @@ func TestReplayCoverageCounts(t *testing.T) {
 	require.Contains(t, saved.difference(current), "no saved follow-up evidence")
 	saved.Follow = []report.Decision{}
 	require.Equal(t, "follow-up 1 missing or extra", saved.difference(current))
+}
+
+func TestDecisionFileRejectsPartialWriteMatch(t *testing.T) {
+	var f decisionFile
+	f.Writes = append(f.Writes, invariant.WriteEvidence{Before: "count-only:20001", Observed: "count-only:20002"})
+	require.Contains(t, f.difference(f), "comparison incomplete")
+	f.Writes[0].Before = "full"
+	require.Contains(t, f.difference(f), "comparison incomplete")
+	f.Writes[0].Observed = "unavailable"
+	require.Contains(t, f.difference(f), "evidence unavailable")
 }
