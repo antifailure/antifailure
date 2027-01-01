@@ -269,7 +269,7 @@ func TestJourneyHardLimitDoesNotRepeatLastCall(t *testing.T) {
 		c.saved = append(c.saved, savedPrefix{Path: path, Result: o})
 		path = append(path, "wait")
 	}
-	c.save(len(c.saved), path, o)
+	c.save(len(c.saved), path, o, nil)
 	got := r.Run(t.Context(), []Spec{s})[0]
 	require.Equal(t, VerdictBlocked, got.Verdict)
 	require.Contains(t, got.Detail, "hard limit")
@@ -371,4 +371,28 @@ func TestMaximumEventBatch(t *testing.T) {
 	require.Empty(t, problem)
 	verdict, reason := history[0].once(count)
 	require.Equal(t, VerdictPass, verdict, reason)
+}
+
+func TestRequiredDeliverySink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX test adapter")
+	}
+	root := t.TempDir()
+	r := Runner{Root: root}
+	s := Spec{Name: "queue", Command: "sh", Args: []string{"adapter", "--af-require-delivery", "--af-expect-once=2", "--af-journey-v1"}, Timeout: time.Minute}
+	for _, tc := range []struct{ sink, verdict string }{
+		{"[1,2]", VerdictPass}, {"[2,1]", VerdictPass}, {"[1,1]", VerdictFail}, {"[]", VerdictFail}, {"[1,3]", VerdictFail}, {"", VerdictBlocked}, {"private", VerdictBlocked},
+	} {
+		script := `if test -z "$2"; then
+ echo '[{"facts":["ready"],"offers":["retry"]}]'
+ else
+ echo '` + tc.sink + `' > "$AF_DELIVERY_SINK"
+ echo '[{"facts":["ready"],"offers":["retry"]},{"facts":["ordered"],"state":{"rows":2,"posts":2},"rowEvents":[1,2],"postEvents":[1,2],"verdict":"pass"}]'
+ fi`
+		require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte(script), 0600))
+		got := r.Run(context.Background(), []Spec{s})[0]
+		require.Equal(t, tc.verdict, got.Verdict, "%+v", got)
+		require.Contains(t, got.Timeline[1].Why, "delivery sink")
+		require.NotContains(t, got.Timeline[1].Why, "private")
+	}
 }

@@ -244,7 +244,8 @@ type WriteResult struct {
 // nothing it reads has changed, and Cached, CachedAgo and CachedSHA say so
 // rather than presenting an old answer as a new one.
 type Check struct {
-	AdapterReported bool `json:",omitempty"`
+	DeliveryRequired bool `json:",omitempty"`
+	AdapterReported  bool `json:",omitempty"`
 	// JourneyFailure contains only validated action labels, facts and counts.
 	JourneyFailure string `json:"-"`
 	Name           string
@@ -756,6 +757,9 @@ func (r Run) EvidenceSource() string {
 	var sources []string
 	if r.hasAdapterEvidence() {
 		sources = append(sources, "Journey checks rely on adapter-reported effects. A matching report can miss an incorrect delivery.")
+	}
+	if slices.ContainsFunc(r.Checks, func(c Check) bool { return c.DeliveryRequired }) {
+		sources = append(sources, "Required delivery checks read the local notification sink directly. The project controls its writer.")
 	}
 	if len(r.MustHappen) > 0 {
 		sources = append(sources, "Expected writes use direct database queries.")

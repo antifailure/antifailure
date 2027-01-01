@@ -41,6 +41,7 @@ const (
 // the fields they share.
 type Spec struct {
 	journeyPrefix bool
+	deliverySink  string
 	Name          string
 	Command       string
 	Args          []string
@@ -81,9 +82,10 @@ func FromSchema(c schema.Check) Spec {
 
 // Result is the outcome of one check.
 type Result struct {
-	Timeline []Step
-	Name     string
-	Verdict  string
+	DeliveryRequired bool `json:",omitempty"`
+	Timeline         []Step
+	Name             string
+	Verdict          string
 	// Detail says why the check did not pass: the status it exited with for a
 	// failure, or the reason it could not start or was stopped. Empty for a pass.
 	// It is written by the engine and never contains what the command printed.

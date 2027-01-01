@@ -12007,6 +12007,19 @@ In contrast, a declared database write that the engine queries before and
 after checkout provides direct evidence for that write. It establishes
 nothing about who received a notification.
 
+To require a separate observation of local delivery, use
+` + "`" + `--af-require-delivery --af-expect-once=2 --af-journey-v1` + "`" + ` on a host
+check. The engine gives each fresh copy an empty file at
+` + "`" + `AF_DELIVERY_SINK` + "`" + `. Have the notification consumer write its actual
+synthetic slots as a JSON array in this file before it exits. Use
+` + "`" + `[1,2]` + "`" + ` for two deliveries and ` + "`" + `[]` + "`" + ` for a completed run with none.
+Write in place and wait for the consumer before returning the final
+observation. The engine reads the file directly, removes it and records
+a count and fingerprint. A missing, empty or malformed file blocks a
+pass. A duplicate such as ` + "`" + `[1,1]` + "`" + ` fails even if the adapter reports
+` + "`" + `[1,2]` + "`" + `. The project controls the writer. This checks a local sink and
+cannot prove delivery to real recipients or detect a fabricated sink.
+
 The engine checks each list independently. Reordering is allowed, but
 replay compares fingerprints in the observed order. A repeated slot, an
 unexpected slot or an incorrect final count fails the check. A passing

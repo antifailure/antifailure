@@ -13,8 +13,9 @@ import (
 const maxJourneyPrefixes = 4 * maxPrefixes
 
 type savedPrefix struct {
-	Path   []string
-	Result observation
+	Path       []string
+	Result     observation
+	Deliveries []uint16
 }
 
 type checkpoint struct {
@@ -51,21 +52,21 @@ func (r *Runner) checkpoint(s Spec, files []inputFile) *checkpoint {
 	return c
 }
 
-func (c *checkpoint) restore(index int, b branch) ([]observation, bool) {
+func (c *checkpoint) restore(index int, b branch) ([]observation, []uint16, bool) {
 	if c == nil || index >= len(c.saved) {
-		return nil, false
+		return nil, nil, false
 	}
 	prefix := c.saved[index]
 	if !slices.Equal(prefix.Path, b.path) {
 		c.saved = c.saved[:index]
-		return nil, false
+		return nil, nil, false
 	}
-	return append(slices.Clone(b.before), prefix.Result), true
+	return append(slices.Clone(b.before), prefix.Result), prefix.Deliveries, true
 }
 
 // Write after each validated prefix so even a killed process leaves an atomic
 // checkpoint. A reported block is evidence. Missing output leaves a hole.
-func (c *checkpoint) save(index int, path []string, o observation) {
+func (c *checkpoint) save(index int, path []string, o observation, deliveries []uint16) {
 	if c == nil || index != len(c.saved) || index >= maxJourneyPrefixes {
 		return
 	}

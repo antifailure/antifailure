@@ -299,6 +299,14 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			args = slices.Delete(slices.Clone(args), len(args)-2, len(args)-1)
 		}
 	}
+	direct := slices.Contains(args, "--af-require-delivery")
+	res.DeliveryRequired = direct
+	if direct {
+		if expected == 0 || len(args) < 2 || args[len(args)-2] != "--af-require-delivery" || s.Image != "" || s.Service != "" {
+			return r.finish(s, outcome{blocked: "required delivery needs a host journey with --af-require-delivery before --af-expect-once=N"}, start)
+		}
+		args = slices.Delete(slices.Clone(args), len(args)-2, len(args)-1)
+	}
 	resumed := 0
 	frontier := []branch{{}}
 	completed, started, generated, skipped, interrupted := 0, 0, 1, 0, 0
@@ -321,7 +329,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		}
 		b := frontier[0]
 		frontier = frontier[1:]
-		history, restored := checkpoint.restore(resumed+started, b)
+		history, deliveries, restored := checkpoint.restore(resumed+started, b)
 		if restored {
 			resumed++
 		} else {
@@ -329,7 +337,12 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			request.journeyPrefix = true
 			request.Args = append(slices.Clone(args), b.path...)
 			started++
-			raw := r.runOne(ctx, request)
+			var raw outcome
+			if direct {
+				raw, deliveries = r.runWithSink(ctx, request)
+			} else {
+				raw = r.runOne(ctx, request)
+			}
 			if parent.Err() != nil {
 				interrupted++
 				gap("journey cancelled")
@@ -375,6 +388,10 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			var why string
 			current.Verdict, why = current.once(int(expected))
 			evidence += fmt.Sprintf(", expected one row and one notification for each of %d events. %s", expected, why)
+			if direct {
+				current.Verdict, why = deliveryEvidence(current, deliveries, int(expected))
+				evidence += ". " + why
+			}
 		}
 		if current.Verdict != "" {
 			evidence += " (" + current.Verdict + ")"
@@ -388,7 +405,11 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		switch current.Verdict {
 		case VerdictBlocked:
 			interrupted++
-			gap("required evidence unavailable")
+			if direct && deliveries == nil {
+				gap("required delivery sink unavailable")
+			} else {
+				gap("required evidence unavailable")
+			}
 		case VerdictFail:
 			if res.Verdict != VerdictFail {
 				res.Detail = "first failed path: " + label + ". Evidence from " + evidence
@@ -421,7 +442,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			}
 		}
 		if !restored && len(frontier) > 0 {
-			checkpoint.save(resumed+started-1, b.path, current)
+			checkpoint.save(resumed+started-1, b.path, history[len(b.path)], deliveries)
 		}
 	}
 	if resumed > 0 {
