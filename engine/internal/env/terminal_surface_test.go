@@ -432,10 +432,13 @@ func TestOpeningChoicesRequireEvidenceForEveryPass(t *testing.T) {
 	require.False(t, visitorJourney(m, job.Workflows[0]))
 	results := []WorkflowResult{{Workflow: "shop"}}
 	results[0].Outcome.Verdict = "pass"
-	require.False(t, job.coveredChoices(nil))
-	require.False(t, job.coveredChoices(results))
+	require.False(t, job.coveredChoices(nil, nil))
+	job.Decisions = &DecisionPath{Expected: []string{"original"}}
+	require.False(t, job.coveredChoices(nil, []string{"original"}))
+	require.True(t, job.coveredChoices(nil, []string{"changed"}))
+	require.False(t, job.coveredChoices(results, []string{"changed"}))
 	results[0].ControlVerdicts = []string{"pass", "blocked"}
-	require.False(t, job.coveredChoices(results))
+	require.False(t, job.coveredChoices(results, nil))
 	results[0].ControlVerdicts = []string{"pass", "pass"}
-	require.True(t, job.coveredChoices(results))
+	require.True(t, job.coveredChoices(results, nil))
 }

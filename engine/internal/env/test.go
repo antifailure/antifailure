@@ -1222,7 +1222,7 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 	if err != nil {
 		return nil, err
 	}
-	if !job.coveredChoices(report.Results) {
+	if !job.coveredChoices(report.Results, report.PathEvents) {
 		return nil, aferrors.Coded(aferrors.AFAGT003, "detail", "the runner did not verify every approved opening choice; use a runner that supports alternative_controls")
 	}
 	report.Duration = o.opts.Clock.Since(started)
@@ -1232,7 +1232,17 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 
 // Older runners ignore unknown job fields. A single pass from one of
 // them cannot stand in for all the approved controls.
-func (job runnerJob) coveredChoices(results []WorkflowResult) bool {
+func (job runnerJob) coveredChoices(results []WorkflowResult, events []string) bool {
+	// Replay stops dispatching later tasks at the first differing event.
+	diverged := false
+	if job.Decisions != nil && len(job.Decisions.Expected) > 0 {
+		for i, event := range events {
+			if i >= len(job.Decisions.Expected) || job.Decisions.Expected[i] != event {
+				diverged = true
+				break
+			}
+		}
+	}
 	covered := func(name string, extra []string) bool {
 		if len(extra) == 0 {
 			return true
@@ -1242,7 +1252,7 @@ func (job runnerJob) coveredChoices(results []WorkflowResult) bool {
 				return r.Outcome.Verdict != "pass" || len(r.ControlVerdicts) == 1+len(extra) && !slices.ContainsFunc(r.ControlVerdicts, func(v string) bool { return v != "pass" })
 			}
 		}
-		return false
+		return diverged
 	}
 	for _, w := range job.Workflows {
 		if !covered(w.Name, w.AlternativeControls) {
