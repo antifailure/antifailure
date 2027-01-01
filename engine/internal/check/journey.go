@@ -27,6 +27,7 @@ type observation struct {
 }
 
 type branch struct {
+	notificationTarget  *Outbox
 	path                []string
 	before              []observation
 	turn                int
@@ -351,7 +352,8 @@ func (s *journeySchedule) take(queue []branch) (branch, []branch) {
 func (b branch) expand(frontier []branch, history []observation, next []string) []branch {
 	wide := len(frontier)+len(next) > maxPrefixes
 	for i, action := range next {
-		child := branch{path: append(slices.Clone(b.path), action), before: history, notificationVerdict: b.notificationVerdict}
+		child := branch{path: append(slices.Clone(b.path), action), before: history,
+			notificationTarget: b.notificationTarget, notificationVerdict: b.notificationVerdict}
 		if i == 0 && wide {
 			child.turn = b.turn + 1
 			if child.turn < turnLimit {
@@ -479,7 +481,6 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		}
 		res.Timeline = append(res.Timeline, Step{"Stop branch", reason})
 	}
-	var target *Outbox
 	for len(frontier) > 0 {
 		if service && checkpoint != nil && checkpoint.changed {
 			checkpoint.clear()
@@ -763,14 +764,14 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			}
 		}
 		// Anchor the order before either simulated choice can change it.
-		if plan.verifyNotifications && target == nil && slices.Contains(current.Facts, "simulate-pending") {
+		if plan.verifyNotifications && b.notificationTarget == nil && slices.Contains(current.Facts, "simulate-pending") {
 			state := r.notificationSnapshot(ctx)
-			target = &state
+			b.notificationTarget = &state
 		}
 		// A service rebuilds the rows for each prefix, including inspection.
-		if target != nil && slices.Contains(b.path, "recover") {
+		if b.notificationTarget != nil && slices.Contains(b.path, "recover") {
 			res.DirectOutbox = true
-			match, verdict := r.branchNotification(ctx, *target)
+			match, verdict := r.branchNotification(ctx, *b.notificationTarget)
 			if verdict == VerdictFail || b.notificationVerdict == "" {
 				b.notificationVerdict = verdict
 			}
