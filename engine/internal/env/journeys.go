@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/load"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 	"golang.org/x/net/html"
 )
@@ -110,7 +111,7 @@ func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflow
 	}
 	r.Journeys = nil
 	if len(allowed) == 0 && slices.ContainsFunc(workflows, func(w workflowDoc) bool { return visitorJourney(o.opts.Manifest, w) }) {
-		r.Notes = append(r.Notes, "Skipped alternative views. They need a local copy without a source database or extra stores. Outside calls must be blocked or mocked.")
+		r.Notes = append(r.Notes, report.AlternativeViewLimit)
 	}
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
