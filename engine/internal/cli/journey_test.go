@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -37,4 +38,14 @@ func TestCommandFailureChangesFollowUp(t *testing.T) {
 	require.True(t, f.didIt("queries"))
 	require.NotContains(t, fmt.Sprint(out.Run.Decisions), "private")
 	require.Contains(t, fmt.Sprint(out.Run.Decisions), "a command check failed")
+}
+
+func TestCommandQueriesIncludePriorWrite(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.results[0].Requests = []env.ObservedRequest{{Method: "POST"}}
+	f.m.Checks = []schema.Check{{Name: "worker", Command: "true"}}
+	f.checkSays = "failed"
+	_, _, err := afTest(t, t.Context(), f, CheckOptions{})
+	require.Error(t, err)
+	require.Contains(t, fmt.Sprint(f.calls), "check worker queries")
 }

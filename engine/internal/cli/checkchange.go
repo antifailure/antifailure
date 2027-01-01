@@ -1033,7 +1033,14 @@ func runPhases(
 		services.Look(ctx, partOfAgents(concurrentLoad))
 	}
 	next := tree.afterTasks(out.Test, out.TestErr != nil)
-	readQueries := func() {
+	if next.fresh {
+		o.MarkNoCache()
+	}
+	runChecks()
+	next = tree.afterChecks(next, out.Checks, out.ChecksErr != nil)
+	// One snapshot after both sources includes queries from a failed
+	// command even when a workflow already required the read.
+	if next.queries {
 		out.Plan.Skipped = slices.DeleteFunc(out.Plan.Skipped, func(part skippedPart) bool { return part.Check == queryStatistics })
 		_ = rec.Run("query-statistics", func() error {
 			err := steps.readQueries(ctx, run)
@@ -1043,18 +1050,6 @@ func runPhases(
 			return err
 		})
 	}
-	if next.queries {
-		readQueries()
-	}
-	if next.fresh {
-		o.MarkNoCache()
-	}
-	runChecks()
-	after := tree.afterChecks(next, out.Checks, out.ChecksErr != nil)
-	if after.queries && !next.queries {
-		readQueries()
-	}
-	next = after
 
 	// Joined here, after the agents have returned and before anything else reads or
 	// writes the run. Waiting is unconditional: the load is not cancelled when the
