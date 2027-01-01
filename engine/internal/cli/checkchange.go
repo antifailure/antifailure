@@ -1018,6 +1018,9 @@ func runPhases(
 			}
 		}
 		run.Invariants = append(run.Invariants, reportInvariants(out.Test.Invariants)...)
+		for _, write := range out.Test.MustHappen {
+			run.MustHappen = append(run.MustHappen, report.WriteResult{Name: write.Name, Happened: write.Happened, Unavailable: write.Error != "" || write.NotJudged != ""})
+		}
 		run.Findings = append(run.Findings, out.Test.InvariantFindings...)
 		run.Findings = append(run.Findings, env.ServerErrorFindings(out.Test.Results)...)
 		if !opts.quietRows {

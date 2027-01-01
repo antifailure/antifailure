@@ -65,6 +65,9 @@ func reportChecks(results []check.Result, now time.Time) []report.Check {
 			Service: r.Service, DurationMs: r.Duration.Milliseconds(), ExitCode: r.ExitCode,
 			Cached: r.Cached, CachedSHA: r.CachedSHA,
 		}
+		if len(r.Timeline) > 0 && r.Verdict == check.VerdictFail && strings.HasPrefix(r.Detail, "first failed path: ") {
+			c.JourneyFailure = r.Detail
+		}
 		if r.Cached {
 			c.CachedAgo = checkAgo(now.Sub(r.CachedAt))
 		}

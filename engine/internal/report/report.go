@@ -74,6 +74,8 @@ type Run struct {
 	// and the runner they could not find was the actual cause.
 	Declared   int
 	Invariants []Invariant
+	// Expected writes have their own policy and carry no row data.
+	MustHappen []WriteResult `json:",omitempty"`
 	// Findings are what the run noticed about the change that is not a
 	// workflow or an invariant: migration locks, rewrites, lint, plans, query
 	// counts, an unknown destination, unmasked data, a resource left behind.
@@ -223,6 +225,13 @@ type Workflow struct {
 	Requests []explore.Request `json:"requests,omitempty"`
 }
 
+// WriteResult records a declared write without exposing the saved row.
+type WriteResult struct {
+	Name        string
+	Happened    bool
+	Unavailable bool `json:",omitempty"`
+}
+
 // Check is the outcome of one plain command the manifest declared.
 //
 // Verdict is pass, fail or blocked, with the same meanings as a workflow's. A
@@ -235,8 +244,10 @@ type Workflow struct {
 // nothing it reads has changed, and Cached, CachedAgo and CachedSHA say so
 // rather than presenting an old answer as a new one.
 type Check struct {
-	Name    string
-	Verdict string
+	// JourneyFailure contains only validated action labels, facts and counts.
+	JourneyFailure string `json:"-"`
+	Name           string
+	Verdict        string
 	// Detail says why the check did not pass: the output of a failure, or the
 	// reason it could not be started or was stopped.
 	Detail string

@@ -350,7 +350,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			gap("required evidence unavailable")
 		case VerdictFail:
 			if res.Verdict != VerdictFail {
-				res.Detail = "first failed path: " + label
+				res.Detail = "first failed path: " + label + ". Observed " + evidence
 			}
 			res.Verdict = VerdictFail
 			completed++

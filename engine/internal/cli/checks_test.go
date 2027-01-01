@@ -2,9 +2,11 @@ package cli
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/check"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
@@ -167,4 +169,17 @@ func TestCheckFailedFinding_AKilledCheckIsNotGivenAStatus(t *testing.T) {
 	f := checkFailedFinding(checksRun(killed), defaultGate())
 	require.NotNil(t, f)
 	require.Equal(t, `The check "unit-tests" was killed before it finished.`, f.Detail)
+}
+
+func TestJourneyFailureEvidence(t *testing.T) {
+	result := check.Result{Name: "receipt", Verdict: check.VerdictFail, Timeline: []check.Step{{Action: "inspect-worker"}}, Detail: "first failed path: retry / inspect-worker. Observed duplicate, posts=2 (fail)", Output: "private"}
+	run := report.Run{Checks: reportChecks([]check.Result{result}, time.Time{}), MustHappen: []report.WriteResult{{Name: "order-persisted", Happened: true}}}
+	f := checkFailedFinding(run, defaultGate())
+	require.Contains(t, f.Detail, "retry / inspect-worker")
+	require.Contains(t, f.Detail, "posts=2")
+	run.Findings = []report.Finding{*f}
+	body := run.Markdown()
+	require.NotContains(t, body, "status 0")
+	require.NotContains(t, body, "private")
+	require.Contains(t, body, "order-persisted")
 }
