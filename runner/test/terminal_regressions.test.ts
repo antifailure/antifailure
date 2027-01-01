@@ -196,5 +196,6 @@ test('a missing sandbox blocks the example instead of launching it directly', { 
     args: isolated(['/node', '/examples/board.mjs'], ''), screen: { rows: 12, cols: 80 },
     expect: ['"Board"'],
   }] });
-  assert.equal(run!.outcome.cause, 'environment-incomplete');
+  assert.equal(run!.outcome.verdict, 'blocked');
+  assert.doesNotMatch(run!.steps.slice(1).join('\n'), /Board|Water the tomatoes/);
 });

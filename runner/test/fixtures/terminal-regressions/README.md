@@ -1,6 +1,6 @@
 # Terminal regression examples
 
-From `runner/`, run `node --test test/terminal_regressions.test.ts` on Linux
+From `runner/`, run `node --experimental-strip-types --test test/terminal_regressions.test.ts` on Linux
 with Node 22.6 or later, Python 3 at `/usr/bin/python3`, and Bubblewrap at
 `/usr/bin/bwrap`. Bubblewrap must be able to create private namespaces.
 Missing tools skip the tests. A failed sandbox launch never runs the example
