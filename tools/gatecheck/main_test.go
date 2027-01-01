@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/antifailure/antifailure/tools/internal/mapkeys"
 	"gopkg.in/yaml.v3"
 )
 
@@ -34,7 +35,7 @@ func gateOf(t *testing.T, m map[string]*entry, key string) gate {
 	t.Helper()
 	e, ok := m[key]
 	if !ok {
-		t.Fatalf("%q was not found; the set is %v", key, keys(m))
+		t.Fatalf("%q was not found; the set is %v", key, mapkeys.Sorted(m))
 	}
 	return e.gate
 }
@@ -64,7 +65,7 @@ jobs:
 		"tool errcheck", "gotest ./... in engine", "govet ./... in engine", "gofmt in .",
 	} {
 		if _, ok := got[want]; !ok {
-			t.Errorf("did not find %q in %v", want, keys(got))
+			t.Errorf("did not find %q in %v", want, mapkeys.Sorted(got))
 		}
 	}
 }
@@ -82,7 +83,7 @@ jobs:
           # go run ./tools/errcheck .
 `)
 	if len(got) != 0 {
-		t.Fatalf("matched something that is not a gate: %v", keys(got))
+		t.Fatalf("matched something that is not a gate: %v", mapkeys.Sorted(got))
 	}
 }
 
@@ -175,11 +176,11 @@ jobs:
 		"npm run check:seo in www",
 	} {
 		if _, ok := got[want]; !ok {
-			t.Errorf("did not find %q in %v", want, keys(got))
+			t.Errorf("did not find %q in %v", want, mapkeys.Sorted(got))
 		}
 	}
 	if len(got) != 4 {
-		t.Errorf("three builds in three directories and one check should be four gates, got %v", keys(got))
+		t.Errorf("three builds in three directories and one check should be four gates, got %v", mapkeys.Sorted(got))
 	}
 }
 
@@ -190,10 +191,10 @@ func TestNpmTestAndNpmRunTestAreOneGate(t *testing.T) {
 	long := ciGates(t, "jobs:\n  a:\n    steps:\n      - run: npm run test\n        working-directory: web\n")
 	short := justGates(t, "test-web:\n    npm --prefix web test\n")
 	if _, ok := long["npm test in web"]; !ok {
-		t.Fatalf("`npm run test` did not read as the same gate as `npm test`: %v", keys(long))
+		t.Fatalf("`npm run test` did not read as the same gate as `npm test`: %v", mapkeys.Sorted(long))
 	}
 	if _, ok := short["npm test in web"]; !ok {
-		t.Fatalf("`npm --prefix web test` changed shape: %v", keys(short))
+		t.Fatalf("`npm --prefix web test` changed shape: %v", mapkeys.Sorted(short))
 	}
 }
 
@@ -205,7 +206,7 @@ func TestAScriptThatIsNotAGateIsExemptByNameRatherThanByPattern(t *testing.T) {
 	// exempt by name with the reason recorded.
 	got := ciGates(t, "jobs:\n  a:\n    steps:\n      - run: npm run seed --workspace @antifailure/db\n        working-directory: web\n")
 	if _, ok := got["npm run seed in web"]; !ok {
-		t.Fatalf("the pattern stopped seeing it, which is the failure mode: %v", keys(got))
+		t.Fatalf("the pattern stopped seeing it, which is the failure mode: %v", mapkeys.Sorted(got))
 	}
 	reason, ok := exemptFromGate["npm run seed in web"]
 	if !ok {
@@ -233,7 +234,7 @@ jobs:
 `)
 	for _, want := range []string{"govet ./... in engine", "govet ./... in tools"} {
 		if _, ok := got[want]; !ok {
-			t.Errorf("did not find %q in %v", want, keys(got))
+			t.Errorf("did not find %q in %v", want, mapkeys.Sorted(got))
 		}
 	}
 }
@@ -253,7 +254,7 @@ jobs:
         run: go vet ./...
 `)
 	if _, ok := got["govet ./... in ."]; !ok {
-		t.Errorf("the second step inherited the first step's directory: %v", keys(got))
+		t.Errorf("the second step inherited the first step's directory: %v", mapkeys.Sorted(got))
 	}
 }
 
@@ -273,7 +274,7 @@ jobs:
 `)
 	for _, want := range []string{"govet ./... in engine", "gotest ./internal/cli in engine"} {
 		if _, ok := got[want]; !ok {
-			t.Errorf("did not find %q in %v", want, keys(got))
+			t.Errorf("did not find %q in %v", want, mapkeys.Sorted(got))
 		}
 	}
 }
@@ -304,7 +305,7 @@ jobs:
 		"gotest ./internal/hud in engine",
 	} {
 		if _, ok := got[want]; !ok {
-			t.Errorf("did not find %q in %v", want, keys(got))
+			t.Errorf("did not find %q in %v", want, mapkeys.Sorted(got))
 		}
 	}
 }
@@ -322,7 +323,7 @@ fuzz-engine:
 		"gotest ./internal/manifest in engine", "gotest ./internal/detect in engine",
 	} {
 		if _, ok := got[want]; !ok {
-			t.Errorf("did not find %q in %v", want, keys(got))
+			t.Errorf("did not find %q in %v", want, mapkeys.Sorted(got))
 		}
 	}
 }
@@ -335,7 +336,7 @@ lint:
     go vet ./...
 `)
 	if _, ok := got["govet ./... in engine"]; !ok {
-		t.Errorf("a cd in a shebang recipe did not carry to the next line: %v", keys(got))
+		t.Errorf("a cd in a shebang recipe did not carry to the next line: %v", mapkeys.Sorted(got))
 	}
 }
 
@@ -358,7 +359,7 @@ jobs:
 	reach := reachableFromGate(justRecipes(src))
 	how, where := pairedWith(gateOf(t, ci, "npm tsc in runner"), just, reach)
 	if how != pairedByRuntimeDir {
-		t.Fatalf("expected a loose pair, got %v (justfile has %v)", how, keys(just))
+		t.Fatalf("expected a loose pair, got %v (justfile has %v)", how, mapkeys.Sorted(just))
 	}
 	if !strings.Contains(where, "npm tsc in ?") {
 		t.Errorf("the loose pair does not say what it paired against: %q", where)
@@ -467,7 +468,7 @@ _generated:
 `
 	got := justGates(t, src)
 	if _, ok := got["tool errgen"]; !ok {
-		t.Fatalf("a recipe whose name starts with _ was not read: %v", keys(got))
+		t.Fatalf("a recipe whose name starts with _ was not read: %v", mapkeys.Sorted(got))
 	}
 	if !reachableFromGate(justRecipes(src))["_generated"] {
 		t.Error("`just gate` calls it and it was not counted as reachable")
@@ -874,7 +875,7 @@ func TestAGateOnlyTheJustfileRunsIsReported(t *testing.T) {
 
 	e, ok := just["tool onlyhere"]
 	if !ok {
-		t.Fatalf("the fixture does not run the gate under test; the set is %v", keys(just))
+		t.Fatalf("the fixture does not run the gate under test; the set is %v", mapkeys.Sorted(just))
 	}
 	if !anyReachable(e.blocks, reach) {
 		t.Fatal("the fixture does not reach the gate from `just gate`, so it is not a case this asks about")
@@ -913,7 +914,7 @@ func TestAGateInARecipeTheGateNeverCallsIsNotHeldToCI(t *testing.T) {
 
 	e, ok := just["tool vulncheck"]
 	if !ok {
-		t.Fatalf("the fixture does not define the gate under test; the set is %v", keys(just))
+		t.Fatalf("the fixture does not define the gate under test; the set is %v", mapkeys.Sorted(just))
 	}
 	if anyReachable(e.blocks, reach) {
 		t.Error("a recipe `just gate` never calls was treated as one it runs")
@@ -929,7 +930,7 @@ func TestARelativeToolsPathIsTheSameGate(t *testing.T) {
 	// positive produced by a blind spot rather than by a real gap.
 	got := ciGates(t, "jobs:\n  one:\n    steps:\n      - run: cd engine && go run ../tools/scanrepo ..\n")
 	if _, ok := got["tool scanrepo"]; !ok {
-		t.Fatalf("`go run ../tools/scanrepo` was not read as a gate; the set is %v", keys(got))
+		t.Fatalf("`go run ../tools/scanrepo` was not read as a gate; the set is %v", mapkeys.Sorted(got))
 	}
 }
 
@@ -946,7 +947,7 @@ func TestTheWholeModuleTargetCoversAPackageUnderIt(t *testing.T) {
 
 	how, where := pairedWith(gateOf(t, just, "gotest ./internal/cli in engine"), ci, nil)
 	if how != pairedByWholeModule {
-		t.Fatalf("expected a whole module pair, got %v (CI has %v)", how, keys(ci))
+		t.Fatalf("expected a whole module pair, got %v (CI has %v)", how, mapkeys.Sorted(ci))
 	}
 	if !strings.Contains(where, "gotest ./... in engine") {
 		t.Errorf("the pair does not say what it paired against: %q", where)
@@ -981,15 +982,6 @@ func TestEveryCIExemptionStatesWhy(t *testing.T) {
 			t.Errorf("the exemption for %q does not say why: %q", g, why)
 		}
 	}
-}
-
-func keys(m map[string]*entry) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // Workflow supply chain. These live here because gatecheck already reads the
@@ -1229,7 +1221,7 @@ func TestAWorkflowThatRunsOnPullRequestsIsRead(t *testing.T) {
 	}
 	gates := scan(set.blocks())
 	if _, ok := gates["tool vulncheck"]; !ok {
-		t.Errorf("a gate in the second workflow must be seen, got %v", keys(gates))
+		t.Errorf("a gate in the second workflow must be seen, got %v", mapkeys.Sorted(gates))
 	}
 }
 
@@ -1250,7 +1242,7 @@ func TestTheNightlyWorkflowIsCountedWithoutAPullRequestTrigger(t *testing.T) {
 		t.Fatalf("read %v, want ci.yml and nightly.yml", set.paths)
 	}
 	if _, ok := scan(set.blocks())["tool nightlyonly"]; !ok {
-		t.Errorf("a gate only nightly.yml runs must count as run by CI for the justfile comparison, got %v", keys(scan(set.blocks())))
+		t.Errorf("a gate only nightly.yml runs must count as run by CI for the justfile comparison, got %v", mapkeys.Sorted(scan(set.blocks())))
 	}
 }
 

@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/antifailure/antifailure/tools/internal/mapkeys"
 	"gopkg.in/yaml.v3"
 )
 
@@ -281,7 +282,7 @@ func check(root string) ([]string, error) {
 			}
 			continue
 		}
-		if got := keys(f.w.On.WorkflowDispatch.Inputs); strings.Join(got, ",") != strings.Join(sent, ",") {
+		if got := mapkeys.Sorted(f.w.On.WorkflowDispatch.Inputs); strings.Join(got, ",") != strings.Join(sent, ",") {
 			say("%s: workflow_dispatch inputs are [%s], and the control plane sends [%s]",
 				f.name, strings.Join(got, " "), strings.Join(sent, " "))
 		}
@@ -289,7 +290,7 @@ func check(root string) ([]string, error) {
 	// The example hands every input on at once. This file names each one, so
 	// one that is declared and never read would set nothing.
 	if own.On.WorkflowDispatch != nil {
-		for _, name := range keys(own.On.WorkflowDispatch.Inputs) {
+		for _, name := range mapkeys.Sorted(own.On.WorkflowDispatch.Inputs) {
 			if inputMentioned(string(ownBytes), name) {
 				continue
 			}
@@ -378,15 +379,6 @@ func values(m map[string]string) []string {
 	out := make([]string, 0, len(m))
 	for _, v := range m {
 		out = append(out, v)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func keys(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
 	}
 	sort.Strings(out)
 	return out

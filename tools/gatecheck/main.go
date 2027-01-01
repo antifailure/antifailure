@@ -32,6 +32,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/tools/internal/mapkeys"
 )
 
 // A gate is a command worth failing over. Matching on these rather than on
@@ -189,7 +191,7 @@ func main() {
 	var stale []string
 	var loose []string
 	usedExemption := map[string]bool{}
-	for _, key := range sortedEntries(ciGates) {
+	for _, key := range mapkeys.Sorted(ciGates) {
 		// Exemption first. Whether the justfile happens to carry a recipe for
 		// an exempt gate is beside the point: the exemption records that `gate`
 		// does not run it, and `just vuln` existing is what makes that bearable
@@ -244,7 +246,7 @@ func main() {
 	var unenforced []gap
 	var looseReverse []string
 	usedCIExemption := map[string]bool{}
-	for _, key := range sortedEntries(justGates) {
+	for _, key := range mapkeys.Sorted(justGates) {
 		e := justGates[key]
 		if !anyReachable(e.blocks, reachable) {
 			continue
@@ -442,7 +444,7 @@ func report(workflows int, ciGates map[string]*entry, exempt int, loose []string
 // go and look at rather than only the thing that is missing.
 func reverseReason(g gate, ciGates map[string]*entry) string {
 	var elsewhere []string
-	for _, k := range sortedEntries(ciGates) {
+	for _, k := range mapkeys.Sorted(ciGates) {
 		if ciGates[k].gate.same(g) {
 			elsewhere = append(elsewhere, k)
 		}
@@ -478,7 +480,7 @@ func pairedWith(g gate, others map[string]*entry, reachable map[string]bool) (pa
 	if g.dir == "" {
 		return notPaired, ""
 	}
-	for _, key := range sortedEntries(others) {
+	for _, key := range mapkeys.Sorted(others) {
 		e := others[key]
 		if !e.gate.same(g) || !anyReachable(e.blocks, reachable) {
 			continue
@@ -500,7 +502,7 @@ func pairedWith(g gate, others map[string]*entry, reachable map[string]bool) (pa
 	// counted and printed for the same reason pairedByRuntimeDir is. It is
 	// real coverage and weaker than an exact match, and a reader should be
 	// able to see which of the two they were given.
-	for _, key := range sortedEntries(others) {
+	for _, key := range mapkeys.Sorted(others) {
 		e := others[key]
 		if e.gate.kind != "gotest" || g.kind != "gotest" {
 			continue
@@ -523,7 +525,7 @@ type gap struct {
 func gapFor(g gate, key string, justGates map[string]*entry, reachable map[string]bool) gap {
 	var elsewhere []string   // the same command, run in another directory
 	var unreachable []string // the same gate, in a recipe `gate` never calls
-	for _, k := range sortedEntries(justGates) {
+	for _, k := range mapkeys.Sorted(justGates) {
 		e := justGates[k]
 		if !e.gate.same(g) {
 			continue
@@ -979,16 +981,6 @@ func hasRecipe(recipes []recipe, name string) bool {
 		}
 	}
 	return false
-}
-
-// sortedEntries keeps every listing stable, so a failure reads the same twice.
-func sortedEntries(m map[string]*entry) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func fail(format string, args ...any) {
