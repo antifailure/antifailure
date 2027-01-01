@@ -38,8 +38,8 @@ export const HEADER_MENUS: HeaderMenu[] = [
         title: "What it does",
         items: [
           { id: "overview", title: "How it works", href: "/product", description: "Every change is tried on a copy of your app" },
-          { id: "masking", title: "Safe data", href: "/docs/concepts/masking", description: "Your real data, with made-up names" },
-          { id: "egress", title: "Closed off", href: "/docs/concepts/egress", description: "No real card is charged, no real email is sent" },
+          { id: "masking", title: "Replace personal details", href: "/docs/concepts/masking", description: "Check for details the rules missed" },
+          { id: "egress", title: "Outside connections", href: "/docs/concepts/egress", description: "Requests are blocked unless you allow them" },
           { id: "agents", title: "AI agents", href: "/docs/concepts/agents", description: "Describe a task and an agent does it" },
           { id: "sql", title: "Database speed", href: "/docs/concepts/sql-workloads", description: "See if your data still loads fast" },
           { id: "load", title: "Traffic tests", href: "/docs/concepts/load", description: "See what slows down when everyone shows up" },

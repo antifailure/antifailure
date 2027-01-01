@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { it } from 'node:test'
+import { HEADER_MENUS } from '../lib/nav'
 
 const copy = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+
+it('keeps the limits on personal data and outside calls visible in the Product menu', () => {
+  const items = HEADER_MENUS.find(menu => menu.id === 'product')?.sections?.flatMap(section => section.items)
+  const masking = items?.find(item => item.href === '/docs/concepts/masking')
+  const outside = items?.find(item => item.href === '/docs/concepts/egress')
+  assert.ok(masking && outside)
+  assert.match(masking.description, /miss/i)
+  assert.match(outside.description, /blocked (by default|unless)/i)
+  assert.doesNotMatch([masking.title, outside.title, outside.description].join(' '), /safe data|closed off|no real (card|email)/i)
+})
 
 it('warns that rules and sample checks can miss personal details', () => {
   for (const path of ['components/pages/product/product-page.jsx', 'components/pages/product/faq-items.js']) {
