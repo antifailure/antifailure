@@ -160,6 +160,10 @@ async function main(): Promise<number> {
     return 2;
   }
   const doc = parseJobDocument(raw);
+  if ('results' in doc || 'explorations' in doc) {
+    process.stderr.write('af-runner: received a saved report, not a job. Send the original job to run the checks again.\n');
+    return 2;
+  }
   useGate(doc.gate);
   mkdirSync(doc.artifacts, { recursive: true });
 

@@ -14,6 +14,11 @@ echo '{"base_url":"http://127.0.0.1:46000","artifacts":"/tmp/af","workflows":[..
   | node --experimental-strip-types src/main.ts
 ```
 
+To run the checks again, send the original job. A saved report contains
+results, not instructions. The runner rejects it with exit code 2, even
+if you add an output directory. The separate `af replay` command takes
+a saved agent scenario, not a runner report.
+
 ## No build step
 
 Node runs the TypeScript directly by stripping the types. That rules out

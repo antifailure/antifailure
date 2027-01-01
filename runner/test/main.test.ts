@@ -96,6 +96,23 @@ test('a document with no workflows key at all is the same answer', async () => {
   assert.deepEqual(doc.explorations, []);
 });
 
+test('a saved report is not a job, even with an output directory', async () => {
+  const artifacts = join(mkdtempSync(join(tmpdir(), 'af-report-')), 'output');
+  const report = { results: [{ workflow: 'checkout', outcome: { verdict: 'fail' } }], failed: 1 };
+  for (const input of [
+    { ...report, artifacts: undefined },
+    { ...report, artifacts },
+    { results: [], explorations: [], artifacts },
+    { explorations: [], artifacts },
+  ]) {
+    const { code, stdout, stderr } = await runMain(input);
+    assert.equal(code, 2, stderr);
+    assert.equal(stdout, '');
+    assert.match(stderr, /saved report, not a job/);
+    assert.equal(existsSync(artifacts), false);
+  }
+});
+
 test('the runner still says nothing on stdout when the document is not JSON', async () => {
   // The engine treats silence as the runner's own failure and reports the
   // stderr, so this asserts the contract rather than a message: something on
