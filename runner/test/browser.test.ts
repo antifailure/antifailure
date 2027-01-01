@@ -1964,3 +1964,44 @@ test('sign in waits for validation when a heading has the same name', async () =
     app.close();
   }
 });
+
+test('only a named recovery may continue after a new browser error', async t => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const { rmSync } = await import('node:fs');
+  const artifacts = mkdtempSync(join(tmpdir(), 'af-browser-recovery-'));
+  t.after(() => rmSync(artifacts, { recursive: true, force: true }));
+  let finish = '';
+  const posts: string[] = [];
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    if (req.method === 'POST') posts.push(req.url!);
+    if (req.url === '/') return res.end('<form method="post" action="/review"><button>Review</button></form>');
+    if (req.url === '/review') return res.end('<p>Network error.</p><p>Receipt</p>' +
+      '<form method="post" action="/finish"><button>Finalize</button><button>Retry</button></form>');
+    res.end('<p>Receipt</p>' + finish);
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  async function visit(label: string, expected?: readonly string[]) {
+    posts.length = 0;
+    const path = new DecisionPath(expected);
+    const [result] = await run({
+      baseURL, artifacts, personas: nobody, attempts: 1, path,
+      workflows: [{ name: 'order', description: 'Click Review then ' + label + '.', expect: ['"Receipt"'] }],
+    });
+    assert.doesNotMatch(JSON.stringify(path.events), /Network error|Receipt/);
+    return { path, result: result! };
+  }
+  const baseURL = 'http://127.0.0.1:' + address.port;
+  assert.equal((await visit('Finalize')).result.outcome.verdict, 'fail');
+  assert.deepEqual(posts, ['/review']);
+  const saved = await visit('Retry');
+  assert.equal(saved.result.outcome.verdict, 'pass');
+  assert.ok(saved.result.steps.includes('A named recovery action followed a new application error.'));
+  finish = '<p>Network error.</p>';
+  const changed = await visit('Retry', saved.path.events);
+  assert.equal(changed.result.outcome.verdict, 'fail');
+  assert.ok(changed.path.different);
+});

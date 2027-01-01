@@ -845,6 +845,13 @@ async function attemptOnce(
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
   let opening: Snapshot | undefined;
+  const newError = (snapshot: Snapshot) => {
+    if (!opening || (snapshot.status ?? 0) >= 400 || !history.some(step => step.kind === 'click') ||
+        !newPlatformError(workflow, snapshot, opening)) return false;
+    job.path?.screen(snapshot);
+    return true;
+  };
+  const interrupted: AttemptResult = { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
   for (let step = 0; step < limit; step++) {
     const snapshot = await session.snapshot();
     observed.visit(snapshot.url);
@@ -852,6 +859,12 @@ async function attemptOnce(
     const action = job.planner
       ? await planner.next(workflow, snapshot, history)
       : await tree.next(workflow, snapshot, history, deterministic, job.model ? planner : undefined);
+    const recovery = newError(snapshot);
+    if (recovery) {
+      const label = pendingPlatformLabel(workflow, snapshot, history);
+      if (!label || !/^(?:retry|try again|reconnect)\b/i.test(label) ||
+          action.kind !== 'click' || !action.control.test(label)) return interrupted;
+    }
     if (action.kind === 'click' && snapshot.ambiguous?.some(name =>
       action.control.test(name) && snapshot.submissions && Object.hasOwn(snapshot.submissions, name))) {
       job.path?.choose({ kind: 'stuck', reason: 'no-control', why: 'Ambiguous submit control.' });
@@ -861,10 +874,6 @@ async function attemptOnce(
     // current screen when the next decision is already terminal.
     if (job.path && !job.path.choose(action, snapshot) && action.kind !== 'done' && action.kind !== 'stuck') {
       return { cause: 'runner-failure', detail: 'Stopped before a different action.', taken };
-    }
-    if ((action.kind === 'done' || action.kind === 'stuck') && history.some(step => step.kind === 'click')
-        && newPlatformError(workflow, snapshot, opening) && (snapshot.status ?? 0) < 400) {
-      return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
     }
     history.push(action);
     switch (action.kind) {
@@ -886,6 +895,7 @@ async function attemptOnce(
         record(`Choose ${action.field.source.replace(/[\^$]/g, '')}${action.formIndex === undefined ? '' : ' in form ' + (action.formIndex + 1)}: ${action.why}`, 'check');
         break;
       case 'click':
+        if (recovery) record('A named recovery action followed a new application error.', 'note');
         await page.click(action.control, action.linkOnly);
         record(`Press ${action.control.source.replace(/[\^$]/g, '')}: ${action.why}`, 'click');
         break;
@@ -899,10 +909,7 @@ async function attemptOnce(
 
   const snapshot = await session.snapshot();
   observed.visit(snapshot.url);
-  if (opening && history.some(step => step.kind === 'click') && (snapshot.status ?? 0) < 400 &&
-      newPlatformError(workflow, snapshot, opening)) {
-    return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
-  }
+  if (newError(snapshot)) return interrupted;
   if (!job.planner && history.some(action => action.kind === 'click') && (snapshot.status ?? 0) < 400 &&
       pendingPlatformLabel(workflow, snapshot, history)) {
     return { cause: 'budget-exhausted', detail: `The budget of ${limit} steps ended before the next named action.`, taken };
