@@ -190,18 +190,20 @@ def appointment(db, path, config):
 def bank(db, path, config):
     db.execute("create table orders(paid integer)")
     db.execute("insert into orders values(0)")
+    personality = config.get("personality", 1)
     payments, notifications = [], []
     outstanding = []
     yield state("synthetic", "ready", offers=["submit"])
     for action in path:
         if action == "submit":
             outstanding.append(1)
-            yield state("unavailable", "pending", offers=["wait", "retry"], pending=len(outstanding), tick=0)
+            yield state("unavailable", "pending", offers=["wait", "retry"], pending=len(outstanding), tick=0,
+                        actor=1, permission=1, goal=2, personality=personality)
         elif action in ("retry", "wait"):
             if action == "retry":
                 outstanding.append(1)
-            yield state("impatient" if action == "retry" else "patient", "late", offers=["recover"],
-                        actor=1, permission=1, goal=2, personality=1 if action == "retry" else 2,
+            yield state("impatient" if personality == 1 else "patient", "late", offers=["recover"],
+                        actor=1, permission=1, goal=2, personality=personality,
                         pending=len(outstanding), tick=1)
         elif action == "recover":
             for order in outstanding:

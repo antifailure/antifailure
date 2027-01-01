@@ -140,7 +140,23 @@ func nextActions(history []observation) ([]string, string) {
 			next = append(next, action)
 		}
 	}
-	return next, selectionReason(current, next)
+	reason := selectionReason(current, next)
+	if has("unavailable") && has("pending") && slices.Contains(next, "retry") && slices.Contains(next, "wait") {
+		var preferred string
+		switch current.State["personality"] {
+		case 1:
+			preferred = "retry"
+			reason += ". The impatient customer retries first"
+		case 2:
+			preferred = "wait"
+			reason += ". The patient customer waits first"
+		}
+		if i := slices.Index(next, preferred); i > 0 {
+			copy(next[1:i+1], next[:i])
+			next[0] = preferred
+		}
+	}
+	return next, reason
 }
 
 func selectionReason(o observation, next []string) string {
