@@ -127,3 +127,20 @@ test('a receipt that disappeared can return on its original row', async t => {
   assert.equal(result.keys, '12');
   assert.equal(result.outcome.verdict, 'pass', result.outcome.detail);
 });
+
+test('an animated result confirms success before a transient receipt clears', async () => {
+  const clock = `
+    process.stdin.setRawMode(true);
+    console.log('1. Open');
+    process.stdin.once('data', () => {
+      console.log('\\x1b[2J\\x1b[HFinished\\n2. Quit');
+      setInterval(() => process.stdout.write('\\r' + Date.now()), 100);
+      setTimeout(() => console.log('\\x1b[2J\\x1b[H2. Quit'), 2000);
+    });
+  `;
+  const [result] = await runTerminal({ workflows: [{
+    name: 'receipt', command: process.execPath, args: ['-e', clock], control: 'Open',
+    followControls: ['Index'], screen: { rows: 24, cols: 80 }, expect: ['"Finished"'], maxMs: 5000,
+  }] });
+  assert.equal(result!.outcome.verdict, 'pass', result!.outcome.detail);
+});
