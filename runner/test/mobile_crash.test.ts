@@ -32,6 +32,9 @@ interface Phone {
   readonly back?: number;
   readonly maxMs?: number;
   readonly slowQuit?: boolean;
+  readonly owner?: () => string;
+  readonly actions?: string[];
+  readonly scroll?: () => boolean;
 }
 
 /** phone runs one workflow that presses Pay. */
@@ -53,6 +56,8 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
         target = JSON.parse(body).value;
         return answer({ 'element-6066-11e4-a52e-4f735466cecf': 'pay' });
       }
+      if (req.url === '/session/s/element/pay/attribute/package') return answer(at.owner?.());
+      if (req.url?.startsWith('/session/s/element/pay/')) at.actions?.push(req.url.split('/').pop()!);
       if (req.url === '/session/s/element/pay/click') { clicks.push(target); pressed = true; return answer(null); }
       if (req.url === '/session/s/source') {
         if (!pressed) return answer(before);
@@ -60,6 +65,7 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
       }
       if (req.url === '/session/s/execute/sync') {
         const { script, args } = JSON.parse(body) as { script: string; args: unknown[] };
+        if (script === 'mobile: scrollGesture') return answer(at.scroll?.());
         if (script !== 'mobile: queryAppState') return answer(null);
         asked.push(args[0]);
         return answer(pressed ? (at.back && asked.length >= at.back ? 4 : at.state) : 4);
@@ -209,7 +215,7 @@ test('another Android process or an unreadable crash log cannot turn a pass into
       return log;
     });
     const r = await phone(t, platform, ANDROID('Pay'), reopened);
-    assert.equal(r.verdict, 'pass', r.detail);
+    assert.equal(r.verdict, log === undefined ? 'blocked' : 'pass', r.detail);
   }
 });
 
@@ -242,4 +248,74 @@ test('an Android crash reported after the deadline cannot replace a timeout', as
     after: { source: ANDROID('Phone') }, state: 4, maxMs: 900,
   });
   assert.equal(result.cause, 'budget-exhausted');
+});
+
+test('an empty embedded Android page cannot disprove an expectation', async t => {
+  const source = '<hierarchy><page class="android.webkit.WebView" package="com.example.shop"></page></hierarchy>';
+  const r = await phone(t, android, ANDROID('Pay'), { after: { source }, state: 4 }, 'Pay', '"Receipt"');
+  assert.equal(r.verdict, 'unverified');
+  assert.equal(r.cause, 'page-unreadable');
+});
+
+test('Android checks for a startup crash even if launching throws', async t => {
+  for (const crashed of [true, false]) {
+    const result = await phone(t, {
+      ...android,
+      async restart() { throw new Error('private launch error'); },
+      async crashed() { return crashed; },
+    }, ANDROID('Pay'), reopened);
+    assert.equal(result.verdict, crashed ? 'fail' : 'blocked');
+    assert.doesNotMatch(JSON.stringify(result), /private launch error/);
+    assert.deepEqual(result.asked, []);
+  }
+});
+
+test('Android scrolls past identical rows while Appium reports more below', async t => {
+  let gestures = 0;
+  const list = '<hierarchy><a class="android.widget.ScrollView" package="com.example.shop" scrollable="true" bounds="[0,0][500,800]"><b class="android.widget.TextView" package="com.example.shop" text="Pending"/></a></hierarchy>';
+  const result = await phone(t, android, ANDROID('Pay'), {
+    state: 4,
+    after: { get source() { return gestures < 2 ? list : ANDROID('The order is on its way'); } },
+    scroll: () => ++gestures < 2,
+  });
+  assert.equal(gestures, 2);
+  assert.equal(result.verdict, 'pass', result.detail);
+});
+
+test('another Android app cannot take a press or receive text after a clear', async t => {
+  const field = '<hierarchy><a class="android.widget.EditText" hint="Email" package="com.example.shop" enabled="true"/></hierarchy>';
+  const button = ANDROID('Pay').replace('class=', 'package="com.example.shop" class=');
+  for (const [source, allowed] of [[button, 0], [field, 0], [field, 1]] as const) {
+    const actions: string[] = [];
+    let queries = 0;
+    const result = await phone(t, android, source, {
+      ...reopened, actions, owner: () => queries++ < allowed ? shop.appPackage : 'other',
+    });
+    assert.equal(result.verdict, 'blocked', result.detail);
+    assert.equal(queries, allowed + 1);
+    assert.deepEqual(actions, allowed ? ['clear'] : []);
+  }
+});
+
+test('a system dialog blocks Android without revealing its text', async t => {
+  const dialog = '<hierarchy><a package="android" text="Private app is not responding"/></hierarchy>';
+  const result = await phone(t, android, dialog, reopened);
+  assert.equal(result.verdict, 'blocked');
+  assert.doesNotMatch(JSON.stringify(result), /Private app/);
+  assert.deepEqual(result.clicks, []);
+});
+
+test('an Android cleanup warning preserves the workflow verdict', async t => {
+  const result = await phone(t, { ...android, release: async () => ['test port'] }, ANDROID('Pay'), reopened);
+  assert.equal(result.verdict, 'pass');
+  assert.match(result.detail, /cleanup incomplete: test port/);
+});
+
+test('an Android error is judged before any further scrolling', async t => {
+  let gestures = 0;
+  const result = await phone(t, {
+    ...android, further: async () => { gestures++; return true; },
+  }, ANDROID('Pay'), { state: 4, after: { source: ANDROID('Something went wrong') } });
+  assert.equal(result.verdict, 'fail');
+  assert.equal(gestures, 0);
 });

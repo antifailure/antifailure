@@ -2,7 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.antifailure.probe">
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
-  <application android:label="Probe" android:theme="@android:style/Theme.Material.Light">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <application android:label="Probe" android:theme="@android:style/Theme.Material.Light" android:usesCleartextTraffic="true">
     <activity android:name=".ShopActivity" android:exported="true" />
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter>

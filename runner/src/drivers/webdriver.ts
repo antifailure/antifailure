@@ -149,6 +149,10 @@ export class WebDriverSession {
     return this.#call('POST', '/execute/sync', { script, args });
   }
 
+  async elementPackage(elementId: string): Promise<unknown> {
+    return this.#call('GET', `/element/${elementId}/attribute/package`);
+  }
+
   async click(elementId: string): Promise<void> {
     await this.#call('POST', `/element/${elementId}/click`);
   }
@@ -202,10 +206,13 @@ async function request(
   base: string, method: string, path: string, body: unknown, timeoutMs: number,
 ): Promise<unknown> {
   const url = `${base}${path}`;
+  // Appium 4 requires a JSON object even for a click or clear.
+  if (method === 'POST' && body === undefined) body = {};
   let response: Response;
   try {
     response = await fetch(url, {
       method,
+      redirect: 'error',
       headers: { 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(timeoutMs),
