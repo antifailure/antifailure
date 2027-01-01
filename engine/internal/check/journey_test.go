@@ -67,3 +67,18 @@ func TestGatewayJourney(t *testing.T) {
 		}
 	}
 }
+
+func TestMalformedSiblingDoesNotHideFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	r := Runner{Root: t.TempDir()}
+	script := `case "$2" in
+ "") echo '[{"facts":["pending"],"offers":["retry","wait"]}]' ;;
+ retry) echo malformed ;;
+ wait) echo '[{"facts":["pending"],"offers":["retry","wait"]},{"facts":["duplicate"],"verdict":"fail"}]' ;;
+ esac`
+	got := r.Run(t.Context(), []Spec{{Command: "sh", Args: []string{"-c", script, "adapter", "--af-journey-v1"}, Timeout: time.Minute}})[0]
+	require.Equal(t, VerdictFail, got.Verdict)
+	require.Contains(t, got.Detail, "wait")
+}

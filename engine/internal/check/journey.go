@@ -183,7 +183,7 @@ func (r *Runner) journey(ctx context.Context, s Spec) Result {
 		if why != "" {
 			interrupted++
 			gap(why)
-			break
+			continue
 		}
 		current := history[len(b.path)]
 		label := "Start copy"
