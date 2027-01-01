@@ -924,6 +924,7 @@ func fakeAF(t *testing.T, codes map[string]int) (binary, calls string) {
 		fmt.Fprintf(&cases, "  %q) exit %d ;;\n", words, code)
 	}
 	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = oracle ]; then [ \"$AF_DOGFOOD_ORACLE\" = offline ] || exit 91; else [ -z \"$AF_DOGFOOD_ORACLE\" ] || exit 92; fi\n" +
 		"echo \"$*\" >> " + calls + "\n" +
 		"case \"$1 $2\" in\n" + cases.String() + "esac\n" +
 		"case \"$1\" in\n" + cases.String() + "esac\n" +
@@ -947,9 +948,11 @@ func fakeAF(t *testing.T, codes map[string]int) (binary, calls string) {
 // them: the oracle's candidate is brought up clean, because the one af ci used
 // carries every row its workflows wrote.
 func TestTheScenariosAndTheOracleRunAfterCIAndDecideTheVerdict(t *testing.T) {
+	t.Setenv("AF_DOGFOOD_ORACLE", "offline") // Even an inherited flag must not reach load tests.
 	withOracle := []string{
 		"doctor", "ci --no-color --timeout 38m0s",
-		"oracle --no-color --baseline abc123 --report REPORT",
+		"oracle --no-color --branch FIXTURE --baseline abc123 --report REPORT",
+		"down --no-color --branch FIXTURE",
 		"up --no-color", "load scenario --no-color", "down --no-color",
 	}
 	for _, tc := range []struct {
@@ -979,7 +982,8 @@ func TestTheScenariosAndTheOracleRunAfterCIAndDecideTheVerdict(t *testing.T) {
 			"doctor", "ci --no-color --timeout 38m0s", "up --no-color", "load scenario --no-color", "down --no-color",
 		}, ""},
 		{"their environment would not come up", "abc123", map[string]int{"up": 1}, false, []string{
-			"doctor", "ci --no-color --timeout 38m0s", "oracle --no-color --baseline abc123 --report REPORT",
+			"doctor", "ci --no-color --timeout 38m0s", "oracle --no-color --branch FIXTURE --baseline abc123 --report REPORT",
+			"down --no-color --branch FIXTURE",
 			"up --no-color", "down --no-color",
 		}, "because af up did not bring their environment up"},
 	} {
@@ -999,6 +1003,9 @@ func TestTheScenariosAndTheOracleRunAfterCIAndDecideTheVerdict(t *testing.T) {
 			body, err := os.ReadFile(calls)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if branch := regexp.MustCompile(`dogfood-oracle-[a-zA-Z0-9]+`).Find(body); branch != nil {
+				body = []byte(strings.ReplaceAll(string(body), string(branch), "FIXTURE"))
 			}
 			got := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(body), report, "REPORT")), "\n")
 			if strings.Join(got, "|") != strings.Join(tc.wantCalls, "|") {

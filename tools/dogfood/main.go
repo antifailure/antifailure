@@ -32,6 +32,7 @@ package main
 
 import (
 	"bufio"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -393,6 +394,11 @@ func (r *runner) step(run *Run, name string, argv ...string) Step {
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = r.root
+	const fixture = "AF_DOGFOOD_ORACLE="
+	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(v string) bool { return strings.HasPrefix(v, fixture) })
+	if name == "oracle" {
+		cmd.Env = append(cmd.Env, fixture+"offline")
+	}
 	cmd.Stdin = nil
 	started := time.Now()
 	out, err := cmd.CombinedOutput()
@@ -954,8 +960,8 @@ func fatal(format string, args ...any) {
 //	af ci broke: neither runs, and the record says so.
 //	af ci judged, and the answer is no: both run, like after a green one.
 //	oracle absent: af up, scenarios, teardown.
-//	oracle passed or found something: af up reuses its candidate, scenarios,
-//	  teardown.
+//	oracle passed or found something: remove its candidate, af up on the
+//	  ordinary branch, scenarios, teardown.
 //	oracle refused before bringing anything up: af up brings one up, the
 //	  scenarios run on it and answer for themselves, teardown.
 //	af up failed: the scenarios are not sent, the record says why, teardown.
@@ -973,18 +979,21 @@ func (r *runner) afterCI(run *Run, ci Step) {
 			"because af ci broke before it could judge. Neither is a pass.")
 		return
 	}
-	brought := false
 	if r.oracleBaseline != "" {
-		argv := []string{r.af, "oracle", "--no-color", "--baseline", r.oracleBaseline}
+		// Neither a kept environment nor the load scenarios can share the
+		// disposable lease the comparison takes on both database branches.
+		branch := "dogfood-oracle-" + rand.Text()
+		argv := []string{r.af, "oracle", "--no-color", "--branch", branch, "--baseline", r.oracleBaseline}
 		if r.oracleReport != "" {
 			argv = append(argv, "--report", r.oracleReport)
 		}
 		r.step(run, "oracle", argv...)
-		brought = true
+		if !r.keep {
+			r.step(run, "oracle teardown", r.af, "down", "--no-color", "--branch", branch)
+		}
 	}
 	if r.scenarios {
 		env := r.step(run, "scenario environment", r.af, "up", "--no-color")
-		brought = true
 		if env.ExitCode != 0 {
 			run.Findings = append(run.Findings, "The load scenarios did not run, because af up "+
 				"did not bring their environment up. That is not a pass.")
@@ -992,7 +1001,7 @@ func (r *runner) afterCI(run *Run, ci Step) {
 			r.step(run, "scenarios", r.af, "load", "scenario", "--no-color")
 		}
 	}
-	if brought && !r.keep {
+	if r.scenarios && !r.keep {
 		r.step(run, "teardown", r.af, "down", "--no-color")
 	}
 }
