@@ -289,7 +289,6 @@ export class DeterministicPlanner implements Planner {
     const quoted = instruction?.match(/^(["'])(.+?)\1(?:\s+to\s+.+)?$/i);
     const target = quoted?.[2] ?? instruction;
     let opening: Action | undefined;
-    let formIndex: number | undefined;
     if (target && history.every(action => action.kind === 'fill' || action.kind === 'check')) {
       // Keep "to" in labels like Send to review. Only strip an explicit
       // purpose clause after trying the entire unquoted label.
@@ -307,7 +306,7 @@ export class DeterministicPlanner implements Planner {
       if (!submit) return opening;
       const form = snapshot.submitForms?.[submit];
       if (form && typeof form.index === 'number') {
-        formIndex = form.index;
+        const formIndex = form.index;
         // For a draft, supply only explicit answers. Guessing would change
         // the unfinished work the user asked to save.
         const draft = /\bdraft\b/i.test(submit);
@@ -340,7 +339,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         value: answer, reason: 'workflow-answer',
         why: `${field.name} is answered by this workflow.`,
       };
@@ -362,7 +361,7 @@ export class DeterministicPlanner implements Planner {
       if (already) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         value: rule.pick(this.#identity), reason: 'known-field',
         why: `${field.name} is empty and this workflow needs it filled.`,
       };
@@ -380,7 +379,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         value: this.#identity.statement, reason: 'required-field',
         why:
           `${field.name} is required and empty, and nothing here recognises what it wants. ` +
@@ -402,7 +401,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'check' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'check',
-        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
+        field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         reason: field.type === 'radio' ? 'required-radio' : field.type.startsWith('select') ? 'required-option' : 'required-box',
         why: field.type === 'radio'
           ? `${field.name} is one option of a required choice that has not been made.`

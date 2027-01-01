@@ -652,3 +652,15 @@ test('custom validation keeps required answers and lets the application decide o
   assert.equal(fill.kind, 'fill');
   assert.equal((await next(task, screen, [fill])).kind, 'click');
 });
+
+test('implicit required fields retain their form owner', async () => {
+  const planner = new DeterministicPlanner(freshIdentity('implicit'));
+  for (const type of ['email', 'checkbox']) {
+    const action = await planner.next({ name: 'profile', description: 'Update profile.', expect: ['Saved'] }, {
+      url: '/', title: '', text: '', controls: [], submits: [], unnamed: 0,
+      fields: [{ type, name: 'Email', required: true, filled: false, formIndex: 2 }],
+    }, []);
+    assert.ok(action.kind === 'fill' || action.kind === 'check');
+    assert.equal(action.formIndex, 2);
+  }
+});
