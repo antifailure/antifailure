@@ -20,6 +20,7 @@ const PAGES: Record<string, string> = {
   '/here': '<script src="/shared.js"></script><script>menu(1)</script>', '/there': '<script src="/shared.js"></script><script>list(1)</script>',
   '/x1': '<script src="/shared.js"></script><script>one()</script>', '/x2': '<script src="/shared.js"></script><script>two()</script>',
   '/old': '<script src="/shared.js?v=1"></script><script>menu(12)</script>', '/new': '<script src="/shared.js?v=2"></script><script>menu(12)</script>',
+  '/missing': '<script src="/shared.js"></script><script>say("Request failed (404)")</script>', '/failed': '<script src="/shared.js"></script><script>say("Request failed (500)")</script>',
   '/p1': inline, '/p2': inline,
   '/bare': '<script>setTimeout(()=>{throw "The list is empty"})</script>', '/bare-too': '<script>setTimeout(()=>{throw "The list is empty"})</script>',
 };
@@ -76,6 +77,7 @@ test('a direct check cannot answer for a shared error during a visit', async () 
 test('two errors are never the same', { timeout: 120_000 }, async () => {
   for (const [name, one, two] of [
     ['other words from one place', '/words', '/other'], ['another status', '/404', '/500'], ['the same words from another place', '/here', '/there'],
+    ['request status in parentheses', '/missing', '/failed'],
     ['two versions of one script', '/old', '/new'],
     ['one helper that two parts call', '/x1', '/x2'], ['a script of each page, whose names differ in a number only', '/p1', '/p2'],
   ] as const) { const [a, b] = await both(one, two); assert.ok(a && b, name); assert.notEqual(a, b, name); }

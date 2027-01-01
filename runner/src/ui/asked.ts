@@ -66,7 +66,7 @@ const ERRORS: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismat
 export const THROWN: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch']);
 /** NUMBERED is a number that names what went wrong. A 404 is another error than a 500, while
  *  the number of an order is only which one it was. */
-const NUMBERED = /\b(?:HTTP|status|error|code)\b[\s:=#(]*(?:code\b[\s:=#(]*)?\d+/gi;
+const NUMBERED = /\b(?:HTTP|status|error|code)\b[\s:=#(]*(?:code\b[\s:=#(]*)?\d+|\([45]\d{2}\)/gi;
 /** oneError is equal for two pages that have one error: the same words with the numbers and
  *  ids left out, thrown at the same place and reached the same way. It is undefined for one
  *  whose place is not known each time, because the same words alone are not the same error. */
@@ -194,6 +194,7 @@ function placesOf(sight: Sight, like: readonly Met[]): Set<string> {
 /** alike is what was met of the same finding, whichever parts of it. */
 function alike(ask: Ask, sight: Sight, met: readonly Met[], seed: string): Met[] {
   return met.filter((m) => m.o.severity === 'defect' && m.o.kind === ask.kind && template(m.o.url) === ask.page && (m.condition ?? '') === ask.condition
+    && (!THROWN.has(ask.kind) || m.o.control?.match(NUMBERED)?.join('|') === ask.control.match(NUMBERED)?.join('|'))
     && screenOf(m) === sight.viewport && (wholePage(ask.kind) || sample(ask.kind, sight.parts) || called(ask.kind, m.o.control) === called(ask.kind, ask.control)) && hash(seed, says(m.o)) === sight.says && asBad(ask.kind, sight.size, sizeOf(m.o)));
 }
 
