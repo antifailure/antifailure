@@ -1,6 +1,7 @@
 ## What changed
 
-<!-- One paragraph. What a reader of the changelog needs to know. -->
+<!-- Who does what? What did they see before, and what do they see now?
+Write for someone new to the project. Explain unfamiliar terms. -->
 
 ## Failure paths covered
 
@@ -27,6 +28,8 @@ Answer all four, or write "none, and here is why".
 ## Exit criteria evidence
 
 <!--
+How can someone repeat your example? Give the steps, expected result and
+actual result. Say what you couldn't check and why.
 Paste actual command output, not a paraphrase. At minimum "just gate".
 -->
 
