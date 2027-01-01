@@ -132,6 +132,12 @@ func TestWorkerObservationReplay(t *testing.T) {
 	file := func(why string) decisionFile {
 		return decisionFile{Follow: []report.Decision{{Action: "order: inspect-worker", Why: why}}}
 	}
+	for _, prefix := range []string{"simulation, ", "local HTTP, ", ""} {
+		before := file(prefix + "single, job=1 (pass)")
+		after := file(prefix + "adapter-reported effects, single, job=1 (pass)")
+		require.Empty(t, before.difference(after))
+		require.NotEmpty(t, before.difference(file(prefix+"adapter-reported effects, single, job=2 (pass)")))
+	}
 	got := file("duplicate, job=2 (fail)")
 	require.Equal(t, "worker observation at follow-up 1: expected single, got duplicate", file("single, job=1 (pass)").difference(got))
 	require.Contains(t, file("adapter-reported effects, single, job=1 (pass)").difference(file("adapter-reported effects, duplicate, job=2 (fail)")), "expected single, got duplicate")

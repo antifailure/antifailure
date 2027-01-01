@@ -403,7 +403,19 @@ func (f decisionFile) write(path string) error {
 
 var alternativeReply = regexp.MustCompile(`^(Task [1-9][0-9]? alternative [1-9][0-9]?): (HTTP [1-5][0-9]{2}|no response)$`)
 
-var workerFact = regexp.MustCompile(`^(?:adapter-reported effects, )?(single|duplicate|missing)(, job=[0-9]{1,5})?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
+var workerFact = regexp.MustCompile(`^(single|duplicate|missing)(, job=[0-9]{1,5})?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
+
+// Older journey traces used the same observation without the source label.
+// Keep the transport, effect counts and event fingerprints significant.
+func comparisonReason(why string) string {
+	const label = "adapter-reported effects, "
+	for _, prefix := range []string{"simulation, ", "local HTTP, ", ""} {
+		if observation, ok := strings.CutPrefix(why, prefix+label); ok {
+			return prefix + observation
+		}
+	}
+	return why
+}
 
 func (f decisionFile) difference(g decisionFile) string {
 	if !slices.Equal(f.Start, g.Start) {
@@ -421,6 +433,8 @@ func (f decisionFile) difference(g decisionFile) string {
 	}
 	for i := range min(len(f.Follow), len(g.Follow)) {
 		before, after := f.Follow[i], g.Follow[i]
+		before.Why = comparisonReason(before.Why)
+		after.Why = comparisonReason(after.Why)
 		if before == after {
 			continue
 		}
