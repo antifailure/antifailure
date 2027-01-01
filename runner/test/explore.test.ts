@@ -1163,3 +1163,14 @@ test('a hidden same-page option cannot displace a remaining visible choice', asy
   explorer.observe(changed, 1);
   assert.deepEqual(explorer.decide(changed, 1), { kind: 'click', control: 'Help' });
 });
+
+test('backtracking skips a page whose only remaining choice disappeared', async () => {
+  const { Explorer } = await import('../src/explore.ts');
+  const explorer = new Explorer(goal());
+  const screen = { url: BASE, title: '', text: '', controls: ['Upgrade'], fields: [], submits: [], unnamed: 0 };
+  explorer.observe(screen, 0);
+  explorer.observe({ ...screen, controls: [] }, 1);
+  const next = { ...screen, url: BASE + '/help', controls: [] };
+  explorer.observe(next, 2);
+  assert.equal(explorer.decide(next, 2), undefined);
+});

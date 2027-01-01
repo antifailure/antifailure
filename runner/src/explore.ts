@@ -473,7 +473,8 @@ export class Explorer {
     const url = snapshot.url;
     if (!this.#visited.includes(url)) this.#visited.push(url);
 
-    const seen = this.#controlsAt.get(url) ?? [];
+    // Both local choices and backtracking use the latest visit.
+    const seen: string[] = [];
     for (const control of snapshot.controls) {
       if (!seen.includes(control)) seen.push(control);
       if (endsBy(snapshot, control) !== undefined) this.#alone.add(`${url}|${control}`);
@@ -544,7 +545,7 @@ export class Explorer {
       return { kind: 'fill', field: field.name, value };
     }
 
-    const candidates = this.#candidates(url).filter(control => snapshot.controls.includes(control));
+    const candidates = this.#candidates(url);
     if (candidates.length > 0) {
       const control = this.#choose(candidates);
       this.#pressed.add(`${url}|${control}`);
