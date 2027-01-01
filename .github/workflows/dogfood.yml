@@ -1010,7 +1010,7 @@ jobs:
       # which fails on a name here with no manifest behind it, on an example on
       # disk that this list leaves out, and on the root going missing.
       matrix:
-        manifest: ['.', examples/django-api, examples/go-api, examples/next-app]
+        manifest: ['.', examples/django-api, examples/go-api, examples/next-app, examples/stack-journeys]
 
     # The database the '.' leg copies its golden from.
     #
