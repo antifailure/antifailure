@@ -137,6 +137,16 @@ auth:
     timestamps: [created_at, updated_at]
 ```
 
+A new user needs a value in every column that your table requires. When the database refuses
+the user because one is missing, Antifailure fills in what it can tell from the column's name:
+the test user's name for `name` or `username`, `0` for a counter, the current time for
+`created_at` and the like, and `false` for a yes or no. A column such as `is_active` gets
+`true`, so that the user can sign in. Your defaults and triggers come first.
+
+Any other required column stops the run, and the message names it. Examples are a second
+password column, `can_sign_in`, the end of a trial, or the key of a row in another table. Write its value
+under `attributes`, or create the users with a command of your own and `adapter: seed`.
+
 Passwords are hashed with bcrypt at cost 10. If your app has password rules, state them so
 the generated password fits:
 
