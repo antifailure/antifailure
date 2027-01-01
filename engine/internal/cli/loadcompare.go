@@ -59,6 +59,7 @@ type LoadCompareJSON struct {
 	// is in the document rather than only in the terminal.
 	BaselineTornDown bool     `json:"baseline_torn_down"`
 	BaselineBranch   string   `json:"baseline_branch,omitempty"`
+	BaselineLeft     []string `json:"baseline_left,omitempty"`
 	Notes            []string `json:"notes"`
 	// Rounds is every round's p95 per route on both sides, which is what each
 	// route's change and interval were computed from. Published so that the
@@ -258,6 +259,7 @@ af load compare --seed 7 --keep`),
 				defer func() {
 					e.Out.Printf("  the base app copy may still be up. Remove it with: "+
 						"af down --branch %q\n", res.BaselineBranch)
+					printLeftover(e, res.Leftover)
 				}()
 			}
 			if err != nil {
@@ -511,6 +513,14 @@ func sqlRoundP95s(res *env.LoadCompareResult) []workload.RoundP95 {
 	return out
 }
 
+// printLeftover names what the second app copy of a comparison left behind.
+func printLeftover(e *Env, left []env.Leftover) {
+	clean := cleanerFor(e)
+	for _, l := range left {
+		e.Out.Printf("    %s\n", e.Out.Wrap(clean(l.Line), 4))
+	}
+}
+
 // loadCompareDoc is the machine readable document, built in one place.
 //
 // One constructor rather than two identical literals, which is what it was:
@@ -521,8 +531,13 @@ func loadCompareDoc(
 	res *env.LoadCompareResult, comparison *workload.Comparison,
 	judged []workload.ComparisonVerdict, verdict string, rounds []workload.RoundP95,
 ) LoadCompareJSON {
+	var left []string
+	for _, l := range res.Leftover {
+		left = append(left, l.Line)
+	}
 	return LoadCompareJSON{
-		Comparison: comparison, Judged: judged, Verdict: verdict,
+		BaselineLeft: left,
+		Comparison:   comparison, Judged: judged, Verdict: verdict,
 		Baseline: loadCompareSideJSON{
 			Rev: res.Rev, How: res.How, Image: res.BaselineImage},
 		Candidate: loadCompareSideJSON{

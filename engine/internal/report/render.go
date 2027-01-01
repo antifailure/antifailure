@@ -341,6 +341,9 @@ func findingBlock(f Finding, again, since string) string {
 	if again != "" || fix != "" {
 		b.WriteString("\n")
 	}
+	if f.FixLine != "" {
+		b.WriteString(codeSpan(f.FixLine) + "\n\n")
+	}
 	return b.String()
 }
 

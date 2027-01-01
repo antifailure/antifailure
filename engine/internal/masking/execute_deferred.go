@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/antifailure/antifailure/engine/internal/db/triggers"
 )
 
 // Foreign keys masked together, in one transaction.
@@ -254,8 +256,8 @@ func (e *Executor) rewriteWhole(ctx context.Context, tx pgx.Tx, tp TablePlan) (i
 // role there, so a table that cannot disable its triggers is refused instead.
 func (e *Executor) suspendGroupTriggers(
 	ctx context.Context, tx pgx.Tx, tables []TablePlan,
-) (map[string][]userTrigger, func(context.Context) error, error) {
-	before := map[string][]userTrigger{}
+) (map[string][]triggers.Trigger, func(context.Context) error, error) {
+	before := map[string][]triggers.Trigger{}
 	var restores []func(context.Context) error
 	for _, tp := range tables {
 		states, err := readUserTriggers(ctx, tx, tp.Table.dialect().Qualify(tp.Table))

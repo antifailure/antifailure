@@ -336,6 +336,7 @@ func TestGate_ALeftoverThatMayBeSomebodyElsesDoesNotFailTheChange(t *testing.T) 
 	e := &Env{Redactor: redact.New()}
 	maybe := provider.PendingResource{Kind: "database", ID: "af-1", Reason: "af may have made the database demo-1", Unproven: true}
 	sure := provider.PendingResource{Kind: "volume", ID: "v", Reason: "no answer"}
+	held := provider.PendingResource{Kind: "database", ID: "af-1", Reason: "The database demo-1 can still hold real people's sessions", Sessions: true}
 	for _, c := range []struct {
 		left  []provider.PendingResource
 		twin  []env.Leftover
@@ -344,6 +345,8 @@ func TestGate_ALeftoverThatMayBeSomebodyElsesDoesNotFailTheChange(t *testing.T) 
 		{[]provider.PendingResource{maybe}, nil, false},
 		{nil, []env.Leftover{{Line: "database demo-1", Unproven: true}}, false},
 		{[]provider.PendingResource{maybe, sure}, nil, true},
+		{[]provider.PendingResource{held}, nil, true},
+		{[]provider.PendingResource{maybe, held}, nil, true},
 		{[]provider.PendingResource{maybe}, []env.Leftover{{Line: "volume v"}}, true},
 	} {
 		td := &env.Teardown{Pending: c.left}

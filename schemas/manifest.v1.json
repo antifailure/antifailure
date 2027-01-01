@@ -2791,6 +2791,15 @@
           },
           "description": "Extra tables holding sessions or tokens, emptied so that no real session survives into a branch. Masking does not touch them, because a session token is not personal data by any rule a scanner applies."
         },
+        "keep_sessions": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Tables that look like they hold sessions or tokens and do not. They are never emptied, and the report names them."
+        },
         "password": {
           "$ref": "#/$defs/passwordRules"
         }

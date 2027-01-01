@@ -14,7 +14,9 @@ import (
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/hostshell"
+	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -156,3 +158,28 @@ func TestRestarted_KeepsTheShortLifetime(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, time.Hour, again.ephemeralTTL)
 }
+
+func TestEmptiedAt_EachTimeByItself(t *testing.T) {
+	got := emptiedAt(&Result{Sessions: &SessionsReport{
+		Branch: personas.EmptiedSessions{Taken: []personas.Taken{
+			{Table: "public.sessions", Count: 3}, {Table: "public.sessions", Column: "token", Count: 2},
+			{Table: "public.users", Column: "seen", Count: 4, How: personas.SessionReference}, {Table: "public.orders", Column: "cart", Count: 5, How: personas.FurtherReference},
+		}},
+		Migrated: personas.EmptiedSessions{Taken: []personas.Taken{{Table: "public.sessions", Count: 1}, {Table: "public.accounts", Column: "id_token", Count: 6, How: personas.ProviderToken}}},
+	}})
+	require.Equal(t, insights.Emptied{
+		Old: map[insights.TakenFrom]insights.Taken{
+			{Table: "public.sessions"}:                  {Count: 3, Why: goneWithSession},
+			{Table: "public.sessions", Column: "token"}: {Count: 2, Why: goneWithSession},
+			{Table: "public.users", Column: "seen"}:     {Count: 4, Why: "Antifailure takes the reference to a session off at every start"},
+			{Table: "public.orders", Column: "cart"}:    {Count: 5, Why: "Antifailure takes the reference to a record that goes with a session off at every start"},
+		},
+		New: map[insights.TakenFrom]insights.Taken{
+			{Table: "public.sessions"}:                     {Count: 1, Why: goneWithSession},
+			{Table: "public.accounts", Column: "id_token"}: {Count: 6, Why: "Antifailure clears the tokens of real people at every start"},
+		},
+	}, got)
+	require.Empty(t, emptiedAt(&Result{}))
+}
+
+const goneWithSession = "Antifailure removes real people's sessions and what belongs to them at every start"

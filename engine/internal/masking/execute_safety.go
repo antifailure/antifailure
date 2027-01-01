@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/antifailure/antifailure/engine/internal/db/triggers"
 )
 
 // This file is what keeps masking from being stopped by a database's own rules,
@@ -258,61 +260,6 @@ func (e *Executor) checkForeignKeys(ctx context.Context, conn *pgx.Conn, plan Pl
 	return nil
 }
 
-// userTrigger is a trigger or a rule the application defined on a table, and
-// how it was enabled.
-type userTrigger struct {
-	table string // quoted; the table written, a partition of it, or one its keys cascade into
-	// elsewhere says that table is not the one being written.
-	elsewhere bool
-	name      string
-	enabled   string // pg_trigger.tgenabled, pg_rewrite.ev_enabled: O origin, A always, D disabled, R replica
-	// rule marks a rewrite rule. Postgres switches a rule on and off the way it
-	// does a trigger, by name and with the same four states, and the replica
-	// role silences both, so the two are suspended and put back together.
-	rule bool
-}
-
-// fires reports whether it runs on a write, with or without the replica role.
-// That role silences what is enabled in the ordinary way and nothing else.
-func (t userTrigger) fires(replica bool) bool {
-	if replica {
-		return t.enabled == "A" || t.enabled == "R"
-	}
-	return t.enabled == "O" || t.enabled == "A"
-}
-
-// kind is the word ALTER TABLE takes for this, which is also what to call it.
-func (t userTrigger) kind() string {
-	if t.rule {
-		return "RULE"
-	}
-	return "TRIGGER"
-}
-
-// describeLive names what is in the way of a rewrite, for a refusal.
-func describeLive(live []userTrigger) string {
-	var triggers, rules []string
-	for _, t := range live {
-		name := t.name
-		if t.elsewhere {
-			name += " on " + t.table
-		}
-		if t.rule {
-			rules = append(rules, name)
-			continue
-		}
-		triggers = append(triggers, name)
-	}
-	var parts []string
-	if len(triggers) > 0 {
-		parts = append(parts, "triggers that fire on UPDATE ("+strings.Join(triggers, ", ")+")")
-	}
-	if len(rules) > 0 {
-		parts = append(parts, "rules that act on UPDATE ("+strings.Join(rules, ", ")+")")
-	}
-	return strings.Join(parts, " and ")
-}
-
 // suspendTriggers stops the application's own UPDATE triggers and rules from
 // firing for the rest of the transaction, and returns what puts them back.
 //
@@ -339,57 +286,32 @@ func (e *Executor) suspendTriggers(ctx context.Context, tx pgx.Tx, tp TablePlan)
 	grouped := e.deferredTables[table]
 	replica := false
 	if e.childSideRewrite[table] && e.noReplica[table] == "" && !grouped {
-		replica = trySetReplica(ctx, tx)
+		replica = triggers.SetReplica(ctx, tx)
 	}
 
-	triggers, err := readUserTriggers(ctx, tx, qualified)
+	found, err := readUserTriggers(ctx, tx, qualified)
 	if err != nil {
 		return noop, fmt.Errorf("masking: reading the triggers of %s: %w", tp.Table, err)
 	}
-	var live []userTrigger
-	for _, t := range triggers {
-		if t.fires(replica) {
-			live = append(live, t)
-		}
-	}
+	live := triggers.Firing(found, replica)
 	if len(live) == 0 {
 		return noop, nil
 	}
 
-	sp, err := tx.Begin(ctx)
+	putBack, disableErr, err := triggers.Disable(ctx, tx, live)
 	if err != nil {
-		return noop, fmt.Errorf("masking: preparing to suspend the triggers of %s: %w", tp.Table, err)
-	}
-	var disableErr error
-	for _, t := range live {
-		if _, err := sp.Exec(ctx, "ALTER TABLE ONLY "+t.table+" DISABLE "+t.kind()+" "+quoteIdent(t.name)); err != nil {
-			disableErr = err
-			break
-		}
+		return noop, fmt.Errorf("masking: suspending the triggers of %s: %w", tp.Table, err)
 	}
 	if disableErr == nil {
-		if err := sp.Commit(ctx); err != nil {
-			return noop, fmt.Errorf("masking: suspending the triggers of %s: %w", tp.Table, err)
-		}
 		return func(ctx context.Context) error {
-			for _, t := range live {
-				enable := "ENABLE"
-				switch t.enabled {
-				case "A":
-					enable = "ENABLE ALWAYS"
-				case "R":
-					enable = "ENABLE REPLICA"
-				}
-				if _, err := tx.Exec(ctx, "ALTER TABLE ONLY "+t.table+" "+enable+" "+t.kind()+" "+quoteIdent(t.name)); err != nil {
-					return fmt.Errorf("masking: putting the triggers of %s back: %w", tp.Table, err)
-				}
+			if err := putBack(ctx); err != nil {
+				return fmt.Errorf("masking: putting the triggers of %s back: %w", tp.Table, err)
 			}
 			return nil
 		}, nil
 	}
-	_ = sp.Rollback(ctx)
 
-	inTheWay := describeLive(live)
+	inTheWay := triggers.Describe(live, "UPDATE")
 	if grouped {
 		return noop, fmt.Errorf("masking: %s has %s and this role may not disable them (%s); "+
 			"a table masked with its keys in one transaction is never run under session_replication_role = replica, "+
@@ -401,17 +323,11 @@ func (e *Executor) suspendTriggers(ctx context.Context, tx pgx.Tx, tp TablePlan)
 			"run masking as the table's owner", tp.Table, inTheWay, sqlState(disableErr), constraint)
 	}
 	if !replica && !grouped {
-		var still []userTrigger
-		for _, t := range triggers {
-			if t.fires(true) {
-				still = append(still, t)
-			}
-		}
-		if len(still) > 0 {
+		if still := triggers.Firing(found, true); len(still) > 0 {
 			return noop, fmt.Errorf("masking: %s has %s, which session_replication_role = replica does not hold back, "+
-				"and this role may not disable them (%s); run masking as the table's owner", tp.Table, describeLive(still), sqlState(disableErr))
+				"and this role may not disable them (%s); run masking as the table's owner", tp.Table, triggers.Describe(still, "UPDATE"), sqlState(disableErr))
 		}
-		if trySetReplica(ctx, tx) {
+		if triggers.SetReplica(ctx, tx) {
 			return noop, nil
 		}
 	}
@@ -422,99 +338,32 @@ func (e *Executor) suspendTriggers(ctx context.Context, tx pgx.Tx, tp TablePlan)
 
 // readUserTriggers reads the application's UPDATE triggers and rules on a table
 // and how each is enabled, and those of every table that a write to this one
-// writes to: its partitions, and the tables a foreign key cascades into (ON
-// UPDATE CASCADE, SET NULL, SET DEFAULT). The database writes there by itself,
-// and what fires there is given the old row.
-//
-// The rows of a partitioned table stand in its partitions, and one can have a
-// trigger that the parent does not. A row whose key changes moves to another
-// partition, which is a DELETE and an INSERT there, so for a partition every
-// trigger counts.
-//
-// A trigger made on the parent has a copy on every partition, which fires on its
-// own. Before Postgres 15 the copy is marked internal like the triggers behind a
-// foreign key, and what tells them apart is that it has no constraint, or one that
-// is itself a trigger (CREATE CONSTRAINT TRIGGER).
-//
-// A rule is in pg_rewrite, where 2 is the event UPDATE. The rule that makes a
-// view a view is on SELECT, so it is never one of these.
-func readUserTriggers(ctx context.Context, q interface {
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-}, qualified string) ([]userTrigger, error) {
-	rows, err := q.Query(ctx, `
-		WITH RECURSIVE written AS (
-		  SELECT $1::regclass::oid AS oid
-		  UNION
-		  SELECT k.conrelid FROM written JOIN pg_constraint k
-		    ON k.confrelid = written.oid OR k.confrelid IN (SELECT relid FROM pg_partition_tree(written.oid))
-		  WHERE k.contype = 'f' AND k.confupdtype IN ('c', 'n', 'd')
-		), tree AS (
-		  SELECT oid FROM written
-		  UNION
-		  SELECT i.inhrelid FROM tree JOIN pg_class c ON c.oid = tree.oid AND c.relkind = 'p'
-		                              JOIN pg_inherits i ON i.inhparent = tree.oid
-		), own AS (
-		  SELECT t.tgrelid AS oid, t.tgname::text AS name, t.tgenabled::text AS enabled, false AS rule
-		  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-		  WHERE (NOT t.tgisinternal OR t.tgconstraint = 0 OR EXISTS (SELECT 1 FROM pg_constraint k WHERE k.oid = t.tgconstraint AND k.contype = 't'))
-		    AND ((t.tgtype & 16) <> 0 OR (t.tgtype & 28) <> 0 AND (c.relispartition OR c.relkind = 'p'))
-		  UNION ALL
-		  SELECT ev_class, rulename::text, ev_enabled::text, true FROM pg_rewrite WHERE ev_type = '2'
-		)
-		SELECT format('%I.%I', n.nspname, c.relname), c.oid <> $1::regclass::oid, own.name, own.enabled, own.rule
-		FROM tree JOIN own USING (oid) JOIN pg_class c USING (oid) JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE c.relkind IN ('r', 'p')
-		ORDER BY 2, 1, 5, 3`, qualified)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []userTrigger
-	for rows.Next() {
-		var t userTrigger
-		if err := rows.Scan(&t.table, &t.elsewhere, &t.name, &t.enabled, &t.rule); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+// writes to.
+func readUserTriggers(ctx context.Context, q triggers.Querier, qualified string) ([]triggers.Trigger, error) {
+	return triggers.Read(ctx, q, []string{qualified}, nil, false)
 }
 
 // verifyTriggers reads the table's triggers back from pg_trigger after the
 // chunk committed and fails if any is in a different state than before.
-func (e *Executor) verifyTriggers(ctx context.Context, conn *pgx.Conn, tp TablePlan, before []userTrigger) error {
+func (e *Executor) verifyTriggers(ctx context.Context, conn *pgx.Conn, tp TablePlan, before []triggers.Trigger) error {
 	after, err := readUserTriggers(ctx, conn, tp.Table.dialect().Qualify(tp.Table))
 	if err != nil {
 		return fmt.Errorf("masking: reading the triggers of %s back: %s", tp.Table, sqlState(err))
 	}
 	// By table and by kind as well as by name: a trigger and a rule may share one,
 	// and so may two partitions.
-	key := func(t userTrigger) userTrigger { t.enabled = ""; return t }
-	was := map[userTrigger]string{}
+	key := func(t triggers.Trigger) triggers.Trigger { t.Enabled = ""; return t }
+	was := map[triggers.Trigger]string{}
 	for _, t := range before {
-		was[key(t)] = t.enabled
+		was[key(t)] = t.Enabled
 	}
 	for _, t := range after {
-		if earlier := was[key(t)]; earlier != t.enabled {
+		if earlier := was[key(t)]; earlier != t.Enabled {
 			return fmt.Errorf("masking: the %s %s on %s was left in state %q after masking, and was %q before; it must be put back by hand",
-				strings.ToLower(t.kind()), t.name, t.table, t.enabled, earlier)
+				strings.ToLower(t.Kind()), t.Name, t.Table, t.Enabled, earlier)
 		}
 	}
 	return nil
-}
-
-// trySetReplica sets the replica role for the rest of the transaction when this
-// role may, inside a savepoint so a refusal does not abort the transaction.
-func trySetReplica(ctx context.Context, tx pgx.Tx) bool {
-	sp, err := tx.Begin(ctx)
-	if err != nil {
-		return false
-	}
-	if _, err := sp.Exec(ctx, "SET LOCAL session_replication_role = replica"); err != nil {
-		_ = sp.Rollback(ctx)
-		return false
-	}
-	return sp.Commit(ctx) == nil
 }
 
 // sqlState is the SQLSTATE of a database error, or a fixed phrase, and never

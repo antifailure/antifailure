@@ -2,9 +2,10 @@ package env
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,25 +36,36 @@ import (
 
 const seedGoldenTestDatabaseURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
-// seedCandidate builds an empty database standing in for the golden candidate,
-// and returns its URL.
-func seedCandidate(t *testing.T) string {
+// seedServer is the address of a Postgres that answers. Without one the test is skipped,
+// or fails where a server is required.
+func seedServer(t *testing.T) string {
 	t.Helper()
 	url := seedGoldenTestDatabaseURL
 	if u := os.Getenv("AF_TEST_SEED_DATABASE_URL"); u != "" {
 		url = u
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-
-	admin, err := pgx.Connect(ctx, url)
+	admin, err := pgx.Connect(t.Context(), url)
 	if err != nil {
 		if os.Getenv("AF_REQUIRE_DATABASE") != "" {
 			t.Fatalf("AF_REQUIRE_DATABASE is set and there is no usable Postgres: %v", err)
 		}
-		t.Skipf("no Postgres for the seeded golden hooks: %v", err)
+		t.Skipf("no Postgres on this machine: %v", err)
 	}
-	name := fmt.Sprintf("af_seed_%d", time.Now().UnixNano())
+	require.NoError(t, admin.Close(t.Context()))
+	return url
+}
+
+// seedCandidate builds an empty database standing in for the golden candidate,
+// and returns its URL.
+func seedCandidate(t *testing.T) string {
+	t.Helper()
+	url := seedServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	admin, err := pgx.Connect(ctx, url)
+	require.NoError(t, err)
+	// Not from the clock: on Windows it moves in steps, and parallel tests got one name.
+	name := "af_seed_" + strings.ToLower(rand.Text())
 	_, err = admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize())
 	require.NoError(t, err)
 	require.NoError(t, admin.Close(ctx))

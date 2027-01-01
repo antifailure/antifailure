@@ -90,45 +90,27 @@ func (o *Orchestrator) provisionPersonas(
 	if err != nil {
 		return nil, err
 	}
-
-	// The second half of the objective, and the half that is about safety
-	// rather than convenience: no real session survives into a branch.
-	// Masking rewrites a customer's name and leaves the session row that
-	// still authenticates as them, because a session token is not personal
-	// data by any rule the verification scanner applies.
-	if sql, ok := adapter.(*personas.SQLAdapter); ok {
-		if err := o.emptySessions(ctx, sql); err != nil {
-			return nil, err
-		}
-	}
 	o.people = result
 	return result, nil
 }
 
-func (o *Orchestrator) emptySessions(ctx context.Context, sql *personas.SQLAdapter) error {
-	emptied, err := sql.TruncateSessions(ctx)
-	if err != nil {
-		return err
-	}
-	for _, table := range emptied {
-		o.progress(fmt.Sprintf("emptied %s so no real session reaches the branch", table))
-	}
-	return nil
-}
-
 // emptyNamedSessions empties what auth.sessions names when no users table was found.
 // The run goes on without test users, and a real session must not go on with it.
+// It ends also when the run was stopped: half of it would read as sessions that stayed.
 func (o *Orchestrator) emptyNamedSessions(ctx context.Context, s *session) error {
-	auth := o.opts.Manifest.Auth
-	if auth == nil || len(auth.Sessions) == 0 {
+	if auth := o.opts.Manifest.Auth; auth == nil || len(auth.Sessions) == 0 || !o.opts.Manifest.HasPostgres() {
 		return nil
 	}
-	conn, err := connectSession(ctx, o, s)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lateLimit)
+	defer cancel()
+	done, err := o.emptySessionsBy(ctx, s, o.environmentBranch(ctx, s), o.sessionRules(), true)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = conn.Close(context.Background()) }()
-	return o.emptySessions(ctx, personas.NewSQLAdapter(conn, personas.Scheme{Sessions: auth.Sessions}, o.opts.Manifest.Name))
+	for _, line := range sessionLines(personas.EmptiedSessions{Tables: done.Tables, Removed: done.Removed}) {
+		o.progress(line)
+	}
+	return nil
 }
 
 // personaPolicy is the manifest's shape for generated passwords, which both
@@ -214,12 +196,12 @@ func (o *Orchestrator) personaScheme(
 
 	switch auth.Adapter {
 	case schema.AuthSupabase:
-		return withExtraSessions(personas.SchemeSupabase, auth), nil
+		return personas.SchemeSupabase, nil
 	case schema.AuthNextAuth:
-		return withExtraSessions(personas.SchemeNextAuth, auth), nil
+		return personas.SchemeNextAuth, nil
 	case schema.AuthDirect:
 		if auth.Table != nil {
-			return withExtraSessions(personas.GenericScheme(tableFrom(auth.Table), nil), auth), nil
+			return personas.GenericScheme(tableFrom(auth.Table), nil), nil
 		}
 		// Described by the database rather than by the manifest, which is
 		// allowed and is what the validator suggests.
@@ -231,7 +213,7 @@ func (o *Orchestrator) personaScheme(
 			return personas.Scheme{}, aferrors.Wrap(personas.ErrNoUsersTable, aferrors.AFDB022,
 				"detail", "the direct adapter is selected and no users table could be found")
 		}
-		return withExtraSessions(scheme, auth), nil
+		return scheme, nil
 	}
 
 	// auto: the live schema first, because a table is a fact and a dependency
@@ -240,7 +222,7 @@ func (o *Orchestrator) personaScheme(
 		return personas.Scheme{}, err
 	} else if found {
 		o.progress(fmt.Sprintf("test users will be created in the %s schema", scheme.Name))
-		return withExtraSessions(scheme, auth), nil
+		return scheme, nil
 	}
 
 	scheme, found, err := personas.InferGeneric(ctx, probe)
@@ -263,19 +245,7 @@ func (o *Orchestrator) personaScheme(
 			"detail", "no table that looks like a users table was found")
 	}
 	o.progress("test users will be created in " + scheme.Users.Name)
-	return withExtraSessions(scheme, auth), nil
-}
-
-// withExtraSessions adds the manifest's own session tables to a scheme.
-//
-// An application usually keeps its own sessions alongside whatever its
-// framework keeps, and those rows are live logins for the same reason.
-func withExtraSessions(s personas.Scheme, auth *schema.Auth) personas.Scheme {
-	if auth == nil || len(auth.Sessions) == 0 {
-		return s
-	}
-	s.Sessions = append(append([]string{}, s.Sessions...), auth.Sessions...)
-	return s
+	return scheme, nil
 }
 
 // tableFrom converts the manifest's description into the adapter's.

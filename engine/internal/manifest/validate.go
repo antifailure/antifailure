@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1562,11 +1563,26 @@ func (v *validator) auth(m *schema.Manifest) {
 			"Put the variable's NAME here and the credential in that variable.")
 	}
 
-	for i, name := range a.Sessions {
-		if strings.Count(name, ".") > 1 || strings.TrimSpace(name) == "" {
-			v.add(fmt.Sprintf("auth.sessions[%d]", i),
-				fmt.Sprintf("%q is not a table name.", name),
-				"Write it as table or schema.table.")
+	for key, names := range map[string][]string{"sessions": a.Sessions, "keep_sessions": a.KeepSessions} {
+		for i, name := range names {
+			if strings.Count(name, ".") > 1 || strings.TrimSpace(name) == "" {
+				v.add(fmt.Sprintf("auth.%s[%d]", key, i),
+					fmt.Sprintf("%q is not a table name.", name),
+					"Write it as table or schema.table.")
+			}
+		}
+	}
+	full := func(name string) string {
+		if strings.Contains(name, ".") {
+			return name
+		}
+		return "public." + name
+	}
+	for i, name := range a.KeepSessions {
+		if slices.ContainsFunc(a.Sessions, func(s string) bool { return full(s) == full(name) }) {
+			v.add(fmt.Sprintf("auth.keep_sessions[%d]", i),
+				fmt.Sprintf("%q is in auth.sessions as well.", name),
+				"One empties the table and the other keeps it. Remove it from one of them.")
 		}
 	}
 

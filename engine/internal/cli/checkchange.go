@@ -761,6 +761,9 @@ func runPhases(
 			// says so itself, and a note would count as a check that did not run.
 			out.Degraded = up.OpenDatabases
 			run.Notes = append(run.Notes, up.OpenDatabases...)
+			if up.Sessions != nil {
+				run.Notes = append(run.Notes, up.Sessions.Lines()...)
+			}
 		}
 		if upErr != nil {
 			if up == nil || !up.Made {
