@@ -1313,13 +1313,15 @@ export class Session {
       .filter((field) => field.visible && field.enabled && nameOf(field) !== '')
       .map((field) => ({
         name: nameOf(field), type: field.type, filled: field.filled, required: field.required,
+        ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
       }));
 
-    type Interactive = Required<Pick<Snapshot, 'controls' | 'submissions' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'recoveryLinks'>>;
+    type Interactive = Required<Pick<Snapshot, 'controls' | 'submitForms' | 'submissions' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'recoveryLinks'>>;
     const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads }, pressable: string) => {
       const out: string[] = [];
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
+      const submitForms = new Map<string, number>();
       const also = new Map<string, string[]>();
       const links = new Map<string, string>();
       let unnamed = 0;
@@ -1342,6 +1344,7 @@ export class Session {
         else ambiguous.add(name);
         if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
             (el.type === 'submit' || el.type === 'image') && el.form) {
+          submitForms.set(name, Array.from(document.forms).indexOf(el.form));
           const method = el.hasAttribute('formmethod') ? el.formMethod : el.form.method;
           const destination = el.hasAttribute('formaction') ? el.formAction : el.form.action;
           const url = URL.parse(destination, location.href);
@@ -1391,8 +1394,8 @@ export class Session {
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
       // From entries, because a control may be called "__proto__".
-      return { controls: out, recoveryLinks: [...links.values()].filter(Boolean), submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, also: Object.fromEntries(also) };
-    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], also: {} }));
+      return { controls: out, submitForms: Object.fromEntries(submitForms), recoveryLinks: [...links.values()].filter(Boolean), submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, also: Object.fromEntries(also) };
+    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], submitForms: {}, recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known
@@ -1407,6 +1410,7 @@ export class Session {
       title: await pw.title().catch(unlessSilent('')),
       fields,
       controls: interactive.controls,
+      submitForms: interactive.submitForms,
       submissions: Object.fromEntries(Object.entries(interactive.submissions).map(([name, target]) =>
         [name, createHash('sha256').update(target).digest('hex')])),
       ...(interactive.ambiguous.length ? { ambiguous: interactive.ambiguous } : {}),

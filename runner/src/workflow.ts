@@ -94,9 +94,11 @@ export interface Snapshot {
   readonly fields: readonly {
     readonly name: string; readonly type: string;
     readonly filled: boolean; readonly required: boolean;
+    readonly formIndex?: number;
   }[];
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
+  readonly submitForms?: Readonly<Record<string, number>>;
   readonly ambiguous?: readonly string[];
   /** Fingerprints of the declared method and destination of visible submitters. */
   readonly submissions?: Readonly<Record<string, string>>;
@@ -293,7 +295,14 @@ export class DeterministicPlanner implements Planner {
         };
       }
       opening = { ...opening, reason: 'named-control' };
-      if (!snapshot.submits.some(name => anchored(label).test(name))) return opening;
+      const submit = snapshot.controls.find(name => anchored(label).test(name));
+      if (!submit) return opening;
+      const form = snapshot.submitForms?.[submit];
+      if (typeof form === 'number') {
+        snapshot = { ...snapshot, fields: snapshot.fields.filter(field => field.formIndex === form) };
+      } else if (!snapshot.submits.includes(submit)) {
+        return opening;
+      }
     }
     if (!opening && meetsAll(workflow.expect, snapshot.text)) {
       return { kind: 'done', reason: 'expectation-met', why: found(workflow.expect) };
