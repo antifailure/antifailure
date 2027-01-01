@@ -70,6 +70,8 @@ func TestServiceJourneyWriteScope(t *testing.T) {
 		{Name: "order-created", Happened: true},
 		{Name: "orders-unrelated"},
 	}}
+	require.Empty(t, tree.serviceWrites(tasks), "existing rows without tasks have no write evidence")
+	tasks.Results = []env.WorkflowResult{{Workflow: "order-submit"}}
 	require.Equal(t, map[string]bool{"order-receipts": true}, tree.serviceWrites(tasks))
 	tasks.MustHappen = append(tasks.MustHappen, env.MustHappenResult{Name: "order-event"})
 	require.Equal(t, map[string]bool{"order-receipts": false}, tree.serviceWrites(tasks))

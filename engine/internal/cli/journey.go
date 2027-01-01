@@ -81,7 +81,9 @@ func changedInput(patterns []string, paths map[string]bool) bool {
 }
 
 func (t runTree) serviceWrites(tasks *env.TestReport) map[string]bool {
-	if tasks == nil || len(tasks.MustHappen) == 0 {
+	// Without workflow results the invariant evaluator accepts any
+	// existing row. That cannot establish a new write.
+	if tasks == nil || len(tasks.Results) == 0 || len(tasks.MustHappen) == 0 {
 		return nil
 	}
 	writes := map[string]bool{}
