@@ -221,14 +221,17 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	}
 	var pathNote string
 	if selection := plan.pathSelection; selection != nil {
-		if selection.Saved == nil || !selection.Saved.Valid() {
+		if pending && selection.Saved == nil {
+			pathNote = "No path saved: the selected journey has not completed"
+		} else if selection.Saved == nil || !selection.Saved.Valid() {
 			return replayError(fmt.Errorf("no such completed path to save"))
+		} else {
+			record := journeyFile{Format: "single-journey-v1", Scope: pathID(opts.Scope), Check: pathID(adapter), Path: *selection.Saved}
+			if err := writeDecisionFile(journey.save, record); err != nil {
+				return replayError(err)
+			}
+			pathNote = "Saved one completed path only. Path result: " + record.Path.Verdict
 		}
-		record := journeyFile{Format: "single-journey-v1", Scope: pathID(opts.Scope), Check: pathID(adapter), Path: *selection.Saved}
-		if err := writeDecisionFile(journey.save, record); err != nil {
-			return replayError(err)
-		}
-		pathNote = "Saved one completed path only. Path result: " + record.Path.Verdict
 	}
 	events := len(got.Browser)
 	if m.ChecksOnly() {

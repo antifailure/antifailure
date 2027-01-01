@@ -50,7 +50,7 @@ i=0
 for step in "$@"; do
  echo "$node,"
  i=$((i+1))
- if test "$i" = 1 && test -e changed; then node='{"facts":["ready"],"offers":%[1]s}'; fi
+ if test "$i" = 1 && test -e changed; then node='{"facts":["saved"],"offers":%[1]s}'; fi
 done
 if test "$#" = %[2]d; then
  if test "$1" = option-3; then
@@ -128,7 +128,13 @@ fi`, offers, depth))
 			require.Len(t, calls, 2)
 			require.NoError(t, os.Remove(filepath.Join(dir, "changed")))
 			if width == 32 {
-				for range 3 {
+				got, calls = run("--save-decisions", full, "--save-journey", path+"-later", "--journey-number", "99")
+				require.Equal(t, 8, got.code, "%+v", got)
+				require.Len(t, calls, 64)
+				require.Contains(t, got.stdout, "No path saved")
+				require.Contains(t, got.stdout, `"restored": 64`)
+				require.NoFileExists(t, path+"-later")
+				for range 2 {
 					got, calls = run("--save-decisions", full)
 					require.Len(t, calls, 64)
 				}
