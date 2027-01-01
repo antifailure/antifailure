@@ -90,3 +90,23 @@ test('a previously used label cannot be selected again under another digit', asy
   assert.equal(result.keys, '12');
   assert.equal(result.outcome.cause, 'environment-incomplete');
 });
+
+test('an updating clock does not hide stable numbered choices', async () => {
+  const clock = `
+    process.stdin.setRawMode(true);
+    console.log('1. Open');
+    process.stdin.once('data', () => {
+      console.log('\\x1b[2J\\x1b[H2. Index');
+      setInterval(() => process.stdout.write('\\r' + Date.now()), 100);
+      process.stdin.once('data', key => {
+        console.log('\\nSelected ' + key);
+        process.exit();
+      });
+    });
+  `;
+  const [result] = await runTerminal({ workflows: [{
+    name: 'clock', command: process.execPath, args: ['-e', clock], control: 'Open',
+    followControls: ['Index'], screen: { rows: 24, cols: 80 }, expect: ['"Selected 2"'], maxMs: 5000,
+  }] });
+  assert.equal(result!.outcome.verdict, 'pass', result!.outcome.detail);
+});

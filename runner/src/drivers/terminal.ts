@@ -923,11 +923,25 @@ async function driveOnAScreen(
       .map((row, index) => row === opening[index] ? '' : row).join('\n')).join('\n');
   };
   const lastWord = async (lookForMenu = false): Promise<LastWord> => {
+    let candidate = '';
+    let stableSince = 0;
     for (;;) {
       if (exited) return 'exited';
       const silent = Date.now() - lastDataAt >= EXIT_GRACE_MS;
       if (Date.now() >= deadline) return silent ? 'quiet' : 'still-writing';
-      if (silent && judgedFor !== lastDataAt) {
+      // A clock can keep the byte stream busy without changing the menu.
+      // Only act on a complete grid with stable numbered rows.
+      let stableMenu = false;
+      if (lookForMenu && received === queue.parsedBytes) {
+        const entries = menuEntries(screen.screen());
+        const menu = entries.length ? JSON.stringify(entries) : '';
+        if (menu !== candidate) {
+          candidate = menu;
+          stableSince = Date.now();
+        }
+        stableMenu = menu !== '' && menu !== previousMenu && Date.now() - stableSince >= EXIT_GRACE_MS;
+      }
+      if (stableMenu || (silent && judgedFor !== lastDataAt)) {
         judgedFor = lastDataAt;
         await drawn(deadline);
         if (forbiddenIn() !== undefined) return 'quiet';
@@ -937,9 +951,8 @@ async function driveOnAScreen(
           if (!watching) return 'quiet';
           if (lookForMenu) capture();
           lookForMenu = false;
-        } else if (lookForMenu) {
-          const entries = menuEntries(screen.screen());
-          if (entries.length && JSON.stringify(entries) !== previousMenu) return 'menu';
+        } else if (stableMenu) {
+          return 'menu';
         }
       }
       await sleep(10);
