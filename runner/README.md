@@ -87,7 +87,7 @@ Browser and desktop workflows require a model. Use `af model set` or set
 `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. A local key takes precedence.
 `AF_MODEL` pins a model and `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` selects a gateway.
 
-With no local key, use `af login` on a paid plan. The runner checks access
+With no local key, use `af login --scope workflows.run` on a paid plan. The runner checks access
 before sending guarded workflow prompts through the control plane to Azure.
 The Azure key stays on the server. Replaying recorded model answers works offline.
 

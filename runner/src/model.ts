@@ -43,7 +43,7 @@ export function forTask(config: ModelConfig, workflow: Workflow): ModelConfig {
 // Check entitlement before sending any page content. The control plane
 // authenticates the caller again on every completion.
 export async function hostedWorkflowModel(origin?: string, token?: string): Promise<ModelConfig> {
-  const setup = 'Workflow checks require a model. Run af model set or sign in with af login on a paid plan.';
+  const setup = 'Workflow checks require a model. Run af model set or sign in with af login --scope workflows.run on a paid plan.';
   if (!origin || !token?.trim()) throw new Error(setup);
   const url = new URL(origin);
   const local = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);

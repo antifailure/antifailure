@@ -125,7 +125,7 @@ func newModelCommand(e *Env) *cobra.Command {
 		Long: strings.TrimSpace(`
 Browser and desktop workflows require a model. Use 'af model set' to store
 your own key on this machine. Calls go straight to the provider. With no local
-key, sign in with 'af login' on a paid plan that includes the Azure model.
+key, sign in with 'af login --scope workflows.run' on a paid plan that includes the Azure model.
 
 If you use a control plane, store the key there with 'af provider'. It encrypts
 the key and limits what you spend on it each month.
@@ -187,7 +187,7 @@ that it is the key you expect.`),
 				}
 				e.Out.Section("Model")
 				e.Out.Println("  No local key is set. Browser and desktop workflows require a model.")
-				e.Out.Println("  Run af model set or use af login on a paid plan.")
+				e.Out.Println("  Run af model set or use af login --scope workflows.run on a paid plan.")
 				e.Out.Println("")
 				// Considered rather than Sources: the place a key most often
 				// belongs is the .env that does not exist yet, and a list of

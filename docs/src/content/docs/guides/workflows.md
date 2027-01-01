@@ -77,7 +77,7 @@ welcome message arrives in the inbox" is checked against
 
 Browser and desktop workflows require a model. Run `af model set anthropic`
 or `af model set openai` to use your own key. With no local key, sign in
-with `af login` on a paid plan that includes the Azure workflow model.
+with `af login --scope workflows.run` on a paid plan that includes the Azure workflow model.
 The runner checks access before sending page text to the control plane.
 
 Put literal text in double quotes to check for that exact phrase.

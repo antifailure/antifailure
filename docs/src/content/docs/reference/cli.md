@@ -1747,7 +1747,7 @@ Manage the AI model key the agents use on this machine.
 
 Browser and desktop workflows require a model. Use 'af model set' to store
 your own key on this machine. Calls go straight to the provider. With no local
-key, sign in with 'af login' on a paid plan that includes the Azure model.
+key, sign in with 'af login --scope workflows.run' on a paid plan that includes the Azure model.
 
 If you use a control plane, store the key there with 'af provider'. It encrypts
 the key and limits what you spend on it each month.

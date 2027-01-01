@@ -22,9 +22,9 @@
 
 import { test, describe, before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { createServer as createHttpServer, type Server } from 'node:http'
-import { available, startApi, seedOrg, dropOrg, type ApiHarness, type Org, testAnalytics } from './harness.ts'
+import { available, startApi, signInAs, seedOrg, dropOrg, type ApiHarness, type Org, testAnalytics } from './harness.ts'
 import { saveKey, setBudget, listBudgets, borrowKey, recordSpend } from '../src/providers/store.ts'
 import { Keyring } from '../src/providers/seal.ts'
 import { costOf, pricesFrom, PricingError, usageFrom, DEFAULT_PRICES } from '../src/providers/pricing.ts'
@@ -274,7 +274,6 @@ describe('spending a key against a budget', {
   /** An engine token, which is what a build machine would hold. */
   async function engineToken(): Promise<string> {
     const token = 'afe_' + randomBytes(24).toString('hex')
-    const { createHash } = await import('node:crypto')
     const hash = createHash('sha256').update(token).digest()
     await api.admin`
       INSERT INTO engine_tokens (org_id, token_hash, prefix, name, kind)
@@ -624,6 +623,28 @@ describe('spending a key against a budget', {
     assert.equal(res.status, 200, res.text)
   })
 
+  test('a personal token must explicitly grant workflow use', async () => {
+    const person = await signInAs(api, org, 'owner')
+    const token = 'aft_' + randomBytes(24).toString('hex')
+    const hash = createHash('sha256').update(token).digest()
+    await api.admin`
+      INSERT INTO engine_tokens (org_id, user_id, token_hash, prefix, name, kind, scopes)
+      VALUES (${org.orgId}, ${person.userId}, ${hash}, ${token.slice(0, 12)}, 'test terminal', 'cli', ARRAY['events.write'])`
+    const check = () => api.fetch('/byok/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'x-af-workflow-model': 'check' },
+      body: '{}',
+    })
+    try {
+      await api.admin`UPDATE organizations SET plan = 'team' WHERE id = ${org.orgId}`
+      assert.equal((await check()).status, 403)
+      await api.admin`UPDATE engine_tokens SET scopes = ARRAY['workflows.run'] WHERE token_hash = ${hash}`
+      assert.equal((await check()).status, 204)
+    } finally {
+      await api.admin`UPDATE organizations SET plan = 'free' WHERE id = ${org.orgId}`
+    }
+  })
+
   test('included workflows check the paid plan again on each Azure call', async () => {
     const token = await engineToken()
     const request = (action: string) => api.fetch('/byok/openai/v1/chat/completions', {
@@ -662,7 +683,6 @@ describe('spending a key against a budget', {
     const other = await seedOrg(api.admin, 'byok-spend-other')
     try {
       const token = 'afe_' + randomBytes(24).toString('hex')
-      const { createHash } = await import('node:crypto')
       await api.admin`
         INSERT INTO engine_tokens (org_id, token_hash, prefix, name, kind)
         VALUES (${other.orgId}, ${createHash('sha256').update(token).digest()},

@@ -990,7 +990,7 @@ func checkModelKey(ctx context.Context, env *Env, _ Prober) CheckResult {
 	if cfg == nil {
 		r.Status = CheckPass
 		r.Detail = "no local key. Browser and desktop workflows require a model key or a paid plan"
-		r.Remediation = "Run 'af model set anthropic' or sign in with 'af login'."
+		r.Remediation = "Run 'af model set anthropic' or sign in with 'af login --scope workflows.run'."
 		return r
 	}
 

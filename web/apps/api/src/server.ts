@@ -446,6 +446,7 @@ export const CLI_SCOPES: readonly string[] = ['environments.view', 'runs.view', 
  */
 export const GRANTABLE_SCOPES: readonly string[] = [
   ...CLI_SCOPES,
+  'workflows.run',
   'providers.view',
   'providers.write',
   // Minting an engine token is the one capability a self-hoster cannot do
@@ -2642,15 +2643,16 @@ export function createServer(options: ServerOptions) {
       return c.json({ error: { message: 'No Antifailure token was sent.' } }, 401)
     }
 
-    // Either kind of token. An engine on a build machine has an engine token
-    // and no person attached; a terminal has a personal one. Both are asking
-    // the same organization to spend its own money, so both are accepted, and
-    // the organization comes from the token rather than from the request.
-    const caller = await authenticateEngine(options.pool, clock, token)
-      ?? await identify(options.pool, clock, token)
+    // authenticateEngine also accepts personal credentials. Recheck their
+    // device grant before allowing use of the included Azure deployment.
+    const engine = await authenticateEngine(options.pool, clock, token)
+    const caller = engine?.kind === 'cli' || !engine ? await identify(options.pool, clock, token) : engine
     if (!caller) return c.json({ error: { message: 'That token is not valid.' } }, 401)
     if (!hasHostedAccess(caller.plan, hostedRequiredPlan)) {
       return c.json({ error: { message: HOSTED_ACCESS_MESSAGE } }, 402)
+    }
+    if (included && 'scopes' in caller && !caller.scopes.includes('workflows.run')) {
+      return c.json({ error: { message: 'Sign in with af login --scope workflows.run.' } }, 403)
     }
     if (included && !paidWorkflowPlan(caller.plan)) {
       return c.json({ error: { message: 'Workflow model access requires a paid plan.' } }, 402)

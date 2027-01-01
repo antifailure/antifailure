@@ -1081,7 +1081,7 @@ func modelState(ctx context.Context, e *Env) stage {
 	if cfg == nil {
 		s.state = StageDone
 		s.detail = "no local key. Workflow checks require a model key or a paid plan"
-		s.prose = "Use af model set or sign in with af login on a paid plan."
+		s.prose = "Use af model set or sign in with af login --scope workflows.run on a paid plan."
 		return s
 	}
 	s.state, s.command = StageDone, ""
