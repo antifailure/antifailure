@@ -97,6 +97,7 @@ const WORKFLOW_KEYS: Record<keyof WorkflowResult, true> = {
   visited: true,
   requests: true,
   refused: true,
+  serverErrors: true,
 };
 
 const EXPLORATION_KEYS: Record<Exclude<keyof Exploration, 'observations'>, true> = {
@@ -190,6 +191,7 @@ test('a fully populated workflow result keeps the sentinel out of every reported
       requests: [{ method: 'POST', path: ADDRESS }],
     },
     refused: [{ host: 'login.example.test', port: 443, kind: 'document', needed: 'yes' }],
+    serverErrors: [{ page: '/reports', status: 500 }],
   };
   const out = finaliseWorkflowResult(raw, SECRETS);
   assertKeySet(out, Object.keys(WORKFLOW_KEYS), 'WorkflowResult');

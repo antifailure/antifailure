@@ -16,9 +16,9 @@
 
 import type { Page as PWPage, Request } from 'playwright';
 import { destructive, otherwise } from '../explore.ts';
-import { click, everyControl, find, ranOut, reach, type Control } from './control.ts';
+import { click, everyControl, find, ranOut, reach, StaysOff, type Control } from './control.ts';
 import { fnv1a } from '../random.ts';
-import { fillForm, settle } from './conditions.ts';
+import { ready, settle } from './conditions.ts';
 import { inBatches, type Watched } from './sweep.ts';
 import { MACHINE } from './watch.ts';
 import type { Reading } from './types.ts';
@@ -36,6 +36,8 @@ export interface Action {
   /** brings is set on a press that changed the page where it stands: the place, and
    *  the controls that were not there before. */
   readonly brings?: { readonly place: string; readonly controls: readonly string[] };
+  /** leads is set on a step that went to another address: the place it ended at. */
+  readonly leads?: string;
 }
 export interface FlowState {
   readonly id: string;
@@ -117,7 +119,7 @@ export async function look(pw: PWPage): Promise<Seen> {
     const fields = [...modal.querySelectorAll<HTMLInputElement>('input:not([type=hidden]), select, textarea')].filter(vis).map((e) => `${e.type}:${e.name || e.labels?.[0]?.textContent?.trim() || ''}`);
     return { url: location.href, title: ((document.querySelector('h1') as HTMLElement | null)?.innerText ?? document.title).trim().slice(0, 80), open: top ? heading(top) : '', on, fields };
   });
-  const list = (await everyControl(pw)).filter((c) => c.name.length <= 80).map((c) => ({ kind: c.role === 'link' ? 'follow' as const : c.form ? 'submit' as const : 'press' as const, name: c.name, role: c.role, nth: c.nth, href: c.href, away: c.away, alone: c.alone }));
+  const list = (await everyControl(pw)).filter((c) => c.name.length <= 80).map((c) => ({ kind: c.role === 'link' ? 'follow' as const : c.form || c.waits ? 'submit' as const : 'press' as const, waits: c.waits, name: c.name, role: c.role, nth: c.nth, href: c.href, away: c.away, alone: c.alone }));
   const digits = (s: string) => s.replace(/\d+/g, '#');
   const actions: Way[] = [];
   const kinds = new Set<string>();
@@ -130,7 +132,7 @@ export async function look(pw: PWPage): Promise<Seen> {
     if (kinds.has(same)) continue;
     kinds.add(same);
     actions.push({ kind: a.kind, name: a.name, role: a.role, nth: a.nth, to, ...(a.alone ? { alone: a.alone } : {}) });
-    if (a.kind === 'submit' && raw.fields.length > 0) actions.push({ kind: 'submit_empty', name: a.name, role: a.role, nth: a.nth, to, ...(a.alone ? { alone: a.alone } : {}) });
+    if (a.kind === 'submit' && !a.waits && raw.fields.length > 0) actions.push({ kind: 'submit_empty', name: a.name, role: a.role, nth: a.nth, to, ...(a.alone ? { alone: a.alone } : {}) });
   }
   const open = [raw.open, ...raw.on].filter(Boolean).join(' + ');
   return { url: raw.url, title: raw.title, open, shape: [...kinds, ...raw.fields.map(digits)].sort().join('\n'), actions, away: list.filter((a) => a.away).map((a) => a.name) };
@@ -148,7 +150,11 @@ export const PATIENT = 15_000;
  *  form that is sent without one can be refused, and then nothing seems to happen. */
 export async function take(pw: PWPage, a: Action, seed: string, patience = 3_000): Promise<{ readonly unfilled: boolean }> {
   if (a.kind === 'back') { await pw.goBack({ waitUntil: 'load', timeout: 10_000 }); await settle(pw, 6_000, 350); return { unfilled: false }; }
-  const unfilled = a.kind === 'submit' && (await fillForm(pw, seed)).length > 0;
+  let unfilled = false;
+  if (a.kind === 'submit') {
+    const { on, late } = await ready(pw, { name: a.name, role: a.role ?? 'button', nth: a.nth }, seed); unfilled = late.length > 0;
+    if (!on) throw new StaysOff(a.name, unfilled);
+  }
   const loc = await appear(pw, a, patience);
   await click(loc, patience, { noWaitAfter: true });
   await pw.waitForLoadState('load', { timeout: 10_000 }).catch(() => undefined);
@@ -191,14 +197,16 @@ async function appear(pw: PWPage, a: Action, patience: number): ReturnType<typeo
 /** step takes one step of a recorded way. One that only closes something, a
  *  welcome box or a banner, is done when that is not there and the page already
  *  stands where closing it leads. One whose effect lasts, such as "Turn on", is
- *  done when the page already shows what it brought. */
+ *  done when the page already shows what it brought. One that went to another page is
+ *  done when it is not there and that page is: after "Skip for now" the first page of an
+ *  application often leads straight to where skipping did. */
 async function step(pw: PWPage, a: Action, seed: string, patience: number): Promise<void> {
   // Whoever comes after the first does not wait for a control that is known to be gone.
   if (lasting.has(a) && already(a, await look(pw))) return;
   try { await take(pw, a, seed, patience); } catch (e) {
     const here = / is not on the page$/.test(e instanceof Error ? e.message : '') ? await look(pw) : undefined;
     if (here && already(a, here)) { lasting.add(a); return; }
-    if (!here || place(here) !== a.closes) throw e;
+    if (!here || ![a.closes, a.leads].includes(place(here))) throw e;
   }
 }
 const lasting = new WeakSet<Action>();
@@ -443,7 +451,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
         const seen = await look(p.pw);
         o.heard?.(await p.watch.take(), state, plain(action));
         return { state, action, here, seen, used, unfilled };
-      } catch (e) { return { state, action, error: why(e), covered: /intercepts pointer events/.test(String(e)) }; } finally { await p?.close(); }
+      } catch (e) { return { state, action, error: why(e), covered: (e instanceof StaysOff && !e.slow) || /intercepts pointer events/.test(String(e)) }; } finally { await p?.close(); }
     };
     const done = await inBatches(jobs, o.atOnce ?? 4, (j) => attempt(j));
     // One slow click would take everything behind it off the map, so what could
@@ -462,7 +470,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
       if ('lost' in d && d.lost) { transitions.push({ ...base, result: 'failed', detail: LOST }); lost.push({ to: d.lost, name: action.name, from: d.state.place }); continue; }
       if (!('seen' in d) || !d.seen) { transitions.push({ ...base, result: 'failed', detail: d.error ?? '' }); gaps.push(`Could not take "${action.name}" on ${d.state.place}: ${d.error}`); continue; }
       const brings = brought(d);
-      const path = [...d.state.path, { ...action, ...(closed(d) ? { closes: place(d.seen) } : {}), ...(brings ? { brings } : {}) }];
+      const path = [...d.state.path, { ...action, ...(closed(d) ? { closes: place(d.seen) } : {}), ...(brings ? { brings } : {}), ...(d.seen.url !== d.here.url && place(d.seen) !== place(d.here) ? { leads: place(d.seen) } : {}) }];
       const l = learn(d.seen, path, d.state.start, d.state);
       transitions.push({ ...base, ...(l.state ? { to: l.state.id } : {}), result: l.state?.id === d.state.id ? 'stayed' : 'moved', reads: [...d.used.reads].sort(), writes: [...d.used.writes].sort() });
       if (!l.fresh || !l.state) continue;

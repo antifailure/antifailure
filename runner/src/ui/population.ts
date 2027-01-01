@@ -10,7 +10,7 @@ import type { Request } from 'playwright';
 import type { Viewport } from '../explore.ts';
 import { destructive } from '../explore.ts';
 import { Seeded, fnv1a } from '../random.ts';
-import { fillForm, settle } from './conditions.ts';
+import { ready, settle } from './conditions.ts';
 import { find, patiently } from './control.ts';
 import { template } from './map.ts';
 import { retryNetworkChange } from '../navigate.ts';
@@ -159,14 +159,14 @@ export async function walkAs(o: Omit<PopulationRun, 'users'>, user: UserProfile)
       const roll = rng.next();
       if (step > 0 && roll < user.goesBack) { choices.push('back'); watch.did('going back'); await pw.goBack({ timeout: 8_000 }).catch(() => undefined); if (!pw.url().startsWith(origin)) await go(start); continue; }
       if (roll > 1 - user.reloads) { choices.push('reload'); watch.did('reloading'); await pw.reload({ timeout: 15_000 }).catch(() => undefined); continue; }
-      const can = (await listControls(pw)).filter((c) => !c.away && !destructive(c.name));
+      const can = (await listControls(pw, true)).filter((c) => !c.away && !destructive(c.name));
       if (can.length === 0) { choices.push('start again'); await go(start); continue; }
       // People look at the top of a page first and press buttons more than links.
       const weigh = can.map((c, i) => (c.role === 'button' ? 3 : 1) / Math.sqrt(i + 1));
       let w = rng.next() * weigh.reduce((a, b) => a + b, 0); let i = 0;
       while (i < can.length - 1 && (w -= weigh[i]!) > 0) i++;
       const c = can[i]!; const twice = rng.next() < user.doublePress;
-      if (c.form) await fillForm(pw, `${o.seed}${user.index}`);
+      if ((c.form || c.waits) && !(await ready(pw, { name: c.name, role: c.as }, `${o.seed}${user.index}`)).on) { choices.push(`could not press ${c.name}`); continue; }
       choices.push(`${twice ? 'press twice' : 'press'} ${c.name}`); watch.did(`pressing "${c.name}"`);
       const url = pw.url(); const before = await pw.evaluate(() => document.body.innerText).catch(unlessSilent('')); posts.sent = [];
       try {

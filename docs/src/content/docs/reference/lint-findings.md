@@ -52,3 +52,4 @@ on the insights page, beside the rest of what a rehearsal measures.
 | `LINT-020` | `broad_grant` | Table privilege granted to PUBLIC, anon or authenticated. |
 | `LINT-021` | `tenant_column_removed` | Tenant scoping column dropped. |
 | `LINT-022` | `db_role_privilege_broadened` | Role given SUPERUSER, BYPASSRLS or CREATEROLE. |
+| `LINT-023` | `rewrites_table` | Change that writes the whole table again. |

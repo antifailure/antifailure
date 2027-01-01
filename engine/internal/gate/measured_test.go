@@ -2,6 +2,7 @@ package gate_test
 
 import (
 	"fmt"
+	"html"
 	"strings"
 	"testing"
 
@@ -56,13 +57,47 @@ func TestMeasuredExamples(t *testing.T) {
 	}
 }
 
+// Prisma and Drizzle write the same migrations with every name in quotes. A short lock was
+// not recognized there, because the lint gave the table another name than the database.
+func TestMeasuredExamplesInQuotes(t *testing.T) {
+	for _, tc := range []struct {
+		sql, table string
+		rewrote    []string
+	}{
+		{`ALTER TABLE "customers" ALTER COLUMN "phone" TYPE varchar(20)`, "customers", []string{"customers"}},
+		{`ALTER TABLE "public"."invoices" ALTER COLUMN "amount" TYPE numeric(10,2)`, "invoices", []string{"invoices"}},
+		{`ALTER TABLE "customers" ADD CONSTRAINT "customers_email_key" UNIQUE ("email")`, "customers", nil},
+		{`ALTER TABLE "Order" ALTER COLUMN "count" SET DATA TYPE BIGINT`, "Order", []string{"Order"}},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			run := evaluate(measured(tc.sql, tc.table, 15, tc.rewrote), policyFor(t, ""))
+			require.Empty(t, run.Findings)
+			require.Contains(t, run.Comment(), "Ready to merge")
+		})
+	}
+}
+
+// The names stand in one line, and whoever takes it apart must not find a table that is not there.
+func TestRewrittenTablesStayApart(t *testing.T) {
+	r := measured(phone, "customers", 15, []string{"customers", "lines, old", `say "hi"`, " Orders"})
+	r.SourceRows = nil
+	run := evaluate(r, report.Configure(nil))
+	f, ok := findRule(run.Findings, "migration_rewrite")
+	require.True(t, ok)
+	require.Equal(t, `customers, "lines, old", "say \"hi\"", " Orders"`, f.Where)
+	for _, shown := range []string{run.Comment(), insights.Full{Rehearsal: r}.Explain()} {
+		require.Contains(t, html.UnescapeString(shown), `customers, "lines, old"`)
+		require.NotContains(t, shown, "customers, lines, old")
+	}
+}
+
 func evaluate(r *insights.Rehearsal, p report.Policy) report.Run {
 	found, m := gate.MigrationFindings(insights.Full{Rehearsal: r}, p)
 	return report.Run{Findings: found, Migration: m, Workflows: []report.Workflow{{Name: "shop", Verdict: report.VerdictPass}}}
 }
 
 func measured(sql, table string, ms float64, rewrote []string) *insights.Rehearsal {
-	rows := map[string]int64{"customers": 5000, "invoices": 20000}
+	rows := map[string]int64{"customers": 5000, "invoices": 20000, "Order": 900}
 	return &insights.Rehearsal{
 		Pending:    []insights.Migration{{Name: "1.sql", SQL: sql}},
 		Statements: []insights.StatementTiming{{Migration: "1.sql", Index: 1, SQL: sql, MS: ms, FileMS: ms + 2, FileTables: []string{table}, Rewrote: rewrote}},

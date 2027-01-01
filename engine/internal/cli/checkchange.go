@@ -1004,6 +1004,7 @@ func runPhases(
 		}
 		run.Invariants = append(run.Invariants, reportInvariants(out.Test.Invariants)...)
 		run.Findings = append(run.Findings, out.Test.InvariantFindings...)
+		run.Findings = append(run.Findings, env.ServerErrorFindings(out.Test.Results)...)
 		if !opts.quietRows {
 			showData(e, out.Test, clean)
 		}

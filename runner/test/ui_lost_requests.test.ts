@@ -102,7 +102,7 @@ test('a step that is taken again to listen says when this machine lost its page'
 });
 
 type When = 'before' | 'during' | 'after';
-interface Shape { /** bad is what the page does when its request fails. */ readonly bad?: 'blank' | 'dead'; readonly cut?: boolean; readonly form?: 'honest' | 'lies'; /** asks makes the text above the form come from the database. */ readonly asks?: boolean; /** late is a page that asks once more after its first request failed. */ readonly late?: boolean; readonly loses?: readonly [When, string, number] }
+interface Shape { /** bad is what the page does when its request fails. */ readonly bad?: 'blank' | 'dead'; readonly cut?: boolean; readonly form?: 'honest' | 'lies'; /** waits is a button that is off until the name is another one, or for good. */ readonly waits?: 'change' | 'never'; /** asks makes the text above the form come from the database. */ readonly asks?: boolean; /** late is a page that asks once more after its first request failed. */ readonly late?: boolean; readonly loses?: readonly [When, string, number] }
 const outage = async (s: Shape) => {
   let now: When = 'before'; let tries = 0; let began = 0; let lasted = 0;
   const app: RequestListener = (q, r) => {
@@ -116,9 +116,9 @@ const outage = async (s: Shape) => {
         const no=()=>{o.innerHTML=${s.bad === 'blank' ? "''" : "'<h1>Orders</h1><p>'+wrong+'</p>'"}};
         ${s.form ? '' : `fetch('/api/me').then((a)=>{if(a.ok)o.innerHTML='<h1>Orders</h1><p>You have 3 orders on the way to you this week, and 2 that arrived.</p><p>The last one was sent on Monday, from the shop in the high street.</p>';else ${s.late ? "{o.textContent='Loading';setTimeout(()=>fetch('/api/late').then(no,()=>{o.innerHTML=''}),5000)}" : 'no()'}}).catch(no);`}
         ${s.asks ? "fetch('/api/me').then((a)=>{if(!a.ok)no()}).catch(no);" : ''}
-        const f=document.getElementById('f');if(f)f.onsubmit=async(e)=>{e.preventDefault();const a=await fetch('/api/save',{method:'POST'}).catch(()=>({ok:false}));said.textContent=a.ok||${s.form === 'lies'}?'Saved':wrong}`); return;
+        const f=document.getElementById('f');${s.waits === 'change' ? "if(f)f.oninput=()=>{f.querySelector('button').disabled=f.n.value==='Ada'};" : ''}if(f)f.onsubmit=async(e)=>{e.preventDefault();const a=await fetch('/api/save',{method:'POST'}).catch(()=>({ok:false}));said.textContent=a.ok||${s.form === 'lies'}?'Saved':wrong}`); return;
     }
-    r.writeHead(200, { 'content-type': 'text/html' }).end(page(`<main id="o">${s.form ? '<h1>Your name</h1><p>It stands on every order that you send to somebody else.</p>' : ''}</main>${s.form ? '<form id="f"><label>Full name <input name="n"></label><button>Save name</button></form><p id="said"></p>' : ''}<script src="/app.js"></script>`));
+    r.writeHead(200, { 'content-type': 'text/html' }).end(page(`<main id="o">${s.form ? '<h1>Your name</h1><p>It stands on every order that you send to somebody else.</p>' : ''}</main>${s.form ? `<form id="f"><label>Full name <input name="n"${s.waits ? ' value="Ada"' : ''}></label><button${s.waits ? ' disabled' : ''}>Save name</button></form><p id="said"></p>` : ''}<script src="/app.js"></script>`));
   };
   return serve(app, async (url) => {
     const [when, what, times] = s.loses ?? ['before', '', 0];
@@ -181,4 +181,12 @@ test('a form whose answer this machine lost is sent once more from a new page', 
   ['a form that lies', { form: 'lies' }, ['false_success'], []],
   ['a form that lies, once', { form: 'lies', loses: ['during', '/api/save', 1] }, ['false_success'], []],
   ['a form that lies, always', { form: 'lies', loses: ['during', '/api/save', Infinity] }, [], DURING],
+]));
+// A "Save" that is off until something is different was pressed on the new page while it was off.
+test('a form that waits for a change is made ready on the first page and on the new one', { timeout: 600_000 }, () => told([
+  ['the control', { form: 'lies', waits: 'change' }, ['false_success'], []],
+  ['its answer, once', { form: 'lies', waits: 'change', loses: ['during', '/api/save', 1] }, ['false_success'], []],
+  ['its answer, always', { form: 'lies', waits: 'change', loses: ['during', '/api/save', Infinity] }, [], DURING],
+  ['its script before the outage, once', { form: 'lies', waits: 'change', loses: ['before', '/app.js', 2] }, ['false_success'], []],
+  ['a button that is never on', { form: 'honest', waits: 'never', asks: true }, [], ['The form with "Save name" on / was not sent during the outage, because it stays disabled with what the agents type.']],
 ]));
