@@ -6964,7 +6964,8 @@ and the check waits again within about five minutes.
 
 GitHub checks belong to commits. If two open pull requests in the same
 repository share a commit, both need approval. Closing one leaves only the
-other to approve. Drafts do not count.
+other to approve. A draft counts too. If it has no passing run yet, mark it
+ready for review and get approval, close it, or move it to another commit.
 
 If GitHub cannot identify both authors, approval waits. If GitHub has no
 record of who pushed the commit, push again before asking for approval.

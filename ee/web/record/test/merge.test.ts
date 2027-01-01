@@ -657,7 +657,7 @@ describe('approval before merge', { skip: await available() ? false : 'no Postgr
     assert.equal(check().conclusion, 'success')
   })
 
-  for (const action of ['closed', 'converted_to_draft', 'synchronize']) {
+  for (const action of ['closed', 'synchronize']) {
     it(`holds an approved check when another request opens and releases it on ${action}`, async () => {
       await hold()
       const first = check()
@@ -721,13 +721,52 @@ describe('approval before merge', { skip: await available() ? false : 'no Postgr
     assert.match(first.output.summary, /#12/)
   })
 
-  it('ignores drafts and pull requests in another repository', async () => {
+  it('blocks an approved sibling while a new draft has no run to approve', async () => {
+    await hold()
+    assert.equal((await approve()).status, 200)
+    assert.equal(await deliver('opened', { number: 12, draft: true }), 200)
+    assert.equal(check().conclusion, 'action_required')
+    assert.match(check().output.summary, /#12/)
+    await publish()
+    assert.equal(check().conclusion, 'action_required')
+    assert.equal(await deliver('closed', { number: 12 }), 200)
+    assert.equal(check().conclusion, 'success')
+  })
+
+  it('holds both checks through draft retargeting, republication and readiness', async () => {
+    await hold()
+    const secondId = await secondPassed()
+    assert.equal((await approve()).status, 200)
+    const approveSecond = (baseRef: string) => request('/enterprise/changes/' + secondId + '/approve',
+      admin, 'POST', { headSha: head, baseRef, attempt: 1 })
+    assert.equal((await approveSecond('main')).status, 200)
+    assert.equal(await deliver('converted_to_draft', { number: 12 }), 200)
+    assert.equal(check().conclusion, 'success')
+    assert.equal(await deliver('edited', { number: 12, draft: true, base: 'release' }), 200)
+    const bothHeld = async () => {
+      assert.deepEqual((await runs()).map(run => run.conclusion), ['action_required', 'action_required'])
+      assert.equal(check().conclusion, 'action_required')
+    }
+    await bothHeld()
+    await republishCurrent(deps(), org.orgId, secondId)
+    await bothHeld()
+    assert.equal(await deliver('ready_for_review', { number: 12, base: 'release' }), 200)
+    await bothHeld()
+    assert.equal(await deliver('converted_to_draft', { number: 12, base: 'release' }), 200)
+    await bothHeld()
+    assert.equal(await deliver('closed', { number: 1 }), 200)
+    assert.equal(check().conclusion, 'action_required')
+    assert.equal(await deliver('ready_for_review', { number: 12, base: 'release' }), 200)
+    assert.equal(check().conclusion, 'action_required')
+    assert.equal((await approveSecond('release')).status, 200)
+    assert.equal(check().conclusion, 'success')
+  })
+
+  it('ignores pull requests in another repository', async () => {
     await hold()
     assert.equal((await approve()).status, 200)
     const first = check()
     const updates = first.updates
-    assert.equal(await deliver('opened', { number: 12, draft: true }), 200)
-    assert.equal(first.conclusion, 'success')
     const repository = org.slug + '/other'
     await h.admin`INSERT INTO repositories (org_id, full_name) VALUES (${org.orgId}, ${repository})`
     assert.equal(await deliver('opened', { number: 13, repository }), 200)

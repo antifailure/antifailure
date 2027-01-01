@@ -50,7 +50,7 @@ export function mergeRuleFor(clock: Clock, licensed: () => boolean): MergeRule {
       WHERE current_pr.id = ${pullRequestId} AND current_pr.org_id = ${orgId}
         -- This one needs its own approval in every state: a draft or an older
         -- commit that turned green would still be green when it can be merged.
-        AND (p.id = current_pr.id OR (p.head_sha = ${headSha} AND p.state = 'open' AND NOT p.draft))
+        AND (p.id = current_pr.id OR (p.head_sha = ${headSha} AND p.state = 'open'))
         AND NOT EXISTS (
           SELECT 1 FROM change_approvals a WHERE a.org_id = p.org_id AND a.pull_request_id = p.id
             AND a.head_sha = ${headSha} AND a.base_ref = p.base_ref
@@ -266,7 +266,7 @@ async function handle(c: Context, { pool, clock }: Options, caller: RouteCaller,
     const affected = await db.execute<{ id: string }>(sql`
       SELECT p.id FROM pull_requests p JOIN pr_generations g ON g.pull_request_id = p.id AND g.head_sha = p.head_sha
       WHERE p.state = 'open' AND g.state = 'passed' AND ${enabled
-        ? sql`NOT p.draft AND EXISTS (SELECT 1 FROM change_approvals a WHERE a.pull_request_id = p.id
+        ? sql`EXISTS (SELECT 1 FROM change_approvals a WHERE a.pull_request_id = p.id
             AND a.head_sha = p.head_sha AND a.attempt = g.attempt AND a.base_ref = p.base_ref)`
         : sql`g.approval_hold IS NOT NULL`}`)
     return { ids: affected.map(row => row.id), target: enabled ? 'recheck' as const : 'held' as const, body: { entitled: true, ...after } }

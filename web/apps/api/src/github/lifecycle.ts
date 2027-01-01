@@ -2105,7 +2105,7 @@ export async function recheckCommit(
     SELECT g.id FROM pull_requests p JOIN pr_generations g
       ON g.pull_request_id = p.id AND g.head_sha = p.head_sha AND g.org_id = p.org_id
     WHERE p.repository_id = ${repositoryId} AND p.head_sha = ${headSha}
-      AND p.state = 'open' AND NOT p.draft AND g.state = 'passed'
+      AND p.state = 'open' AND g.state = 'passed'
       ${except ? sql`AND p.id <> ${except}` : sql``}
     ORDER BY p.number`))
   let failures = 0
@@ -2129,7 +2129,7 @@ export async function republishCurrent(
     JOIN pr_generations g ON g.pull_request_id = p.id AND g.org_id = p.org_id AND g.head_sha = p.head_sha
     WHERE p.id = ${pullRequestId} AND p.state = 'open'
       ${target === 'held' ? sql`AND g.approval_hold IS NOT NULL AND g.state = 'passed'`
-        : target === 'recheck' ? sql`AND NOT p.draft AND g.state = 'passed'`
+        : target === 'recheck' ? sql`AND g.state = 'passed'`
         : target ? sql`AND g.head_sha = ${target.headSha} AND g.attempt = ${target.attempt}
             AND p.base_ref = ${target.baseRef} AND g.state = 'passed'` : sql``}`))
   if (!row?.login) return false
@@ -2147,7 +2147,7 @@ export async function sweepHeldChecks(deps: LifecycleDeps): Promise<void> {
     const rows = await deps.pool.withSweeper((db) => db.execute<{ id: string; org_id: string; held: boolean }>(sql`
       SELECT p.id, p.org_id, g.approval_hold IS NOT NULL AS held FROM pr_generations g JOIN pull_requests p
         ON p.id = g.pull_request_id AND p.head_sha = g.head_sha AND p.org_id = g.org_id
-      WHERE p.state = 'open' AND g.state = 'passed' AND (g.approval_hold IS NOT NULL OR NOT p.draft)
+      WHERE p.state = 'open' AND g.state = 'passed'
         AND g.approval_review_at <= ${now} AND p.id > ${cursor}
       ORDER BY p.id LIMIT 50`))
     for (const row of rows) {
@@ -2201,12 +2201,12 @@ export async function publish(
 
   // Even an approved pass can acquire a hold while GitHub is answering.
   const result = await deps.pool.withGitHubAccount(login, async (db) => {
-    const [pr] = await db.execute(sql`SELECT head_sha, base_ref, state, draft FROM pull_requests
+    const [pr] = await db.execute(sql`SELECT head_sha, base_ref, state FROM pull_requests
       WHERE id = ${state.pullRequest.id} FOR UPDATE`)
     const [current] = await db.execute(sql`SELECT check_run_id::text, approval_hold FROM pr_generations
       WHERE id = ${generationId} AND attempt = ${state.generation.attempt} AND state = 'passed' FOR UPDATE`)
     if (!pr || !current || (target && (pr.state !== 'open' || pr.head_sha !== state.generation.head_sha))
-      || (target === 'held' && !current.approval_hold) || (target === 'recheck' && pr.draft)
+      || (target === 'held' && !current.approval_hold)
       || (typeof target === 'object' && (target.headSha !== pr.head_sha || target.baseRef !== pr.base_ref
         || target.attempt !== state.generation.attempt))) {
       return { published: false, detail: 'the attempt changed' }
