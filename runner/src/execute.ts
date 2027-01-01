@@ -850,7 +850,7 @@ async function attemptOnce(
       : await tree.next(workflow, snapshot, history, deterministic, job.model ? planner : undefined);
     // A changed response vetoes further interactions. Still judge the
     // current screen when the next decision is already terminal.
-    if (job.path && !job.path.choose(action) && action.kind !== 'done' && action.kind !== 'stuck') {
+    if (job.path && !job.path.choose(action, snapshot) && action.kind !== 'done' && action.kind !== 'stuck') {
       return { cause: 'runner-failure', detail: 'Stopped before a different action.', taken };
     }
     history.push(action);
@@ -858,6 +858,9 @@ async function attemptOnce(
       case 'done':
         if (!planner.read && (snapshot.status ?? 0) < 400) return { cause: 'succeeded', detail: action.why, taken };
       case 'stuck':
+        if (action.kind === 'stuck' && action.missingControl && (snapshot.status ?? 0) < 400) {
+          return { cause: 'runner-failure', detail: action.why, taken };
+        }
         return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
       case 'fill':
         job.complete?.typed?.(action.value);

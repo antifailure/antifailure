@@ -78,7 +78,7 @@ export type Action = { readonly reason?: string } & (
   | { readonly kind: 'click'; readonly control: RegExp; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
-  | { readonly kind: 'stuck'; readonly why: string });
+  | { readonly kind: 'stuck'; readonly why: string; readonly missingControl?: boolean });
 
 /** What the page looks like right now, in the terms a decision is made in. */
 export interface Snapshot {
@@ -97,6 +97,9 @@ export interface Snapshot {
   }[];
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
+  readonly ambiguous?: readonly string[];
+  /** Fingerprints of the declared method and destination of visible submitters. */
+  readonly submissions?: Readonly<Record<string, string>>;
   /** submits are the controls that submit a form, by accessible name.
    *
    *  A subset of `controls`, kept apart so a planner has an answer on a form
@@ -270,6 +273,18 @@ export class DeterministicPlanner implements Planner {
   async next(
     workflow: Workflow, snapshot: Snapshot, history: readonly Action[],
   ): Promise<Action> {
+    const target = /^(?:press|click|tap)\s+([^.!?\n]+)(?:[.!?]|$)/i.exec(workflow.description.trim())?.[1]
+      ?.trim().replace(/^["']|["']$/g, '');
+    if (target && history.length === 0) {
+      const choice = goalChoice(target, snapshot, history);
+      if (!choice) {
+        return {
+          kind: 'stuck', reason: 'no-control', missingControl: true,
+          why: 'The requested opening control is missing or ambiguous. Check the label and availability.',
+        };
+      }
+      return { ...choice, reason: 'named-control' };
+    }
     if (meetsAll(workflow.expect, snapshot.text)) {
       return { kind: 'done', reason: 'expectation-met', why: found(workflow.expect) };
     }
@@ -507,6 +522,13 @@ export function answerFor(workflow: Workflow, field: string): string | undefined
 }
 
 /** anchored turns an accessible name into a pattern that matches it exactly. */
+export function goalChoice(label: string, page: Snapshot, history: readonly Action[]): Action | undefined {
+  if (history.length) return { kind: 'done', why: 'Observed the result of the approved choice.' };
+  const control = anchored(label);
+  if (page.ambiguous?.some(name => control.test(name)) || page.controls.filter(name => control.test(name)).length !== 1) return undefined;
+  return { kind: 'click', control, why: 'The opening screen offers the approved choice.' };
+}
+
 export function anchored(name: string): RegExp {
   return new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
 }

@@ -556,3 +556,30 @@ test('no part of a secret is left where a quote from the page was cut', () => {
   }
   assert.match(observed(`${words(200)}end`, 'start'), /word\.\.\."$/, 'cut between two words');
 });
+
+test('an explicit pickup instruction wins over Place order on a full menu', async () => {
+  const controls = ['Add another', 'Apply coupon', 'Choose pickup', 'Place order', 'Cancel order'];
+  const action = await next({
+    ...review,
+    description: 'Press Choose pickup. Confirm the delivery method shown on the receipt.',
+    expect: ['"Delivery: pickup"'],
+  }, page({ controls, submits: controls }));
+  assert.equal(action.kind, 'click');
+  if (action.kind === 'click') {
+    assert.match('Choose pickup', action.control);
+    assert.doesNotMatch('Place order', action.control);
+  }
+});
+
+test('missing or ambiguous opening choices cannot fall through to checkout', async () => {
+  for (const labels of [[], ['Choose pickup', 'Choose pickup']]) {
+    const controls = ['Add another', 'Apply coupon', ...labels, 'Place order', 'Cancel order'];
+    const action = await next({
+      ...review,
+      description: 'Press Choose pickup. Confirm the delivery method shown on the receipt.',
+      expect: ['"Delivery: pickup"'],
+    }, page({ controls, submits: controls }));
+    assert.equal(action.kind, 'stuck');
+    if (action.kind === 'stuck') assert.equal(action.missingControl, true);
+  }
+});
