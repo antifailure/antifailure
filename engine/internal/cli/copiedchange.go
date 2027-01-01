@@ -33,8 +33,11 @@ func copiedChange(ctx context.Context, root string, m *schema.Manifest) (string,
 		return "", nil, unavailable
 	}
 	service := m.Checks[0].Service
+	// A rename is one diff entry but both paths need code and ownership evidence.
+	paths := map[string]bool{}
 	code := map[string]bool{}
 	for _, fact := range profile.Facts {
+		paths[fact.Path] = true
 		switch fact.Surface {
 		case change.SurfaceCode:
 			if !slices.Equal(change.DeploymentOwners(fact.Path, fact.Surface, m), []string{service}) {
@@ -50,7 +53,7 @@ func copiedChange(ctx context.Context, root string, m *schema.Manifest) (string,
 		}
 	}
 	p := planForChange(m, os.DirFS(root), profile)
-	if len(code) != profile.Files || p.Migration || p.Masking || p.Load || p.Faults || p.NewDatabase {
+	if len(code) != len(paths) || len(code) < profile.Files || p.Migration || p.Masking || p.Load || p.Faults || p.NewDatabase {
 		return "", nil, unavailable
 	}
 	tree, err := change.Fingerprint(ctx, root)
