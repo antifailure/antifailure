@@ -100,3 +100,14 @@ test('parallel responses compare within a choice, including repeats and the last
   extra.reply('GET', 'http://local/a', 200);
   assert.equal(extra.choose({ kind: 'done', why: 'finished' }), false);
 });
+
+test('fresh record identifiers do not change the route', () => {
+  function route(path: string): string[] {
+    const run = new DecisionPath();
+    run.reply('GET', 'http://local/' + path, 200);
+    return run.events;
+  }
+  const original = route('profiles/00112233-4455-6677-8899-aabbccddeeff');
+  assert.deepEqual(original, route('profiles/00112233-4455-6677-8899-aabbccddeefa'));
+  assert.notDeepEqual(original, route('themes/00112233-4455-6677-8899-aabbccddeefa'));
+});

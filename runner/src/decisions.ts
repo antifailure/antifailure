@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { reduceURL } from './observe.ts';
 import { anchored, answerFor, namedControls, quotedParts, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
 
 // Local to one workflow and agent. Keep neither page text nor answers. A
@@ -99,7 +100,7 @@ export class DecisionPath {
   readonly reply = (method: string, url: string, status: number): void => {
     const verb = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER';
     if (this.different || this.#replies.length > 2048) return;
-    this.#replies.push(`reply ${verb} ${status} ${fingerprint(new URL(url).pathname)}`);
+    this.#replies.push(`reply ${verb} ${status} ${fingerprint(reduceURL(new URL(url).pathname, []))}`);
   };
 
   choose(action: Action): boolean {
