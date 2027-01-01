@@ -51,6 +51,21 @@ what is typed into it, so a line oriented program driven through one could have
 its expectations met by its own input. The
 [terminal guide](https://antifailure.dev/docs/guides/terminal) has the rest.
 
+Set `AF_TRY_PROGRAMS=1` in the environment running `af test` to explore
+terminal workflows locally. No other value turns it on. A program that
+prints the expected text but exits unsuccessfully now fails the check.
+After the written steps pass on a quiet, still open screen, the runner
+also changes its width to 40 columns (80 if already that narrow) and
+watches for an unsuccessful exit for 600 ms. It skips the resize when
+watching for forbidden text or when there is not enough time left.
+It sends no extra keys and never runs the command a second time.
+
+In this mode the runner keeps terminal text in memory only. Live viewers
+and reports get workflow names, status, timing and fixed explanations,
+not commands, input, screen contents, output or reproduction steps.
+This does not restrict what the tested program itself can write or send.
+Without this option, normal terminal steps and reports are unchanged.
+
 A native desktop run needs the macOS Accessibility permission, which a person
 grants, and a desktop workflow needs a `desktop` block naming the application.
 The [desktop guide](https://antifailure.dev/docs/guides/desktop) covers both
