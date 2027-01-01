@@ -233,7 +233,7 @@ describe('spending a key against a budget', {
     api = await startApi({
       keyring,
       modelPrices: PRICES,
-      workflowModel: { dailyLimit: 1, endpoint: stubUrl, deployment: 'workflow-test', key: 'test-only' },
+      workflowModel: { dailyLimit: 1, endpoint: stubUrl, deployment: 'workflow-test', key: 'AF_FAKE_AZURE_KEY' },
       providerBases: { anthropic: stubUrl, openai: stubUrl },
       // The REAL sink with a fake transport, so what is asserted below is the
       // payload this process would actually send rather than a double's
@@ -625,7 +625,7 @@ describe('spending a key against a budget', {
 
   test('a personal token must explicitly grant workflow use', async () => {
     const person = await signInAs(api, org, 'owner')
-    const token = 'aft_' + randomBytes(24).toString('hex')
+    const token = 'AF_FAKE_PERSONAL_' + randomBytes(24).toString('hex')
     const hash = createHash('sha256').update(token).digest()
     await api.admin`
       INSERT INTO engine_tokens (org_id, user_id, token_hash, prefix, name, kind, scopes)
@@ -659,7 +659,7 @@ describe('spending a key against a budget', {
       reply = { status: 200, body: { choices: [{ message: { content: 'yes' } }] } }
       const results = await Promise.all([request('complete'), request('complete')])
       assert.deepEqual(results.map((r) => r.status).sort(), [200, 429])
-      assert.equal(seen[0]!.headers['api-key'], 'test-only')
+      assert.equal(seen[0]!.headers['api-key'], 'AF_FAKE_AZURE_KEY')
       assert.equal(seen[0]!.headers.authorization, undefined)
       assert.deepEqual(JSON.parse(seen[0]!.body), {
         model: 'workflow-test', max_completion_tokens: 4096, messages: [{ role: 'user', content: 'Check the receipt' }],

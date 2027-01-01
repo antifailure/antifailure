@@ -369,13 +369,13 @@ test('browser and desktop checks refuse a local text-only verdict', async () => 
 
 test('the paid model checks access before sending a workflow prompt', async () => {
   const { hostedWorkflowModel, callModel } = await import('../src/model.ts');
-  await assert.rejects(hostedWorkflowModel('http://plane.example', 'test-only'), /require HTTPS/);
+  await assert.rejects(hostedWorkflowModel('http://plane.example', 'AF_FAKE_WORKFLOW_TOKEN'), /require HTTPS/);
   const calls: string[] = [];
   const server = createServer(async (req, res) => {
     const action = String(req.headers['x-af-workflow-model']);
     calls.push(action);
     assert.equal(req.url, '/byok/openai/v1/chat/completions');
-    assert.equal(req.headers.authorization, 'Bearer test-only');
+    assert.equal(req.headers.authorization, 'Bearer AF_FAKE_WORKFLOW_TOKEN');
     let body = '';
     for await (const chunk of req) body += chunk;
     if (action === 'check') {
@@ -389,7 +389,7 @@ test('the paid model checks access before sending a workflow prompt', async () =
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
-    const model = await hostedWorkflowModel(origin, 'test-only');
+    const model = await hostedWorkflowModel(origin, 'AF_FAKE_WORKFLOW_TOKEN');
     await callModel('Check the receipt', model);
     assert.deepEqual(calls, ['check', 'complete']);
   } finally {

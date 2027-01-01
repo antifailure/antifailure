@@ -95,12 +95,12 @@ func TestRunnerEnvironment_HostedWorkflow(t *testing.T) {
 	o, err := env.New(env.Options{
 		Root: t.TempDir(), Manifest: &schema.Manifest{Name: "app"}, Branch: "main",
 		Clock: clock.New(), Redactor: redact.New(), Secrets: keyringChain(nil),
-		ControlPlaneURL: "https://plane.example", ControlPlaneToken: "test-only",
+		ControlPlaneURL: "https://plane.example", ControlPlaneToken: "AF_FAKE_WORKFLOW_TOKEN",
 	})
 	require.NoError(t, err)
 	got := o.RunnerEnvironmentForTest(t.Context())
 	require.Contains(t, got, "AF_WORKFLOW_ORIGIN=https://plane.example")
-	require.Contains(t, got, "AF_WORKFLOW_TOKEN=test-only")
+	require.Contains(t, got, "AF_WORKFLOW_TOKEN=AF_FAKE_WORKFLOW_TOKEN")
 }
 
 func TestRunnerEnvironment_WorkflowAccountFromCI(t *testing.T) {
