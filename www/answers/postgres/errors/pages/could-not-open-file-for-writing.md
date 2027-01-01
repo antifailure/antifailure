@@ -1,12 +1,12 @@
 ---
 title: could not open file for writing
-description: COPY TO writes on the database server, as the user that runs Postgres. Folder missing, no right, or a path that is not complete.
+description: COPY TO writes on the database server. Check the directory and its permissions, or send the rows to your own machine.
 message: could not open file "%s" for writing: %m | relative path not allowed for COPY to file
 kind: query
 related: permission-denied-to-copy-from-a-file, cannot-copy-from-view
 ---
-**The file is written by the server and on the server, so the path must exist there and the user `postgres` must be allowed to write to it.** If you want the file on
-your own machine, use `\copy` in `psql`.
+**With `COPY ... TO 'file'`, the database server writes the file.** Use an absolute path to an existing directory
+where the account running Postgres can write. For a file on the machine running psql, use `\copy` instead.
 
 ```sql setup
 CREATE TABLE products (id integer, name text);

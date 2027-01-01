@@ -1,6 +1,6 @@
 ---
 title: nondeterministic collations are not supported for ILIKE
-description: The column ignores capital letters by its collation, and ILIKE or LIKE refuse such a column. What works on which version, and what to write.
+description: ILIKE rejects a case-insensitive collation like this one. Plain LIKE works from Postgres 18. See how to search on older versions too.
 message: nondeterministic collations are not supported for ILIKE | nondeterministic collations are not supported for LIKE | nondeterministic collations are not supported for regular expressions
 kind: query
 related: like-pattern-must-not-end-with-escape-character, invalid-regular-expression

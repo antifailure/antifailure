@@ -72,3 +72,19 @@ test("a different answer needs another review", () => {
     record, { ...record, slug: "two", question: "which row", check: "Row 3" },
   ]), /Repeated review question/);
 });
+
+test("the guide explains the result shown in the saved example", () => {
+  const pages = buildPages(root);
+  const examples = [
+    ["step-size-cannot-equal-zero", /11 points/, /11\s*\|\s*7\.0+/],
+    ["invalid-input-syntax-for-type-boolean", /abbreviations/, /t\s*\|\s*t\s*\|\s*t\s*\|\s*t\s*\|\s*t\s*\|\s*f/],
+    ["row-is-too-big", /1,200 readings/, /INSERT 0 1200/],
+  ];
+  for (const [slug, explanation, result] of examples) {
+    const page = pages.find((item) => item.slug === `errors/${slug}`);
+    for (const body of [page.main, page.text]) {
+      assert.match(body, explanation, slug);
+      assert.match(body, result, slug);
+    }
+  }
+});
