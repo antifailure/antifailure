@@ -16,7 +16,7 @@
 // thing on a web page and in an app, and the report does not have to explain
 // which surface produced which kind of verdict.
 
-import { judgeAll, DeterministicPlanner, freshIdentity, anchored,
+import { judgeAll, DeterministicPlanner, freshIdentity, anchored, namedControls,
   type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
 import { stays, finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
@@ -59,6 +59,7 @@ export interface MobilePlatform {
   /** ended is whether the application is no longer running. Throws when the driver
    *  cannot say. Absent means nobody can. */
   ended?(session: WebDriverSession): Promise<boolean>;
+  crashed?(session: WebDriverSession): Promise<boolean>;
 }
 
 /** A screen recording in progress. */
@@ -199,6 +200,7 @@ async function runOneMobile(
   const started = Date.now();
   const platform = job.platform;
   const desc = { id: workflow.name, workflow: workflow.name, surface: platform.surface };
+  const android = platform.surface === 'android';
   const steps: string[] = [];
   const record = (text: string, action?: string) => {
     steps.push(text);
@@ -207,6 +209,11 @@ async function runOneMobile(
 
   sink.agent(desc, 'connecting');
   const planner = job.planner ?? new DeterministicPlanner(freshIdentity(workflow.name));
+  const budget = platform.surface === 'android' ? workflow.maxMs : undefined;
+  const expired = () => budget !== undefined && Date.now() - started >= budget;
+  const checkTime = () => {
+    if (expired()) throw new Error('Android workflow exceeded budget.duration.');
+  };
   const limit = workflow.maxSteps ?? job.maxSteps ?? DEFAULT_MAX_STEPS;
 
   let session: WebDriverSession | undefined;
@@ -218,10 +225,11 @@ async function runOneMobile(
 
   try {
     session = await WebDriverSession.create(
-      { serverURL: job.serverURL },
+      { serverURL: job.serverURL, ...(budget === undefined ? {} : { timeoutMs: budget }) },
       platform.capabilities(),
-      job.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS,
+      Math.min(job.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS, budget ?? Infinity),
     );
+    checkTime();
     sink.agent(desc, 'live');
     // Every workflow starts from the application's launch state. See the
     // restart docstring on MobilePlatform for what happens without this.
@@ -242,12 +250,30 @@ async function runOneMobile(
     // passed only because the app happened to finish before the first read.
     // See runner/src/drivers/settle.ts.
     const opened = session;
-    const read = async () => mobileSnapshot(platform.parse(await opened.source()), platform.context());
+    const read = async () => {
+      checkTime();
+      return mobileSnapshot(platform.parse(await opened.source()), platform.context());
+    };
     const patience = new Patience(job.settle);
     let snapshot = (await patience.first(read)).snapshot;
 
     for (let step = 0; step < limit; step += 1) {
-      const action = await planner.next(workflow, snapshot, history);
+      checkTime();
+      // Android can still show the old buttons while a press takes effect.
+      // Prefer the requested action to a generic one like Place order, and
+      // let the screen settle instead of submitting the same action twice.
+      let choices = snapshot;
+      if (platform.surface === 'android' && !job.planner) {
+        const named = namedControls(workflow, snapshot);
+        if (named.length || namedControls(workflow, { controls: [pressed] }).length) {
+          const controls = named.filter(label => !history.some(
+            a => a.kind === 'click' && a.control.test(label)));
+          choices = { ...snapshot, controls: controls.slice(0, 1) };
+        }
+      }
+      const action = choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
+        ? await planner.next(workflow, choices, history, true)
+        : await planner.next(workflow, choices, history);
       history.push(action);
 
       if (action.kind === 'done') {
@@ -314,6 +340,7 @@ async function runOneMobile(
         break;
       }
 
+      checkTime();
       const element = await session.findElement(platform.locator(target));
       if (!element) {
         // The name was in the snapshot a moment ago and the element is not
@@ -327,17 +354,18 @@ async function runOneMobile(
         break;
       }
 
+      checkTime();
       if (action.kind === 'fill') {
         // Cleared first: sendKeys appends, so filling a field twice without
         // clearing produces a value nobody typed and a validation error that
         // looks like the application rejecting a correct answer.
         await session.clear(element);
         await session.sendKeys(element, action.value);
-        record(`Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
+        record(android ? 'Fill a field' : `Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
       } else {
         pressed = target;
         await session.click(element);
-        record(`Press ${target}`, action.kind === 'check' ? 'check' : 'click');
+        record(android ? 'Press a control' : `Press ${target}`, action.kind === 'check' ? 'check' : 'click');
       }
       snapshot = await read();
     }
@@ -356,17 +384,34 @@ async function runOneMobile(
   } catch (err) {
     outcome = { cause: 'runner-failure', detail: err instanceof Error ? err.message : String(err) };
   }
+  // Labels, screen text and Appium errors can contain personal information.
+  if (android) {
+    const messages: Partial<Record<Cause, string>> = {
+      succeeded: 'The Android app showed the expected result.',
+      'expectation-not-met': 'The Android app did not show the expected result.',
+      'application-error': 'The Android app showed an error.',
+      'runner-failure': 'The runner could not complete the Android check. Check Appium and the emulator.',
+      'budget-exhausted': 'The Android check reached its step limit.',
+    };
+    outcome.detail = messages[outcome.cause] ?? 'The Android result could not be verified.';
+  }
+  const decidedInTime = !expired() && ['pass', 'fail'].includes(verdictFor(outcome.cause));
   try {
     // A phone whose application crashed shows its home screen, so what comes of it is
     // nothing to press or an error of the driver's, and neither says crash. The driver
     // knows. One that is gone too cannot answer, and then nothing is said of the app.
-    if (launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
-      && !MAY_END.test(pressed) && platform.ended && await stays(() => platform.ended!(session!).catch(() => false), [0, 1_000, 2_000, 3_000])) {
+    if (!expired() && session && await platform.crashed?.(session).catch(() => false) && !expired()) {
+      outcome = { cause: 'application-error', detail: 'The device recorded an application crash during this workflow.' };
+    } else if (!expired() && launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
+      && !MAY_END.test(pressed) && platform.ended && await stays(async () => !expired() && platform.ended!(session!).catch(() => false), [0, 1_000, 2_000, 3_000]) && !expired()) {
       outcome = {
         cause: 'application-error',
         detail: 'The application is no longer running. It was started for this workflow and nothing asked it to end, ' +
           'which is what an app that crashed looks like.',
       };
+    }
+    if (!decidedInTime && expired()) {
+      outcome = { cause: 'budget-exhausted', detail: `Android reached its budget.duration of ${budget} ms.` };
     }
   } finally {
     // Stopped before the session is quit: on both platforms the recorder is a
