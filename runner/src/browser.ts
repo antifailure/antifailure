@@ -573,7 +573,7 @@ export class Session {
      *  what belongs to somebody and would leave it in a file. */
     readonly unrecorded?: boolean;
     readonly option?: (value: string, label: string) => boolean;
-    readonly reply?: (method: string, url: string, status: number) => void;
+    readonly reply?: (method: string, url: string, status: number, from?: string) => void;
     /** answered is called each time the application answers anything. */
     readonly answered?: () => void;
   }): Promise<Session> {
@@ -726,7 +726,7 @@ export class Session {
     });
     context.on('response', (r) => {
       if (options.reply && ['document', 'xhr', 'fetch'].includes(r.request().resourceType())) {
-        options.reply(r.request().method(), r.url(), r.status());
+        options.reply(r.request().method(), r.url(), r.status(), r.request().redirectedFrom()?.url());
       }
       if (r.status() >= 400) session.#noteLacking(r.request(), refusedByGate(r));
     });

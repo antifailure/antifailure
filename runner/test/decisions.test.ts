@@ -136,3 +136,13 @@ test('the first segment of a double-slash route is part of the comparison', () =
   fresh.reply('GET', 'http://local//themes/details', 200);
   assert.notDeepEqual(fresh.events, save.events);
 });
+
+test('parallel reply sorting preserves the links between redirect hops', () => {
+  function chain(paths: string[]) {
+    const run = new DecisionPath();
+    const urls = paths.map((path) => 'http://local/' + path);
+    urls.forEach((url, i) => run.reply('GET', url, i === urls.length - 1 ? 200 : 302, urls[i - 1]));
+    return run.events;
+  }
+  assert.notDeepEqual(chain(['start', 'a', 'b', 'end']), chain(['start', 'b', 'a', 'end']));
+});

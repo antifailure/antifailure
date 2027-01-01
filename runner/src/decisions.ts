@@ -97,10 +97,10 @@ export class DecisionPath {
       && this.#note(`open ${fingerprint(task.startPath ?? '/')}`);
   }
 
-  readonly reply = (method: string, url: string, status: number): void => {
+  readonly reply = (method: string, url: string, status: number, from?: string): void => {
     const verb = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER';
     if (this.different || this.#replies.length > 2048) return;
-    this.#replies.push(`reply ${verb} ${status} ${fingerprint(route(url))}`);
+    this.#replies.push(`reply ${verb} ${status} ${fingerprint(JSON.stringify([from ? route(from) : null, route(url)]))}`);
   };
 
   readonly option = (value: string, label = ''): boolean => {
