@@ -512,6 +512,7 @@ function ActAs({
       // know which customer they are about to become.
       phrase={org.slug}
       confirmLabel="Sign in as this customer"
+      cancelLabel="Cancel"
       busy={busy}
       error={error}
       onCancel={() => {
