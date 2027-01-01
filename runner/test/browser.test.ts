@@ -480,7 +480,7 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
       </header>
       <h1>Members</h1>
       <form><label>Email<input name="early"></label></form>
-      <form novalidate><label>Email<input name="chosen"></label><button>Apply</button></form>
+      <form id="123456789" novalidate><label>Email<input name="chosen"></label><button>Apply</button></form>
       <form><div role="checkbox" aria-label="Agree" aria-checked="false"
           onclick="this.setAttribute('aria-checked','true'); document.title=this.innerText">First</div></form>
       <form><input type="checkbox" aria-hidden="true" aria-label="Agree">
@@ -503,6 +503,7 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
     const seen = await session.snapshot();
     assert.deepEqual(seen.submits, ['Apply', 'Submit invitation']);
     assert.equal(seen.submitForms?.Apply?.skipsValidation, true);
+    assert.equal(seen.submitForms?.Apply?.owner, (await import('node:crypto')).createHash('sha256').update('index:1').digest('hex'));
     await session.page().check(/^Agree$/, 3);
     assert.equal((await session.snapshot()).title, 'Second');
     await session.page().fill(/^Email$/, 'a@example.test', 1);

@@ -20,7 +20,7 @@ import { applySessionBundle } from './sessionstore.ts';
 import { buttonsBeside, canBeSeen, FIELDS, findField, formOf, nameOf, onField, readFields } from './fields.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { MACHINE, PageLost, isNetworkChanged, retryNetworkChange } from './navigate.ts';
-import { ReachedLog, reduceURL } from './observe.ts';
+import { looksMinted, ReachedLog, reduceURL } from './observe.ts';
 import { sameHouse } from './house.ts';
 import { cleanTrace } from './tracezip.ts';
 import {
@@ -1428,8 +1428,11 @@ export class Session {
       title: await pw.title().catch(unlessSilent('')),
       fields,
       controls: interactive.controls,
-      submitForms: Object.fromEntries(Object.entries(interactive.submitForms).map(([name, form]) =>
-        [name, { ...form, owner: createHash('sha256').update(form.owner!).digest('hex') }])),
+      submitForms: Object.fromEntries(Object.entries(interactive.submitForms).map(([name, form]) => {
+        const owner = form.owner?.startsWith('id:') && !looksMinted(form.owner.slice(3))
+          ? form.owner : 'index:' + form.index;
+        return [name, { ...form, owner: createHash('sha256').update(owner).digest('hex') }];
+      })),
       submissions: Object.fromEntries(Object.entries(interactive.submissions).map(([name, target]) =>
         [name, createHash('sha256').update(target).digest('hex')])),
       ...(interactive.ambiguous.length ? { ambiguous: interactive.ambiguous } : {}),
