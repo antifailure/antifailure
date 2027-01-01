@@ -201,10 +201,15 @@ test('a legacy POST compares the route while new recordings also compare submitt
   const url = 'https://example.test/apply';
   const original = new DecisionPath();
   original.reply('POST', url, 200);
-  const replay = new DecisionPath(original.events);
+  assert.match(original.events[0]!, / presence unavailable$/);
+  const changedEncoding = new DecisionPath(original.events);
+  changedEncoding.reply('POST', url, 200, undefined, 0, [false]);
+  assert.equal(changedEncoding.different, true);
+  const legacy = original.events.map(event => event.replace(/ presence unavailable$/, ''));
+  const replay = new DecisionPath(legacy);
   replay.reply('POST', url, 200, undefined, 0, [true]);
   assert.equal(replay.different, false);
-  const moved = new DecisionPath(original.events);
+  const moved = new DecisionPath(legacy);
   moved.reply('POST', url + '/other', 200, undefined, 0, [true]);
   assert.equal(moved.different, true);
   const saved = new DecisionPath();

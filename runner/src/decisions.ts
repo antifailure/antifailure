@@ -118,13 +118,15 @@ export class DecisionPath {
     const prefix = `reply ${verb} ${status} `;
     const routeEvent = prefix + fingerprint(JSON.stringify(routes));
     let event = routeEvent;
-    if (filled && verb === 'POST') {
+    if (verb === 'POST') {
       this.#flush();
       const expected = this.#expected?.[this.#events.length];
-      const combined = prefix + fingerprint(JSON.stringify([...routes, filled]));
-      // Earlier runners saved either just the route or one combined digest.
-      if (expected === combined) event = combined;
-      else if (expected !== routeEvent) event += ' presence ' + fingerprint(JSON.stringify(filled));
+      // Only legacy recordings omit the presence marker altogether.
+      if (expected && filled && expected === prefix + fingerprint(JSON.stringify([...routes, filled]))) {
+        event = expected;
+      } else if (expected !== routeEvent) {
+        event += ' presence ' + (filled ? fingerprint(JSON.stringify(filled)) : 'unavailable');
+      }
     }
     // Only reads started before any response in this group can commute.
     if (verb !== 'GET' || from || (status >= 300 && status < 400)) {

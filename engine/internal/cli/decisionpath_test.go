@@ -185,6 +185,9 @@ func TestSubmissionEvidenceDifference(t *testing.T) {
 	b := []string{a[0], base + pathID("empty")}
 	require.True(t, validBrowser(a))
 	require.Contains(t, firstEvent("browser", a, b), "submitted field presence changed")
+	b[1] = base + "unavailable"
+	require.True(t, validBrowser(b))
+	require.Contains(t, firstEvent("browser", a, b), "availability of submitted field evidence")
 	b[1] = "ownership-unrecorded"
 	require.True(t, validBrowser(b))
 	require.Contains(t, firstEvent("browser", a, b), "Save new decisions")
