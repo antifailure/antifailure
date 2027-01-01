@@ -19,6 +19,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/testutil/owncomputer"
+	"github.com/antifailure/antifailure/engine/internal/testutil/workflowmodel"
 )
 
 // Every test here is one run of the whole of af ci, and it looks at as much as one run
@@ -285,6 +286,9 @@ func onChange(t *testing.T, base, edits files) result {
 		t.Skip("skipped: node is not on PATH; set AF_REQUIRE_RUNNER to make this a failure")
 	}
 	owncomputer.Use(t)
+	if strings.Contains(base["antifailure.yaml"], "\nworkflows:") {
+		workflowmodel.Use(t)
+	}
 	dir := t.TempDir()
 	put := func(all files) {
 		for name, body := range all {

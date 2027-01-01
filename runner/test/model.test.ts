@@ -46,6 +46,14 @@ test('it refuses a field that is not on the page', async () => {
   assert.match(action.why, /not a field on this page/);
 });
 
+test('a model can tick a checkbox without typing into it', async () => {
+  const planner = new ModelPlanner(config, answering('{"action":"fill","target":"Accept terms","value":"true","why":"Agree"}'));
+  const action = await planner.next(workflow, {
+    ...snapshot, fields: [{ name: 'Accept terms', type: 'checkbox', filled: false, required: true }],
+  }, []);
+  assert.equal(action.kind, 'check');
+});
+
 test('it carries out an action the page actually offers', async () => {
   const planner = new ModelPlanner(config, answering('{"action":"click","target":"Choose Pro","why":"the paid plan"}'));
   const action = await planner.next(workflow, snapshot, []);

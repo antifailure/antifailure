@@ -267,6 +267,9 @@ function toAction(decision: Decision, snapshot: Snapshot, strict: boolean, asked
             `The page offers ${snapshot.fields.map((f) => f.name).join(', ') || 'no fields'}.`,
         };
       }
+      if (field.type === 'checkbox' && decision.value === 'true') {
+        return { kind: 'check', field: anchored(field.name), why: decision.why };
+      }
       return { kind: 'fill', field: anchored(field.name), value: decision.value, why: decision.why };
     }
     case 'click': {

@@ -187,7 +187,7 @@ that it is the key you expect.`),
 				}
 				e.Out.Section("Model")
 				e.Out.Println("  No local key is set. Browser and desktop workflows require a model.")
-				e.Out.Println("  Run af model set or use af login --scope workflows.run on a paid plan.")
+				e.Out.Println("  Run 'af model set anthropic' or use 'af login --scope workflows.run' on a paid plan.")
 				e.Out.Println("")
 				// Considered rather than Sources: the place a key most often
 				// belongs is the .env that does not exist yet, and a list of
