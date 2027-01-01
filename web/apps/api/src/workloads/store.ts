@@ -38,7 +38,7 @@
 import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
 import type { Db } from '@antifailure/db'
-import { parseBody, type WorkloadBody, type WorkloadKind } from './bodies.ts'
+import { parseBody, type WorkloadKind } from './bodies.ts'
 import { scheduledHeartbeat, scheduledRunIdOf, type Reporter } from '../alerts/scheduled.ts'
 
 /**

@@ -72,7 +72,7 @@ const page = z.object({
 })
 
 /**
- * The columns an operator read may name, per table.
+ * SAFE_COLUMNS: the columns an operator read may name, per table.
  *
  * RLS is row level and cannot restrict a column, and a GRANT cannot help either
  * when the operator path and the tenant path share one database role. So column
@@ -84,13 +84,12 @@ const page = z.object({
  * engine_tokens' hashes, admin_users.password_hash and password_salt. An
  * operator answering a support question never needs a credential, and a portal
  * that can display one is a portal that can leak one.
+ *
+ * organizations: id, slug, name, plan, created_at, suspended_at, suspended_reason
+ * users: id, github_login, email, name, created_at, suspended_at, suspended_reason
+ * sessions: id, user_id, org_id, created_at, last_seen_at, expires_at, revoked_at, ip, user_agent
+ * admin_users: id, email, name, role, is_root, suspended_at, last_signed_in_at, created_at
  */
-const SAFE_COLUMNS = {
-  organizations: ['id', 'slug', 'name', 'plan', 'created_at', 'suspended_at', 'suspended_reason'],
-  users: ['id', 'github_login', 'email', 'name', 'created_at', 'suspended_at', 'suspended_reason'],
-  sessions: ['id', 'user_id', 'org_id', 'created_at', 'last_seen_at', 'expires_at', 'revoked_at', 'ip', 'user_agent'],
-  admin_users: ['id', 'email', 'name', 'role', 'is_root', 'suspended_at', 'last_signed_in_at', 'created_at'],
-} as const
 
 /**
  * THE ONE `admin:` KEY, and why the lanes compose here rather than mounting

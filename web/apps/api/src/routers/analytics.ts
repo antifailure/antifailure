@@ -208,7 +208,7 @@ export const analyticsRouter = router({
               FUNNEL_DEFINITIONS.map((f) => conversion(db, f.id, RETENTION_WEEKS, today)),
             )
           ).filter((f) => f !== null),
-          cohorts: await retentionGrid(db, today),
+          cohorts: await retentionGrid(db),
           minCohortForARate: MIN_COHORT_FOR_A_RATE,
           windowsKept: ACTIVE_WINDOWS,
         },

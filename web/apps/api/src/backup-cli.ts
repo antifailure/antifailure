@@ -28,7 +28,7 @@ import {
 } from './admin/bootstrap.ts'
 import { listLeads, handleLead, LeadsRefused } from './enterprise/leadstore.ts'
 import { describe as describeReseal, reseal, ResealRefused, sealedTables } from './providers/reseal.ts'
-import { keyringFrom, SealError, SEALING_KEYS_ENV, SEALING_KEY_ENV, SEALING_VERSION_ENV } from './providers/seal.ts'
+import { keyringFrom, SealError, SEALING_KEYS_ENV, SEALING_KEY_ENV } from './providers/seal.ts'
 
 function usage(): never {
   console.error(`af-control-plane-backup <command>

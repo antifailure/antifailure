@@ -527,7 +527,6 @@ const twinsRouter = router({
             state: r.state,
             standing: agentStanding(
               r.state,
-              Number(r.verdicts),
               Number(r.failing),
               Number(r.proved),
             ),
@@ -705,7 +704,6 @@ const twinsRouter = router({
  */
 function agentStanding(
   state: string,
-  verdicts: number,
   failing: number,
   proved: number,
 ): RunStanding {
@@ -850,7 +848,6 @@ const runsRouter = router({
             state: r.state,
             standing: agentStanding(
               r.state,
-              Number(r.verdicts),
               Number(r.failing),
               Number(r.proved),
             ),
@@ -1086,7 +1083,7 @@ const runsRouter = router({
             previewUrl: run.preview_url,
             runKind: run.kind,
             state: run.state,
-            standing: agentStanding(run.state, verdicts.length, failing, proved),
+            standing: agentStanding(run.state, failing, proved),
             startedAt: isoOrNull(run.started_at),
             finishedAt: isoOrNull(run.finished_at),
             createdAt: iso(run.created_at),

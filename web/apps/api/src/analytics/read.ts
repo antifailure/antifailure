@@ -557,7 +557,7 @@ export interface RetentionGrid {
  * on have been deleted. The page says how far back the grid reaches rather than
  * drawing an empty corner that reads as no customers.
  */
-export async function retentionGrid(db: Db, today: Date): Promise<RetentionGrid> {
+export async function retentionGrid(db: Db): Promise<RetentionGrid> {
   const rows = await db.execute<{
     cohort_week: Date | string
     weeks_later: number | string
