@@ -3,6 +3,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { runTerminal } from '../src/drivers/terminal.ts';
 
@@ -33,4 +36,32 @@ test('a forbidden startup message fails even when the menu never appears', async
   });
   assert.equal(result!.outcome.verdict, 'fail', result!.outcome.detail);
   assert.equal(result!.outcome.cause, 'expectation-not-met');
+});
+
+test('a forbidden opening prevents the menu key from reaching the reader', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const log = join(dir, 'keys');
+  for (const opening of ['FATAL', 'FATAL\n3. Pickup', '3. Pickup']) {
+    await writeFile(log, '');
+    const reader = `
+      process.stdin.setRawMode(true);
+      process.stdin.once('data', key => {
+        require('node:fs').appendFileSync(process.argv[1], key);
+        console.log('Ready');
+        process.exit();
+      });
+      console.log(process.argv[2]);
+      setTimeout(() => process.exit(), 3000);
+    `;
+    const [result] = await runTerminal({
+      workflows: [{
+        name: 'reader', command: execPath, args: ['-e', reader, log, opening],
+        control: 'Pickup', screen: { rows: 24, cols: 80 }, expect: ['Ready'], never: ['FATAL'],
+      }],
+    });
+    const forbidden = opening.includes('FATAL');
+    assert.equal(await readFile(log, 'utf8'), forbidden ? '' : '3');
+    assert.equal(result!.outcome.verdict, forbidden ? 'fail' : 'pass', result!.outcome.detail);
+  }
 });

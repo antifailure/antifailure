@@ -949,6 +949,7 @@ async function driveOnAScreen(
       record(`The program exited before ${describeEntry(entry).toLowerCase()}`, 'note');
       break;
     }
+    if (workflow.control && forbiddenIn() !== undefined) break;
     if (path && !path.platform('terminal', 'choice', screen.screen(), entry)) break;
     record(describeEntry(entry), 'input');
     // The cursor key encoding is read again for every key, because the program
