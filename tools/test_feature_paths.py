@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -52,12 +53,39 @@ class FeaturePaths(unittest.TestCase):
                          "--attempts", "1", "-o", "json", *flags)
                 self.assertEqual(run.returncode, 0 if mode == "online" else 8,
                                  run.stderr + run.stdout)
-                logs = af("logs", "web", "--tail", "1000")
-                self.assertEqual(logs.returncode, 0, logs.stderr)
-                self.verify(json.loads(run.stdout), scope, mode, logs.stdout + logs.stderr)
+                def read_logs():
+                    logs = af("logs", "web", "--tail", "1000")
+                    self.assertEqual(logs.returncode, 0, logs.stderr)
+                    return logs.stdout + logs.stderr
+
+                report = json.loads(run.stdout)
+                logs = read_logs()
+                self.verify_redirects(report, mode, logs, read_logs)
+                self.verify(report, scope, mode, logs)
             finally:
                 down = af("down")
                 self.assertEqual(down.returncode, 0, down.stderr)
+
+    def verify_redirects(self, report, mode, logs, read_logs):
+        for task in report["results"]:
+            feature, _, action = task["workflow"].partition("-")
+            if action != "submit":
+                continue
+            offline = feature == "profile" and mode == "offline"
+            path = f"/{feature}/" + ("retry" if offline else "saved")
+            status = 503 if offline else 200
+            pattern = rf'GET {path} HTTP/\S+\s+{status}\b'
+            browser = any(r["method"] == "GET" and r["path"] == path
+                          for r in task.get("requests", []))
+            logged = bool(re.search(pattern, logs))
+            if browser and logged:
+                continue
+            # A second read diagnoses late logs, never replaces the first observation.
+            time.sleep(1)
+            later = bool(re.search(pattern, read_logs()))
+            self.fail(f"{task['workflow']} {task['outcome']['verdict']}: expected GET {path} "
+                      f"({status}); browser request={browser}, service log={logged}, "
+                      f"service log after 1s={later}; requests={task.get('requests')}")
 
     def verify(self, report, scope, mode, logs):
         self.assertEqual(report["scope"], scope)
