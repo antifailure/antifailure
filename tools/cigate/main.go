@@ -68,9 +68,10 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"sort"
 	"strings"
 	"time"
+
+	"github.com/antifailure/antifailure/tools/internal/cirun"
 )
 
 // ciWorkflow is the workflow whose conclusion decides this, named by the file
@@ -101,13 +102,11 @@ const (
 // more and none of the rest changes the answer.
 type run struct {
 	ID         int64     `json:"id"`
-	Name       string    `json:"name"`
 	Path       string    `json:"path"`
 	Status     string    `json:"status"`
 	Conclusion string    `json:"conclusion"`
 	HTMLURL    string    `json:"html_url"`
 	CreatedAt  time.Time `json:"created_at"`
-	RunAttempt int       `json:"run_attempt"`
 	Event      string    `json:"event"`
 }
 
@@ -169,36 +168,23 @@ var refusals = map[string]string{
 // It returns the run it judged so the caller can print a link, and a nil run
 // when there was nothing to judge.
 func decide(runs []run, workflow string) (verdict, string, *run) {
-	matching := make([]run, 0, len(runs))
+	var latest run
+	var found bool
 	for _, r := range runs {
 		// Only the push run speaks for a commit on main. A schedule or manual
 		// run of the same file may carry fewer checks and must never stand in
 		// for it.
-		if r.Path == workflow && r.Event == "push" {
-			matching = append(matching, r)
+		if r.Path == workflow && r.Event == "push" &&
+			(!found || cirun.Newer(r.CreatedAt, r.ID, latest.CreatedAt, latest.ID)) {
+			latest, found = r, true
 		}
 	}
-	if len(matching) == 0 {
+	if !found {
 		return wait, fmt.Sprintf("no %s run for this commit yet", workflow), nil
 	}
 
-	// Newest first, and sorted here rather than trusted from the response. The
-	// endpoint does return runs newest first today, and a check whose
-	// correctness rests on an ordering nobody promised in writing is a check
-	// that breaks on a day the answer matters most. A commit can carry more
-	// than one run: a pull request run on the branch head and a push run on
-	// main are two, and a re-run keeps the same object rather than adding one.
-	// The newest is the current answer about the commit.
-	sort.SliceStable(matching, func(i, j int) bool {
-		if !matching[i].CreatedAt.Equal(matching[j].CreatedAt) {
-			return matching[i].CreatedAt.After(matching[j].CreatedAt)
-		}
-		return matching[i].ID > matching[j].ID
-	})
-	latest := matching[0]
-
 	if latest.Status != "completed" {
-		return wait, fmt.Sprintf("CI is %s", statusWords(latest.Status)), &latest
+		return wait, fmt.Sprintf("CI is %s", cirun.StatusWords(latest.Status)), &latest
 	}
 	if latest.Conclusion == "success" {
 		return pass, "CI is green on this commit", &latest
@@ -215,19 +201,6 @@ func decide(runs []run, workflow string) (verdict, string, *run) {
 	}
 	return refuse, fmt.Sprintf("CI concluded %q on this commit. That is not a conclusion this "+
 		"command recognises, and an unfamiliar answer is not a pass.", latest.Conclusion), &latest
-}
-
-// statusWords turns the API's own status into something readable without
-// pretending to know statuses it does not.
-func statusWords(status string) string {
-	switch status {
-	case "queued", "pending", "waiting", "requested":
-		return status + " and has not started"
-	case "in_progress":
-		return "still running"
-	default:
-		return status
-	}
 }
 
 // client reads workflow runs. An interface so the polling loop can be tested
