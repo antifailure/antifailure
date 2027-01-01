@@ -7,6 +7,8 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Outcome } from '../src/verdict.ts';
+import { checkSetup } from './platform-cases.ts';
 
 // Nothing anywhere drove main.ts until this file existed, and that is how a
 // defect that made `af explore` impossible on every machine survived.
@@ -236,7 +238,7 @@ test('a desktop run reaches the desktop driver rather than returning nothing', a
   });
   assert.notEqual(stdout.trim(), '', `the runner wrote no document at all. It said: ${stderr}`);
   const parsed = JSON.parse(stdout) as {
-    results: { workflow: string; outcome: { verdict: string; cause: string; detail: string } }[];
+    results: { workflow: string; outcome: Outcome }[];
     blocked: number; passed: number; failed: number;
   };
   // One result, for the one workflow. An empty list here is the whole defect.
@@ -244,8 +246,9 @@ test('a desktop run reaches the desktop driver rather than returning nothing', a
   assert.equal(parsed.results[0]!.workflow, 'reaches the driver');
   // Blocked, never failed: an application that will not start is the
   // environment's debt and not evidence about anything under test.
-  assert.equal(parsed.results[0]!.outcome.verdict, 'blocked');
+  checkSetup(parsed.results[0]!.outcome, /not-an-electron/);
   assert.equal(parsed.blocked, 1);
+  assert.equal(parsed.failed, 0);
   assert.equal(parsed.passed, 0);
   assert.match(parsed.results[0]!.outcome.detail, /did not start/);
   // Zero, and deliberately. exitCodeFor exits zero on blocked, because a

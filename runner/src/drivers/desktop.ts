@@ -231,12 +231,17 @@ async function runOneDesktop(
   }
 
   const outcome = classify(attempts);
+  const reportedSteps = outcome.verdict === 'flaky' && failingSteps ? failingSteps : steps;
+  const replay = job.app.kind === 'electron' && (outcome.verdict === 'fail' || outcome.verdict === 'flaky');
   sink.agent(desc, 'ended', outcome.verdict);
   const usage = meter.snapshot();
   return {
     workflow: workflow.name,
-    outcome,
-    steps: outcome.verdict === 'flaky' && failingSteps ? failingSteps : steps,
+    outcome: replay ? {
+      ...outcome,
+      reproduction: ['Open the Electron app.', ...reportedSteps, outcome.detail],
+    } : outcome,
+    steps: reportedSteps,
     evidence: { console: [], failed: [] },
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),

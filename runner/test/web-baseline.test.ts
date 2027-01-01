@@ -1,39 +1,20 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { run } from '../src/execute.ts';
 import { cases, checkOutcome, checkSetup, rounds } from './platform-cases.ts';
+import { startShop } from './shop.ts';
 
 const workflows = cases.map(({ name, action, expected }) => ({
   name, description: action, expect: [`"${expected}"`], startPath: '/' + name, independent: true,
 }));
 
 test('web: five working and five broken flows, three times', async t => {
-  const submitted = new Set<string>();
-  const app = createServer((req, res) => {
-    const item = cases.find(c => req.url === '/' + c.name);
-    if (!item) {
-      res.writeHead(404).end();
-      return;
-    }
-    res.writeHead(200, { 'content-type': 'text/html' });
-    if (req.method === 'POST') {
-      submitted.add(item.name);
-      res.end(`<h1>${item.injectBug ? item.broken : item.expected}</h1>`);
-    } else {
-      res.end(`<h1>Shop</h1><form method="post"><button>${item.action}</button></form>`);
-    }
-  });
-  await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve));
-  t.after(() => app.close());
-  const address = app.address();
-  assert.ok(address && typeof address !== 'string');
-  const baseURL = 'http://127.0.0.1:' + address.port;
+  const { submitted, baseURL } = await startShop(t);
   const artifacts = mkdtempSync(join(tmpdir(), 'af-web-'));
   t.after(() => rmSync(artifacts, { recursive: true, force: true }));
 
