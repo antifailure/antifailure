@@ -61,6 +61,7 @@ func TestRestoreErrors_OnlyTheRefusedSettingIsLetThrough(t *testing.T) {
 		{"the setting", refusal + ignored, true, one, false, false},
 		{"the setting in every job", strings.Repeat(refusal, 6) + twice, true, one, false, false},
 		{"in another language", strings.ReplaceAll(refusal, "ERROR:  unrecognized configuration parameter", "FEHLER:  nicht erkannter Konfigurationsparameter") + ignored, true, one, false, false},
+		{"French quotation marks", strings.Replace(refusal, `unrecognized configuration parameter "transaction_timeout"`, "paramètre de configuration « transaction_timeout » non reconnu", 1) + ignored, true, one, false, false},
 		{"the lines of two jobs mixed", "pg_restore: error: pg_restore: error: " + strings.ReplaceAll(refusal+refusal, "pg_restore: error: ", "") + twice, true, one, false, false},
 		{"a warning of the server", refusal + "pg_restore: WARNING:  wal_level is insufficient\n" + ignored, true, one, false, false},
 		{"no error at all", "", true, nil, false, false},
