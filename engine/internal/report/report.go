@@ -785,13 +785,17 @@ func (r Run) Headline() string {
 	case VerdictWarn:
 		// The count rather than the first title, because a warning headline
 		// naming one of four findings reads as though there were one.
+		with := r.withWarnings()
+		if asked := len(r.asked()); warns == 0 && asked > 0 {
+			with = ", with " + plural(asked, "question to answer", "questions to answer")
+		}
 		if len(r.Workflows) == 0 && !r.checksStandIn() {
-			return "No tasks ran" + r.withWarnings()
+			return "No tasks ran" + with
 		}
 		if n := r.allowedChecks(); n > 0 {
-			return checksAllowed(n) + r.withWarnings()
+			return checksAllowed(n) + with
 		}
-		return "Nothing failed" + r.withWarnings()
+		return "Nothing failed" + with
 	case VerdictBlocked:
 		if r.Exploration.Incomplete() {
 			return "Configured exploration could not be completed. Nothing here counts against the change."

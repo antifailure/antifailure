@@ -113,6 +113,9 @@ export interface LoginResult {
    *  so it is not sent again: the whole attempt begins again. */
   readonly lost?: boolean;
   readonly detail: string;
+  /** formless is that no page showed a sign in form. The caller knows what those
+   *  pages answered, and a server error there is the application's. */
+  readonly formless?: boolean;
   /** The one-time values the sign in minted or was given: a code, a magic
    *  link and what it carries, a session's stored values. The caller keeps them
    *  out of every address it reports, because the page a link lands on carries
@@ -365,7 +368,7 @@ export async function signIn(
     // somebody can fix; a run that says `locator.fill: Timeout 10000ms` is one
     // somebody reruns.
     return {
-      ok: false, blocked: true,
+      ok: false, blocked: true, formless: true,
       detail:
         `No sign-in form was found for ${persona.name}. Tried ${found.tried.join(', ')} ` +
         `on ${options.baseURL}, and none of them showed a field labelled for an ` +
