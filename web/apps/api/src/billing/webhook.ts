@@ -53,7 +53,7 @@ import type { Analytics } from '../analytics/record.ts'
 import { planName, subscriptionStatus } from '../analytics/normalize.ts'
 import { DEFAULT_PLAN } from '../limits.ts'
 import { ENTITLING_STATUSES, TERMINAL_STATUSES, planForPrice, planForStatus, type StripeConfig } from './plans.ts'
-import { invoiceOf, subscriptionOf, type StripeInvoice, type StripeSubscription } from './stripe.ts'
+import { invoiceOf, subscriptionOf, type StripeClient, type StripeInvoice, type StripeSubscription } from './stripe.ts'
 
 /** How far out of step a delivery's timestamp may be before it is refused.
  *
@@ -210,6 +210,7 @@ export async function handleStripeDelivery(
   config: StripeConfig,
   event: StripeEvent,
   analytics: Analytics,
+  client?: StripeClient,
 ): Promise<StripeOutcome> {
   if (!HANDLED_EVENTS.includes(event.type)) {
     // Acknowledged and not recorded. A Stripe account emits dozens of event
@@ -235,7 +236,9 @@ export async function handleStripeDelivery(
     }
   }
 
-  return pool.withStripeCustomer(customerId, async (db) => {
+  // Roll back the claim before calling Stripe. A concurrent delivery can
+  // then finish, and the second claim checks both event and row identity.
+  const process = (check?: SubscriptionCheck) => pool.withStripeCustomer(customerId, async (db) => {
     await lockBillingCustomer(db, customerId)
     // The insert is the claim on the work. A retry inserts nothing, so the
     // handler below runs once for one event id however many times Stripe sends
@@ -274,7 +277,7 @@ export async function handleStripeDelivery(
     // organization too. Take its lock before any entity lock, including the
     // event update's foreign-key check, to match reconciliation's order.
     await db.execute(sql`SELECT id FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`)
-    const applied = await apply(db, clock, config, orgId, customerId, event, analytics)
+    const applied = await apply(db, clock, config, orgId, customerId, event, analytics, client ? check ?? {} : undefined)
     await db.execute(sql`
       UPDATE billing_events
       SET org_id = ${orgId}::uuid, outcome = ${applied.outcome},
@@ -282,6 +285,29 @@ export async function handleStripeDelivery(
       WHERE stripe_event_id = ${event.id}`)
     return { event: event.id, type: event.type, handled: true, detail: applied.detail }
   })
+  try {
+    return await process()
+  } catch (err) {
+    if (!(err instanceof SubscriptionConflict) || !client) throw err
+    const current = await client.getSubscription(err.id)
+    return process({ version: err.version, current })
+  }
+}
+
+class SubscriptionConflict extends Error {
+  readonly id: string
+  readonly version: string
+
+  constructor(id: string, version: string) {
+    super('The subscription changed during recovery')
+    this.id = id
+    this.version = version
+  }
+}
+
+interface SubscriptionCheck {
+  version?: string
+  current?: StripeSubscription | null
 }
 
 /**
@@ -367,16 +393,38 @@ async function apply(
   customerId: string,
   event: StripeEvent,
   analytics: Analytics,
+  check?: SubscriptionCheck,
 ): Promise<Outcome> {
   switch (event.type) {
     case 'customer.subscription.created':
     case 'customer.subscription.updated':
     case 'customer.subscription.deleted': {
       const subscription = subscriptionOf(event.object)
+      let status = subscription.status
       const written = await writeSubscription(db, clock, config, orgId, subscription, event.created, analytics)
-      if (written.outcome === 'stale') return written
+      if (written.outcome === 'stale') {
+        if (check === undefined || TERMINAL_STATUSES.includes(subscription.status)) return written
+        // A local snapshot can have a later timestamp than a change made
+        // while it was in flight. Never apply the stale payload itself.
+        const [row] = await db.execute<{ version: string; status: string; price_id: string | null }>(sql`
+          SELECT xmin::text AS version, status, price_id FROM subscriptions
+          WHERE org_id = ${orgId}::uuid AND stripe_customer_id = ${customerId}
+            AND stripe_subscription_id = ${subscription.id}`)
+        if (!row || TERMINAL_STATUSES.includes(row.status) ||
+            (row.status === subscription.status && row.price_id === subscription.priceId)) return written
+        if (row.version !== check.version) throw new SubscriptionConflict(subscription.id, row.version)
+        const current = check.current
+        if (!current || current.id !== subscription.id || current.customerId !== customerId) return written
+        if (!TERMINAL_STATUSES.includes(current.status) && (
+          current.status !== subscription.status || current.priceId !== subscription.priceId ||
+          !planForPrice(config, current.priceId) || planForStatus(current.status, null) === null
+        )) return written
+        const confirmed = await writeSubscription(db, clock, config, orgId, current, clock.now(), analytics, check.version)
+        if (confirmed.outcome === 'stale') return confirmed
+        status = current.status
+      }
       const moved = await recomputePlan(db, clock, orgId, analytics)
-      return { outcome: 'applied', detail: `${subscription.status}; ${moved}` }
+      return { outcome: 'applied', detail: `${status}; ${moved}` }
     }
 
     case 'invoice.paid':
@@ -423,6 +471,7 @@ export async function writeSubscription(
   subscription: StripeSubscription,
   eventCreated: Date,
   analytics: Analytics,
+  confirmedVersion?: string,
 ): Promise<Outcome> {
   // Serialize before taking a subscription lock. Different subscription rows
   // still decide one organization plan, so locking only the final update lets
@@ -464,13 +513,14 @@ export async function writeSubscription(
       updated_at = ${now}
     -- Cancellation can happen during a read and arrive after its local
     -- timestamp. A terminal status is irreversible for this subscription
-    -- ID only. All other changes still require a newer timestamp.
+    -- ID only. Otherwise require a newer timestamp or a direct Stripe
+    -- confirmation for the exact row version seen before the request.
     WHERE subscriptions.org_id = excluded.org_id
       AND subscriptions.stripe_customer_id = excluded.stripe_customer_id
       AND CASE
         WHEN subscriptions.status NOT IN (${terminal}) AND excluded.status IN (${terminal}) THEN true
         WHEN subscriptions.status IN (${terminal}) AND excluded.status NOT IN (${terminal}) THEN false
-        ELSE subscriptions.last_event_at < excluded.last_event_at
+        ELSE subscriptions.last_event_at < excluded.last_event_at OR subscriptions.xmin::text = ${confirmedVersion ?? null}
       END
     RETURNING stripe_subscription_id`)
 

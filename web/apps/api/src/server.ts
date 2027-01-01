@@ -3141,7 +3141,7 @@ export function createServer(options: ServerOptions) {
     // claim on a Stripe event is its billing_events row, written in the same
     // transaction as the work, so a failure rolls it back with the rest and
     // the retry is handled as though it were the first attempt.
-    const outcome = await handleStripeDelivery(options.pool, clock, billing.config, event, analytics)
+    const outcome = await handleStripeDelivery(options.pool, clock, billing.config, event, analytics, billing.client)
     return c.json(outcome, 200)
   })
 

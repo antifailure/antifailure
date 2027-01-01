@@ -817,6 +817,48 @@ describe('one payable checkout per organization', {
       assert.equal(await planOf(org), 'team')
     })
 
+    it(`${path}: rechecks a delayed upgrade without trusting an older notice or a racing read`, async () => {
+      const { org, owner, customerId } = await returningBuyer('late-upgrade')
+      const page = sessionIdOf((await checkout(owner)).body)!
+      const mark = provider.creations()
+      const id = `sub_${randomUUID()}`
+      const team = subscriptionObject({ id, customer: customerId, status: 'active' })
+      const upgrade = { ...team, items: { data: [{ price: { id: 'price_enterprise_afmock' } }] } }
+      provider.listed = []
+      provider.paid(page, id)
+      provider.objects.set(id, team)
+      const at = Math.floor(h.clock.now().getTime() / 1000) + 1
+      provider.afterSubscriptionRead = async () => {
+        h.clock.advance(3000)
+        provider.afterSubscriptionRead = undefined
+      }
+      if (path === 'retry') assert.equal((await checkout(owner)).status, 412)
+      else assert.equal((await callProcedure(h, owner, 'subscriptions.reconcile', 'mutation', {})).status, 200)
+      assert.equal(await planOf(org), 'team')
+      const update = (object: Record<string, unknown>) =>
+        deliver('customer.subscription.updated', object, undefined, at)
+      provider.objects.delete(id)
+      await update(upgrade)
+      assert.equal(await planOf(org), 'team')
+      for (const invalid of [team, { ...upgrade, customer: 'cus_other' }, { ...upgrade, id: 'sub_wrong' }]) {
+        provider.objects.set(id, invalid)
+        await update(upgrade)
+        assert.equal(await planOf(org), 'team')
+      }
+      provider.objects.set(id, upgrade)
+      await update(upgrade)
+      assert.equal(await planOf(org), 'enterprise')
+      await update({ ...team, status: 'paused' })
+      assert.equal(await planOf(org), 'enterprise')
+      provider.objects.set(id, team)
+      provider.afterSubscriptionRead = async () => {
+        await deliver('customer.subscription.deleted', { ...team, status: 'canceled' })
+      }
+      await update(team)
+      assert.equal(await planOf(org), 'free')
+      assert.equal(provider.creations(), mark)
+    })
+
     for (const timing of ['during read', 'after write', 'same second'] as const) {
       it(`${path}: cancellation during recovery wins when delivered ${timing}`, async () => {
         const { org, owner, customerId } = await returningBuyer('cancel-race')
