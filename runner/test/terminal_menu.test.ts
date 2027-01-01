@@ -144,3 +144,11 @@ test('an animated result confirms success before a transient receipt clears', as
   }] });
   assert.equal(result!.outcome.verdict, 'pass', result!.outcome.detail);
 });
+
+test('a moved receipt cannot skip the next menu', async t => {
+  const result = await fixture(t, 'Saved')([
+    'Saved\n1. Open', '2. Index\nSaved', '3. End',
+  ], ['Index']);
+  assert.equal(result.keys, '12');
+  assert.notEqual(result.outcome.verdict, 'pass');
+});
