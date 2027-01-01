@@ -405,3 +405,16 @@ func TestPersistedOrderWithUnexpectedEffect(t *testing.T) {
 		require.Contains(t, why, "write exists")
 	}
 }
+
+func TestCheckpointPreservesConsumerEvidence(t *testing.T) {
+	r := Runner{CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
+	s := Spec{Name: "sink", Inputs: []string{"input"}}
+	for _, slots := range [][]uint16{nil, {}, {1, 1}, {1, 2}} {
+		c := r.checkpoint(s, nil)
+		c.save(0, nil, observation{Facts: []string{"ready"}, Verdict: VerdictPass}, slots)
+		_, got, ok := r.checkpoint(s, nil).restore(0, branch{})
+		require.True(t, ok)
+		require.Equal(t, slots, got)
+		c.clear()
+	}
+}
