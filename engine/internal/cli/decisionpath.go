@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -204,6 +205,20 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			pending = pending || c.Journey.Pending > 0
 		}
 	}
+	var pathNote string
+	if selection := plan.pathSelection; selection != nil {
+		if pending && selection.Saved == nil {
+			pathNote = "No path saved: the selected journey has not completed"
+		} else if selection.Saved == nil || !selection.Saved.Valid() {
+			return replayError(fmt.Errorf("no such completed path to save"))
+		} else {
+			record := journeyFile{Format: "single-journey-v1", Scope: pathID(opts.Scope), Check: pathID(adapter), Path: *selection.Saved}
+			if err := writeDecisionFile(journey.save, record); err != nil {
+				return replayError(err)
+			}
+			pathNote = "Saved one completed path only. Path result: " + record.Path.Verdict
+		}
+	}
 	result := "Saved decisions"
 	difference, incomplete := "", ""
 	if pending {
@@ -218,20 +233,6 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		}
 	} else if err := got.write(save); err != nil {
 		return replayError(err)
-	}
-	var pathNote string
-	if selection := plan.pathSelection; selection != nil {
-		if pending && selection.Saved == nil {
-			pathNote = "No path saved: the selected journey has not completed"
-		} else if selection.Saved == nil || !selection.Saved.Valid() {
-			return replayError(fmt.Errorf("no such completed path to save"))
-		} else {
-			record := journeyFile{Format: "single-journey-v1", Scope: pathID(opts.Scope), Check: pathID(adapter), Path: *selection.Saved}
-			if err := writeDecisionFile(journey.save, record); err != nil {
-				return replayError(err)
-			}
-			pathNote = "Saved one completed path only. Path result: " + record.Path.Verdict
-		}
 	}
 	events := len(got.Browser)
 	if m.ChecksOnly() {
@@ -604,6 +605,15 @@ func writeDecisionFile(path string, f any) error {
 		return fmt.Errorf("decision file exceeds the size limit")
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if _, single := f.(journeyFile); single && os.IsExist(err) {
+		// Continuing a recording can select the same completed path again.
+		// Preserve the original bytes and refuse any different destination.
+		if info, statErr := os.Lstat(path); statErr == nil && info.Mode().IsRegular() {
+			if existing, readErr := readReplayFile(path); readErr == nil && bytes.Equal(existing, b) {
+				return nil
+			}
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("choose a new, writable decision file")
 	}
