@@ -117,7 +117,9 @@ func (t runTree) blockedExpectations(results []env.WorkflowResult) int {
 	}
 	count := 0
 	for _, r := range results {
-		if required[r.Workflow] && r.Outcome.Verdict == report.VerdictBlocked && (r.Outcome.Cause == "environment-incomplete" || r.Outcome.Cause == "runner-failure") {
+		setup := r.Outcome.Verdict == report.VerdictBlocked && (r.Outcome.Cause == "environment-incomplete" || r.Outcome.Cause == "runner-failure")
+		invented := r.Outcome.Verdict == report.VerdictUnverified && r.Outcome.Cause == "synthesized-response"
+		if required[r.Workflow] && (setup || invented) {
 			count++
 		}
 	}
@@ -133,7 +135,7 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 		t.explainOrder(r.Results)
 		t.run.RequiredBlocked = t.blockedExpectations(r.Results)
 		if t.run.RequiredBlocked > 0 {
-			t.choose("Report incomplete coverage", "setup blocked a required task expectation")
+			t.choose("Report incomplete coverage", "a required task lacks setup or a verified response")
 		}
 	}
 	why := ""
@@ -142,7 +144,7 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	case stopped:
 		why = "the task runner stopped"
 	case t.run.RequiredBlocked > 0:
-		why = "setup blocked a required task expectation"
+		why = "a required task lacks setup or a verified response"
 	case t.run.Exploration.Incomplete():
 		why = "the browser could not confirm every exploration goal"
 	case r.InvariantsViolated() > 0 || r.InvariantsFailed() != nil || slices.ContainsFunc(r.MustHappen, env.MustHappenResult.Never):

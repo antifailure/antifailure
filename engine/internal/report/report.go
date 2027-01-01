@@ -43,7 +43,7 @@ type Run struct {
 	Commit      string
 	Golden      string
 	Workflows   []Workflow
-	// RequiredBlocked counts selected expectations that setup prevented
+	// RequiredBlocked counts selected expectations that missing setup or fixtures prevented
 	// the runner from checking under the project's blocking policy.
 	RequiredBlocked int `json:"requiredBlocked,omitempty"`
 	// Checks are the plain commands the manifest declared and the run executed
@@ -808,6 +808,9 @@ func (r Run) Headline() string {
 		}
 		return "Nothing failed" + with
 	case VerdictBlocked:
+		if r.RequiredBlocked > 0 {
+			return fmt.Sprintf("Missing setup or fixtures prevented verification of %s.", plural(r.RequiredBlocked, "required task", "required tasks"))
+		}
 		if r.Exploration.Incomplete() {
 			return "Configured exploration could not be completed. Nothing here counts against the change."
 		}

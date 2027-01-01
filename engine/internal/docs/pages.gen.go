@@ -5416,7 +5416,10 @@ that case. For example, a terminal task can pass while two iOS tasks are
 blocked because the machine lacks Xcode. The report keeps the terminal result
 and marks the run incomplete. A proven application failure still exits 8.
 
-For a mixed run, ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` makes that setup gap advisory. An optional
+If a required task uses a response invented by a model, the task stays
+` + "`" + `unverified` + "`" + ` and the run also exits 9. Supply a mock fixture and run it again.
+
+For a mixed run, ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` makes these gaps advisory. An optional
 view or a task without expectations can still be skipped beside a passing task
 without changing the exit code.
 
@@ -5443,8 +5446,7 @@ not be drafted for. The one exception is ` + "`" + `fork_policy: never` + "`" + 
 because the owner chose not to check forks. Such a pull request is
 [not protected](/docs/guides/github#where-it-is-enforced).
 
-Individual verdicts are untouched by this. One blocked workflow beside one that
-passed is still a passing run, because the run did test the application.
+Individual verdicts remain visible, including passes beside blocked tasks.
 
 If your project has no workflows yet, say so rather than being told:
 

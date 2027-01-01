@@ -48,3 +48,20 @@ func TestMixedRequiredSetup(t *testing.T) {
 		})
 	}
 }
+
+func TestRequiredInventedReplyBesidePass(t *testing.T) {
+	payment := passed("payment")
+	payment.Outcome.Verdict = report.VerdictUnverified
+	payment.Outcome.Cause = "synthesized-response"
+	results := []env.WorkflowResult{passed("terminal"), payment}
+	m := &schema.Manifest{Workflows: []schema.Workflow{{Name: "payment", Expect: []string{"Receipt"}}}}
+	run := report.Run{Workflows: reportWorkflows(results)}
+	tree := runTree{checkPlan{}, &run, m}
+	tree.afterTasks(&env.TestReport{Passed: 1, Unverified: 1, Results: results}, false)
+	require.Equal(t, report.VerdictBlocked, run.Verdict())
+	var exit *silentError
+	require.ErrorAs(t, ciExit(run), &exit)
+	require.Equal(t, aferrors.ExitInterruptedClean, exit.ExitCode())
+	m.Workflows[0].Expect = nil
+	require.Zero(t, tree.blockedExpectations(results))
+}

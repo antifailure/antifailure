@@ -463,7 +463,7 @@ func shouldRunLoad(m *schema.Manifest, forced bool) bool {
 func ciExit(run report.Run) error {
 	if run.Verdict() != report.VerdictFail {
 		if run.RequiredBlocked > 0 {
-			return silent(aferrors.Coded(aferrors.AFAGT007, "detail", "setup blocked a required task expectation"))
+			return silent(aferrors.Coded(aferrors.AFAGT007, "detail", "a required task lacks setup or a verified response"))
 		}
 		// An unconfirmed resource code cannot turn a failure into exit zero.
 		for _, f := range run.Findings {
