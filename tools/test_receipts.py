@@ -30,18 +30,36 @@ with tempfile.TemporaryDirectory() as directory:
         print(entry, result.returncode, result.stderr[-350:], flush=True)
         assert result.returncode == 8, result.stdout[:500]
         assert "duplicate, job=2, posts=2, retries=1, rows=1" in result.stdout, result.stdout[:1000]
+    app = project / "app.py"
+    original = app.read_text()
     for case, record, save, expected in [
         ("blind","blind",True,9),
         ("noworker","absent",True,8), ("noworker","absent",False,8),
         ("short","timeout",True,8), ("short","timeout",False,8),
         ("working","timeout",False,8),
         ("working","one",True,0), ("working","one",False,0),
+        ("nested","wrapper",True,0), ("nested-global","wrapper",False,8),
+        ("exit17","one",False,8),
+        ("global","one",False,8), ("divert","one",False,8),
         ("noworker","one",False,8),
         ("duplicate","one",False,8), ("missing","one",False,8),
         ("duplicate","two",True,8), ("duplicate","two",False,8),
         ("missing","zero",True,8), ("working","one",False,0)
     ]:
-        mode.write_text("working" if case == "short" else case)
+        # Keep the browser and adapter observations identical while changing
+        # only the recipient or the scope of the configured delivery view.
+        source_code = original
+        if case == "exit17":
+            source_code = original.replace("slot = int(sys.argv[2])", "sys.exit(17)")
+        if case in ("global", "divert", "nested-global"):
+            source_code = original.replace("notifications select id from claimed", "notifications select 81 from claimed")
+        if case.startswith("nested"):
+            source_code = source_code.replace("view af_delivery_state", "view inner_delivery").replace(
+                "from orders o where id=37", "from orders o where id=37; create or replace view af_delivery_state as select * from inner_delivery")
+        if case in ("global", "nested-global"):
+            source_code = source_code.replace("notifications where id=o.id", "notifications")
+        app.write_text(source_code)
+        mode.write_text("working" if case in ("short", "global", "divert", "nested", "nested-global", "exit17") else case)
         (project / "timeout-ms").write_text("15" if case == "short" else "1000")
         path = root / record
         command = [os.environ["AF_BIN"], "test", "--runner", str(runner), "--scope", "app",
@@ -85,6 +103,15 @@ with tempfile.TemporaryDirectory() as directory:
         if not save:
             report = json.loads(result.stdout)
             comparison = report["comparison"]
+            if case == "exit17":
+                assert report["verdict"] == "fail", report
+            if case in ("global", "nested-global"):
+                assert comparison == "different", report
+                assert report["verdict"] == "pass", report
+                assert "delivery view definition changed" in report["firstDifference"], report
+            if case == "divert":
+                assert report["verdict"] == "fail", report
+                assert "expected pending=0 delivered=1, got pending=0 delivered=0" in report["firstDifference"], report
             if record == "absent":
                 assert report["verdict"] == "fail"
             if record == "one" and case == "noworker":
@@ -97,4 +124,4 @@ with tempfile.TemporaryDirectory() as directory:
                 assert comparison == "different" and report["verdict"] == "pass", report
                 assert "POST 504" in report["firstDifference"] and "POST 303" in report["firstDifference"]
                 continue
-            assert comparison == ("different" if record == "one" and case != "working" else "Decisions match")
+            assert comparison == ("different" if record in ("one", "wrapper") and case != "working" else "Decisions match")

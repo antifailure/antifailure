@@ -22,9 +22,30 @@ func (o *Orchestrator) readOutbox(ctx context.Context) (check.Outbox, error) {
 		return check.Outbox{}, err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT slot, pending, delivered,
-        pg_catalog.pg_get_viewdef('public.af_delivery_state'::regclass)
-        FROM public.af_delivery_state LIMIT 2`)
+	// Follow view dependencies through their rewrite rules. UNION removes
+	// self-edges and shared dependencies. Names and definitions stay local,
+	// and sorting by qualified name keeps copy-specific OIDs out of replay.
+	rows, err := tx.Query(ctx, `WITH RECURSIVE views(id) AS (
+        SELECT 'public.af_delivery_state'::regclass::oid
+        UNION
+        SELECT child.oid
+        FROM views v
+        JOIN pg_catalog.pg_rewrite r ON r.ev_class = v.id AND r.rulename = '_RETURN'
+        JOIN pg_catalog.pg_depend d ON d.objid = r.oid
+            AND d.classid = 'pg_catalog.pg_rewrite'::regclass
+            AND d.refclassid = 'pg_catalog.pg_class'::regclass
+        JOIN pg_catalog.pg_class child ON child.oid = d.refobjid AND child.relkind IN ('v','m')
+    ), definitions AS (
+        SELECT n.nspname, c.relname, pg_catalog.pg_get_viewdef(v.id) AS body
+        FROM views v
+        JOIN pg_catalog.pg_class c ON c.oid = v.id
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    )
+    SELECT slot, pending, delivered, (
+        SELECT CASE WHEN count(*) = 1 THEN min(body)
+            ELSE json_agg(definitions ORDER BY nspname, relname)::text END
+        FROM definitions
+    ) FROM public.af_delivery_state LIMIT 2`)
 	if err != nil {
 		return check.Outbox{}, err
 	}
