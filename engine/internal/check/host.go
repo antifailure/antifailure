@@ -96,8 +96,10 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	}
 	o := outcome{exitCode: cmd.ProcessState.ExitCode(), signal: signalOf(cmd.ProcessState), output: out.String(), seam: out.seam()}
 	failureText := o.output
-	if s.journeyPrefix && o.exitCode != 0 {
-		failureText += "\n" + diagnostic.String()
+	// Separate pipes have no reliable relative order. A diagnostic alone
+	// can explain a failure only when the adapter supplied no other output.
+	if s.journeyPrefix && strings.TrimSpace(failureText) == "" {
+		failureText = diagnostic.String()
 	}
 	if o.signal == "" && blamesDocker(o.exitCode, failureText) && r.DockerDown != nil && r.DockerDown(ctx) {
 		// A fixed sentence, so that ten checks stopped by one missing Docker read as
