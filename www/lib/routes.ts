@@ -82,7 +82,7 @@ export const ROUTES: readonly Route[] = [
     path: "/solutions/saas",
     title: pageTitle("Business software"),
     description:
-      "Try plan, seat and account changes on a copy of your app with real accounts and fake names, before a customer is locked out.",
+      "Test plan changes on copies of existing accounts and check that customers can still sign in.",
     summary: "How a business software team changes its app without breaking an account.",
     section: "solutions",
     indexable: true,

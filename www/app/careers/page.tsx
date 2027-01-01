@@ -43,7 +43,7 @@ const ROLES = [
     title: "Founding engineer",
     equity: "0.5% to 2%",
     shot: "carBuild",
-    work: "Build the product that copies an app and tries a change on it. Design, build and release features for customers.",
+    work: "Build the product that copies an app and tries a change on it. You own a part of it, from the first idea to the customer using it.",
     proof:
       "Show us something you built, a hard problem you solved, or something you made reliable. Public code is welcome and not required.",
   },
@@ -52,7 +52,7 @@ const ROLES = [
     title: "Founding growth",
     equity: "0.25% to 2%",
     shot: "carGrow",
-    work: "Help people find Antifailure, understand it and get something useful out of it. Try different ways to reach developers and ask them what helped.",
+    work: "Help people find Antifailure, understand it and get something useful out of it. You own what we try, and you talk to the people behind the numbers.",
     proof:
       "Show us something you helped people discover or use. Say what you tried, what changed, and what you learned when it did not work.",
   },
@@ -64,7 +64,7 @@ export default function Page() {
       <PageJsonLd path="/careers" />
       <StackPage>
         <Top
-          title="Help build Antifailure or find its next users."
+          title="Help teams ship without fear."
           lead="We are looking for two people to build Antifailure with us. Both roles offer equity. Neither pays a salary right now."
           actions={
             <>
@@ -92,7 +92,7 @@ export default function Page() {
         <Section
           tint
           id="roles"
-          title="What you would work on."
+          title="Two roles. Room to own your work."
           lead="Your equity will be agreed within the range shown for the role."
         >
           <Board>

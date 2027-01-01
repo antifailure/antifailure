@@ -28,8 +28,8 @@ export const VERTICALS = [
       'A new test account may not have an overdue bill or an older plan. Try your change on copies of accounts that do.',
     top: [
       {
-        title: 'Real accounts, fake names.',
-        text: 'Old plans, unpaid bills and half-finished sign-ups are all in the copy. The personal details are not.',
+        title: 'Check the account data first.',
+        text: 'Keep the old plans and unpaid bills you need for the test. Check for personal details that the replacement rules missed.',
         shot: 'saasBadge',
         alt: 'A white name badge becomes a green one with its details covered.',
       },
@@ -126,7 +126,7 @@ export const VERTICALS = [
         { title: 'The same order, twice.', text: 'Test what happens when someone presses the button again.', shot: 'mktTwice' },
         { title: 'Orders that get stuck.', text: 'Tell us how a finished order should look. You see the ones that stopped halfway.', shot: 'mktStuck' },
         { title: 'A busy day.', text: 'We send the kind of traffic your real app gets and show you what slows down.', shot: 'mktStreet' },
-        { title: 'Review outgoing messages.', text: 'Messages to real partners are stopped and kept, so you can read them.', shot: 'mktMail' },
+        { title: 'Review outgoing messages.', text: 'Choose which messages to save in the test inbox instead of sending them to partners. Blocking a request alone doesn’t save its contents.', shot: 'mktMail' },
       ],
     },
     related: [

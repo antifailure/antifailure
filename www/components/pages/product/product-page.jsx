@@ -53,8 +53,8 @@ const Copy = () => (
       <div className="two">
         <Fit
           id="production-shape"
-          title="Personal details are replaced."
-          text="Names, emails and card numbers are replaced. Antifailure scans a sample of the copy and blocks its use if the scan fails."
+          title="Check the copy for personal details."
+          text="Antifailure replaces data according to your rules, then checks a sample. Both the rules and the sample check can miss personal details."
           shot="database"
           alt="Data moving from one database into a copy of it, changing color on the way."
           more="How personal details are replaced"
