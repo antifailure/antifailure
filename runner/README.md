@@ -14,6 +14,11 @@ echo '{"base_url":"http://127.0.0.1:46000","artifacts":"/tmp/af","workflows":[..
   | node --experimental-strip-types src/main.ts
 ```
 
+To run the checks again, send the original job. A saved report contains
+results, not instructions. The runner rejects it with exit code 2, even
+if you add an output directory. The separate `af replay` command takes
+a saved agent scenario, not a runner report.
+
 ## No build step
 
 Node runs the TypeScript directly by stripping the types. That rules out
@@ -39,7 +44,7 @@ drive, and the table below says the same thing. A test in
 | `terminal` | built | A command line program, through a pipe or a real pseudo terminal. |
 | `desktop` | built | Native macOS applications through the accessibility API, and Electron applications through Chromium's tree. |
 | `ios` | built | An app on the iOS simulator, through Appium's XCUITest driver. |
-| `android` | not built | Written against Appium's UiAutomator2 driver, and not yet driven end to end. |
+| `android` | built | Written tests on an Android emulator through Appium's UiAutomator2 driver. |
 
 A terminal workflow that declares a `screen` is given a real pseudo terminal of
 that size, sent the bytes a keyboard sends for `<down>`, `<ctrl-c>` and the
@@ -59,10 +64,9 @@ installed; when that server is not listening, every iOS workflow is blocked
 rather than charged to the application. `examples/mobile-probe` is the app it
 was proved against.
 
-Android's code is written and unit tested against the tree UiAutomator2
-produces, and no run has driven a real application with it yet. Until one does,
-the registry marks it unavailable and a job that names it is refused by name
-instead of passing having tested nothing.
+For Android, use a disposable emulator with the Android SDK and Appium's
+UiAutomator2 driver. [Run the Android shop checks](../examples/mobile-probe/README.md#check-the-android-shop-on-an-emulator)
+to compare the results with web. This tests written workflows, not automatic discovery.
 
 The pseudo terminal is `@lydell/node-pty`, whose per platform binaries are
 ordinary npm packages rather than a compile step, and the terminal emulator is
@@ -107,3 +111,43 @@ logs.
 A model that cannot be reached mid run falls back to the deterministic planner
 rather than ending the workflow, because a model being down is not evidence
 about the application.
+
+## Compare a platform with web
+
+From `runner/`, run the web checks with Node 22.18 or later. No model key is needed.
+
+```sh
+npm ci
+npx playwright install chromium --only-shell
+node --test test/web-baseline.test.ts
+node --test --test-name-pattern='explores a real application' test/browser.test.ts
+```
+
+The first test file drives a local shop in Chromium. Each action has a working
+and a broken version. The button and the expected text stay the same. The shop
+changes only what it shows after submission. These are screen checks, not proof
+that an order was saved in a database.
+
+| What to check | Written web tests | Automatic web discovery |
+| --- | --- | --- |
+| Find actions | Find the named button and submit the form. | Find the upgrade button and links without a script. |
+| Try alternatives | Only the named action is tested. | Try another route to the paid plan when the button does nothing. |
+| Detect a problem | Fail when the exact expected text is missing. | Report a button that does nothing and a link without a name. Discovery cannot know the correct order count. |
+| Explain it | Give the action and missing text, with a screenshot and trace. | Name the page and control. Report findings separately from the verdict. |
+| Replay it | Run the same written check again from a fresh page. | Repeat with the same seed and compare actions, pages and findings. |
+
+### Checklist for another platform
+
+1. Use the actions and results in [platform-cases.ts](test/platform-cases.ts).
+   Start each case fresh. Drive the real app and confirm it received the action.
+2. Run all ten cases in each of the three rounds, without retries. Give each
+   test its round and case name. Use `checkOutcome` and keep the test output:
+   a broken case that passes is a miss, a working case that fails is a false
+   alarm. Count incomplete checks separately. A correct run has 15 passes and
+   15 expected failures. For terminal apps, repeat the ten once at a wider size.
+3. Remove one dependency for a separate run. Use `checkSetup` to verify the
+   report names the missing tool and says the check was blocked, not failed.
+   The web test points Playwright at an empty browser folder.
+4. Record each row above separately for written tests and automatic discovery.
+   Mark anything not demonstrated as untested. A passing written test does not
+   prove that discovery can find the same bug.

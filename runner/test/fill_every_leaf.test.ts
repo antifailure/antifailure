@@ -86,6 +86,7 @@ function assertKeySet(actual: object, expected: readonly string[], label: string
 
 const WORKFLOW_KEYS: Record<keyof WorkflowResult, true> = {
   scheduling: true,
+  alternatives: true,
   workflow: true,
   personality: true,
   outcome: true,
@@ -167,6 +168,7 @@ test('a fully populated workflow result keeps the sentinel out of every reported
   const raw: RawWorkflowResult = {
     workflow,
     scheduling: { start: 2, rank: 0 },
+    alternatives: [TEXT],
     personality: 'careful',
     outcome: {
       verdict: 'fail',

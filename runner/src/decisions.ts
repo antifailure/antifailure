@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { looksMinted, reduceURL } from './observe.ts';
 import { anchored, answerFor, namedControls, quotedParts, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
 
 // Local to one workflow and agent. Keep neither page text nor answers. A
@@ -6,11 +7,18 @@ import { anchored, answerFor, namedControls, quotedParts, type Action, type Plan
 export class ActionTree {
   readonly #choices: { state: string; control?: RegExp }[] = [];
 
+  readonly alternatives = new Set<string>();
+
+  readonly #copy?: string;
+  constructor(base?: string) {
+    if (base) this.#copy = new URL(base).origin;
+  }
+
   async next(
     task: Workflow, page: Snapshot, history: readonly Action[], rules: Planner, adviser?: Planner,
   ): Promise<Action> {
     if ((page.status ?? 0) >= 500) {
-      return { kind: 'stuck', why: 'The server returned an error. Stop before sending another request.' };
+      return { kind: 'stuck', reason: 'server-error', why: 'The server returned an error. Stop before sending another request.' };
     }
     const state = createHash('sha256').update(JSON.stringify(page)).digest('hex');
     const index = history.length;
@@ -19,7 +27,7 @@ export class ActionTree {
     const previous = this.#choices[index - 1];
     if (previous?.state === state && previous.control &&
         page.submits.some((name) => previous.control!.test(name))) {
-      return { kind: 'stuck', why: 'The form did not change after submission. Do not send it twice.' };
+      return { kind: 'stuck', reason: 'unchanged-form', why: 'The form did not change after submission. Do not send it twice.' };
     }
 
     const choice = await rules.next(task, page, history);
@@ -27,9 +35,22 @@ export class ActionTree {
     let action = choice;
     if (choice.kind !== 'done' && prior?.state === state && prior.control &&
         page.controls.filter((name) => prior.control!.test(name)).length === 1) {
-      action = { kind: 'click', control: prior.control, why: 'The same page and control appeared on this retry.' };
+      action = { kind: 'click', control: prior.control, reason: 'retry', why: 'The same page and control appeared on this retry.' };
     } else if (adviser && !decided(task, page, choice, named)) {
       action = await adviser.next(task, page, history);
+    }
+    if (index === 0) this.alternatives.clear();
+    if (this.#copy && page.url.startsWith(this.#copy + '/') && page.navigation && (page.status ?? 200) < 400) {
+      for (const name of named) {
+        if (this.alternatives.size >= 8) break;
+        if (action.kind === 'click' && action.control.test(name)) continue;
+        const slug = name.trim().toLowerCase().replace(/ +/g, '-');
+        const links = page.navigation.filter((link) => link.name === name);
+        if (links.length === 1 && /^[a-z][a-z-]{2,39}$/.test(slug) &&
+            links[0]!.path === (task.startPath ?? '/').replace(/\/$/, '') + '/' + slug) {
+          this.alternatives.add(slug);
+        }
+      }
     }
     const control = action.kind === 'click' ? action.control : undefined;
     if (prior?.control?.source !== control?.source) this.#choices.length = index;
@@ -51,4 +72,94 @@ function decided(task: Workflow, page: Snapshot, action: Action, named: readonly
     }
     default: return false;
   }
+}
+
+// Keep comparison data separate from the report, which can quote the page.
+// A saved event can veto a choice, but cannot supply an action or an answer.
+export class DecisionPath {
+  readonly observed: string[] = [];
+  readonly #events: string[] = [];
+  readonly #reads: string[] = [];
+  #batch = 0;
+
+  get events(): string[] {
+    this.#flush();
+    return this.#events;
+  }
+
+  #flush(): void {
+    for (const event of this.#reads.sort()) {
+      if (!this.#compare(event)) break;
+    }
+    this.#reads.length = 0;
+  }
+
+  readonly #expected: readonly string[] | undefined;
+  different = false;
+
+  constructor(expected?: readonly string[]) {
+    this.#expected = expected;
+  }
+
+  #note(event: string): boolean {
+    this.#flush();
+    if (this.different) return false;
+    this.observed.push(event);
+    return this.#compare(event);
+  }
+
+  #compare(event: string): boolean {
+    if (this.different) return false;
+    if (this.#events.length >= 2048) {
+      this.#events.push('overflow');
+      this.different = true;
+      return false;
+    }
+    this.#events.push(event);
+    this.different = !!this.#expected && this.#expected[this.#events.length - 1] !== event;
+    return !this.different;
+  }
+
+  begin(task: Workflow, attempt: number): boolean {
+    return this.#note(`task ${fingerprint(task.name)} attempt ${attempt}`)
+      && this.#note(`open ${fingerprint(task.startPath ?? '/')}`);
+  }
+
+  readonly reply = (method: string, url: string, status: number, from?: string, batch = 0): void => {
+    const verb = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER';
+    if (this.different || this.observed.length > 2048) return;
+    const event = `reply ${verb} ${status} ${fingerprint(JSON.stringify([from ? route(from) : null, route(url)]))}`;
+    // Only reads started before any response in this group can commute.
+    if (verb !== 'GET' || from || (status >= 300 && status < 400)) {
+      this.#note(event);
+      return;
+    }
+    if (batch !== this.#batch) this.#flush();
+    if (this.different) return;
+    this.#batch = batch;
+    this.observed.push(event);
+    this.#reads.push(event);
+  };
+
+  readonly option = (value: string, label = '', unique = true): boolean => {
+    const stable = unique && label && looksMinted(value) ? null : value;
+    return this.#note(`option ${fingerprint(JSON.stringify([stable, label]))}`);
+  };
+
+  choose(action: Action): boolean {
+    const target = action.kind === 'click' ? action.control.source
+      : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
+    return this.#note(`${action.kind} ${action.reason ?? 'unknown'}${target ? ' ' + fingerprint(target) : ''}`);
+  }
+}
+
+function fingerprint(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function route(url: string): string {
+  const address = new URL(url);
+  address.search = '';
+  address.hash = '';
+  return reduceURL(address.href, []);
 }

@@ -1,0 +1,269 @@
+package env
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/antifailure/antifailure/engine/internal/load"
+	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
+	"golang.org/x/net/html"
+)
+
+// Journey records one extra navigation, not a second verdict on the task.
+// Parent is a one-based index, zero for a choice on the original task.
+type Journey struct {
+	Task   int `json:"task"`
+	Parent int `json:"parent"`
+	Status int `json:"status"`
+}
+
+var (
+	localCopy = regexp.MustCompile(`^http://127\.0\.0\.1:[1-9][0-9]{0,4}$`)
+	startPage = regexp.MustCompile(`^(/[a-z]+(-[a-z]+)*)*/?$`)
+	viewName  = regexp.MustCompile(`^[a-z]+(-[a-z]+)*$`)
+)
+
+func localJourneys(m *schema.Manifest, base string) bool {
+	if !localCopy.MatchString(base) || len(m.Datastores) > 1 ||
+		m.Runtime != nil && m.Runtime.Provider != "" && m.Runtime.Provider != schema.RuntimeLocal ||
+		m.Database != nil && (m.Database.SourceURLEnv != "" || m.HasPostgres() && m.Database.Provider != "" && m.Database.Provider != schema.DBDocker) {
+		return false
+	}
+	// The loader adds one primary entry even for an empty Docker database.
+	if len(m.Datastores) == 1 {
+		d := m.Datastores[0]
+		if !m.HasPostgres() || d.Name != schema.PrimaryDatastore || d.Engine != "postgres" ||
+			d.Provider != string(schema.DBDocker) || d.Stance != schema.StanceGolden || d.SourceURLEnv != "" || d.From != "" {
+			return false
+		}
+	}
+	e := egressConfigOf(m)
+	if e.Default != "" && e.Default != schema.ModeBlock && e.Default != schema.ModeMock {
+		return false
+	}
+	for _, r := range e.Rules {
+		if r.Mode != schema.ModeBlock && r.Mode != schema.ModeMock {
+			return false
+		}
+	}
+	return true
+}
+
+func (o *Orchestrator) driveTasks(ctx context.Context, job runnerJob, alternatives bool) (*TestReport, error) {
+	m := o.opts.Manifest
+	local := alternatives && localJourneys(m, job.BaseURL)
+	for i, w := range job.Workflows {
+		job.Workflows[i].Alternatives = local && visitorJourney(m, w)
+	}
+	r, err := o.driveRunner(ctx, job)
+	if err == nil && alternatives {
+		o.followJourneys(ctx, job.BaseURL, job.Workflows, r)
+	}
+	return r, err
+}
+
+func visitorJourney(m *schema.Manifest, w workflowDoc) bool {
+	if w.surface != "" && w.surface != string(schema.SurfaceWeb) || len(w.Personas) > 0 || w.OpenOnly ||
+		len(w.StartPath) > 80 || !startPage.MatchString(w.StartPath) {
+		return false
+	}
+	if len(m.Personas) == 0 {
+		return w.Persona == ""
+	}
+	for i, p := range m.Personas {
+		if w.Persona == p.Name || w.Persona == "" && i == 0 {
+			return p.Login == schema.LoginNone
+		}
+	}
+	return false
+}
+
+const journeyLimit = 8
+
+// Only a plain navigation label can extend the task start path.
+// Never use an address from a document as a request target.
+func destination(w workflowDoc, name string) string {
+	if len(name) < 3 || len(name) > 40 || !viewName.MatchString(name) {
+		return ""
+	}
+	return strings.TrimSuffix(w.StartPath, "/") + "/" + name
+}
+
+func namedView(w workflowDoc, name string) bool {
+	label := strings.ReplaceAll(name, "-", " ")
+	words := strings.FieldsFunc(strings.ToLower(w.Description), func(r rune) bool { return r < 'a' || r > 'z' })
+	return strings.Contains(" "+strings.Join(words, " ")+" ", " "+label+" ")
+}
+
+func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflows []workflowDoc, r *TestReport) {
+	safe, unsafe := o.SafeRoutes()
+	allowed := map[string]workflowDoc{}
+	for _, w := range workflows {
+		if w.Alternatives && localJourneys(o.opts.Manifest, base) && visitorJourney(o.opts.Manifest, w) {
+			allowed[w.Name] = w
+		}
+	}
+	r.Journeys = nil
+	if len(allowed) == 0 && slices.ContainsFunc(workflows, func(w workflowDoc) bool { return visitorJourney(o.opts.Manifest, w) }) {
+		r.Notes = append(r.Notes, report.AlternativeViewLimit)
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	seen := map[string]bool{}
+	type branch struct {
+		path   string
+		parent int
+		index  int
+	}
+	var queue []branch
+	scheduled := map[*WorkflowResult]int{}
+	add := func(index int, parent int, name string) {
+		result := &r.Results[index]
+		if len(queue) >= journeyLimit {
+			return
+		}
+		w := allowed[result.Workflow]
+		if w.MaxSteps > 0 && visitorActions(result.Steps)+scheduled[result] >= w.MaxSteps {
+			return
+		}
+		path := destination(w, name)
+		if seen[path] || !pagePath(path) {
+			return
+		}
+		shape := load.Shape{Routes: []load.Route{{Method: "GET", Path: path, Weight: 1}}}
+		permitted, _ := shape.Safe(safe, unsafe)
+		if len(permitted.Routes) == 0 {
+			return
+		}
+		// An explicit permission for this section also covers a new view
+		// only the reply revealed. A project-wide default does not.
+		if !namedView(w, name) {
+			prefix := strings.TrimSuffix(w.StartPath, "/")
+			if parent == 0 || prefix == "" || !slices.Contains(safe, "GET "+prefix+"/*") {
+				return
+			}
+		}
+		seen[path] = true
+		scheduled[result]++
+		queue = append(queue, branch{path, parent, index})
+	}
+	for i := range r.Results {
+		result := &r.Results[i]
+		for _, u := range result.Visited {
+			path, _, _ := strings.Cut(strings.TrimPrefix(u, base), "?")
+			seen[path] = true
+		}
+	}
+	for i := range r.Results {
+		result := &r.Results[i]
+		choices := result.Alternatives
+		result.Alternatives = nil
+		if _, ok := allowed[result.Workflow]; !ok || result.Outcome.Verdict != "pass" || len(result.ServerErrors) > 0 {
+			continue
+		}
+		for _, choice := range choices[:min(len(choices), journeyLimit)] {
+			add(i, 0, choice)
+		}
+	}
+	for i := 0; i < len(queue); i++ {
+		b := queue[i]
+		result := &r.Results[b.index]
+		w := allowed[result.Workflow]
+		deadline := start.Add(3 * time.Second)
+		if w.MaxMs > 0 {
+			remaining := max(0, w.MaxMs-max(0, result.DurationMs))
+			deadline = start.Add(time.Duration(min(remaining, 3000)) * time.Millisecond)
+		}
+		step, stop := context.WithDeadline(ctx, deadline)
+		if step.Err() != nil {
+			stop()
+			continue
+		}
+		status, children := readView(step, base+b.path, w)
+		stop()
+		r.Journeys = append(r.Journeys, Journey{b.index + 1, b.parent, status})
+		if status >= 500 {
+			result.ServerErrors = append(result.ServerErrors, ServerError{Page: o.hide(b.path), Status: status})
+		}
+		if b.parent == 0 {
+			for _, name := range children {
+				add(b.index, i+1, name)
+			}
+		}
+	}
+}
+
+// No proxy, cookies, redirects, scripts or subresources. Read only the
+// navigation links in the first 64 KiB of a successful HTML response.
+func readView(ctx context.Context, address string, w workflowDoc) (int, []string) {
+	ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+	defer cancel()
+	if ctx.Err() != nil {
+		return 0, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return 0, nil
+	}
+	transport := &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 16384}
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		return 0, nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.EqualFold(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]), "text/html") {
+		return resp.StatusCode, nil
+	}
+	doc, err := html.Parse(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return resp.StatusCode, nil
+	}
+	var choices []string
+	for n := range doc.Descendants() {
+		if n.Type != html.ElementNode || n.Data != "a" || n.FirstChild == nil || n.FirstChild != n.LastChild || n.FirstChild.Type != html.TextNode {
+			continue
+		}
+		if len(n.Attr) != 1 || n.Attr[0].Key != "href" {
+			continue
+		}
+		if !inNavigation(n) {
+			continue
+		}
+		name := strings.Join(strings.Fields(strings.ToLower(n.FirstChild.Data)), "-")
+		path := destination(w, name)
+		if path != "" && n.Attr[0].Val == path && !slices.Contains(choices, name) {
+			choices = append(choices, name)
+			if len(choices) == journeyLimit {
+				break
+			}
+		}
+	}
+	return resp.StatusCode, choices
+}
+
+func inNavigation(n *html.Node) bool {
+	for p := range n.Ancestors() {
+		if p.Type == html.ElementNode && p.Data == "nav" {
+			return true
+		}
+	}
+	return false
+}
+
+// The runner records setup before starting its action budget.
+func visitorActions(steps []string) int {
+	if len(steps) > 0 && strings.HasPrefix(steps[0], "Sign in as ") {
+		steps = steps[1:]
+	}
+	if len(steps) > 0 && strings.HasPrefix(steps[0], "Open ") {
+		steps = steps[1:]
+	}
+	return len(steps)
+}

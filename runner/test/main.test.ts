@@ -1,9 +1,10 @@
+import { driverFor } from '../src/drivers/driver.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,6 +95,23 @@ test('a document with no workflows key at all is the same answer', async () => {
   const doc = JSON.parse(stdout) as RunnerOutput;
   assert.deepEqual(doc.results, []);
   assert.deepEqual(doc.explorations, []);
+});
+
+test('a saved report is not a job, even with an output directory', async () => {
+  const artifacts = join(mkdtempSync(join(tmpdir(), 'af-report-')), 'output');
+  const report = { results: [{ workflow: 'checkout', outcome: { verdict: 'fail' } }], failed: 1 };
+  for (const input of [
+    { ...report, artifacts: undefined },
+    { ...report, artifacts },
+    { results: [], explorations: [], artifacts },
+    { explorations: [], artifacts },
+  ]) {
+    const { code, stdout, stderr } = await runMain(input);
+    assert.equal(code, 2, stderr);
+    assert.equal(stdout, '');
+    assert.match(stderr, /saved report, not a job/);
+    assert.equal(existsSync(artifacts), false);
+  }
 });
 
 test('the runner still says nothing on stdout when the document is not JSON', async () => {
@@ -268,6 +286,54 @@ test('a desktop run reaches the desktop driver rather than returning nothing', a
 // application. A customer would be told a mobile run passed by a run that
 // drove nothing. These three cases are the ones that can reach that state.
 
+for (const surface of ['ios', 'android'] as const) {
+  test(`missing ${surface} tools block each requested workflow before Appium`, {
+    skip: !driverFor(surface).available,
+  }, async t => {
+    const empty = mkdtempSync(join(tmpdir(), 'af-missing-tools-'));
+    t.after(() => rmSync(empty, { recursive: true, force: true }));
+    const names = ['sign in', 'place order'];
+    const { code, stdout, stderr } = await runMain({
+      surface, base_url: 'http://unused.invalid', personas: [],
+      mobile: { id: 'dev.antifailure.probe' },
+      workflows: names.map(name => ({ name, description: name, expect: ['Done'] })),
+    }, { ...process.env, PATH: empty, ANDROID_HOME: empty });
+    assert.equal(code, 1);
+    const dependency = surface === 'ios' ? /Xcode/ : /Android SDK platform-tools/;
+    assert.match(stderr, dependency);
+    assert.ok(!stdout.includes(empty));
+    const out = JSON.parse(stdout);
+    assert.equal(out.blocked, 2);
+    assert.equal(out.failed, 0);
+    assert.equal(out.passed, 0);
+    assert.equal(out.results.length, 2);
+    for (const [i, result] of out.results.entries()) {
+      assert.equal(result.workflow, names[i]);
+      assert.equal(result.outcome.verdict, 'blocked');
+      assert.equal(result.outcome.cause, 'environment-incomplete');
+      assert.match(result.outcome.detail, dependency);
+      assert.deepEqual(result.steps, []);
+    }
+  });
+}
+
+test('an iOS install error is not reported as missing Xcode', { skip: process.platform === 'win32' }, async t => {
+  const tools = mkdtempSync(join(tmpdir(), 'af-install-error-'));
+  t.after(() => rmSync(tools, { recursive: true, force: true }));
+  writeFileSync(join(tools, 'xcrun'), `#!/bin/sh
+if [ "$2" = install ]; then echo "invalid bundle" >&2; exit 1; fi
+exit 0
+`, { mode: 0o755 });
+  const { code, stdout, stderr } = await runMain({
+    surface: 'ios', base_url: 'http://unused.invalid', personas: [],
+    mobile: { id: 'dev.antifailure.probe', device: 'test', app: 'bad.app' },
+    workflows: [{ name: 'sign in', description: 'Sign in.', expect: ['Welcome'] }],
+  }, { ...process.env, PATH: tools });
+  assert.equal(code, 1);
+  assert.match(stderr, /invalid bundle/);
+  assert.equal(stdout, '');
+});
+
 test('an ios run with workflows reaches the driver rather than returning nothing', async () => {
   // A device that does not exist, so this needs no simulator and still proves
   // the dispatch was REACHED: reaching it is what tries to prepare the device
@@ -309,20 +375,17 @@ test('an ios run with no workflows is refused rather than reported as passing', 
   assert.equal(stdout.trim(), '', 'a refused run still emitted a result document');
 });
 
-test('an android run is refused loudly, because no run has ever driven it', async () => {
-  // The scaffold's throw is a TRUE statement and a silent green is not, so a
-  // surface nobody has driven keeps the loud refusal however complete its code
-  // looks. This is what flips when somebody proves android, and it should flip
-  // in the same commit as the run that proves it.
+test('an Android run reaches the driver and names a missing SDK', async () => {
+  const sdk = mkdtempSync(join(tmpdir(), 'af-no-sdk-'));
   const { code, stderr } = await runMain({
     surface: 'android',
     base_url: 'http://unused.invalid',
     mobile: { id: 'dev.antifailure.probe' },
     workflows: [{ name: 'sign in', description: 'Sign in.', expect: ['Welcome'] }],
     personas: [],
-  });
+  }, { ...process.env, ANDROID_HOME: sdk });
   assert.notEqual(code, 0);
-  assert.match(stderr, /not implemented yet|NOT yet proven/);
+  assert.match(stderr, /Android SDK platform-tools/);
 });
 
 test('the addresses that a page check was shown go to the private pipe', { timeout: 120_000 }, async () => {

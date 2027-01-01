@@ -481,6 +481,7 @@ export class Session {
   /** When this session's video began, on the clock performance.now reads.
    *  Undefined when that is not known closely enough. */
   #filmFrom: number | undefined;
+  #option: ((value: string, label: string, unique: boolean) => boolean) | undefined;
   #unrecorded = false;
   /** What the egress rules kept this session from. */
   #refusals: Refusals | undefined;
@@ -571,6 +572,8 @@ export class Session {
     /** unrecorded makes no video, no trace and no picture, for a session that opens
      *  what belongs to somebody and would leave it in a file. */
     readonly unrecorded?: boolean;
+    readonly option?: (value: string, label: string, unique: boolean) => boolean;
+    readonly reply?: (method: string, url: string, status: number, from?: string, batch?: number) => void;
     /** answered is called each time the application answers anything. */
     readonly answered?: () => void;
   }): Promise<Session> {
@@ -706,6 +709,7 @@ export class Session {
     }
     const session = new Session(browser, !host, context, page, options.artifacts, viewport);
     session.#filmFrom = options.unrecorded ? undefined : filmFrom;
+    session.#option = options.option;
     session.#unrecorded = options.unrecorded === true;
     session.#refusals = watchRefusals(context);
     if (options.application !== undefined) {
@@ -714,13 +718,22 @@ export class Session {
       session.#sources = true;
     }
     context.on('page', () => { session.#windows++; });
-    context.on('request', (r) => session.#noteElsewhere(r));
+    let batch = 0;
+    const started = new WeakMap<PWRequest, number>();
+    context.on('request', (r) => {
+      if (options.reply) started.set(r, batch);
+      session.#noteElsewhere(r);
+    });
     // An aborted request is a page that moved on, not a part that is missing.
     context.on('requestfailed', (r) => {
       const why = r.failure()?.errorText ?? '';
       if (!/ERR_ABORTED/.test(why)) session.#noteLacking(r, /ERR_TUNNEL_CONNECTION_FAILED/.test(why));
     });
     context.on('response', (r) => {
+      if (options.reply && ['document', 'xhr', 'fetch'].includes(r.request().resourceType())) {
+        batch++;
+        options.reply(r.request().method(), r.url(), r.status(), r.request().redirectedFrom()?.url(), started.get(r.request()) ?? batch);
+      }
       if (r.status() >= 400) session.#noteLacking(r.request(), refusedByGate(r));
     });
     page.on('websocket', (ws) => ws.on('socketerror', () => { if (!session.#ours(ws.url())) session.#lacking.add(ws.url()); }));
@@ -1120,13 +1133,15 @@ export class Session {
           // <optgroup>, since nobody could choose it.
           const values = await found.evaluate((el) => (el.tagName !== 'SELECT' ? undefined
             : [...(el as HTMLSelectElement).options]
-              .filter((o) => !o.matches(':disabled') && o.value !== '').map((o) => o.value)));
+              .filter((o) => !o.matches(':disabled') && o.value !== '').map((o) => ({ value: o.value, label: o.label }))));
           if (values === undefined) {
             await found.check({ timeout });
             return;
           }
           if (values.length === 0) throw new Error(`The dropdown ${field.source} offers no option to choose.`);
-          await found.selectOption(values[0]!, { timeout });
+          const { value, label } = values[0]!;
+          if (self.#option && !self.#option(value, label, values.every((o, i) => i === 0 || o.label !== label))) throw new Error('Saved option differs.');
+          await found.selectOption({ value }, { timeout });
         });
       },
       async has(field: RegExp, timeoutMs: number) {
@@ -1290,9 +1305,10 @@ export class Session {
         name: nameOf(field), type: field.type, filled: field.filled, required: field.required,
       }));
 
-    type Interactive = Required<Pick<Snapshot, 'controls' | 'unnamed' | 'submits' | 'also'>>;
+    type Interactive = Required<Pick<Snapshot, 'controls' | 'unnamed' | 'submits' | 'also' | 'navigation'>>;
     const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads }, pressable: string) => {
       const out: string[] = [];
+      const navigation: { name: string; path: string }[] = [];
       const also = new Map<string, string[]>();
       let unnamed = 0;
       const add = (el: Element) => {
@@ -1307,6 +1323,12 @@ export class Session {
         }
         if (name.length >= 60) return;
         if (!out.includes(name)) out.push(name);
+        if (navigation.length < 32 && el instanceof HTMLAnchorElement && el.closest('nav') &&
+            !el.hasAttribute('download') && !el.hasAttribute('onclick') && !el.hasAttribute('target') &&
+            el.origin === location.origin && el.href === location.origin + el.pathname &&
+            el.getAttribute('href') === el.pathname && /^\/[a-z/-]{1,80}$/.test(el.pathname)) {
+          navigation.push({ name, path: el.pathname });
+        }
         // Two controls with one name are one to whoever presses by name, so what
         // either of them says counts.
         const more = [...names(el), leads(el)].filter((n) => n && n !== name);
@@ -1345,8 +1367,8 @@ export class Session {
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
       // From entries, because a control may be called "__proto__".
-      return { controls: out, unnamed, submits, also: Object.fromEntries(also) };
-    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], unnamed: 0, submits: [], also: {} }));
+      return { controls: out, unnamed, submits, navigation, also: Object.fromEntries(also) };
+    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], unnamed: 0, submits: [], navigation: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known
@@ -1361,6 +1383,7 @@ export class Session {
       title: await pw.title().catch(unlessSilent('')),
       fields,
       controls: interactive.controls,
+      ...(interactive.navigation.length ? { navigation: interactive.navigation } : {}),
       submits: interactive.submits,
       also: interactive.also,
       unnamed: interactive.unnamed,

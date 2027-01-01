@@ -537,3 +537,8 @@ func TestARunWhoseRecordingsWereStoredCanBeReady(t *testing.T) {
 		require.Contains(t, run.Markdown(), "Ready to merge", note)
 	}
 }
+
+func TestAlternativeViewLimitIsNotAMissingTask(t *testing.T) {
+	require.False(t, HoldsBack(AlternativeViewLimit))
+	require.True(t, HoldsBack(AlternativeViewLimit+" A required task failed."))
+}

@@ -43,6 +43,7 @@ import (
 
 // checkOptions are the choices a command makes.
 type checkOptions struct {
+	decisions *env.DecisionPath
 	// command names the command on the event stream, as "af ci".
 	command string
 	// plan is what to look at. planned, when set, answers it once the change has
@@ -87,9 +88,11 @@ type checkOptions struct {
 
 // checked is what a run found, with what the report has no field for.
 type checked struct {
-	Run     report.Run
-	Plan    checkPlan
-	Profile *change.Profile
+	pathServices []local.Decision
+	pathStart    int
+	Run          report.Run
+	Plan         checkPlan
+	Profile      *change.Profile
 	// Test and Checks are the results as they came back, for a caller that prints
 	// more of them than the report holds.
 	Test   *env.TestReport
@@ -451,6 +454,7 @@ func runPhases(
 	plan := out.Plan
 	tree := runTree{plan, run, m}
 	tree.start()
+	out.pathStart = len(run.Decisions)
 	// whole is a run that answers for the change. A run of named workflows does
 	// not, so nothing that judges the whole of it is asked.
 	whole := len(plan.Only) == 0
@@ -971,7 +975,8 @@ func runPhases(
 			offset := rec.Elapsed()
 			queries.count(ctx, o, func() {
 				out.Test, out.TestErr = o.Test(browserCtx, env.TestOptions{
-					Only: plan.Only, Feature: plan.Feature, Priority: plan.Priority, Attempts: opts.attempts, Concurrency: opts.concurrency,
+					Alternatives: !wasUp && !opts.keep && !concurrentLoad,
+					Decisions:    opts.decisions, Only: plan.Only, Feature: plan.Feature, Priority: plan.Priority, Attempts: opts.attempts, Concurrency: opts.concurrency,
 					Headed: opts.headed, RunnerPath: opts.runner, LoadOverlap: concurrentLoad,
 					InterfaceLater: true, Before: asked, LoadRunning: pending.sending.Load,
 				})
@@ -1202,6 +1207,14 @@ func runPhases(
 		})
 	}
 
+	if opts.decisions != nil {
+		ds, _, err := log.decisions(ctx)
+		if err != nil || len(o.BrowserUnwatched()) > 0 {
+			out.TestErr = errors.New("could not verify service calls")
+		} else {
+			out.pathServices = ds
+		}
+	}
 	// Include outbound calls from the last checks and the interface copy.
 	if work.compare {
 		ds, _, dErr := log.decisions(ctx)

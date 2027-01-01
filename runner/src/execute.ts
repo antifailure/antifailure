@@ -6,7 +6,7 @@
 // Every way it can stop maps to a cause, and the causes are what keep a runner
 // problem from reading as an application failure.
 
-import { ActionTree } from './decisions.ts';
+import { ActionTree, type DecisionPath } from './decisions.ts';
 import { connect } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported, type Asked } from './browser.ts';
@@ -56,6 +56,7 @@ export interface Job {
   /** attempts is how many times a workflow is retried before being called
    *  flaky or failed. Two is the useful number: one retry distinguishes a
    *  genuine failure from a fluke, and more just makes a slow suite slower. */
+  readonly path?: DecisionPath;
   readonly attempts?: number;
   readonly headless?: boolean;
   readonly stepTimeoutMs?: number;
@@ -81,6 +82,7 @@ export interface Job {
 export interface WorkflowResult {
   readonly scheduling?: { readonly start: number; readonly rank: number };
   readonly workflow: string;
+  readonly alternatives?: readonly string[];
   /** personality is the id of the personality that drove this run, absent for
    *  a neutral run. Present so a report shows which behavioral lens produced a
    *  verdict when several agents drive one workflow. */
@@ -239,7 +241,7 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
   try {
     return await schedule(
       tasks,
-      concurrencyFor(job.concurrency, process.env, availableParallelism()),
+      job.path ? 1 : concurrencyFor(job.concurrency, process.env, availableParallelism()),
     );
   } finally {
     // After every workflow, and on a thrown error too, so the browser never
@@ -495,7 +497,7 @@ async function runOne(
   const desc = agentFor(job, workflow, assignment);
   const who: Who = { name: workflow.name, there: false };
   const attempts: Attempt[] = [];
-  const tree = new ActionTree();
+  const tree = new ActionTree(workflow.alternatives ? job.baseURL : undefined);
   const steps: string[] = [];
   // Of the attempt the video is of, which is the last one. An attempt that threw
   // leaves the steps of the one before it, and those are not on its video.
@@ -562,10 +564,12 @@ async function runOne(
     let failedHere = false;
     try {
       const attemptRun = (async () => {
+        if (job.path && !job.path.begin(workflow, attempt)) throw new Error('Saved decisions differ.');
         sink.agent(desc, 'connecting');
         const open = job.open ?? Session.open;
         opening = open({
           artifacts: job.artifacts,
+          ...(job.path ? { unrecorded: true, reply: job.path.reply, option: job.path.option } : {}),
           ...(deadline === undefined
             ? {}
             : { launchWithinMs: deadline - Date.now() + LAUNCH_GRACE_MS, stop: stopOpening.signal }),
@@ -627,7 +631,7 @@ async function runOne(
       // Closed by the finally below, not here. Closing twice returned a
       // second, emptier evidence record that overwrote the good one, so a
       // passing run came back with no screenshot and no trace.
-      if (interrupted || cause === 'succeeded') break;
+      if (job.path?.different || interrupted || cause === 'succeeded') break;
     } finally {
       if (session) {
         refused = await session.refused?.().catch(() => []) ?? refused;
@@ -681,6 +685,7 @@ async function runOne(
     };
   }
   return finaliseWorkflowResult({
+    ...(outcome.verdict === 'pass' && tree.alternatives.size ? { alternatives: [...tree.alternatives] } : {}),
     workflow,
     ...(scheduling ? { scheduling } : {}),
     ...(assignment ? { personality: assignment.personality.id } : {}),
@@ -840,6 +845,11 @@ async function attemptOnce(
     const action = job.planner
       ? await planner.next(workflow, snapshot, history)
       : await tree.next(workflow, snapshot, history, deterministic, job.model ? planner : undefined);
+    // A changed response vetoes further interactions. Still judge the
+    // current screen when the next decision is already terminal.
+    if (job.path && !job.path.choose(action) && action.kind !== 'done' && action.kind !== 'stuck') {
+      return { cause: 'runner-failure', detail: 'Stopped before a different action.', taken };
+    }
     history.push(action);
     switch (action.kind) {
       case 'done':
@@ -1127,6 +1137,7 @@ export function finalJudgement(
 /** RawWorkflowResult is one workflow's run before its free text is finalised. */
 export interface RawWorkflowResult {
   readonly scheduling?: NonNullable<WorkflowResult['scheduling']>;
+  readonly alternatives?: readonly string[];
   readonly workflow: Workflow;
   readonly personality?: string;
   readonly outcome: Outcome;
@@ -1162,6 +1173,7 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
   const observed = raw.observed;
   return {
     workflow: raw.workflow.name,
+    ...(raw.alternatives ? { alternatives: raw.alternatives.map(scrub) } : {}),
     ...(raw.personality !== undefined ? { personality: raw.personality } : {}),
     outcome: {
       ...scrubbed,
