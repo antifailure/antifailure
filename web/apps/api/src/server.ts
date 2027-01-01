@@ -2842,7 +2842,7 @@ export function createServer(options: ServerOptions) {
       // 500 however often it is sent again.
       const outcome =
         lifecycle && login
-          ? await handleLifecycleDelivery(lifecycle, login, event, payload, claim.late)
+          ? await handleLifecycleDelivery(lifecycle, login, event, payload, claim.late, claim.heard)
           : {
               handled: false,
               detail: lifecycle ? 'the payload names no account' : 'no GitHub App is configured',
