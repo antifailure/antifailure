@@ -365,7 +365,13 @@ async function main(): Promise<number> {
     driven = true;
   }
   if (surface === 'web') {
-    results = [...results, ...(workflows.length > 0 ? await run(job) : [])];
+    const offset = results.length;
+    for (const result of workflows.length > 0 ? await run(job) : []) {
+      const slot = result.scheduling;
+      results.push(slot && offset
+        ? { ...result, scheduling: { start: slot.start + offset, rank: slot.rank } }
+        : result);
+    }
     explorations = doc.goals?.length
       ? await explore({
           baseURL: doc.base_url,

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { anchored, answerFor, namedControls, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
+import { anchored, answerFor, namedControls, quotedParts, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
 
 // Local to one workflow and agent. Keep neither page text nor answers. A
 // retry can repeat a choice, never a typed identity or a previous verdict.
@@ -40,11 +40,15 @@ export class ActionTree {
 
 function decided(task: Workflow, page: Snapshot, action: Action, named: readonly string[]): boolean {
   switch (action.kind) {
-    case 'done': return true;
+    case 'done': return task.expect.every((e) => quotedParts(e).length > 0);
     case 'fill': return page.fields.some((f) =>
       action.field.source === anchored(f.name).source && answerFor(task, f.name) !== undefined);
-    case 'check': return page.fields.some((f) => f.required && action.field.test(f.name));
-    case 'click': return named.length === 1 && action.control.test(named[0]!);
+    case 'check': return page.fields.some((f) => f.required && (f.type === 'checkbox' || f.type === 'radio') && action.field.test(f.name));
+    case 'click': {
+      if (named.length !== 1 || !action.control.test(named[0]!)) return false;
+      const instruction = task.description.trim().split(/[.!?]/, 1)[0]!.toLowerCase();
+      return ['press', 'click', 'tap'].some((verb) => instruction === verb + ' ' + named[0]!.toLowerCase());
+    }
     default: return false;
   }
 }

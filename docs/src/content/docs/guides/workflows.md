@@ -74,7 +74,12 @@ also stops the optional traffic comparison. It does not cancel a traffic
 test you set up yourself.
 
 Use `af test -o json` to see the scope and the reasons for follow-up checks
-in `decisions`. Version 1 projects need no new settings. Update the runner with
+in `decisions`. Task numbers count from one in the results list. Start positions
+show the order in which the runner started them, not when they finished.
+The reasons leave out page addresses and form values. A change can affect
+other features, so the default run keeps their tasks too.
+
+Version 1 projects need no new settings. Update the runner with
 the program to get the new browser choices.
 
 ## Write a good description

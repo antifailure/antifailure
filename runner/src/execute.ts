@@ -80,6 +80,7 @@ export interface Job {
 
 /** What one workflow produced. */
 export interface WorkflowResult {
+  readonly scheduling?: { readonly start: number; readonly rank: number };
   readonly workflow: string;
   /** personality is the id of the personality that drove this run, absent for
    *  a neutral run. Present so a report shows which behavioral lens produced a
@@ -218,13 +219,22 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
     });
   const seen: Seen = { there: false };
   const tasks: Task<WorkflowResult>[] = [];
+  let started = 0;
   for (const workflow of job.workflows) {
     for (const assignment of agentsFor(job.diversity, workflow.name)) {
+      let rank: number | undefined;
       tasks.push({
         independent: workflow.independent === true,
         locks: locksFor(workflow, job.personas),
-        rank: (previous) => taskRank(workflow, previous),
-        run: () => runOne(job, workflow, assignment, host, seen),
+        rank: (previous) => {
+          rank = taskRank(workflow, previous);
+          return rank;
+        },
+        run: async () => {
+          const start = ++started;
+          const result = await runOne(job, workflow, assignment, host, seen);
+          return rank === undefined ? result : { ...result, scheduling: { start, rank } };
+        },
       });
     }
   }

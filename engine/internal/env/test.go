@@ -195,7 +195,13 @@ func countCheckVerdict(checks []CheckResult, verdict string) int {
 }
 
 // WorkflowResult is one workflow's outcome.
+type TaskSchedule struct {
+	Start int `json:"start"`
+	Rank  int `json:"rank"`
+}
+
 type WorkflowResult struct {
+	Scheduling *TaskSchedule `json:"scheduling,omitempty"`
 	// A later comparison cannot clear a doubt about the build or outside calls.
 	cannotCompare bool
 	Workflow      string `json:"workflow"`
