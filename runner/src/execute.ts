@@ -869,11 +869,11 @@ async function attemptOnce(
         return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
       case 'fill':
         job.complete?.typed?.(action.value);
-        await page.fill(action.field, action.value);
+        await page.fill(action.field, action.value, action.formIndex);
         record(`Fill ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'fill');
         break;
       case 'check':
-        await page.check(action.field);
+        await page.check(action.field, action.formIndex);
         record(`Choose ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'check');
         break;
       case 'click':

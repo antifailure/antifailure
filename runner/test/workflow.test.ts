@@ -624,12 +624,16 @@ test('a custom validated submit uses the supplied answers for its own form', asy
     controls: ['Send application'], submits: ['Send application'],
     submitForms: { 'Send application': { index: 1, skipsValidation: true } },
     fields: [
+      { name: 'Phone', type: 'text', formIndex: 1, required: true, filled: false },
       { name: 'Resume', type: 'file', formIndex: 1, required: true, filled: false },
       { name: 'Email', type: 'email', formIndex: 1, required: true, filled: false },
     ],
   });
   const fill = await next(task, screen);
   assert.equal(fill.kind, 'fill');
-  if (fill.kind === 'fill') assert.equal(fill.value, 'a@example.test');
+  if (fill.kind === 'fill') {
+    assert.equal(fill.value, 'a@example.test');
+    assert.equal(fill.formIndex, 1);
+  }
   assert.equal((await next(task, screen, [fill])).kind, 'click');
 });

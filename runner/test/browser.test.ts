@@ -479,6 +479,8 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
         <button type="button" aria-label="Open the menu">&#9776;</button>
       </header>
       <h1>Members</h1>
+      <form><label>Email<input name="early"></label></form>
+      <form novalidate><label>Email<input name="chosen"></label></form>
       <button form="absent">Unbound</button>
       <form><button>Submit invitation</button></form>
       <a href="/invitations">Invitations</a>
@@ -495,6 +497,9 @@ test('the snapshot never offers a control nobody could press', { timeout: 120_00
     await session.page().goto(`${baseURL}/`);
     const seen = await session.snapshot();
     assert.deepEqual(seen.submits, ['Submit invitation']);
+    await session.page().fill(/^Email$/, 'a@example.test', 1);
+    const after = await session.snapshot();
+    assert.deepEqual(after.fields.map(field => field.filled), [false, true]);
     // Both halves, so a snapshot that offered nothing at all cannot pass.
     assert.ok(seen.controls.includes('Invitations'), `the visible link is missing from ${seen.controls.join(', ')}`);
     assert.ok(!seen.controls.includes('Open the menu'),

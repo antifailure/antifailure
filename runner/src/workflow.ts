@@ -69,12 +69,12 @@ export interface Workflow {
 
 /** One thing to do next. */
 export type Action = { readonly reason?: string } & (
-  | { readonly kind: 'fill'; readonly field: RegExp; readonly value: string; readonly why: string }
+  | { readonly kind: 'fill'; readonly field: RegExp; readonly formIndex?: number; readonly value: string; readonly why: string }
   /** check chooses a checkbox or a radio. Separate from `fill` because the
    *  browser refuses to type into either, and because the two are different
    *  decisions: typing an answer and agreeing to a term are not the same act
    *  even when they are the same element to a selector. */
-  | { readonly kind: 'check'; readonly field: RegExp; readonly why: string }
+  | { readonly kind: 'check'; readonly field: RegExp; readonly formIndex?: number; readonly why: string }
   | { readonly kind: 'click'; readonly control: RegExp; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
@@ -283,6 +283,7 @@ export class DeterministicPlanner implements Planner {
     const quoted = instruction?.match(/^(["'])(.+?)\1(?:\s+to\s+.+)?$/i);
     const target = quoted?.[2] ?? instruction;
     let opening: Action | undefined;
+    let formIndex: number | undefined;
     if (target && history.every(action => action.kind === 'fill' || action.kind === 'check')) {
       // Keep "to" in labels like Send to review. Only strip an explicit
       // purpose clause after trying the entire unquoted label.
@@ -300,10 +301,12 @@ export class DeterministicPlanner implements Planner {
       if (!submit) return opening;
       const form = snapshot.submitForms?.[submit];
       if (form && typeof form.index === 'number') {
-        // A draft may skip required uploads. Custom validators can still
-        // require the user's answers on a form with novalidate.
+        formIndex = form.index;
+        // For a draft, supply only explicit answers. Guessing would change
+        // the unfinished work the user asked to save.
         const fields = snapshot.fields.filter(field =>
-          field.formIndex === form.index && !(form.skipsValidation && field.type === 'file'));
+          field.formIndex === formIndex && (!form.skipsValidation ||
+            (field.type !== 'file' && answerFor(workflow, field.name) !== undefined)));
         snapshot = { ...snapshot, fields };
       } else if (!snapshot.submits.includes(submit)) {
         return opening;
@@ -328,7 +331,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
+        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
         value: answer, reason: 'workflow-answer',
         why: `${field.name} is answered by this workflow.`,
       };
@@ -350,7 +353,7 @@ export class DeterministicPlanner implements Planner {
       if (already) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
+        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
         value: rule.pick(this.#identity), reason: 'known-field',
         why: `${field.name} is empty and this workflow needs it filled.`,
       };
@@ -368,7 +371,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
-        field: anchored(field.name),
+        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
         value: this.#identity.statement, reason: 'required-field',
         why:
           `${field.name} is required and empty, and nothing here recognises what it wants. ` +
@@ -390,7 +393,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'check' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'check',
-        field: anchored(field.name),
+        field: anchored(field.name), ...(formIndex === undefined ? {} : { formIndex }),
         reason: field.type === 'radio' ? 'required-radio' : field.type.startsWith('select') ? 'required-option' : 'required-box',
         why: field.type === 'radio'
           ? `${field.name} is one option of a required choice that has not been made.`

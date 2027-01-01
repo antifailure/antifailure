@@ -242,7 +242,7 @@ export type Found = ElementHandle<HTMLElement | SVGElement>;
  * the second look can land on another one. */
 export async function findField(
   page: PWPage, wanted: RegExp, use: Use, budgetMs: number,
-  needs: { readonly enabled: boolean; readonly labelled?: boolean } = { enabled: true },
+  needs: { readonly enabled: boolean; readonly labelled?: boolean; readonly formIndex?: number | undefined } = { enabled: true },
 ): Promise<Found | string> {
   const deadline = Date.now() + budgetMs;
   let closeSince: number | undefined;
@@ -254,6 +254,7 @@ export async function findField(
 
     let best: { readonly at: number; readonly how: number } | undefined;
     read.forEach((field, at) => {
+      if (needs.formIndex !== undefined && field.formIndex !== needs.formIndex) return;
       if (!field.visible || (needs.enabled && !field.enabled) || !suits(field, use)) return;
       const how = closeness(field, wanted);
       if (how !== undefined && (!needs.labelled || how <= LOOSE_LABEL) && (best === undefined || how < best.how)) best = { at, how };
@@ -261,7 +262,7 @@ export async function findField(
 
     const late = Date.now() >= deadline;
     if (best !== undefined && read[best.at]!.behind) {
-      const drawn = await findDrawn(page, wanted, use);
+      const drawn = needs.formIndex === undefined && await findDrawn(page, wanted, use);
       if (drawn) {
         void letGo(handles);
         return drawn;
@@ -276,7 +277,7 @@ export async function findField(
       }
     } else {
       closeSince = undefined;
-      const drawn = await findDrawn(page, wanted, use);
+      const drawn = needs.formIndex === undefined && await findDrawn(page, wanted, use);
       if (drawn) {
         void letGo(handles);
         return drawn;
@@ -333,10 +334,11 @@ const FIELD_MS = 13_000;
 export async function onField<T>(
   page: PWPage, wanted: RegExp, use: Use,
   act: (field: Found, timeout: number) => Promise<T>,
+  formIndex?: number,
 ): Promise<T> {
   const deadline = Date.now() + FIELD_MS;
   for (;;) {
-    const found = await findField(page, wanted, use, Math.max(0, deadline - Date.now()));
+    const found = await findField(page, wanted, use, Math.max(0, deadline - Date.now()), { enabled: true, formIndex });
     if (typeof found === 'string') throw new Error(`Timeout ${FIELD_MS}ms exceeded: ${found}`);
     try {
       return await act(found, Math.max(1_000, deadline - Date.now()));

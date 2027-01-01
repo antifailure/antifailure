@@ -1123,15 +1123,15 @@ export class Session {
         self.#lastStatus = response ? response.status() : undefined;
         await settled(pw);
       },
-      async fill(field: RegExp, value: string) {
+      async fill(field: RegExp, value: string, formIndex?: number) {
         await onField(pw, field, 'type', async (found, timeout) => {
           // A dropdown cannot be typed into. Its answer is the option to choose,
           // matched by value or by label.
           if (await found.evaluate((el) => el.tagName) === 'SELECT') await found.selectOption(value, { timeout });
           else await found.fill(value, { timeout });
-        });
+        }, formIndex);
       },
-      async check(field: RegExp) {
+      async check(field: RegExp, formIndex?: number) {
         // A checkbox and a radio are not filled, they are chosen, and `fill`
         // on either throws. Separated here rather than branched inside `fill`
         // because the caller already knows which it wants: a planner that
@@ -1152,7 +1152,7 @@ export class Session {
           const { value, label } = values[0]!;
           if (self.#option && !self.#option(value, label, values.every((o, i) => i === 0 || o.label !== label))) throw new Error('Saved option differs.');
           await found.selectOption({ value }, { timeout });
-        });
+        }, formIndex);
       },
       async has(field: RegExp, timeoutMs: number) {
         // Whether it is there, not whether it can be typed into yet: a form
