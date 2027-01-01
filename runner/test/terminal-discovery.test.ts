@@ -44,6 +44,28 @@ test('an ignored key cannot join the bottom and top of a menu into a result', as
   checkOutcome('fail', result!.outcome);
 });
 
+test('menu replay keeps a confirmation captured before the menu returns', async () => {
+  const app = `
+    const menu = 'Reader\\n3. Next page';
+    process.stdin.setRawMode(true).once('data', () => {
+      process.stdin.pause();
+      setTimeout(() => process.stdout.write('\\x1b[2J\\x1b[HPage two'), 40);
+      setTimeout(() => process.stdout.write('\\x1b[2J\\x1b[H' + menu), 450);
+    });
+    console.log(menu);
+  `;
+  const [result] = await runTerminal({
+    requiredOpening: 'Reader\n3. Next page',
+    workflows: [{
+      name: 'Next page', screen: { rows: 24, cols: 80 }, command: process.execPath,
+      args: ['-e', app], input: ['3'], expect: ['"Page two"'], maxMs: 5000,
+    }],
+  });
+  assert.ok(result!.steps.includes('Page two'), result!.steps.join('\n'));
+  assert.equal(result!.steps.at(-1), 'Reader\n3. Next page');
+  checkOutcome('pass', result!.outcome);
+});
+
 test('terminal replay refuses changed screens and untrusted instructions', async () => {
   const app = shop(80, false);
   const saved = await discoverMenu(app);

@@ -889,9 +889,11 @@ async function driveOnAScreen(
     }
     return undefined;
   };
-  // Replay checks one response. Joining snapshots can invent a phrase
-  // from the bottom of the menu and the top of the next copy.
-  const evidence = (text: string) => requiredOpening === undefined ? [...shown, text].join('\n') : text;
+  // Check each post-key screen separately. A confirmation can disappear,
+  // and joining two snapshots can invent a phrase across their boundary.
+  const evidence = (text: string) => requiredOpening === undefined
+    ? [...shown, text].join('\n')
+    : shown.slice(1).find(frame => meetsAll(workflow.expect, frame)) ?? text;
   let judgedFor = 0;
   const lastWord = async (): Promise<LastWord> => {
     for (;;) {
