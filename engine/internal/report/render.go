@@ -391,12 +391,24 @@ func (r Run) workflowSection() string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("| Task | Result | Detail |\n| --- | --- | --- |\n")
-	sorted := append([]Workflow(nil), r.Workflows...)
+	numberedTasks := len(r.Decisions) > 0
+	if numberedTasks {
+		b.WriteString("| No. | Task | Result | Detail |\n| --- | --- | --- | --- |\n")
+	} else {
+		b.WriteString("| Task | Result | Detail |\n| --- | --- | --- |\n")
+	}
+	sorted := make([]int, len(r.Workflows))
+	for i := range sorted {
+		sorted[i] = i
+	}
 	sort.SliceStable(sorted, func(i, j int) bool {
-		return rank(sorted[i].Verdict) < rank(sorted[j].Verdict)
+		return rank(r.Workflows[sorted[i]].Verdict) < rank(r.Workflows[sorted[j]].Verdict)
 	})
-	for _, w := range sorted {
+	for _, index := range sorted {
+		w := r.Workflows[index]
+		if numberedTasks {
+			fmt.Fprintf(&b, "| %d ", index+1)
+		}
 		detail := w.Detail
 		if w.Verdict == VerdictPass && w.Cause != "opens-as-before" {
 			detail = ""
