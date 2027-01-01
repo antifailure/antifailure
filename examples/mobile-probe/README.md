@@ -64,8 +64,11 @@ which needs no developer account and no provisioning profile.
 with `d8`, aligns with `zipalign` and signs with a keystore it generates on the
 spot, so no key is committed and none has to be found.
 
-Both scripts find the toolchain rather than assuming a path, and name whatever
-is missing.
+If a build tool is missing, the script exits with an error and prints the
+path to `probe-ios-build.json` or `probe-android-build.json` in the output
+folder. The report says which tool to install. It marks setup as blocked:
+no app steps ran. The next build for that platform clears the old report.
+A compiler error still stops the build without a missing-tool report.
 
 ## Running a workflow against it
 
