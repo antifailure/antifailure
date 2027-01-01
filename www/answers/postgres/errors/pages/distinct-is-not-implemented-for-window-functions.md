@@ -49,5 +49,6 @@ FROM (SELECT *, row_number() OVER (PARTITION BY visitor ORDER BY id) = 1 AS firs
 ORDER BY id;
 ```
 
-A visitor only counts at the first visit, so nobody is counted twice. This works from the first row on. It does not work
+The counts are 1, 1, 2, 2. Ada’s visit to the about page adds nothing because this query counts visitors across all pages.
+If visitors can be null, use `WHERE first_time AND visitor IS NOT NULL` inside `FILTER` to skip anonymous visits. This works from the first row on. It does not work
 for "the last 7 days", because a visitor can be new again in each window. For that, use a subquery for each day.

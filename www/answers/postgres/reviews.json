@@ -1,0 +1,122 @@
+[
+  {
+    "slug": "add-check-constraint",
+    "question": "Did the quantity check cover old orders?",
+    "check": "Look for convalidated = true on quantity_positive.",
+    "hash": "96a340285afac250"
+  },
+  {
+    "slug": "add-column-with-default",
+    "question": "Which region did existing orders get?",
+    "check": "The first five regions are eu with the constant default.",
+    "hash": "640a7706225088e3"
+  },
+  {
+    "slug": "add-foreign-key",
+    "question": "Does each order reference a customer?",
+    "check": "Check that the parent is customers and the key is validated.",
+    "hash": "10a3f6a27f653739"
+  },
+  {
+    "slug": "add-unique-constraint",
+    "question": "Did the unique index become a constraint?",
+    "check": "The constraint names orders_reference_key as its backing index.",
+    "hash": "913832235d82f7d5"
+  },
+  {
+    "slug": "add-uuid-column",
+    "question": "Did the batch update skip any orders?",
+    "check": "Look for null public IDs, including on order zero.",
+    "hash": "357e932ea2b2e33e"
+  },
+  {
+    "slug": "change-integer-to-bigint",
+    "question": "Can I switch to the wider key?",
+    "check": "No copied ID should differ from the old one, including nulls.",
+    "hash": "fe6cd570cfb429e5"
+  },
+  {
+    "slug": "change-timestamp-to-timestamptz",
+    "question": "Did conversion change the instant of purchase?",
+    "check": "Compare order 1 with the UTC receipt even in a Berlin session.",
+    "hash": "98c12d437ffbc1df"
+  },
+  {
+    "slug": "change-varchar-length",
+    "question": "Which values exceed the new limit?",
+    "check": "Find statuses over 20 characters before shortening the column.",
+    "hash": "c4eabbf5b8a2917d"
+  },
+  {
+    "slug": "create-index",
+    "question": "Can queries use the new index?",
+    "check": "After the build, both validity and readiness should be true.",
+    "hash": "afccda9a2126530f"
+  },
+  {
+    "slug": "set-not-null",
+    "question": "Will Postgres reject a missing email?",
+    "check": "Check attnotnull, not just the number of nulls today.",
+    "hash": "cd0646b5048bd44e"
+  },
+  {
+    "slug": "errors/aggregate-function-calls-cannot-be-nested",
+    "question": "What is the average spend per customer?",
+    "check": "Sum before averaging to get 60 per customer rather than 45 per order.",
+    "hash": "f7c26a9cf493fb55"
+  },
+  {
+    "slug": "errors/aggregate-function-calls-cannot-contain-window-function-calls",
+    "question": "How far apart are purchases?",
+    "check": "Compute gaps with lag first. Ada averages 15 days and Grace has no gap.",
+    "hash": "6157689cfb40fbbc"
+  },
+  {
+    "slug": "errors/aggregate-functions-are-not-allowed-in-where",
+    "question": "Which customers spent over 50 in total?",
+    "check": "HAVING keeps Ada at 65 and Grace at 90. Filtering orders first can drop Ada.",
+    "hash": "34ee072de6d4c0f5"
+  },
+  {
+    "slug": "errors/must-appear-in-the-group-by-clause",
+    "question": "Should I group by the amount to fix a missing GROUP BY column?",
+    "check": "Grouping by amount splits customer 1 into two rows instead of one sum of 65.",
+    "hash": "1f047872c9f22073"
+  },
+  {
+    "slug": "errors/select-distinct-on-expressions-must-match",
+    "question": "How do I show the latest order per customer, newest first?",
+    "check": "Choose by customer inside, then sort by date outside to put Alan first.",
+    "hash": "8a17d0233f35449a"
+  },
+  {
+    "slug": "errors/for-select-distinct-order-by-expressions",
+    "question": "How do I sort buyers without repeating their names for each purchase?",
+    "check": "Group by customer ID and sort by the latest date. Ada appears once, before Grace.",
+    "hash": "4a21b09339e45fe4"
+  },
+  {
+    "slug": "errors/distinct-is-not-implemented-for-window-functions",
+    "question": "How many different visitors have we seen so far?",
+    "check": "Count first visits across pages to get 1, 1, 2, 2.",
+    "hash": "65a1c1d13cabc0f9"
+  },
+  {
+    "slug": "errors/in-an-aggregate-with-distinct-order-by",
+    "question": "How do I list products once in order of last sale?",
+    "check": "Take the latest date per product before joining names to get Chair, Lamp.",
+    "hash": "fff58b5788896258"
+  },
+  {
+    "slug": "errors/window-function-requires-an-over-clause",
+    "question": "Why are row numbers out of order after sorting?",
+    "check": "Order inside OVER by points and name to give Grace place 1.",
+    "hash": "123876846f741321"
+  },
+  {
+    "slug": "errors/window-functions-are-not-allowed-in-where",
+    "question": "How do I keep the two largest orders per customer?",
+    "check": "Rank first and filter outside to keep orders 3 and 1 for Ada.",
+    "hash": "41f7913fd1b0cea1"
+  }
+]

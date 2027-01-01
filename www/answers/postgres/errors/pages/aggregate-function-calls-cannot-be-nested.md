@@ -25,8 +25,7 @@ SELECT avg(spent) FROM (
 ) AS per_customer;
 ```
 
-This is not the same as the average order, although both are "an average of orders". Say in words what one row of the
-inner query stands for, and then see whether it is what you want:
+The three customers spent 180 in total, or 60 each on average. Divide by four orders instead and you get 45:
 
 ```sql works
 SELECT avg(total) FROM orders;
