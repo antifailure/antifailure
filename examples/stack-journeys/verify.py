@@ -78,6 +78,11 @@ def verify(args):
                 expected_exit = {"pass": 0, "fail": 8, "blocked": 9}[expected]
                 if trace["verdict"] != expected or trace["exit"] != expected_exit or not trace["decisions"]:
                     raise ValueError((feature, mode, trace))
+                if mode == "blind":
+                    stops = [step["why"] for step in trace["decisions"] if step["action"].endswith(": Stop branch")]
+                    branches = 2 if feature in ("bank", "appointment") else 1
+                    if stops != ["required evidence unavailable"] * branches:
+                        raise ValueError((feature, "unexpected reason for incomplete coverage", stops))
                 record = dict(engine=binary_hash, trace=trace, metrics=[metrics])
             if mode == "working":
                 baseline = record["trace"]
