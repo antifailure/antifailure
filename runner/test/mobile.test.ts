@@ -9,13 +9,14 @@
 // because the real tree did something the invented one never would have.
 
 import { test } from 'node:test';
+import { ChildProcess } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseXml, fromIOS, fromAndroid, AxSourceError } from '../src/drivers/axsource.ts';
 import { snapshotFrom, type AxNode } from '../src/drivers/ax.ts';
-import { isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName } from '../src/drivers/mobile.ts';
+import { recorderExited, isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName } from '../src/drivers/mobile.ts';
 import { judgeAll } from '../src/workflow.ts';
 import { finalJudgement } from '../src/execute.ts';
 import { driverFor, surfaces } from '../src/drivers/driver.ts';
@@ -782,4 +783,36 @@ test('a phone screen that loads into something to tap is driven, not judged', as
   } finally {
     server.close();
   }
+});
+
+test('a recorder gets twenty seconds to exit before its video is discarded', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  const child = new ChildProcess();
+  const kill = ctx.mock.method(child, 'kill', () => true);
+  const waiting = recorderExited(child);
+  ctx.mock.timers.tick(19_999);
+  assert.equal(kill.mock.callCount(), 0);
+  ctx.mock.timers.tick(1);
+  assert.equal(await waiting, false);
+  assert.deepEqual(kill.mock.calls[0]?.arguments, ['SIGKILL']);
+  child.emit('exit');
+  const normal = recorderExited(child);
+  child.emit('exit');
+  assert.equal(await normal, true);
+  assert.equal(kill.mock.callCount(), 1);
+});
+
+test('the recording index can follow a 64-bit sample box', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'af-mob-')), 'extended.mp4');
+  const header = Buffer.alloc(16);
+  header.writeUInt32BE(1);
+  header.write('mdat', 4);
+  header.writeBigUInt64BE(20n, 8);
+  writeFileSync(path, Buffer.concat([header, Buffer.alloc(4), boxes(['moov', Buffer.alloc(0)])]));
+  assert.equal(await isPlayable(path), true);
+  writeFileSync(path, header.subarray(0, 12));
+  assert.equal(await isPlayable(path), false);
+  header.writeBigUInt64BE(2n ** 63n, 8);
+  writeFileSync(path, header);
+  assert.equal(await isPlayable(path), false);
 });

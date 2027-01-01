@@ -18,13 +18,12 @@
 // disagree with the one being acted on.
 
 import { spawn, execFile } from 'node:child_process';
-import { once } from 'node:events';
-import { access, stat } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fromAndroid } from './axsource.ts';
-import { isPlayable, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
+import { recorderExited, isPlayable, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
 import type { SurfaceDriver } from './driver.ts';
 import type { AxLocation, AxNode } from './ax.ts';
 import type { Locator, WebDriverSession } from './webdriver.ts';
@@ -374,20 +373,7 @@ async function stopRecording(
     await run(adbPath(), ['-s', serial, 'shell', 'pkill', '-INT', '-f', 'screenrecord'])
       .catch(() => undefined);
 
-    if (child.exitCode === null) {
-      const exited = once(child, 'exit');
-      const graced = await Promise.race([
-        exited.then(() => true),
-        new Promise<boolean>((resolve) => {
-          const timer = setTimeout(() => resolve(false), 20_000);
-          timer.unref?.();
-        }),
-      ]);
-      if (!graced) {
-        child.kill('SIGKILL');
-        return undefined;
-      }
-    }
+    if (!await recorderExited(child)) return undefined;
     // screenrecord finishes writing the index just after it is interrupted,
     // and pulling into that window is how a truncated file is produced.
     await new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -395,8 +381,6 @@ async function stopRecording(
     await run(adbPath(), ['-s', serial, 'pull', remote, path], { timeout: 120_000 });
     await run(adbPath(), ['-s', serial, 'shell', 'rm', '-f', remote]).catch(() => undefined);
 
-    const info = await stat(path).catch(() => undefined);
-    if (!info || info.size === 0) return undefined;
     return (await isPlayable(path)) ? path : undefined;
   } catch {
     return undefined;

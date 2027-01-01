@@ -20,7 +20,9 @@ import { judgeAll, DeterministicPlanner, freshIdentity, anchored,
   type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
 import { stays, finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
+import { once } from 'node:events';
+import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { nullSink, type LiveSink } from '../live.ts';
 import { snapshotFrom, type AxLocation, type AxNode } from './ax.ts';
@@ -476,6 +478,26 @@ export function xpathLiteral(value: string): string {
   return `concat(${value.split("'").map((part) => `'${part}'`).join(`, "'", `)})`;
 }
 
+/* Both recorders must finish writing the index before the video can be used. */
+export async function recorderExited(child: ChildProcess): Promise<boolean> {
+  if (child.exitCode !== null) return true;
+  const exited = once(child, 'exit');
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const graced = await Promise.race([
+      exited.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), 20_000);
+        timer.unref?.();
+      }),
+    ]);
+    if (!graced) child.kill('SIGKILL');
+    return graced;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** isPlayable answers whether a QuickTime or MP4 file carries its index.
  *
  *  A container this shape is a sequence of boxes, each a four byte big endian
@@ -487,31 +509,30 @@ export function xpathLiteral(value: string): string {
  *  chance often enough to make a substring search answer yes about a file that
  *  cannot be played. */
 export async function isPlayable(path: string): Promise<boolean> {
-  let bytes: Buffer;
+  const file = await open(path, 'r').catch(() => undefined);
+  if (!file) return false;
   try {
-    bytes = await readFile(path);
+    const header = Buffer.alloc(16);
+    let at = 0;
+    while (true) {
+      const { bytesRead } = await file.read(header, 0, header.length, at);
+      if (bytesRead < 8) return false;
+      if (header.toString('latin1', 4, 8) === 'moov') return true;
+      let size = header.readUInt32BE(0);
+      if (size === 1) {
+        if (bytesRead < 16) return false;
+        size = Number(header.readBigUInt64BE(8));
+        if (size < 16) return false;
+      }
+      // A zero size extends to EOF, so no index follows it.
+      if (size < 8 || !Number.isSafeInteger(at + size)) return false;
+      at += size;
+    }
   } catch {
     return false;
+  } finally {
+    await file.close();
   }
-  let at = 0;
-  while (at + 8 <= bytes.length) {
-    let size = bytes.readUInt32BE(at);
-    const type = bytes.toString('latin1', at + 4, at + 8);
-    if (type === 'moov') return true;
-    if (size === 1) {
-      // A 64 bit size, for a box larger than four gigabytes.
-      if (at + 16 > bytes.length) return false;
-      const large = bytes.readBigUInt64BE(at + 8);
-      if (large < 16n) return false;
-      size = Number(large);
-    } else if (size === 0) {
-      // Extends to end of file, so there is nothing after it to find.
-      return false;
-    }
-    if (size < 8) return false;
-    at += size;
-  }
-  return false;
 }
 
 export { judgeAll, anchored };
