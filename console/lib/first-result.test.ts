@@ -61,3 +61,13 @@ test("follow queued #42 through completion, keeping #41 below it", () => {
   assert.equal(stopped.watched?.id, id);
   assert.equal(stopped.older?.run.id, old.id);
 });
+
+test("a stopped check can be retried even if the retry finishes between polls", () => {
+  const stopped = { ...run, state: "failed", proved: "0" };
+  const retry = { ...run, id: "retry" };
+  const next = setupResults([{ ...retry, state: "queued" }, stopped], stopped.id);
+  assert.equal(next.watched?.id, retry.id);
+  assert.equal(next.result, null);
+  assert.equal(setupResults([retry, stopped], stopped.id).result?.run.id, retry.id);
+  assert.equal(setupResults([run], stopped.id).result?.run.id, stopped.id);
+});

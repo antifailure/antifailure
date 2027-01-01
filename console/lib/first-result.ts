@@ -49,10 +49,15 @@ export function teamResult(runs: readonly TeamRun[]) {
 // runs.recent is newest first. Once we show progress, follow that exact run
 // even when a teammate starts another check or an older failure exists.
 export function setupResults(runs: readonly TeamRun[], watchedId: string | null) {
-  const index = watchedId ? runs.findIndex((run) => run.id === watchedId) : 0;
-  const current = runs[index];
+  let index = watchedId ? runs.findIndex((run) => run.id === watchedId) : 0;
+  let current = runs[index];
   if (!current || (!watchedId && !runIsInFlight(current.state))) {
     return { watched: null, result: teamResult(runs), older: null };
+  }
+  if (index > 0 && !runIsInFlight(current.state) && !teamResult([current])) {
+    // An interrupted attempt must not hide a retry between polls.
+    index = 0;
+    current = runs[index]!;
   }
   return {
     watched: { ...runLink(current), id: current.id, state: current.state },

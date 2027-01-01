@@ -807,7 +807,7 @@ function FirstResult({ orgId, installUrl, watching }: {
   }, [orgId, runId]);
   const finding = details.data;
   const pending = runIsInFlight(watched?.state);
-  useInterval(recent.status === "ready" && (!watched || pending) && !recent.refreshing, 15000, recent.reload);
+  useInterval(recent.status === "ready" && (!watched || !result) && !recent.refreshing, 15000, recent.reload);
 
   if (recent.status === "loading") return null;
   return (
