@@ -288,7 +288,10 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			return r.finish(s, outcome{blocked: err.Error()}, start)
 		}
 	}
-	checkpoint := r.checkpoint(s, files)
+	checkpoint := r.checkpoint(s, files, plan.DecisionRun)
+	if checkpoint != nil && plan.retain != nil {
+		plan.retain(checkpoint)
+	}
 	args := s.Args
 	var expected uint64
 	if len(args) >= 2 {
@@ -347,6 +350,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			}
 			if parent.Err() != nil {
 				interrupted++
+				frontier = append([]branch{b}, frontier...)
 				gap("journey cancelled")
 				break
 			}
@@ -365,6 +369,10 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 					gap("the adapter could not run")
 				} else {
 					gap(failure.Detail)
+				}
+				if raw.timedOut {
+					frontier = append([]branch{b}, frontier...)
+					break
 				}
 				continue
 			}
@@ -451,12 +459,44 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		res.CacheNote = fmt.Sprintf("Resumed %d recorded prefixes including completed paths. Each new copy rechecks its own prefix.", resumed)
 		res.Timeline = append([]Step{{"Resume journey", res.CacheNote}}, res.Timeline...)
 	}
-	if ctx.Err() == nil && len(frontier) == 0 {
+	if plan.retain == nil && ctx.Err() == nil && len(frontier) == 0 {
 		checkpoint.clear()
 	}
 	res.Duration = r.now().Sub(start)
-	res.Timeline = append(res.Timeline, Step{"Finish journey", fmt.Sprintf("%d completed paths, %d distinct actions, %d prefixes generated, %d started, %d interrupted, %d alternatives skipped by rules, %d pending", completed, len(distinct), generated, started, interrupted, skipped, len(frontier))})
+	res.Journey = &JourneyCounts{
+		Completed: completed, Actions: len(distinct), Generated: generated,
+		Started: started, Restored: resumed, Interrupted: interrupted,
+		Skipped: skipped, Pending: len(frontier),
+	}
+	if len(frontier) > 0 {
+		switch {
+		case started+resumed >= maxJourneyPrefixes:
+			res.Journey.Next = "Split this journey into smaller checks. It reached the total call limit."
+		case checkpoint == nil || !checkpoint.persisted:
+			res.Journey.Next = "No usable checkpoint. Check the declared inputs and local cache before starting again."
+		default:
+			res.Journey.Next = "Repeat the same command to continue on fresh copies."
+		}
+	}
+	res.Timeline = append(res.Timeline, Step{"Finish journey", res.Journey.Summary()})
 	return res
+}
+
+// JourneyCounts distinguishes terminal paths from the calls needed to reach them.
+type JourneyCounts struct {
+	Completed   int    `json:"completed"`
+	Actions     int    `json:"actions"`
+	Generated   int    `json:"generated"`
+	Started     int    `json:"started"`
+	Restored    int    `json:"restored"`
+	Interrupted int    `json:"interrupted"`
+	Skipped     int    `json:"skipped"`
+	Pending     int    `json:"pending"`
+	Next        string `json:"next,omitempty"`
+}
+
+func (c JourneyCounts) Summary() string {
+	return fmt.Sprintf("%d completed paths, %d distinct actions, %d prefixes generated, %d started, %d interrupted, %d alternatives skipped by rules, %d pending", c.Completed, c.Actions, c.Generated, c.Started, c.Interrupted, c.Skipped, c.Pending)
 }
 
 type Step struct{ Action, Why string }

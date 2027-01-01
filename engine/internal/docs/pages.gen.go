@@ -11975,6 +11975,17 @@ job into smaller checks. A finished journey clears its checkpoint.
 Use ` + "`" + `--no-cache` + "`" + ` for a fresh run. Without inputs or with cache reads off,
 every call runs again.
 
+For a project with only local journey checks, use
+` + "`" + `af test --scope app --save-decisions ../run.json` + "`" + ` to record the paths.
+Compare them with ` + "`" + `af test --scope app --replay-decisions ../run.json` + "`" + `.
+You can also use the same feature scope on both commands. With work
+pending, neither command saves a result or claims a match. Repeat the
+same command with the same file and attempt count to continue. The
+input and cache requirements above still apply. Recording and replay
+keep separate checkpoints. A changed recording starts a new comparison.
+Use ` + "`" + `-o json` + "`" + ` to see completed paths, new calls, restored prefixes,
+interruptions and pending branches for each journey under ` + "`" + `journeys` + "`" + `.
+
 The example verifier records each case and compares two more fresh runs.
 Run it again with the same directory to finish interrupted cases. Use
 ` + "`" + `--replay` + "`" + ` to compare a new build with the saved decisions. A repeated
