@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -763,6 +764,9 @@ func numberOf(v *float64) string {
 // failure, and two different lists of named checks are different scopes.
 func taskScopeLabel(scope string, names []string) string {
 	if len(names) > 0 {
+		names = slices.Clone(names)
+		slices.Sort(names)
+		names = slices.Compact(names)
 		scope += ": " + strings.Join(names, ", ")
 	}
 	if len(scope) > 400 {
