@@ -20,6 +20,18 @@ const measured = readMeasured(root);
 const built = buildPages(root);
 const none = (list) => assert.deepEqual(list, []);
 
+test("each schema guide gives readers a check and explains the result in both formats", () => {
+  for (const page of pages.filter((page) => page.compare.length)) {
+    const guide = built.find((item) => item.slug === page.slug);
+    assert.ok(guide.description.length <= 165, page.slug);
+    for (const body of [guide.main, guide.text]) {
+      const check = body.split(/^## /m).find((section) => /^.+\?\n/.test(section) && section.includes("```sql\nSELECT "));
+      assert.ok(check, `${page.slug}: missing diagnostic query`);
+      assert.match(check, /;\n```\n\n\S/, `${page.slug}: explain what the result means`);
+    }
+  }
+});
+
 test("every change was measured on every version and does what its page says", () => {
   const wrong = [];
   const used = new Set(pages.flatMap(casesOf));

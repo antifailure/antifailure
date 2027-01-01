@@ -6,7 +6,7 @@ compare: index-direct, index-concurrently
 related: add-unique-constraint, add-foreign-key, add-uuid-column
 ---
 **`CREATE INDEX` lets reads through, but every write waits until the index is built.** On 10 million rows
-writes waited {{write index-direct}}. With `CONCURRENTLY` no write waited longer than
+writes waited {{write index-direct}}. With `CONCURRENTLY` the longest write took
 {{write index-concurrently}}, and the build took {{took index-concurrently}} instead of
 {{took index-direct}}.
 
@@ -28,7 +28,7 @@ build. An index on text takes longer: the one on
 
 {{sql index-concurrently}}
 
-{{lock index-concurrently}} Reads and writes go on. Only other schema changes and `VACUUM` have to wait.
+{{lock index-concurrently}} Reads and writes go on. Another concurrent build on this table must wait.
 
 `CONCURRENTLY` reads the table twice. Before each pass and at the end it also waits for transactions that
 are already open. One forgotten session that is `idle in transaction` can therefore hold up the build for
@@ -55,15 +55,26 @@ you have to switch that off for this one:
 
 Put nothing else in that file. If a second statement fails, the first one stays done.
 
-## A build that failed leaves an index behind
+## A failed build can leave an index behind
 
 Here two rows had the same value, so the unique index could not be built:
 
 {{refused index-invalid}}
 
-The index is still there, marked as not valid. Queries do not use it, but every write still pays for it.
-`CREATE INDEX CONCURRENTLY IF NOT EXISTS` will not help, because it finds the name and does nothing.
-Drop it and start again:
+## Is the index ready to use?
+
+```sql
+SELECT indexrelid::regclass AS name, indisvalid, indisready
+FROM pg_index
+WHERE indrelid = 'orders'::regclass AND indexrelid = to_regclass('orders_reference_idx');
+```
+
+Use `orders_created_at_idx` for the timestamp example. A finished build should show two true flags.
+No row means the named index was not found on this table. During a build, a false flag can be normal.
+
+After a failure, `indisvalid = false` means queries cannot use the index. If `indisready` is true,
+writes still maintain it. `IF NOT EXISTS` skips an existing name, even when the index is invalid.
+Once the build has stopped, drop the failed index outside a transaction, fix the duplicates and retry:
 
 ```sql
 DROP INDEX CONCURRENTLY orders_reference_idx;

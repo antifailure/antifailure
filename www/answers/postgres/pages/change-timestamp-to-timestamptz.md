@@ -1,11 +1,11 @@
 ---
 title: Change timestamp to timestamptz in Postgres without a rewrite
-description: With the session in UTC the change is instant. In any other time zone, or with USING AT TIME ZONE, Postgres rewrites the table. Measured on Postgres 15 to 19.
+description: For timestamps recorded in UTC, a UTC session can avoid a rewrite. Compare the same change in Berlin and check the result against a known order.
 change: Change timestamp to timestamptz
 compare: timestamptz-utc, timestamptz-local
 related: change-integer-to-bigint, change-varchar-length, add-column-with-default
 ---
-**The time zone of your session decides whether this takes a moment or locks the table.** With the session
+**Use the UTC shortcut only if the old timestamps already mean UTC.** Both paths lock the table. With the session
 in UTC, 10 million rows took {{took timestamptz-utc}}. The same statement with the session in
 `Europe/Berlin` took {{took timestamptz-local}}, and nobody could read the table in that time.
 
@@ -53,9 +53,9 @@ when summer time ends cannot be told apart. Postgres takes the later one.
 ## An index is built again
 
 The table is left alone in a UTC session, but an index on the column is not. With one index the change
-took {{took timestamptz-indexed}}, and reads waited for it. If that is too long, drop the index first
-and [build it again](/answers/postgres/create-index) with `CONCURRENTLY`. Your queries are slower until it is
-back.
+took {{took timestamptz-indexed}}, and reads waited for it. If that is too long and the index does not
+enforce a rule, consider dropping it first and [building it again](/answers/postgres/create-index) with `CONCURRENTLY`.
+Queries that used the index may be slower until it is back.
 
 ## Check what your migration tool does
 
@@ -66,12 +66,18 @@ migration itself:
 SHOW timezone;
 ```
 
-And look at a few values before and after. If they moved by an hour or two, the session was in the wrong
-zone:
+## Did the order time move?
+
+Pick an order whose time you can verify from a receipt. Suppose order 1 was placed at 00:00:05 UTC
+on January 1, 2024. After the conversion, compare the actual instant, not the time your session displays:
 
 ```sql
-SELECT id, created_at, created_at AT TIME ZONE 'UTC' AS in_utc FROM orders ORDER BY id DESC LIMIT 5;
+SELECT created_at = timestamptz '2024-01-01 00:00:05+00' AS matches_receipt
+FROM orders WHERE id = 1;
 ```
+
+Expect `true` even in a Berlin session. If it is `false`, check the original time zone before
+converting other tables. For a region with daylight saving, check a winter and a summer receipt.
 
 ## Find out before you merge
 

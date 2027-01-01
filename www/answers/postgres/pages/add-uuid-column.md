@@ -1,5 +1,5 @@
 ---
-title: Add a uuid column to a big Postgres table without downtime
+title: Add a uuid column to a big Postgres table in batches
 description: ADD COLUMN with DEFAULT gen_random_uuid() rewrites the table and blocks reads. The seven steps that avoid it, each with its measured time on 10 million rows.
 change: Add a uuid column
 compare: add-uuid-direct, add-uuid-safe
@@ -26,10 +26,13 @@ Each row needs its own uuid, so Postgres cannot store one value for all of them,
 holds the lock until the last row is done. The disk has to have room for a second copy of the table
 and its indexes.
 
-`uuidv7()`, which is built in from Postgres 18, does not change that. It makes better keys, because new
-values sort after old ones, but the table is written again all the same.
+`uuidv7()`, which is built in from Postgres 18, does not change that. Its values sort roughly by creation
+time, but Postgres still rewrites the table.
 
 ## The steps that keep the table in use
+
+The loop assumes a nonempty table with positive integer IDs. It starts at 1 and adds 10,000 to
+each batch start. For IDs near the integer limit use wider arithmetic, or the upper bound can overflow.
 
 {{steps add-uuid-safe}}
 
@@ -45,12 +48,22 @@ your replicas are behind, and make the batches smaller or pause between them if 
 Run `VACUUM orders` afterwards so that the space can be used again.
 
 A write to a row in the current batch waits until that batch commits. The longest such wait was
-{{write add-uuid-safe}}. With smaller batches it is shorter.
+{{write add-uuid-safe}}. Try smaller batches if that wait is too long.
 
 ## If the column has to be unique
 
 Add the index as its own step after the fill, with `CREATE UNIQUE INDEX CONCURRENTLY`. See
 [Add a unique constraint](/answers/postgres/add-unique-constraint).
+
+## Did the fill miss any orders?
+
+```sql
+SELECT id FROM orders WHERE public_id IS NULL ORDER BY id LIMIT 10;
+```
+
+After step 3, expect no rows. If you see an ID of 0, for example, the loop never reached it.
+Adjust the range and fill only rows where `public_id IS NULL` so you keep IDs already shared with
+customers. Check new inserts too: an explicit null bypasses the default.
 
 ## Find out before you merge
 

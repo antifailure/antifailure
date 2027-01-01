@@ -1,12 +1,12 @@
 ---
-title: Add a column with a default in Postgres without locking the table
-description: A constant default or now() is instant on 10 million rows. A default like clock_timestamp() rewrites the whole table. Measured on Postgres 15 to 19.
+title: Add a column with a default in Postgres without a rewrite
+description: A constant default or now() skips the rewrite on 10 million rows. A default like clock_timestamp() rewrites the whole table. Measured on Postgres 15 to 19.
 change: Add a column with a default
 compare: add-column-constant, add-column-clock
 related: add-uuid-column, set-not-null, add-check-constraint
 ---
-**Adding a column with a constant default is safe on a big table.** On 10 million rows it took
-{{took add-column-constant}}. A default that gives each row its own value is not safe:
+**A constant default avoids a rewrite, not a lock.** On 10 million rows it took
+{{took add-column-constant}}. Compare that with a default that runs for each row:
 `clock_timestamp()` took {{took add-column-clock}}, and nobody could read the table in that time.
 
 {{chart add-column-constant add-column-clock}}
@@ -45,7 +45,8 @@ SELECT proname, provolatile FROM pg_proc
 WHERE proname IN ('now', 'clock_timestamp', 'random', 'gen_random_uuid', 'nextval');
 ```
 
-`v` means volatile, so the table is written again. `s` and `i` are safe.
+`v` means volatile, so the table is written again. `s` means stable and `i` means immutable.
+Check the whole expression: a volatile argument still forces a rewrite.
 
 The same happens with a `serial` or identity column and with a stored generated column, because each
 row needs its own value there as well.
@@ -71,6 +72,17 @@ waits for it, and every later query waits behind your change. Give up early and 
 SET lock_timeout = '3s';
 ALTER TABLE orders ADD COLUMN region text NOT NULL DEFAULT 'eu';
 ```
+
+## Which region did old orders get?
+
+```sql
+SELECT id, region FROM orders ORDER BY id LIMIT 5;
+```
+
+In the constant example, the first five orders should all show `eu`. If some old orders came from
+other regions, do not use that shortcut. Add the column without a default, then set the default for
+future orders and fill the old ones from their actual shipping addresses. Changing the default alone
+will not correct existing rows.
 
 ## Find out before you merge
 

@@ -1,13 +1,14 @@
 ---
-title: SET NOT NULL on a big Postgres table without blocking reads
-description: SET NOT NULL reads every row while the table is locked. A checked constraint first makes it instant. Measured on 10 million rows, Postgres 15 to 19.
+title: SET NOT NULL on a big Postgres table with a shorter lock
+description: SET NOT NULL reads every row while the table is locked. Validate a CHECK first to move the scan outside the exclusive lock. Tested on Postgres 15 to 19.
 change: Set NOT NULL on a column
 compare: not-null-direct, not-null-check-first
 related: add-check-constraint, add-column-with-default, add-uuid-column
 ---
-**`SET NOT NULL` reads the whole table, and nobody can use the table meanwhile.** On 10 million rows
-reads waited {{read not-null-direct}}. Add a `CHECK` constraint and validate it first, and the same
-change makes nobody wait.
+**Without proof that every row has a value, `SET NOT NULL` scans the table under an exclusive lock.**
+On 10 million rows reads waited {{read not-null-direct}}.
+With a validated `CHECK` constraint, the longest read
+took {{read not-null-check-first}}.
 
 {{chart not-null-direct not-null-check-first}}
 
@@ -18,7 +19,7 @@ change makes nobody wait.
 This table was in memory. A table that has to come from disk takes longer to read, and the lock is
 held for all of it.
 
-## The way that works on every version
+## Use a CHECK first on Postgres 12 and later
 
 {{steps not-null-check-first}}
 
@@ -39,7 +40,7 @@ Postgres 18 can add the `NOT NULL` itself without checking old rows:
 You end with a real `NOT NULL` column and nothing to clean up. On Postgres 17 and older the first
 statement is a syntax error.
 
-## If a row is still empty
+## If an email is still null
 
 {{refused not-null-has-nulls}}
 
@@ -50,8 +51,19 @@ them in batches:
 SELECT count(*) FROM orders WHERE email IS NULL;
 ```
 
-Make sure first that your app no longer writes empty values. If it does, new ones appear while you fill.
+First make sure your app no longer writes nulls. If it does, new ones appear while you fill.
 Step 1 above stops that for you: from then on, a write without a value is refused.
+
+## Does the column now require a value?
+
+```sql
+SELECT attnotnull FROM pg_attribute
+WHERE attrelid = 'orders'::regclass AND attname = 'email' AND NOT attisdropped;
+```
+
+After the last step, expect one row with `true`. A count of zero nulls only describes today's rows.
+If the flag is false, keep the validated check until you set `NOT NULL`. Neither rule rejects an
+empty string like `''`. Check that separately if your app needs a usable email address.
 
 ## Find out before you merge
 
