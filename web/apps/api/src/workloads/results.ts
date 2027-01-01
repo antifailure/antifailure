@@ -55,6 +55,7 @@
 // payload's numbers would produce a row that satisfies every constraint and
 // means something different from what happened.
 
+import { object as obj, text as str } from '../payload.ts'
 import { sql } from 'drizzle-orm'
 import type { Db } from '@antifailure/db'
 import type { WorkloadKind } from './bodies.ts'
@@ -548,19 +549,6 @@ export async function writeReport(
 // and a value outside one of those is a sender saying something the column
 // cannot hold rather than a number worth rounding.
 // ---------------------------------------------------------------------------
-
-function obj(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {}
-}
-
-function str(value: unknown, max: number): string | null {
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  if (trimmed.length === 0 || trimmed.length > max) return null
-  return trimmed
-}
 
 function strings(value: unknown, maxItems: number, maxLength: number): string[] {
   if (!Array.isArray(value)) return []
