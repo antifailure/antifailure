@@ -524,6 +524,10 @@ func readEntry(dir, name, repoID string, macKey []byte) (cacheEntry, entryStatus
 // and the last rename wins; there is no lock, because either winner is a true
 // record of a pass.
 func writeEntry(dir string, e cacheEntry, macKey []byte) error {
+	return storeEntry(dir, e, macKey, nil)
+}
+
+func storeEntry(dir string, e cacheEntry, macKey []byte, b *runStorage) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -531,6 +535,10 @@ func writeEntry(dir string, e cacheEntry, macKey []byte) error {
 	data, err := json.Marshal(e)
 	if err != nil {
 		return err
+	}
+	size := int64(len(data))
+	if b != nil && size > b.limit-b.used {
+		return fmt.Errorf("recording storage limit reached")
 	}
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
@@ -548,7 +556,15 @@ func writeEntry(dir string, e cacheEntry, macKey []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return privatefs.Replace(tmp.Name(), entryPath(dir, e.Name))
+	path := entryPath(dir, e.Name)
+	if err := privatefs.Replace(tmp.Name(), path); err != nil {
+		return err
+	}
+	if b != nil {
+		b.used += size - b.sizes[path]
+		b.sizes[path] = size
+	}
+	return nil
 }
 
 // forgetEntry removes a check's entry after a failure. A failure is a result the
@@ -609,6 +625,11 @@ func (r *Runner) runSpec(ctx context.Context, s Spec) Result {
 	files, err := inputFiles(r.Root, s.Inputs)
 	if err != nil {
 		return r.finish(s, outcome{blocked: err.Error()}, start)
+	}
+
+	// Files and the image digest cannot tell us whether live records still exist.
+	if s.needsServiceEvidence() {
+		return r.finish(s, r.runOne(ctx, s), start)
 	}
 
 	// A service check's image is part of its key, and the digest is only known

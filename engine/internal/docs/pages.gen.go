@@ -101,7 +101,10 @@ workflow ended as ` + "`" + `blocked` + "`" + ` or ` + "`" + `unverified` + "`" 
 The runner looks at the current page before each step. If the expected text is
 there, it can stop. It uses answers you supplied, required choices and a clear
 button named in the task before asking a model about an unclear step. It stops
-on a server error or if sending a form left the page unchanged.
+if sending a form left the page unchanged. On a server error it can follow
+a link within the app if the task names it and the link is unambiguous.
+It reports the error even if the next page works. A final page with a
+server error fails the task.
 
 On a retry the runner repeats a click only when the same page and control
 match the earlier choice. If the page changes, the runner chooses again.
@@ -5934,6 +5937,23 @@ af workload promote   <report.json> --only --persona --seed --against
 af workload compare   <baseline.json> <candidate.json>
 ` + "`" + "`" + "`" + `
 
+## Starting Tasks from the console
+
+Choose **Tasks** to run the same checks as ` + "`" + `af test` + "`" + `. By default, the changed
+files decide what to test. If the engine cannot read or classify the change,
+or finds no changed files, it tests the whole app and explains why.
+You can choose **Whole app** directly or pick a feature such as ` + "`" + `profile` + "`" + ` to include both ` + "`" + `profile` + "`" + ` and ` + "`" + `profile-save` + "`" + `.
+You can also name individual tasks or checks. **Overall checks** shows the
+scope and why the engine chose the work. A browser pass does not cancel a
+failed database check.
+
+The console sends ` + "`" + `agents` + "`" + ` without a run ID. An empty selection means
+` + "`" + `--scope change` + "`" + `. The other selections are ` + "`" + `scope:app` + "`" + `, ` + "`" + `scope:feature:NAME` + "`" + `,
+or a list of names separated by commas. The result file includes the command
+to repeat the run, its limits and a bounded list of decisions. Saved and
+scheduled runs with a run ID keep their workload settings. Pull requests
+still run the full ` + "`" + `af ci` + "`" + ` check.
+
 ## Five kinds, and they stay separate
 
 | Kind | Runs through | Measures |
@@ -5994,7 +6014,7 @@ when, the command this kind runs has no flag for it.
 | ` + "`" + `--duration` + "`" + ` | yes | refused | refused | refused | yes |
 | ` + "`" + `--scale` + "`" + ` | yes | refused | refused | refused | refused |
 | ` + "`" + `--seed` + "`" + ` | yes, a number | yes, a number | refused | yes, free text | yes, a number |
-| ` + "`" + `--concurrency` + "`" + ` | refused | yes | accepted, with no effect yet | refused | yes, as a client count |
+| ` + "`" + `--concurrency` + "`" + ` | refused | yes | limits parallel tasks for console Tasks | refused | yes, as a client count |
 
 An empty selection is refused for ` + "`" + `http_scenario` + "`" + ` and ` + "`" + `exploration` + "`" + `, because
 those commands would then run everything the manifest declares, and a manifest
@@ -11880,11 +11900,113 @@ than that is a job, not a check.
 Related: [terminal workflows](/docs/guides/terminal), [GitHub](/docs/guides/github),
 [the manifest reference](/docs/reference/manifest), [the CLI reference](/docs/reference/cli).
 
+## Move a test and repeat a failure
+
+Leave ordinary tests alone if all you need is their exit status. To let
+the engine choose a next step and compare what happened, use a small
+program called an adapter. Adding a flag to a test command is not enough.
+For a project with only checks, every **selected** check must be a local
+journey to save or replay decisions. Use ` + "`" + `--scope feature:profile` + "`" + ` to
+record ` + "`" + `profile-save` + "`" + ` while keeping an ordinary command named ` + "`" + `profiles` + "`" + `.
+That command stays out of the run. A command named ` + "`" + `profile-format` + "`" + `
+belongs to the feature and must also be a journey. App and change scope
+require all checks to be journeys.
+
+Try this from the repository root on Linux with Python 3.10 or later
+and the repository's Go toolchain. Use only trusted code and invented
+data. The commands run directly on your machine, not in a container.
+
+` + "`" + "`" + "`" + `sh
+work=$(mktemp -d)
+go build -o "$work/af" ./engine/cmd/af
+mkdir "$work/first"
+for file in test_verify.py verify.py adapter.py settings.json; do
+    cp "examples/stack-journeys/$file" "$work/first/"
+done
+cd "$work/first"
+python3 -m unittest test_verify
+` + "`" + "`" + "`" + `
+
+Save this as ` + "`" + `compare.py` + "`" + `. The first call offers one action. When the
+engine chooses it, run the existing test and return both observations.
+An assertion failure is evidence. A skipped test or setup error is not.
+Keep the test output off standard output, which carries only the JSON.
+
+` + "`" + "`" + "`" + `python
+import json
+import sys
+import unittest
+
+steps = [{"facts": ["synthetic", "ready"], "offers": ["option-1"]}]
+if sys.argv[2:] == ["option-1"]:
+    suite = unittest.defaultTestLoader.loadTestsFromName("test_verify")
+    result = unittest.TextTestRunner().run(suite)
+    if not result.testsRun or result.errors or result.skipped:
+        fact, verdict = "unavailable", "blocked"
+    elif result.wasSuccessful():
+        fact, verdict = "consistent", "pass"
+    else:
+        fact, verdict = "inconsistent", "fail"
+    steps.append({"facts": [fact], "verdict": verdict})
+print(json.dumps(steps))
+` + "`" + "`" + "`" + `
+
+Save this as ` + "`" + `antifailure.yaml` + "`" + `. The second check uses the example's
+profile adapter. It simulates a success message and reads back the
+saved setting from SQLite. It does not open a browser.
+
+` + "`" + "`" + "`" + `yaml
+version: 1
+name: local-example
+checks:
+  - name: reports-compare
+    command: python3
+    args: [compare.py, --af-journey-v1]
+    inputs: [compare.py, test_verify.py, verify.py]
+  - name: profile-save
+    command: python3
+    args: [adapter.py, profile, --af-journey-v1]
+    inputs: [adapter.py, settings.json]
+` + "`" + "`" + "`" + `
+
+Run ` + "`" + `../af test --scope feature:reports` + "`" + ` for the existing test and
+` + "`" + `../af test --scope app` + "`" + ` for both. Both checks should pass. The app run
+also lists work it could not do outside Git. It cannot tell you whether
+to merge. In a Git checkout,
+` + "`" + `../af test` + "`" + ` uses the change to decide where to start. A feature selects
+an exact name or names starting with that name and a dash.
+
+Now make the app say it saved the setting without writing the row.
+Copy only the source and settings, not the cache. Run these commands
+one at a time. **Both test commands should exit 8.** The first saves a
+failure. The second should say ` + "`" + `Path matches` + "`" + ` and ` + "`" + `Path result: fail` + "`" + `.
+
+` + "`" + "`" + "`" + `sh
+printf '%s\n' '{"persist":false,"observable":true}' > settings.json
+mkdir ../second
+cp *.py settings.json antifailure.yaml ../second/
+../af test --scope feature:profile --save-decisions ../run.json --save-journey ../path.json
+cd ../second
+../af test --scope feature:profile --replay-journey ../path.json
+` + "`" + "`" + "`" + `
+
+To compare the whole selected run instead, use
+` + "`" + `../af test --scope feature:profile --replay-decisions ../run.json` + "`" + `.
+To see why it failed, run ` + "`" + `../af test --scope feature:profile` + "`" + `.
+When the row exists, the engine checks its history. When it is missing,
+the engine reloads the profile. Set ` + "`" + `observable` + "`" + ` to ` + "`" + `false` + "`" + ` and repeat
+the last command. The check now reports blocked (exit 9) because it
+cannot read the row.
+
+Keep both files outside the project. Start with new filenames for a
+new recording. A matching failure is not a fix.
+
 ## Follow a change through several checks
 
 A check can offer the engine a choice after each action. Try the example
 in ` + "`" + `examples/stack-journeys` + "`" + ` with Python 3.10 or later and a build of this
-branch. From the repository root on Linux, run
+branch. The verifier also needs GNU time at ` + "`" + `/usr/bin/time` + "`" + `.
+From the repository root on Linux, run
 
 ` + "`" + "`" + "`" + `bash
 go build -o /tmp/af ./engine/cmd/af
@@ -11917,6 +12039,20 @@ declared journeys in order. An unrelated file in the same directory can
 produce the same plan. The engine needs a task or a check to submit an order.
 It cannot infer a checkout from a deadline alone.
 App scope uses manifest order. Feature scope selects the named group.
+
+On a fresh local copy, a successful visitor task can lead to more reads.
+For example, a task starts at ` + "`" + `/guide` + "`" + ` and asks for Maps or Places. The
+visitor opens Maps. The same menu also shows a Trails link to
+` + "`" + `/guide/trails` + "`" + `. If ` + "`" + `load.safe_routes` + "`" + ` includes ` + "`" + `GET /guide/*` + "`" + `, the engine
+can check Trails without a step naming it. The default permission for the
+whole app does not allow that extra choice. Unsafe routes still take priority.
+
+An explorer or edge case personality tries newly discovered views first.
+Other visitors try the views named in the task first. They take turns
+within a shared limit of eight extra reads and three seconds. These reads
+send no cookies and follow no redirects. A successful HTML reply can
+offer one more level of links. A server error stops that branch and appears
+in the task's results. These reads do not repeat the task or submit forms.
 
 A check inside a running service can inspect the results of browser tasks.
 For example, name the check ` + "`" + `order-receipt` + "`" + ` and the expected write
@@ -11951,6 +12087,16 @@ For the allowed words and selection rules see ` + "`" + `engine/internal/check/j
 A run stops after 64 calls per check or at its timeout. The timeline
 counts completed paths separately from the calls that built them.
 
+When more than 64 branches are waiting, the engine follows the first
+allowed action for up to eight calls in a row, counting the current call.
+If the path still has work, the engine pauses it. It takes turns between
+the oldest paused path and a fresh branch, favoring first actions that
+have had fewer turns. Other branches stay pending. A run can still reach
+its limit before every first action gets a finished path.
+The pending count is not a count of all possible endings. After upgrading,
+start a new recording because the order can change and older checkpoints
+will not be used.
+
 To resume a local host check, list its adapter, settings and synthetic
 data in ` + "`" + `inputs` + "`" + `. For example, use ` + "`" + `inputs: [adapter.py, settings.json]` + "`" + `
 for the queue. After an interruption, repeat the same command in the
@@ -11971,6 +12117,119 @@ the engine stops with any remaining work marked unexplored. Split a larger
 job into smaller checks. A finished journey clears its checkpoint.
 Use ` + "`" + `--no-cache` + "`" + ` for a fresh run. Without inputs or with cache reads off,
 every call runs again.
+
+For a project with only local journey checks, use
+` + "`" + `af test --scope app --save-decisions ../run.json` + "`" + ` to record the paths.
+Compare them with ` + "`" + `af test --scope app --replay-decisions ../run.json` + "`" + `.
+You can also use the same feature scope on both commands. With work
+pending, neither command saves a result or claims a match. Repeat the
+same command with the same file and attempt count to continue. The
+input and cache requirements above still apply. Recording and replay
+keep separate checkpoints. A changed recording starts a new comparison.
+Use ` + "`" + `-o json` + "`" + ` to see completed paths, new calls, restored prefixes,
+interruptions and pending branches for each journey under ` + "`" + `journeys` + "`" + `.
+
+At the 256 call stop, a recording of one local journey can show a split
+ID and a part count. Nothing starts automatically. Add
+` + "`" + `--journey-part ID:1` + "`" + ` to the same recording command to run part one.
+Use numbers from one to the part count, in any order. Each part owns up
+to 64 waiting branches and their descendants. Repeat its command to
+continue. Each part stops at 64 new calls per invocation and 256 total.
+If a part hits that stop with branches waiting, use the two IDs it
+prints. For example, ` + "`" + `--journey-part ID:1/SECOND_ID:2` + "`" + ` selects the
+second group inside part one. Both stops must match. The engine reads
+saved steps but runs only the selected group. The same call limits apply.
+There is no third split. Narrow the check by hand if this group stops at
+256 calls or a path needs more than 256 steps including the root.
+
+Each selected group inside a part keeps one call marker, one status
+record and up to 4 MiB of saved prefix data before JSON wrapping.
+The original local recording and all its groups share 64 MiB for saved
+data. Before starting each new call, the engine checks for space for a
+second copy of the current checkpoint plus 3 MiB for new evidence and
+status records. The old copy stays until its replacement is ready.
+This can stop a recording before it fills the allowance. The report
+shows the bytes used and branches still waiting. It never deletes a
+sibling to make room. Try another group with a smaller checkpoint or
+narrow the check in a separate recording. Repeating the command clears
+unfinished temporary writes in that recording's private directory.
+Older recordings in a shared directory count all files there instead.
+
+If a call starts but its result is missing, the engine refuses to repeat it. Check the
+copy and storage before starting a separate recording. Other groups
+can still run.
+
+Keep the same local cache and declared inputs. Do not run the same part
+twice at once. A new call checks its earlier steps on a fresh copy. A
+difference stops that part. The report separates the original stop,
+the selected part and earlier part failures. Even the last part returns
+a nonzero status. Parts never save or compare a full recording.
+
+To reproduce one completed path while other branches are still pending,
+select one local journey check. Add a second, new file to the recording
+command. Use the same full recording path to pick up an existing checkpoint.
+
+` + "`" + "`" + "`" + `sh
+record=$(mktemp -d)
+/tmp/af test --scope feature:profile --save-decisions "$record/run.json" --save-journey "$record/path.json"
+/tmp/af test --scope feature:profile --replay-journey "$record/path.json"
+` + "`" + "`" + "`" + `
+
+The first command saves the first completed failure, or the first completed
+pass if no path failed. Add ` + "`" + `--journey-number 3` + "`" + ` to choose the third ending
+instead. The selected path must fit in 64 calls, including the root.
+An interrupted command or a blocked path does not count. Pending
+work still prevents a full recording and a successful exit.
+
+The second command starts at the root (step 0) and follows only that path
+on fresh copies. It stops at the first changed observation. A matching
+failure still exits 8. This checks one path, not the whole app, and neither
+uses nor changes the checkpoint. Use only trusted local adapters with
+synthetic data. The file contains action names, fingerprints and the path
+result, not the adapter command or its output.
+
+A copied web task can also save one path. Select one local web workflow,
+one service journey and all its PostgreSQL delivery checks on the same
+service. Block or mock outside calls. Use app scope or a named feature.
+The default change scope requires a manifest at the Git root and a change
+owned entirely by that service, with no other required checks. Keep the
+same baseline and working tree, and save both files outside the repository.
+
+The recording first runs the full selection. It then repeats the chosen
+ending on a fresh copy to check its own browser actions, saved data and
+delivery results. A replay of the path runs only that choice. A replay of
+the full decisions still checks the other choices. Missing evidence prevents
+confirmation. The stored recipient check covers local records only.
+
+To require two simultaneous PostgreSQL writers, use a local host adapter
+with two permitted actors and end its arguments with
+` + "`" + `--af-require-overlap --af-journey-v1` + "`" + `. Set ` + "`" + `AF_OVERLAP_PGDIR` + "`" + ` to the
+absolute path of a private socket directory on the isolated copy. The
+observer runs ` + "`" + `psql` + "`" + ` as ` + "`" + `af_observer` + "`" + ` on port 5432 in the ` + "`" + `postgres` + "`" + `
+database. It needs permission to see both sessions and their locks.
+Set each writer's ` + "`" + `application_name` + "`" + ` to ` + "`" + `AF_OVERLAP_TAG` + "`" + ` followed by a
+hyphen and the actor number. At the write barrier, connect once to the
+Unix socket at ` + "`" + `AF_OVERLAP_PROBE` + "`" + ` and wait for it to close before committing.
+Repeat this on each call with both turns, including inspection.
+
+The observer checks distinct transactions holding write locks on the same
+table. A row conflict needs separate evidence. A serial sample or missing
+proof blocks confirmation, even when the replies match. A confirmed double
+booking still fails. Single path replay samples again on the selected path.
+
+For a browser task followed by a service journey, both commands start
+a fresh app and database. With cache reads on, a passing browser task
+and verified expected writes can establish the same starting point.
+The service image, browser events and earlier checks must match. Each
+saved call runs again in order on this copy. The engine checks each
+observation before continuing. A difference stops the journey.
+Only use this with isolated services. The engine can check reported
+effects, not changes the adapter leaves out.
+
+For example, after 64 calls with nine left, ` + "`" + `rebuilt` + "`" + ` counts the 64
+verified calls and ` + "`" + `started` + "`" + ` counts the nine new ones. A completed path
+counts once, even if it ran on both copies. This does not resume an
+outbox inspection or an unverified browser task.
 
 The example verifier records each case and compares two more fresh runs.
 Run it again with the same directory to finish interrupted cases. Use
@@ -11994,6 +12253,21 @@ before offering both actions. A value of 1 tries a retry first and 2 tries
 waiting first. The engine keeps the other choice for comparison. A timeout
 alone does not establish that the payment is still pending. Without both
 facts the default order is retry, then wait.
+
+A synthetic adapter can let the engine generate the choices instead. Start
+with the ` + "`" + `synthetic` + "`" + ` fact and report a delayed service reply like this
+after the first action, with no offers or verdict:
+
+` + "`" + "`" + "`" + `json
+{"facts":["unavailable","pending","simulate-pending"],
+ "state":{"actor":1,"goal":2,"pending":1,"permission":1,"personality":2}}
+` + "`" + "`" + "`" + `
+
+Use positive numbers for the actor, goal and pending count. Permission 0
+allows only waiting. Permission 1 allows both outcomes, in the order set
+by personality 1 or 2 above. The adapter must simulate both outcomes
+locally, never send a real request. If the same actor and goal reach this
+delay again on one path, the engine stops that path as incomplete.
 
 For a queue with two distinct events, put ` + "`" + `--af-expect-once=2` + "`" + ` immediately
 before ` + "`" + `--af-journey-v1` + "`" + ` in the check arguments. The engine consumes this
@@ -12067,6 +12341,39 @@ adds a second item for the same order. The engine runs the declared
 service checks in order, so the receipt check can finish recovery before
 the delivery check starts.
 
+For a service check that expects exit code 0, add ` + "`" + `--af-evidence-v1` + "`" + `
+as the last argument only if the checker accepts it. Return 0 for a
+confirmed match, 1 for a confirmed mismatch such as a missing order,
+and 2 when the records cannot be read. The last case blocks the check.
+Use separate checks for presence, uniqueness and contents to tell which
+effect changed. A terminal or native app can show the same receipt in
+every case. Its outside calls remain unobserved.
+
+A local PostgreSQL project can record direct worker checks on their own.
+Select only service checks that follow the outbox or notification view.
+Browser decision recording uses the local planner by default. To let a
+configured model choose one opening link for the capacity task, set this
+on both the save and replay commands:
+
+` + "`" + "`" + "`" + `sh
+export AF_DECISION_LINKS='{"capacity":[{"name":"View seats","path":"/seats"}]}'
+` + "`" + "`" + "`" + `
+
+Use a plain link on the same origin and leave the model cassette unset.
+Recording sends the task description and eligible link names to the
+model. Replay checks the saved fingerprint against the current approvals
+and page without calling the model. Missing or ambiguous links block the
+click. The runner checks the result immediately after that one click.
+Use a separate workflow for a form or a longer sequence.
+
+A named feature excludes unrelated checks. When its tasks or service
+checks use a PostgreSQL copy, the engine rehearses all migrations it
+finds for that database. Features share the schema, so the engine cannot
+assign individual migration files to a feature. Host-only checks skip
+this step. A required rehearsal that is disabled or incomplete leaves
+the comparison unverified. Change and app recordings also compare the
+selected migration rehearsal.
+
 For a local Docker PostgreSQL copy, end a service check's arguments with
 ` + "`" + `--af-follow-outbox --af-journey-v1` + "`" + `. Expose a view named
 ` + "`" + `public.af_delivery_state` + "`" + ` with exactly one source row. Return a stable
@@ -12080,14 +12387,47 @@ without another delivery. One delivery is required. A different source,
 missing delivery or duplicate fails. An unreadable or ambiguous source,
 stalled queue or remaining work after 64 actions blocks the check.
 
+A worker that starts and exits with an error fails the check. The engine
+reads the view once more to capture any delivery the worker committed.
+A command that cannot start blocks the check.
+
+After an interruption, running ` + "`" + `af test --only order-delivery` + "`" + ` again on
+the same copy starts a new inspection. It can pass if the worker already
+committed the notification. The view cannot recover the earlier exit
+status. Running ` + "`" + `af test --scope app` + "`" + ` again can submit the order a second
+time. Neither command resumes a checkpointed journey.
+
 The decision file stores counts and fingerprints of the slot and the
 PostgreSQL view definitions. Replay follows nested views recorded in
 the PostgreSQL catalog and compares their definitions even when counts
 match. Changes inside functions can escape this comparison. Replay
-rebuilds the copy and repeats the decisions. A global count can hide delivery to the wrong recipient. Count only
+rebuilds the copy and repeats the decisions. Counts alone cannot prove who received a delivery.
+A global count can hide delivery to the wrong recipient. Count only
 records for the selected order. The view defines which
 queue and consumer the engine observes. Separate Redis probes have no
 implicit link to browser orders.
+
+To check a stored notification as well as the counts, replace
+` + "`" + `--af-follow-outbox` + "`" + ` with ` + "`" + `--af-follow-notification` + "`" + `. Use a disposable
+copy with one synthetic order and a notification table dedicated to that
+order. Keep the same queue view and worker. The engine also reads two
+ordinary PostgreSQL tables without row security or inheritance:
+
+- ` + "`" + `public.orders(id, recipient)` + "`" + ` holds the source order.
+- ` + "`" + `public.notifications(id, recipient)` + "`" + ` holds the notifications. Here
+  ` + "`" + `id` + "`" + ` is the order slot in both tables. Use a nonempty synthetic text
+  key for each recipient.
+
+The engine reads the intended recipient before calling the worker.
+It checks the entire destination table, so a row for another order
+cannot disappear behind a filter. A wrong order or recipient fails
+even if the view reports one delivery. Missing keys or unreadable tables
+block verification. Count checks still work without these tables.
+
+Replay compares the result of the match, not the recipient keys.
+If both keys change together between runs, replay cannot tell.
+The project writes both tables. The engine checks their stored rows
+directly, not whether a message reached an outside provider or inbox.
 
 Browser discovery records observed outcomes for comparison. A matching
 screen and a verified order write can still hide a lost or repeated
@@ -17964,13 +18304,9 @@ Antifailure drives the program you name. It does not give it a shell, so
 ` + "`" + `args` + "`" + ` are passed as written and nothing in them is expanded, and a pipeline or
 a redirection belongs in a script you name as the ` + "`" + `command` + "`" + `.
 
-Android is declared in the surface abstraction and is not built. A manifest may
-still name it, in a ` + "`" + `workflows` + "`" + ` entry's
-[` + "`" + `surface` + "`" + `](/docs/guides/workflows): it is refused by name, against the
-surfaces this build does carry, rather than returning a green verdict that
-tested nothing. [Desktop](/docs/guides/desktop) and iOS are built and
-driveable, so naming either one runs it; a desktop workflow also needs a
-` + "`" + `desktop` + "`" + ` block saying which application it is driven in.
+For an Android or iOS app, use a [workflow](/docs/guides/workflows) with a
+` + "`" + `mobile` + "`" + ` block at the top of the manifest. For a [desktop app](/docs/guides/desktop),
+use a ` + "`" + `desktop` + "`" + ` block instead.
 `,
 	"guides/webhooks.md": `---
 title: Webhooks
@@ -18221,6 +18557,130 @@ When a feature runs tasks, all rules about rows that must never exist still
 apply. Name rules about writes you expect with the same prefix, such as
 ` + "`" + `profile-saved` + "`" + `. The run checks for that write but does not ask why the
 calendar stayed empty.
+
+## Repeat a run on a new copy
+
+Use a trusted local test app with invented data. Save the file outside the
+checkout, then use the same scope and attempt count on the code you want to compare:
+
+` + "`" + "`" + "`" + `sh
+af test --scope feature:profile --save-decisions ../profile.json
+af test --scope feature:profile --replay-decisions ../profile.json
+` + "`" + "`" + "`" + `
+
+For expected writes, replay compares fingerprints of the rule and the
+rows it selects before the task and after the checks settle. The first
+successful observation still satisfies the rule. A temporary write that
+disappears before the final query can therefore pass without leaving a
+row to compare. The recording omits SQL and cell values. Include the
+columns you need to compare. Above 20,000 rows a sample gives only a
+count and replay reports an incomplete comparison. A different row can satisfy the rule and still differ on replay.
+An older recording can prompt you to save again after the task has
+already written data.
+
+Decision save and replay run one task at a time. Parallel runs can
+start tasks in a different order when two tasks need the same user.
+Whichever session closes first frees its user for another task. The
+returned results keep their planned order, so use the recorded start
+positions to inspect a parallel run. Replay cannot reproduce that
+schedule.
+
+For a named opening action such as ` + "`" + `Press Choose pickup.` + "`" + `, a missing or
+ambiguous label blocks the task before submission. For a visible submit
+button, replay compares a fingerprint of the declared form method and
+destination before clicking, including button overrides. The copy's
+local address can change. Older recordings without this information can
+stop at that click and need a fresh recording. A script can choose a
+different destination at runtime. In that case the first evidence may
+be a reply after the request has already reached the copy.
+
+The local timeline numbers forms in page order. Replay checks which form
+owns a field before filling it. A stable, unique form ID lets that form move
+on the page. For missing, repeated or apparently generated IDs such as a
+UUID, replay uses the form position. Reordering those forms can require
+a fresh recording. Record again to check form ownership and submitted
+fields if your saved decisions predate these checks. Without a saved
+owner, replay stops before filling the field. A recording with field
+owners but no follow-up evidence can reach the server and submit the
+form before replay asks for a fresh save. An explicit empty list records
+zero follow-ups, so a new check counts as a difference. Use a fresh
+copy for each comparison.
+
+For URL-encoded POST requests up to 65,536 characters, the reply comparison
+includes which fields were empty in submission order. This can reveal a
+script clearing a field before submission. It cannot distinguish two
+different nonempty answers or check the contents of a file upload.
+Use a separate check for the saved result.
+
+Each command starts and removes its own copy. Use ` + "`" + `--scope app` + "`" + ` for all web
+tasks, or ` + "`" + `--scope change` + "`" + ` to give affected tasks priority. The file cannot
+supply commands or answers. The runner chooses again and stops before taking
+a different browser action. A difference exits with code 8. A match means
+the decisions and results repeated, not that the app passed.
+
+If your app has exploration goals and no written tasks, use the same commands
+with ` + "`" + `--scope app` + "`" + `. The runner compares the goal, seed, actions, replies and
+fingerprints of the visible screens. Changing a receipt can change the
+comparison even when both requests return 200. A matching or changed screen
+leaves the goal ` + "`" + `unverified` + "`" + `. Only a task with an explicit expectation can
+prove the receipt was wrong. Changing dates or other live text can also
+change a screen. Keep the file private. Someone who knows the rest of a
+screen could guess a short value by comparing fingerprints.
+
+Chromium can go back and try another choice. It can also stop as soon as
+the goal words appear. By default each platform goal allows one input. If Pickup and Delivery both matter, give each its own
+goal and expectation. A matching replay covers only the choices tried.
+
+For two choices in one desktop or phone session, omit ` + "`" + `control` + "`" + ` and
+name the buttons in order, as in “Review basket then Finalize purchase.”
+Separate tasks start separate sessions. In a terminal, use ` + "`" + `follow_controls` + "`" + ` to allow
+more menu labels after ` + "`" + `control` + "`" + `, or list fixed keys in ` + "`" + `input` + "`" + `. A runner that recognises Confirm may miss another unnamed
+choice. A receipt can already be visible before any action. A browser
+POST shows a request. A service check can read a file that records the
+order. A database rule checks the selected rows directly. Calls from a
+native app remain unobserved even when a separate check verifies a result.
+A test that forwards a tap to a service shows what the service received.
+With the default warning policy, a missing row can leave the command
+with exit code zero. Set ` + "`" + `policy.must_happen: fail` + "`" + ` to fail the run when
+a successful query confirms the row is missing. If the query cannot run,
+the report marks the check as unavailable.
+
+An advisory ` + "`" + `af explore` + "`" + ` command can exit zero with a blocked goal.
+Check each goal's result and whether it was reached. A plain ` + "`" + `af test` + "`" + `
+without decision flags needs a written task for a browser verdict.
+
+After a task sends a write and receives a reply, the browser stops automatic
+attempts on failure. A timeout can arrive after the write took effect. Use
+an explicit recovery step to try again.
+
+In version 2, ` + "`" + `observedBrowser` + "`" + ` gives the callback order. For comparison,
+` + "`" + `browser` + "`" + ` sorts only adjacent GET replies from requests that started before
+the first reply in their group. Redirects, writes and choices end a group.
+If a version 1 file has consecutive replies, save a new baseline on the
+original checkout. The old file lost their order. Single replies still work.
+A changed reply can stop further actions. The runner can still judge the
+current screen. Read the app result separately from the first difference.
+
+The file compares actions and reasons, request methods and response codes,
+task results, database rules and service checks. It uses fingerprints for
+names and paths. It does not store page text, form answers, response bodies
+or rows. Add a rule for each write you need to verify. A change to a value
+that no rule or check tests can go unnoticed.
+
+Use local Docker, no database or a new local PostgreSQL database, users with
+` + "`" + `login: none` + "`" + `, and block outgoing calls by default. Only blocked or mocked
+services are supported. Run checks inside services, not on the host. The
+limit is 32 web tasks, 64 steps per attempt, two attempts and five minutes
+for the run. Tasks run one at a time without a model or browser recording.
+
+## Follow a change without a screen
+
+Suppose a queue worker reads a setting in ` + "`" + `infra/broker.tf` + "`" + `. List that file in
+the worker check's ` + "`" + `inputs` + "`" + ` and name the worker in ` + "`" + `service` + "`" + `. If a sender depends
+on the worker through ` + "`" + `depends_on` + "`" + `, changing the setting makes the default
+` + "`" + `af test` + "`" + ` run both commands without reusing saved passes. This works even
+when the sender's own files have not changed. The commands keep their order.
+Antifailure does not apply the Terraform plan.
 
 ## Follow a result
 
@@ -25143,9 +25603,15 @@ af test --only checkout --headed
 | ` + "`" + `--ci` + "`" + ` | ` + "`" + `false` + "`" + ` | Run in CI mode, which always uses a new database. |
 | ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `0` + "`" + ` | The most tasks marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count. |
 | ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser window. |
+| ` + "`" + `--journey-number` + "`" + ` | ` + "`" + `0` + "`" + ` | Choose a completed path by number, starting at 1, with --save-journey. |
+| ` + "`" + `--journey-part` + "`" + ` | - | Continue one group of waiting paths with ID:NUMBER from a stopped local recording. |
 | ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed. |
 | ` + "`" + `--only` + "`" + ` | - | Run only these tasks, by name. |
+| ` + "`" + `--replay-decisions` + "`" + ` | - | Compare the same scope on a new local copy with a saved decision file. |
+| ` + "`" + `--replay-journey` + "`" + ` | - | Compare one completed path on fresh copies without continuing the full run. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
+| ` + "`" + `--save-decisions` + "`" + ` | - | Save web tasks and data checks from a disposable local copy to a new file. |
+| ` + "`" + `--save-journey` + "`" + ` | - | Alongside --save-decisions, save one completed path to a separate file, preferring a failure. |
 | ` + "`" + `--scope` + "`" + ` | ` + "`" + `change` + "`" + ` | Check the change, the whole app (app), or a group of tasks and checks (feature:NAME). |
 
 ### ` + "`" + `af token` + "`" + `
@@ -29593,6 +30059,86 @@ A service receives what it declares and nothing else. The engine's own
 environment is not passed through, or a preview would inherit whatever is
 exported on the laptop that started it.
 
+## Select one visible control
+
+Use ` + "`" + `control` + "`" + ` in a desktop or mobile entry under ` + "`" + `workflows` + "`" + `, or in
+` + "`" + `terminal_workflows` + "`" + ` for a numbered menu. Name each choice separately
+so you can run it with ` + "`" + `--only` + "`" + `. Each task starts a fresh launch.
+
+If you used ` + "`" + `platform_goals` + "`" + `, move each entry to the corresponding list
+above and add a description. Keep the control and every existing check.
+For a terminal menu, keep the command and arguments and omit the surface.
+An advisory menu now needs an ` + "`" + `expect` + "`" + ` result. Save fresh decisions after
+adding that check.
+
+` + "`" + "`" + "`" + `yaml
+terminal_workflows:
+  - name: reader-contents
+    description: Open the book and check the chapter list.
+    command: ./reader
+    control: Contents
+    expect: ['"Chapter list"']
+` + "`" + "`" + "`" + `
+
+A terminal task requires a command and an expectation. Omit ` + "`" + `input` + "`" + `.
+The driver reads the numbered menu on a fresh screen and sends the
+single digit beside the approved label. For example, it sends 3 for
+` + "`" + `3. Contents` + "`" + `. Repeated keys or a missing or ambiguous label prevent
+selection. If the opening screen shows text listed in ` + "`" + `never` + "`" + `, the
+check fails before sending a menu key. Without further permission, the driver sends no more keys.
+
+To follow menus in the same process, add ` + "`" + `follow_controls: [Index, History]` + "`" + `
+beside ` + "`" + `control: Contents` + "`" + `. This is a set of permitted labels, not a script.
+If the next screen offers History and the one after that offers Index,
+the driver follows them in that order, using the digit on each new screen.
+It stops when the expected text appears or a forbidden message appears.
+It blocks rather than guessing if a menu offers no permitted label,
+more than one, or repeated digits. Each label may be used once, with
+at most 32 further choices within the task budget. Use ` + "`" + `input` + "`" + ` instead
+for a fixed sequence of keys.
+
+Use a local emulator and Appium for an Android run.
+
+For ` + "`" + `desktop` + "`" + `, ` + "`" + `ios` + "`" + ` or ` + "`" + `android` + "`" + `, omit ` + "`" + `command` + "`" + `. Declare the desktop
+or mobile app and a test persona as for a written task. Each launch
+looks for one matching button in the accessibility tree. Keep one
+graphical surface per manifest. The driver opens the configured app
+on the host or test device. The local service copy is fresh on replay.
+Reset any persistent device or desktop data in the test fixture.
+
+Desktop and mobile observations are advisory unless you supply an
+` + "`" + `expect` + "`" + ` list. Missing tools leave coverage blocked. Replay identifies an
+unavailable Appium server before launching a phone session. A written
+task that starts with an explicit button instruction also blocks if
+the runner cannot identify a unique opening action. Once the runner
+performs the action, a missing required result fails the task. Use
+` + "`" + `af test --save-decisions ../run.json` + "`" + ` and
+` + "`" + `af test --replay-decisions ../run.json` + "`" + ` to compare the choices and
+observed results. Platform events use fingerprints in the shared
+decision file. A changed observation and a failed expectation appear
+separately in the comparison and app verdict.
+
+A receipt already on screen can satisfy the expectation after a click.
+Rewriting the same words and leaving them alone can give the same
+recording. To verify a new order, add an expected write that selects
+the order and the columns you need to compare.
+
+Keep local reports private. Local ` + "`" + `af test` + "`" + ` output, including JSON, can
+quote the full terminal or app screen and show commands for debugging.
+With ` + "`" + `CI=true` + "`" + `, the GitHub check, job log, step summary, pull request
+comment and shared report JSON omit platform screen details. They keep
+task names, verdicts and a general reason. Use task names that are safe
+to share. Saved platform decisions compare fingerprints of the opening
+choice and result. A new recording can identify the configured goal
+number and the stage where replay first differs.
+
+Desktop and mobile apps can make calls outside the local proxy. The
+record sets ` + "`" + `platformCallsUnobserved` + "`" + ` when the engine cannot observe those
+calls. Replay compares observed UI decisions and any measured
+service evidence. It cannot confirm the app's outside calls. Required
+checks without evidence stay blocked. A proxy log error still prevents
+saving the run.
+
 ## ` + "`" + `terminal_workflows` + "`" + `
 
 What the agents do at a command line, run inside the same ` + "`" + `af test` + "`" + ` and counted
@@ -29605,6 +30151,7 @@ workflow needs a program and, when the program draws a screen, the size of it.
 | --- | --- | --- |
 | ` + "`" + `name` + "`" + ` | string | Required. What the report calls it and what ` + "`" + `--only` + "`" + ` selects. Unique across this list and ` + "`" + `workflows` + "`" + ` together. |
 | ` + "`" + `description` + "`" + ` | string | Required. What a person would do and what proves it happened. |
+| ` + "`" + `control` + "`" + ` | string | Choose one numbered menu entry by label. Omit ` + "`" + `input` + "`" + `. |
 | ` + "`" + `command` + "`" + ` | string | Required. The program to run. Never through a shell. |
 | ` + "`" + `args` + "`" + ` | list | Its arguments, one per entry, passed as written. |
 | ` + "`" + `input` + "`" + ` | list | What a person types. Lines without ` + "`" + `screen` + "`" + `, keystrokes with it. |
@@ -32215,9 +32762,11 @@ Names are unique across both lists, because a name is what ` + "`" + `--only` + 
 | ` + "`" + `args` + "`" + ` | list of string | no | The arguments, one per entry. Passed to the program as written and never through a shell, so a space in a value is part of that value and nothing is expanded behind your back. Max items 64. |
 | ` + "`" + `budget` + "`" + ` | object | no | What this workflow may spend. Only a duration, because the two other things a browser workflow spends do not exist here: there are no steps to count, the keys are written down rather than decided, and no model is asked anything, so there is no cost to cap. |
 | ` + "`" + `command` + "`" + ` | string | **yes** | The program to run. Resolved against the working directory and the PATH the engine runs with, so ` + "`" + `./bin/deploy` + "`" + ` and ` + "`" + `psql` + "`" + ` both work. Min length 1, max length 512. |
+| ` + "`" + `control` + "`" + ` | string | no | Select one numbered menu entry by its visible label on a fresh terminal screen. Omit input. Min length 1, max length 128. |
 | ` + "`" + `cwd` + "`" + ` | string | no | Where to run it. Relative paths are resolved against the directory holding the manifest. Defaults to that directory. Max length 512. |
 | ` + "`" + `description` + "`" + ` | string | **yes** | What a person would do and what proves it happened, in sentences. It is what a reader of the report is told this workflow was for. Min length 10, max length 4000. |
 | ` + "`" + `expect` + "`" + ` | list of string | **yes** | What the terminal must show, written as sentences about what a person would read. Judged against every screen the program drew and the scrollback it left behind, not against the bytes it wrote.  At least one is required here, unlike a browser workflow. A terminal workflow with nothing to expect can only ever report that nothing confirmed or contradicted it, which is blocked, so a manifest that declares one has written a workflow that cannot pass.  A sentence in double quotes is required on the screen character for character. Prefer that form here: a screen is small and its words repeat, so the sense of a sentence is matched far more easily on eighty columns than on a page. Min items 1, max items 50. |
+| ` + "`" + `follow_controls` + "`" + ` | list of string | no | After control, allow these visible labels on later numbered menus in the same process. Order does not matter. Each label can be used once. Stop if more than one matches. Min items 1, max items 32. |
 | ` + "`" + `input` + "`" + ` | list of string | no | What a person types, in order.  Without ` + "`" + `screen` + "`" + ` each entry is a line written to standard input, followed by a newline.  With ` + "`" + `screen` + "`" + ` each entry is keystrokes sent to the program as a keyboard would send them. Text is typed as written, and a name in angle brackets becomes that key: ` + "`" + `<enter>` + "`" + `, ` + "`" + `<tab>` + "`" + `, ` + "`" + `<esc>` + "`" + `, ` + "`" + `<space>` + "`" + `, ` + "`" + `<backspace>` + "`" + `, ` + "`" + `<delete>` + "`" + `, ` + "`" + `<insert>` + "`" + `, ` + "`" + `<up>` + "`" + `, ` + "`" + `<down>` + "`" + `, ` + "`" + `<left>` + "`" + `, ` + "`" + `<right>` + "`" + `, ` + "`" + `<home>` + "`" + `, ` + "`" + `<end>` + "`" + `, ` + "`" + `<pageup>` + "`" + `, ` + "`" + `<pagedown>` + "`" + `, ` + "`" + `<f1>` + "`" + ` through ` + "`" + `<f12>` + "`" + `, ` + "`" + `<backtab>` + "`" + `, and ` + "`" + `<ctrl-a>` + "`" + ` through ` + "`" + `<ctrl-z>` + "`" + `. Anything else between angle brackets is typed literally, so a workflow that types ` + "`" + `<html>` + "`" + ` into a field gets ` + "`" + `<html>` + "`" + ` and there is no escape syntax to learn. After every entry the driver waits for the program to redraw and reads the screen, so an expectation may name something that was only on screen in the middle of the workflow. Max items 200. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | What the report calls it and what the ` + "`" + `--only` + "`" + ` flag selects. Unique across this list and ` + "`" + `workflows` + "`" + ` together. Max length 64, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$` + "`" + `. |
 | ` + "`" + `never` + "`" + ` | list of string | no | What the terminal must never show, at any point while the program runs: the error it prints when it goes wrong, the warning that means data was lost. One appearing fails the workflow even when every expectation was met, because a program that printed the right thing and then contradicted it did not do what the workflow says.  Each entry is matched character for character, ignoring case and runs of whitespace, exactly as a quoted expectation is, and the double quotes are optional. It is never matched by its sense the way an unquoted expectation is. A sense match leans towards finding things, which is the safe direction for an expectation and the wrong one here: a healthy screen reading ` + "`" + `No deploy has failed` + "`" + ` shares every meaningful word with ` + "`" + `Error: deploy failed` + "`" + ` and would fail a correct program.  DECLARING ANY CHANGES HOW LONG A PROGRAM IS WATCHED, and the cost is yours to set. Without ` + "`" + `never` + "`" + `, a program whose expectations are met is accepted once it goes quiet, even if it has not exited, so a full screen program that never exits passes in well under a second. With ` + "`" + `never` + "`" + `, a met expectation is no longer the end, because the contradiction this exists to catch comes after it: a program is watched until it exits or until ` + "`" + `budget.duration` + "`" + ` is spent, so a program that never exits is watched for the whole of it. Set the duration to the window you mean. A forbidden string ends the watch the moment it appears, because nothing printed afterwards could take it back.  It is judged against every byte the program wrote as well as every screen it drew, so a warning drawn and erased between two snapshots is still caught, and so is one the screen had not finished drawing when the budget ran out. Each screen is judged on its own, so the end of one and the start of the next never read as one phrase. A watch the budget cut short with keys still to send is reported as blocked rather than passed, even with every expectation met, because those keys are exactly where a forbidden string could have come from.  An entry is refused if a quoted expectation requires it, because the workflow could then never pass, and on a screen if the workflow types it, because a terminal echoes what is typed and the workflow would fail itself. Max items 50. |
@@ -32268,6 +32817,7 @@ One thing the agents do, written as a goal rather than a script. The runner deci
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | ` + "`" + `budget` + "`" + ` | object | no | What one workflow may spend. ` + "`" + `steps` + "`" + ` is the most actions one attempt may take: a workflow that uses every step passes if everything it expected is visible on the page it reached, fails if that page answered with an HTTP error, and otherwise ends as blocked with the step budget named. ` + "`" + `duration` + "`" + ` is the time the whole workflow may take, retries included: a workflow that reaches it is stopped where it is and ends as blocked with the budget named, and no further attempt starts. A blocked workflow is never a partial pass. |
+| ` + "`" + `control` + "`" + ` | string | no | Select one enabled button by its accessible name on desktop or mobile. Min length 1, max length 128. |
 | ` + "`" + `description` + "`" + ` | string | **yes** | What a person would do, in sentences. Say the goal and what proves it happened, not the selectors. Min length 10, max length 4000. |
 | ` + "`" + `expect` + "`" + ` | list of string | no | Observations that must hold for a pass, written as sentences. These are assertions about what the user can see, not about the DOM. Max items 50. |
 | ` + "`" + `independent` + "`" + ` | boolean | no | Whether this workflow can run at the same time as others. Workflows that share an environment run one at a time unless this says otherwise, because two agents mutating the same data produce failures nobody can reproduce. Defaults to ` + "`" + `false` + "`" + `. |

@@ -324,7 +324,13 @@ func named(name, detail string) string {
 // runWorkflows drives the declared workflows through a browser.
 func runWorkflows(ctx context.Context, opts Options, res *Result) {
 	p := opts.Plan
-	out, err := opts.Runner.Test(ctx, env.TestOptions{Only: p.Select, Attempts: p.Attempts, InterfaceLater: true})
+	var out *env.TestReport
+	var err error
+	if opts.Check != nil {
+		out, res.Check, err = opts.Check(ctx)
+	} else {
+		out, err = opts.Runner.Test(ctx, env.TestOptions{Only: p.Select, Attempts: p.Attempts, InterfaceLater: true})
+	}
 	if out == nil {
 		settle(res, opts, orFailure(err), "", "")
 		return
@@ -335,6 +341,19 @@ func runWorkflows(ctx context.Context, opts Options, res *Result) {
 	out = &shared
 	nativeOf(res, out)
 	projectWorkflows(res, opts, out)
+	if res.Check != nil {
+		res.Environment.URL = res.Check.URL
+		if p.Scope == "change" && res.Check.Scope == "app" {
+			replay := *p
+			replay.Scope = res.Check.Scope
+			res.Reproduce.Argv, res.Reproduce.Command = replay.Argv(), replay.Command()
+		}
+		for _, c := range out.Checks {
+			res.Thresholds = append(res.Thresholds, ThresholdVerdict{Name: c.Name, Measure: "check", Value: c.Verdict, Position: len(res.Thresholds)})
+		}
+		settle(res, opts, err, res.Check.Verdict, res.Check.Detail)
+		return
+	}
 	settle(res, opts, err, workflowVerdict(out), workflowDetail(out))
 }
 

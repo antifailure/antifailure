@@ -39,7 +39,7 @@ import { leadsOut, saysOf, SIGN_OUT } from './names.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { Seeded } from './random.ts';
 import {
-  chosen, failureSentence, freshIdentity, identityValueFor, judge, keywords,
+  chosen, failureSentence, freshIdentity, identityValueFor, judge, keywords, uniqueControl,
   type Identity, type Snapshot,
 } from './workflow.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
@@ -416,7 +416,11 @@ export class Explorer {
   }
 
   get findings(): readonly Finding[] { return this.#findings; }
-  get missing(): readonly string[] { return this.#missing; }
+  get missing(): readonly string[] {
+    const left = this.#visited.reduce((total, url) => total + this.#candidates(url).length, 0);
+    if (!left) return this.#missing;
+    return [...this.#missing, `Visible choices left untried across visited pages: ${left}.`];
+  }
   get visited(): readonly string[] { return this.#visited.map((u) => this.redact(u)); }
   get reached(): boolean { return this.#reached; }
 
@@ -469,7 +473,8 @@ export class Explorer {
     const url = snapshot.url;
     if (!this.#visited.includes(url)) this.#visited.push(url);
 
-    const seen = this.#controlsAt.get(url) ?? [];
+    // Both local choices and backtracking use the latest visit.
+    const seen: string[] = [];
     for (const control of snapshot.controls) {
       if (!seen.includes(control)) seen.push(control);
       if (endsBy(snapshot, control) !== undefined) this.#alone.add(`${url}|${control}`);
@@ -1052,6 +1057,7 @@ export interface Surface {
 
 /** Pursuit is what driving one goal produced, before the verdict is decided. */
 export interface Pursuit {
+  readonly blocked?: string;
   readonly explorer: Explorer;
   readonly steps: readonly string[];
   readonly journey: readonly Move[];
@@ -1075,6 +1081,7 @@ export async function pursue(
   goal: Goal, surface: Surface, clock: Clock = systemClock,
   onStep: (text: string, url: string) => void = () => {},
   secrets: readonly string[] = [],
+  path?: ExploreJob['path'],
 ): Promise<Pursuit> {
   const explorer = new Explorer(goal, secrets);
   const journey: Move[] = [];
@@ -1115,6 +1122,7 @@ export async function pursue(
     return fresh.length > 0 ? 'stayed' : 'no';
   };
   const open = async (url: string): Promise<boolean> => {
+    if (path && !path.discover('goto', url)) throw new Error('Exploration decisions differ.');
     try {
       await surface.goto(url);
       return true;
@@ -1164,6 +1172,9 @@ export async function pursue(
     if (await left(await address(), lastURL)) continue;
     const before = step === 0 ? await settled(await surface.snapshot()) : await surface.snapshot();
     if (await left(before.url, lastURL)) continue;
+    if (step === 0 && path && !path.screen(before)) {
+      return { explorer, steps, journey, taken: step, lastURL, blocked: 'Opening screen differs from the saved exploration.' };
+    }
     lastURL = before.url;
     if (step === 0) explorer.answered(before, step);
     explorer.lacks(elsewhere().lacking);
@@ -1186,6 +1197,12 @@ export async function pursue(
       break;
     }
 
+    if (move.kind === 'click' && !uniqueControl(before, anchor(move.control))) {
+      explorer.forget(move, before.url);
+      const blocked = 'No unique control for the selected action.';
+      record(blocked, before.url);
+      return { explorer, steps, journey, taken: step, lastURL, blocked };
+    }
     let sameAddress = false;
     if (move.kind === 'click' && surface.sameAddress) {
       sameAddress = await surface.sameAddress(move.control).catch(() => false);
@@ -1197,6 +1214,10 @@ export async function pursue(
       continue;
     }
 
+    if (path && move.kind !== 'goto' && !path.discover(move.kind, move.kind === 'click' ? move.control : move.field)) {
+      explorer.forget(move, before.url);
+      return { explorer, steps, journey, taken: step, lastURL, blocked: 'Selected action differs from the saved exploration.' };
+    }
     const windows = elsewhere().windows;
     const at = clock.monotonicMs();
     const control = move.kind === 'click' ? move.control : undefined;
@@ -1239,6 +1260,9 @@ export async function pursue(
     const after = await settled(read);
     if (await left(after.url, before.url, control)) continue;
     explorer.lacks(elsewhere().lacking);
+    if (path && !path.screen(after)) {
+      return { explorer, steps, journey, taken: step + 1, lastURL: after.url, blocked: 'Result screen differs from the saved exploration.' };
+    }
     explorer.answered(after, step, control);
     explorer.settle(move, before, after, took, step, sameAddress, elsewhere().windows > windows);
     lastURL = after.url;
@@ -1250,6 +1274,7 @@ export async function pursue(
 
 /** Everything an exploration run needs. */
 export interface ExploreJob {
+  readonly path?: import('./decisions.ts').DecisionPath;
   readonly baseURL: string;
   readonly artifacts: string;
   readonly goals: readonly Goal[];
@@ -1285,6 +1310,7 @@ export async function explore(job: ExploreJob): Promise<Exploration[]> {
   }
   const out: Exploration[] = [];
   for (const goal of job.goals) {
+    if (job.path && !job.path.goal(goal.name, goal.seed, goal.goal)) break;
     out.push(await exploreOne(job, goal));
   }
   return out;
@@ -1310,7 +1336,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
   // has still left the browser on its own error page, and nothing was explored after it.
   const crashed = async (came: Cause) => {
     const page = session?.fault?.();
-    return await applicationFault(job, session, seen, who, came, secrets) ?? (page?.taken ? {
+    return await applicationFault(job, session, seen, who, came, secrets) ?? (page?.taken || (page?.why === 'ERR_CONNECTION_RESET' && page.url === join(job.baseURL, goal.startPath ?? '/')) ? {
       detail: `The application gave no answer for ${reduceURL(page.url, secrets)} (${page.why}), and it answered when it was asked again. ` +
         'What comes after that page was not explored.',
     } : undefined);
@@ -1333,6 +1359,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       artifacts: job.artifacts,
       ...(job.headless === undefined ? {} : { headless: job.headless }),
       application: job.baseURL,
+      ...(job.path ? { unrecorded: true, reply: job.path.reply } : {}),
       live: { sink, agent: desc.id },
       answered: () => { backAgain(seen, who); },
       ...(goal.viewport
@@ -1401,7 +1428,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
         text: scrubReported(text, secrets),
         url: reduceURL(url, secrets),
       }),
-      secrets,
+      secrets, job.path,
     );
     attempt = {
       cause: 'explored',
@@ -1410,7 +1437,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
     };
     // Not a pass, because what is behind such a page was not explored. Not a failure
     // either, because no exploration fails a build.
-    const { failed } = pursuit.explorer;
+    const failed = pursuit.blocked ?? pursuit.explorer.failed;
     if (failed) attempt = { ...attempt, cause: 'environment-incomplete', detail: failed };
   } catch (err) {
     // The same split the declared runner makes. A browser that would not open
@@ -1563,13 +1590,14 @@ class Environment extends Error {}
 function summarise(explorer: Explorer, steps: number): string {
   const n = explorer.findings.length;
   const reached = explorer.reached
-    ? 'reached the goal'
+    ? 'matched the goal words on screen'
     : explorer.findings.some((f) => f.kind === 'goal_unreached')
       ? 'did not reach the goal'
       : 'did not judge whether the goal was reached';
   if (n === 0) {
-    return `Explored ${explorer.visited.length} pages in ${steps} steps and ${reached}, ` +
-      `with nothing to report.`;
+    const untried = explorer.missing.find(note => note.startsWith('Visible choices left untried'));
+    return `Explored ${explorer.visited.length} pages in ${steps} steps and ${reached}.` +
+      (untried ? ' ' + untried : '');
   }
   return `Explored ${explorer.visited.length} pages in ${steps} steps, ${reached}, and found ` +
     `${n} ${n === 1 ? 'thing' : 'things'} worth looking at.`;

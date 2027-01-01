@@ -6,7 +6,7 @@
 // Every way it can stop maps to a cause, and the causes are what keep a runner
 // problem from reading as an application failure.
 
-import { ActionTree } from './decisions.ts';
+import { ActionTree, approvedLinks, type DecisionPath } from './decisions.ts';
 import { connect } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported, type Asked } from './browser.ts';
@@ -14,14 +14,14 @@ import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import { environmentGone, type RefusedRequest } from './gate.ts';
 import {
-  DeterministicPlanner, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
+  anchored, DeterministicPlanner, pendingPlatformLabel, newPlatformError, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
 import { ExpectationReader, contradiction, openQuestions, proof, type Reading } from './expect.ts';
 import { Observation, reduceURL, hideQuoted, scrubReported, type ObservedRequest } from './observe.ts';
 import type { Observed } from './observe.ts';
 import { classify, failingAttempt, type Attempt, type Cause, type Outcome } from './verdict.ts';
-import { forTask, ModelPlanner, guarded } from './model.ts';
+import { forTask, ModelPlanner, guarded, requestLink, type ModelConfig } from './model.ts';
 import { UsageMeter, type Usage } from './usage.ts';
 import { agentsFor, traits, type Assignment, type ResolvedDiversity } from './personality.ts';
 import { nullSink, type LiveSink } from './live.ts';
@@ -56,6 +56,8 @@ export interface Job {
   /** attempts is how many times a workflow is retried before being called
    *  flaky or failed. Two is the useful number: one retry distinguishes a
    *  genuine failure from a fluke, and more just makes a slow suite slower. */
+  readonly path?: DecisionPath;
+  readonly advice?: { approvals: string; model: ModelConfig | undefined };
   readonly attempts?: number;
   readonly headless?: boolean;
   readonly stepTimeoutMs?: number;
@@ -81,6 +83,7 @@ export interface Job {
 export interface WorkflowResult {
   readonly scheduling?: { readonly start: number; readonly rank: number };
   readonly workflow: string;
+  readonly alternatives?: readonly string[];
   /** personality is the id of the personality that drove this run, absent for
    *  a neutral run. Present so a report shows which behavioral lens produced a
    *  verdict when several agents drive one workflow. */
@@ -239,7 +242,7 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
   try {
     return await schedule(
       tasks,
-      concurrencyFor(job.concurrency, process.env, availableParallelism()),
+      job.path ? 1 : concurrencyFor(job.concurrency, process.env, availableParallelism()),
     );
   } finally {
     // After every workflow, and on a thrown error too, so the browser never
@@ -495,7 +498,7 @@ async function runOne(
   const desc = agentFor(job, workflow, assignment);
   const who: Who = { name: workflow.name, there: false };
   const attempts: Attempt[] = [];
-  const tree = new ActionTree();
+  const tree = new ActionTree(workflow.alternatives ? job.baseURL : undefined);
   const steps: string[] = [];
   // Of the attempt the video is of, which is the last one. An attempt that threw
   // leaves the steps of the one before it, and those are not on its video.
@@ -539,6 +542,7 @@ async function runOne(
     let session: SessionLike | undefined;
     let opening: Promise<SessionLike> | undefined;
     let interrupted = false;
+    let submitted = false;
     const stopOpening = new AbortController();
     const taken: string[] = [];
     // A fresh identity per attempt, so a retry of a sign up is a sign up rather
@@ -562,10 +566,13 @@ async function runOne(
     let failedHere = false;
     try {
       const attemptRun = (async () => {
+        if (job.path && !job.path.begin(workflow, attempt)) throw new Error('Saved decisions differ.');
         sink.agent(desc, 'connecting');
         const open = job.open ?? Session.open;
         opening = open({
           artifacts: job.artifacts,
+          onWrite: () => { if (marks.signedIn) submitted = true; },
+          ...(job.path ? { unrecorded: true, reply: job.path.reply, option: job.path.option } : {}),
           ...(deadline === undefined
             ? {}
             : { launchWithinMs: deadline - Date.now() + LAUNCH_GRACE_MS, stop: stopOpening.signal }),
@@ -627,7 +634,10 @@ async function runOne(
       // Closed by the finally below, not here. Closing twice returned a
       // second, emptier evidence record that overwrote the good one, so a
       // passing run came back with no screenshot and no trace.
-      if (interrupted || cause === 'succeeded') break;
+      if (job.path?.different || interrupted || cause === 'succeeded') break;
+      // A failed reply can arrive after the application accepted the write.
+      // Only an explicit recovery action should submit it again.
+      if (submitted || (marks.signedIn && session?.reached().some(({ method }) => /^(POST|PUT|PATCH|DELETE)$/.test(method)))) break;
     } finally {
       if (session) {
         refused = await session.refused?.().catch(() => []) ?? refused;
@@ -681,6 +691,7 @@ async function runOne(
     };
   }
   return finaliseWorkflowResult({
+    ...(outcome.verdict === 'pass' && tree.alternatives.size ? { alternatives: [...tree.alternatives] } : {}),
     workflow,
     ...(scheduling ? { scheduling } : {}),
     ...(assignment ? { personality: assignment.personality.id } : {}),
@@ -820,6 +831,34 @@ async function attemptOnce(
   await page.goto(join(job.baseURL, workflow.startPath ?? '/'));
   observed.visit(page.url());
   record(`Open ${join(job.baseURL, workflow.startPath ?? '/')}`, 'goto');
+  const links = approvedLinks(job.advice?.approvals, workflow);
+  if (job.path && (links || job.path.expectsAdvice)) {
+    const blocked = (): AttemptResult => {
+      job.path!.choose({ kind: 'stuck', reason: 'no-control', why: 'No approved link.' });
+      return { cause: 'runner-failure', detail: 'No unique approved link matched the decision.', taken };
+    };
+    if (!links?.length || workflow.openOnly || workflow.control) return blocked();
+    const opening = await session.snapshot(links);
+    if ((opening.status ?? 0) >= 400) return finalJudgement(workflow, opening, '', taken);
+    const origin = new URL(job.baseURL).origin;
+    if (!opening.url.startsWith(origin + '/') || opening.url !== join(job.baseURL, workflow.startPath ?? '/')) return blocked();
+    const required = await new DeterministicPlanner(identity).next(workflow, opening, []);
+    if (required.kind === 'stuck' && required.missingControl) return blocked();
+    if (required.openingAction && required.kind !== 'click') return blocked();
+    const link = await job.path.advisedLink(workflow, opening, links, names =>
+      requestLink(workflow, names, job.advice?.model, job.complete, meter),
+      required.openingAction && required.kind === 'click' ? required.control : undefined);
+    if (!link) return blocked();
+    await page.click(anchored(link.name), true, link.path);
+    record('Follow the approved link.', 'click');
+    const result = await session.snapshot();
+    observed.visit(result.url);
+    if ((result.status ?? 0) < 400 && newPlatformError(workflow, result, opening)) {
+      job.path.screen(result);
+      return { cause: 'expectation-not-met', detail: 'The page shows an error after input.', taken };
+    }
+    return finalJudgement(workflow, result, '', taken);
+  }
   // Opening the start page does not ask us to submit a form on it.
   if (workflow.openOnly && workflow.expect.length === 0) {
     return finalJudgement(workflow, await session.snapshot(), '', taken);
@@ -834,29 +873,63 @@ async function attemptOnce(
 
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
+  let opening: Snapshot | undefined;
+  const newError = (snapshot: Snapshot) => {
+    if (!opening || (snapshot.status ?? 0) >= 400 || !history.some(step => step.kind === 'click') ||
+        !newPlatformError(workflow, snapshot, opening)) return false;
+    job.path?.screen(snapshot);
+    return true;
+  };
+  const interrupted: AttemptResult = { cause: 'expectation-not-met', detail: 'The page shows an error after input.', taken };
   for (let step = 0; step < limit; step++) {
     const snapshot = await session.snapshot();
     observed.visit(snapshot.url);
+    opening ??= snapshot;
     const action = job.planner
       ? await planner.next(workflow, snapshot, history)
       : await tree.next(workflow, snapshot, history, deterministic, job.model ? planner : undefined);
+    const recovery = newError(snapshot);
+    if (recovery) {
+      const label = pendingPlatformLabel(workflow, snapshot, history);
+      if (!label || !/^(?:retry|try again|reconnect)\b/i.test(label)) return interrupted;
+      const submits = action.kind === 'click' && action.control.test(label);
+      const prepares = (action.kind === 'fill' || action.kind === 'check') && action.openingAction &&
+        action.formIndex !== undefined && Object.entries(snapshot.submitForms ?? {}).some(([name, form]) =>
+          name.toLowerCase() === label.toLowerCase() && form.index === action.formIndex);
+      if (!submits && !prepares) return interrupted;
+    }
+    if (action.kind === 'click' && snapshot.ambiguous?.some(name =>
+      action.control.test(name) && snapshot.submissions && Object.hasOwn(snapshot.submissions, name))) {
+      job.path?.choose({ kind: 'stuck', reason: 'no-control', why: 'Ambiguous submit control.' });
+      return { cause: 'runner-failure', detail: 'More than one visible control has this submit label.', taken };
+    }
+    // A changed response vetoes further interactions. Still judge the
+    // current screen when the next decision is already terminal.
+    if (job.path && !job.path.choose(action, snapshot) && action.kind !== 'done' && action.kind !== 'stuck') {
+      return { cause: 'runner-failure', detail: 'Stopped before a different action.', taken };
+    }
     history.push(action);
     switch (action.kind) {
       case 'done':
         if (!planner.read && (snapshot.status ?? 0) < 400) return { cause: 'succeeded', detail: action.why, taken };
       case 'stuck':
+        if (action.kind === 'stuck' && (snapshot.status ?? 0) < 400 &&
+            (action.missingControl || (action.reason === 'unchanged-form' && pendingPlatformLabel(workflow, snapshot, history)))) {
+          return { cause: 'runner-failure', detail: action.why, taken };
+        }
         return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
       case 'fill':
         job.complete?.typed?.(action.value);
-        await page.fill(action.field, action.value);
-        record(`Fill ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'fill');
+        await page.fill(action.field, action.value, action.formIndex);
+        record(`Fill ${action.field.source.replace(/[\^$]/g, '')}${action.formIndex === undefined ? '' : ' in form ' + (action.formIndex + 1)}: ${action.why}`, 'fill');
         break;
       case 'check':
-        await page.check(action.field);
-        record(`Choose ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'check');
+        await page.check(action.field, action.formIndex);
+        record(`Choose ${action.field.source.replace(/[\^$]/g, '')}${action.formIndex === undefined ? '' : ' in form ' + (action.formIndex + 1)}: ${action.why}`, 'check');
         break;
       case 'click':
-        await page.click(action.control);
+        if (recovery) record('A named recovery action followed a new application error.', 'note');
+        await page.click(action.control, action.linkOnly);
         record(`Press ${action.control.source.replace(/[\^$]/g, '')}: ${action.why}`, 'click');
         break;
       case 'goto':
@@ -869,6 +942,11 @@ async function attemptOnce(
 
   const snapshot = await session.snapshot();
   observed.visit(snapshot.url);
+  if (newError(snapshot)) return interrupted;
+  if (!job.planner && history.some(action => action.kind === 'click') && (snapshot.status ?? 0) < 400 &&
+      pendingPlatformLabel(workflow, snapshot, history)) {
+    return { cause: 'budget-exhausted', detail: `The budget of ${limit} steps ended before the next named action.`, taken };
+  }
   return stepsExhausted(workflow, snapshot, limit, taken, await planner.read?.(workflow, snapshot), job.hide);
 }
 
@@ -883,6 +961,25 @@ export function unlessLost(planner: Planner, snapshot: Snapshot, judged: Attempt
     detail: `The agent lost its model before the workflow was done, so this says nothing about the change. ${planner.lost}`,
     taken: judged.taken,
   };
+}
+
+/** A receipt can predate a required click. Judge the interruption first. */
+export function interruptedSequence(
+  workflow: Workflow, snapshot: Snapshot, history: readonly Action[], taken: readonly string[],
+  opening: Snapshot, limit?: number,
+): AttemptResult | undefined {
+  const pending = pendingPlatformLabel(workflow, snapshot, history);
+  if ((snapshot.status ?? 0) >= 400) return finalJudgement(workflow, snapshot, '', taken);
+  if (history.some(a => a.kind === 'click')
+      && (pending || judgeAll(workflow.expect, snapshot.text) === 'met')
+      && newPlatformError(workflow, snapshot, opening)) {
+    return { cause: 'expectation-not-met', detail: 'The page shows an error after input.', taken };
+  }
+  if (!pending) return undefined;
+  if (limit !== undefined) {
+    return { cause: 'budget-exhausted', detail: `The budget of ${limit} steps ended before the next named action.`, taken };
+  }
+  return { cause: 'runner-failure', detail: 'A named action remains unfinished.', taken };
 }
 
 /** stepsExhausted is the verdict when a workflow has used every step.
@@ -1127,6 +1224,7 @@ export function finalJudgement(
 /** RawWorkflowResult is one workflow's run before its free text is finalised. */
 export interface RawWorkflowResult {
   readonly scheduling?: NonNullable<WorkflowResult['scheduling']>;
+  readonly alternatives?: readonly string[];
   readonly workflow: Workflow;
   readonly personality?: string;
   readonly outcome: Outcome;
@@ -1162,6 +1260,7 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
   const observed = raw.observed;
   return {
     workflow: raw.workflow.name,
+    ...(raw.alternatives ? { alternatives: raw.alternatives.map(scrub) } : {}),
     ...(raw.personality !== undefined ? { personality: raw.personality } : {}),
     outcome: {
       ...scrubbed,

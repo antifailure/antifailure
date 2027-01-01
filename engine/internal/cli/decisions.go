@@ -84,6 +84,9 @@ func (t runTree) start() {
 		}
 	}
 	t.run.Scope = scope
+	if t.plan.workerOnly {
+		t.choose("Check PostgreSQL delivery", "the selected worker checks read the local outbox directly")
+	}
 	if scope == "change" && t.plan.App && len(t.manifest.Workflows) > 1 {
 		t.choose("Keep all app tasks", "changed files alone cannot rule out effects on other features")
 	}
@@ -133,6 +136,25 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	}
 	if r != nil {
 		t.explainOrder(r.Results)
+		for i, result := range r.Results {
+			if slices.Contains(result.Steps, "A named recovery action followed a new application error.") {
+				t.choose(fmt.Sprintf("Task %d attempted recovery", i+1), "a new application error appeared before the named recovery action")
+			}
+		}
+		for i, j := range r.Journeys {
+			reason := "the task offered another named view"
+			if j.Parent > 0 {
+				reason = fmt.Sprintf("alternative %d offered another named view", j.Parent)
+			}
+			if j.Destination != "" {
+				reason += ", destination " + j.Destination
+			}
+			outcome := "no response"
+			if j.Status > 0 {
+				outcome = fmt.Sprintf("HTTP %d", j.Status)
+			}
+			t.choose(fmt.Sprintf("Task %d alternative %d: %s", j.Task, i+1, outcome), reason)
+		}
 		t.run.RequiredBlocked = t.blockedExpectations(r.Results)
 		if t.run.RequiredBlocked > 0 {
 			t.choose("Report incomplete coverage", "a required task lacks setup or a verified response")
@@ -153,6 +175,8 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 		why = "a data rule could not be checked"
 	case slices.ContainsFunc(r.Results, func(w env.WorkflowResult) bool { return len(w.ServerErrors) > 0 }):
 		why = "the app returned a server error"
+	case slices.ContainsFunc(r.Journeys, func(j env.Journey) bool { return j.Status == 0 || j.Status >= 400 }):
+		why = "an alternative view failed or gave no answer"
 	case r.Failed > 0 || r.Flaky > 0:
 		why = "a task failed at least once"
 	case slices.ContainsFunc(r.Results, func(w env.WorkflowResult) bool {
@@ -170,7 +194,7 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	if why == "" {
 		return next
 	}
-	if len(t.plan.Only) > 0 && t.plan.Feature == "" {
+	if len(t.plan.Only) > 0 && t.plan.Scope == "" {
 		return next
 	}
 	if uncertain && t.plan.AutomaticLoad {
@@ -211,4 +235,25 @@ func (t runTree) explainOrder(results []env.WorkflowResult) {
 			t.choose(fmt.Sprintf("Start task %d in position %d", n, start+1), reasons[results[n-1].Scheduling.Rank])
 		}
 	}
+}
+
+// An observed goal without a declared assertion is advisory. A missing
+// driver, interrupted observation or unrelated task still needs a verdict.
+func observedGoals(m *schema.Manifest, r *env.TestReport) bool {
+	if r == nil || len(r.Results) == 0 {
+		return false
+	}
+	goals := map[string]bool{}
+	for _, w := range m.Workflows {
+		goals[w.Name] = w.Control != "" && len(w.Expect) == 0
+	}
+	for _, w := range m.TerminalWorkflows {
+		goals[w.Name] = w.Control != "" && len(w.Expect) == 0
+	}
+	for _, result := range r.Results {
+		if !goals[result.Workflow] || result.Outcome.Verdict != report.VerdictUnverified || result.Outcome.Cause != "page-unreadable" {
+			return false
+		}
+	}
+	return true
 }

@@ -338,7 +338,7 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 	if failure == nil {
 		failure = unevalFailure
 	}
-	verdict := testVerdict(rep, failure, noWorkflows)
+	verdict := testVerdict(rep, failure, noWorkflows || observedGoals(m, rep))
 	open := rep.UIFailed()
 	if verdict == nil || rep.Failed == 0 && open != nil && open.NotChecked {
 		// What af test did not look at before: the migrations, the masking, the
@@ -352,6 +352,9 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 
 	// Decided above from what came back, and printed from here on without secrets.
 	rep, out = redactedTest(e, rep, out)
+	if sharedLog(e) {
+		rep.Results = sharedPlatformResults(m, rep.Results)
+	}
 	if e.Out.Format == FormatJSON {
 		if stopped != nil {
 			older := slices.ContainsFunc(out.Run.Findings, func(f report.Finding) bool { return f.Older })
@@ -472,6 +475,8 @@ func documentOf(rep *env.TestReport, out *checked, clean func(string) string) te
 			doc.Headline = heading
 		}
 		doc.NotChecked = append(doc.NotChecked, notChecked(a, clean)...)
+	} else if out.Plan.featureMigration && migrationOutcome(out.Run) == "incomplete" {
+		doc.NotChecked = append(doc.NotChecked, "The feature's migrations were not verified.")
 	}
 	return doc
 }

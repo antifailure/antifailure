@@ -69,6 +69,24 @@ export function fromEnvironment(env: Record<string, string | undefined>): ModelC
   return undefined;
 }
 
+/** A saved run asks for a name, never a verdict or a destination. */
+export async function requestLink(
+  task: Workflow, names: string[], config: ModelConfig | undefined, complete: Complete | undefined, meter?: UsageMeter,
+): Promise<string | undefined> {
+  if (!config) return;
+  try {
+    const prompt = 'Choose one exact link name for the task. Return only {"action":"click","target":"name"}.\n' +
+      JSON.stringify({ task: task.description, links: names });
+    const answer = answerOf(await guarded(complete)(prompt, forTask(config, task)));
+    meter?.record(answer.usage, answer.from ?? 'provider');
+    const choice = JSON.parse(answer.text);
+    if (choice.action === 'click' && typeof choice.target === 'string') return choice.target;
+  } catch {
+    // Neither a provider error nor an invalid answer belongs in the report.
+    return;
+  }
+}
+
 /** What the model is asked to return. */
 interface Decision {
   readonly action: 'fill' | 'click' | 'done' | 'stuck';

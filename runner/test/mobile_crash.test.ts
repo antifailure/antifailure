@@ -30,10 +30,15 @@ interface Phone {
   readonly state: number;
   /** back is at which question the app runs again. */
   readonly back?: number;
+  readonly maxMs?: number;
+  readonly slowQuit?: boolean;
+  readonly control?: string;
 }
 
 /** phone runs one workflow that presses Pay. */
-async function phone(t: TestContext, platform: MobilePlatform, before: string, at: Phone, press = 'Pay') {
+async function phone(t: TestContext, platform: MobilePlatform, before: string, at: Phone, press = 'Pay', expect = 'The order is on its way') {
+  const clicks: string[] = [];
+  let target = '';
   let pressed = false;
   const asked: unknown[] = [];
   const server = createServer((req, res) => {
@@ -42,9 +47,14 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
       const answer = (value: unknown, status = 200) =>
         res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ value }));
       if (req.url === '/status') return answer({ ready: true });
+      if (req.url === '/session/s' && at.slowQuit) return setTimeout(() => answer(null), 600);
+      if (req.url === '/session' && at.maxMs && !at.slowQuit) return setTimeout(() => answer({ sessionId: 's' }), 150);
       if (req.url === '/session') return answer({ sessionId: 's' });
-      if (req.url === '/session/s/element') return answer({ 'element-6066-11e4-a52e-4f735466cecf': 'pay' });
-      if (req.url === '/session/s/element/pay/click') { pressed = true; return answer(null); }
+      if (req.url === '/session/s/element') {
+        target = JSON.parse(body).value;
+        return answer({ 'element-6066-11e4-a52e-4f735466cecf': 'pay' });
+      }
+      if (req.url === '/session/s/element/pay/click') { clicks.push(target); pressed = true; return answer(null); }
       if (req.url === '/session/s/source') {
         if (!pressed) return answer(before);
         return at.after.error ? answer({ error: 'unknown error', message: at.after.error }, 500) : answer(at.after.source);
@@ -65,9 +75,9 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
     serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
     artifacts: mkdtempSync(join(tmpdir(), 'af-mob-crash-')),
     settle: { budgetMs: 200, quietMs: 10 },
-    workflows: [{ name: 'pay', description: `Press ${press} and see the order.`, expect: ['The order is on its way'] }],
+    workflows: [{ ...(at.maxMs ? { maxMs: at.maxMs } : {}), ...(at.control ? { control: at.control } : {}), name: 'pay', description: `Press ${press} and see the order.`, expect: [expect] }],
   });
-  return { ...r!.outcome, asked };
+  return { ...r!.outcome, steps: r!.steps, asked, clicks };
 }
 
 const ios = iosPlatform({ udid: 'U', bundleId: 'com.example.shop' });
@@ -111,5 +121,153 @@ test('an app that starts again, or was asked to, has not crashed', async (t) => 
   for (const press of ['Restart to update', 'Save and exit', 'Log out']) {
     const asked = await phone(t, android, ANDROID(press), { after: { source: ANDROID('Phone') }, state: 1 }, press);
     assert.notEqual(asked.verdict, 'fail', `${press}: ${asked.detail}`);
+  }
+});
+
+test('Android presses the named button once even when the shop stays on screen', async t => {
+  // UiAutomator2 on Android 11, reduced to the shop buttons.
+  const shop = `<hierarchy>
+  <android.widget.Button class="android.widget.Button" text="Add another" clickable="true" enabled="true" />
+  <android.widget.Button class="android.widget.Button" text="Apply coupon" clickable="true" enabled="true" />
+  <android.widget.Button class="android.widget.Button" text="Choose pickup" clickable="true" enabled="true" />
+  <android.widget.Button class="android.widget.Button" text="Place order" clickable="true" enabled="true" />
+  <android.widget.Button class="android.widget.Button" text="Cancel order" clickable="true" enabled="true" />
+</hierarchy>`;
+  for (const label of ['Add another', 'Cancel order', 'Place order']) {
+    const result = await phone(t, android, shop, { after: { source: shop }, state: 4 }, label, '"Receipt"');
+    assert.equal(result.verdict, 'fail');
+    assert.deepEqual(result.reproduction, []);
+    assert.equal(result.detail, 'The Android app did not show the expected result.');
+    const { clicks, ...report } = result;
+    assert.ok(!JSON.stringify(report).includes(label));
+    assert.deepEqual(clicks, [android.locator(label).value]);
+
+  }
+
+  const remaining = ANDROID('Place order');
+  const after = { after: { source: remaining }, state: 4 };
+  const single = await phone(t, android, shop, after, 'Add another');
+  assert.deepEqual(single.clicks, [android.locator('Add another').value]);
+  const both = await phone(t, android, shop, after, 'Add another then Place order');
+  assert.deepEqual(both.clicks, ['Add another', 'Place order'].map(label => android.locator(label).value));
+
+  const visible = await phone(t, android, shop, after, 'Add another', '"Place order"');
+  assert.deepEqual(visible.clicks, [android.locator('Add another').value]);
+});
+
+test('Android blocks a slow session instead of accepting a late result', async t => {
+  const result = await phone(t, android, ANDROID('Pay'), {
+    after: { source: ANDROID('Receipt') }, state: 4, maxMs: 50,
+  }, 'Pay', '"Receipt"');
+  assert.equal(result.verdict, 'blocked');
+  assert.equal(result.cause, 'budget-exhausted');
+  assert.deepEqual(result.clicks, []);
+});
+
+test('a slow Android session close cannot hide a wrong receipt', async t => {
+  const result = await phone(t, android, ANDROID('Place order'), {
+    after: { source: ANDROID('Orders: 2') }, state: 4, maxMs: 500, slowQuit: true,
+  }, 'Place order', '"Orders: 1"');
+  assert.equal(result.verdict, 'fail');
+  assert.equal(result.cause, 'expectation-not-met');
+});
+
+test('Android stops checking for a crash when time runs out', async t => {
+  const result = await phone(t, android, ANDROID('Pay'), {
+    after: { source: ANDROID('Phone') }, state: 1, maxMs: 900,
+  });
+  assert.equal(result.cause, 'budget-exhausted');
+  assert.equal(result.asked.length, 1);
+});
+
+const reopened = { after: { source: ANDROID('The order is on its way') }, state: 4 };
+const shop = { serial: 'S', appPackage: 'com.example.shop' };
+
+test('a recorded Android crash fails even when the app reopens on the expected screen', async (t) => {
+  const calls: string[][] = [];
+  const platform = androidPlatform(shop, async (serial, args) => {
+    calls.push([serial, ...args]);
+    if (args[0] === 'shell') return '1759999999.123456789\n';
+    return '1798775332.369 1000 498 531 I am_crash: [0,918,com.example.shop,0,IllegalStateException,private message,Checkout.java,23,0]\n';
+  });
+  const r = await phone(t, platform, ANDROID('Pay'), reopened);
+  assert.equal(r.verdict, 'fail', r.detail);
+  assert.equal(r.cause, 'application-error');
+  assert.match(r.detail, /recorded an application crash/);
+  assert.doesNotMatch(JSON.stringify(r), /private message|Checkout/);
+  assert.deepEqual(calls, [
+    ['S', 'shell', 'date', '+%s.%N'],
+    ['S', 'logcat', '-b', 'events', '-d', '-T', '1759999999.123456789',
+      '-v', 'epoch', '-v', 'uid', '-v', 'printable', 'am_crash:I', '*:S'],
+  ]);
+});
+
+test('another Android process or an unreadable crash log cannot turn a pass into a failure', async (t) => {
+  for (const log of ['1798775332.369 10118 498 531 I am_crash: [0,918,com.example.shop,0,Exception]', '1798775332.369 1000 498 531 I am_crash: [0,918,com.example.shopkeeper,0,Exception,com.example.shop,File,1,0]', '', undefined]) {
+    const platform = androidPlatform(shop, async (_, args) => {
+      if (args[0] === 'shell') return '1759999999.123456789';
+      if (log === undefined) throw new Error('log unavailable');
+      return log;
+    });
+    const r = await phone(t, platform, ANDROID('Pay'), reopened);
+    assert.equal(r.verdict, 'pass', r.detail);
+  }
+});
+
+test('an Android workflow without a launch time never reads a previous crash', async (t) => {
+  let reads = 0;
+  const platform = androidPlatform(shop, async (_, args) => {
+    if (args[0] === 'shell') return '1759999999.%N';
+    reads++;
+    return '[0,918,com.example.shop,0,Exception,message,File,1,0]';
+  });
+  const r = await phone(t, platform, ANDROID('Pay'), reopened);
+  assert.equal(r.verdict, 'pass', r.detail);
+  assert.equal(reads, 0);
+});
+
+test('a slow Android crash probe cannot hide a wrong receipt', async t => {
+  const result = await phone(t, android, ANDROID('Place order'), {
+    after: { source: ANDROID('Orders: 2') }, state: 1, maxMs: 900,
+  }, 'Place order', '"Orders: 1"');
+  assert.equal(result.cause, 'expectation-not-met');
+  assert.equal(result.asked.length, 1);
+});
+
+test('an Android crash reported after the deadline cannot replace a timeout', async t => {
+  const platform = { ...android, async crashed() {
+    await new Promise(resolve => setTimeout(resolve, 900));
+    return true;
+  } };
+  const result = await phone(t, platform, ANDROID('Pay'), {
+    after: { source: ANDROID('Phone') }, state: 4, maxMs: 900,
+  });
+  assert.equal(result.cause, 'budget-exhausted');
+});
+
+test('Android lookup requires an enabled control and prefers its description', () => {
+  const click = android.locator('Pay').value;
+  assert.ok(click.includes("normalize-space(@content-desc)='Pay'"));
+  assert.ok(click.includes("@enabled='true'"));
+  assert.ok(click.includes("not(normalize-space(@content-desc)) and normalize-space(@text)="));
+  assert.ok(click.includes("'TextView'"));
+  assert.ok(click.includes("@clickable='true'"));
+  assert.notEqual(click, android.locator('Pay', 'fill').value);
+});
+
+test('iOS lookup excludes disabled buttons and plain labels with the same name', () => {
+  const query = ios.locator('Pay').value;
+  assert.ok(query.includes("@enabled='true'"));
+  assert.ok(query.includes('self::XCUIElementTypeButton'));
+  assert.ok(!query.includes('StaticText'));
+  assert.ok(query.includes('not(normalize-space(@label)) and normalize-space(@name)'));
+});
+
+test('configured mobile goals match repeated spaces in the accessible name', async t => {
+  for (const [platform, source] of [[ios, IOS], [android, ANDROID]] as const) {
+    const result = await phone(t, platform, source('Pay   now'), {
+      control: 'Pay   now', state: 4, after: { source: source('The order is on its way') },
+    });
+    assert.deepEqual(result.clicks, [platform.locator('Pay now').value]);
   }
 });

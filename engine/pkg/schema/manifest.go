@@ -33,6 +33,7 @@ type Manifest struct {
 	// Workflow: the two share the sentence and nothing else, and see the
 	// schema's terminal_workflow description for why that is a list and not
 	// a conditional.
+
 	TerminalWorkflows []TerminalWorkflow `json:"terminal_workflows,omitempty" yaml:"terminal_workflows,omitempty"`
 	// Checks are plain commands whose exit status the verdict counts: a unit
 	// test suite, a type checker, a linter. They exist beside the workflows
@@ -846,6 +847,7 @@ type PasswordRules struct {
 
 // Workflow is something an agent does.
 type Workflow struct {
+	Control     string `json:"control,omitempty" yaml:"control,omitempty"`
 	Name        string `json:"name" yaml:"name"`
 	Description string `json:"description" yaml:"description"`
 	Persona     string `json:"persona,omitempty" yaml:"persona,omitempty"`
@@ -910,7 +912,7 @@ var Surfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS
 // schema. A lane that finishes a driver adds its surface here and flips its
 // entry in the runner's registry, and TestTheDriveableSurfacesMatchTheRunnersRegistry
 // fails if it does only one of the two.
-var DriveableSurfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS}
+var DriveableSurfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS, SurfaceAndroid}
 
 // CanDrive reports whether this build has a driver for a surface.
 func CanDrive(s Surface) bool {
@@ -949,10 +951,12 @@ func SurfaceNames(surfaces []Surface) []string {
 // browser with the half that is about a program: what to run, what to type at
 // it, and whether it draws a screen.
 type TerminalWorkflow struct {
-	Name        string   `json:"name" yaml:"name"`
-	Description string   `json:"description" yaml:"description"`
-	Command     string   `json:"command" yaml:"command"`
-	Args        []string `json:"args,omitempty" yaml:"args,omitempty"`
+	FollowControls []string `json:"follow_controls,omitempty" yaml:"follow_controls,omitempty"`
+	Control        string   `json:"control,omitempty" yaml:"control,omitempty"`
+	Name           string   `json:"name" yaml:"name"`
+	Description    string   `json:"description" yaml:"description"`
+	Command        string   `json:"command" yaml:"command"`
+	Args           []string `json:"args,omitempty" yaml:"args,omitempty"`
 	// Input is what a person types, in order. Lines on standard input when the
 	// workflow declares no screen, and keystrokes when it does; the angle
 	// bracket key names are listed in the schema and decoded by the runner.

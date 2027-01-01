@@ -34,9 +34,9 @@
 
 import {
   DeterministicPlanner, freshIdentity,
-  type Action, type Planner, type Snapshot, type Workflow,
+  goalChoice, nextPlatformChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
-import { finalJudgement, stepsExhausted, unlessLost, type WorkflowResult } from '../execute.ts';
+import { finalJudgement, interruptedSequence, stepsExhausted, unlessLost, type WorkflowResult } from '../execute.ts';
 import { classify, failingAttempt, type Attempt, type Cause } from '../verdict.ts';
 import { forTask, ModelPlanner, guarded } from '../model.ts';
 import { ExpectationReader } from '../expect.ts';
@@ -74,6 +74,7 @@ export type DesktopApp =
  * workflows were given AF_BASE_URL for, and the answer here is the same one.
  */
 export interface DesktopJob {
+  readonly path?: import('../decisions.ts').DecisionPath;
   readonly app: DesktopApp;
   readonly workflows: readonly Workflow[];
   /** baseURL is the address of the environment this run is rehearsing. An
@@ -175,6 +176,7 @@ export async function runDesktop(job: DesktopJob): Promise<WorkflowResult[]> {
   }
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
+    if (job.path?.different) break;
     results.push(await runOneDesktop(job, workflow, sink));
   }
   return results;
@@ -203,6 +205,10 @@ async function runOneDesktop(
     let surface: AxSurface | undefined;
     try {
       sink.agent(desc, 'connecting');
+      if (job.path && !job.path.platform('desktop', 'goal', workflow.name, attempt, workflow.control, workflow.expect)) {
+        attempts.push({ cause: 'runner-failure', detail: 'The recorded task changed before launch.', durationMs: 0 });
+        break;
+      }
       surface = await (job.open ?? openFor)(withEnvironmentAddress(job.app, job.baseURL));
       sink.agent(desc, 'live');
       const result = await attemptOnce(job, workflow, surface, attempt, taken, (text, url, action) =>
@@ -211,7 +217,7 @@ async function runOneDesktop(
       steps.length = 0;
       steps.push(...taken);
       if (failingSteps === undefined && failingAttempt(attempts) === attempts.length - 1) failingSteps = [...taken];
-      if (result.cause === 'succeeded') break;
+      if (workflow.control || job.path || result.cause === 'succeeded') break;
     } catch (err) {
       // What reaches here is the runner's own failure or the environment's,
       // unless the application is what went away. A change that crashed it was
@@ -282,6 +288,7 @@ async function attemptOnce(
   const patience = new Patience(job.settle);
   const read = () => surface.snapshot();
   let snapshot: Snapshot = (await patience.first(read)).snapshot;
+  const opening = snapshot;
   const record = (text: string, action?: string) => {
     taken.push(text);
     emit(text, snapshot.url, action);
@@ -301,14 +308,41 @@ async function attemptOnce(
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
   for (let step = 0; step < limit; step++) {
-    const action = await planner.next(workflow, snapshot, history);
+    if (workflow.control && !history.length && snapshot.controls.length > 1 && snapshot.controls.includes(workflow.control)) {
+      record(`Other visible controls outside this goal: ${snapshot.controls.length - 1}.`, 'note');
+    }
+    if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
+    const action = workflow.control
+      ? goalChoice(workflow.control, snapshot, history)
+      : await nextPlatformChoice(workflow, snapshot, history, planner, opening) ?? await planner.next(workflow, snapshot, history);
+    // The opening screen can load before its controls. Wait before
+    // recording an unavailable choice so replay observes the settled screen.
+    if (!action || (action.kind === 'stuck' && action.missingControl)) {
+      const settled = await patience.beforeVerdict(read, snapshot);
+      if (settled.changed && settled.still) {
+        snapshot = settled.snapshot;
+        continue;
+      }
+    }
+    if (!action || (action.kind === 'click' && !uniqueControl(snapshot, action.control))) {
+      job.path?.platform('desktop', 'choice', snapshot.controls, 'unavailable');
+      return { cause: 'environment-incomplete', detail: 'No unique approved control on the opening screen.' };
+    }
+    if (job.path && !job.path.platformStep('desktop', snapshot, action) && action.kind !== 'done' && action.kind !== 'stuck') {
+      return { cause: 'runner-failure', detail: 'The screen or choice changed before the next action.' };
+    }
+    if (action.kind === 'click' && action.recovery) record('A named recovery action followed a new application error.', 'note');
     history.push(action);
 
     switch (action.kind) {
-      case 'done':
-        if (!planner.read) return { cause: 'succeeded', detail: action.why };
+      case 'done': {
+        const interrupted = interruptedSequence(workflow, snapshot, history, taken, opening);
+        if (interrupted) return interrupted;
+        if (!workflow.control && !planner.read) return { cause: 'succeeded', detail: action.why };
         return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
+      }
       case 'stuck': {
+        if (action.missingControl) return { cause: 'runner-failure', detail: action.why };
         // Not yet a verdict. A planner that finds nothing to press may be
         // looking at a screen that has not finished drawing, and that looks
         // exactly like a screen that offers nothing. Given what patience is
@@ -319,7 +353,8 @@ async function attemptOnce(
           snapshot = settled.snapshot;
           continue;
         }
-        return withSettling(unlessLost(planner, settled.snapshot, finalJudgement(
+        return withSettling(interruptedSequence(workflow, settled.snapshot, history, taken, opening)
+          ?? unlessLost(planner, settled.snapshot, finalJudgement(
           workflow, settled.snapshot, action.why, taken,
           await planner.read?.(workflow, settled.snapshot), job.hide)), settled);
       }
@@ -355,7 +390,8 @@ async function attemptOnce(
   // The same patience before the budget's verdict: the last press is the one
   // whose effect has had the least time to draw.
   const settled = await patience.beforeVerdict(read, snapshot);
-  return withSettling(stepsExhausted(
+  return withSettling(interruptedSequence(workflow, settled.snapshot, history, taken, opening, limit)
+      ?? stepsExhausted(
     workflow, settled.snapshot, limit, taken,
     await planner.read?.(workflow, settled.snapshot), job.hide), settled);
 }

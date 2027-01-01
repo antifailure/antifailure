@@ -1,4 +1,4 @@
-// The Android driver: drives an app on an emulator or a connected device
+// The Android driver: drives an app on an emulator
 // through its view hierarchy.
 //
 // An Android view hierarchy IS an accessibility tree: it is what TalkBack
@@ -19,11 +19,11 @@
 
 import { spawn, execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { access, stat } from 'node:fs/promises';
+import { access, constants, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { fromAndroid } from './axsource.ts';
+import { androidRolePredicate, fromAndroid } from './axsource.ts';
 import { isPlayable, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
 import type { SurfaceDriver } from './driver.ts';
 import type { AxLocation, AxNode } from './ax.ts';
@@ -32,15 +32,10 @@ import type { Locator, WebDriverSession } from './webdriver.ts';
 const run = promisify(execFile);
 
 export const android: SurfaceDriver = {
-  // false because no run has driven an application with this code end to end,
-  // not because the code is missing. `available` is a claim that a driver HAS
-  // BEEN DRIVEN, and the registry in driver.ts says the same thing; a test
-  // compares the two, because this declaration disagreeing with the registry
-  // is a claim nothing enforces until something reads this one.
   surface: 'android',
-  available: false,
+  available: true,
   summary:
-    'Drives an Android app on an emulator or a connected device through its view hierarchy, ' +
+    'Drives an Android app on an emulator through its view hierarchy, ' +
     'with Appium\'s UiAutomator2 driver. Needs an Android SDK and an Appium server with the ' +
     'uiautomator2 driver installed.',
 };
@@ -57,8 +52,14 @@ export interface AndroidTarget {
   readonly appActivity?: string;
 }
 
+async function deviceOutput(serial: string, args: string[]): Promise<string> {
+  const { stdout } = await run(adbPath(), ['-s', serial, ...args], { timeout: 3_000 });
+  return stdout;
+}
+
 /** androidPlatform is everything the shared mobile loop needs for Android. */
-export function androidPlatform(target: AndroidTarget): MobilePlatform {
+export function androidPlatform(target: AndroidTarget, read = deviceOutput): MobilePlatform {
+  const launches = new WeakMap<WebDriverSession, string>();
   return {
     surface: 'android',
 
@@ -85,14 +86,16 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
       return fromAndroid(source);
     },
 
-    locator(name: string): Locator {
+    locator(name: string, action: 'click' | 'fill' | 'check' = 'click'): Locator {
       // XPath, matching exactly the two attributes fromAndroid builds a name
       // out of and in the same order of preference, so the element acted on is
       // the element that was read. See the same note on the iOS locator.
       const literal = xpathLiteral(name);
+      const named = `normalize-space(@content-desc)=${literal} or (not(normalize-space(@content-desc)) and normalize-space(@text)=${literal})`;
+      const role = androidRolePredicate(action);
       return {
         using: 'xpath',
-        value: `//*[@content-desc=${literal} or @text=${literal}]`,
+        value: `//*[@enabled='true' and (${named}) and (${role})]`,
       };
     },
 
@@ -109,11 +112,28 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
       return await session.execute('mobile: queryAppState', [{ appId: target.appPackage }]) === NOT_RUNNING;
     },
 
+    async crashed(session: WebDriverSession): Promise<boolean> {
+      const since = launches.get(session);
+      if (!since) return false;
+      // Android 11 has no --uid filter. Require ActivityManager’s system UID here.
+      // The third field identifies the process. Never report the payload.
+      const events = await read(target.serial, [
+        'logcat', '-b', 'events', '-d', '-T', since, '-v', 'epoch', '-v', 'uid', '-v', 'printable', 'am_crash:I', '*:S',
+      ]);
+      return events.split('\n').some((line) => {
+        const process = /^\s*\d+\.\d+\s+1000\s+\d+\s+\d+\s+I\s+am_crash:\s*\[\d+,\d+,([^,]+),/.exec(line)?.[1];
+        return process === target.appPackage || process?.startsWith(target.appPackage + ':');
+      });
+    },
+
     async restart(session: WebDriverSession): Promise<void> {
       // Same reason as the iOS driver: a session attaches to a running app,
       // so without this the second workflow starts on the first one's screen.
       // UiAutomator2 spells the argument `appId`, not `bundleId`.
       await session.execute('mobile: terminateApp', [{ appId: target.appPackage }]);
+      // Use the device clock, not the host's. A crash during activation counts too.
+      const since = (await read(target.serial, ['shell', 'date', '+%s.%N']).catch(() => '')).trim();
+      if (/^\d+\.\d{9}$/.test(since)) launches.set(session, since);
       await session.execute('mobile: activateApp', [{ appId: target.appPackage }]);
     },
   };
@@ -145,8 +165,8 @@ export function adbPath(): string {
  *  application. */
 export async function toolsPresent(): Promise<boolean> {
   try {
-    await access(adbPath());
-    return true;
+    await access(adbPath(), constants.X_OK);
+    return (await stat(adbPath())).isFile();
   } catch {
     return false;
   }
@@ -165,6 +185,22 @@ export async function devices(): Promise<readonly { serial: string; state: strin
     })
     .filter((d) => d.serial)
     .sort((a, b) => (a.state === 'device' ? -1 : 0) - (b.state === 'device' ? -1 : 0));
+}
+
+const EMULATOR = /^emulator-\d+$/;
+
+export function emulatorSerial(
+  attached: Awaited<ReturnType<typeof devices>>, requested?: string,
+): string | undefined {
+  // Never install a repository's APK on a phone plugged into the host.
+  const ready = attached.filter(d => d.state === 'device' && EMULATOR.test(d.serial));
+  if (requested && !ready.some(d => d.serial === requested)) {
+    throw new Error('Start the Android emulator named by mobile.device. Check its serial with adb devices.');
+  }
+  if (!requested && ready.length > 1) {
+    throw new Error('Several Android emulators are running. Choose one with mobile.device.');
+  }
+  return requested ?? ready[0]?.serial;
 }
 
 /** avds lists the emulator images this machine can boot. */
@@ -236,7 +272,7 @@ export async function bootEmulator(
   let serial: string | undefined;
   while (Date.now() < deadline) {
     if (!serial) {
-      serial = (await devices()).map((d) => d.serial).find((s) => !before.has(s));
+      serial = (await devices()).map(d => d.serial).find(s => EMULATOR.test(s) && !before.has(s));
     }
     if (serial) {
       if (await packageManagerReady(serial)) return serial;

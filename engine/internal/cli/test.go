@@ -43,7 +43,8 @@ type TestJSON struct {
 func newTestCommand(e *Env) *cobra.Command {
 	var branch, runner string
 	var only []string
-	var scope string
+	var scope, savePath, replayPath string
+	var journey journeyOptions
 	var attempts, concurrency int
 	var headed, noCache, ci bool
 	cmd := &cobra.Command{
@@ -97,12 +98,37 @@ them on this machine.
 `),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runTest(cmd.Context(), e, CheckOptions{
+			opts := CheckOptions{
 				Branch: branch, Scope: scope, Only: only, Fresh: ci, NoCache: noCache, Runner: runner,
 				Attempts: attempts, Concurrency: concurrency, Headed: headed,
-			})
+			}
+			for _, flag := range []string{"save-journey", "replay-journey", "save-decisions", "replay-decisions"} {
+				if cmd.Flags().Changed(flag) && strings.TrimSpace(cmd.Flag(flag).Value.String()) == "" {
+					return &usageError{err: fmt.Errorf("provide a decision file path")}
+				}
+			}
+			if cmd.Flags().Changed("journey-number") && (journey.save == "" || journey.number <= 0) {
+				return &usageError{err: fmt.Errorf("use a positive --journey-number with --save-journey")}
+			}
+			if cmd.Flags().Changed("journey-part") && (journey.part == "" || savePath == "" || journey.save != "" || opts.NoCache || opts.Fresh) {
+				return &usageError{err: fmt.Errorf("use --journey-part ID:NUMBER with the original --save-decisions command and cache, without --save-journey")}
+			}
+			if journey.save != "" && savePath == "" {
+				return &usageError{err: fmt.Errorf("use --save-journey alongside --save-decisions")}
+			}
+			if savePath != "" || replayPath != "" || journey.read != "" {
+				return runDecisions(cmd.Context(), e, opts, savePath, replayPath, journey)
+			}
+			return runTest(cmd.Context(), e, opts)
 		},
 	}
+	cmd.Flags().StringVar(&savePath, "save-decisions", "", "Save web tasks and data checks from a disposable local copy to a new file")
+	cmd.Flags().StringVar(&replayPath, "replay-decisions", "", "Compare the same scope on a new local copy with a saved decision file")
+	cmd.Flags().StringVar(&journey.part, "journey-part", "", "Continue one group of waiting paths with ID:NUMBER from a stopped local recording")
+	cmd.Flags().StringVar(&journey.save, "save-journey", "", "Alongside --save-decisions, save one completed path to a separate file, preferring a failure")
+	cmd.Flags().IntVar(&journey.number, "journey-number", 0, "Choose a completed path by number, starting at 1, with --save-journey")
+	cmd.Flags().StringVar(&journey.read, "replay-journey", "", "Compare one completed path on fresh copies without continuing the full run")
+	cmd.MarkFlagsMutuallyExclusive("save-decisions", "replay-decisions", "replay-journey")
 	cmd.Flags().StringVar(&scope, "scope", "change", "Check the change, the whole app (app), or a group of tasks and checks (feature:NAME)")
 	cmd.Flags().StringArrayVar(&only, "only", nil,
 		"Run only these tasks, by name")

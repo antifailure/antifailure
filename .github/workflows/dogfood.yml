@@ -1010,7 +1010,7 @@ jobs:
       # which fails on a name here with no manifest behind it, on an example on
       # disk that this list leaves out, and on the root going missing.
       matrix:
-        manifest: ['.', examples/django-api, examples/go-api, examples/next-app, examples/stack-journeys]
+        manifest: ['.', examples/django-api, examples/go-api, examples/next-app, examples/stack-journeys, examples/android-orders]
 
     # The database the '.' leg copies its golden from.
     #
@@ -1200,8 +1200,16 @@ jobs:
           "$GITHUB_WORKSPACE/bin/af" ci --report-json "$GITHUB_WORKSPACE/dogfood-report.json"
           python3 verify.py "$GITHUB_WORKSPACE/bin/af" "$RUNNER_TEMP/journeys"
 
+      - name: Check the Android manifest and exercise the shop without an emulator
+        if: matrix.manifest == 'examples/android-orders'
+        working-directory: examples/android-orders
+        run: |
+          "$GITHUB_WORKSPACE/bin/af" explain
+          set -o pipefail
+          GOWORK=off go test -json ./... | tee "$GITHUB_WORKSPACE/android-shop.jsonl"
+
       - name: The pipeline, with load
-        if: matrix.manifest != 'examples/stack-journeys'
+        if: matrix.manifest != 'examples/stack-journeys' && matrix.manifest != 'examples/android-orders'
         # --refresh-golden, because there is no golden here to find otherwise.
         # The control plane job above refreshes one in its own step and this
         # one never did, so the first scheduled run reached `af ci` and got
@@ -1265,6 +1273,7 @@ jobs:
           # the rest follow the list above.
           name: nightly-${{ strategy.job-index }}
           path: |
+            android-shop.jsonl
             dogfood-record.json
             dogfood-report.json
             ${{ matrix.manifest }}/.antifailure/logs

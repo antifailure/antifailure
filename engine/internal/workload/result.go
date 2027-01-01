@@ -3,6 +3,8 @@ package workload
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
 // ResultSchema names the wire format, so a control plane reading a document
@@ -46,6 +48,21 @@ const (
 	VerdictUnverified = "unverified"
 )
 
+// CheckSummary contains no command output, row values or browser text.
+type CheckSummary struct {
+	History        report.History    `json:"-"`
+	AgentRunID     string            `json:"-"`
+	URL            string            `json:"-"`
+	Attempts       int               `json:"attempts"`
+	Concurrency    int               `json:"concurrency,omitempty"`
+	TimeoutSeconds float64           `json:"timeout_seconds,omitempty"`
+	Scope          string            `json:"scope"`
+	Decisions      []report.Decision `json:"decisions"`
+	Omitted        int               `json:"omitted,omitempty"`
+	Verdict        string            `json:"verdict"`
+	Detail         string            `json:"detail"`
+}
+
 // Result is one execution, in the shape the control plane stores it.
 //
 // The flat projections beneath (Measured, Routes, Thresholds, Evidence) are
@@ -54,7 +71,8 @@ const (
 // something can be caught by reading the same document rather than by running
 // the workload again.
 type Result struct {
-	Schema string `json:"schema"`
+	Check  *CheckSummary `json:"check,omitempty"`
+	Schema string        `json:"schema"`
 	// RunID is the control plane's identifier, echoed back. Empty when a
 	// person ran this by hand.
 	RunID string `json:"run_id,omitempty"`

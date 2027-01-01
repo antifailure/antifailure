@@ -323,6 +323,9 @@ func explainSettings(m *schema.Manifest, width, gut int) string {
 		}
 		for _, w := range m.Workflows {
 			mode := "serial"
+			if w.Control != "" {
+				mode = "discover control"
+			}
 			if w.Independent {
 				mode = "parallel"
 			}
@@ -350,6 +353,12 @@ func explainSettings(m *schema.Manifest, width, gut int) string {
 			how := "through a pipe"
 			if w.Screen != nil {
 				how = fmt.Sprintf("on a %d by %d screen", w.Screen.Rows, w.Screen.Cols)
+				if w.Control != "" {
+					how += ", discover menu choice"
+					if len(w.FollowControls) > 0 {
+						how += fmt.Sprintf(", allow %d later labels", len(w.FollowControls))
+					}
+				}
 			}
 			invocation := strings.TrimSpace(w.Command + " " + strings.Join(w.Args, " "))
 			fmt.Fprintf(&b, "  %-24s %s, %s, up to %s\n",

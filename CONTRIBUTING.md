@@ -325,7 +325,9 @@ the observation. Use `RunPlannedChecks` for the whole batch so every
 command uses the same selection and redaction setup. Preserve declared
 order for ordinary commands.
 
-For an example of adding behavior without changing the engine, see
+To move an existing test without changing the engine, follow
+[Move a test and repeat a failure](docs/src/content/docs/guides/cli-or-library.md#move-a-test-and-repeat-a-failure).
+For a check that offers several actions, see
 `examples/stack-journeys/adapter.py`. Assign stable numbered slots to
 project actions. A branch that cannot inspect a required result returns
 `blocked`. Test both orders of independent events and remove one source of

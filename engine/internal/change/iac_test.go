@@ -458,3 +458,17 @@ func fencedBlockAfter(body, heading string) string {
 	}
 	return block
 }
+
+func TestTerminalTaskAvailableInPreview(t *testing.T) {
+	m := infraManifest()
+	m.Workflows = nil
+	m.TerminalWorkflows = []schema.TerminalWorkflow{{Name: "reader"}}
+	p := change.Analyze(change.Options{Manifest: m, Files: load(t, "infrastructure.diff")})
+	for _, s := range p.Plan {
+		if s.Check == change.CheckWorkflows {
+			require.True(t, s.Run())
+			return
+		}
+	}
+	t.Fatal("missing workflow selection")
+}

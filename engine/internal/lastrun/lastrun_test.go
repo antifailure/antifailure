@@ -260,7 +260,7 @@ func TestRecord_CarriesEveryFieldTheReportHidesFromJSON(t *testing.T) {
 			for i := range typ.NumField() {
 				f := typ.Field(i)
 				name := typ.Name() + "." + f.Name
-				if f.Tag.Get("json") == "-" && name != "Finding.FromPage" {
+				if f.Tag.Get("json") == "-" && name != "Finding.FromPage" && name != "Check.JourneyFailure" {
 					t.Errorf("%s (%s) is lost when a record is read back", name, at)
 				}
 				walk(f.Type, at+"."+f.Name)
@@ -297,4 +297,68 @@ func TestCurrent_IsAboutTheCodeThatWasChecked(t *testing.T) {
 	require.False(t, r.Current(context.Background(), root))
 	write("one")
 	require.True(t, r.Current(context.Background(), root))
+}
+
+func TestRestoredReportKeepsFailuresAndDistinctEvidence(t *testing.T) {
+	root := project(t)
+	makeRecord := func(env string) Record {
+		r := record(env)
+		r.Up = false
+		r.Run.Checks = []report.Check{{Name: "orders", Verdict: report.VerdictFail, ExitCode: 7, JourneyFailure: "first failed path: inspect-write"}}
+		r.Run.Decisions = []report.Decision{{Action: "inspect", Why: "missing write"}}
+		return r
+	}
+	first := makeRecord("first")
+	require.NoError(t, SaveRestored(root, "save", first))
+	path := filepath.Join(dirOf(t, root), "last-run-first.json")
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	again := makeRecord("again")
+	again.Finished = again.Finished.Add(time.Hour)
+	again.Run.Checks[0].DurationMs = 123
+	require.NoError(t, SaveRestored(root, "save", again))
+	require.EqualValues(t, 123, again.Run.Checks[0].DurationMs)
+	_, err = Load(root, "again")
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	replay := makeRecord("replay")
+	require.NoError(t, SaveRestored(root, "replay", replay))
+	_, err = Load(root, "replay")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		change func(*Record)
+	}{
+		{"code", func(r *Record) { r.Code = "other" }},
+		{"decision", func(r *Record) { r.Run.Decisions[0].Why = "duplicate write" }},
+		{"failure", func(r *Record) { r.Run.Checks[0].ExitCode++ }},
+		{"journey", func(r *Record) { r.Run.Checks[0].JourneyFailure = "first failed path: reload" }},
+		{"classification", func(r *Record) { r.Run.Findings[1].FromPage = false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, SaveRestored(root, "save", makeRecord("base-"+tc.name)))
+			changed := makeRecord(tc.name)
+			tc.change(&changed)
+			require.NoError(t, SaveRestored(root, "save", changed))
+			_, err := Load(root, tc.name)
+			require.NoError(t, err)
+		})
+	}
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	saved, err := Load(root, "first")
+	require.NoError(t, err)
+	require.EqualValues(t, 7, saved.Run.Checks[0].ExitCode)
+	require.Equal(t, first.Run.Checks[0].JourneyFailure, saved.Run.Checks[0].JourneyFailure)
+	require.True(t, saved.Run.Findings[1].FromPage)
+}
+
+func TestRestoredReportMissingRecordIsNotAHit(t *testing.T) {
+	root := project(t)
+	require.NoError(t, SaveRestored(root, "save", record("gone")))
+	require.NoError(t, os.Remove(filepath.Join(dirOf(t, root), "last-run-gone.json")))
+	require.NoError(t, SaveRestored(root, "save", record("new")))
+	_, err := Load(root, "new")
+	require.NoError(t, err)
 }

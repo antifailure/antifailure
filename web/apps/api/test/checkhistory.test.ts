@@ -803,6 +803,23 @@ describe('the history of each check', {
     return row.id
   }
 
+  it('a hosted Tasks finish alone supplies the saved run with results but no output', async () => {
+    const repo = repository('tasks')
+    const envId = `env-tasks-${randomUUID().slice(0, 8)}`
+    const bearer = await jobOf(repo, 1)
+    const id = await drove(repo, envId, 1, 0, bearer)
+    const checks = [
+      { key: 'check|ledger', kind: 'check', name: 'ledger', result: 'fail' },
+      { key: 'check|theme', kind: 'check', name: 'theme', result: 'pass' },
+    ]
+    await run(repo, { minute: 1, envId, only: 'finished', token: bearer,
+      checks: checks.map((check) => ({ ...check, reason: 'private output' })) })
+    const saved = await changes({ runId: id })
+    assert.deepEqual(saved.results.sort((a: Sent, b: Sent) => a.key.localeCompare(b.key)), checks)
+    assert.deepEqual(saved.problems.map((p: Sent) => p.name), ['ledger'])
+    assert.ok(!JSON.stringify(saved).includes('private output'))
+  })
+
   it('the row of the workflows a run drove leads to the run', async () => {
     const repo = repository('linked')
     const envId = `env-linked-${randomUUID().slice(0, 8)}`

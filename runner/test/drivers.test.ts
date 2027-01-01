@@ -1,7 +1,6 @@
 // The surface driver abstraction and the drivers that are built. Web is
 // exercised by the whole browser suite and desktop by test/desktop.test.ts;
-// here we prove the registry, the loud refusal of the surface that is still
-// scaffolded, and the terminal driver against a real process.
+// here we check the registry and drive the terminal against a real process.
 
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,9 +26,7 @@ test('the registry knows every surface and which are available', () => {
   assert.equal(driverFor('terminal').available, true);
   assert.equal(driverFor('desktop').available, true);
   assert.equal(driverFor('ios').available, true);
-  // android is implemented and UNPROVEN: no run has driven it, so it is
-  // refused however complete its code looks.
-  assert.equal(driverFor('android').available, false);
+  assert.equal(driverFor('android').available, true);
   // Every surface the type allows has a row. A surface in the union and not in
   // the registry is one driverFor answers undefined for, and assertAvailable
   // would refuse it with "unknown surface" rather than with the sentence
@@ -40,21 +37,9 @@ test('the registry knows every surface and which are available', () => {
   }
 });
 
-test('assertAvailable passes a built surface and refuses a scaffolded one loudly', () => {
-  // Built surfaces do not throw.
-  assertAvailable('web');
-  assertAvailable('terminal');
-  assertAvailable('desktop');
-  assertAvailable('ios');
-  // A surface nobody has driven throws, so a run that targets it fails rather
-  // than returning a green verdict that tested nothing.
-  for (const surface of ['android'] as Surface[]) {
-    assert.throws(() => assertAvailable(surface), (err: unknown) => {
-      assert.ok(err instanceof NotImplementedError);
-      assert.equal((err as NotImplementedError).surface, surface);
-      return true;
-    });
-  }
+test('assertAvailable accepts the five drivers and refuses unknown surfaces', () => {
+  for (const surface of surfaces()) assertAvailable(surface);
+  assert.throws(() => assertAvailable('unknown' as Surface), NotImplementedError);
 });
 
 test('a driver module and the registry make the same claim about being driveable', () => {

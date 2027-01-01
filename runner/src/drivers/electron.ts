@@ -328,9 +328,8 @@ export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
    * Resolved against the tree FIRST rather than handed straight to the role
    * engine, so a name that is not on the screen is a sentence about what the
    * screen offers instead of a ten second locator timeout, and so the node's
-   * own role decides which engine query is made. `.first()` because two
-   * controls may honestly share a name and a strict-mode error about that is
-   * a runner failure reported as an application one.
+   * own role decides which engine query is made. Keep the enabled filter
+   * and require a unique match even if the window changed after the read.
    */
   const act = async (
     pattern: RegExp, kind: 'field' | 'control',
@@ -346,8 +345,8 @@ export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
     }
     const locator = page.getByRole(
       ariaRoleFor(node.role) as Parameters<Page['getByRole']>[0],
-      { name: node.name.trim(), exact: true },
-    ).first();
+      { name: node.name.trim(), exact: true, disabled: false },
+    );
     await how(locator, node);
   };
 

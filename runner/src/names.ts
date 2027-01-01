@@ -12,6 +12,7 @@
 export interface Naming {
   /** name is what the browser calls it, or nothing. */
   name(e: Element): string;
+  enabled(e: Element): boolean;
   /** names is everything it is called, that name first. */
   names(e: Element): string[];
   /** leads is the path a link or a button that sends a form goes to, or nothing. */
@@ -50,7 +51,9 @@ export function naming(): Naming {
     if (to === null) return '';
     try { const at = new URL(to, document.baseURI); return /^https?:$/.test(at.protocol) ? at.pathname + at.search : ''; } catch { return ''; }
   };
-  return { name, names, leads };
+  const enabled = (e: Element) => !e.matches(':disabled') &&
+    e.closest('[aria-disabled]')?.getAttribute('aria-disabled')?.toLowerCase() !== 'true';
+  return { name, names, leads, enabled };
 }
 
 /** withNames is the script that hands the page's names to read, in one step, so that no
@@ -59,8 +62,8 @@ export function naming(): Naming {
 export const withNames = <T, A extends readonly unknown[]>(read: (n: Naming, ...given: A) => T, ...given: A): string => `(${read})(${[`(${naming})()`, ...given.map((g) => JSON.stringify(g))].join(', ')})`;
 
 /** submitters is what every control that sends a form is called. It runs in the page. */
-export const submitters = ({ name }: Naming): string[] => [...new Set([...document.querySelectorAll<HTMLButtonElement>('button[type="submit"], input[type="submit"], form button:not([type])')]
-  .filter((e) => !e.disabled && (typeof e.checkVisibility !== 'function' || e.checkVisibility())).map(name).filter(Boolean))];
+export const submitters = ({ name, enabled }: Naming): string[] => [...new Set([...document.querySelectorAll<HTMLButtonElement>('button[type="submit"], input[type="submit"], form button:not([type])')]
+  .filter((e) => enabled(e) && (typeof e.checkVisibility !== 'function' || e.checkVisibility())).map(name).filter(Boolean))];
 
 /** SIGN_OUT is the name of a control that ends the session. */
 export const SIGN_OUT = /^(?:sign|log)[ -]?(?:out|off)$/i;

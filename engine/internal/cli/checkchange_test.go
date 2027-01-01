@@ -385,7 +385,7 @@ func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestRep
 	if f.testErr != nil {
 		return nil, f.testErr
 	}
-	rep := &env.TestReport{Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}},
+	rep := &env.TestReport{Journeys: f.asked.Journeys, Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}},
 		Notes:      slices.Concat(f.browserNotes, f.unwatched),
 		Invariants: f.asked.Invariants, MustHappen: f.asked.MustHappen, InvariantFindings: f.asked.InvariantFindings}
 	for _, r := range f.results {
@@ -2146,6 +2146,22 @@ func TestFeatureSelectsTasksAndChecksButDoesNotAnswerForTheChange(t *testing.T) 
 	}
 }
 
+func TestFeatureRequiresEvidenceForSharedMigrations(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		f := newFakeCopy("app/main.go")
+		f.m.Database.Migrations = &schema.Migrations{Dir: "db/revisions"}
+		f.m.Insights = &schema.Insights{MigrationRehearsal: &enabled}
+		f.results = []env.WorkflowResult{passing("pay")}
+		// The fake database returns no rehearsal evidence even when asked.
+		printed, out, err := afTest(t, t.Context(), f, CheckOptions{Scope: "feature:pay"})
+		require.Error(t, err)
+		require.Equal(t, report.VerdictBlocked, out.Run.Verdict())
+		require.Contains(t, printed, "migrations were not verified")
+		require.Equal(t, enabled, f.didIt("migrations"))
+		require.False(t, f.didIt("masking") || f.didIt("load"))
+	}
+}
+
 func TestWholeApplicationKeepsEveryCheck(t *testing.T) {
 	f := newFakeCopy("app/style.css")
 	f.m.Load = &schema.Load{}
@@ -2267,4 +2283,30 @@ func TestCIUsesTaskResultsBeforeChecksAndTraffic(t *testing.T) {
 		}))
 		require.NotContains(t, fmt.Sprint(out.Run.Decisions), "private-value")
 	}
+}
+
+func TestJourneyScopeAndDatabaseDecisions(t *testing.T) {
+	for _, up := range []bool{false, true} {
+		f := newFakeCopy("app/main.go")
+		f.up = up
+		_, _, err := afTest(t, t.Context(), f, CheckOptions{Scope: "app"})
+		require.NoError(t, err)
+		require.Equal(t, !up, f.seenTest.Alternatives)
+	}
+	for _, status := range []int{200, 503, 0} {
+		f := newFakeCopy("app/main.go")
+		run := &report.Run{}
+		tree := runTree{manifest: f.m, run: run, plan: checkPlan{AutomaticLoad: true}}
+		next := tree.afterTasks(&env.TestReport{Journeys: []env.Journey{{Task: 1, Status: 200}, {Task: 1, Parent: 1, Status: status}}}, false)
+		require.Equal(t, status != 200, next.queries)
+		require.Equal(t, status != 200, next.skipTraffic != "")
+		require.Contains(t, run.Decisions[1].Why, "alternative 1")
+	}
+}
+
+func TestRecordNamedRecovery(t *testing.T) {
+	tree := runTree{checkPlan{}, &report.Run{}, &schema.Manifest{}}
+	tree.afterTasks(&env.TestReport{Results: []env.WorkflowResult{{Steps: []string{"private", "A named recovery action followed a new application error."}}}}, false)
+	require.Contains(t, tree.run.Decisions, report.Decision{Action: "Task 1 attempted recovery", Why: "a new application error appeared before the named recovery action"})
+	require.NotContains(t, fmt.Sprint(tree.run.Decisions), "private")
 }

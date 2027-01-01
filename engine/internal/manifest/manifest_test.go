@@ -1380,3 +1380,41 @@ func TestNoPostgresConflicts(t *testing.T) {
 	require.Len(t, m.Datastores, 1)
 	require.Equal(t, "events", m.Datastores[0].Name)
 }
+
+func TestWorkflowControl(t *testing.T) {
+	const menu = `
+terminal_workflows:
+  - name: reader-open
+    description: Open the book and check the chapter list.
+    command: ./reader
+    control: Open
+    expect: ['"Chapter list"']
+`
+	m := mustParse(t, minimal+menu)
+	require.Len(t, m.TerminalWorkflows, 1)
+	require.Equal(t, "Open", m.TerminalWorkflows[0].Control)
+	require.NotNil(t, m.TerminalWorkflows[0].Screen)
+	follow := menu + "    follow_controls: [Index, Contents]\n"
+	journey := mustParse(t, minimal+follow)
+	require.Equal(t, []string{"Index", "Contents"}, journey.TerminalWorkflows[0].FollowControls)
+	require.Contains(t, manifest.Explain(journey, 80), "allow 2 later labels")
+	for _, invalid := range []string{strings.Replace(follow, "    control: Open\n", "", 1), strings.Replace(follow, "Index", "Open", 1), strings.Replace(follow, "Index", "Contents", 1)} {
+		_, err := parse(t, minimal+invalid)
+		require.ErrorContains(t, err, "follow_controls")
+	}
+	require.Equal(t, []string{`"Chapter list"`}, m.TerminalWorkflows[0].Expect)
+	require.Contains(t, manifest.Explain(m, 80), "discover menu choice")
+	_, err := parse(t, minimal+menu+"    input: [a]\n")
+	require.ErrorContains(t, err, "control")
+	_, err = parse(t, minimal+menu+`
+platform_goals:
+  - name: obsolete
+    surface: terminal
+    command: ./reader
+    control: Open
+    expect: ['"Chapter list"']
+`)
+	for _, guidance := range []string{"platform_goals", "control in workflows", "terminal_workflows", "add expect", "save fresh decisions"} {
+		require.ErrorContains(t, err, guidance)
+	}
+}

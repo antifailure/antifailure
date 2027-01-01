@@ -219,6 +219,7 @@ export function snapshotFrom(
     name: string; type: string; filled: boolean; required: boolean;
   }[] = [];
   const controls: string[] = [];
+  const ambiguous = new Set<string>();
   const submits: string[] = [];
   const words: string[] = [];
   let unnamed = 0;
@@ -260,6 +261,7 @@ export function snapshotFrom(
         }
         if (CONTROL_ROLES.has(role)) {
           if (!controls.includes(name)) controls.push(name);
+          else ambiguous.add(name);
           if (node.isDefault === true && !submits.includes(name)) submits.push(name);
         }
       }
@@ -310,6 +312,7 @@ export function snapshotFrom(
     title: at.title,
     fields,
     controls,
+    ...(ambiguous.size ? { ambiguous: [...ambiguous] } : {}),
     submits,
     unnamed,
     text: words.join('\n'),

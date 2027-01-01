@@ -62,6 +62,130 @@ apply. Name rules about writes you expect with the same prefix, such as
 `profile-saved`. The run checks for that write but does not ask why the
 calendar stayed empty.
 
+## Repeat a run on a new copy
+
+Use a trusted local test app with invented data. Save the file outside the
+checkout, then use the same scope and attempt count on the code you want to compare:
+
+```sh
+af test --scope feature:profile --save-decisions ../profile.json
+af test --scope feature:profile --replay-decisions ../profile.json
+```
+
+For expected writes, replay compares fingerprints of the rule and the
+rows it selects before the task and after the checks settle. The first
+successful observation still satisfies the rule. A temporary write that
+disappears before the final query can therefore pass without leaving a
+row to compare. The recording omits SQL and cell values. Include the
+columns you need to compare. Above 20,000 rows a sample gives only a
+count and replay reports an incomplete comparison. A different row can satisfy the rule and still differ on replay.
+An older recording can prompt you to save again after the task has
+already written data.
+
+Decision save and replay run one task at a time. Parallel runs can
+start tasks in a different order when two tasks need the same user.
+Whichever session closes first frees its user for another task. The
+returned results keep their planned order, so use the recorded start
+positions to inspect a parallel run. Replay cannot reproduce that
+schedule.
+
+For a named opening action such as `Press Choose pickup.`, a missing or
+ambiguous label blocks the task before submission. For a visible submit
+button, replay compares a fingerprint of the declared form method and
+destination before clicking, including button overrides. The copy's
+local address can change. Older recordings without this information can
+stop at that click and need a fresh recording. A script can choose a
+different destination at runtime. In that case the first evidence may
+be a reply after the request has already reached the copy.
+
+The local timeline numbers forms in page order. Replay checks which form
+owns a field before filling it. A stable, unique form ID lets that form move
+on the page. For missing, repeated or apparently generated IDs such as a
+UUID, replay uses the form position. Reordering those forms can require
+a fresh recording. Record again to check form ownership and submitted
+fields if your saved decisions predate these checks. Without a saved
+owner, replay stops before filling the field. A recording with field
+owners but no follow-up evidence can reach the server and submit the
+form before replay asks for a fresh save. An explicit empty list records
+zero follow-ups, so a new check counts as a difference. Use a fresh
+copy for each comparison.
+
+For URL-encoded POST requests up to 65,536 characters, the reply comparison
+includes which fields were empty in submission order. This can reveal a
+script clearing a field before submission. It cannot distinguish two
+different nonempty answers or check the contents of a file upload.
+Use a separate check for the saved result.
+
+Each command starts and removes its own copy. Use `--scope app` for all web
+tasks, or `--scope change` to give affected tasks priority. The file cannot
+supply commands or answers. The runner chooses again and stops before taking
+a different browser action. A difference exits with code 8. A match means
+the decisions and results repeated, not that the app passed.
+
+If your app has exploration goals and no written tasks, use the same commands
+with `--scope app`. The runner compares the goal, seed, actions, replies and
+fingerprints of the visible screens. Changing a receipt can change the
+comparison even when both requests return 200. A matching or changed screen
+leaves the goal `unverified`. Only a task with an explicit expectation can
+prove the receipt was wrong. Changing dates or other live text can also
+change a screen. Keep the file private. Someone who knows the rest of a
+screen could guess a short value by comparing fingerprints.
+
+Chromium can go back and try another choice. It can also stop as soon as
+the goal words appear. By default each platform goal allows one input. If Pickup and Delivery both matter, give each its own
+goal and expectation. A matching replay covers only the choices tried.
+
+For two choices in one desktop or phone session, omit `control` and
+name the buttons in order, as in “Review basket then Finalize purchase.”
+Separate tasks start separate sessions. In a terminal, use `follow_controls` to allow
+more menu labels after `control`, or list fixed keys in `input`. A runner that recognises Confirm may miss another unnamed
+choice. A receipt can already be visible before any action. A browser
+POST shows a request. A service check can read a file that records the
+order. A database rule checks the selected rows directly. Calls from a
+native app remain unobserved even when a separate check verifies a result.
+A test that forwards a tap to a service shows what the service received.
+With the default warning policy, a missing row can leave the command
+with exit code zero. Set `policy.must_happen: fail` to fail the run when
+a successful query confirms the row is missing. If the query cannot run,
+the report marks the check as unavailable.
+
+An advisory `af explore` command can exit zero with a blocked goal.
+Check each goal's result and whether it was reached. A plain `af test`
+without decision flags needs a written task for a browser verdict.
+
+After a task sends a write and receives a reply, the browser stops automatic
+attempts on failure. A timeout can arrive after the write took effect. Use
+an explicit recovery step to try again.
+
+In version 2, `observedBrowser` gives the callback order. For comparison,
+`browser` sorts only adjacent GET replies from requests that started before
+the first reply in their group. Redirects, writes and choices end a group.
+If a version 1 file has consecutive replies, save a new baseline on the
+original checkout. The old file lost their order. Single replies still work.
+A changed reply can stop further actions. The runner can still judge the
+current screen. Read the app result separately from the first difference.
+
+The file compares actions and reasons, request methods and response codes,
+task results, database rules and service checks. It uses fingerprints for
+names and paths. It does not store page text, form answers, response bodies
+or rows. Add a rule for each write you need to verify. A change to a value
+that no rule or check tests can go unnoticed.
+
+Use local Docker, no database or a new local PostgreSQL database, users with
+`login: none`, and block outgoing calls by default. Only blocked or mocked
+services are supported. Run checks inside services, not on the host. The
+limit is 32 web tasks, 64 steps per attempt, two attempts and five minutes
+for the run. Tasks run one at a time without a model or browser recording.
+
+## Follow a change without a screen
+
+Suppose a queue worker reads a setting in `infra/broker.tf`. List that file in
+the worker check's `inputs` and name the worker in `service`. If a sender depends
+on the worker through `depends_on`, changing the setting makes the default
+`af test` run both commands without reusing saved passes. This works even
+when the sender's own files have not changed. The commands keep their order.
+Antifailure does not apply the Terraform plan.
+
 ## Follow a result
 
 Suppose the page says “saved” but the app wrote two profiles for one person.

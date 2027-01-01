@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/lastrun"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -21,18 +22,27 @@ const queryStatistics = "what af insights reads (the slowest queries, queries in
 // part it leaves out is in Skipped with the reason, so that a part nobody ran is
 // never read as a part that passed.
 type checkPlan struct {
+	workerOnly     bool
+	decisionRun    string
+	part           *check.JourneyPart
+	offerParts     bool
+	pathSelection  *check.PathSelection
+	pathAnchor     string
+	pathChange     string
+	pathRoot       string
 	Scope, Feature string
 	Priority       []string
 	// App is what drives the running application: the workflows, the exploration,
 	// the access probes, the invariants, the interface and the security families.
 	// They go together. A change that can reach the application can break any of
 	// them, and which one is not something a list of paths can say.
-	App           bool
-	Masking       bool
-	Migration     bool
-	Load          bool
-	AutomaticLoad bool
-	Faults        bool
+	App              bool
+	Masking          bool
+	Migration        bool
+	featureMigration bool // A required rehearsal can be disabled in the manifest.
+	Load             bool
+	AutomaticLoad    bool
+	Faults           bool
 	// NewDatabase asks for a new branch of the masked copy, because the change can
 	// be to how that copy is made. A copy whose database is proven to be made the
 	// way the project says now keeps it.
@@ -50,6 +60,22 @@ type skippedPart = lastrun.Part
 // copyNeeded reports whether any of it needs the application up.
 func (p checkPlan) copyNeeded() bool {
 	return p.App || p.Masking || p.Migration || p.Load || p.Faults
+}
+
+// Workflows and service commands share the copy's schema. A feature name
+// cannot prove which migrations they need, even when the diff omits SQL.
+func (p checkPlan) withFeatureMigrations(m *schema.Manifest, root fs.FS) checkPlan {
+	if p.Feature == "" || m.ChecksOnly() || !m.HasPostgres() {
+		return p
+	}
+	if p.App || slices.ContainsFunc(m.Checks, func(c schema.Check) bool {
+		return c.Service != "" && slices.Contains(p.Checks, c.Name)
+	}) {
+		p.featureMigration = insights.Locate(root, m).Tool != insights.ToolNone
+		cfg := insights.Configure(m.Insights)
+		p.Migration = p.featureMigration && cfg.Enabled && cfg.MigrationRehearsal
+	}
+	return p
 }
 
 // everything is the plan of af ci.

@@ -19,27 +19,7 @@
 // driver that is finished in one place and not the other fails the build
 // instead of shipping a surface a manifest can ask for and nothing drives.
 //
-// Today web, terminal, desktop and ios are available. The terminal one drives
-// a full screen program through a real pseudo terminal, which is where that
-// design stops being a claim: a curses program's rendered grid of cells IS the
-// tree, and matching against the bytes it wrote would be matching against the
-// HTML. Android is implemented and NOT available, which is the interesting
-// case and the reason the rest of this paragraph exists.
-//
-// `available` IS A CLAIM THAT A DRIVER HAS BEEN DRIVEN, never that its code
-// exists. Android's code is written, typechecked and unit tested against the
-// tree shape UiAutomator2 produces, and no run has ever driven an application
-// with it, because the emulator on the machine it was written on could not
-// finish booting. So it stays false and a job asking for it is refused, with a
-// summary saying exactly that.
-//
-// That is not caution for its own sake. Driving a real iOS app for the first
-// time found three defects that every unit test had passed over: a text field
-// reporting its placeholder as its value, the software keyboard appearing as
-// application controls, and a recording that produced no file when it was
-// stopped promptly. An implementation that has never met a device should be
-// assumed to have defects of the same kind, and `available: true` is how that
-// assumption reaches a customer as a promise.
+// Enable a driver only after it has driven an app end to end.
 //
 // A surface also needs an external Appium server, and the honest place to say
 // no about THAT is the run itself: runMobile asks whether the server is
@@ -79,8 +59,7 @@ export interface SurfaceDriver {
 }
 
 // The registry. Every surface appears here exactly once, so the set of surfaces
-// is one list rather than a switch repeated in five places. web, terminal,
-// desktop and ios are available; android is declared and not yet available.
+// is one list rather than a switch repeated in five places.
 //
 // `available` is a claim about runner/src/main.ts as much as about this file.
 // Marking a surface available removes the only thing that was failing a run
@@ -88,15 +67,6 @@ export interface SurfaceDriver {
 // surface and refuses the run when nothing did. Flip a flag here without
 // adding a dispatch there and the run fails loudly rather than returning an
 // empty result with a zero exit code.
-//
-// `available` is also a claim that a driver HAS BEEN DRIVEN, never that its
-// code exists. Android's code is written, typechecked and unit tested against
-// the tree shape UiAutomator2 produces, and no run has ever driven an
-// application with it, because the emulator on the machine it was written on
-// could not finish booting. Driving a real iOS app for the first time found
-// three defects that every unit test had passed over, so an implementation
-// that has never met a device should be assumed to have defects of the same
-// kind.
 const drivers: Record<Surface, SurfaceDriver> = {
   web: {
     surface: 'web',
@@ -120,8 +90,8 @@ const drivers: Record<Surface, SurfaceDriver> = {
   },
   android: {
     surface: 'android',
-    available: false,
-    summary: 'Implemented against Appium\'s UiAutomator2 driver, and NOT yet proven: no run has driven an application with it end to end, so it is refused rather than claimed. Flip this to true in the same commit as the run that proves it.',
+    available: true,
+    summary: 'Drives written tests on Android through Appium and UiAutomator2. Needs an Android SDK and a test emulator.',
   },
 };
 

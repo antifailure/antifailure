@@ -16,10 +16,11 @@
 // thing on a web page and in an app, and the report does not have to explain
 // which surface produced which kind of verdict.
 
-import { judgeAll, DeterministicPlanner, freshIdentity, anchored,
-  type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
+import { accessibleText } from './axsource.ts';
+import { judgeAll, DeterministicPlanner, freshIdentity, anchored, namedControls,
+  goalChoice, nextPlatformChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
-import { stays, finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
+import { stays, finalJudgement, interruptedSequence, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { nullSink, type LiveSink } from '../live.ts';
@@ -38,7 +39,7 @@ export interface MobilePlatform {
   /** Turn a page source into a normalized accessibility tree. */
   parse(source: string): AxNode;
   /** How to find the element whose accessible name is exactly this. */
-  locator(name: string): Locator;
+  locator(name: string, action?: 'click' | 'fill' | 'check'): Locator;
   /** What a snapshot's url and title say on this surface. */
   context(): AxLocation;
   /** Begin recording the screen, or return undefined when this platform
@@ -59,6 +60,7 @@ export interface MobilePlatform {
   /** ended is whether the application is no longer running. Throws when the driver
    *  cannot say. Absent means nobody can. */
   ended?(session: WebDriverSession): Promise<boolean>;
+  crashed?(session: WebDriverSession): Promise<boolean>;
 }
 
 /** A screen recording in progress. */
@@ -69,6 +71,7 @@ export interface Recorder {
 }
 
 export interface MobileJob {
+  readonly path?: import('../decisions.ts').DecisionPath;
   readonly platform: MobilePlatform;
   readonly workflows: readonly Workflow[];
   /** Where the Appium server is listening. */
@@ -160,26 +163,39 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
 
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
+    const matched = job.path?.platform(surface, reachable ? 'goal' : 'appium-unavailable', workflow.name, workflow.control, workflow.expect, reachable);
+    if (matched === false && reachable) {
+      results.push(blockedMobile(surface, workflow, sink, {
+        cause: 'runner-failure', detail: 'The recorded task or Appium availability changed before launch.', durationMs: 0,
+      }));
+      break;
+    }
     results.push(reachable
       ? await runOneMobile(job, workflow, sink)
       : unreachable(job, workflow, sink));
+    if (job.path?.different) break;
   }
   return results;
 }
 
 function unreachable(job: MobileJob, workflow: Workflow, sink: LiveSink): WorkflowResult {
-  const started = Date.now();
-  const desc = { id: workflow.name, workflow: workflow.name, surface: job.platform.surface };
-  sink.agent(desc, 'connecting');
-  const attempt: Attempt = {
+  return blockedMobile(job.platform.surface, workflow, sink, {
     cause: 'runner-failure',
     detail:
       `No Appium server is listening at ${job.serverURL}, so the ${job.platform.surface} ` +
       `surface could not be driven at all. This is the runner's own tooling missing, not ` +
       `evidence about the application, so it is blocked rather than failed. Start one with ` +
       `"appium server --port 4723".`,
-    durationMs: Date.now() - started,
-  };
+    durationMs: 0,
+  });
+}
+
+export function blockedMobile(
+  surface: MobilePlatform['surface'], workflow: Workflow, sink: LiveSink, attempt: Attempt,
+): WorkflowResult {
+  const started = Date.now();
+  const desc = { id: workflow.name, workflow: workflow.name, surface };
+  sink.agent(desc, 'connecting');
   const outcome = classify([attempt]);
   sink.agent(desc, 'error', outcome.verdict);
   return {
@@ -199,6 +215,7 @@ async function runOneMobile(
   const started = Date.now();
   const platform = job.platform;
   const desc = { id: workflow.name, workflow: workflow.name, surface: platform.surface };
+  const android = platform.surface === 'android';
   const steps: string[] = [];
   const record = (text: string, action?: string) => {
     steps.push(text);
@@ -207,6 +224,11 @@ async function runOneMobile(
 
   sink.agent(desc, 'connecting');
   const planner = job.planner ?? new DeterministicPlanner(freshIdentity(workflow.name));
+  const budget = platform.surface === 'android' ? workflow.maxMs : undefined;
+  const expired = () => budget !== undefined && Date.now() - started >= budget;
+  const checkTime = () => {
+    if (expired()) throw new Error('Android workflow exceeded budget.duration.');
+  };
   const limit = workflow.maxSteps ?? job.maxSteps ?? DEFAULT_MAX_STEPS;
 
   let session: WebDriverSession | undefined;
@@ -218,10 +240,11 @@ async function runOneMobile(
 
   try {
     session = await WebDriverSession.create(
-      { serverURL: job.serverURL },
+      { serverURL: job.serverURL, ...(budget === undefined ? {} : { timeoutMs: budget }) },
       platform.capabilities(),
-      job.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS,
+      Math.min(job.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS, budget ?? Infinity),
     );
+    checkTime();
     sink.agent(desc, 'live');
     // Every workflow starts from the application's launch state. See the
     // restart docstring on MobilePlatform for what happens without this.
@@ -242,12 +265,56 @@ async function runOneMobile(
     // passed only because the app happened to finish before the first read.
     // See runner/src/drivers/settle.ts.
     const opened = session;
-    const read = async () => mobileSnapshot(platform.parse(await opened.source()), platform.context());
+    const read = async () => {
+      checkTime();
+      return mobileSnapshot(platform.parse(await opened.source()), platform.context());
+    };
     const patience = new Patience(job.settle);
+    const approved = accessibleText(workflow.control);
     let snapshot = (await patience.first(read)).snapshot;
+    const opening = snapshot;
 
     for (let step = 0; step < limit; step += 1) {
-      const action = await planner.next(workflow, snapshot, history);
+      checkTime();
+      // Android can still show the old buttons while a press takes effect.
+      // Prefer the requested action to a generic one like Place order, and
+      // let the screen settle instead of submitting the same action twice.
+      let choices = snapshot;
+      if (platform.surface === 'android' && !job.planner) {
+        const named = namedControls(workflow, snapshot);
+        if (named.length || namedControls(workflow, { controls: [pressed] }).length) {
+          const controls = named.filter(label => !history.some(
+            a => a.kind === 'click' && a.control.test(label)));
+          choices = { ...snapshot, controls: controls.slice(0, 1) };
+        }
+      }
+      if (workflow.control && !history.length && snapshot.controls.length > 1 && snapshot.controls.includes(approved)) {
+        record(`Other visible controls outside this goal: ${snapshot.controls.length - 1}.`, 'note');
+      }
+      if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
+      const action = workflow.control ? goalChoice(approved, snapshot, history)
+        : await nextPlatformChoice(workflow, snapshot, history, planner, opening) ?? (choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
+        ? await planner.next(workflow, choices, history, true)
+        : await planner.next(workflow, choices, history));
+      // The opening screen can load before its controls. Wait before
+      // recording an unavailable choice so replay observes the settled screen.
+      if (!action || (action.kind === 'stuck' && action.missingControl)) {
+        const settled = await patience.beforeVerdict(read, snapshot);
+        if (settled.changed && settled.still) {
+          snapshot = settled.snapshot;
+          continue;
+        }
+      }
+      if (!action || (action.kind === 'click' && !uniqueControl(snapshot, action.control))) {
+        job.path?.platform(platform.surface, 'choice', snapshot.controls, 'unavailable');
+        stopped = { cause: 'environment-incomplete', detail: 'No unique approved control on the opening screen.' };
+        break;
+      }
+      if (job.path && !job.path.platformStep(platform.surface, snapshot, action) && action.kind !== 'done' && action.kind !== 'stuck') {
+        stopped = { cause: 'runner-failure', detail: 'The screen or choice changed before the next action.' };
+        break;
+      }
+      if (action.kind === 'click' && action.recovery) record('A named recovery action followed a new application error.', 'note');
       history.push(action);
 
       if (action.kind === 'done') {
@@ -255,7 +322,12 @@ async function runOneMobile(
         // was looking for are on the screen, and finalJudgement is what
         // decides whether that is a pass, so both surfaces reach a verdict
         // through exactly one function.
-        stopped = finalJudgement(workflow, snapshot, action.why, steps);
+        stopped = interruptedSequence(workflow, snapshot, history, steps, opening)
+          ?? finalJudgement(workflow, snapshot, action.why, steps);
+        break;
+      }
+      if (action.kind === 'stuck' && action.missingControl) {
+        stopped = { cause: 'runner-failure', detail: action.why };
         break;
       }
       if (action.kind === 'stuck') {
@@ -283,7 +355,8 @@ async function runOneMobile(
           snapshot = settled.snapshot;
           continue;
         }
-        stopped = withSettling(finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
+        stopped = withSettling(interruptedSequence(workflow, settled.snapshot, history, steps, opening)
+          ?? finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
         break;
       }
 
@@ -314,7 +387,8 @@ async function runOneMobile(
         break;
       }
 
-      const element = await session.findElement(platform.locator(target));
+      checkTime();
+      const element = await session.findElement(platform.locator(target, action.kind));
       if (!element) {
         // The name was in the snapshot a moment ago and the element is not
         // there now. That is a screen that changed under us, not a fault.
@@ -327,17 +401,18 @@ async function runOneMobile(
         break;
       }
 
+      checkTime();
       if (action.kind === 'fill') {
         // Cleared first: sendKeys appends, so filling a field twice without
         // clearing produces a value nobody typed and a validation error that
         // looks like the application rejecting a correct answer.
         await session.clear(element);
         await session.sendKeys(element, action.value);
-        record(`Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
+        record(android ? 'Fill a field' : `Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
       } else {
         pressed = target;
         await session.click(element);
-        record(`Press ${target}`, action.kind === 'check' ? 'check' : 'click');
+        record(android ? 'Press a control' : `Press ${target}`, action.kind === 'check' ? 'check' : 'click');
       }
       snapshot = await read();
     }
@@ -351,22 +426,40 @@ async function runOneMobile(
       // miss a workflow that succeeded on its final press. The loop's last
       // read is that read, and it gets the same patience as any verdict.
       const settled = await patience.beforeVerdict(read, snapshot);
-      outcome = withSettling(stepsExhausted(workflow, settled.snapshot, limit, steps), settled);
+      outcome = withSettling(interruptedSequence(workflow, settled.snapshot, history, steps, opening, limit)
+      ?? stepsExhausted(workflow, settled.snapshot, limit, steps), settled);
     }
   } catch (err) {
     outcome = { cause: 'runner-failure', detail: err instanceof Error ? err.message : String(err) };
   }
+  // Labels, screen text and Appium errors can contain personal information.
+  if (android) {
+    const messages: Partial<Record<Cause, string>> = {
+      succeeded: 'The Android app showed the expected result.',
+      'expectation-not-met': 'The Android app did not show the expected result.',
+      'application-error': 'The Android app showed an error.',
+      'runner-failure': 'The runner could not complete the Android check. Check Appium and the emulator.',
+      'budget-exhausted': 'The Android check reached its step limit.',
+    };
+    outcome.detail = messages[outcome.cause] ?? 'The Android result could not be verified.';
+  }
+  const decidedInTime = !expired() && ['pass', 'fail'].includes(verdictFor(outcome.cause));
   try {
     // A phone whose application crashed shows its home screen, so what comes of it is
     // nothing to press or an error of the driver's, and neither says crash. The driver
     // knows. One that is gone too cannot answer, and then nothing is said of the app.
-    if (launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
-      && !MAY_END.test(pressed) && platform.ended && await stays(() => platform.ended!(session!).catch(() => false), [0, 1_000, 2_000, 3_000])) {
+    if (!expired() && session && await platform.crashed?.(session).catch(() => false) && !expired()) {
+      outcome = { cause: 'application-error', detail: 'The device recorded an application crash during this workflow.' };
+    } else if (!expired() && launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
+      && !MAY_END.test(pressed) && platform.ended && await stays(async () => !expired() && platform.ended!(session!).catch(() => false), [0, 1_000, 2_000, 3_000]) && !expired()) {
       outcome = {
         cause: 'application-error',
         detail: 'The application is no longer running. It was started for this workflow and nothing asked it to end, ' +
           'which is what an app that crashed looks like.',
       };
+    }
+    if (!decidedInTime && expired()) {
+      outcome = { cause: 'budget-exhausted', detail: `Android reached its budget.duration of ${budget} ms.` };
     }
   } finally {
     // Stopped before the session is quit: on both platforms the recorder is a

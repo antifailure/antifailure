@@ -108,7 +108,7 @@ export function iosPlatform(target: IOSTarget): MobilePlatform {
       return fromIOS(source);
     },
 
-    locator(name: string): Locator {
+    locator(name: string, action: 'click' | 'fill' | 'check' = 'click'): Locator {
       // XPath rather than the faster accessibility id strategy, deliberately.
       // The element acted on has to be the element that was READ, and the
       // snapshot's name comes from `label` falling back to `name` (see
@@ -117,7 +117,15 @@ export function iosPlatform(target: IOSTarget): MobilePlatform {
       // at. An accessibility id lookup matches the identifier only, which is
       // a different string in any app that sets one.
       const literal = xpathLiteral(name);
-      return { using: 'xpath', value: `//*[@label=${literal} or @name=${literal}]` };
+      const roles = {
+        click: ['Button', 'Link', 'MenuItem', 'MenuBarItem', 'Tab', 'PopUpButton', 'MenuButton', 'DisclosureTriangle'],
+        fill: ['TextField', 'TextArea', 'SecureTextField', 'SecureEditField', 'SearchField', 'ComboBox',
+          'Slider', 'Incrementor', 'DatePicker', 'SpinButton', 'ListBox', 'PopUpButton', 'MenuButton'],
+        check: ['Switch', 'ToggleButton', 'CheckBox', 'CheckBoxButton', 'RadioButton'],
+      };
+      const role = roles[action].map(type => 'self::XCUIElementType' + type).join(' or ');
+      const named = `normalize-space(@label)=${literal} or (not(normalize-space(@label)) and normalize-space(@name)=${literal})`;
+      return { using: 'xpath', value: `//*[@enabled='true' and (${role}) and (${named})]` };
     },
 
     context(): AxLocation {

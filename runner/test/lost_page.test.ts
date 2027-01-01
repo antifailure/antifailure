@@ -125,10 +125,11 @@ describe('a page lost by this machine', { concurrency: false }, () => {
     } finally { cuts = ''; }
   });
 
-  test('a later step whose page was lost begins the workflow again', async () => {
+  test('a lost order response does not authorize another submission', async () => {
     const loss = { at: '/orders', why: 'internetdisconnected', times: 1 } as const;
     const got = await order(PASSWORD, 2, loss);
-    assert.deepEqual([got.outcome.verdict, ...got.outcome.attempts.map((a) => a.cause)], ['pass', 'runner-failure', 'succeeded'], JSON.stringify(got.outcome));
+    assert.deepEqual([got.outcome.verdict, ...got.outcome.attempts.map((a) => a.cause)], ['blocked', 'runner-failure'], JSON.stringify(got.outcome));
+    assert.equal(arrived.filter((path) => path === '/orders').length, 0, 'the intercepted POST was never sent again');
     const once = await order(PASSWORD, 1, loss);
     assert.deepEqual([once.outcome.verdict, once.outcome.cause], ['blocked', 'runner-failure'], once.outcome.detail);
     assert.match(once.outcome.detail, /^The network of the machine that ran this check was gone/);

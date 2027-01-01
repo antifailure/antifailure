@@ -12,8 +12,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/events"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -138,5 +140,35 @@ func TestReportingUsesTheFinalWorkflowVerdict(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestHostedPlanVerdict(t *testing.T) {
+	for _, id := range []string{"", "browser-id"} {
+		o := reportingOrchestrator(t, "", "")
+		sink := &finalReportSink{}
+		o.AddSink(sink)
+		started := o.opts.Clock.Now()
+		o.opts.Repository = "acme/shop"
+		h := report.History{Complete: true, Checks: []report.HistoryCheck{{Kind: "check", Name: "ledger", Key: "check|ledger", Result: "fail"}}}
+		o.ReportTaskPlan(t.Context(), TaskPlan{ID: id, Scope: "app", Verdict: "fail", Summary: "Scope: app.", Started: started, Repeat: "Choose Whole app.", History: h})
+		got := sink.events
+		if id == "" {
+			if len(got) != 4 || got[0].Type != events.AgentStarted || got[3].Type != events.AgentFinished {
+				t.Fatalf("checks-only events: %v", got)
+			}
+			id = got[0].Data["run_id"].(string)
+			got = got[1:3]
+		}
+		if len(got) != 2 || got[1].Type != events.ChecksFinished || got[1].Data["run_id"] != id || got[1].Data["repository"] != "acme/shop" || got[1].Data["started_at"] != started.UTC().Format(time.RFC3339Nano) || !strings.Contains(fmt.Sprint(got[1].Data["checks"]), "ledger") {
+			t.Fatalf("history: %v", got)
+		}
+		var steps []string
+		if err := json.Unmarshal([]byte(fmt.Sprint(got[0].Data["reproduction"])), &steps); err != nil || len(steps) != 2 || steps[0] != "Choose Whole app." || !strings.Contains(steps[1], "not the saved decisions") {
+			t.Fatalf("steps: %v", steps)
+		}
+		if got[0].Type != events.AgentVerdict || got[0].Data["run_id"] != id || got[0].Data["value"] != "fail" || got[0].Data["summary"] != "Scope: app." || got[0].Data["workflow"] != "Overall checks (app)" {
+			t.Fatalf("verdict: %v", got)
+		}
 	}
 }

@@ -1,9 +1,10 @@
+import { driverFor } from '../src/drivers/driver.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,6 +95,23 @@ test('a document with no workflows key at all is the same answer', async () => {
   const doc = JSON.parse(stdout) as RunnerOutput;
   assert.deepEqual(doc.results, []);
   assert.deepEqual(doc.explorations, []);
+});
+
+test('a saved report is not a job, even with an output directory', async () => {
+  const artifacts = join(mkdtempSync(join(tmpdir(), 'af-report-')), 'output');
+  const report = { results: [{ workflow: 'checkout', outcome: { verdict: 'fail' } }], failed: 1 };
+  for (const input of [
+    { ...report, artifacts: undefined },
+    { ...report, artifacts },
+    { results: [], explorations: [], artifacts },
+    { explorations: [], artifacts },
+  ]) {
+    const { code, stdout, stderr } = await runMain(input);
+    assert.equal(code, 2, stderr);
+    assert.equal(stdout, '');
+    assert.match(stderr, /saved report, not a job/);
+    assert.equal(existsSync(artifacts), false);
+  }
 });
 
 test('the runner still says nothing on stdout when the document is not JSON', async () => {
@@ -268,6 +286,55 @@ test('a desktop run reaches the desktop driver rather than returning nothing', a
 // application. A customer would be told a mobile run passed by a run that
 // drove nothing. These three cases are the ones that can reach that state.
 
+for (const surface of ['ios', 'android'] as const) {
+  test(`missing ${surface} tools block each requested workflow before Appium`, {
+    skip: !driverFor(surface).available,
+  }, async t => {
+    const empty = mkdtempSync(join(tmpdir(), 'af-missing-tools-'));
+    t.after(() => rmSync(empty, { recursive: true, force: true }));
+    const names = ['sign in', 'place order'];
+    const { code, stdout, stderr } = await runMain({
+      surface, decisions: {}, base_url: 'http://unused.invalid', personas: [],
+      mobile: { id: 'dev.antifailure.probe' },
+      workflows: names.map(name => ({ name, description: name, expect: ['Done'] })),
+    }, { ...process.env, PATH: empty, ANDROID_HOME: empty });
+    assert.equal(code, 1);
+    const dependency = surface === 'ios' ? /Xcode/ : /Android SDK platform-tools/;
+    assert.match(stderr, dependency);
+    assert.ok(!stdout.includes(empty));
+    const out = JSON.parse(stdout);
+    assert.equal(out.blocked, 2);
+    assert.equal(out.pathEvents.length, 2);
+    assert.equal(out.failed, 0);
+    assert.equal(out.passed, 0);
+    assert.equal(out.results.length, 2);
+    for (const [i, result] of out.results.entries()) {
+      assert.equal(result.workflow, names[i]);
+      assert.equal(result.outcome.verdict, 'blocked');
+      assert.equal(result.outcome.cause, 'environment-incomplete');
+      assert.match(result.outcome.detail, dependency);
+      assert.deepEqual(result.steps, []);
+    }
+  });
+}
+
+test('an iOS install error is not reported as missing Xcode', { skip: process.platform === 'win32' }, async t => {
+  const tools = mkdtempSync(join(tmpdir(), 'af-install-error-'));
+  t.after(() => rmSync(tools, { recursive: true, force: true }));
+  writeFileSync(join(tools, 'xcrun'), `#!/bin/sh
+if [ "$2" = install ]; then echo "invalid bundle" >&2; exit 1; fi
+exit 0
+`, { mode: 0o755 });
+  const { code, stdout, stderr } = await runMain({
+    surface: 'ios', base_url: 'http://unused.invalid', personas: [],
+    mobile: { id: 'dev.antifailure.probe', device: 'test', app: 'bad.app' },
+    workflows: [{ name: 'sign in', description: 'Sign in.', expect: ['Welcome'] }],
+  }, { ...process.env, PATH: tools });
+  assert.equal(code, 1);
+  assert.match(stderr, /invalid bundle/);
+  assert.equal(stdout, '');
+});
+
 test('an ios run with workflows reaches the driver rather than returning nothing', async () => {
   // A device that does not exist, so this needs no simulator and still proves
   // the dispatch was REACHED: reaching it is what tries to prepare the device
@@ -309,20 +376,17 @@ test('an ios run with no workflows is refused rather than reported as passing', 
   assert.equal(stdout.trim(), '', 'a refused run still emitted a result document');
 });
 
-test('an android run is refused loudly, because no run has ever driven it', async () => {
-  // The scaffold's throw is a TRUE statement and a silent green is not, so a
-  // surface nobody has driven keeps the loud refusal however complete its code
-  // looks. This is what flips when somebody proves android, and it should flip
-  // in the same commit as the run that proves it.
+test('an Android run reaches the driver and names a missing SDK', async () => {
+  const sdk = mkdtempSync(join(tmpdir(), 'af-no-sdk-'));
   const { code, stderr } = await runMain({
     surface: 'android',
     base_url: 'http://unused.invalid',
     mobile: { id: 'dev.antifailure.probe' },
     workflows: [{ name: 'sign in', description: 'Sign in.', expect: ['Welcome'] }],
     personas: [],
-  });
+  }, { ...process.env, ANDROID_HOME: sdk });
   assert.notEqual(code, 0);
-  assert.match(stderr, /not implemented yet|NOT yet proven/);
+  assert.match(stderr, /Android SDK platform-tools/);
 });
 
 test('the addresses that a page check was shown go to the private pipe', { timeout: 120_000 }, async () => {
@@ -353,4 +417,129 @@ test('the addresses that a page check was shown go to the private pipe', { timeo
     const seen = told.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as unknown);
     assert.deepEqual(seen, [{ seen: { persona: 'buyer', path: '/api/receipts/88', data: true } }]);
   } finally { server.closeAllConnections(); server.close(); }
+});
+
+test('terminal decisions detect private output changes on replay', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'af-terminal-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'receipt');
+  const run = async (receipt: string, expected?: string[]) => {
+    writeFileSync(file, receipt);
+    const { code, stdout, stderr } = await runMain({
+      surface: 'terminal', base_url: 'http://unused.invalid', personas: [], workflows: [],
+      decisions: { expected },
+      terminal: [{ name: 'private task', command: process.execPath,
+        args: ['-e', 'console.log("Received", require("fs").readFileSync(process.argv[1], "utf8"))', file], expect: ['"Received"'] }],
+    });
+    assert.equal(code, 0, stderr);
+    return JSON.parse(stdout).pathEvents as string[];
+  };
+  const saved = await run('private receipt');
+  assert.equal(saved.length, 2);
+  assert.doesNotMatch(JSON.stringify(saved), /private/);
+  assert.deepEqual(await run('private receipt', saved), saved);
+  const changed = await run('different receipt', saved);
+  assert.equal(changed[0], saved[0]);
+  assert.notEqual(changed[1], saved[1]);
+});
+
+test('terminal discovery resolves only unique visible choices', async () => {
+  const { menuKey } = await import('../src/drivers/terminal.ts');
+  const menu = 'Reader\n7. Contents\n3. Next page';
+  assert.equal(menuKey(menu, 'Next page'), '3');
+  assert.equal(menuKey(menu, 'Contents'), '7');
+  assert.equal(menuKey(menu, 'Unknown'), undefined);
+  assert.equal(menuKey(menu + '\n4. Next page', 'Next page'), undefined);
+  assert.equal(menuKey(menu + '\n3. Delete', 'Next page'), undefined);
+});
+
+test('missing terminal executable blocks both written screens and discovered goals', async () => {
+  for (const control of [undefined, 'Next page']) {
+    const { code, stdout, stderr } = await runMain({
+      surface: 'terminal', base_url: 'http://unused.invalid', personas: [], workflows: [],
+      decisions: {},
+      terminal: [{ name: 'reader', command: './absent-reader-binary', screen: { rows: 12, cols: 50 },
+        control, expect: ['"Page two"'] }],
+    });
+    assert.equal(code, 0, stderr);
+    const result = JSON.parse(stdout).results[0];
+    assert.equal(result.outcome.verdict, 'blocked');
+    assert.equal(result.outcome.cause, 'environment-incomplete');
+    assert.match(result.outcome.detail, /executable/);
+  }
+});
+
+test('saved decisions replay only a currently approved link across fresh ports', { timeout: 120_000 }, async t => {
+  const artifacts = mkdtempSync(join(tmpdir(), 'af-approved-'));
+  t.after(() => rmSync(artifacts, { recursive: true, force: true }));
+  const listen = async (server: ReturnType<typeof createServer>) => {
+    await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    return '127.0.0.1:' + (server.address() as AddressInfo).port;
+  };
+  let calls = 0;
+  let target = 'View seats';
+  const stub = await listen(createServer((req, res) => {
+    calls++;
+    req.resume();
+    const content = JSON.stringify({ action: 'click', target, why: 'private explanation' });
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  }));
+  const label = '<a href="/seats">View seats</a>';
+  const approvals = JSON.stringify({ capacity: [{ name: target, path: '/seats' }] });
+  const run = async (html: string, setting?: string, expected?: string[], receipt?: string, openingStatus = 200) => {
+    const visits: string[] = [];
+    const host = await listen(createServer((req, res) => {
+      visits.push(req.url!);
+      res.writeHead(req.url === '/' ? openingStatus : receipt ? 200 : 503, { 'Content-Type': 'text/html' });
+      res.end(req.url === '/' ? html + '<a href="/other">Other</a>' : (receipt ?? 'Unavailable'));
+    }));
+    const { stdout, stderr } = await runMain({
+      artifacts, base_url: 'http://' + host, attempts: 1, decisions: { expected },
+      gate: { proxy: 'http://127.0.0.1:1', own: [host] },
+      workflows: [{ name: 'capacity', description: 'Find the private capacity.', expect: ['"Seats 5"'] }],
+    }, {
+      ...process.env, ANTHROPIC_API_KEY: '', OPENAI_API_KEY: 'AF_FAKE_LOCAL_STUB', OPENAI_BASE_URL: 'http://' + stub,
+      AF_DECISION_LINKS: setting, AF_MODEL_CASSETTE: '',
+    });
+    assert.doesNotMatch(stdout + stderr, /private capacity|private explanation|View seats/);
+    const doc = JSON.parse(stdout);
+    return { visits, events: doc.pathEvents as string[], outcome: doc.results[0].outcome };
+  };
+  const ordinary = await run(label);
+  assert.deepEqual(ordinary.visits, ['/']);
+  assert.equal(calls, 0);
+  const unavailable = await run(label, approvals, undefined, undefined, 503);
+  assert.equal(unavailable.outcome.cause, 'application-error');
+  assert.deepEqual(unavailable.visits, ['/']);
+  assert.equal(calls, 0);
+  const menu = Array.from({ length: 32 }, (_, i) => `<a href="/other">Other ${i}</a>`).join('');
+  const saved = await run(menu + label, approvals);
+  assert.equal(calls, 1);
+  assert.deepEqual(saved.visits, ['/', '/seats']);
+  assert.equal(saved.outcome.cause, 'application-error');
+  assert.match(saved.outcome.detail, /HTTP 503/);
+  assert.ok(saved.events.some(event => /^click advised [a-f0-9]{64}$/.test(event)));
+  const replay = await run(menu + label, approvals, saved.events);
+  assert.deepEqual(replay.events, saved.events);
+  assert.deepEqual(replay.visits, saved.visits);
+  assert.equal(replay.outcome.cause, 'application-error');
+  assert.match(replay.outcome.detail, /HTTP 503/);
+  for (const [html, setting] of [
+    [label, undefined], [label, approvals.replace(']}', ',{"name":"Other","path":"/other"}]}')],
+    [label + label, approvals], [label.replace('/seats', '/other'), approvals], [label.replace('View', 'Show'), approvals],
+  ] as const) {
+    const result = await run(html, setting, saved.events);
+    assert.deepEqual(result.visits, ['/']);
+    assert.equal(result.outcome.verdict, 'blocked');
+  }
+  assert.equal(calls, 1);
+  const stale = await run(label, approvals, undefined, '<p>Seats 5</p><p>Network error</p>');
+  assert.equal(stale.outcome.cause, 'expectation-not-met');
+  assert.equal(calls, 2);
+  target = 'Other';
+  const refused = await run(label, approvals);
+  assert.equal(calls, 3);
+  assert.deepEqual(refused.visits, ['/']);
+  assert.equal(refused.outcome.verdict, 'blocked');
 });

@@ -313,6 +313,86 @@ A service receives what it declares and nothing else. The engine's own
 environment is not passed through, or a preview would inherit whatever is
 exported on the laptop that started it.
 
+## Select one visible control
+
+Use `control` in a desktop or mobile entry under `workflows`, or in
+`terminal_workflows` for a numbered menu. Name each choice separately
+so you can run it with `--only`. Each task starts a fresh launch.
+
+If you used `platform_goals`, move each entry to the corresponding list
+above and add a description. Keep the control and every existing check.
+For a terminal menu, keep the command and arguments and omit the surface.
+An advisory menu now needs an `expect` result. Save fresh decisions after
+adding that check.
+
+```yaml
+terminal_workflows:
+  - name: reader-contents
+    description: Open the book and check the chapter list.
+    command: ./reader
+    control: Contents
+    expect: ['"Chapter list"']
+```
+
+A terminal task requires a command and an expectation. Omit `input`.
+The driver reads the numbered menu on a fresh screen and sends the
+single digit beside the approved label. For example, it sends 3 for
+`3. Contents`. Repeated keys or a missing or ambiguous label prevent
+selection. If the opening screen shows text listed in `never`, the
+check fails before sending a menu key. Without further permission, the driver sends no more keys.
+
+To follow menus in the same process, add `follow_controls: [Index, History]`
+beside `control: Contents`. This is a set of permitted labels, not a script.
+If the next screen offers History and the one after that offers Index,
+the driver follows them in that order, using the digit on each new screen.
+It stops when the expected text appears or a forbidden message appears.
+It blocks rather than guessing if a menu offers no permitted label,
+more than one, or repeated digits. Each label may be used once, with
+at most 32 further choices within the task budget. Use `input` instead
+for a fixed sequence of keys.
+
+Use a local emulator and Appium for an Android run.
+
+For `desktop`, `ios` or `android`, omit `command`. Declare the desktop
+or mobile app and a test persona as for a written task. Each launch
+looks for one matching button in the accessibility tree. Keep one
+graphical surface per manifest. The driver opens the configured app
+on the host or test device. The local service copy is fresh on replay.
+Reset any persistent device or desktop data in the test fixture.
+
+Desktop and mobile observations are advisory unless you supply an
+`expect` list. Missing tools leave coverage blocked. Replay identifies an
+unavailable Appium server before launching a phone session. A written
+task that starts with an explicit button instruction also blocks if
+the runner cannot identify a unique opening action. Once the runner
+performs the action, a missing required result fails the task. Use
+`af test --save-decisions ../run.json` and
+`af test --replay-decisions ../run.json` to compare the choices and
+observed results. Platform events use fingerprints in the shared
+decision file. A changed observation and a failed expectation appear
+separately in the comparison and app verdict.
+
+A receipt already on screen can satisfy the expectation after a click.
+Rewriting the same words and leaving them alone can give the same
+recording. To verify a new order, add an expected write that selects
+the order and the columns you need to compare.
+
+Keep local reports private. Local `af test` output, including JSON, can
+quote the full terminal or app screen and show commands for debugging.
+With `CI=true`, the GitHub check, job log, step summary, pull request
+comment and shared report JSON omit platform screen details. They keep
+task names, verdicts and a general reason. Use task names that are safe
+to share. Saved platform decisions compare fingerprints of the opening
+choice and result. A new recording can identify the configured goal
+number and the stage where replay first differs.
+
+Desktop and mobile apps can make calls outside the local proxy. The
+record sets `platformCallsUnobserved` when the engine cannot observe those
+calls. Replay compares observed UI decisions and any measured
+service evidence. It cannot confirm the app's outside calls. Required
+checks without evidence stay blocked. A proxy log error still prevents
+saving the run.
+
 ## `terminal_workflows`
 
 What the agents do at a command line, run inside the same `af test` and counted
@@ -325,6 +405,7 @@ workflow needs a program and, when the program draws a screen, the size of it.
 | --- | --- | --- |
 | `name` | string | Required. What the report calls it and what `--only` selects. Unique across this list and `workflows` together. |
 | `description` | string | Required. What a person would do and what proves it happened. |
+| `control` | string | Choose one numbered menu entry by label. Omit `input`. |
 | `command` | string | Required. The program to run. Never through a shell. |
 | `args` | list | Its arguments, one per entry, passed as written. |
 | `input` | list | What a person types. Lines without `screen`, keystrokes with it. |

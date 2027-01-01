@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -100,7 +102,7 @@ When there is none, it starts one and removes it at the end.`),
 				return parseErr
 			}
 
-			o, _, err := orchestratorWithManifest(e, branch)
+			o, m, err := orchestratorWithManifest(e, branch)
 			if err != nil {
 				return err
 			}
@@ -147,7 +149,7 @@ When there is none, it starts one and removes it at the end.`),
 			// community edition, and the document is the artifact an auditor
 			// keeps after the run is gone.
 			declared, _ := declaredEdition(cmd.Context())
-			res, err := workload.Execute(work, workload.Options{
+			options := workload.Options{
 				Plan: plan, Runner: o, Clock: e.Clock,
 				Engine:         workload.Engine{Version: Version, Commit: Commit, Edition: declared.Name},
 				Branch:         o.Branch(),
@@ -156,7 +158,11 @@ When there is none, it starts one and removes it at the end.`),
 				Timeout:        timeout,
 				BringUp:        bringUpIfNone(e, o, plan.Kind == workload.SQLWorkload),
 				Teardown:       teardown,
-			})
+			}
+			if kind == "agents" {
+				hostedTasks(&options, e, liveTarget{Orchestrator: o, getenv: e.Getenv, workingTree: branch == ""}, m, branch)
+			}
+			res, err := workload.Execute(work, options)
 			clean := reasonCleaner(e)
 			if err != nil {
 				err = cleanError(err, clean)
@@ -174,6 +180,16 @@ When there is none, it starts one and removes it at the end.`),
 			// exit code is decided, so that a failure to write a file, or a
 			// non-zero exit, cannot be the reason a run reads as abandoned.
 			reporter.Finish(cmd.Context(), res)
+			if res.Check != nil {
+				c := res.Check
+				if res.State != workload.StateSucceeded {
+					c.History.Complete = false
+				}
+				o.ReportTaskPlan(cmd.Context(), env.TaskPlan{
+					ID: c.AgentRunID, Scope: taskScopeLabel(c.Scope, plan.Select), Verdict: res.Verdict, Summary: c.Detail, Started: res.StartedAt, History: c.History,
+					Repeat: repeatTasks(c.Scope, plan.Select),
+				})
+			}
 
 			if writeErr := writeWorkloadResult(e, res, result); writeErr != nil {
 				return writeErr
@@ -347,13 +363,30 @@ func renderWorkload(e *Env, res *workload.Result) {
 	case m.Requests != nil:
 		e.Out.Printf("  %d requests, %s error rate, p95 %s\n",
 			*m.Requests, percentOf(m.ErrorRate), millisOf(m.P95Ms))
-	case m.Workflows != nil:
-		e.Out.Printf("  %d passed, %d failed, %d flaky, %d blocked, %d unverified\n",
+	case m.Workflows != nil && *m.Workflows > 0:
+		e.Out.Printf("  Workflows: %d passed, %d failed, %d flaky, %d blocked, %d unverified\n",
 			deref(m.WorkflowsPassed), deref(m.WorkflowsFailed), deref(m.WorkflowsFlaky),
 			deref(m.WorkflowsBlocked), deref(m.WorkflowsUnverified))
 	case m.Goals != nil:
 		e.Out.Printf("  %d of %d goals reached, %d findings\n",
 			deref(m.GoalsReached), deref(m.Goals), deref(m.Findings))
+	}
+	var passed, failed, other int
+	for _, result := range res.Thresholds {
+		if result.Measure != "check" {
+			continue
+		}
+		switch result.Value {
+		case "pass":
+			passed++
+		case "fail":
+			failed++
+		default:
+			other++
+		}
+	}
+	if passed+failed+other > 0 {
+		e.Out.Printf("  Command checks: %d passed, %d failed, %d unresolved\n", passed, failed, other)
 	}
 	if len(m.RefusedRoutes) > 0 {
 		e.Out.Printf("  refused as unsafe: %s\n", strings.Join(m.RefusedRoutes, ", "))
@@ -750,4 +783,35 @@ func numberOf(v *float64) string {
 		return "none"
 	}
 	return fmt.Sprintf("%.3g", *v)
+}
+
+func repeatTasks(scope string, names []string) string {
+	choice := "This change"
+	switch {
+	case len(names) > 0:
+		choice = "Named tasks or checks and enter " + strings.Join(names, ", ")
+	case scope == "app":
+		choice = "Whole app"
+	case strings.HasPrefix(scope, "feature:"):
+		choice = "One feature and enter " + strings.TrimPrefix(scope, "feature:")
+	}
+	if len(choice) > 1024 {
+		choice = "the same selection as the original run (too long to list here)"
+	}
+	return "In Runs, start Tasks on the same app copy. Choose " + choice + "."
+}
+
+// Alerts match the workflow name. A narrower pass cannot clear a broader
+// failure, and two different lists of named checks are different scopes.
+func taskScopeLabel(scope string, names []string) string {
+	if len(names) > 0 {
+		names = slices.Clone(names)
+		slices.Sort(names)
+		names = slices.Compact(names)
+		scope += ": " + strings.Join(names, ", ")
+	}
+	if len(scope) > 400 {
+		return fmt.Sprintf("selection %x", sha256.Sum256([]byte(scope)))
+	}
+	return scope
 }

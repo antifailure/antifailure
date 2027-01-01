@@ -65,6 +65,7 @@ const rollingControlSuffix = "-prevbase"
 
 // rollingInputs is what the caller already knows and this check needs.
 type rollingInputs struct {
+	Feature string
 	// Config is the resolved rolling_compatibility block.
 	Config insights.RollingConfig
 	// Golden is the version the environment's own database came from. The
@@ -83,6 +84,21 @@ type rollingInputs struct {
 	// Around, when set, is called instead of applying the migrations and has to call apply
 	// once. af insights live uses the release while it runs.
 	Around func(apply func() ([]insights.Migration, error)) ([]insights.Migration, error)
+}
+
+// An empty selection means all tasks to workflowDocs. Reject an unmatched
+// feature before starting the previous release.
+func rollingWorkflows(m *schema.Manifest, feature string) ([]string, bool) {
+	if feature == "" {
+		return nil, len(m.Workflows) > 0
+	}
+	var names []string
+	for _, w := range m.Workflows {
+		if InFeature(w.Name, feature) {
+			names = append(names, w.Name)
+		}
+	}
+	return names, len(names) > 0
 }
 
 // rollingCheck answers whether the previous release survives this migration.
@@ -135,7 +151,11 @@ func (o *Orchestrator) rollingCheck(
 		return blocked(insights.GapNothingToRun, "the manifest at %s could not be read, so there is nothing to say what "+
 			"the previous release ran or what its workflows were: %s", shortSHA(ref), err.Error())
 	}
-	if len(prevManifest.Workflows) == 0 {
+	only, ok := rollingWorkflows(prevManifest, in.Feature)
+	if !ok {
+		if in.Feature != "" {
+			return blocked(insights.GapNothingToRun, "%s declares no workflows for the selected feature", shortSHA(ref))
+		}
 		return blocked(insights.GapNothingToRun, "%s declares no workflows, so there is nothing to drive through the "+
 			"previous release", shortSHA(ref))
 	}
@@ -164,7 +184,7 @@ func (o *Orchestrator) rollingCheck(
 
 	measurement := previousRelease{
 		envID: o.envID + rollingSuffix, tree: tree, manifest: prevManifest,
-		golden: in.Golden, specs: specs,
+		golden: in.Golden, specs: specs, only: only,
 	}
 	if in.Set.Tool == insights.ToolCommand {
 		measurement.command = &in

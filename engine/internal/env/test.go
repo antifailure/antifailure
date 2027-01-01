@@ -37,8 +37,10 @@ import (
 
 // TestOptions configure a run.
 type TestOptions struct {
-	Priority []string
-	Feature  string
+	Alternatives bool
+	Decisions    *DecisionPath
+	Priority     []string
+	Feature      string
 	// Only runs just the named workflows. Empty runs all of them.
 	Only []string
 	// Attempts is how many times a workflow is tried before being called
@@ -84,12 +86,16 @@ const loadOverlapNote = "load ran at the same time as the agents, so an invented
 
 // TestReport is what a run produced.
 type TestReport struct {
-	Results    []WorkflowResult `json:"results"`
-	Passed     int              `json:"passed"`
-	Failed     int              `json:"failed"`
-	Flaky      int              `json:"flaky"`
-	Blocked    int              `json:"blocked"`
-	Unverified int              `json:"unverified"`
+	AgentRunID      string           `json:"-"`
+	Journeys        []Journey        `json:"journeys,omitempty"`
+	ObservedBrowser []string         `json:"observedBrowser,omitempty"`
+	PathEvents      []string         `json:"pathEvents,omitempty"`
+	Results         []WorkflowResult `json:"results"`
+	Passed          int              `json:"passed"`
+	Failed          int              `json:"failed"`
+	Flaky           int              `json:"flaky"`
+	Blocked         int              `json:"blocked"`
+	Unverified      int              `json:"unverified"`
 	// Invariants is what the data said after the workflows ran. Filled by the
 	// engine rather than by the runner, which never sees the database.
 	Invariants []InvariantResult `json:"invariants,omitempty"`
@@ -199,7 +205,8 @@ type TaskSchedule struct {
 }
 
 type WorkflowResult struct {
-	Scheduling *TaskSchedule `json:"scheduling,omitempty"`
+	Scheduling   *TaskSchedule `json:"scheduling,omitempty"`
+	Alternatives []string      `json:"alternatives,omitempty"`
 	// A later comparison cannot clear a doubt about the build or outside calls.
 	cannotCompare bool
 	Workflow      string `json:"workflow"`
@@ -411,8 +418,17 @@ func (r TestReport) NothingVerified() bool {
 	return true
 }
 
+// DecisionPath asks for deterministic browser decisions. Expected events
+// can stop a different choice, never tell the browser what to do.
+type DecisionPath struct {
+	Discovered []string `json:"-"`
+	Observed   []string `json:"-"`
+	Expected   []string `json:"expected,omitempty"`
+}
+
 // jobDocument is what the runner reads.
 type jobDocument struct {
+	Decisions *DecisionPath `json:"decisions,omitempty"`
 	BaseURL   string        `json:"base_url"`
 	Artifacts string        `json:"artifacts"`
 	Workflows []workflowDoc `json:"workflows"`
@@ -500,6 +516,9 @@ type jobDocument struct {
 }
 
 type workflowDoc struct {
+	Control        string `json:"control,omitempty"`
+	Alternatives   bool   `json:"alternatives,omitempty"`
+	DiscoverViews  bool   `json:"discoverViews,omitempty"`
 	defaultPersona bool
 	// surface is unexported and never marshalled. The runner dispatches ONE
 	// driver per run from the job document's own `surface`, so a per workflow
@@ -536,11 +555,13 @@ type workflowDoc struct {
 // the program prints rather than draws, and that selects a pipe over a pseudo
 // terminal.
 type terminalDoc struct {
-	Name    string   `json:"name"`
-	Command string   `json:"command"`
-	Args    []string `json:"args,omitempty"`
-	Input   []string `json:"input,omitempty"`
-	Expect  []string `json:"expect"`
+	FollowControls []string `json:"followControls,omitempty"`
+	Control        string   `json:"control,omitempty"`
+	Name           string   `json:"name"`
+	Command        string   `json:"command"`
+	Args           []string `json:"args,omitempty"`
+	Input          []string `json:"input,omitempty"`
+	Expect         []string `json:"expect"`
 	// Never is sent as written. The runner both matches it and decides how
 	// long to watch from whether it is empty, so a dropped field here would
 	// not only lose the check, it would end the watch early as well.
@@ -631,7 +652,11 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	inspect, _ := o.inspects(opts)
 	if len(o.workflowDocs(opts.Only))+len(o.terminalDocs(opts.Only)) == 0 && !inspect && o.declaresChecksOrInvariants() {
 		report := &TestReport{}
-		o.askAfterWorkflows(ctx, report, nil)
+		var baseline *InvariantsBefore
+		if opts.Decisions != nil {
+			baseline = opts.Before
+		}
+		o.askFinal(ctx, report, nil, baseline)
 		return report, nil
 	}
 
@@ -746,12 +771,10 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 			report = &TestReport{}
 			return nil
 		}
-		// Around the workflows and nothing else, so that what is seen was done
-		// by them.
 		watch = o.watchInvariants(ctx, opts)
 		defer watch.stop()
-		r, err := o.driveRunner(ctx, runnerJob{
-			Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
+		r, err := o.driveTasks(ctx, runnerJob{
+			Decisions: opts.Decisions, Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
 			Workflows: workflows, Personas: o.personaDocs(provisioned),
 			Terminal: terminals, Surface: surfaceFor(workflows, terminals),
 			Desktop:   o.desktopApp(workflows),
@@ -760,7 +783,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 			WorkDir:   o.opts.Root, Attempts: opts.Attempts, Headless: !opts.Headed,
 			Concurrency: opts.Concurrency,
 			LiveSocket:  opts.LiveSocket,
-		})
+		}, opts.Alternatives)
 		report = r
 		return err
 	})
@@ -844,6 +867,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// Only publish the answer the caller receives. The runner's pass can
 	// become unverified after the proxy log is read, and a completed run must
 	// not be announced while its database checks are still running.
+	report.AgentRunID = id
 	o.reportVerdicts(rs, id, report.Results)
 	o.reportRunFinished(rs, id, runStartedAt, report, "complete")
 	// After the run is finished and reported, so the recordings are filed
@@ -1117,7 +1141,8 @@ func window(startedAt, finishedAt string) (time.Time, time.Time, bool) {
 // check drives a second environment running the PREVIOUS release, with that
 // release's own workflows and personas rather than this one's.
 type runnerJob struct {
-	Runner string
+	Decisions *DecisionPath
+	Runner    string
 	// EnvID is the environment being driven, when it is not the orchestrator's own.
 	EnvID     string
 	BaseURL   string
@@ -1152,7 +1177,7 @@ type runnerJob struct {
 // the runner as nothing, silently, which is the phone surface's defect again.
 func documentFor(job runnerJob, self string) jobDocument {
 	return jobDocument{
-		envID:   job.EnvID,
+		Decisions: job.Decisions, envID: job.EnvID,
 		BaseURL: job.BaseURL, Artifacts: job.Artifacts,
 		Workflows: job.Workflows, Personas: job.Personas,
 		Terminal: job.Terminal, Surface: job.Surface,
@@ -1366,7 +1391,8 @@ func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
 			continue
 		}
 		doc := workflowDoc{
-			Name: w.Name, Description: w.Description, Persona: w.Persona,
+			Control: w.Control,
+			Name:    w.Name, Description: w.Description, Persona: w.Persona,
 			defaultPersona: w.Persona != "" && !o.opts.Manifest.AskedForPersona(w),
 			OpenOnly:       w.OpensStartPage(),
 			Personas:       w.Personas, Expect: w.Expect, StartPath: w.StartPath,
@@ -1405,7 +1431,9 @@ func (o *Orchestrator) terminalDocs(only []string) []terminalDoc {
 			continue
 		}
 		doc := terminalDoc{
-			Name: w.Name, Command: w.Command, Args: w.Args,
+			FollowControls: w.FollowControls,
+			Control:        w.Control,
+			Name:           w.Name, Command: w.Command, Args: w.Args,
 			Input: w.Input, Expect: w.Expect, Never: w.Never,
 			Cwd: o.opts.Root,
 		}

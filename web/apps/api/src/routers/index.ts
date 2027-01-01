@@ -767,6 +767,9 @@ const runsRouter = router({
         return {
           run: describeRun(run, now),
           ...compared,
+          results: [...run.checks.values()]
+            .filter((check) => check.kind !== 'finding')
+            .map(({ kind, key, name, result }) => ({ kind, key, name, result })),
           problems: [...run.checks.values()]
             .filter((check) => isBad(check.result))
             .map((check) => ({

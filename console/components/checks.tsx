@@ -385,10 +385,26 @@ export function RunChanges({ of }: { of: { runId: string } | { pr: number; commi
               </p>
             );
           const unconfirmed = unconfirmedLine(found.run);
-          const source =
-            unconfirmed === null ? null : (
-              <p className="border-b border-rule px-4 py-3 text-[12px] leading-5 text-dim">{unconfirmed}</p>
-            );
+          const source = (
+            <>
+              {unconfirmed === null ? null : (
+                <p className="border-b border-rule px-4 py-3 text-[12px] leading-5 text-dim">{unconfirmed}</p>
+              )}
+              {found.results?.length ? (
+                <details className="border-b border-rule px-4 py-3">
+                  <summary className="cursor-pointer text-sm">Check results ({found.results.length})</summary>
+                  <ul className="mt-2 divide-y divide-rule">
+                    {found.results.map(({ key, kind, name, result }) => (
+                      <li key={key} className="flex items-center justify-between gap-3 py-2 text-sm">
+                        <span className="break-words">{kind}: {name}</span>
+                        <Badge tone={markTone(result)}>{markWord(result)}</Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+            </>
+          );
           if (rows === 0) {
             return (
               <>

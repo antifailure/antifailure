@@ -818,7 +818,7 @@ func available(c Check, m *schema.Manifest) (bool, string) {
 		}
 		return true, ""
 	case CheckWorkflows:
-		if len(m.Workflows) == 0 {
+		if len(m.Workflows)+len(m.TerminalWorkflows) == 0 && (m.Explore == nil || !m.Explore.Enabled || len(m.Explore.Goals) == 0) {
 			return false, "antifailure.yaml lists no tasks, so nothing drives the application"
 		}
 		return true, ""
