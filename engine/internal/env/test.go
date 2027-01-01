@@ -517,6 +517,7 @@ type jobDocument struct {
 type workflowDoc struct {
 	Control        string `json:"control,omitempty"`
 	Alternatives   bool   `json:"alternatives,omitempty"`
+	DiscoverViews  bool   `json:"discoverViews,omitempty"`
 	defaultPersona bool
 	// surface is unexported and never marshalled. The runner dispatches ONE
 	// driver per run from the job document's own `surface`, so a per workflow

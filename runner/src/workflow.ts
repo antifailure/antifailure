@@ -49,6 +49,7 @@ export interface Workflow {
   /** The change touches the page where this task starts. */
   readonly changedPage?: boolean;
   readonly alternatives?: boolean;
+  readonly discoverViews?: boolean;
   /** answers are what to type into fields this workflow names, keyed by any
    *  part of a field's accessible name and matched case insensitively.
    *

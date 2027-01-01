@@ -11921,6 +11921,20 @@ produce the same plan. The engine needs a task or a check to submit an order.
 It cannot infer a checkout from a deadline alone.
 App scope uses manifest order. Feature scope selects the named group.
 
+On a fresh local copy, a successful visitor task can lead to more reads.
+For example, a task starts at ` + "`" + `/guide` + "`" + ` and asks for Maps or Places. The
+visitor opens Maps. The same menu also shows a Trails link to
+` + "`" + `/guide/trails` + "`" + `. If ` + "`" + `load.safe_routes` + "`" + ` includes ` + "`" + `GET /guide/*` + "`" + `, the engine
+can check Trails without a step naming it. The default permission for the
+whole app does not allow that extra choice. Unsafe routes still take priority.
+
+An explorer or edge case personality tries newly discovered views first.
+Other visitors try the views named in the task first. They take turns
+within a shared limit of eight extra reads and three seconds. These reads
+send no cookies and follow no redirects. A successful HTML reply can
+offer one more level of links. A server error stops that branch and appears
+in the task's results. These reads do not repeat the task or submit forms.
+
 A check inside a running service can inspect the results of browser tasks.
 For example, name the check ` + "`" + `order-receipt` + "`" + ` and the expected write
 ` + "`" + `order-created` + "`" + `. In app scope the first word before the dash groups them.
@@ -12008,6 +12022,21 @@ before offering both actions. A value of 1 tries a retry first and 2 tries
 waiting first. The engine keeps the other choice for comparison. A timeout
 alone does not establish that the payment is still pending. Without both
 facts the default order is retry, then wait.
+
+A synthetic adapter can let the engine generate the choices instead. Start
+with the ` + "`" + `synthetic` + "`" + ` fact and report a delayed service reply like this
+after the first action, with no offers or verdict:
+
+` + "`" + "`" + "`" + `json
+{"facts":["unavailable","pending","simulate-pending"],
+ "state":{"actor":1,"goal":2,"pending":1,"permission":1,"personality":2}}
+` + "`" + "`" + "`" + `
+
+Use positive numbers for the actor, goal and pending count. Permission 0
+allows only waiting. Permission 1 allows both outcomes, in the order set
+by personality 1 or 2 above. The adapter must simulate both outcomes
+locally, never send a real request. If the same actor and goal reach this
+delay again on one path, the engine stops that path as incomplete.
 
 For a queue with two distinct events, put ` + "`" + `--af-expect-once=2` + "`" + ` immediately
 before ` + "`" + `--af-journey-v1` + "`" + ` in the check arguments. The engine consumes this

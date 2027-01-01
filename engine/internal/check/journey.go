@@ -33,7 +33,7 @@ type branch struct {
 // This order is also the tie breaker. Only these literals may enter argv
 // or a report. A reply cannot supply a shell command or a customer value.
 var actions = strings.Fields("inspect-write inspect-order inspect-worker inspect-payment inspect-views inspect-history retry deliver-duplicate advance-clock recover reload submit deliver save reserve-first reserve-second wait")
-var facts = strings.Fields("ready synthetic local row-present no-row timeout accepted committed missing duplicate single pending ordered reordered delayed delivered saved unchanged unavailable reserved rejected consistent inconsistent late recovered paid notified patient impatient")
+var facts = strings.Fields("ready synthetic local row-present no-row timeout accepted committed missing duplicate single pending ordered reordered delayed delivered saved unchanged unavailable reserved rejected consistent inconsistent late recovered paid notified patient impatient simulate-pending")
 
 // Keep built-in evidence rules first. Projects can bind additional
 // transitions to stable slots without exposing their labels or changing Go.
@@ -126,6 +126,13 @@ func (o observation) valid() bool {
 	if len(o.Facts) == 0 || !validTokens(o.Facts, facts) || !validTokens(o.Offers, orderedActions) {
 		return false
 	}
+	if slices.Contains(o.Facts, "simulate-pending") {
+		_, permission := o.State["permission"]
+		return len(o.Facts) == 3 && slices.Contains(o.Facts, "pending") && slices.Contains(o.Facts, "unavailable") &&
+			len(o.Offers) == 0 && o.Verdict == "" && o.State["pending"] > 0 &&
+			o.State["actor"] > 0 && o.State["goal"] > 0 && permission && o.State["permission"] <= 1 &&
+			(o.State["personality"] == 1 || o.State["personality"] == 2)
+	}
 	switch o.Verdict {
 	case "":
 		return len(o.Offers) > 0
@@ -164,11 +171,33 @@ func observe(body string, b branch) ([]observation, string) {
 	return history, ""
 }
 
+// A simulated delay offers a fixed pair of local outcomes instead of a list.
+// Never invent an action for an ordinary adapter.
+func (o observation) availableActions() []string {
+	if slices.Contains(o.Facts, "simulate-pending") {
+		return []string{"retry", "wait"}
+	}
+	return o.Offers
+}
+
 // Rules restrict the available actions using evidence across the entire prefix.
-// A new action must be offered by the copy, even if a rule requires it.
 func nextActions(history []observation) ([]string, string) {
 	current := history[len(history)-1]
 	has := func(fact string) bool { return slices.Contains(current.Facts, fact) }
+	if has("simulate-pending") {
+		if !slices.Contains(history[0].Facts, "synthetic") || slices.Contains(history[0].Facts, "local") {
+			return nil, "a simulated delay requires a synthetic copy"
+		}
+		for _, prior := range history[:len(history)-1] {
+			if slices.Contains(prior.Facts, "simulate-pending") && prior.State["actor"] == current.State["actor"] && prior.State["goal"] == current.State["goal"] {
+				return nil, "the same actor still has pending work after one simulated choice"
+			}
+		}
+		if current.State["permission"] == 0 {
+			return []string{"wait"}, "the service has pending work and this actor cannot retry"
+		}
+	}
+	current.Offers = current.availableActions()
 	var required, why string
 	switch {
 	case has("saved"):
@@ -217,6 +246,8 @@ func nextActions(history []observation) ([]string, string) {
 
 func selectionReason(o observation, next []string) string {
 	switch {
+	case slices.Contains(o.Facts, "simulate-pending"):
+		return "the simulated service still has pending work, so compare a retry with waiting"
 	case slices.Contains(o.Facts, "unavailable") && slices.Contains(o.Facts, "pending"):
 		return "the bank has not confirmed payment, so compare a retry with waiting"
 	case slices.Contains(o.Facts, "delayed"):
@@ -444,7 +475,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				continue
 			}
 			res.Timeline[len(res.Timeline)-1].Why += ". Next " + strings.Join(next, ", ") + " because " + reason
-			skipped += len(current.Offers) - len(next)
+			skipped += len(current.availableActions()) - len(next)
 			for _, action := range next {
 				generated++
 				distinct[action] = true
