@@ -43,7 +43,7 @@ function decided(task: Workflow, page: Snapshot, action: Action, named: readonly
     case 'done': return true;
     case 'fill': return page.fields.some((f) =>
       action.field.source === anchored(f.name).source && answerFor(task, f.name) !== undefined);
-    case 'check': return page.fields.some((f) => f.required && action.field.test(f.name));
+    case 'check': return page.fields.some((f) => f.required && f.type === 'checkbox' && action.field.test(f.name));
     case 'click': return named.length === 1 && action.control.test(named[0]!);
     default: return false;
   }

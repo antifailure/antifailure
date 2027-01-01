@@ -34,3 +34,12 @@ test('a named action takes precedence over a model suggestion', async () => {
     { async next() { throw new Error('unexpected model request'); } });
   assert.equal(result.kind, 'click');
 });
+
+test('a required dropdown is not an instruction to select the first option', async () => {
+  const fields = [{ name: 'Country', type: 'select-one', required: true, filled: false }];
+  const action = await new ActionTree().next({ ...task, description: 'Select France.' },
+    { ...page, fields }, [], rules, { async next() {
+      return { kind: 'fill', field: /^Country$/, value: 'France', why: 'requested' };
+    } });
+  assert.equal(action.kind, 'fill');
+});
