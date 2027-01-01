@@ -423,6 +423,10 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				} else {
 					gap(failure.Detail)
 				}
+				if ctx.Err() != nil {
+					frontier = append([]branch{b}, frontier...)
+					break
+				}
 				if verifying {
 					checkpoint.clear()
 					checkpoint = nil

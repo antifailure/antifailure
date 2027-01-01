@@ -99,7 +99,11 @@ func TestJourneyCommandFailure(t *testing.T) {
 		require.Equal(t, VerdictFail, got.Verdict)
 		require.Empty(t, got.Output)
 		require.NotContains(t, got.Detail, "private")
-		require.Zero(t, got.Journey.Pending, "adapter failure is terminal, unlike parent cancellation")
+		if script == "sleep 5" {
+			require.Equal(t, 1, got.Journey.Pending, "shared journey deadline expired")
+		} else {
+			require.Zero(t, got.Journey.Pending, "adapter exits are terminal")
+		}
 	}
 }
 
