@@ -33,6 +33,17 @@ test("reloading setup keeps passing retry #304 above earlier failure #202", () =
   }
 });
 
+test("an inconclusive retry and another PR cannot replace a saved failure", () => {
+  const failure = { ...run, failing: "1" };
+  const stopped = { ...run, id: "stopped", state: "failed", proved: "0" };
+  const other = { ...run, id: "other", pull_request: 8 };
+  const runs = [other, stopped, failure];
+  assert.equal(setupResults(runs, failure.id).result?.run.id, failure.id);
+  const watching = setupResults(runs, stopped.id);
+  assert.equal(watching.watched?.id, stopped.id);
+  assert.equal(watching.older?.run.id, failure.id);
+});
+
 test("a new push to the saved PR takes priority over its previous pass", () => {
   const queued = { ...run, id: "push", state: "queued", proved: "0" };
   const unrelated = { ...queued, id: "other", repository: "team/other" };

@@ -60,27 +60,24 @@ export function teamResult(runs: readonly TeamRun[]) {
   };
 }
 
-// runs.recent is newest first. Once we show progress, follow that exact run
-// even when a teammate starts another check or an older failure exists.
+// runs.recent is newest first. Only a pending or conclusive retry of the
+// same change can replace the saved run.
 export function setupResults(runs: readonly TeamRun[], watchedId: string | null) {
   let index = watchedId ? runs.findIndex((run) => run.id === watchedId) : 0;
   let current = runs[index];
   if (!current || (!watchedId && !runIsInFlight(current.state))) {
     return { watched: null, result: teamResult(runs), older: null };
   }
-  if (index > 0 && current.pull_request !== null) {
+  if (index > 0) {
     const saved = current;
     const newer = runs.slice(0, index).findIndex((run) =>
-      run.repository === saved.repository && run.pull_request === saved.pull_request);
+      run.repository === saved.repository && run.pull_request === saved.pull_request &&
+      (saved.pull_request !== null || run.branch === saved.branch) &&
+      (runIsInFlight(run.state) || teamResult([run])));
     if (newer >= 0) {
       index = newer;
       current = runs[index]!;
     }
-  }
-  if (index > 0 && !runIsInFlight(current.state) && !teamResult([current])) {
-    // An interrupted attempt must not hide a retry between polls.
-    index = 0;
-    current = runs[index]!;
   }
   return {
     watched: { ...runLink(current), id: current.id, state: current.state },
