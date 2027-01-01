@@ -5,19 +5,15 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/testutil/owncomputer"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
-// clearCIEnv removes every CI marker, the pull request variables and the explicit
-// switch for one test, so the machine that runs the tests cannot change the answer
-// by itself. An empty value counts as unset.
+// clearCIEnv removes what a CI job says about itself and the explicit switch for one
+// test, so the machine that runs the tests cannot change the answer by itself.
 func clearCIEnv(t *testing.T) {
 	t.Helper()
-	for _, name := range ciMarkers {
-		t.Setenv(name, "")
-	}
-	t.Setenv("GITHUB_BASE_REF", "")
-	t.Setenv("GITHUB_EVENT_NAME", "")
+	owncomputer.Use(t)
 	t.Setenv("AF_CHECK_CACHE", "")
 }
 

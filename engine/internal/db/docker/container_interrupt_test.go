@@ -69,7 +69,7 @@ func TestStartFailure_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := p.startWithRetry(ctx, "test-db", "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+		_, err := p.startWithRetry(ctx, "test-db", "postgres:17-alpine", map[string]string{}, nil, nil, 0, "")
 		errCh <- err
 	}()
 
@@ -141,7 +141,7 @@ func TestAContainerWithoutItsAccessRulesNeverStarts(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = p.Close() })
 
-	_, err = p.startWithRetry(context.Background(), "test-db", "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+	_, err = p.startWithRetry(context.Background(), "test-db", "postgres:17-alpine", map[string]string{}, nil, nil, 0, "")
 	require.ErrorContains(t, err, "the copy failed")
 	asked := strings.Join(fd.Requests(), "\n")
 	require.NotContains(t, asked, "/start")

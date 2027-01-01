@@ -22,10 +22,10 @@ export type HeaderMenu = {
   sections?: NavSection[];
 };
 
-/** A tool that Antifailure is compared with. Its page is named after it: /docs/compare/qa-wolf for "QA Wolf". */
+/** A tool that Antifailure is compared with. Its page is named after it: /compare/qa-wolf for "QA Wolf". */
 const tool = (title: string, icon: string): NavItem => {
   const id = title.toLowerCase().replaceAll(" ", "-");
-  return { id, title, href: `/docs/compare/${id}`, description: "", icon };
+  return { id, title, href: `/compare/${id}`, description: "", icon };
 };
 
 export const HEADER_MENUS: HeaderMenu[] = [
@@ -102,7 +102,7 @@ export const HEADER_MENUS: HeaderMenu[] = [
         title: "Checks code, data or speed",
         items: [
           { ...tool("CodeRabbit", "coderabbit.svg"), title: "Why not CodeRabbit?", description: "It reads the code. We try it on a copy of your data" },
-          { ...tool("Greptile", "greptile.webp"), title: "Why not Greptile?", description: "It runs your app too. We add a safe copy of your data" },
+          { ...tool("Greptile", "greptile.webp"), title: "Why not Greptile?", description: "It mainly reviews code. We also show what gets slower" },
           { ...tool("Neon", "neon.svg"), title: "Why not Neon?", description: "It copies your database. We copy your whole app" },
           { ...tool("Signadot", "signadot.webp"), title: "Why not Signadot?", description: "It shares one test setup. We copy it for each change" },
         ],
@@ -123,7 +123,7 @@ export const HEADER_MENUS: HeaderMenu[] = [
           tool("Tonic", "tonic.webp"),
           tool("LocalStack", "localstack.webp"),
           tool("Testcontainers", "testcontainers.webp"),
-          { id: "all", title: "All comparisons", href: "/docs/compare", description: "" },
+          { id: "all", title: "All comparisons", href: "/compare", description: "" },
         ],
       },
     ],

@@ -66,11 +66,11 @@ versions, which inside a container means the port is open and nothing outside
 can reach it. The symptom is a service that starts cleanly and never becomes
 ready.
 
-**The join is what the masking has to survive.** `customers.id` and
-`orders.customer_id` both carry `link: customer` in `masking.yaml`, so both are
-remapped to the same new value. Without the link, every customer would render
-with zero orders: not an error, not an empty page, just quietly wrong numbers.
-That is the failure mode masking rules are for.
+**The join is what the masking has to survive.** `masking.yaml` keeps
+`customers.id` and `orders.customer_id` with `preserve`, and replaces the name,
+the address and the phone number beside them. An integer primary key cannot get a
+new number, because no transform for integers promises that two customers never
+get the same one. `af golden refresh` refuses a rule that tries.
 
 **The egress default is `block` and there are no rules.** This application
 calls nothing, and the policy says so rather than leaving a door open in case

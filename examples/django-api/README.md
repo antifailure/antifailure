@@ -68,13 +68,13 @@ it, so `ready` means the application can serve rather than that a port is
 open. A health check that only proves a process is listening reports ready and
 then serves a stack trace.
 
-**The join is what the masking has to survive.** `customers.id` and
-`orders.customer_id` both carry `link: customer` in `masking.yaml`, so both are
-remapped to the same new value. Without the link, `GET /customers` would return
-every customer with `spent_cents` of zero: not an error, not an empty
-response, just quietly wrong numbers. That is the failure masking rules exist
-to prevent, and it is why the interesting query in each of these examples is
-the one that crosses a foreign key.
+**The join is what the masking has to survive.** `masking.yaml` keeps
+`customers.id` and `orders.customer_id` with `preserve`, and replaces the name,
+the address and the phone number beside them. An integer primary key cannot get a
+new number, and Django makes one for every model by default. If the two columns
+stopped matching, `GET /customers` would return the wrong `spent_cents`, and that
+is why the interesting query in each of these examples is the one that crosses a
+foreign key.
 
 **`ALLOWED_HOSTS` is `["*"]`, and that is the one line here not to copy.** The
 engine reaches the service through the ingress forwarder, so the host header is
