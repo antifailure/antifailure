@@ -1589,13 +1589,14 @@ class Environment extends Error {}
 function summarise(explorer: Explorer, steps: number): string {
   const n = explorer.findings.length;
   const reached = explorer.reached
-    ? 'reached the goal'
+    ? 'matched the goal words on screen'
     : explorer.findings.some((f) => f.kind === 'goal_unreached')
       ? 'did not reach the goal'
       : 'did not judge whether the goal was reached';
   if (n === 0) {
-    return `Explored ${explorer.visited.length} pages in ${steps} steps and ${reached}, ` +
-      `with nothing to report.`;
+    const untried = explorer.missing.find(note => note.startsWith('Visible choices left untried'));
+    return `Explored ${explorer.visited.length} pages in ${steps} steps and ${reached}.` +
+      (untried ? ' ' + untried : '');
   }
   return `Explored ${explorer.visited.length} pages in ${steps} steps, ${reached}, and found ` +
     `${n} ${n === 1 ? 'thing' : 'things'} worth looking at.`;

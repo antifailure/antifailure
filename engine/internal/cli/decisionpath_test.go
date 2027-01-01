@@ -329,3 +329,14 @@ func TestAlternativeDestinationReplay(t *testing.T) {
 	require.Equal(t, "Task 1 alternative 1: alternative destination changed", saved.difference(changed))
 	require.Contains(t, file("view").difference(changed), "no destination evidence")
 }
+
+func TestReplayCoverageCounts(t *testing.T) {
+	goal := explore.Exploration{Missing: []string{"private", "Visible choices left untried across visited pages: 1."}}
+	out := &checked{Run: report.Run{Exploration: &report.Exploration{Results: []explore.Exploration{goal}}},
+		Test: &env.TestReport{Results: []env.WorkflowResult{{Steps: []string{"Other menu entries outside this goal: 2.", "Other visible controls outside this goal: 3. private"}}}}}
+	require.Equal(t, " Browser goal 1, untried choices: 1. Task 1, menu entries outside this goal: 2.", replayCoverage(out))
+	saved := decisionFile{Browser: []string{"goal " + pathID("shop")}}
+	current := saved
+	current.Follow = []report.Decision{{Action: "private"}}
+	require.Contains(t, saved.difference(current), "no saved follow-up evidence")
+}

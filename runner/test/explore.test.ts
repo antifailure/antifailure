@@ -1141,3 +1141,15 @@ test('discovery stops before input on a duplicate Pay label', async () => {
   assert.ok((await visit(true, single.events)).different);
   assert.deepEqual((await visit(true, duplicate.events)).events, duplicate.events);
 });
+
+test('matching the goal words still reports untried choices', async () => {
+  const pages = {
+    start: { url: BASE + '/', controls: ['Delivery'], text: 'Upgrade the workspace to the paid plan.' },
+  };
+  const [result] = await explore({
+    baseURL: BASE, artifacts: '/nowhere', personas: [], goals: [goal()],
+    open: async () => new SiteSession({ pages }).asSession(),
+  });
+  assert.match(result!.outcome.detail, /matched the goal words on screen/);
+  assert.match(result!.outcome.detail, /left untried across visited pages: 1/);
+});

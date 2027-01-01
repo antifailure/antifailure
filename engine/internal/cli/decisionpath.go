@@ -182,6 +182,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		slices.ContainsFunc(m.TerminalWorkflows, func(w schema.TerminalWorkflow) bool { return w.Control != "" && slices.Contains(plan.Only, w.Name) }) {
 		source = strings.TrimSpace(source + " Each platform goal authorizes one input. Other visible choices remain outside that goal.")
 	}
+	source = strings.TrimSpace(source + replayCoverage(out))
 	if e.Out.Format == FormatJSON {
 		summary := map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}
 		if difference != "" {
@@ -289,6 +290,34 @@ func decisionPlan(m *schema.Manifest, opts CheckOptions) (checkPlan, error) {
 	// Named runs do not start traffic, exploration or unrelated probes, or
 	// replace the last merge answer. Still judge all writes in the scope.
 	return checkPlan{Scope: opts.Scope, Feature: p.Feature, App: true, Only: names, Checks: names}, nil
+}
+
+// Only copy counts from the runner. The rest of a step or missing item
+// can include private screen text.
+var untriedCount = regexp.MustCompile(`^Visible choices left untried across visited pages: ([1-9][0-9]{0,8})\.$`)
+var outsideCount = regexp.MustCompile(`^Other (visible controls|menu entries) outside this goal: ([1-9][0-9]{0,8})\.$`)
+
+func replayCoverage(out *checked) string {
+	var notes strings.Builder
+	if goals := out.Run.Exploration; goals != nil {
+		for i, goal := range goals.Results {
+			for _, missing := range goal.Missing {
+				if count := untriedCount.FindStringSubmatch(missing); count != nil {
+					fmt.Fprintf(&notes, " Browser goal %d, untried choices: %s.", i+1, count[1])
+				}
+			}
+		}
+	}
+	if out.Test != nil {
+		for i, task := range out.Test.Results {
+			for _, step := range task.Steps {
+				if count := outsideCount.FindStringSubmatch(step); count != nil {
+					fmt.Fprintf(&notes, " Task %d, %s outside this goal: %s.", i+1, count[1], count[2])
+				}
+			}
+		}
+	}
+	return notes.String()
 }
 
 func driveDecisions(ctx context.Context, e *Env, o checkTarget, m *schema.Manifest, p checkPlan, opts CheckOptions, guard *env.DecisionPath) *checked {
@@ -551,6 +580,9 @@ func (f decisionFile) difference(g decisionFile) string {
 			}
 		}
 		return fmt.Sprintf("follow-up %d action or reason changed", i+1)
+	}
+	if len(f.Follow) == 0 && len(g.Follow) > 0 && len(f.Browser) > 0 {
+		return fmt.Sprintf("follow-up 1: no saved follow-up evidence, current run recorded %d decisions. Save new decisions on the original checkout before comparing", len(g.Follow))
 	}
 	if len(f.Follow) != len(g.Follow) {
 		return fmt.Sprintf("follow-up %d missing or extra", min(len(f.Follow), len(g.Follow))+1)
