@@ -22,12 +22,6 @@
  * and one module under web/apps/api/src/admin, so two sections in different
  * groups cannot land in the same file. See console/app/admin/README.md.
  *
- * WHY THERE IS NO "is this page finished" FLAG HERE. Because the page itself is
- * the answer: a section with nothing behind it yet renders `Planned`, and a
- * section that has been built does not. A flag in this file would be a second
- * claim about the same fact, maintained by hand, and the copy that goes stale
- * is always the one that says a page is ready when it is not.
- *
  * ON THE PERMISSIONS. Every string here is a permission that really exists in
  * web/apps/api/src/admin/permissions.ts, and the navigation hides an entry
  * whose permission the operator does not hold. It is a CONVENIENCE and never
@@ -80,10 +74,8 @@ export interface AdminNavItem {
   /**
    * What lives here, in one sentence.
    *
-   * Read by three screens: the overview's directory, the `Planned` state on a
-   * section nobody has built yet, and the rail's title attribute. Written for
-   * the operator rather than for us, so it says what the section answers and
-   * not which table it reads.
+   * Written for the operator rather than for us, so it says what the section
+   * answers and not which table it reads.
    */
   summary: string;
 }

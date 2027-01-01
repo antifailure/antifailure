@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { may } from "@/lib/roles";
 import { useSessionContext } from "@/components/session";
-import { Button, Card, CellLink, Empty, When } from "@/components/ui";
+import { Button, Card, Empty, When } from "@/components/ui";
 import {
   Fact,
   Facts,

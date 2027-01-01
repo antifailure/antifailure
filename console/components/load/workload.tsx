@@ -20,7 +20,7 @@ import {
   When,
   inputClass,
 } from "@/components/ui";
-import { Fact, Facts, KindMark, RunOutcome } from "@/components/load/primitives";
+import { Fact, Facts, RunOutcome } from "@/components/load/primitives";
 import {
   BodyFields,
   BodyView,
