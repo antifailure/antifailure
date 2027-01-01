@@ -105,7 +105,7 @@ func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflow
 			return
 		}
 		w := allowed[result.Workflow]
-		if w.MaxSteps > 0 && len(result.Steps)+scheduled[result] >= w.MaxSteps {
+		if w.MaxSteps > 0 && visitorActions(result.Steps)+scheduled[result] >= w.MaxSteps {
 			return
 		}
 		path := destination(w, name)
@@ -229,4 +229,15 @@ func inNavigation(n *html.Node) bool {
 		}
 	}
 	return false
+}
+
+// The runner records setup before starting its action budget.
+func visitorActions(steps []string) int {
+	if len(steps) > 0 && strings.HasPrefix(steps[0], "Sign in as ") {
+		steps = steps[1:]
+	}
+	if len(steps) > 0 && strings.HasPrefix(steps[0], "Open ") {
+		steps = steps[1:]
+	}
+	return len(steps)
 }

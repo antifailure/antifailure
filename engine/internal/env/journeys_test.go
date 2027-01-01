@@ -66,7 +66,7 @@ func TestJourneyLimits(t *testing.T) {
 	w := workflowDoc{Name: "reports", Alternatives: true, Description: "View maps lists labels files charts tables notes calendar summary"}
 	o := orchestratorFor(t, t.TempDir(), &schema.Manifest{Name: "app"})
 	run := func(ctx context.Context, w workflowDoc) []Journey {
-		result := WorkflowResult{Workflow: "reports", DurationMs: 1, Alternatives: views, Steps: []string{"open"}}
+		result := WorkflowResult{Workflow: "reports", DurationMs: 1, Alternatives: views, Steps: []string{"Sign in as visitor: ready", "Open the start page", "Press Maps"}}
 		result.Outcome.Verdict = "pass"
 		report := TestReport{Results: []WorkflowResult{result}}
 		o.followJourneys(ctx, copy.URL, []workflowDoc{w}, &report)
