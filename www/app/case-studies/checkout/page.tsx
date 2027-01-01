@@ -5,7 +5,7 @@ import { pageMetadata } from "@/lib/seo";
 
 const path = "/case-studies/checkout";
 const repo = "https://github.com/antifailure/antifailure";
-const revision = "98cac1466bf422398f108fd197925f452d1fcd26";
+const revision = "bf2429980df58d0dd2581255aeca834e37d6283d";
 
 export const metadata = pageMetadata(path);
 
@@ -76,6 +76,14 @@ sh examples/checkout/run.sh correct`}</code></pre>
         >
           <Board>
             <pre className="shell"><code>sh examples/checkout/run.sh manual</code></pre>
+            <Cell
+              title="What stays on your computer?"
+              text="Each run removes its own Postgres container and data volume when the script exits. It keeps the reports in the folder printed after “Reports:”. Once you’ve read them, delete only that folder if you no longer need it."
+            />
+            <Cell
+              title="Ran an earlier version?"
+              text="Older runs may have left Docker volumes behind. This version doesn’t remove them. Only delete a volume if you can trace it to a specific demo run. An unused volume can still hold another project’s data."
+            />
           </Board>
         </Section>
       </StackPage>

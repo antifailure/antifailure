@@ -33,7 +33,7 @@ export interface Provider {
 }
 
 const PROVIDERS: readonly Provider[] = [
-  { name: "Docker", short: "Docker", status: "proven", note: "A real daemon and a real Postgres, nothing left behind across repeated runs. Runs in CI." },
+  { name: "Docker", short: "Docker", status: "proven", note: "Our automated tests run Postgres in Docker." },
   { name: "Neon", short: "Neon", status: "proven", note: "The real Neon API. Found three bugs a fake would have agreed with." },
   { name: "Supabase", short: "Supabase", status: "proven", note: "The real Management API, zero skips. All three bugs it found were orderings, not states." },
   { name: "DBLab", short: "DBLab", status: "proven", note: "A real Database Lab Engine over a ZFS pool." },

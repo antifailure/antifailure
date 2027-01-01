@@ -247,6 +247,10 @@ for (const study of ["agentrail", "checkout"]) {
   assert(read("case-studies.html").includes(`href="${route}"`), `case studies links to ${route}`);
 }
 const checkout = read("case-studies/checkout.md");
+assert(
+  checkout.includes("data volume") && checkout.includes("Reports:"),
+  "checkout explains which Docker data is removed and where to find saved reports",
+);
 assert(/git checkout FETCH_HEAD &&\s+sh examples/.test(checkout), "checkout commands stay separate in Markdown");
 for (const version of ["duplicate", "correct", "manual"]) {
   assert(checkout.includes(`sh examples/checkout/run.sh ${version}`), `checkout includes the ${version} command`);
