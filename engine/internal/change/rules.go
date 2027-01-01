@@ -502,7 +502,7 @@ func DeploymentOwners(file string, surface Surface, m *schema.Manifest) []string
 		return nil
 	}
 	names, root := serviceOwners(file, m)
-	if root && surface == SurfaceInfrastructure {
+	if root && (surface == SurfaceInfrastructure || surface == SurfaceSchema || surface == SurfaceConfig) {
 		return nil
 	}
 	return names
