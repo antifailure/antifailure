@@ -97,9 +97,7 @@ test("the banner counts what happened rather than only that nothing did", () => 
   assert.notEqual(notice, null);
   assert.match(notice!, /3 results/);
   assert.match(notice!, /One could not be finished\./);
-  assert.match(notice!, /2 ran, but nothing was checked\./);
-  // The load view's sentence, on purpose, so two screens describing one outcome
-  // do not teach a reader two vocabularies.
+  assert.match(notice!, /2 results were unverified\./);
   assert.match(notice!, /so this is not a pass/);
 });
 
@@ -209,8 +207,9 @@ test("the empty state stops telling a finished run it is probably still going", 
 
   const done = noVerdictsReason("complete");
   assert.doesNotMatch(done, /still going/);
-  assert.match(done, /nothing about your app was checked/i);
-  assert.match(done, /test user could not be created/);
+  for (const state of ["complete", "failed", "cancelled"]) {
+    assert.match(noVerdictsReason(state), /without a recorded verdict. This is not a pass/);
+  }
 
   const unknown = noVerdictsReason("something_new");
   assert.doesNotMatch(unknown, /still going/);
@@ -320,11 +319,11 @@ test("the list names a failure first, in the fail tone", () => {
   });
 });
 
-test("the list calls a run of five unverified verdicts nothing verified, never passing", () => {
+test("the list calls a run of five unverified verdicts inconclusive, never passing", () => {
   // THE DEMO LIE. This tally used to render green "5 passing" on the most
   // scanned surface while the detail banner said nothing was verified.
   const out = recentRunSummary({ total: 5, passing: 0, failing: 0, proved: 0 });
-  assert.deepEqual(out, { tone: "warn", text: "nothing verified" });
+  assert.deepEqual(out, { tone: "warn", text: "no conclusive verdict" });
   assert.notEqual(out?.tone, "pass");
 });
 
@@ -346,12 +345,15 @@ test("the list calls three passes and two unverified three of five passed", () =
   });
 });
 
-test("the list calls five blocked nothing verified", () => {
-  // Blocked is not conclusive, exactly like unverified: the work never reached
-  // the application, so a run made only of blocked verdicts proved nothing.
+test("a blocked overall verdict does not erase passing checks within it", () => {
+  for (const values of [["blocked"], ["unverified"], ["unknown"], ["unverified", "blocked"]]) {
+    const notice = nothingWasVerifiedNotice(values);
+    assert.match(notice!, /incomplete/);
+    assert.doesNotMatch(notice!, /nothing .*checked/i);
+  }
   assert.deepEqual(recentRunSummary({ total: 5, passing: 0, failing: 0, proved: 0 }), {
     tone: "warn",
-    text: "nothing verified",
+    text: "no conclusive verdict",
   });
 });
 
