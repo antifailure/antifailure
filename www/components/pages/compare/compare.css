@@ -1,4 +1,19 @@
 /* The pages at /compare. Everything stays inside .hm, on the home page's own colors and spaces. */
+/* The name and the drawing come first, and the text stands under them. */
+.hm .vs-top {
+  padding-top: clamp(32px, 3.4vw, 56px);
+}
+.hm .vs-top > .vs {
+  margin-top: clamp(24px, 2.4vw, 40px);
+}
+.hm .vs-top .say {
+  display: grid;
+  gap: 24px var(--gut);
+  margin-top: calc(var(--d) + clamp(28px, 2.6vw, 44px));
+}
+.hm .vs-top .acts {
+  margin-top: 0;
+}
 .hm .vs {
   display: grid;
 }
@@ -147,6 +162,10 @@
 }
 
 @media (min-width: 861px) {
+  .hm .vs-top .say {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
   .hm .vs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

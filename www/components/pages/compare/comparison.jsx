@@ -1,6 +1,6 @@
 import LINKS from '@/constants/links';
 import { NextStep } from '@/components/home/stack/sections';
-import { Board, Go, Section, StackPage, Top } from '@/components/stack/kit';
+import { Board, Go, Section, StackPage } from '@/components/stack/kit';
 import Versus from './versus';
 import './compare.css';
 
@@ -56,20 +56,19 @@ const ComparisonPage = ({ tool, comparison: { title, lead, parts, checked } }) =
   const rest = parts.filter((part) => part !== table && !choices.includes(part));
   return (
     <StackPage>
-      <Top
-        title={title}
-        lead={lead}
-        actions={
-          <>
+      <section className="ptop vs-top">
+        <h1>{title}</h1>
+        <Versus {...tool} />
+        <div className="say">
+          <p>{lead}</p>
+          <div className="acts">
             <Go to={LINKS.requestDemo}>Book a demo</Go>
             <Go line to={LINKS.quickstart}>
               Get started
             </Go>
-          </>
-        }
-      >
-        <Versus {...tool} />
-      </Top>
+          </div>
+        </div>
+      </section>
       <Section
         id="side-by-side"
         title="Side by side"
