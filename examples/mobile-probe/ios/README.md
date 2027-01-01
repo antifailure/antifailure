@@ -37,6 +37,10 @@ as a miss and a working case that fails as a false alarm. Keep blocked checks,
 missing taps and missing recordings separate. No simulator results are
 claimed from Linux.
 
+If a case changes verdict or reason between rounds, the test fails and
+names both rounds and results. A return to the original result is also
+reported, so a temporary problem cannot disappear in the final round.
+
 | Check | Written iOS tests | Automatic discovery |
 | --- | --- | --- |
 | Find actions | Find the named button and tap it. | Not tested. |

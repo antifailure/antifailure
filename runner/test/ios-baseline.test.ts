@@ -8,13 +8,15 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { iosPlatform, prepareSimulator } from '../src/drivers/ios.ts';
 import { isPlayable, mobileSnapshot, runMobile } from '../src/drivers/mobile.ts';
-import { cases, checkOutcome, checkSetup, rounds } from './platform-cases.ts';
+import { cases, checkSetup, rounds } from './platform-cases.ts';
+import { shopRoundCheck } from './shop-rounds.ts';
 
 const bundleId = 'dev.antifailure.probe';
 const appium = 'http://127.0.0.1:4723';
 
 async function shop(t: TestContext, udid: string, serverURL: string, artifacts: string, simulator: boolean) {
   assert.equal(cases.length, 10);
+  const checkRound = shopRoundCheck(simulator ? 'iOS Simulator' : 'iOS simulated Appium');
   for (const round of rounds) {
     for (const item of cases) {
       const name = `round-${round}-${item.name}`;
@@ -44,7 +46,7 @@ async function shop(t: TestContext, udid: string, serverURL: string, artifacts: 
             expected: item.expected, screens, ...result,
           }, null, 2));
         }
-        checkOutcome(item.verdict, result.outcome);
+        checkRound(round, item, result.outcome);
         assert.ok(result.steps.includes('Press ' + item.action), result.steps.join('\n'));
         assert.ok(!screens[0]?.includes(shown) && screens.at(-1)?.includes(shown), screens.join('\n'));
         if (item.injectBug) assert.ok(result.outcome.detail.includes(item.expected), result.outcome.detail);
