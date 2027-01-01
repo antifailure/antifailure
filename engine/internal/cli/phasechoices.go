@@ -20,10 +20,14 @@ func (t runTree) setup(pgurl bool) bool {
 		t.choose("Prepare the app copy", "the selected work depends on running services or their data")
 		return true
 	}
-	if pgurl && slices.ContainsFunc(m.Checks, func(c schema.Check) bool {
+	if (pgurl || len(p.Only) > 0) && slices.ContainsFunc(m.Checks, func(c schema.Check) bool {
 		return c.Service != "" && (p.Checks == nil || slices.Contains(p.Checks, c.Name))
 	}) {
-		t.choose("Check the running copy", "the selected service needs its current database connection")
+		if pgurl {
+			t.choose("Check the running copy", "the selected service needs its current database connection")
+		} else {
+			t.choose("Prepare the app copy", "the named check runs inside a service")
+		}
 		return true
 	}
 	return false

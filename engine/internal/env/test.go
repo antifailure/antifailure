@@ -86,6 +86,7 @@ const loadOverlapNote = "load ran at the same time as the agents, so an invented
 
 // TestReport is what a run produced.
 type TestReport struct {
+	AgentRunID      string           `json:"-"`
 	Journeys        []Journey        `json:"journeys,omitempty"`
 	ObservedBrowser []string         `json:"observedBrowser,omitempty"`
 	PathEvents      []string         `json:"pathEvents,omitempty"`
@@ -554,12 +555,13 @@ type workflowDoc struct {
 // the program prints rather than draws, and that selects a pipe over a pseudo
 // terminal.
 type terminalDoc struct {
-	Control string   `json:"control,omitempty"`
-	Name    string   `json:"name"`
-	Command string   `json:"command"`
-	Args    []string `json:"args,omitempty"`
-	Input   []string `json:"input,omitempty"`
-	Expect  []string `json:"expect"`
+	FollowControls []string `json:"followControls,omitempty"`
+	Control        string   `json:"control,omitempty"`
+	Name           string   `json:"name"`
+	Command        string   `json:"command"`
+	Args           []string `json:"args,omitempty"`
+	Input          []string `json:"input,omitempty"`
+	Expect         []string `json:"expect"`
 	// Never is sent as written. The runner both matches it and decides how
 	// long to watch from whether it is empty, so a dropped field here would
 	// not only lose the check, it would end the watch early as well.
@@ -865,6 +867,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// Only publish the answer the caller receives. The runner's pass can
 	// become unverified after the proxy log is read, and a completed run must
 	// not be announced while its database checks are still running.
+	report.AgentRunID = id
 	o.reportVerdicts(rs, id, report.Results)
 	o.reportRunFinished(rs, id, runStartedAt, report, "complete")
 	// After the run is finished and reported, so the recordings are filed
@@ -1428,8 +1431,9 @@ func (o *Orchestrator) terminalDocs(only []string) []terminalDoc {
 			continue
 		}
 		doc := terminalDoc{
-			Control: w.Control,
-			Name:    w.Name, Command: w.Command, Args: w.Args,
+			FollowControls: w.FollowControls,
+			Control:        w.Control,
+			Name:           w.Name, Command: w.Command, Args: w.Args,
 			Input: w.Input, Expect: w.Expect, Never: w.Never,
 			Cwd: o.opts.Root,
 		}

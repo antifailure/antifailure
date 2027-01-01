@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // ErrWorkerNotStarted distinguishes a refused launch from exit status 127.
@@ -19,12 +20,23 @@ type Outbox struct {
 	Pending    int64
 	Delivered  int64
 	Definition [sha256.Size]byte
+	// Local comparison only. Neither recipient key belongs in the timeline.
+	Notification *Notification
 }
+
+type Notification struct {
+	Intended string
+	Actual   string
+	Order    *int64
+	Count    int64
+}
+
+const notificationFlag = "--af-follow-notification"
 
 // An outbox follows earlier writes on this copy. It cannot run as an
 // independent prefix or move ahead of the check which produced the work.
 func FollowsOutbox(args []string) bool {
-	return IsJourney(args) && len(args) > 1 && args[len(args)-2] == "--af-follow-outbox"
+	return IsJourney(args) && len(args) > 1 && (args[len(args)-2] == "--af-follow-outbox" || args[len(args)-2] == notificationFlag)
 }
 
 func (state Outbox) evidence() string {
@@ -51,7 +63,12 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 		res.Timeline = append(res.Timeline, Step{"inspect-worker", detail + " (" + verdict + ")"})
 		return res
 	}
-	if s.Service == "" || r.ReadOutbox == nil || s.ExpectExit != 0 {
+	read := r.ReadOutbox
+	required := len(s.Args) >= 2 && s.Args[len(s.Args)-2] == notificationFlag
+	if required {
+		read = r.ReadNotification
+	}
+	if s.Service == "" || read == nil || s.ExpectExit != 0 {
 		return finish(VerdictBlocked, "outbox delivery requires a service and the local PostgreSQL copy")
 	}
 	if _, err := inputFiles(r.Root, s.Inputs); err != nil {
@@ -60,8 +77,11 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 	var first Outbox
 	var previous int64
 	for step := 0; ; step++ {
-		state, err := r.ReadOutbox(ctx)
+		state, err := read(ctx)
 		if err != nil || state.Slot == 0 || state.Pending < 0 || state.Delivered < 0 {
+			if required {
+				return finish(VerdictBlocked, "order or notification evidence unavailable")
+			}
 			return finish(VerdictBlocked, "could not observe one source event and its pending and delivered counts")
 		}
 		if step == 0 {
@@ -74,6 +94,13 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 			return finish(VerdictFail, "the source event changed during delivery")
 		}
 		evidence := state.evidence()
+		if required {
+			label, verdict := notificationMatch(first.Notification, state)
+			evidence += ", notification=" + label
+			if verdict != "" {
+				return finish(verdict, evidence)
+			}
+		}
 		if state.Delivered > 1 {
 			return finish(VerdictFail, evidence+", duplicate delivery")
 		}
@@ -110,11 +137,44 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 			// A worker can commit and then exit unsuccessfully. Observe once
 			// without retrying the delivery or hiding the original failure.
 			failure := fmt.Sprintf("the delivery command exited with status %d", raw.exitCode)
-			after, err := r.ReadOutbox(ctx)
+			after, err := read(ctx)
 			if err != nil || after.Slot != first.Slot || after.Definition != first.Definition || after.Pending < 0 || after.Delivered < 0 {
 				return finish(VerdictFail, failure+", comparable delivery counts unavailable")
 			}
-			return finish(VerdictFail, after.evidence()+", "+failure)
+			detail := after.evidence()
+			if required {
+				label, _ := notificationMatch(first.Notification, after)
+				detail += ", notification=" + label
+			}
+			return finish(VerdictFail, detail+", "+failure)
 		}
+	}
+}
+
+func notificationMatch(first *Notification, state Outbox) (string, string) {
+	n := state.Notification
+	switch {
+	case first == nil || n == nil || strings.TrimSpace(first.Intended) == "" || strings.TrimSpace(n.Intended) == "":
+		return "unverified", VerdictBlocked
+	case first.Intended != n.Intended:
+		return "changed target", VerdictFail
+	case n.Count > 1:
+		return "duplicate delivery", VerdictFail
+	case n.Count == 0 && state.Pending == 0:
+		return "missing delivery", VerdictFail
+	case n.Count == 0 && state.Delivered == 0:
+		return "pending", ""
+	case n.Count == 0:
+		return "unverified", VerdictBlocked
+	case n.Order != nil && *n.Order != int64(state.Slot):
+		return "wrong order", VerdictFail
+	case n.Order == nil || strings.TrimSpace(n.Actual) == "":
+		return "unverified", VerdictBlocked
+	case n.Actual != first.Intended:
+		return "wrong recipient", VerdictFail
+	case n.Count != state.Delivered:
+		return "count mismatch", VerdictFail
+	default:
+		return "matched", ""
 	}
 }

@@ -140,3 +140,23 @@ func TestReportingUsesTheFinalWorkflowVerdict(t *testing.T) {
 		})
 	}
 }
+
+func TestHostedPlanVerdict(t *testing.T) {
+	for _, id := range []string{"", "browser-id"} {
+		o := reportingOrchestrator(t, "", "")
+		sink := &finalReportSink{}
+		o.AddSink(sink)
+		o.ReportTaskPlan(t.Context(), id, "app", "fail", "Scope: app.", o.opts.Clock.Now())
+		got := sink.events
+		if id == "" {
+			if len(got) != 3 || got[0].Type != events.AgentStarted || got[2].Type != events.AgentFinished {
+				t.Fatalf("checks-only events: %v", got)
+			}
+			id = got[0].Data["run_id"].(string)
+			got = got[1:2]
+		}
+		if len(got) != 1 || got[0].Type != events.AgentVerdict || got[0].Data["run_id"] != id || got[0].Data["value"] != "fail" || got[0].Data["summary"] != "Scope: app." || got[0].Data["workflow"] != "Overall checks (app)" {
+			t.Fatalf("verdict: %v", got)
+		}
+	}
+}

@@ -22,7 +22,7 @@ def sql(statement):
 def commit():
     time.sleep(0.15)
     if mode != "missing":
-        sql("insert into orders values(37) on conflict do nothing; "
+        sql("insert into orders values(37, 'synthetic-target') on conflict do nothing; "
             "insert into pending select id from orders where id=37")
     if mode == "noworker":
         return
@@ -116,12 +116,12 @@ if __name__ == "__main__":
             delete from pending where ctid = (
                 select ctid from pending where id={slot} limit 1 for update skip locked
             ) returning id
-        ) insert into notifications select id from claimed""")
+        ) insert into notifications select id, recipient from claimed join orders using (id)""")
     elif len(sys.argv) == 1:
         sql("create table if not exists posts(retry boolean)")
-        sql("create table if not exists orders(id integer primary key); create table if not exists receipts(id integer)")
+        sql("create table if not exists orders(id integer primary key, recipient text); create table if not exists receipts(id integer)")
         sql("""create table if not exists pending(id integer);
-            create table if not exists notifications(id integer);
+            create table if not exists notifications(id integer, recipient text);
             create or replace view af_delivery_state as
               select id as slot,
                 (select count(*) from pending where id=o.id) as pending,

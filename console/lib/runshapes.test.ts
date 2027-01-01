@@ -363,28 +363,16 @@ test("the list says nothing about a run with no verdicts, so the cell is a dash"
  * The launcher inputs: a blank knob is left out, never sent as a zero.
  * ---------------------------------------------------------------------- */
 
-test("an agents run with everything blank sends only the environment", () => {
-  // The backward compatibility that matters: nothing but envId, so the dispatch
-  // carries the four inputs it always has and a repository whose workflow file
-  // predates seed keeps working.
-  assert.deepEqual(agentsRunArgs("web-42", "", ""), { envId: "web-42" });
-});
-
-test("agents workflows are split, trimmed and emptied out", () => {
-  assert.deepEqual(agentsRunArgs("web-42", " sign-up , checkout ,, ", ""), {
-    envId: "web-42",
-    workflows: ["sign-up", "checkout"],
+test("hosted Tasks start with the change unless the person chooses a scope", () => {
+  assert.deepEqual(agentsRunArgs("web", "", "change"), { envId: "web" });
+  assert.deepEqual(agentsRunArgs("web", "", "app"), { envId: "web", workflows: ["scope:app"] });
+  assert.deepEqual(agentsRunArgs("web", " profile ", "feature"), { envId: "web", workflows: ["scope:feature:profile"] });
+  assert.deepEqual(agentsRunArgs("web", " sign-up , checkout ,, ", "names"), {
+    envId: "web", workflows: ["sign-up", "checkout"],
   });
-});
-
-test("an agents seed is carried only when it is a non-negative integer", () => {
-  assert.deepEqual(agentsRunArgs("web-42", "", "7"), { envId: "web-42", seed: 7 });
-  assert.deepEqual(agentsRunArgs("web-42", "", "0"), { envId: "web-42", seed: 0 });
-  // Blank, fractional and negative are all "no seed", so the engine picks one.
-  assert.deepEqual(agentsRunArgs("web-42", "", "  "), { envId: "web-42" });
-  assert.deepEqual(agentsRunArgs("web-42", "", "1.5"), { envId: "web-42" });
-  assert.deepEqual(agentsRunArgs("web-42", "", "-3"), { envId: "web-42" });
-  assert.deepEqual(agentsRunArgs("web-42", "", "abc"), { envId: "web-42" });
+  assert.throws(() => agentsRunArgs("web", "x,y", "feature"));
+  assert.throws(() => agentsRunArgs("web", ", ", "names"));
+  assert.throws(() => agentsRunArgs("web", "scope:app", "names"));
 });
 
 test("a load run with everything blank sends only the environment", () => {

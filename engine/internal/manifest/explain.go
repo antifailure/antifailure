@@ -355,6 +355,9 @@ func explainSettings(m *schema.Manifest, width, gut int) string {
 				how = fmt.Sprintf("on a %d by %d screen", w.Screen.Rows, w.Screen.Cols)
 				if w.Control != "" {
 					how += ", discover menu choice"
+					if len(w.FollowControls) > 0 {
+						how += fmt.Sprintf(", allow %d later labels", len(w.FollowControls))
+					}
 				}
 			}
 			invocation := strings.TrimSpace(w.Command + " " + strings.Join(w.Args, " "))
