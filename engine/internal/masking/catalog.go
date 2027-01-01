@@ -1,12 +1,17 @@
 package masking
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/antifailure/antifailure/engine/internal/db/triggers"
 )
 
 // The catalog is read from the database rather than declared in the manifest,
@@ -95,6 +100,19 @@ type Table struct {
 	// The root plan also covers names and keys found only on partitions.
 	subject             vocabularySubject
 	partitionReferences []Reference
+	// partitionReferencedBy are the foreign keys that point at one partition of this
+	// table by itself. They stop a rewrite as those in ReferencedBy do, and are kept
+	// apart because no other key can be joined through them.
+	partitionReferencedBy []Reference
+	// computes has the computed columns that read each column of this table.
+	computes map[string][]string
+	// detaching are the partitions of this table that a statement on it does not reach.
+	detaching []detachedPart
+	// mayUseReplica says that the login may take the replica role. It is only read when
+	// a key is there that the login cannot check.
+	mayUseReplica bool
+	// stuckInReplica says why this session could not leave the replica role, if so.
+	stuckInReplica string
 	// ReferencedBy are the foreign keys, from any table, that point at columns of
 	// this one, single column and composite. Rewriting a referenced column is
 	// only possible when the constraint is ON UPDATE CASCADE, and the plan needs
@@ -174,8 +192,9 @@ type ColumnInfo struct {
 	// accepts either. It is what a key parameter is cast to, so the comparison
 	// is on the column as stored and the key's index serves it.
 	SQLType string
-	// BareType is format_type with no typmod, which is how a cast names an
-	// array's type and is quoted and schema qualified by Postgres itself.
+	// BareType is the type without its length or precision, as Postgres itself quotes
+	// and qualifies it, so that a cast to it changes no value: bpchar for character(6).
+	// For a domain that is no array it is the type under the domain.
 	BareType string
 	// Above names the tables this column is inherited from with INHERITS, as
 	// schema.table. A rule for one of them covers the column here as well.
@@ -271,7 +290,16 @@ SELECT ns.nspname, cl.relname, att.attname,
                    ELSE 'USER-DEFINED' END
        END AS data_type,
        format_type(att.atttypid, att.atttypmod) AS sql_type,
-       format_type(att.atttypid, NULL) AS bare_type,
+       -- A length of -1 and not NULL, which prints character for character(6) and bit for
+       -- bit(8). A cast reads those as one character and one bit, and cuts the rest off.
+       -- A cast to a domain cuts as well, so a single value gets the type under the domain,
+       -- and the column itself refuses what is too long.
+       CASE WHEN ty.typtype = 'd' AND NOT (bt.typelem <> 0 AND bt.typlen = -1) THEN (
+         WITH RECURSIVE under(oid, base, typtype) AS (
+           SELECT ty.oid, ty.typbasetype, ty.typtype
+           UNION ALL SELECT t.oid, t.typbasetype, t.typtype FROM under JOIN pg_type t ON under.typtype = 'd' AND t.oid = under.base)
+         SELECT format_type(under.oid, -1) FROM under WHERE under.typtype <> 'd')
+         ELSE format_type(att.atttypid, -1) END AS bare_type,
        NOT (att.attnotnull OR ty.typnotnull) AS nullable,
        att.attgenerated <> '' OR att.attidentity <> '' AS generated,
        att.attnum,
@@ -371,6 +399,30 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 	}
 	if err := readTriggers(ctx, conn, byTable); err != nil {
 		return nil, err
+	}
+	computed, err := readComputed(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	detaching, err := readDetaching(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	stuck := ""
+	if err := refuseReplicaSession(ctx, conn); errors.Is(err, triggers.ErrStuckInReplica) {
+		stuck = strings.TrimPrefix(err.Error(), nothingWritten)
+	} else if err != nil {
+		return nil, err
+	}
+	unseen := false
+	for name, t := range byTable {
+		t.computes, t.detaching, t.stuckInReplica = computed[name], detaching[name], stuck
+		unseen = unseen || slices.ContainsFunc(t.pointingHere(), func(r Reference) bool { return r.fk.unseen })
+	}
+	if unseen && mayUseReplica(ctx, conn) {
+		for _, t := range byTable {
+			t.mayUseReplica = true
+		}
 	}
 	if err := readEstimates(ctx, conn, byTable); err != nil {
 		return nil, err
@@ -824,10 +876,21 @@ type Reference struct {
 	NotValid bool
 	// OnDelete is the delete action, with the same letters.
 	OnDelete string
+	// fk is everything else the database says about the key.
+	fk foreignKey
 }
+
+// childPlan names the table whose plan writes the rows that hold the key.
+func (r Reference) childPlan() string { return cmp.Or(r.fk.childRoot, r.Child) }
 
 // Cascades reports whether updating the referenced key updates the child rows.
 func (r Reference) Cascades() bool { return r.OnUpdate == "c" }
+
+// pointingHere are the foreign keys that point at this table or at one partition
+// of it.
+func (t Table) pointingHere() []Reference {
+	return slices.Concat(t.ReferencedBy, t.partitionReferencedBy)
+}
 
 // readReferences attaches every foreign key to the table it points at.
 func readReferences(ctx context.Context, conn *pgx.Conn, tables, partitions map[string]*Table) error {
@@ -850,18 +913,25 @@ func readReferences(ctx context.Context, conn *pgx.Conn, tables, partitions map[
 				child.partitionReferences = append(child.partitionReferences, Reference{Parent: target, ChildColumns: f.childCols})
 			}
 		}
+		if t, ok := tables[f.parentRoot]; ok {
+			t.partitionReferencedBy = append(t.partitionReferencedBy, Reference{
+				Constraint: f.name, Child: f.child(), ChildColumns: f.childCols,
+				Parent: f.parent(), ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete, NotValid: f.notValid, fk: f,
+			})
+			continue
+		}
 		t, ok := tables[f.parent()]
 		if !ok {
 			continue
 		}
 		t.ReferencedBy = append(t.ReferencedBy, Reference{
 			Constraint: f.name, Child: f.child(), ChildColumns: f.childCols,
-			Parent: f.parent(), ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete, NotValid: f.notValid,
+			Parent: f.parent(), ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete, NotValid: f.notValid, fk: f,
 		})
 		if c, ok := tables[f.child()]; ok {
 			c.References = append(c.References, Reference{
 				Constraint: f.name, Child: f.child(), ChildColumns: f.childCols,
-				Parent: f.parent(), ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete, NotValid: f.notValid,
+				Parent: f.parent(), ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete, NotValid: f.notValid, fk: f,
 			})
 		}
 	}

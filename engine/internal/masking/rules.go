@@ -440,6 +440,11 @@ type Assignment struct {
 	codePrefix      string
 	// cascaded records the replacement Postgres writes through a parent key.
 	cascaded string
+	// unreached is how the rows are masked that no foreign key carries the replacement
+	// to (keyFacts.unheld).
+	unreached *Assignment
+	// notLooked says that there may be such rows and this login cannot look for them.
+	notLooked bool
 	// tight says that Problem is only that the type has no room for a unique
 	// replacement, which stops mattering when the column follows a kept key.
 	tight bool
@@ -866,6 +871,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 		out = adoptParentTransforms(out)
 		out = deferReferenceProblems(out)
 	}
+	out = refuseObstacles(out, rs.deferKeys, rs.prober)
 	for i := range out {
 		fitBuiltin(&out[i], rs.prober)
 	}
@@ -1595,7 +1601,7 @@ func adaptToReferences(a Assignment) Assignment {
 		return a
 	}
 	var blocking []Reference
-	for _, ref := range a.Table.ReferencedBy {
+	for _, ref := range a.Table.pointingHere() {
 		if ref.Cascades() {
 			continue
 		}
@@ -1621,13 +1627,13 @@ func adaptToReferences(a Assignment) Assignment {
 	}
 	a.Problem = fmt.Sprintf("%s is rewritten by %s, and these foreign keys reference it without ON UPDATE CASCADE: %s. "+
 		"The database refuses that update, so the run would stop partway. A column something recognised as personal data "+
-		"or a secret is never kept for you. Either make each constraint ON UPDATE CASCADE on the source so the rows pointing "+
-		"at it follow the new value, exclude the rows, or decide the column is safe with a preserve rule of your own",
+		"or a secret is never kept for you. "+notCarriedAdvice,
 		a.Table.Name+"."+a.Column.Name, a.Transform, list)
 	if a.unknown {
 		a.Problem = fmt.Sprintf("no rule names %s, so it is replaced, and these foreign keys reference it without ON UPDATE CASCADE: %s. "+
 			"The database refuses that update, so the run would stop partway. Text is never kept for you. If it is an identifier that says nothing about a person, keep it: "+
-			"'af mask decide %s.%s preserve --why \"...\"'. Otherwise make each constraint ON UPDATE CASCADE on the source",
+			"'af mask decide %s.%s preserve --why \"...\"'. Otherwise give both columns rules with the same transform and the same link, "+
+			"or add ON UPDATE CASCADE to the constraint with a migration of your own",
 			a.Table.Name+"."+a.Column.Name, list, a.Table, a.Column.Name)
 	}
 	a.refusal = &referenceRefusal{problem: a.Problem, refs: blocking}
@@ -1650,12 +1656,15 @@ func adaptToReferences(a Assignment) Assignment {
 // refused, naming the triggers, the owner and the way out that exists.
 func adaptToTriggers(a Assignment) Assignment {
 	t := a.Table
+	if a.Rewrites() && t.stuckInReplica != "" {
+		a.Problem = t.stuckInReplica
+	}
 	if a.Problem != "" || !a.Rewrites() || len(t.UpdateTriggers)+len(t.UpdateRules) == 0 || t.TriggersControllable {
 		return a
 	}
 	if t.ReplicaAllowed {
 		usable := true
-		for _, ref := range t.ReferencedBy {
+		for _, ref := range t.pointingHere() {
 			if ref.OnUpdate != "a" || ref.OnDelete != "a" {
 				usable = false
 				break

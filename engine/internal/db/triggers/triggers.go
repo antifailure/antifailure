@@ -125,6 +125,9 @@ func Disable(ctx context.Context, tx pgx.Tx, live []Trigger) (putBack func(conte
 // neither is possible it is an error that names them, and nothing may be written.
 func HoldBack(ctx context.Context, tx pgx.Tx, updated, deleted []string, replica bool) (func(context.Context) error, error) {
 	noop := func(context.Context) error { return nil }
+	if err := LeaveReplica(ctx, tx); err != nil {
+		return noop, err
+	}
 	found, err := Read(ctx, tx, updated, deleted, true)
 	if err != nil {
 		return noop, fmt.Errorf("reading the triggers: %w", err)
@@ -148,6 +151,30 @@ func HoldBack(ctx context.Context, tx pgx.Tx, updated, deleted []string, replica
 	}
 	return noop, fmt.Errorf("the database has %s, which could copy what is removed here, and this role may not hold them back (%s). "+
 		"Use the owner of these tables", Describe(live, "UPDATE, DELETE or TRUNCATE"), state(refused))
+}
+
+// ErrStuckInReplica says that a session began in the replica role and may not leave it.
+var ErrStuckInReplica = errors.New("this session starts with session_replication_role = replica, where triggers can store real rows " +
+	"and foreign keys do not carry a new value to the rows that point at it, and this role may not change that")
+
+// LeaveReplica puts the transaction into the ordinary role when a setting of the
+// database or the login started the session in the replica role. There a trigger
+// enabled for a replica fires on every write, one that was read as live does not, and
+// no foreign key acts. The setting itself stays, and applies again after the
+// transaction.
+func LeaveReplica(ctx context.Context, tx pgx.Tx) error {
+	var role string
+	if err := tx.QueryRow(ctx, "SELECT current_setting('session_replication_role')").Scan(&role); err != nil {
+		return fmt.Errorf("reading session_replication_role: %s", state(err))
+	}
+	if role != "replica" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL session_replication_role = origin"); err != nil {
+		return fmt.Errorf("%w (%s). Use a superuser, or remove the setting from the database and the role "+
+			"(ALTER DATABASE ... RESET session_replication_role, ALTER ROLE ... RESET session_replication_role)", ErrStuckInReplica, state(err))
+	}
+	return nil
 }
 
 // Querier is a connection or a transaction.
