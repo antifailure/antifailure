@@ -156,3 +156,23 @@ func TestHostedScopesHaveSeparateAlerts(t *testing.T) {
 	require.NotEqual(t, taskScopeLabel("named tasks", []string{"lint"}), named)
 	require.NotEqual(t, taskScopeLabel("feature:pay", nil), taskScopeLabel("feature:profile", nil))
 }
+
+func TestHostedTaskComparison(t *testing.T) {
+	s := taskSummary(report.Run{Checks: []report.Check{
+		{Name: "ledger", Verdict: "fail", Command: "private command", Detail: "private log"},
+		{Name: "theme", Verdict: "pass"},
+		{Name: "unknown", Verdict: "blocked", Detail: "private reason"},
+	}, Invariants: []report.Invariant{{Name: "balance", Rows: [][]string{{"private record"}}}}})
+	b, err := json.Marshal(s.History)
+	require.NoError(t, err)
+	require.NotContains(t, string(b), "private")
+	results := map[string]string{}
+	for _, c := range s.History.Checks {
+		results[c.Name] = c.Result
+	}
+	require.Equal(t, map[string]string{"ledger": "fail", "theme": "pass", "unknown": "none", "balance": "fail"}, results)
+	require.Contains(t, repeatTasks("app", nil), "Whole app")
+	require.Contains(t, repeatTasks("change", nil), "This change")
+	require.Contains(t, repeatTasks("feature:profile", nil), "One feature and enter profile")
+	require.Contains(t, repeatTasks("named tasks", []string{"ledger", "theme"}), "ledger, theme")
+}
