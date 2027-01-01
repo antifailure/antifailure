@@ -1327,12 +1327,16 @@ export class Session {
         ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
       }));
 
-    type Interactive = Required<Pick<Snapshot, 'controls' | 'submitForms' | 'submissions' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'recoveryLinks'>>;
+    type Interactive = Required<Pick<Snapshot, 'controls' | 'formOwners' | 'submitForms' | 'submissions' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'recoveryLinks'>>;
     const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads }, pressable: string) => {
       const out: string[] = [];
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
-      const submitForms = new Map<string, { index: number; owner: string; skipsValidation: boolean }>();
+      const forms = Array.from(document.forms);
+      const counts = new Map<string, number>();
+      for (const { id } of forms) counts.set(id, (counts.get(id) ?? 0) + 1);
+      const formOwners = forms.map(({ id }) => id && counts.get(id) === 1 ? id : '');
+      const submitForms = new Map<string, { index: number; skipsValidation: boolean }>();
       const also = new Map<string, string[]>();
       const links = new Map<string, string>();
       let unnamed = 0;
@@ -1355,12 +1359,8 @@ export class Session {
         else ambiguous.add(name);
         if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
             (el.type === 'submit' || el.type === 'image') && el.form) {
-          const index = Array.from(document.forms).indexOf(el.form);
-          const id = el.form.id;
-          const unique = id && Array.from(document.forms).filter(form => form.id === id).length === 1;
           submitForms.set(name, {
-            owner: unique ? 'id:' + id : 'index:' + index,
-            index,
+            index: forms.indexOf(el.form),
             skipsValidation: el.formNoValidate || el.form.noValidate,
           });
           const method = el.hasAttribute('formmethod') ? el.formMethod : el.form.method;
@@ -1412,8 +1412,8 @@ export class Session {
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
       // From entries, because a control may be called "__proto__".
-      return { controls: out, submitForms: Object.fromEntries(submitForms), recoveryLinks: [...links.values()].filter(Boolean), submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, also: Object.fromEntries(also) };
-    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], submitForms: {}, recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], also: {} }));
+      return { controls: out, formOwners, submitForms: Object.fromEntries(submitForms), recoveryLinks: [...links.values()].filter(Boolean), submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, also: Object.fromEntries(also) };
+    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], formOwners: [], submitForms: {}, recoveryLinks: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known
@@ -1423,15 +1423,18 @@ export class Session {
     // scan by shape, deduped and bounded like the response bodies. Text from
     // somebody else's page is not this application's to leak.
     if (this.#ours(url)) this.#keep(this.#dom, MAX_DOM, text, this.#domFrom, { url: reduceURL(url, []) });
+    const formOwners = interactive.formOwners.map((id, index) => {
+      const owner = id && !looksMinted(id) ? 'id:' + id : 'index:' + index;
+      return createHash('sha256').update(owner).digest('hex');
+    });
     return {
       url,
       title: await pw.title().catch(unlessSilent('')),
       fields,
+      formOwners,
       controls: interactive.controls,
       submitForms: Object.fromEntries(Object.entries(interactive.submitForms).map(([name, form]) => {
-        const owner = form.owner?.startsWith('id:') && !looksMinted(form.owner.slice(3))
-          ? form.owner : 'index:' + form.index;
-        return [name, { ...form, owner: createHash('sha256').update(owner).digest('hex') }];
+        return [name, { ...form, owner: formOwners[form.index]! }];
       })),
       submissions: Object.fromEntries(Object.entries(interactive.submissions).map(([name, target]) =>
         [name, createHash('sha256').update(target).digest('hex')])),

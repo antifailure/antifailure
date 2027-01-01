@@ -219,3 +219,12 @@ test('a legacy POST compares the route while new recordings also compare submitt
   cleared.reply('POST', url, 200, undefined, 0, [false]);
   assert.equal(cleared.different, true);
 });
+
+test('implicit form ownership follows a stable form without a submit button', () => {
+  const fill = { kind: 'fill', field: /^Email$/, value: 'private', why: 'answer', formIndex: 0 } as const;
+  const saved = new DecisionPath();
+  saved.choose(fill, { ...page, formOwners: ['profile', 'alerts'] });
+  const reordered = { ...page, formOwners: ['alerts', 'profile'] };
+  assert.ok(new DecisionPath(saved.events).choose({ ...fill, formIndex: 1 }, reordered));
+  assert.equal(new DecisionPath(saved.events).choose(fill, reordered), false);
+});
