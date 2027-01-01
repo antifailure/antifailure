@@ -164,3 +164,29 @@ func TestDecisionBlockedBeforeAction(t *testing.T) {
 	require.Equal(t, report.VerdictBlocked, decisionVerdict(run))
 	require.Error(t, ciExit(run))
 }
+
+func TestHostJourneyDecisionReplay(t *testing.T) {
+	m := &schema.Manifest{Checks: []schema.Check{{Name: "delivery", Args: []string{"--af-journey-v1"}}}}
+	_, err := decisionPlan(m, CheckOptions{Scope: "app"})
+	require.NoError(t, err)
+	m.Checks[0].Args = nil
+	_, err = decisionPlan(m, CheckOptions{Scope: "app"})
+	require.Error(t, err)
+	out := &checked{Run: report.Run{Scope: "app", Checks: []report.Check{{Verdict: "pass"}}}, Checks: []check.Result{{Name: "private", Output: "private", Command: "private", Verdict: "pass", Timeline: []check.Step{{Action: "deliver", Why: "single, rows=1 (pass)"}}}}}
+	f, err := commandRecord(out, 2)
+	require.NoError(t, err)
+	require.True(t, f.validPath(true))
+	require.False(t, f.validPath(false))
+	path := filepath.Join(t.TempDir(), "decisions.json")
+	require.NoError(t, f.write(path))
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "private")
+	var saved decisionFile
+	require.NoError(t, replay.Decode(body, &saved))
+	require.Empty(t, saved.difference(f))
+	out.Checks[0].Timeline[0].Why = "duplicate, rows=2 (fail)"
+	now, err := commandRecord(out, 2)
+	require.NoError(t, err)
+	require.Contains(t, saved.difference(now), "follow-up 1")
+}

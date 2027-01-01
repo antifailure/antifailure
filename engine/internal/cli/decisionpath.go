@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/replay"
@@ -73,6 +74,16 @@ func (f decisionFile) needsBaseline() bool {
 	return false
 }
 
+func (f decisionFile) validPath(commands bool) bool {
+	if len(f.Start) == 0 {
+		return false
+	}
+	if commands {
+		return f.Version == 3 && len(f.Checks) > 0 && len(f.Browser) == 0 && len(f.ObservedBrowser) == 0 && len(f.Outcomes) == 0
+	}
+	return (f.Version == 1 || f.Version == 2) && validBrowser(f.Browser) && len(f.Outcomes) > 0
+}
+
 func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read string) error {
 	if fork := forkGate(e); fork.Refused {
 		return refuseFork(fork)
@@ -99,7 +110,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		if err != nil {
 			return replayError(err)
 		}
-		if replay.Decode(body, &expected) != nil || (expected.Version != 1 && expected.Version != 2) || !validBrowser(expected.Browser) || len(expected.Start) == 0 || len(expected.Outcomes) == 0 || (expected.Verdict != report.VerdictWarn && !report.Known(expected.Verdict)) {
+		if replay.Decode(body, &expected) != nil || !expected.validPath(m.ChecksOnly()) || (expected.Verdict != report.VerdictWarn && !report.Known(expected.Verdict)) {
 			return replayError(fmt.Errorf("invalid or incomplete decision file"))
 		}
 		if expected.needsBaseline() {
@@ -133,7 +144,12 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		out.Test.PathEvents = guard.Discovered
 		out.Test.ObservedBrowser = guard.Observed
 	}
-	got, err := decisionRecord(out, opts.Attempts)
+	var got decisionFile
+	if m.ChecksOnly() {
+		got, err = commandRecord(out, opts.Attempts)
+	} else {
+		got, err = decisionRecord(out, opts.Attempts)
+	}
 	if err != nil {
 		return replayError(err)
 	}
@@ -153,14 +169,18 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	} else if err := got.write(save); err != nil {
 		return replayError(err)
 	}
+	events := len(got.Browser)
+	if m.ChecksOnly() {
+		events = len(got.Follow)
+	}
 	if e.Out.Format == FormatJSON {
-		if err := e.Out.JSON(map[string]any{"comparison": result, "verdict": got.Verdict, "events": len(got.Browser)}); err != nil {
+		if err := e.Out.JSON(map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}); err != nil {
 			return err
 		}
 	} else {
 		e.Out.Printf("%s. App result: %s.\n", result, got.Verdict)
 	}
-	if out.Run.Exploration != nil && got.Verdict == report.VerdictUnverified {
+	if m.ChecksOnly() || out.Run.Exploration != nil && got.Verdict == report.VerdictUnverified {
 		return ciExit(out.Run)
 	}
 	if err := testVerdict(out.Test, nil, false); err != nil {
@@ -173,6 +193,15 @@ func decisionPlan(m *schema.Manifest, opts CheckOptions) (checkPlan, error) {
 	p, err := scopePlan(m, opts)
 	if err != nil {
 		return p, err
+	}
+	if m.ChecksOnly() {
+		for _, c := range m.Checks {
+			if !check.IsJourney(c.Args) || c.Service != "" || c.Image != "" {
+				return p, fmt.Errorf("checks-only decision runs require local journey adapters")
+			}
+		}
+		p.Scope = opts.Scope
+		return p, nil
 	}
 	if m.Runtime == nil || m.Runtime.Provider != schema.RuntimeLocal || len(m.Runtime.Targets) > 0 || m.Infrastructure != nil ||
 		m.Database != nil && (m.Database.Provider != schema.DBDocker && m.Database.Provider != schema.DBNone || m.Database.Seed != "" || m.Database.SourceURLEnv != "") {
@@ -253,6 +282,27 @@ func decisionVerdict(run report.Run) string {
 		return report.VerdictFail
 	}
 	return report.VerdictBlocked
+}
+
+// Host adapters rebuild their own copies. Record only validated journey
+// steps, never the command, its output, or a diagnostic from the host.
+func commandRecord(out *checked, attempts int) (decisionFile, error) {
+	f := decisionFile{Version: 3, Scope: pathID(out.Run.Scope), Attempts: attempts, Verdict: decisionVerdict(out.Run)}
+	if len(out.Checks) == 0 {
+		return f, fmt.Errorf("no journey ran")
+	}
+	for _, c := range out.Checks {
+		if !report.Known(c.Verdict) {
+			return f, fmt.Errorf("unknown journey result")
+		}
+		id := pathID(c.Name)
+		f.Start = append(f.Start, report.Decision{Action: "Run journey", Why: id})
+		for _, step := range c.Timeline {
+			f.Follow = append(f.Follow, report.Decision{Action: id + ": " + step.Action, Why: step.Why})
+		}
+		f.Checks = append(f.Checks, fmt.Sprintf("%s %s %d", id, c.Verdict, c.ExitCode))
+	}
+	return f, nil
 }
 
 func decisionRecord(out *checked, attempts int) (decisionFile, error) {
