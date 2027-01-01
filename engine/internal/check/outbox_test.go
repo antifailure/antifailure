@@ -43,3 +43,12 @@ func TestFollowOutbox(t *testing.T) {
 		})
 	}
 }
+
+func TestDeliveryWorkerFailure(t *testing.T) {
+	for _, result := range []ExecResult{{ExitCode: 17}, {TimedOut: true}} {
+		r := Runner{Service: &fakeService{result: result}, ReadOutbox: func(context.Context) (Outbox, error) { return Outbox{Slot: 1, Pending: 1}, nil }}
+		got := r.followOutbox(t.Context(), Spec{Service: "worker", Args: []string{"--af-follow-outbox", "--af-journey-v1"}, Timeout: time.Minute})
+		require.Equal(t, VerdictFail, got.Verdict)
+		require.Equal(t, result.ExitCode, got.ExitCode)
+	}
+}
