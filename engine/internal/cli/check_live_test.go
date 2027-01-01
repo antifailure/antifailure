@@ -20,7 +20,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
-	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/testutil/owncomputer"
 )
 
 // af test and af ci on a real Postgres, through the command line. The project is
@@ -101,6 +101,7 @@ type shop struct {
 
 func newShop(t *testing.T) *shop {
 	t.Helper()
+	owncomputer.Use(t)
 	cilive.NeedDaemon(t)
 	for _, tool := range []string{"node", "psql", "curl"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -161,12 +162,7 @@ func (s *shop) af(ctx context.Context, args ...string) (int, string, string) {
 	var out, errs cilive.Buffer
 	code := cli.Execute(ctx, args, cli.Options{
 		Stdout: &out, Stderr: &errs, Stdin: strings.NewReader(""),
-		Getenv: func(k string) string {
-			if strings.HasPrefix(k, "GITHUB_") {
-				return ""
-			}
-			return os.Getenv(k)
-		}, Clock: clock.New(), WorkDir: s.dir,
+		Clock: clock.New(), WorkDir: s.dir,
 	})
 	return code, out.String(), errs.String()
 }
@@ -466,11 +462,6 @@ func TestLive_AnInterruptLeavesNothingAfDownCannotFind(t *testing.T) {
 }
 
 func TestLive_InvariantPrivacy(t *testing.T) {
-	// Return an empty value so InCI visits every marker without stopping.
-	env.InCI(func(key string) string {
-		t.Setenv(key, "")
-		return ""
-	})
 	s := newShop(t)
 	src, err := os.ReadFile(filepath.Join(s.dir, "antifailure.yaml"))
 	require.NoError(t, err)
