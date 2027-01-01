@@ -477,7 +477,7 @@ func securityFindingsOf(run Run, families []string, ask securityQuestion) []secu
 			ask.level != "" && f.Level != ask.level {
 			continue
 		}
-		where := securityPlace(f.Where)
+		where := securityPlace(f.Rule, f.Where)
 		if ask.targetRef != "" && where != ask.targetRef {
 			continue
 		}
@@ -499,16 +499,16 @@ func securityFindingsOf(run Run, families []string, ask securityQuestion) []secu
 	return kept
 }
 
-// securityPlace repeats a location only when it looks like one: a method and a
-// path, or a list of names. Neither can hold a sentence.
-func securityPlace(where string) string {
+// securityPlace repeats a location only when it looks like one: a method and a path, a
+// file, or a name. A table has to pass as a name.
+func securityPlace(rule, where string) string {
 	if where == "" {
 		return ""
 	}
-	if routePlacePattern.MatchString(where) {
+	if routePlacePattern.MatchString(where) && !namesATable(rule) {
 		return where
 	}
-	place, _ := safeIdentifierList(where)
+	place, _ := safeWhere(rule, where)
 	return place
 }
 

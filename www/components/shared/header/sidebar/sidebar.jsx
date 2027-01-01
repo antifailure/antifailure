@@ -10,7 +10,7 @@ const Sidebar = ({ className }) => {
   const { actions, github } = useHeaderActions();
 
   return (
-    <div className={cn('flex items-center gap-x-8 lg:hidden', className)}>
+    <div className={cn('flex items-center gap-x-8 xl:gap-x-5 lg:hidden', className)}>
       <Link
         className="group flex items-center gap-1.5 rounded-sm tracking-extra-tight max-[1100px]:hidden text-black-pure transition-colors duration-200 hover:text-gray-new-30"
         to={github.href}
@@ -27,7 +27,7 @@ const Sidebar = ({ className }) => {
           {github.label}
         </span>
       </Link>
-      <div className="flex gap-x-3.5">
+      <div className="flex gap-x-3.5 xl:gap-x-2">
         {actions.map(({ id, text, href }, index) => (
           <Button
             key={id}

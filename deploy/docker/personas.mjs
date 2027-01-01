@@ -264,6 +264,26 @@ async function plantFixtures(sql, orgId, ownerId) {
             ${Buffer.alloc(32, 0xaf)}, 'aft_preview', ${ownerId})
     ON CONFLICT DO NOTHING`
 
+  // Masking and its copies are shown for one repository at a time, and the page
+  // opens on the first by name. The other names are masked, so they are new in
+  // every golden, and in some of them this repository comes first. Without these
+  // rows the page then had no table on it, and every check of it passed.
+  await sql`
+    INSERT INTO masking_rules (id, org_id, repository_id, table_name, column_name, transform, link, reason, confirmed)
+    VALUES
+      ('00000000-0000-4000-8000-00000000af17', ${orgId}, ${repo}, 'baskets', 'buyer_email', 'email', 'buyer',
+       'The address a receipt goes to', true),
+      ('00000000-0000-4000-8000-00000000af18', ${orgId}, ${repo}, 'baskets', 'gift_note', 'free_text', NULL,
+       'Written by the buyer, so anything can be in it', true),
+      ('00000000-0000-4000-8000-00000000af19', ${orgId}, ${repo}, 'baskets', 'currency', 'preserve', NULL,
+       'One of a few fixed codes', false)
+    ON CONFLICT DO NOTHING`
+  await sql`
+    INSERT INTO golden_versions (id, org_id, repository_id, version, verified, attestation, size_bytes)
+    VALUES ('00000000-0000-4000-8000-00000000af1a', ${orgId}, ${repo}, 'gv_storefront_copy', true,
+            ${sql.json({ report: { tables: 4, columns: 21, masked: 2, rows_sampled: 1200 } })}, 48000000)
+    ON CONFLICT DO NOTHING`
+
   // Somebody in a different company, whom nobody in this one may ever see.
   const [other] = await sql`
     SELECT id FROM organizations WHERE id <> ${orgId} ORDER BY created_at ASC LIMIT 1`

@@ -90,8 +90,8 @@ workflows:
       - '"Alan Turing"'
       # Katherine's one order is 47500 cents, and that number reaches the page
       # only when the aggregate crossed customers.id to orders.customer_id.
-      # Masking rewrites both sides and `link: customer` in masking.yaml is
-      # what keeps them together; break that and every customer reports zero
+      # masking.yaml keeps both columns as they are, which is what holds the
+      # join together; break that and every customer reports zero
       # spent, the expectation stops matching, and the run stops passing. That
       # is the failure this example exists to make visible.
       #
