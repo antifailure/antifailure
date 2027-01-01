@@ -436,9 +436,9 @@ function Connection({ guide: { step, ack }, prose, done, onDone }: {
         <div className="space-y-3">
           <div className="flex flex-wrap gap-2">
             {merge ? (
-              <LinkButton href={merge.url}>
+              <LinkButton href={merge.url} newTab>
                 <GitHubMark />
-                Merge pull request #{merge.number}
+                Review pull request #{merge.number} in a new tab
               </LinkButton>
             ) : null}
             <LinkButton href={step.href} variant={connected ? "secondary" : "primary"}>
@@ -519,10 +519,11 @@ function ConnectionLine({ state }: { state: ReturnType<typeof useConnections> })
                 {line.href ? (
                   <a
                     href={line.href}
+                    target="_blank"
                     rel="noreferrer noopener"
                     className="inline-flex min-h-11 items-center text-ink underline decoration-[rgba(16,16,16,0.25)] underline-offset-4 hover:decoration-ink sm:min-h-0"
                   >
-                    {line.label}
+                    {line.label} (new tab)
                   </a>
                 ) : (
                   <span className="text-muted">{line.label}</span>
@@ -762,10 +763,9 @@ function RepositoryShortcut({ installUrl }: { installUrl: string }) {
   return (
     <>
       <p>Check a pull request on your current plan. The GitHub App needs write access to propose a workflow. Review and merge it, then open a pull request to run the check.</p>
-      <a href={installUrl} target="_blank" rel="noopener noreferrer"
-        className="inline-flex min-h-11 items-center gap-2 rounded-md bg-ink px-4 font-medium text-white hover:bg-[#2b2b2b]">
+      <LinkButton href={installUrl} newTab>
         <GitHubMark />Connect GitHub in a new tab
-      </a>
+      </LinkButton>
       <p>Return to this tab to see the setup pull request and your first result.</p>
     </>
   );

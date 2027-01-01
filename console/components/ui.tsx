@@ -159,11 +159,13 @@ export function Lede({ children }: { children: ReactNode }) {
 export function LinkButton({
   href,
   children,
+  newTab = false,
   full = false,
   variant = "primary",
 }: {
   href: string;
   children: ReactNode;
+  newTab?: boolean;
   full?: boolean;
   variant?: "primary" | "secondary";
 }) {
@@ -174,6 +176,8 @@ export function LinkButton({
   return (
     <a
       href={href}
+      target={newTab ? "_blank" : undefined}
+      rel={newTab ? "noopener noreferrer" : undefined}
       className={`inline-flex h-11 items-center justify-center gap-2.5 rounded-md font-medium transition-colors ${tone} ${
         full ? "w-full px-4 text-[14px]" : "px-3.5 text-[13px] sm:h-9"
       }`}
