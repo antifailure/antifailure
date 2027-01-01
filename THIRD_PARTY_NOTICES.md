@@ -34,7 +34,7 @@ windows/amd64, windows/arm64.
 - `github.com/charmbracelet/bubbletea` v1.3.11, MIT
 - `github.com/charmbracelet/colorprofile` v0.4.1, MIT
 - `github.com/charmbracelet/lipgloss` v1.1.0, MIT
-- `github.com/charmbracelet/x/ansi` v0.12.1, MIT
+- `github.com/charmbracelet/x/ansi` v0.12.2, MIT
 - `github.com/charmbracelet/x/cellbuf` v0.0.15, MIT
 - `github.com/charmbracelet/x/term` v0.2.2, MIT
 - `github.com/clipperhouse/displaywidth` v0.11.0, MIT
@@ -73,14 +73,14 @@ windows/amd64, windows/arm64.
 - `github.com/inconshreveable/mousetrap` v1.1.0, Apache-2.0
 - `github.com/jackc/pgpassfile` v1.0.0, MIT
 - `github.com/jackc/pgservicefile` v0.0.0-20240606120523-5a60cdf6a761, MIT
-- `github.com/jackc/pgx/v5` v5.13.0, MIT
-- `github.com/jackc/puddle/v2` v2.2.3, MIT
+- `github.com/jackc/pgx/v5` v5.14.0, MIT
+- `github.com/jackc/puddle/v2` v2.2.4, MIT
 - `github.com/json-iterator/go` v1.1.12, MIT
-- `github.com/lucasb-eyer/go-colorful` v1.4.1, MIT
+- `github.com/lucasb-eyer/go-colorful` v1.5.0, MIT
 - `github.com/mattn/go-isatty` v0.0.24, MIT
 - `github.com/mattn/go-localereader` v0.0.1, MIT (declared in its README.md, no licence file shipped)
-- `github.com/mattn/go-runewidth` v0.0.27, MIT
-- `github.com/mattn/go-shellwords` v1.0.12, MIT
+- `github.com/mattn/go-runewidth` v0.0.34, MIT
+- `github.com/mattn/go-shellwords` v1.0.18, MIT
 - `github.com/moby/docker-image-spec` v1.3.1, Apache-2.0
 - `github.com/moby/moby/api` v1.57.1, Apache-2.0
 - `github.com/moby/moby/client` v0.6.4, Apache-2.0
