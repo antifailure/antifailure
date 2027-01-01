@@ -171,6 +171,8 @@ func newLiveRig(t *testing.T) *liveRig {
 	t.Cleanup(app.Close)
 
 	r.repo.git("init", "-q", "-b", "main")
+	// Check out the previous release with the same line endings as the SQL written below.
+	r.repo.write(".gitattributes", "*.sql text eol=lf\n")
 	r.repo.write("antifailure.yaml", liveManifest)
 	r.repo.write("migrations/0001_orders.sql", "CREATE TABLE orders (id int, note text);\nINSERT INTO orders VALUES (1, 'canary-row');\n")
 	r.repo.commit()

@@ -1030,7 +1030,7 @@ func (o *Orchestrator) closeBranchRecords(ctx context.Context, s *session, envID
 func (o *Orchestrator) pruneWorktree(envID string) {
 	dir := previousDir(envID)
 	list, err := o.git("worktree", "list", "--porcelain")
-	if err == nil && slices.Contains(strings.Split(list, "\n"), "worktree "+dir) {
+	if err == nil && slices.Contains(strings.Split(list, "\n"), "worktree "+filepath.ToSlash(dir)) {
 		// Twice, because git locks one while it is being made.
 		if _, err := o.git("worktree", "remove", "--force", "--force", dir); err != nil {
 			_ = os.RemoveAll(dir)

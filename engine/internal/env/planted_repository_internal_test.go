@@ -115,7 +115,7 @@ func TestThePreviousReleaseLeavesOtherWorktreesAlone(t *testing.T) {
 	require.NoError(t, err)
 	cleanup()
 	list := c.gitOut("worktree", "list", "--porcelain")
-	require.Contains(t, list, away)
+	require.Contains(t, list, filepath.ToSlash(away))
 	require.NotContains(t, list, "af-previous-")
 }
 
@@ -141,5 +141,5 @@ func TestThePreviousReleaseIsCheckedOutAgainBehindALink(t *testing.T) {
 	cleanup()
 	list := c.gitOut("worktree", "list", "--porcelain")
 	require.NotContains(t, list, "af-previous-")
-	require.Contains(t, list, away, "only ours is forgotten")
+	require.Contains(t, list, filepath.ToSlash(away), "only ours is forgotten")
 }
