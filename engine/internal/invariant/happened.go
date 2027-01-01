@@ -52,6 +52,7 @@ type before struct {
 // WriteEvidence compares the rule and its observations without saving SQL,
 // individual row hashes or report cells. A count alone has no row identity.
 type WriteEvidence struct {
+	Settled    bool   `json:"settled"`
 	Definition string `json:"definition"`
 	Before     string `json:"before"`
 	Observed   string `json:"observed"`
@@ -74,6 +75,7 @@ func (e Expected) Evidence() WriteEvidence {
 	rule := e.Invariant
 	data, _ := json.Marshal([]string{rule.Name, rule.SQL, rule.Wait, rule.Timeout})
 	return WriteEvidence{
+		Settled:    true,
 		Definition: fmt.Sprintf("%x", sha256.Sum256(data)),
 		Before:     e.before.fingerprint(),
 		Observed:   e.after.fingerprint(),

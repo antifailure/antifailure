@@ -79,6 +79,10 @@ func (f decisionFile) needsBaseline() bool {
 	return false
 }
 
+func (f decisionFile) hasSampledWrites() bool {
+	return slices.ContainsFunc(f.Writes, func(w invariant.WriteEvidence) bool { return !w.Settled })
+}
+
 func (f decisionFile) validPath(commands bool) bool {
 	if len(f.Start) == 0 {
 		return false
@@ -117,6 +121,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		}
 		if replay.Decode(body, &expected) != nil || !expected.validPath(m.ChecksOnly()) || (expected.Verdict != report.VerdictWarn && !report.Known(expected.Verdict)) {
 			return replayError(fmt.Errorf("invalid or incomplete decision file"))
+		}
+		if expected.hasSampledWrites() {
+			return replayError(fmt.Errorf("the old recording sampled writes before the final observation. Save new decisions on the original checkout before comparing"))
 		}
 		if expected.needsBaseline() {
 			return replayError(fmt.Errorf("the old recording sorted several replies together and lost their order. Save new decisions on the original checkout before comparing"))
