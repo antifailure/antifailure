@@ -49,7 +49,7 @@ const digest = "[a-f0-9]{64}"
 var browserEvent = regexp.MustCompile("^(task " + digest + " attempt [12]|open " + digest +
 	"|reply (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|OTHER) [1-5][0-9]{2} " + digest +
 	"|option " + digest +
-	"|(platform|goal|screen|discover (click|goto|fill)) " + digest +
+	"|(platform( (goal|choice|result|setup))?|goal|screen|discover (click|goto|fill)) " + digest +
 	"|fill (workflow-answer|known-field|required-field) " + digest +
 	"|check (required-radio|required-option|required-box) " + digest +
 	"|click (submit-form|named-control|progress-control|retry) " + digest +
@@ -437,6 +437,8 @@ func (f decisionFile) write(path string) error {
 
 var alternativeReply = regexp.MustCompile(`^(Task [1-9][0-9]? alternative [1-9][0-9]?): (HTTP [1-5][0-9]{2}|no response)$`)
 
+var outboxCounts = regexp.MustCompile(`^direct PostgreSQL outbox event=[a-f0-9]{64} (pending=[0-9]{1,19} delivered=[0-9]{1,19})(?:,| )`)
+
 var workerFact = regexp.MustCompile(`^(single|duplicate|missing)(?:, job=([0-9]{1,5}))?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
 
 // Older journey traces used the same observation without the source label.
@@ -480,6 +482,10 @@ func (f decisionFile) difference(g decisionFile) string {
 		if a != nil && b != nil && a[1] == b[1] && a[2] != b[2] {
 			return fmt.Sprintf("%s: expected %s, got %s", b[1], a[2], b[2])
 		}
+		oldCounts, newCounts := outboxCounts.FindStringSubmatch(before.Why), outboxCounts.FindStringSubmatch(after.Why)
+		if oldCounts != nil && newCounts != nil && oldCounts[1] != newCounts[1] {
+			return fmt.Sprintf("PostgreSQL view at follow-up %d: expected %s, got %s", i+1, oldCounts[1], newCounts[1])
+		}
 		worker := strings.HasSuffix(after.Action, ": inspect-worker") || strings.HasSuffix(after.Action, " / inspect-worker")
 		if before.Action == after.Action && worker {
 			oldFact, newFact := workerFact.FindStringSubmatch(before.Why), workerFact.FindStringSubmatch(after.Why)
@@ -518,6 +524,19 @@ func firstEvent(name string, a, b []string) string {
 		if a[i] != b[i] {
 			if name == "browser" {
 				if strings.HasPrefix(b[i], "platform ") || strings.HasPrefix(a[i], "platform ") {
+					goal := 0
+					for _, event := range b[:i+1] {
+						if strings.HasPrefix(event, "platform goal ") {
+							goal++
+						}
+					}
+					if goal > 0 {
+						for _, stage := range []string{"goal", "choice", "result", "setup"} {
+							if strings.HasPrefix(b[i], "platform "+stage+" ") {
+								return fmt.Sprintf("platform event %d: configured goal %d, %s observation changed", i+1, goal, stage)
+							}
+						}
+					}
 					return fmt.Sprintf("platform event %d: task, screen or choice changed", i+1)
 				}
 				if strings.HasPrefix(a[i], "screen ") && strings.HasPrefix(b[i], "screen ") {

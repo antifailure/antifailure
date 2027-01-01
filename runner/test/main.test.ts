@@ -452,3 +452,19 @@ test('terminal discovery resolves only unique visible choices', async () => {
   assert.equal(menuKey(menu + '\n4. Next page', 'Next page'), undefined);
   assert.equal(menuKey(menu + '\n3. Delete', 'Next page'), undefined);
 });
+
+test('missing terminal executable blocks both written screens and discovered goals', async () => {
+  for (const control of [undefined, 'Next page']) {
+    const { code, stdout, stderr } = await runMain({
+      surface: 'terminal', base_url: 'http://unused.invalid', personas: [], workflows: [],
+      decisions: {},
+      terminal: [{ name: 'reader', command: './absent-reader-binary', screen: { rows: 12, cols: 50 },
+        control, expect: ['"Page two"'] }],
+    });
+    assert.equal(code, 0, stderr);
+    const result = JSON.parse(stdout).results[0];
+    assert.equal(result.outcome.verdict, 'blocked');
+    assert.equal(result.outcome.cause, 'environment-incomplete');
+    assert.match(result.outcome.detail, /executable/);
+  }
+});

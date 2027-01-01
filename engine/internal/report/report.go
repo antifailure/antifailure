@@ -757,13 +757,13 @@ func (r Run) NothingVerified() bool {
 func (r Run) EvidenceSource() string {
 	var sources []string
 	if slices.ContainsFunc(r.Checks, func(c Check) bool { return c.DirectOutbox }) {
-		sources = append(sources, "Outbox checks query pending work and delivery counts directly in the local PostgreSQL copy.")
+		sources = append(sources, "Configured outbox checks query the project’s PostgreSQL view directly. The view defines the order link and may report a queue snapshot. Aggregate counts can hide delivery to the wrong recipient.")
 	}
 	if r.hasAdapterEvidence() {
 		sources = append(sources, "Journey checks rely on adapter-reported effects. A matching report can miss an incorrect delivery.")
 	}
 	if slices.ContainsFunc(r.Checks, func(c Check) bool { return c.DeliveryRequired }) {
-		sources = append(sources, "Required delivery checks read the local notification sink directly. The project controls its writer.")
+		sources = append(sources, "Required delivery checks use a project-written delivery sink. The project controls its writer.")
 	}
 	if len(r.MustHappen) > 0 {
 		sources = append(sources, "Expected writes use direct database queries.")
@@ -972,7 +972,18 @@ func (r Run) checksBlockedHeadline() string {
 	if n := r.allowedChecks(); n > 0 {
 		parts = append(parts, checksAllowed(n))
 	}
-	parts = append(parts, plural(r.checksWith(VerdictBlocked), "check", "checks")+" could not be run")
+	var unavailable int
+	for _, c := range r.Checks {
+		if c.missingDeliveryEvidence() {
+			unavailable++
+		}
+	}
+	if unavailable > 0 {
+		parts = append(parts, plural(unavailable, "check lacked required delivery evidence", "checks lacked required delivery evidence"))
+	}
+	if other := r.checksWith(VerdictBlocked) - unavailable; other > 0 {
+		parts = append(parts, plural(other, "check", "checks")+" could not be run")
+	}
 	line := strings.Join(parts, ", ")
 	if last := len(parts) - 1; last > 0 {
 		line = strings.Join(parts[:last], ", ") + ", and " + parts[last]
@@ -1179,7 +1190,14 @@ func checkTiming(c Check) string {
 }
 
 // checkOutcome is the phrase that says how a check that did not pass ended.
+func (c Check) missingDeliveryEvidence() bool {
+	return c.Verdict == VerdictBlocked && (c.DirectOutbox || c.DeliveryRequired)
+}
+
 func checkOutcome(c Check) string {
+	if c.missingDeliveryEvidence() {
+		return "lacked required delivery evidence"
+	}
 	switch read(c.Verdict) {
 	case VerdictFail:
 		return "failed"

@@ -27,6 +27,8 @@
 // the costume of one that can. Keeping the pipe path for programs that do not
 // draw keeps their evidence the program's own output and nothing else.
 
+import { access, stat } from 'node:fs/promises';
+import { delimiter, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { closeSync, constants, openSync } from 'node:fs';
 import {
@@ -211,7 +213,7 @@ export async function runTerminal(job: TerminalJob): Promise<WorkflowResult[]> {
   }
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
-    if (job.path && !job.path.platform('terminal', workflow.name, workflow.control, workflow.command, workflow.args, workflow.input, workflow.screen, workflow.expect, workflow.never)) break;
+    if (job.path && !job.path.platform('terminal', 'goal', workflow.name, workflow.control, workflow.command, workflow.args, workflow.input, workflow.screen, workflow.expect, workflow.never)) break;
     results.push(await runOneTerminal(workflow, job, sink));
   }
   return results;
@@ -246,7 +248,7 @@ async function runOneTerminal(
     ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, job.hide, job.path)
     : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record, job.hide);
 
-  job.path?.platform('terminal', outcome.cause, outcome.output);
+  job.path?.platform('terminal', 'result', outcome.cause, outcome.output);
   const attempt: Attempt = {
     cause: outcome.cause,
     detail: outcome.detail,
@@ -539,6 +541,23 @@ function driveThroughAPipe(
  * is a completed workflow, not an exhausted budget: the budget is only spent
  * when the clock runs out with keys still to send. Reporting a TUI as blocked
  * for failing to exit would make every honest pass unreachable. */
+async function executable(command: string, cwd: string, path?: string): Promise<boolean> {
+  const dirs = command.includes('/') ? [''] : (path ?? '/usr/bin:/bin').split(delimiter);
+  const extensions = process.platform === 'win32' ? ['', '.exe', '.cmd', '.bat'] : [''];
+  for (const dir of dirs) {
+    for (const ext of extensions) {
+      const file = resolve(cwd, dir, command + ext);
+      try {
+        await access(file, constants.X_OK);
+        if ((await stat(file)).isFile()) return true;
+      } catch {
+        // Keep looking in the remaining PATH entries.
+      }
+    }
+  }
+  return false;
+}
+
 export function menuKey(opening: string, control: string): string | undefined {
   const keys = new Set<string>();
   let selected: string | undefined;
@@ -567,6 +586,12 @@ async function driveOnAScreen(
   hide: (text: string) => string = plain,
   path?: TerminalJob['path'],
 ): Promise<Outcome> {
+  // A failed exec in a pseudo terminal can look like an application
+  // exit. Resolve the program against the same cwd and PATH first.
+  const environment = childEnvironment(process.env, env);
+  if (!await executable(workflow.command, cwd ?? process.cwd(), environment.PATH)) {
+    return { cause: 'environment-incomplete', detail: 'The terminal program is missing or not executable. Check its path and execute permission.', output: '' };
+  }
   const budgetMs = workflow.maxMs ?? DEFAULT_MAX_MS;
   const deadline = Date.now() + budgetMs;
   // Whether the workflow declared what must never show. See WHAT `never`
@@ -592,7 +617,7 @@ async function driveOnAScreen(
       // all. Without it a curses program either refuses to start or falls back
       // to a dumb mode and draws nothing, and the screen would be empty for a
       // reason that has nothing to do with the application.
-      env: { ...childEnvironment(process.env, env), TERM: 'xterm-256color' },
+      env: { ...environment, TERM: 'xterm-256color' },
     });
   } catch (err) {
     screen.dispose();
@@ -916,7 +941,7 @@ async function driveOnAScreen(
       record(`The program exited before ${describeEntry(entry).toLowerCase()}`, 'note');
       break;
     }
-    if (path && !path.platform('terminal', screen.screen(), entry)) break;
+    if (path && !path.platform('terminal', 'choice', screen.screen(), entry)) break;
     record(describeEntry(entry), 'input');
     // The cursor key encoding is read again for every key, because the program
     // decides it and decides it while it is starting: reading it once before

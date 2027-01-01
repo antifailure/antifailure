@@ -372,7 +372,7 @@ async function main(): Promise<number> {
       process.stderr.write(`af-runner: ${platform}\n`);
       for (const workflow of workflows) {
         live.agent({ id: workflow.name, workflow: workflow.name, surface }, 'pending');
-        path?.platform(surface, workflow.name, 'unavailable');
+        path?.platform(surface, 'goal', workflow.name, 'unavailable');
         results.push(blockedMobile(surface, workflow, live, {
           cause: 'environment-incomplete', detail: platform, durationMs: 0,
         }));

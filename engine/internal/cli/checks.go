@@ -199,7 +199,7 @@ func printChecksSummary(e *Env, results []check.Result) {
 		plural(blocked, "check", "checks"), took.Round(time.Second))
 	if blocked > 0 {
 		e.Out.Println(e.Out.Wrap(
-			"  A blocked check could not be run, so it says nothing about the change. "+
+			"  A blocked check lacked the setup or evidence needed for a verdict. "+
 				"policy.unevaluated decides whether that fails the run.", 2))
 	}
 }

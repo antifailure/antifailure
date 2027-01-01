@@ -1745,3 +1745,59 @@ test('a cross-origin beacon that reaches its server prevents another submission'
     await session.close('beacon');
   }
 });
+
+test('an explicit pickup goal never submits checkout on a changed menu', async t => {
+  const { DecisionPath } = await import('../src/decisions.ts');
+  const { rmSync } = await import('node:fs');
+  const artifacts = mkdtempSync(join(tmpdir(), 'af-pickup-'));
+  t.after(() => rmSync(artifacts, { recursive: true, force: true }));
+  const pickup = '<button formaction="/pickup">Choose pickup</button>';
+  let choice = pickup;
+  let receipt = 'Delivery: pickup';
+  const posts: string[] = [];
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    if (req.method === 'POST') {
+      posts.push(req.url!);
+      res.end(receipt);
+      return;
+    }
+    res.end(`<form method="post" action="/checkout"><button>Add another</button>
+      <button>Apply coupon</button>${choice}<button>Place order</button><button>Cancel order</button></form>`);
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const baseURL = 'http://127.0.0.1:' + address.port;
+  async function visit(expected?: readonly string[]) {
+    posts.length = 0;
+    const path = new DecisionPath(expected);
+    const [result] = await run({
+      baseURL, artifacts, personas: nobody, attempts: 2, path,
+      workflows: [{ name: 'pickup', description: 'Press Choose pickup. Confirm the delivery method shown on the receipt.',
+        expect: ['"Delivery: pickup"'] }],
+    });
+    return { path, verdict: result!.outcome.verdict };
+  }
+  const saved = await visit();
+  assert.equal(saved.verdict, 'pass');
+  assert.deepEqual(posts, ['/pickup']);
+  const second = pickup.replace('/pickup', '/pickup2');
+  for (choice of ['', pickup + second, second + pickup, pickup.replace('<button', '<button disabled')]) {
+    for (const expected of [undefined, saved.path.events]) {
+      const result = await visit(expected);
+      assert.deepEqual(posts, []);
+      assert.equal(result.verdict, 'blocked');
+    }
+  }
+  choice = pickup;
+  receipt = 'Delivery: courier';
+  const changed = await visit(saved.path.events);
+  assert.equal(changed.verdict, 'fail');
+  assert.ok(changed.path.different);
+  receipt = 'Delivery: pickup';
+  const restored = await visit(saved.path.events);
+  assert.equal(restored.verdict, 'pass');
+  assert.deepEqual(restored.path.events, saved.path.events);
+});

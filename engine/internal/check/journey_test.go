@@ -396,3 +396,12 @@ func TestRequiredDeliverySink(t *testing.T) {
 		require.NotContains(t, got.Timeline[1].Why, "private")
 	}
 }
+
+func TestPersistedOrderWithUnexpectedEffect(t *testing.T) {
+	for _, fact := range []string{"missing", "duplicate"} {
+		current := observation{Facts: []string{fact}, State: map[string]uint16{"rows": 1}, Offers: []string{"reload", "inspect-history"}}
+		actions, why := nextActions([]observation{current})
+		require.Equal(t, []string{"inspect-history"}, actions)
+		require.Contains(t, why, "write exists")
+	}
+}

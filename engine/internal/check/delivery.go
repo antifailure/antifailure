@@ -36,7 +36,7 @@ func deliveryEvidence(o observation, slots []uint16, expected int) (string, stri
 		}
 		return VerdictBlocked, "Required delivery sink unavailable"
 	}
-	summary := fmt.Sprintf("Direct delivery sink count=%d fingerprint=%x", len(slots), sha256.Sum256([]byte(fmt.Sprint(slots))))
+	summary := fmt.Sprintf("Project-written delivery sink count=%d fingerprint=%x", len(slots), sha256.Sum256([]byte(fmt.Sprint(slots))))
 	seen := make(map[uint16]bool)
 	for _, slot := range slots {
 		if slot == 0 || int(slot) > expected || seen[slot] {

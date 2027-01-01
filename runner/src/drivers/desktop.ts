@@ -205,7 +205,7 @@ async function runOneDesktop(
     let surface: AxSurface | undefined;
     try {
       sink.agent(desc, 'connecting');
-      if (job.path && !job.path.platform('desktop', workflow.name, attempt, workflow.control, workflow.expect)) {
+      if (job.path && !job.path.platform('desktop', 'goal', workflow.name, attempt, workflow.control, workflow.expect)) {
         attempts.push({ cause: 'runner-failure', detail: 'The recorded task changed before launch.', durationMs: 0 });
         break;
       }
@@ -312,7 +312,7 @@ async function attemptOnce(
       ? goalChoice(workflow.control, snapshot, history)
       : await planner.next(workflow, snapshot, history);
     if (!action) {
-      job.path?.platform('desktop', snapshot.controls, 'unavailable');
+      job.path?.platform('desktop', 'choice', snapshot.controls, 'unavailable');
       return { cause: 'environment-incomplete', detail: 'No unique approved control on the opening screen.' };
     }
     if (job.path && !job.path.platformStep('desktop', snapshot, action) && action.kind !== 'done' && action.kind !== 'stuck') {

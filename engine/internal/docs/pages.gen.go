@@ -12078,9 +12078,20 @@ missing delivery or duplicate fails. An unreadable or ambiguous source,
 stalled queue or remaining work after 64 actions blocks the check.
 
 The decision file stores counts and a fingerprint of the slot. Replay
-rebuilds the copy and repeats the decisions. The view defines which
+rebuilds the copy and repeats the decisions. A global count can hide delivery to the wrong recipient. Count only
+records for the selected order. The view defines which
 queue and consumer the engine observes. Separate Redis probes have no
 implicit link to browser orders.
+
+Browser discovery records observed outcomes for comparison. A matching
+screen and a verified order write can still hide a lost or repeated
+receipt. Configure the delivery check to require that evidence. For
+example, a worker can publish a final Redis depth in the view alongside
+a count of persisted receipts. That depth is a snapshot. The engine
+does not monitor Redis or discover the order mapping from that value.
+When an adapter reports a missing or duplicate effect with a positive
+order row count and offers history inspection, the engine inspects
+history. The adapter or a configured requirement determines the verdict.
 
 ### Local checkout measurements
 

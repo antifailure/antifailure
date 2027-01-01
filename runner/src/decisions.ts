@@ -31,6 +31,10 @@ export class ActionTree {
     }
 
     const choice = await rules.next(task, page, history);
+    if (choice.kind === 'stuck' && choice.missingControl) {
+      this.alternatives.clear();
+      return choice;
+    }
     const named = namedControls(task, page);
     let action = choice;
     if (choice.kind !== 'done' && prior?.state === state && prior.control &&
@@ -146,15 +150,19 @@ export class DecisionPath {
     return this.#note(`option ${fingerprint(JSON.stringify([stable, label]))}`);
   };
 
-  platform(surface: string, ...observation: unknown[]): boolean {
-    return this.#note(`platform ${fingerprint(JSON.stringify([surface, ...observation]))}`);
+  platform(surface: string, stage: 'goal' | 'choice' | 'result' | 'setup', ...observation: unknown[]): boolean {
+    // Older traces stored only the fingerprint. Preserve their comparison
+    // while labelling new events with a bounded, non-sensitive stage.
+    const legacy = this.#expected?.some(event => /^platform [a-f0-9]{64}$/.test(event));
+    const prefix = legacy ? 'platform' : `platform ${stage}`;
+    return this.#note(`${prefix} ${fingerprint(JSON.stringify([surface, ...observation]))}`);
   }
 
   platformStep(surface: string, page: Snapshot, action: Action): boolean {
     const target = action.kind === 'click' ? action.control.source
       : action.kind === 'fill' || action.kind === 'check' ? action.field.source
       : action.kind === 'goto' ? route(action.url) : '';
-    return this.platform(surface, page.title, page.text, page.controls, page.fields, action.kind, target);
+    return this.platform(surface, action.kind === 'done' || action.kind === 'stuck' ? 'result' : 'choice', page.title, page.text, page.controls, page.fields, action.kind, target);
   }
 
   goal(name: string, seed: string, description: string): boolean {

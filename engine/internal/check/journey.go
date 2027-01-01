@@ -173,7 +173,9 @@ func nextActions(history []observation) ([]string, string) {
 	switch {
 	case has("saved"):
 		required, why = "inspect-write", "a success message needs a write"
-	case has("missing"):
+	case (has("missing") || has("duplicate")) && current.State["rows"] > 0 && slices.Contains(current.Offers, "inspect-history"):
+		required, why = "inspect-history", "the write exists, inspect the reported effect"
+	case has("missing") && current.State["rows"] == 0:
 		required, why = "reload", "the write was missing"
 	case has("committed") && slices.ContainsFunc(history, func(o observation) bool { return slices.Contains(o.Facts, "timeout") }):
 		required, why = "retry", "the client timed out before learning about the commit"

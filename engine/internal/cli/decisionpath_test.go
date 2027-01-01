@@ -258,3 +258,25 @@ func TestLimitedPlatformReplay(t *testing.T) {
 	r.PathEvents = append(r.PathEvents, "task "+pathID("shop")+" attempt 1")
 	require.False(t, platformObservation(m, r))
 }
+
+func TestPlatformResultOrdinal(t *testing.T) {
+	events := []string{}
+	for _, stage := range []string{"goal", "choice", "result", "goal", "choice", "result"} {
+		events = append(events, "platform "+stage+" "+pathID(stage))
+	}
+	require.True(t, validBrowser(events))
+	changed := append([]string(nil), events...)
+	changed[5] = "platform result " + pathID("private")
+	require.Equal(t, "platform event 6: configured goal 2, result observation changed", firstEvent("browser", events, changed))
+}
+
+func TestOutboxCountsReplay(t *testing.T) {
+	trace := func(counts string) decisionFile {
+		return decisionFile{Follow: []report.Decision{{Action: "private: inspect-worker", Why: "direct PostgreSQL outbox event=" + pathID("private") + " " + counts + " (pass)"}}}
+	}
+	before := trace("pending=0 delivered=1")
+	for _, counts := range []string{"pending=0 delivered=0", "pending=2 delivered=1"} {
+		require.Equal(t, "PostgreSQL view at follow-up 1: expected pending=0 delivered=1, got "+counts, before.difference(trace(counts)))
+	}
+	require.NotContains(t, before.difference(trace("pending=private delivered=2")), "private")
+}

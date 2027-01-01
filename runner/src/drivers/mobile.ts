@@ -162,7 +162,7 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
 
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
-    if (job.path && !job.path.platform(job.platform.surface, workflow.name, workflow.control, workflow.expect, reachable)) break;
+    if (job.path && !job.path.platform(job.platform.surface, 'goal', workflow.name, workflow.control, workflow.expect, reachable)) break;
     results.push(reachable
       ? await runOneMobile(job, workflow, sink)
       : unreachable(job, workflow, sink));
@@ -284,7 +284,7 @@ async function runOneMobile(
         ? await planner.next(workflow, choices, history, true)
         : await planner.next(workflow, choices, history);
       if (!action) {
-        job.path?.platform(platform.surface, snapshot.controls, 'unavailable');
+        job.path?.platform(platform.surface, 'choice', snapshot.controls, 'unavailable');
         stopped = { cause: 'environment-incomplete', detail: 'No unique approved control on the opening screen.' };
         break;
       }
