@@ -936,6 +936,7 @@ async function driveOnAScreen(
       // A clock can keep the byte stream busy without changing the menu.
       // Only act on a complete grid with stable numbered rows.
       let stableMenu = false;
+      let readyForChoice = false;
       if (lookForMenu && received === queue.parsedBytes) {
         const entries = menuEntries(screen.screen());
         const menu = entries.length ? JSON.stringify(entries) : '';
@@ -943,8 +944,8 @@ async function driveOnAScreen(
           candidate = menu;
           stableSince = Date.now();
         }
-        stableMenu = menu !== '' && menu !== previousMenu && Date.now() - stableSince >= EXIT_GRACE_MS
-          && (silent || entries.some(entry => remaining.has(entry.label)));
+        stableMenu = menu !== '' && menu !== previousMenu && Date.now() - stableSince >= EXIT_GRACE_MS;
+        readyForChoice = stableMenu && (silent || entries.some(entry => remaining.has(entry.label)));
       }
       if (stableMenu || (silent && judgedFor !== lastDataAt)) {
         judgedFor = lastDataAt;
@@ -956,7 +957,7 @@ async function driveOnAScreen(
           if (!watching) return 'quiet';
           if (lookForMenu) capture();
           lookForMenu = false;
-        } else if (stableMenu) {
+        } else if (readyForChoice) {
           return 'menu';
         }
       }
