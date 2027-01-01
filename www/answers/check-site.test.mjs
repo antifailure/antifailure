@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { write } from "./build.mjs";
 import { MOST, problemsIn } from "./check-site.mjs";
-import { colorSql, markdown } from "./html.mjs";
+import { colorSql, markdown, withoutTags } from "./html.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "answers-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -51,7 +51,7 @@ test("finds a page without its Markdown copy", () => {
 });
 
 test("SQL and output keep every character", () => {
-  const plain = (html) => html.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+  const plain = (html) => withoutTags(html).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
   for (const sql of [`SELECT 'it''s' || "a" ${"-".repeat(2)}why\nFROM t /* b */ WHERE a <> 1 AND b->>'x' = '&';`, "DO $$ BEGIN RAISE 'x'; END $$;", "SELECT 'not closed", "SELECT 10 / 2 - 1;"]) assert.equal(plain(colorSql(sql)), sql);
   const out = 'ERROR:  a < b & "c"\nLINE 1: SELECT x\n               ^';
   assert.equal(plain(markdown("```text\n" + out + "\n```")).trim(), out);

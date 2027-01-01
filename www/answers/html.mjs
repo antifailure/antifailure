@@ -31,7 +31,13 @@ function output(text) {
   const wide = /^ *-+(\+-+)*$|^ *\^$/m.test(text);
   return `<pre class="out${wide ? " wide" : ""}"${wide ? ' tabindex="0"' : ""}><code>${escape(text).replace(/^((?:psql:.*?)?(?:ERROR|FATAL|PANIC):)/gm, "<em>$1</em>").replace(/^(?:<em>|(?:DETAIL|HINT|CONTEXT|NOTICE|WARNING|QUERY):).*$/gm, (line) => (wide ? `<span>${line}</span>` : line))}</code></pre>\n`;
 }
-const anchor = (text) => text.toLowerCase().replace(/<[^>]*>|`/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+/** The text between the tags, with `gap` where a tag was. A "<" that no ">" follows is text and stays. */
+export const withoutTags = (html, gap = "") => html.split("<").map((part, i) => {
+  if (i === 0) return part;
+  const end = part.indexOf(">");
+  return end < 0 ? `<${part}` : gap + part.slice(end + 1);
+}).join("");
+const anchor = (text) => withoutTags(text.toLowerCase()).replace(/`/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 const marked = new Marked({
   gfm: true,
@@ -50,7 +56,7 @@ const marked = new Marked({
 export const markdown = (text) => marked.parse(text);
 const inline = (text) => marked.parseInline(text);
 
-const strip = (html) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+const strip = (html) => withoutTags(html, " ").replace(/\s+/g, " ").trim();
 const one = (html, pattern, what) => {
   const found = html.match(pattern);
   if (!found) throw new Error(`the built website has no ${what} where html.mjs looks for it`);
@@ -62,7 +68,7 @@ const MENU = [["Product", "/product"], ["Solutions", "/solutions"], ["Compare", 
 
 /** The parts that come from the built website in `out`. */
 export function readSite(out) {
-  const html = readFileSync(join(out, "index.html"), "utf8").replace(/<script[\s\S]*?<\/script>/g, "");
+  const html = readFileSync(join(out, "index.html"), "utf8");
   const header = one(html, /<header[\s\S]*?<\/header>/, "header")[0];
   const footer = one(html, /<footer[\s\S]*?<\/footer>/, "footer")[0];
   for (const [name, url] of [...MENU, ["Log in", "/signin"], ["Book a demo", "/request-demo"]]) if (!header.includes(`href="${url}"`)) throw new Error(`the header of the website has no link to ${url} (${name}) any more`);
