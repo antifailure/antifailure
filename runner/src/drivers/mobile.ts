@@ -423,7 +423,8 @@ async function runOneMobile(
       // miss a workflow that succeeded on its final press. The loop's last
       // read is that read, and it gets the same patience as any verdict.
       const settled = await patience.beforeVerdict(read, snapshot);
-      outcome = withSettling(stepsExhausted(workflow, settled.snapshot, limit, steps), settled);
+      outcome = withSettling(interruptedSequence(workflow, settled.snapshot, history, steps, limit)
+      ?? stepsExhausted(workflow, settled.snapshot, limit, steps), settled);
     }
   } catch (err) {
     outcome = { cause: 'runner-failure', detail: err instanceof Error ? err.message : String(err) };

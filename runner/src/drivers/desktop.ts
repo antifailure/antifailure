@@ -385,7 +385,8 @@ async function attemptOnce(
   // The same patience before the budget's verdict: the last press is the one
   // whose effect has had the least time to draw.
   const settled = await patience.beforeVerdict(read, snapshot);
-  return withSettling(stepsExhausted(
+  return withSettling(interruptedSequence(workflow, settled.snapshot, history, taken, limit)
+      ?? stepsExhausted(
     workflow, settled.snapshot, limit, taken,
     await planner.read?.(workflow, settled.snapshot), job.hide), settled);
 }

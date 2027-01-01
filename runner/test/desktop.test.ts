@@ -1154,3 +1154,19 @@ test('a missing second choice leaves an application error visible to the judge',
   assert.equal(result!.outcome.cause, 'expectation-not-met');
   assert.deepEqual(surface.acted, ['click ^Review basket$']);
 });
+
+test('a last-step fill cannot complete a named sequence on a stale receipt', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], fields: [{ name: 'City', type: 'textbox', required: true, filled: false }] }),
+    screen({ controls: ['Finalize purchase'], fields: [{ name: 'Street', type: 'textbox', required: true, filled: false }],
+      text: 'Order completed' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'order', maxSteps: 3, description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'],
+      answers: { City: 'Bath', Street: 'Park' } }],
+  });
+  assert.equal(result!.outcome.cause, 'budget-exhausted');
+  assert.deepEqual(surface.acted, ['fill ^City$ Bath', 'click ^Review basket$', 'fill ^Street$ Park']);
+});

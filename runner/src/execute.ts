@@ -911,11 +911,15 @@ export function unlessLost(planner: Planner, snapshot: Snapshot, judged: Attempt
 /** A receipt can predate a required click. Judge the interruption first. */
 export function interruptedSequence(
   workflow: Workflow, snapshot: Snapshot, history: readonly Action[], taken: readonly string[],
+  limit?: number,
 ): AttemptResult | undefined {
   if (!pendingPlatformLabel(workflow, snapshot, history)) return undefined;
   if ((snapshot.status ?? 0) >= 400) return finalJudgement(workflow, snapshot, '', taken);
   if (failureSentence(snapshot.text) !== undefined) {
     return { cause: 'expectation-not-met', detail: 'An error appeared before the next named control.', taken };
+  }
+  if (limit !== undefined) {
+    return { cause: 'budget-exhausted', detail: `The budget of ${limit} steps ended before the next named action.`, taken };
   }
   return { cause: 'runner-failure', detail: 'A named action remains unfinished.', taken };
 }
