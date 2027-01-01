@@ -232,8 +232,7 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
         },
         run: async () => {
           const start = ++started;
-          const result = await runOne(job, workflow, assignment, host, seen);
-          return rank === undefined ? result : { ...result, scheduling: { start, rank } };
+          return runOne(job, workflow, assignment, host, seen, rank === undefined ? undefined : { start, rank });
         },
       });
     }
@@ -490,6 +489,7 @@ async function environmentLost(): Promise<{ cause: Cause; detail: string } | und
 
 async function runOne(
   job: Job, workflow: Workflow, assignment: Assignment | undefined, host: BrowserHost | undefined, seen: Seen,
+  scheduling: WorkflowResult['scheduling'],
 ): Promise<WorkflowResult> {
   const started = Date.now();
   const sink = job.live ?? nullSink();
@@ -685,6 +685,7 @@ async function runOne(
   }
   return finaliseWorkflowResult({
     workflow,
+    ...(scheduling ? { scheduling } : {}),
     ...(assignment ? { personality: assignment.personality.id } : {}),
     outcome,
     steps: shown.steps,
@@ -1131,6 +1132,7 @@ export function finalJudgement(
 /** reproduction turns what the agent did into steps a person can follow. */
 /** RawWorkflowResult is one workflow's run before its free text is finalised. */
 export interface RawWorkflowResult {
+  readonly scheduling?: NonNullable<WorkflowResult['scheduling']>;
   readonly workflow: Workflow;
   readonly personality?: string;
   readonly outcome: Outcome;
@@ -1182,6 +1184,7 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
     finishedAt: raw.finishedAt,
     ...(raw.usage ? { usage: raw.usage } : {}),
     ...(raw.refused?.length ? { refused: raw.refused } : {}),
+    ...(raw.scheduling ? { scheduling: raw.scheduling } : {}),
     ...(raw.serverErrors?.length ? { serverErrors: raw.serverErrors } : {}),
     // The observer reduces these addresses already; scrubbing them again is
     // what keeps a value the sign in held out of the report if a reduction ever

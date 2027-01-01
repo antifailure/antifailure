@@ -2200,4 +2200,5 @@ func TestOrderReasonsUseOnlyPositionsAndKnownRanks(t *testing.T) {
 	tree.explainOrder(results)
 	require.Len(t, tree.run.Decisions, 1)
 	require.Contains(t, tree.run.Decisions[0].Why, "visited")
+	require.Contains(t, tree.run.Decisions[0].Why, "before this group")
 }

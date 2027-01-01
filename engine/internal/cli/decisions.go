@@ -162,9 +162,9 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 // ranks. Never copy task labels, addresses or free text into shared reasons.
 func (t runTree) explainOrder(results []env.WorkflowResult) {
 	reasons := [...]string{
-		"the preceding task saw a server error on its starting page",
-		"the preceding task sent a request that can change data to its starting page",
-		"the preceding task visited its starting page",
+		"the task before this group saw a server error on its starting page",
+		"the task before this group sent a request that can change data to its starting page",
+		"the task before this group visited its starting page",
 		"its starting page matches a changed file",
 		"it was next in project order among the remaining available tasks",
 	}
