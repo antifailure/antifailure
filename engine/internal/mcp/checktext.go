@@ -57,6 +57,8 @@ var ruleTexts = map[string]ruleText{
 		"Run the check again. If it comes back, look for a migration that ends other database sessions."},
 	gate.RuleMigrationLock: {"A migration held a lock on this table.",
 		"Split the statement, or take the lock in a transaction that does nothing else."},
+	gate.RuleMigrationTimeLimit: {"A statement takes longer than production's statement_timeout allows, or nearly as long.",
+		"Run 'af insights' in a terminal to see which one. Do its work in smaller steps, or set a longer limit in the migration."},
 	gate.RuleMigrationRewrite: {"A migration made Postgres rewrite this table, which blocks every read of it.",
 		"Do the change in steps that do not rewrite: add, backfill, then swap."},
 	gate.RuleMigrationLint: {"A migration does something that is not safe on a busy table.",

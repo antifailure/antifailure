@@ -2053,6 +2053,33 @@ places fit equally well, the report names none of them.
 
 The time is measured on the safe database copy. If your real table is bigger, it takes longer there.
 
+### Time limits of production
+
+Many production databases stop a statement that takes too long, with ` + "`" + `statement_timeout` + "`" + `. The copy
+has no such limit, so a slow statement finishes there and is stopped in your deploy. When Antifailure
+makes the copy, it reads the ` + "`" + `statement_timeout` + "`" + ` that its own login gets in production. It then
+compares each statement of your migration with it. The finding is named ` + "`" + `migration_time_limit` + "`" + `:
+
+| Time on the copy | Result |
+| --- | --- |
+| Over the limit | ` + "`" + `policy.migration_failed` + "`" + ` decides. By default the check fails. |
+| Half the limit or more | A warning. The copy has the server to itself, and production is busier. |
+
+If your migration sets a ` + "`" + `statement_timeout` + "`" + ` of its own, production uses that one, so nothing is
+reported for the statements after it.
+
+Your deploy may migrate with another login. If some logins in production have a longer limit of their
+own, or none, the check warns and does not fail. It also warns when Antifailure cannot read whether
+such logins exist, and when only one login has the limit. The copy keeps no names of logins.
+
+Your migration tool can set a limit when it connects, and the test may not see that. Put
+` + "`" + `SET statement_timeout` + "`" + ` into the migration, and the test counts it.
+
+Copies from before this check have no limit recorded. Run ` + "`" + `af golden refresh` + "`" + ` once. Copies on RDS,
+Aurora, Cloud SQL and Azure do not record it yet. A
+[smaller copy](/docs/concepts/subsetting) finishes sooner than production, so a time under the
+limit proves less there. For Rails, Django, Alembic and Knex only schema changes are compared.
+
 ### Records before and after the migration
 
 The rehearsal counts every row in each ordinary table. If the row count stays
