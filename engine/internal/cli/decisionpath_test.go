@@ -260,6 +260,11 @@ func TestLimitedPlatformReplay(t *testing.T) {
 	r := &env.TestReport{Results: []env.WorkflowResult{result}, PathEvents: events, ObservedBrowser: events}
 	require.True(t, platformObservation(m, r))
 	require.Empty(t, desktopBuildNote(m, r))
+	require.False(t, terminalObserved(m, r))
+	m.Workflows[0].Surface = schema.SurfaceTerminal
+	require.True(t, terminalObserved(m, r))
+	require.False(t, platformObservation(m, r))
+	require.False(t, terminalObserved(m, &env.TestReport{}))
 	m.Workflows[0].Surface = schema.SurfaceDesktop
 	require.Contains(t, desktopBuildNote(m, r), "host app")
 	m.Workflows[0].Surface = schema.SurfaceIOS

@@ -192,6 +192,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	if m.ChecksOnly() {
 		got, err = commandRecord(out, opts.Attempts)
 	} else {
+		out.platformCallsUnobserved = out.platformCallsUnobserved || terminalObserved(m, out.Test)
 		got, err = decisionRecord(out, opts.Attempts)
 	}
 	if err != nil {
@@ -488,6 +489,16 @@ func desktopBuildNote(m *schema.Manifest, r *env.TestReport) string {
 		}
 	}
 	return ""
+}
+
+// A terminal can issue its own requests even when the browser proxy is
+// healthy. This disclosure is independent of the browser capture gate.
+func terminalObserved(m *schema.Manifest, r *env.TestReport) bool {
+	return r != nil && slices.ContainsFunc(m.Workflows, func(w schema.Workflow) bool {
+		return w.Surface == schema.SurfaceTerminal && slices.ContainsFunc(r.Results, func(result env.WorkflowResult) bool {
+			return result.Workflow == w.Name
+		})
+	})
 }
 
 // Native clients do not route their traffic through the service proxy. Keep
