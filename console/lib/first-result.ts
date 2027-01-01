@@ -16,6 +16,16 @@ export interface Finding {
   summary: string | null;
 }
 
+export function failureText({ workflow, summary }: Finding) {
+  const task = workflow.trim();
+  const detail = summary?.trim();
+  if (!detail) return task ? `${task} failed.` : "A check failed.";
+  const prefix = detail.slice(0, task.length);
+  if (!task || (prefix.toLowerCase() === task.toLowerCase() &&
+      !/^[\p{L}\p{N}_]/u.test(detail.slice(task.length)))) return detail;
+  return `${task}: ${detail}`;
+}
+
 function runLink(run: TeamRun) {
   return {
     label: run.repository + (run.pull_request ? ` #${run.pull_request}` : ` · ${run.branch}`),

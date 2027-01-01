@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setupResults, teamResult } from "./first-result.ts";
+import { failureText, setupResults, teamResult } from "./first-result.ts";
+
+test("name the failing task once without losing the reason", () => {
+  const format = (summary: string | null) => failureText({ workflow: "checkout", value: "fail", summary });
+  assert.equal(format(" Checkout failed: blank receipt. "), "Checkout failed: blank receipt.");
+  assert.equal(format("Blank receipt."), "checkout: Blank receipt.");
+  assert.equal(format("CheckoutSession was empty."), "checkout: CheckoutSession was empty.");
+  assert.equal(format(null), "checkout failed.");
+});
 
 const run = {
   id: "one", repository: "team/shop", branch: "checkout", pull_request: 7,

@@ -7,7 +7,7 @@ import { mutate, query, useApi, type ApiError } from "@/lib/api";
 import { may } from "@/lib/roles";
 import { useStartChoice } from "@/lib/start-choice";
 import { useSetup } from "@/lib/onboarding-state";
-import { setupResults, type TeamRun, type Finding } from "@/lib/first-result";
+import { failureText, setupResults, type TeamRun, type Finding } from "@/lib/first-result";
 import { runIsInFlight, tallyVerdicts } from "@/lib/runshapes";
 import { useInterval } from "@/components/load/polling";
 import { OPTIONS, guideFor, type Guide, type Path } from "@/lib/start";
@@ -429,8 +429,8 @@ function Connection({ guide: { step, ack }, prose, done, onDone }: {
       <div className="flex items-start gap-3">
         <IconPullRequest className="mt-0.5 h-[18px] w-[18px] shrink-0 text-ink" />
         <p className={`max-w-[70ch] text-[13px] leading-6 ${prose}`}>
-          {merge ? "Connected. One step is left, on GitHub."
-            : ready ? "You are set up. Open a pull request, and its check starts by itself." : ack}
+          {merge ? "Review the workflow on GitHub and merge it to enable checks."
+            : ready ? "Open a pull request in a repository with the workflow to start a check." : ack}
         </p>
       </div>
       {step ? (
@@ -449,8 +449,8 @@ function Connection({ guide: { step, ack }, prose, done, onDone }: {
           </div>
           {merge ? (
             <p className={`max-w-[74ch] text-[13px] leading-6 ${prose}`}>
-              It adds one file, .github/workflows/antifailure.yml. After you merge it, the next pull
-              request in that repository gets a check.
+              The proposal adds .github/workflows/antifailure.yml. After merging, open a pull
+              request in that repository to run the first check.
             </p>
           ) : step.note && !ready ? (
             <p className={`max-w-[74ch] text-[13px] leading-6 ${prose}`}>{step.note}</p>
@@ -819,8 +819,8 @@ function FirstResult({ orgId, installUrl, watching }: {
         </>
       ) : result ? (
         <>
-          <p className="font-medium">{result.failed ? "A check failed" : "Recent result"}: {result.label}</p>
-          {finding ? <p>{finding.workflow}: {finding.summary?.trim() || "This task failed."}</p> : null}
+          <p className="font-medium">{result.label}</p>
+          {result.failed ? <p>{finding ? failureText(finding) : "A check failed."}</p> : null}
           <LinkButton href={result.href}>{result.failed ? "See what failed" : "Open result"}</LinkButton>
         </>
       ) : watched ? (
