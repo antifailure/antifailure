@@ -12077,7 +12077,10 @@ without another delivery. One delivery is required. A different source,
 missing delivery or duplicate fails. An unreadable or ambiguous source,
 stalled queue or remaining work after 64 actions blocks the check.
 
-The decision file stores counts and a fingerprint of the slot. Replay
+The decision file stores counts and fingerprints of the slot and the
+PostgreSQL view definition. Replay compares the top-level view even
+when counts match. It cannot detect a change inside a referenced
+function or another view from this fingerprint alone. Replay
 rebuilds the copy and repeats the decisions. A global count can hide delivery to the wrong recipient. Count only
 records for the selected order. The view defines which
 queue and consumer the engine observes. Separate Redis probes have no
@@ -18221,6 +18224,22 @@ checkout, then use the same scope and attempt count on the code you want to comp
 af test --scope feature:profile --save-decisions ../profile.json
 af test --scope feature:profile --replay-decisions ../profile.json
 ` + "`" + "`" + "`" + `
+
+Decision save and replay run one task at a time. Parallel runs can
+start tasks in a different order when two tasks need the same user.
+Whichever session closes first frees its user for another task. The
+returned results keep their planned order, so use the recorded start
+positions to inspect a parallel run. Replay cannot reproduce that
+schedule.
+
+For a named opening action such as ` + "`" + `Press Choose pickup.` + "`" + `, a missing or
+ambiguous label blocks the task before submission. For a visible submit
+button, replay compares a fingerprint of the declared form method and
+destination before clicking, including button overrides. The copy's
+local address can change. Older recordings without this information can
+stop at that click and need a fresh recording. A script can choose a
+different destination at runtime. In that case the first evidence may
+be a reply after the request has already reached the copy.
 
 Each command starts and removes its own copy. Use ` + "`" + `--scope app` + "`" + ` for all web
 tasks, or ` + "`" + `--scope change` + "`" + ` to give affected tasks priority. The file cannot
@@ -29680,6 +29699,15 @@ is advisory. Missing tools leave coverage blocked. Use
 observed results. Platform events use fingerprints in the shared
 decision file. A changed observation and a failed expectation appear
 separately in the comparison and app verdict.
+
+Keep local reports private. Local ` + "`" + `af test` + "`" + ` output, including JSON, can
+quote the full terminal or app screen and show commands for debugging.
+With ` + "`" + `CI=true` + "`" + `, the GitHub check, job log, step summary, pull request
+comment and shared report JSON omit platform screen details. They keep
+task names, verdicts and a general reason. Use task names that are safe
+to share. Saved platform decisions compare fingerprints of the opening
+choice and result. A new recording can identify the configured goal
+number and the stage where replay first differs.
 
 Desktop and mobile apps can make calls outside the local proxy. The
 record sets ` + "`" + `platformCallsUnobserved` + "`" + ` when the engine cannot observe those

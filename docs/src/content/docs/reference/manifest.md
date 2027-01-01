@@ -360,6 +360,15 @@ observed results. Platform events use fingerprints in the shared
 decision file. A changed observation and a failed expectation appear
 separately in the comparison and app verdict.
 
+Keep local reports private. Local `af test` output, including JSON, can
+quote the full terminal or app screen and show commands for debugging.
+With `CI=true`, the GitHub check, job log, step summary, pull request
+comment and shared report JSON omit platform screen details. They keep
+task names, verdicts and a general reason. Use task names that are safe
+to share. Saved platform decisions compare fingerprints of the opening
+choice and result. A new recording can identify the configured goal
+number and the stage where replay first differs.
+
 Desktop and mobile apps can make calls outside the local proxy. The
 record sets `platformCallsUnobserved` when the engine cannot observe those
 calls. Replay compares observed UI decisions and any measured

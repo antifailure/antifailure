@@ -72,6 +72,22 @@ af test --scope feature:profile --save-decisions ../profile.json
 af test --scope feature:profile --replay-decisions ../profile.json
 ```
 
+Decision save and replay run one task at a time. Parallel runs can
+start tasks in a different order when two tasks need the same user.
+Whichever session closes first frees its user for another task. The
+returned results keep their planned order, so use the recorded start
+positions to inspect a parallel run. Replay cannot reproduce that
+schedule.
+
+For a named opening action such as `Press Choose pickup.`, a missing or
+ambiguous label blocks the task before submission. For a visible submit
+button, replay compares a fingerprint of the declared form method and
+destination before clicking, including button overrides. The copy's
+local address can change. Older recordings without this information can
+stop at that click and need a fresh recording. A script can choose a
+different destination at runtime. In that case the first evidence may
+be a reply after the request has already reached the copy.
+
 Each command starts and removes its own copy. Use `--scope app` for all web
 tasks, or `--scope change` to give affected tasks priority. The file cannot
 supply commands or answers. The runner chooses again and stops before taking

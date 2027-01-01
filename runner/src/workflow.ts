@@ -101,6 +101,8 @@ export interface Snapshot {
   readonly controls: readonly string[];
   /** Names shared by multiple visible controls in a deduplicated menu. */
   readonly ambiguous?: readonly string[];
+  /** Fingerprints of the declared method and destination of visible submitters. */
+  readonly submissions?: Readonly<Record<string, string>>;
   readonly navigation?: readonly { name: string; path: string }[];
   /** submits are the controls that submit a form, by accessible name.
    *

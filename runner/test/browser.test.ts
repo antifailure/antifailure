@@ -1791,6 +1791,12 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
       assert.equal(result.verdict, 'blocked');
     }
   }
+  choice = second;
+  const redirected = await visit(saved.path.events);
+  assert.equal(redirected.verdict, 'blocked');
+  assert.ok(redirected.path.different);
+  assert.deepEqual(posts, []);
+  assert.doesNotMatch(JSON.stringify(redirected.path.events), /pickup2/);
   choice = pickup;
   receipt = 'Delivery: courier';
   const changed = await visit(saved.path.events);

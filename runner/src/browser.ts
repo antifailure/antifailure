@@ -13,6 +13,7 @@ import type { Request as PWRequest, Response as PWResponse } from 'playwright';
 import * as nodePath from 'node:path';
 import type { Landed, Page } from './login.ts';
 import type { Snapshot } from './workflow.ts';
+import { createHash } from 'node:crypto';
 import { PRESSABLE, withNames } from './names.ts';
 import type { SessionBundle } from './inbox.ts';
 import { applySessionBundle } from './sessionstore.ts';
@@ -1314,10 +1315,11 @@ export class Session {
         name: nameOf(field), type: field.type, filled: field.filled, required: field.required,
       }));
 
-    type Interactive = Required<Pick<Snapshot, 'controls' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'navigation'>>;
+    type Interactive = Required<Pick<Snapshot, 'controls' | 'submissions' | 'ambiguous' | 'unnamed' | 'submits' | 'also' | 'navigation'>>;
     const interactive = await pw.evaluate<Interactive>(withNames(({ name: called, names, leads }, pressable: string) => {
       const out: string[] = [];
       const ambiguous = new Set<string>();
+      const submissions = new Map<string, string>();
       const navigation: { name: string; path: string }[] = [];
       const also = new Map<string, string[]>();
       let unnamed = 0;
@@ -1334,6 +1336,14 @@ export class Session {
         if (name.length >= 60) return;
         if (!out.includes(name)) out.push(name);
         else ambiguous.add(name);
+        if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
+            (el.type === 'submit' || el.type === 'image') && el.form) {
+          const method = el.hasAttribute('formmethod') ? el.formMethod : el.form.method;
+          const url = new URL(el.hasAttribute('formaction') ? el.formAction : el.form.action, location.href);
+          // The local copy receives a fresh address on replay.
+          const origin = url.origin === location.origin ? 'local' : url.origin;
+          submissions.set(name, JSON.stringify([method, origin, url.pathname, url.search]));
+        }
         if (navigation.length < 32 && el instanceof HTMLAnchorElement && el.closest('nav') &&
             !el.hasAttribute('download') && !el.hasAttribute('onclick') && !el.hasAttribute('target') &&
             el.origin === location.origin && el.href === location.origin + el.pathname &&
@@ -1378,8 +1388,8 @@ export class Session {
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
       // From entries, because a control may be called "__proto__".
-      return { controls: out, ambiguous: [...ambiguous], unnamed, submits, navigation, also: Object.fromEntries(also) };
-    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], ambiguous: [], unnamed: 0, submits: [], navigation: [], also: {} }));
+      return { controls: out, submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, navigation, also: Object.fromEntries(also) };
+    }, PRESSABLE)).catch(unlessSilent<Interactive>({ controls: [], submissions: {}, ambiguous: [], unnamed: 0, submits: [], navigation: [], also: {} }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // Read after the text, so a page that left while it was being read is known
@@ -1394,6 +1404,8 @@ export class Session {
       title: await pw.title().catch(unlessSilent('')),
       fields,
       controls: interactive.controls,
+      submissions: Object.fromEntries(Object.entries(interactive.submissions).map(([name, target]) =>
+        [name, createHash('sha256').update(target).digest('hex')])),
       ...(interactive.ambiguous.length ? { ambiguous: interactive.ambiguous } : {}),
       ...(interactive.navigation.length ? { navigation: interactive.navigation } : {}),
       submits: interactive.submits,

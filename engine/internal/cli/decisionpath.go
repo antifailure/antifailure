@@ -437,6 +437,8 @@ func (f decisionFile) write(path string) error {
 
 var alternativeReply = regexp.MustCompile(`^(Task [1-9][0-9]? alternative [1-9][0-9]?): (HTTP [1-5][0-9]{2}|no response)$`)
 
+var outboxView = regexp.MustCompile(`^direct PostgreSQL outbox event=[a-f0-9]{64} pending=[0-9]{1,19} delivered=[0-9]{1,19} view=([a-f0-9]{64})(?:,| )`)
+
 var outboxCounts = regexp.MustCompile(`^direct PostgreSQL outbox event=[a-f0-9]{64} (pending=[0-9]{1,19} delivered=[0-9]{1,19})(?:,| )`)
 
 var workerFact = regexp.MustCompile(`^(single|duplicate|missing)(?:, job=([0-9]{1,5}))?(, posts=[0-9]{1,5}, retries=[0-9]{1,5}, rows=[0-9]{1,5})? [(](pass|fail|blocked)[)]$`)
@@ -481,6 +483,10 @@ func (f decisionFile) difference(g decisionFile) string {
 		a, b := alternativeReply.FindStringSubmatch(before.Action), alternativeReply.FindStringSubmatch(after.Action)
 		if a != nil && b != nil && a[1] == b[1] && a[2] != b[2] {
 			return fmt.Sprintf("%s: expected %s, got %s", b[1], a[2], b[2])
+		}
+		oldView, newView := outboxView.FindStringSubmatch(before.Why), outboxView.FindStringSubmatch(after.Why)
+		if oldView != nil && newView != nil && oldView[1] != newView[1] {
+			return fmt.Sprintf("PostgreSQL delivery view definition changed at follow-up %d", i+1)
 		}
 		oldCounts, newCounts := outboxCounts.FindStringSubmatch(before.Why), outboxCounts.FindStringSubmatch(after.Why)
 		if oldCounts != nil && newCounts != nil && oldCounts[1] != newCounts[1] {

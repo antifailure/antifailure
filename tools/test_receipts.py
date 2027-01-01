@@ -66,6 +66,7 @@ with tempfile.TemporaryDirectory() as directory:
                 assert f"pending=0 delivered={count}" in delivery[-1]["why"]
                 assert "duplicate delivery" in delivery[-1]["why"] if count == 2 else "(pass)" in delivery[-1]["why"]
                 assert "direct PostgreSQL" in delivery[-1]["why"]
+                assert "view=" in delivery[-1]["why"] and "SELECT " not in delivery[-1]["why"]
                 assert "slot=37" not in path.read_text()
             if case == "short":
                 assert any("POST 504" in event for event in data["browser"]), data["browser"]

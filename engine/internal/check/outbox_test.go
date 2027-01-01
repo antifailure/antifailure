@@ -14,14 +14,15 @@ func TestFollowOutbox(t *testing.T) {
 		states        []Outbox
 		commands      int
 	}{
-		{"already delivered", VerdictPass, []Outbox{{37, 0, 1}}, 0},
-		{"waiting", VerdictPass, []Outbox{{37, 1, 0}, {37, 0, 1}}, 1},
-		{"duplicate after retry", VerdictFail, []Outbox{{37, 2, 0}, {37, 1, 1}, {37, 0, 2}}, 2},
-		{"idempotent", VerdictPass, []Outbox{{37, 2, 0}, {37, 1, 1}, {37, 0, 1}}, 2},
-		{"different order", VerdictFail, []Outbox{{37, 1, 0}, {38, 0, 1}}, 1},
-		{"stalled", VerdictBlocked, []Outbox{{37, 1, 0}, {37, 1, 0}}, 1},
+		{"already delivered", VerdictPass, []Outbox{{Slot: 37, Pending: 0, Delivered: 1}}, 0},
+		{"waiting", VerdictPass, []Outbox{{Slot: 37, Pending: 1, Delivered: 0}, {Slot: 37, Pending: 0, Delivered: 1}}, 1},
+		{"duplicate after retry", VerdictFail, []Outbox{{Slot: 37, Pending: 2, Delivered: 0}, {Slot: 37, Pending: 1, Delivered: 1}, {Slot: 37, Pending: 0, Delivered: 2}}, 2},
+		{"idempotent", VerdictPass, []Outbox{{Slot: 37, Pending: 2, Delivered: 0}, {Slot: 37, Pending: 1, Delivered: 1}, {Slot: 37, Pending: 0, Delivered: 1}}, 2},
+		{"different order", VerdictFail, []Outbox{{Slot: 37, Pending: 1, Delivered: 0}, {Slot: 38, Pending: 0, Delivered: 1}}, 1},
+		{"stalled", VerdictBlocked, []Outbox{{Slot: 37, Pending: 1, Delivered: 0}, {Slot: 37, Pending: 1, Delivered: 0}}, 1},
+		{"changed view", VerdictBlocked, []Outbox{{Slot: 37, Pending: 1}, {Slot: 37, Delivered: 1, Definition: [32]byte{1}}}, 1},
 		{"unavailable", VerdictBlocked, []Outbox{{}}, 0},
-		{"lost", VerdictFail, []Outbox{{37, 0, 0}}, 0},
+		{"lost", VerdictFail, []Outbox{{Slot: 37, Pending: 0, Delivered: 0}}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			service := &recordingService{}

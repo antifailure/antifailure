@@ -11,9 +11,10 @@ import (
 // Outbox is one synthetic source event in the application copy. The slot
 // connects the queued work to its consumer and never enters shared output.
 type Outbox struct {
-	Slot      uint16
-	Pending   int64
-	Delivered int64
+	Slot       uint16
+	Pending    int64
+	Delivered  int64
+	Definition [sha256.Size]byte
 }
 
 // An outbox follows earlier writes on this copy. It cannot run as an
@@ -51,10 +52,13 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 		if step == 0 {
 			first = state
 		}
+		if state.Definition != first.Definition {
+			return finish(VerdictBlocked, "the PostgreSQL delivery view definition changed during inspection")
+		}
 		if state.Slot != first.Slot {
 			return finish(VerdictFail, "the source event changed during delivery")
 		}
-		evidence := fmt.Sprintf("direct PostgreSQL outbox event=%x pending=%d delivered=%d", sha256.Sum256([]byte(strconv.Itoa(int(state.Slot)))), state.Pending, state.Delivered)
+		evidence := fmt.Sprintf("direct PostgreSQL outbox event=%x pending=%d delivered=%d view=%x", sha256.Sum256([]byte(strconv.Itoa(int(state.Slot)))), state.Pending, state.Delivered, state.Definition)
 		if state.Delivered > 1 {
 			return finish(VerdictFail, evidence+", duplicate delivery")
 		}

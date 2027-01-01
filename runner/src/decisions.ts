@@ -178,9 +178,15 @@ export class DecisionPath {
     return this.#note(`screen ${fingerprint(JSON.stringify([route(page.url), page.title, page.text]))}`);
   }
 
-  choose(action: Action): boolean {
-    const target = action.kind === 'click' ? action.control.source
+  choose(action: Action, page?: Snapshot): boolean {
+    let target = action.kind === 'click' ? action.control.source
       : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
+    if (action.kind === 'click' && page?.submissions) {
+      const name = page.controls.find(label => action.control.test(label));
+      if (name && Object.hasOwn(page.submissions, name)) {
+        target = JSON.stringify([target, page.submissions[name]]);
+      }
+    }
     return this.#note(`${action.kind} ${action.reason ?? 'unknown'}${target ? ' ' + fingerprint(target) : ''}`);
   }
 }
