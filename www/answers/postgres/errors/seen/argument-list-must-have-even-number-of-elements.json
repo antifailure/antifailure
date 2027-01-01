@@ -1,0 +1,167 @@
+{
+ "hash": "f592790e1ff0deb6",
+ "ran": "2027-01-01",
+ "names": {
+  "22023": "invalid_parameter_value",
+  "2202E": "array_subscript_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  argument list must have even number of elements\nHINT:  The arguments of jsonb_build_object() must consist of alternating keys and values.",
+    "code": "22023",
+    "from": "jsonb_build_object, jsonb.c"
+   },
+   {
+    "out": "                  jsonb_build_object                  \n------------------------------------------------------\n {\"id\": 1, \"name\": \"Ada\", \"email\": \"ada@example.com\"}\n(1 row)"
+   },
+   {
+    "out": " jsonb_build_object \n--------------------\n {\"1\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "                     all_columns                      |      without_email       \n------------------------------------------------------+--------------------------\n {\"id\": 1, \"name\": \"Ada\", \"email\": \"ada@example.com\"} | {\"id\": 1, \"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "         to_jsonb         \n--------------------------\n {\"id\": 1, \"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "ERROR:  array must have even number of elements",
+    "code": "2202E",
+    "from": "jsonb_object, jsonb.c"
+   },
+   {
+    "out": "          jsonb_object          \n--------------------------------\n {\"size\": \"XL\", \"color\": \"red\"}\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  argument list must have even number of elements\nHINT:  The arguments of jsonb_build_object() must consist of alternating keys and values.",
+    "code": "22023",
+    "from": "jsonb_build_object_worker, jsonb.c"
+   },
+   {
+    "out": "                  jsonb_build_object                  \n------------------------------------------------------\n {\"id\": 1, \"name\": \"Ada\", \"email\": \"ada@example.com\"}\n(1 row)"
+   },
+   {
+    "out": " jsonb_build_object \n--------------------\n {\"1\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "                     all_columns                      |      without_email       \n------------------------------------------------------+--------------------------\n {\"id\": 1, \"name\": \"Ada\", \"email\": \"ada@example.com\"} | {\"id\": 1, \"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "         to_jsonb         \n--------------------------\n {\"id\": 1, \"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "ERROR:  array must have even number of elements",
+    "code": "2202E",
+    "from": "jsonb_object, jsonb.c"
+   },
+   {
+    "out": "          jsonb_object          \n--------------------------------\n {\"size\": \"XL\", \"color\": \"red\"}\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  argument list must have even number of elements\nHINT:  The arguments of jsonb_build_object() must consist of alternating keys and values.",
+    "code": "22023",
+    "from": "jsonb_build_object_worker, jsonb.c"
+   },
+   {
+    "out": "                  jsonb_build_object                  \n------------------------------------------------------\n {\"id\": 1, \"name\": \"Ada\", \"email\": \"ada@example.com\"}\n(1 row)"
+   },
+   {
+    "out": " jsonb_build_object \n--------------------\n {\"1\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "                     all_columns                      |      without_email       \n------------------------------------------------------+--------------------------\n {\"id\": 1, \"name\": \"Ada\", \"email\": \"ada@example.com\"} | {\"id\": 1, \"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "         to_jsonb         \n--------------------------\n {\"id\": 1, \"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "ERROR:  array must have even number of elements",
+    "code": "2202E",
+    "from": "jsonb_object, jsonb.c"
+   },
+   {
+    "out": "          jsonb_object          \n--------------------------------\n {\"size\": \"XL\", \"color\": \"red\"}\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  argument list must have even number of elements\nHINT:  The arguments of jsonb_build_object() must consist of alternating keys and values.",
+    "code": "22023",
+    "from": "jsonb_build_object_worker, jsonb.c"
+   },
+   {
+    "out": "                  jsonb_build_object                  \n------------------------------------------------------\n {\"id\": 1, \"name\": \"Ada\", \"email\": \"ada@example.com\"}\n(1 row)"
+   },
+   {
+    "out": " jsonb_build_object \n--------------------\n {\"1\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "                     all_columns                      |      without_email       \n------------------------------------------------------+--------------------------\n {\"id\": 1, \"name\": \"Ada\", \"email\": \"ada@example.com\"} | {\"id\": 1, \"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "         to_jsonb         \n--------------------------\n {\"id\": 1, \"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "ERROR:  array must have even number of elements",
+    "code": "2202E",
+    "from": "jsonb_object, jsonb.c"
+   },
+   {
+    "out": "          jsonb_object          \n--------------------------------\n {\"size\": \"XL\", \"color\": \"red\"}\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  argument list must have even number of elements\nHINT:  The arguments of jsonb_build_object() must consist of alternating keys and values.",
+    "code": "22023",
+    "from": "jsonb_build_object_worker, jsonb.c"
+   },
+   {
+    "out": "                  jsonb_build_object                  \n------------------------------------------------------\n {\"id\": 1, \"name\": \"Ada\", \"email\": \"ada@example.com\"}\n(1 row)"
+   },
+   {
+    "out": " jsonb_build_object \n--------------------\n {\"1\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "                     all_columns                      |      without_email       \n------------------------------------------------------+--------------------------\n {\"id\": 1, \"name\": \"Ada\", \"email\": \"ada@example.com\"} | {\"id\": 1, \"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "         to_jsonb         \n--------------------------\n {\"id\": 1, \"name\": \"Ada\"}\n(1 row)"
+   },
+   {
+    "out": "ERROR:  array must have even number of elements",
+    "code": "2202E",
+    "from": "jsonb_object, jsonb.c"
+   },
+   {
+    "out": "          jsonb_object          \n--------------------------------\n {\"size\": \"XL\", \"color\": \"red\"}\n(1 row)"
+   }
+  ]
+ }
+}

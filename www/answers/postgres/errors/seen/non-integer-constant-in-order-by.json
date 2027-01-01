@@ -1,0 +1,43 @@
+{
+ "hash": "f7c700cad4bd2e8b",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  non-integer constant in ORDER BY\nLINE 1: SELECT id, name FROM products ORDER BY 'name';\n                                               ^",
+    "code": "42601",
+    "from": "findTargetlistEntrySQL92, parse_clause.c"
+   },
+   {
+    "out": " id | name  \n----+-------\n  2 | Chair\n  3 | Desk\n  1 | Lamp\n(3 rows)"
+   },
+   {
+    "out": " id | name  \n----+-------\n  3 | Desk\n  1 | Lamp\n  2 | Chair\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  non-integer constant in GROUP BY\nLINE 1: ...name) AS letters, count(*) FROM products GROUP BY 'letters';\n                                                             ^",
+    "code": "42601",
+    "from": "findTargetlistEntrySQL92, parse_clause.c"
+   },
+   {
+    "out": " letters | count \n---------+-------\n       4 |     2\n       5 |     1\n(2 rows)"
+   },
+   {
+    "out": "PREPARE\n id | name  \n----+-------\n  3 | Desk\n  2 | Chair\n  1 | Lamp\n(3 rows)"
+   }
+  ]
+ }
+}

@@ -1,0 +1,45 @@
+{
+ "hash": "8951a58b3e53b952",
+ "ran": "2027-01-01",
+ "names": {
+  "22023": "invalid_parameter_value"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  cannot call jsonb_each on a non-object",
+    "code": "22023",
+    "from": "each_worker_jsonb, jsonfuncs.c"
+   },
+   {
+    "out": "  type  | count \n--------+-------\n array  |     1\n object |     1\n(2 rows)"
+   },
+   {
+    "out": " id | name \n----+------\n  1 | pen\n  2 | ink\n  2 | cap\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  cannot call jsonb_object_keys on an array",
+    "code": "22023",
+    "from": "jsonb_object_keys, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  cannot call populate_composite on an array",
+    "code": "22023",
+    "from": "JsValueToJsObject, jsonfuncs.c"
+   },
+   {
+    "out": " name | price \n------+-------\n ink  |     5\n cap  |     1\n(2 rows)"
+   }
+  ]
+ }
+}

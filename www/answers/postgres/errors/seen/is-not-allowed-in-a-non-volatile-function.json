@@ -1,0 +1,96 @@
+{
+ "hash": "dfc5e5cacfb4a2fc",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  UPDATE is not allowed in a non-volatile function\nCONTEXT:  SQL function \"view_page\" during startup",
+    "code": "0A000",
+    "from": "init_execution_state, functions.c"
+   },
+   {
+    "out": "ALTER FUNCTION\n view_page \n-----------\n         1\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION\n views | stable | volatile \n-------+--------+----------\n    50 |      1 |       50\n(1 row)\n\nUPDATE 1"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  UPDATE is not allowed in a non-volatile function\nCONTEXT:  SQL function \"view_page\" during startup",
+    "code": "0A000",
+    "from": "init_execution_state, functions.c"
+   },
+   {
+    "out": "ALTER FUNCTION\n view_page \n-----------\n         1\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION\n views | stable | volatile \n-------+--------+----------\n    50 |      1 |       50\n(1 row)\n\nUPDATE 1"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  UPDATE is not allowed in a non-volatile function\nCONTEXT:  SQL function \"view_page\" during startup",
+    "code": "0A000",
+    "from": "init_execution_state, functions.c"
+   },
+   {
+    "out": "ALTER FUNCTION\n view_page \n-----------\n         1\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION\n views | stable | volatile \n-------+--------+----------\n    50 |      1 |       50\n(1 row)\n\nUPDATE 1"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  UPDATE is not allowed in a non-volatile function\nCONTEXT:  SQL function \"view_page\" statement 1",
+    "code": "0A000",
+    "from": "init_execution_state, functions.c"
+   },
+   {
+    "out": "ALTER FUNCTION\n view_page \n-----------\n         1\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION\n views | stable | volatile \n-------+--------+----------\n    50 |      1 |       50\n(1 row)\n\nUPDATE 1"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  UPDATE is not allowed in a non-volatile function\nCONTEXT:  SQL function \"view_page\" statement 1",
+    "code": "0A000",
+    "from": "init_execution_state, functions.c"
+   },
+   {
+    "out": "ALTER FUNCTION\n view_page \n-----------\n         1\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION\n views | stable | volatile \n-------+--------+----------\n    50 |      1 |       50\n(1 row)\n\nUPDATE 1"
+   }
+  ]
+ }
+}

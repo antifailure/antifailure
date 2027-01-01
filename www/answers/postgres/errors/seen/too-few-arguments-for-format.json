@@ -1,0 +1,45 @@
+{
+ "hash": "a5958dc44ba65a9c",
+ "ran": "2027-01-01",
+ "names": {
+  "22023": "invalid_parameter_value"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "ERROR:  too few arguments for format()",
+    "code": "22023",
+    "from": "text_format, varlena.c"
+   },
+   {
+    "out": "                format                 \n---------------------------------------\n Dear Ada, your order 42 is on its way\n(1 row)"
+   },
+   {
+    "out": "ERROR:  unrecognized format() type specifier \"'\"\nHINT:  For a single \"%\" use \"%%\".",
+    "code": "22023",
+    "from": "text_format, varlena.c"
+   },
+   {
+    "out": "                 doubled                  |                 as_value                 \n------------------------------------------+------------------------------------------\n SELECT * FROM users WHERE name LIKE 'A%' | SELECT * FROM users WHERE name LIKE 'A%'\n(1 row)"
+   },
+   {
+    "out": "ERROR:  unrecognized format() type specifier \"d\"\nHINT:  For a single \"%\" use \"%%\".",
+    "code": "22023",
+    "from": "text_format, varlena.c"
+   },
+   {
+    "out": "  text  |  name   |   value   \n--------+---------+-----------\n 5 rows | \"Order\" | 'O''Hara'\n(1 row)"
+   },
+   {
+    "out": "               broken_name               |                good_name                \n-----------------------------------------+-----------------------------------------\n ALTER TABLE orders RENAME TO orders_old | ALTER TABLE orders RENAME TO orders_old\n(1 row)"
+   }
+  ]
+ }
+}

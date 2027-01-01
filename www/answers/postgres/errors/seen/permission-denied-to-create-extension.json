@@ -1,0 +1,43 @@
+{
+ "hash": "efff9ab9348c1249",
+ "ran": "2027-01-01",
+ "names": {
+  "42501": "insufficient_privilege"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE ROLE\nSET"
+   },
+   {
+    "out": "ERROR:  permission denied to create extension \"pageinspect\"\nHINT:  Must be superuser to create this extension.",
+    "code": "42501",
+    "from": "execute_extension_script, extension.c"
+   },
+   {
+    "out": "ERROR:  permission denied to create extension \"pg_trgm\"\nHINT:  Must have CREATE privilege on current database to create this extension.",
+    "code": "42501",
+    "from": "execute_extension_script, extension.c"
+   },
+   {
+    "out": "RESET\nGRANT\nSET\nCREATE EXTENSION"
+   },
+   {
+    "out": "        name        | superuser | trusted \n--------------------+-----------+---------\n citext             | t         | t\n pg_trgm            | t         | t\n pgcrypto           | t         | t\n uuid-ossp          | t         | t\n pageinspect        | t         | f\n pg_stat_statements | t         | f\n postgres_fdw       | t         | f\n(7 rows)"
+   },
+   {
+    "out": "NOTICE:  extension \"pg_trgm\" already exists, skipping\nCREATE EXTENSION"
+   },
+   {
+    "out": " length \n--------\n     36\n(1 row)"
+   }
+  ]
+ }
+}

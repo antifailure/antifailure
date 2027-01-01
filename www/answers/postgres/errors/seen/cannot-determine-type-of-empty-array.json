@@ -1,0 +1,43 @@
+{
+ "hash": "0bc1a2b2b45a2e4d",
+ "ran": "2027-01-01",
+ "names": {
+  "42P18": "indeterminate_datatype"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot determine type of empty array\nLINE 1: SELECT title FROM posts WHERE id = ANY (ARRAY[]);\n                                                ^\nHINT:  Explicitly cast to the desired type, for example ARRAY[]::integer[].",
+    "code": "42P18",
+    "from": "transformArrayExpr, parse_expr.c"
+   },
+   {
+    "out": " title \n-------\n(0 rows)"
+   },
+   {
+    "out": "ERROR:  cannot determine type of empty array\nLINE 1: UPDATE posts SET tags = ARRAY[] WHERE id = 1;\n                                ^\nHINT:  Explicitly cast to the desired type, for example ARRAY[]::integer[].",
+    "code": "42P18",
+    "from": "transformArrayExpr, parse_expr.c"
+   },
+   {
+    "out": " id | title | tags \n----+-------+------\n  1 | Hello | {}\n(1 row)\n\nUPDATE 1"
+   },
+   {
+    "out": "ALTER TABLE\n id | title | tags \n----+-------+------\n  2 | Again | {}\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " array_length | cardinality \n--------------+-------------\n              |           0\n(1 row)"
+   }
+  ]
+ }
+}

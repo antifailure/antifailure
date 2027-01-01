@@ -1,0 +1,43 @@
+{
+ "hash": "a0bdd031c21cbd6a",
+ "ran": "2027-01-01",
+ "names": {
+  "22004": "null_value_not_allowed",
+  "2202E": "array_subscript_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  cannot accumulate arrays of different dimensionality",
+    "code": "2202E",
+    "from": "accumArrayResultArr, arrayfuncs.c"
+   },
+   {
+    "out": "ERROR:  cannot accumulate empty arrays",
+    "code": "2202E",
+    "from": "accumArrayResultArr, arrayfuncs.c"
+   },
+   {
+    "out": "ERROR:  cannot accumulate null arrays",
+    "code": "22004",
+    "from": "accumArrayResultArr, arrayfuncs.c"
+   },
+   {
+    "out": "      all_tags       \n---------------------\n {news,sport,urgent}\n(1 row)"
+   },
+   {
+    "out": "                 jsonb_agg                 \n-------------------------------------------\n [[\"news\", \"urgent\"], [\"sport\"], [], null]\n(1 row)"
+   }
+  ]
+ }
+}

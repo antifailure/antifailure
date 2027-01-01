@@ -1,0 +1,43 @@
+{
+ "hash": "53a20a8bdae43411",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  DEFAULT is not allowed in this context\nLINE 1: ...INTO orders (id, status) VALUES ($1, coalesce($2, DEFAULT));\n                                                             ^",
+    "code": "42601",
+    "from": "transformExprRecurse, parse_expr.c"
+   },
+   {
+    "out": "INSERT 0 1\nINSERT 0 1\n id | status \n----+--------\n  1 | open\n  2 | open\n(2 rows)"
+   },
+   {
+    "out": "PREPARE\nINSERT 0 1"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER\n id | status \n----+--------\n  4 | open\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  DEFAULT is not allowed in this context\nLINE 1: INSERT INTO orders (id, status) SELECT 5, DEFAULT;\n                                                  ^",
+    "code": "42601",
+    "from": "transformExprRecurse, parse_expr.c"
+   },
+   {
+    "out": " id | status \n----+--------\n  5 | open\n(1 row)\n\nINSERT 0 1"
+   }
+  ]
+ }
+}

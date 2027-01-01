@@ -1,0 +1,51 @@
+{
+ "hash": "8695792e386dfaaf",
+ "ran": "2027-01-01",
+ "names": {
+  "55000": "object_not_in_prerequisite_state"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  column \"id\" of relation \"orders\" already has a default value",
+    "code": "55000",
+    "from": "ATExecAddIdentity, tablecmds.c"
+   },
+   {
+    "out": "BEGIN\nALTER TABLE\nDROP SEQUENCE\nALTER TABLE\n setval \n--------\n      3\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": " id \n----\n  4\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  column \"number\" of relation \"invoices\" must be declared NOT NULL before identity can be added",
+    "code": "55000",
+    "from": "ATExecAddIdentity, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  column \"number\" of relation \"invoices\" is already an identity column",
+    "code": "55000",
+    "from": "ATExecAddIdentity, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE"
+   }
+  ]
+ }
+}

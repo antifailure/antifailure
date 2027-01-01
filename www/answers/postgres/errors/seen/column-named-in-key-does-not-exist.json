@@ -1,0 +1,45 @@
+{
+ "hash": "72072e5b0c17a98e",
+ "ran": "2027-01-01",
+ "names": {
+  "42703": "undefined_column"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "ERROR:  column \"user_id\" named in key does not exist\nLINE 1: ... memberships (team_id integer, member_id integer, PRIMARY KE...\n                                                             ^",
+    "code": "42703",
+    "from": "transformIndexConstraint, parse_utilcmd.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  column \"userid\" named in key does not exist\nLINE 1: ...ATE TABLE sessions (\"userId\" integer, token text, UNIQUE (us...\n                                                             ^",
+    "code": "42703",
+    "from": "transformIndexConstraint, parse_utilcmd.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  column \"login\" named in key does not exist",
+    "code": "42703",
+    "from": "ComputeIndexAttrs, indexcmds.c"
+   },
+   {
+    "out": "ALTER TABLE"
+   }
+  ]
+ }
+}

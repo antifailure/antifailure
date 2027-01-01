@@ -1,0 +1,271 @@
+{
+ "hash": "f3069738472e37c2",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE VIEW\nCREATE ROLE\nGRANT"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a view or rule\nDETAIL:  rule _RETURN on view big_orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "ATExecAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": " view_name  \n------------\n big_orders\n(1 row)"
+   },
+   {
+    "out": "        pg_get_viewdef         \n-------------------------------\n  SELECT orders.id,           +\n     orders.total             +\n    FROM orders               +\n   WHERE (orders.total > 100);\n(1 row)\n\n  grantee  | privilege_type \n-----------+----------------\n reporting | SELECT\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nDROP VIEW\nALTER TABLE\nCREATE VIEW\nGRANT\nCOMMIT"
+   },
+   {
+    "out": "CREATE FUNCTION\nDROP VIEW\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used in a trigger definition\nDETAIL:  trigger total_changed on table orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "ATExecAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": "DROP TRIGGER\nCREATE POLICY"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used in a policy definition\nDETAIL:  policy not_free on table orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "ATExecAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": "DROP POLICY\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a generated column\nDETAIL:  Column \"total\" is used by generated column \"tax\".",
+    "code": "0A000",
+    "from": "ATExecAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a function or procedure\nDETAIL:  function sum_of_orders() depends on column \"total\"",
+    "code": "0A000",
+    "from": "ATExecAlterColumnType, tablecmds.c"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE VIEW\nCREATE ROLE\nGRANT"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a view or rule\nDETAIL:  rule _RETURN on view big_orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "ATExecAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": " view_name  \n------------\n big_orders\n(1 row)"
+   },
+   {
+    "out": "     pg_get_viewdef     \n------------------------\n  SELECT id,           +\n     total             +\n    FROM orders        +\n   WHERE (total > 100);\n(1 row)\n\n  grantee  | privilege_type \n-----------+----------------\n reporting | SELECT\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nDROP VIEW\nALTER TABLE\nCREATE VIEW\nGRANT\nCOMMIT"
+   },
+   {
+    "out": "CREATE FUNCTION\nDROP VIEW\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used in a trigger definition\nDETAIL:  trigger total_changed on table orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "ATExecAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": "DROP TRIGGER\nCREATE POLICY"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used in a policy definition\nDETAIL:  policy not_free on table orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "ATExecAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": "DROP POLICY\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a generated column\nDETAIL:  Column \"total\" is used by generated column \"tax\".",
+    "code": "0A000",
+    "from": "ATExecAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a function or procedure\nDETAIL:  function sum_of_orders() depends on column \"total\"",
+    "code": "0A000",
+    "from": "ATExecAlterColumnType, tablecmds.c"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE VIEW\nCREATE ROLE\nGRANT"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a view or rule\nDETAIL:  rule _RETURN on view big_orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": " view_name  \n------------\n big_orders\n(1 row)"
+   },
+   {
+    "out": "     pg_get_viewdef     \n------------------------\n  SELECT id,           +\n     total             +\n    FROM orders        +\n   WHERE (total > 100);\n(1 row)\n\n  grantee  | privilege_type \n-----------+----------------\n reporting | SELECT\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nDROP VIEW\nALTER TABLE\nCREATE VIEW\nGRANT\nCOMMIT"
+   },
+   {
+    "out": "CREATE FUNCTION\nDROP VIEW\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used in a trigger definition\nDETAIL:  trigger total_changed on table orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": "DROP TRIGGER\nCREATE POLICY"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used in a policy definition\nDETAIL:  policy not_free on table orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": "DROP POLICY\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a generated column\nDETAIL:  Column \"total\" is used by generated column \"tax\".",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a function or procedure\nDETAIL:  function sum_of_orders() depends on column \"total\"",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE VIEW\nCREATE ROLE\nGRANT"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a view or rule\nDETAIL:  rule _RETURN on view big_orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": " view_name  \n------------\n big_orders\n(1 row)"
+   },
+   {
+    "out": "     pg_get_viewdef     \n------------------------\n  SELECT id,           +\n     total             +\n    FROM orders        +\n   WHERE (total > 100);\n(1 row)\n\n  grantee  | privilege_type \n-----------+----------------\n reporting | SELECT\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nDROP VIEW\nALTER TABLE\nCREATE VIEW\nGRANT\nCOMMIT"
+   },
+   {
+    "out": "CREATE FUNCTION\nDROP VIEW\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used in a trigger definition\nDETAIL:  trigger total_changed on table orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": "DROP TRIGGER\nCREATE POLICY"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used in a policy definition\nDETAIL:  policy not_free on table orders depends on column \"total\"",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": "DROP POLICY\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a generated column\nDETAIL:  Column \"total\" is used by generated column \"tax\".",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a function or procedure\nDETAIL:  function sum_of_orders() depends on column \"total\"",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE VIEW\nCREATE ROLE\nGRANT"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a view or rule\nDETAIL:  rule _RETURN on view big_orders depends on column \"total\".",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": " view_name  \n------------\n big_orders\n(1 row)"
+   },
+   {
+    "out": "     pg_get_viewdef     \n------------------------\n  SELECT id,           +\n     total             +\n    FROM orders        +\n   WHERE (total > 100);\n(1 row)\n\n  grantee  | privilege_type \n-----------+----------------\n reporting | SELECT\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nDROP VIEW\nALTER TABLE\nCREATE VIEW\nGRANT\nCOMMIT"
+   },
+   {
+    "out": "CREATE FUNCTION\nDROP VIEW\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used in a trigger definition\nDETAIL:  trigger total_changed on table orders depends on column \"total\".",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": "DROP TRIGGER\nCREATE POLICY"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used in a policy definition\nDETAIL:  policy not_free on table orders depends on column \"total\".",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": "DROP POLICY\nALTER TABLE"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a generated column\nDETAIL:  Column \"total\" is used by generated column \"tax\".",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  cannot alter type of a column used by a function or procedure\nDETAIL:  function sum_of_orders() depends on column \"total\".",
+    "code": "0A000",
+    "from": "RememberAllDependentForRebuilding, tablecmds.c"
+   }
+  ]
+ }
+}

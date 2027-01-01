@@ -1,0 +1,45 @@
+{
+ "hash": "ef5f8133dd5ebbce",
+ "ran": "2027-01-01",
+ "names": {
+  "25001": "active_sql_transaction"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "BEGIN\nERROR:  CREATE INDEX CONCURRENTLY cannot run inside a transaction block",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "ROLLBACK\nCREATE INDEX"
+   },
+   {
+    "out": " ?column? \n----------\n        1\n(1 row)\n\nERROR:  DROP INDEX CONCURRENTLY cannot run inside a transaction block",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "DROP INDEX"
+   },
+   {
+    "out": "BEGIN\nERROR:  VACUUM cannot run inside a transaction block",
+    "code": "25001",
+    "from": "PreventInTransactionBlock, xact.c"
+   },
+   {
+    "out": "ROLLBACK"
+   }
+  ]
+ }
+}

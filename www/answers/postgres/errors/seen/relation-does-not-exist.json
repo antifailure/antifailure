@@ -1,0 +1,56 @@
+{
+ "hash": "78501b7b1efc87eb",
+ "ran": "2027-01-01",
+ "names": {
+  "42P01": "undefined_table"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE SCHEMA\nCREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": " schemaname | tablename \n------------+-----------\n public     | Customers\n shop       | orders\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  relation \"customers\" does not exist\nLINE 1: SELECT name FROM Customers;\n                         ^",
+    "code": "42P01",
+    "from": "parserOpenTable, parse_relation.c"
+   },
+   {
+    "out": " name \n------\n(0 rows)"
+   },
+   {
+    "out": "ERROR:  relation \"orders\" does not exist\nLINE 1: SELECT total FROM orders;\n                          ^",
+    "code": "42P01",
+    "from": "parserOpenTable, parse_relation.c"
+   },
+   {
+    "out": " total \n-------\n(0 rows)\n\nSET\n total \n-------\n(0 rows)"
+   },
+   {
+    "out": "ERROR:  relation \"counter\" does not exist\nLINE 1: ...ter AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM counter WH...\n                                                             ^\nDETAIL:  There is a WITH item named \"counter\", but it cannot be referenced from this part of the query.\nHINT:  Use WITH RECURSIVE, or re-order the WITH items to remove forward references.",
+    "code": "42P01",
+    "from": "parserOpenTable, parse_relation.c"
+   },
+   {
+    "out": " n \n---\n 1\n 2\n 3\n(3 rows)"
+   },
+   {
+    "out": "CREATE ROLE\nGRANT\nSET\nERROR:  relation \"orders\" does not exist\nLINE 1: SELECT total FROM orders;\n                          ^",
+    "code": "42P01",
+    "from": "parserOpenTable, parse_relation.c"
+   },
+   {
+    "out": "RESET\nGRANT\nSET\n total \n-------\n(0 rows)"
+   }
+  ]
+ }
+}

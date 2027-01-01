@@ -1,0 +1,38 @@
+{
+ "hash": "38c11cc35748d566",
+ "ran": "2027-01-01",
+ "names": {
+  "42804": "datatype_mismatch"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  default for column \"status\" cannot be cast automatically to type order_status",
+    "code": "42804",
+    "from": "ATExecAlterColumnType, tablecmds.c"
+   },
+   {
+    "out": " default_value \n---------------\n 'open'::text\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "INSERT 0 1\n id | status \n----+--------\n  1 | paid\n  2 | open\n  3 | open\n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE"
+   }
+  ]
+ }
+}

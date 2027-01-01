@@ -1,0 +1,45 @@
+{
+ "hash": "6a791cbc656656ac",
+ "ran": "2027-01-01",
+ "names": {
+  "42703": "undefined_column"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  column \"user_id\" referenced in foreign key constraint does not exist",
+    "code": "42703",
+    "from": "transformColumnNameList, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ERROR:  column \"user_id\" referenced in foreign key constraint does not exist",
+    "code": "42703",
+    "from": "transformColumnNameList, tablecmds.c"
+   },
+   {
+    "out": " table_name | column_name \n------------+-------------\n orders     | id\n orders     | customerId\n orders     | user_id\n users      | id\n users      | name\n(5 rows)"
+   },
+   {
+    "out": "ERROR:  column \"customerid\" referenced in foreign key constraint does not exist",
+    "code": "42703",
+    "from": "transformColumnNameList, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE"
+   }
+  ]
+ }
+}

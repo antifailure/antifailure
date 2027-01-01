@@ -1,0 +1,631 @@
+{
+ "sql": [
+  "",
+  "ALTER TABLE orders ADD COLUMN public_id uuid;",
+  "ALTER TABLE orders ALTER COLUMN public_id SET DEFAULT gen_random_uuid();",
+  "DO $$\nDECLARE\n  last integer := (SELECT max(id) FROM orders);\nBEGIN\n  FOR batch IN 1..last BY 10000 LOOP\n    UPDATE orders SET public_id = gen_random_uuid()\n    WHERE id >= batch AND id < batch + 10000 AND public_id IS NULL;\n    COMMIT;\n  END LOOP;\nEND $$;",
+  "ALTER TABLE orders ADD CONSTRAINT public_id_set CHECK (public_id IS NOT NULL) NOT VALID;",
+  "ALTER TABLE orders VALIDATE CONSTRAINT public_id_set;",
+  "ALTER TABLE orders ALTER COLUMN public_id SET NOT NULL;",
+  "ALTER TABLE orders DROP CONSTRAINT public_id_set;"
+ ],
+ "runs": [
+  {
+   "version": 15,
+   "rows": 10000000,
+   "full": "15.20",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 1,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 23784,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.803 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 24960,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.750 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 6770799256,
+     "ms": 125048.3,
+     "readMs": 8.3,
+     "writeMs": 155.3,
+     "output": "DO\nTime: 125048.262 ms (02:05.048)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 45080,
+     "ms": 0.9,
+     "readMs": 0.7,
+     "writeMs": 0.7,
+     "output": "ALTER TABLE\nTime: 0.896 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 51476016,
+     "ms": 2624.9,
+     "readMs": 0.5,
+     "writeMs": 5,
+     "output": "ALTER TABLE\nTime: 2624.946 ms (00:02.625)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 5216,
+     "ms": 0.4,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.404 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 432,
+     "ms": 0.7,
+     "readMs": 0.4,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.742 ms"
+    }
+   ]
+  },
+  {
+   "version": 16,
+   "rows": 10000000,
+   "full": "16.16",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 1,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 15456,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.828 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 16648,
+     "ms": 0.7,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.743 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 6770768120,
+     "ms": 125921.3,
+     "readMs": 11.5,
+     "writeMs": 142.6,
+     "output": "DO\nTime: 125921.255 ms (02:05.921)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 45136,
+     "ms": 0.7,
+     "readMs": 0.6,
+     "writeMs": 0.7,
+     "output": "ALTER TABLE\nTime: 0.734 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 51516048,
+     "ms": 2591.8,
+     "readMs": 0.5,
+     "writeMs": 4.8,
+     "output": "ALTER TABLE\nTime: 2591.790 ms (00:02.592)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 7240,
+     "ms": 0.4,
+     "readMs": 0.4,
+     "writeMs": 0.4,
+     "output": "ALTER TABLE\nTime: 0.399 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 432,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.803 ms"
+    }
+   ]
+  },
+  {
+   "version": 17,
+   "rows": 10000000,
+   "full": "17.12",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 1,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 34840,
+     "ms": 0.8,
+     "readMs": 0.4,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.787 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 34032,
+     "ms": 0.7,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.726 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 6774350240,
+     "ms": 126823.2,
+     "readMs": 9.5,
+     "writeMs": 177.2,
+     "output": "DO\nTime: 126823.244 ms (02:06.823)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 53928,
+     "ms": 0.8,
+     "readMs": 0.7,
+     "writeMs": 0.7,
+     "output": "ALTER TABLE\nTime: 0.843 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 51474472,
+     "ms": 2590.5,
+     "readMs": 0.5,
+     "writeMs": 4.9,
+     "output": "ALTER TABLE\nTime: 2590.546 ms (00:02.591)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 8296,
+     "ms": 0.4,
+     "readMs": 0.4,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.386 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 496,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.754 ms"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 1000000,
+   "full": "18.7",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 177782784,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 36040,
+     "ms": 0.9,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.914 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 38688,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.835 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 666691080,
+     "ms": 12316.5,
+     "readMs": 0.9,
+     "writeMs": 124.6,
+     "output": "DO\nTime: 12316.525 ms (00:12.317)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 30808,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.760 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 3300512,
+     "ms": 152.5,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 152.463 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 5864,
+     "ms": 0.5,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.508 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 456,
+     "ms": 0.7,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.632 ms"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 1000000,
+   "disk": true,
+   "full": "18.7",
+   "measured": "2027-01-01",
+   "machine": "4 of 16 cores of an Azure Standard_D16ps_v6, Premium SSD",
+   "tableBytes": 177782784,
+   "times": 3,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 36064,
+     "ms": 3.8,
+     "readMs": 3.2,
+     "writeMs": 3.8,
+     "output": "ALTER TABLE\nTime: 12.896 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 38664,
+     "ms": 3,
+     "readMs": 1.6,
+     "writeMs": 4.3,
+     "output": "ALTER TABLE\nTime: 2.960 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 666696904,
+     "ms": 13515.4,
+     "readMs": 1.6,
+     "writeMs": 103.8,
+     "output": "DO\nTime: 13515.376 ms (00:13.515)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 30808,
+     "ms": 4.1,
+     "readMs": 2.9,
+     "writeMs": 5.6,
+     "output": "ALTER TABLE\nTime: 3.809 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 3300192,
+     "ms": 146.4,
+     "readMs": 0.4,
+     "writeMs": 6.5,
+     "output": "ALTER TABLE\nTime: 146.361 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 5888,
+     "ms": 3.7,
+     "readMs": 2.8,
+     "writeMs": 3.6,
+     "output": "ALTER TABLE\nTime: 3.739 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 432,
+     "ms": 3.4,
+     "readMs": 2.6,
+     "writeMs": 3,
+     "output": "ALTER TABLE\nTime: 2.542 ms"
+    }
+   ]
+  },
+  {
+   "version": 18,
+   "rows": 10000000,
+   "full": "18.7",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 1,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 36040,
+     "ms": 0.9,
+     "readMs": 0.4,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.882 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 38688,
+     "ms": 0.9,
+     "readMs": 0.4,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.895 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 6794349032,
+     "ms": 127354.8,
+     "readMs": 11.3,
+     "writeMs": 141,
+     "output": "DO\nTime: 127354.813 ms (02:07.355)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 54408,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.768 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 1854075648,
+     "ms": 3230.4,
+     "readMs": 0.5,
+     "writeMs": 4.9,
+     "output": "ALTER TABLE\nTime: 3230.426 ms (00:03.230)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 12992,
+     "ms": 0.5,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.501 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 432,
+     "ms": 0.7,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.740 ms"
+    }
+   ]
+  },
+  {
+   "version": 19,
+   "rows": 10000000,
+   "full": "19.0",
+   "measured": "2026-12-31",
+   "machine": "Azure D16ps v6, 4 of 16 cores",
+   "tableBytes": 1780916224,
+   "times": 1,
+   "steps": [
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 44784,
+     "ms": 0.9,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.868 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 43320,
+     "ms": 0.8,
+     "readMs": 0.6,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.836 ms"
+    },
+    {
+     "locks": {
+      "orders": "RowExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 6794357176,
+     "ms": 122888.4,
+     "readMs": 9.5,
+     "writeMs": 180.5,
+     "output": "DO\nTime: 122888.369 ms (02:02.888)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 50016,
+     "ms": 0.7,
+     "readMs": 0.5,
+     "writeMs": 0.6,
+     "output": "ALTER TABLE\nTime: 0.661 ms"
+    },
+    {
+     "locks": {
+      "orders": "ShareUpdateExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 1856956632,
+     "ms": 2680.5,
+     "readMs": 0.5,
+     "writeMs": 4.9,
+     "output": "ALTER TABLE\nTime: 2680.549 ms (00:02.681)"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 14144,
+     "ms": 0.6,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.563 ms"
+    },
+    {
+     "locks": {
+      "orders": "AccessExclusiveLock"
+     },
+     "rewrites": false,
+     "logBytes": 432,
+     "ms": 0.8,
+     "readMs": 0.5,
+     "writeMs": 0.5,
+     "output": "ALTER TABLE\nTime: 0.824 ms"
+    }
+   ]
+  }
+ ]
+}

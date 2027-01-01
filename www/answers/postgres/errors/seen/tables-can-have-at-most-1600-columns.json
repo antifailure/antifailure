@@ -1,0 +1,38 @@
+{
+ "hash": "c08f23fc3cab1c5e",
+ "ran": "2027-01-01",
+ "names": {
+  "54011": "too_many_columns"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "DO\n id | total \n----+-------\n  1 |    20\n(1 row)"
+   },
+   {
+    "out": "ERROR:  tables can have at most 1600 columns",
+    "code": "54011",
+    "from": "ATExecAddColumn, tablecmds.c"
+   },
+   {
+    "out": " dropped | alive \n---------+-------\n    1598 |     2\n(1 row)"
+   },
+   {
+    "out": "VACUUM\n relnatts \n----------\n     1600\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nLOCK TABLE\nCREATE TABLE\nINSERT 0 1\nDROP TABLE\nALTER TABLE\nCOMMIT\nALTER TABLE"
+   }
+  ]
+ }
+}

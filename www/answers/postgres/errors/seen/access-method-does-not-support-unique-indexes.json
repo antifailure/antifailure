@@ -1,0 +1,48 @@
+{
+ "hash": "89cd2d3913e91bc1",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  access method \"hash\" does not support unique indexes",
+    "code": "0A000",
+    "from": "DefineIndex, indexcmds.c"
+   },
+   {
+    "out": "ERROR:  access method \"hash\" does not support multicolumn indexes",
+    "code": "0A000",
+    "from": "DefineIndex, indexcmds.c"
+   },
+   {
+    "out": "CREATE INDEX\nCREATE INDEX"
+   },
+   {
+    "out": "CREATE INDEX"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "ERROR:  access method \"gin\" does not support included columns",
+    "code": "0A000",
+    "from": "DefineIndex, indexcmds.c"
+   },
+   {
+    "out": " amname | can_be_unique | many_columns | include \n--------+---------------+--------------+---------\n brin   | f             | t            | f\n btree  | t             | t            | t\n gin    | f             | t            | f\n gist   | f             | t            | t\n hash   | f             | f            | f\n spgist | f             | f            | t\n(6 rows)"
+   }
+  ]
+ }
+}

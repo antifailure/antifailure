@@ -1,0 +1,145 @@
+{
+ "hash": "0749e0868ac872f8",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1000"
+   },
+   {
+    "out": "ERROR:  UNIQUE constraints cannot be marked NOT VALID",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "ERROR:  PRIMARY KEY constraints cannot be marked NOT VALID",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "CREATE INDEX\nALTER TABLE"
+   },
+   {
+    "out": "CREATE INDEX\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   null
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1000"
+   },
+   {
+    "out": "ERROR:  UNIQUE constraints cannot be marked NOT VALID",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "ERROR:  PRIMARY KEY constraints cannot be marked NOT VALID",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "CREATE INDEX\nALTER TABLE"
+   },
+   {
+    "out": "CREATE INDEX\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   null
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1000"
+   },
+   {
+    "out": "ERROR:  UNIQUE constraints cannot be marked NOT VALID",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "ERROR:  PRIMARY KEY constraints cannot be marked NOT VALID",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "CREATE INDEX\nALTER TABLE"
+   },
+   {
+    "out": "CREATE INDEX\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   null
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1000"
+   },
+   {
+    "out": "ERROR:  UNIQUE constraints cannot be marked NOT VALID\nLINE 1: ...ers ADD CONSTRAINT users_email_key UNIQUE (email) NOT VALID;\n                                                             ^",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "ERROR:  PRIMARY KEY constraints cannot be marked NOT VALID\nLINE 1: ALTER TABLE users ADD PRIMARY KEY (id) NOT VALID;\n                                               ^",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "CREATE INDEX\nALTER TABLE"
+   },
+   {
+    "out": "CREATE INDEX\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1000"
+   },
+   {
+    "out": "ERROR:  UNIQUE constraints cannot be marked NOT VALID\nLINE 1: ...ers ADD CONSTRAINT users_email_key UNIQUE (email) NOT VALID;\n                                                             ^",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "ERROR:  PRIMARY KEY constraints cannot be marked NOT VALID\nLINE 1: ALTER TABLE users ADD PRIMARY KEY (id) NOT VALID;\n                                               ^",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "CREATE INDEX\nALTER TABLE"
+   },
+   {
+    "out": "CREATE INDEX\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   }
+  ]
+ }
+}

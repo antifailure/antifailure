@@ -1,0 +1,161 @@
+{
+ "hash": "361bb2425ee646d5",
+ "ran": "2027-01-01",
+ "names": {
+  "42P16": "invalid_table_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE ROLE\nCREATE VIEW\nGRANT"
+   },
+   {
+    "out": "ERROR:  cannot drop columns from view",
+    "code": "42P16",
+    "from": "checkViewTupleDesc, view.c"
+   },
+   {
+    "out": "ERROR:  cannot change name of view column \"email\" to \"phone\"\nHINT:  Use ALTER VIEW ... RENAME COLUMN ... to change name of view column instead.",
+    "code": "42P16",
+    "from": "checkViewTupleDesc, view.c"
+   },
+   {
+    "out": "CREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot change data type of view column \"id\" from integer to bigint",
+    "code": "42P16",
+    "from": "checkViewTupleDesc, view.c"
+   },
+   {
+    "out": "BEGIN\nDROP VIEW\nCREATE VIEW\nGRANT\nCOMMIT"
+   },
+   {
+    "out": "ALTER VIEW"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE ROLE\nCREATE VIEW\nGRANT"
+   },
+   {
+    "out": "ERROR:  cannot drop columns from view",
+    "code": "42P16",
+    "from": "checkViewTupleDesc, view.c"
+   },
+   {
+    "out": "ERROR:  cannot change name of view column \"email\" to \"phone\"\nHINT:  Use ALTER VIEW ... RENAME COLUMN ... to change name of view column instead.",
+    "code": "42P16",
+    "from": "checkViewTupleDesc, view.c"
+   },
+   {
+    "out": "CREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot change data type of view column \"id\" from integer to bigint",
+    "code": "42P16",
+    "from": "checkViewTupleDesc, view.c"
+   },
+   {
+    "out": "BEGIN\nDROP VIEW\nCREATE VIEW\nGRANT\nCOMMIT"
+   },
+   {
+    "out": "ALTER VIEW"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE ROLE\nCREATE VIEW\nGRANT"
+   },
+   {
+    "out": "ERROR:  cannot drop columns from view",
+    "code": "42P16",
+    "from": "checkViewColumns, view.c"
+   },
+   {
+    "out": "ERROR:  cannot change name of view column \"email\" to \"phone\"\nHINT:  Use ALTER VIEW ... RENAME COLUMN ... to change name of view column instead.",
+    "code": "42P16",
+    "from": "checkViewColumns, view.c"
+   },
+   {
+    "out": "CREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot change data type of view column \"id\" from integer to bigint",
+    "code": "42P16",
+    "from": "checkViewColumns, view.c"
+   },
+   {
+    "out": "BEGIN\nDROP VIEW\nCREATE VIEW\nGRANT\nCOMMIT"
+   },
+   {
+    "out": "ALTER VIEW"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE ROLE\nCREATE VIEW\nGRANT"
+   },
+   {
+    "out": "ERROR:  cannot drop columns from view",
+    "code": "42P16",
+    "from": "checkViewColumns, view.c"
+   },
+   {
+    "out": "ERROR:  cannot change name of view column \"email\" to \"phone\"\nHINT:  Use ALTER VIEW ... RENAME COLUMN ... to change name of view column instead.",
+    "code": "42P16",
+    "from": "checkViewColumns, view.c"
+   },
+   {
+    "out": "CREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot change data type of view column \"id\" from integer to bigint",
+    "code": "42P16",
+    "from": "checkViewColumns, view.c"
+   },
+   {
+    "out": "BEGIN\nDROP VIEW\nCREATE VIEW\nGRANT\nCOMMIT"
+   },
+   {
+    "out": "ALTER VIEW"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE ROLE\nCREATE VIEW\nGRANT"
+   },
+   {
+    "out": "ERROR:  cannot drop columns from view",
+    "code": "42P16",
+    "from": "checkViewColumns, view.c"
+   },
+   {
+    "out": "ERROR:  cannot change name of view column \"email\" to \"phone\"\nHINT:  Use ALTER VIEW ... RENAME COLUMN ... to change name of view column instead.",
+    "code": "42P16",
+    "from": "checkViewColumns, view.c"
+   },
+   {
+    "out": "CREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot change data type of view column \"id\" from integer to bigint",
+    "code": "42P16",
+    "from": "checkViewColumns, view.c"
+   },
+   {
+    "out": "BEGIN\nDROP VIEW\nCREATE VIEW\nGRANT\nCOMMIT"
+   },
+   {
+    "out": "ALTER VIEW"
+   }
+  ]
+ }
+}

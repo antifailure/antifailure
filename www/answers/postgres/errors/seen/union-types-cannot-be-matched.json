@@ -1,0 +1,58 @@
+{
+ "hash": "1b5103d7c7f94b08",
+ "ran": "2027-01-01",
+ "names": {
+  "42804": "datatype_mismatch"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  UNION types text and integer cannot be matched\nLINE 3: SELECT id, name FROM teams;\n               ^",
+    "code": "42804",
+    "from": "select_common_type, parse_coerce.c"
+   },
+   {
+    "out": " name  | id \n-------+----\n Ada   |  1\n Tools |  7\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  UNION types date and integer cannot be matched\nLINE 3: SELECT name, size FROM teams;\n                     ^",
+    "code": "42804",
+    "from": "select_common_type, parse_coerce.c"
+   },
+   {
+    "out": " name  |  created   | size \n-------+------------+------\n Ada   | 2026-01-10 |     \n Tools |            |    4\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  UNION types text and integer cannot be matched\nLINE 1: ...LL AS size UNION ALL SELECT NULL UNION ALL SELECT size FROM ...\n                                                             ^",
+    "code": "42804",
+    "from": "select_common_type, parse_coerce.c"
+   },
+   {
+    "out": " size \n------\n     \n     \n    4\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  CASE types text and integer cannot be matched\nLINE 1: SELECT name, CASE WHEN size > 3 THEN size ELSE name END FROM...\n                                             ^",
+    "code": "42804",
+    "from": "select_common_type, parse_coerce.c"
+   },
+   {
+    "out": "ERROR:  COALESCE types integer and text cannot be matched\nLINE 1: SELECT coalesce(size, name) FROM teams;\n                              ^",
+    "code": "42804",
+    "from": "select_common_type, parse_coerce.c"
+   },
+   {
+    "out": " name  | size \n-------+------\n Tools | 4\n(1 row)"
+   }
+  ]
+ }
+}

@@ -1,0 +1,51 @@
+{
+ "hash": "15591d9739a7a77d",
+ "ran": "2027-01-01",
+ "names": {
+  "27000": "triggered_data_change_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  tuple to be updated was already modified by an operation triggered by the current command\nHINT:  Consider using an AFTER trigger instead of a BEFORE trigger to propagate changes to other rows.",
+    "code": "27000",
+    "from": "ExecUpdate, nodeModifyTable.c"
+   },
+   {
+    "out": "CREATE FUNCTION\nUPDATE 1\n id | length \n----+--------\n  1 |      5\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 2\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  tuple to be deleted was already modified by an operation triggered by the current command\nHINT:  Consider using an AFTER trigger instead of a BEFORE trigger to propagate changes to other rows.",
+    "code": "27000",
+    "from": "ExecDelete, nodeModifyTable.c"
+   },
+   {
+    "out": "CREATE FUNCTION\nDELETE 0\n id | name  | deleted \n----+-------+---------\n  1 | Ada   | t\n  2 | Grace | f\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1\nCREATE FUNCTION\nCREATE TRIGGER\nCREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "ERROR:  tuple to be deleted was already modified by an operation triggered by the current command\nHINT:  Consider using an AFTER trigger instead of a BEFORE trigger to propagate changes to other rows.",
+    "code": "27000",
+    "from": "ExecDelete, nodeModifyTable.c"
+   },
+   {
+    "out": "DROP TRIGGER\nCREATE TRIGGER\nDELETE 1\n count \n-------\n     0\n(1 row)"
+   }
+  ]
+ }
+}

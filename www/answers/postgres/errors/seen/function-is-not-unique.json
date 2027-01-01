@@ -1,0 +1,176 @@
+{
+ "hash": "c7d6e6b14ae8dac5",
+ "ran": "2027-01-01",
+ "names": {
+  "42725": "ambiguous_function"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function find_item(unknown) is not unique\nLINE 1: SELECT find_item('5');\n               ^\nHINT:  Could not choose a best candidate function. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " find_item | find_item \n-----------+-----------\n Lamp      | Lamp\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function greet(unknown) is not unique\nLINE 1: SELECT greet('Ada');\n               ^\nHINT:  Could not choose a best candidate function. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "DROP FUNCTION\n greet  \n--------\n Hi Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator is not unique: unknown + unknown\nLINE 1: SELECT '10' + '5';\n                    ^\nHINT:  Could not choose a best candidate operator. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " ?column? \n----------\n       15\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function find_item(unknown) is not unique\nLINE 1: SELECT find_item('5');\n               ^\nHINT:  Could not choose a best candidate function. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " find_item | find_item \n-----------+-----------\n Lamp      | Lamp\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function greet(unknown) is not unique\nLINE 1: SELECT greet('Ada');\n               ^\nHINT:  Could not choose a best candidate function. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "DROP FUNCTION\n greet  \n--------\n Hi Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator is not unique: unknown + unknown\nLINE 1: SELECT '10' + '5';\n                    ^\nHINT:  Could not choose a best candidate operator. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " ?column? \n----------\n       15\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function find_item(unknown) is not unique\nLINE 1: SELECT find_item('5');\n               ^\nHINT:  Could not choose a best candidate function. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " find_item | find_item \n-----------+-----------\n Lamp      | Lamp\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function greet(unknown) is not unique\nLINE 1: SELECT greet('Ada');\n               ^\nHINT:  Could not choose a best candidate function. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "DROP FUNCTION\n greet  \n--------\n Hi Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator is not unique: unknown + unknown\nLINE 1: SELECT '10' + '5';\n                    ^\nHINT:  Could not choose a best candidate operator. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " ?column? \n----------\n       15\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function find_item(unknown) is not unique\nLINE 1: SELECT find_item('5');\n               ^\nHINT:  Could not choose a best candidate function. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " find_item | find_item \n-----------+-----------\n Lamp      | Lamp\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function greet(unknown) is not unique\nLINE 1: SELECT greet('Ada');\n               ^\nHINT:  Could not choose a best candidate function. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "DROP FUNCTION\n greet  \n--------\n Hi Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator is not unique: unknown + unknown\nLINE 1: SELECT '10' + '5';\n                    ^\nHINT:  Could not choose a best candidate operator. You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " ?column? \n----------\n       15\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nCREATE FUNCTION\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function find_item(unknown) is not unique\nLINE 1: SELECT find_item('5');\n               ^\nDETAIL:  Could not choose a best candidate function.\nHINT:  You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " find_item | find_item \n-----------+-----------\n Lamp      | Lamp\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  function greet(unknown) is not unique\nLINE 1: SELECT greet('Ada');\n               ^\nDETAIL:  Could not choose a best candidate function.\nHINT:  You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": "DROP FUNCTION\n greet  \n--------\n Hi Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  operator is not unique: unknown + unknown\nLINE 1: SELECT '10' + '5';\n                    ^\nDETAIL:  Could not choose a best candidate operator.\nHINT:  You might need to add explicit type casts.",
+    "code": "42725",
+    "from": "op_error, parse_oper.c"
+   },
+   {
+    "out": " ?column? \n----------\n       15\n(1 row)"
+   }
+  ]
+ }
+}

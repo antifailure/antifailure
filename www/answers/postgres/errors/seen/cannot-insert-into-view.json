@@ -1,0 +1,161 @@
+{
+ "hash": "9bce3d03c5407f0a",
+ "ran": "2027-01-01",
+ "names": {
+  "55000": "object_not_in_prerequisite_state"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot update view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable updating the view, provide an INSTEAD OF UPDATE trigger or an unconditional ON UPDATE DO INSTEAD rule.",
+    "code": "55000",
+    "from": "rewriteTargetView, rewriteHandler.c"
+   },
+   {
+    "out": "ERROR:  cannot insert into view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable inserting into the view, provide an INSTEAD OF INSERT trigger or an unconditional ON INSERT DO INSTEAD rule.",
+    "code": "55000",
+    "from": "rewriteTargetView, rewriteHandler.c"
+   },
+   {
+    "out": "ERROR:  cannot delete from view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable deleting from the view, provide an INSTEAD OF DELETE trigger or an unconditional ON DELETE DO INSTEAD rule.",
+    "code": "55000",
+    "from": "rewriteTargetView, rewriteHandler.c"
+   },
+   {
+    "out": "UPDATE 1\n customer | total \n----------+-------\n Ada      |    70\n Grace    |    90\n(2 rows)"
+   },
+   {
+    "out": "CREATE VIEW\nUPDATE 1\n id | customer | total \n----+----------+-------\n  1 | Ada      |    40\n  3 | Grace H. |    90\n(2 rows)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER\nINSERT 0 1\n customer | total \n----------+-------\n Ada      |    70\n Alan     |    10\n Grace H. |    90\n(3 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot update view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable updating the view, provide an INSTEAD OF UPDATE trigger or an unconditional ON UPDATE DO INSTEAD rule.",
+    "code": "55000",
+    "from": "rewriteTargetView, rewriteHandler.c"
+   },
+   {
+    "out": "ERROR:  cannot insert into view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable inserting into the view, provide an INSTEAD OF INSERT trigger or an unconditional ON INSERT DO INSTEAD rule.",
+    "code": "55000",
+    "from": "rewriteTargetView, rewriteHandler.c"
+   },
+   {
+    "out": "ERROR:  cannot delete from view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable deleting from the view, provide an INSTEAD OF DELETE trigger or an unconditional ON DELETE DO INSTEAD rule.",
+    "code": "55000",
+    "from": "rewriteTargetView, rewriteHandler.c"
+   },
+   {
+    "out": "UPDATE 1\n customer | total \n----------+-------\n Ada      |    70\n Grace    |    90\n(2 rows)"
+   },
+   {
+    "out": "CREATE VIEW\nUPDATE 1\n id | customer | total \n----+----------+-------\n  1 | Ada      |    40\n  3 | Grace H. |    90\n(2 rows)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER\nINSERT 0 1\n customer | total \n----------+-------\n Ada      |    70\n Alan     |    10\n Grace H. |    90\n(3 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot update view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable updating the view, provide an INSTEAD OF UPDATE trigger or an unconditional ON UPDATE DO INSTEAD rule.",
+    "code": "55000",
+    "from": "error_view_not_updatable, rewriteHandler.c"
+   },
+   {
+    "out": "ERROR:  cannot insert into view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable inserting into the view, provide an INSTEAD OF INSERT trigger or an unconditional ON INSERT DO INSTEAD rule.",
+    "code": "55000",
+    "from": "error_view_not_updatable, rewriteHandler.c"
+   },
+   {
+    "out": "ERROR:  cannot delete from view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable deleting from the view, provide an INSTEAD OF DELETE trigger or an unconditional ON DELETE DO INSTEAD rule.",
+    "code": "55000",
+    "from": "error_view_not_updatable, rewriteHandler.c"
+   },
+   {
+    "out": "UPDATE 1\n customer | total \n----------+-------\n Ada      |    70\n Grace    |    90\n(2 rows)"
+   },
+   {
+    "out": "CREATE VIEW\nUPDATE 1\n id | customer | total \n----+----------+-------\n  1 | Ada      |    40\n  3 | Grace H. |    90\n(2 rows)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER\nINSERT 0 1\n customer | total \n----------+-------\n Ada      |    70\n Alan     |    10\n Grace H. |    90\n(3 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot update view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable updating the view, provide an INSTEAD OF UPDATE trigger or an unconditional ON UPDATE DO INSTEAD rule.",
+    "code": "55000",
+    "from": "error_view_not_updatable, rewriteHandler.c"
+   },
+   {
+    "out": "ERROR:  cannot insert into view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable inserting into the view, provide an INSTEAD OF INSERT trigger or an unconditional ON INSERT DO INSTEAD rule.",
+    "code": "55000",
+    "from": "error_view_not_updatable, rewriteHandler.c"
+   },
+   {
+    "out": "ERROR:  cannot delete from view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable deleting from the view, provide an INSTEAD OF DELETE trigger or an unconditional ON DELETE DO INSTEAD rule.",
+    "code": "55000",
+    "from": "error_view_not_updatable, rewriteHandler.c"
+   },
+   {
+    "out": "UPDATE 1\n customer | total \n----------+-------\n Ada      |    70\n Grace    |    90\n(2 rows)"
+   },
+   {
+    "out": "CREATE VIEW\nUPDATE 1\n id | customer | total \n----+----------+-------\n  1 | Ada      |    40\n  3 | Grace H. |    90\n(2 rows)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER\nINSERT 0 1\n customer | total \n----------+-------\n Ada      |    70\n Alan     |    10\n Grace H. |    90\n(3 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot update view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable updating the view, provide an INSTEAD OF UPDATE trigger or an unconditional ON UPDATE DO INSTEAD rule.",
+    "code": "55000",
+    "from": "error_view_not_updatable, rewriteHandler.c"
+   },
+   {
+    "out": "ERROR:  cannot insert into view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable inserting into the view, provide an INSTEAD OF INSERT trigger or an unconditional ON INSERT DO INSTEAD rule.",
+    "code": "55000",
+    "from": "error_view_not_updatable, rewriteHandler.c"
+   },
+   {
+    "out": "ERROR:  cannot delete from view \"order_totals\"\nDETAIL:  Views containing GROUP BY are not automatically updatable.\nHINT:  To enable deleting from the view, provide an INSTEAD OF DELETE trigger or an unconditional ON DELETE DO INSTEAD rule.",
+    "code": "55000",
+    "from": "error_view_not_updatable, rewriteHandler.c"
+   },
+   {
+    "out": "UPDATE 1\n customer | total \n----------+-------\n Ada      |    70\n Grace    |    90\n(2 rows)"
+   },
+   {
+    "out": "CREATE VIEW\nUPDATE 1\n id | customer | total \n----+----------+-------\n  1 | Ada      |    40\n  3 | Grace H. |    90\n(2 rows)"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER\nINSERT 0 1\n customer | total \n----------+-------\n Ada      |    70\n Alan     |    10\n Grace H. |    90\n(3 rows)"
+   }
+  ]
+ }
+}

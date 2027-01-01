@@ -121,6 +121,9 @@ export default function robots(): MetadataRoute.Robots {
       // the same origin, so its sitemap has to be advertised here too. One
       // origin, one robots.txt, and a crawler that reads it finds both apps.
       `${SITE_URL}/docs/sitemap-index.xml`,
+      // The pages under /answers are written after both builds, by
+      // answers/build.mjs, with a sitemap of their own.
+      `${SITE_URL}/answers/sitemap.xml`,
     ],
     host: SITE_URL,
   };

@@ -1,0 +1,49 @@
+{
+ "hash": "508ca9a85de2f628",
+ "ran": "2027-01-01",
+ "names": {
+  "42703": "undefined_column",
+  "42809": "wrong_object_type"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  column notation .color applied to type jsonb, which is not a composite type\nLINE 1: SELECT (settings).color FROM users;\n                ^",
+    "code": "42809",
+    "from": "unknown_attribute, parse_expr.c"
+   },
+   {
+    "out": " color | width \n-------+-------\n red   | 3\n(1 row)"
+   },
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  column \"town\" not found in data type address\nLINE 1: SELECT (place).town FROM shops;\n                ^",
+    "code": "42703",
+    "from": "unknown_attribute, parse_expr.c"
+   },
+   {
+    "out": "  city  \n--------\n London\n(1 row)"
+   },
+   {
+    "out": "ERROR:  could not identify column \"city\" in record data type\nLINE 1: SELECT (pair).city FROM (SELECT ROW ('Ada', 'London') AS pai...\n                ^",
+    "code": "42703",
+    "from": "unknown_attribute, parse_expr.c"
+   },
+   {
+    "out": "  city  \n--------\n London\n(1 row)"
+   }
+  ]
+ }
+}

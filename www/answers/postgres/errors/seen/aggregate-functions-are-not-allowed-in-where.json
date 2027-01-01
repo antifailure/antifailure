@@ -1,0 +1,51 @@
+{
+ "hash": "aac5cf3c5cf48b55",
+ "ran": "2027-01-01",
+ "names": {
+  "42803": "grouping_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  aggregate functions are not allowed in WHERE\nLINE 1: SELECT customer, sum(total) FROM orders WHERE sum(total) > 5...\n                                                      ^",
+    "code": "42803",
+    "from": "check_agglevels_and_constraints, parse_agg.c"
+   },
+   {
+    "out": " customer | sum \n----------+-----\n Ada      |  65\n Grace    |  90\n(2 rows)"
+   },
+   {
+    "out": " customer | sum \n----------+-----\n Grace    |  90\n(1 row)"
+   },
+   {
+    "out": "ERROR:  aggregate functions are not allowed in WHERE\nLINE 1: SELECT * FROM orders WHERE total = max(total);\n                                           ^",
+    "code": "42803",
+    "from": "check_agglevels_and_constraints, parse_agg.c"
+   },
+   {
+    "out": " id | customer | total \n----+----------+-------\n  3 | Grace    |    90\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  aggregate functions are not allowed in UPDATE\nLINE 1: UPDATE customers SET spent = sum(orders.total) FROM orders W...\n                                     ^",
+    "code": "42803",
+    "from": "check_agglevels_and_constraints, parse_agg.c"
+   },
+   {
+    "out": "UPDATE 2\n name  | spent \n-------+-------\n Ada   |    65\n Grace |    90\n(2 rows)"
+   }
+  ]
+ }
+}

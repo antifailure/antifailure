@@ -1,0 +1,35 @@
+{
+ "hash": "1daf1dcd7f8979f8",
+ "ran": "2027-01-01",
+ "names": {
+  "42809": "wrong_object_type"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  window function row_number requires an OVER clause\nLINE 1: SELECT row_number(), name FROM players ORDER BY points DESC;\n               ^",
+    "code": "42809",
+    "from": "ParseFuncOrColumn, parse_func.c"
+   },
+   {
+    "out": " place |  name   \n-------+---------\n     1 | Grace\n     2 | Alan\n     3 | Barbara\n     4 | Ada\n(4 rows)"
+   },
+   {
+    "out": " number |  name   \n--------+---------\n      2 | Grace\n      3 | Alan\n      4 | Barbara\n      1 | Ada\n(4 rows)"
+   },
+   {
+    "out": " team | place |  name   \n------+-------+---------\n blue |     1 | Alan\n blue |     1 | Barbara\n red  |     1 | Grace\n red  |     2 | Ada\n(4 rows)"
+   }
+  ]
+ }
+}

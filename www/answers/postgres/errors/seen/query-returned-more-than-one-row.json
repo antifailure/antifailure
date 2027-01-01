@@ -1,0 +1,51 @@
+{
+ "hash": "6a7778c5c59eeb48",
+ "ran": "2027-01-01",
+ "names": {
+  "P0003": "too_many_rows",
+  "P0002": "no_data_found"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  query returned more than one row\nHINT:  Make sure the query returns a single row, or use LIMIT 1.\nCONTEXT:  PL/pgSQL function id_of(text) line 4 at SQL statement",
+    "code": "P0003",
+    "from": "exec_stmt_execsql, pl_exec.c"
+   },
+   {
+    "out": "ERROR:  query returned no rows\nCONTEXT:  PL/pgSQL function id_of(text) line 4 at SQL statement",
+    "code": "P0002",
+    "from": "exec_stmt_execsql, pl_exec.c"
+   },
+   {
+    "out": "NOTICE:  took 1, there are 2\nDO"
+   },
+   {
+    "out": "ERROR:  query returned more than one row\nHINT:  Make sure the query returns a single row, or use LIMIT 1.\nCONTEXT:  PL/pgSQL function inline_code_block line 4 at SQL statement",
+    "code": "P0003",
+    "from": "exec_stmt_execsql, pl_exec.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n grace | nobody \n-------+--------\n     3 | t\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  query returned more than one row\nDETAIL:  parameters: wanted = 'Ada'\nHINT:  Make sure the query returns a single row, or use LIMIT 1.\nCONTEXT:  PL/pgSQL function id_of(text) line 5 at SQL statement",
+    "code": "P0003",
+    "from": "exec_stmt_execsql, pl_exec.c"
+   }
+  ]
+ }
+}

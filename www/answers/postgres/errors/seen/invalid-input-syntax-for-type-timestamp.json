@@ -1,0 +1,48 @@
+{
+ "hash": "21958b0b27d11c85",
+ "ran": "2027-01-01",
+ "names": {
+  "22007": "invalid_datetime_format"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "SET\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type timestamp with time zone: \"Invalid Date\"\nLINE 1: INSERT INTO orders VALUES (1, 'Invalid Date', NULL);\n                                      ^",
+    "code": "22007",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type date: \"\"\nLINE 1: INSERT INTO orders VALUES (1, NULL, '');\n                                            ^",
+    "code": "22007",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "INSERT 0 1\n id |       shipped_at       | due \n----+------------------------+-----\n  1 | 2026-03-01 14:30:00+00 | \n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type timestamp with time zone: \"Sun Mar 01 2026 14:30:00 GMT+0100 (Central European Standard Time)\"\nLINE 1: SELECT 'Sun Mar 01 2026 14:30:00 GMT+0100 (Central European ...\n               ^",
+    "code": "22007",
+    "from": "DateTimeParseError, datetime.c"
+   },
+   {
+    "out": "         wrong          |         meant          \n------------------------+------------------------\n 2026-03-05 18:30:00+00 | 2026-03-01 13:30:00+00\n(1 row)"
+   },
+   {
+    "out": "        seconds         |      milliseconds      \n------------------------+------------------------\n 2026-03-01 14:30:00+00 | 2026-03-01 14:30:00+00\n(1 row)"
+   },
+   {
+    "out": "       shipped_at       \n------------------------\n 2026-03-01 14:30:00+00\n(1 row)"
+   }
+  ]
+ }
+}

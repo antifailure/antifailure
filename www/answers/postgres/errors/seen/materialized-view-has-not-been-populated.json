@@ -1,0 +1,43 @@
+{
+ "hash": "739c637af05f796f",
+ "ran": "2027-01-01",
+ "names": {
+  "55000": "object_not_in_prerequisite_state"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nCREATE MATERIALIZED VIEW"
+   },
+   {
+    "out": "ERROR:  materialized view \"sales_by_day\" has not been populated\nHINT:  Use the REFRESH MATERIALIZED VIEW command.",
+    "code": "55000",
+    "from": "ExecOpenScanRelation, execUtils.c"
+   },
+   {
+    "out": "REFRESH MATERIALIZED VIEW\n    day     | total \n------------+-------\n 2026-03-01 |    12\n 2026-03-02 |     4\n(2 rows)"
+   },
+   {
+    "out": " matviewname  | ispopulated \n--------------+-------------\n sales_by_day | t\n(1 row)"
+   },
+   {
+    "out": "REFRESH MATERIALIZED VIEW"
+   },
+   {
+    "out": "ERROR:  materialized view \"sales_by_day\" has not been populated\nHINT:  Use the REFRESH MATERIALIZED VIEW command.",
+    "code": "55000",
+    "from": "ExecOpenScanRelation, execUtils.c"
+   },
+   {
+    "out": "REFRESH MATERIALIZED VIEW\nCREATE INDEX\nREFRESH MATERIALIZED VIEW"
+   }
+  ]
+ }
+}

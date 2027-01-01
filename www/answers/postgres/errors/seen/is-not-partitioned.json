@@ -1,0 +1,35 @@
+{
+ "hash": "5eab3e668088a89e",
+ "ran": "2027-01-01",
+ "names": {
+  "42P17": "invalid_object_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  \"orders\" is not partitioned",
+    "code": "42P17",
+    "from": "DefineRelation, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "BEGIN\nALTER TABLE\nCREATE TABLE\nALTER TABLE\nCREATE TABLE\nCOMMIT"
+   },
+   {
+    "out": "INSERT 0 1\n  partition  | count \n-------------+-------\n orders_old  |     2\n orders_2026 |     1\n(2 rows)"
+   }
+  ]
+ }
+}

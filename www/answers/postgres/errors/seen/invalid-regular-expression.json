@@ -1,0 +1,48 @@
+{
+ "hash": "0677c39377c6c3b3",
+ "ran": "2027-01-01",
+ "names": {
+  "2201B": "invalid_regular_expression"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  invalid regular expression: parentheses () not balanced",
+    "code": "2201B",
+    "from": "RE_compile_and_cache, regexp.c"
+   },
+   {
+    "out": "ERROR:  invalid regular expression: quantifier operand invalid",
+    "code": "2201B",
+    "from": "RE_compile_and_cache, regexp.c"
+   },
+   {
+    "out": "     title     \n---------------\n C++ developer\n(1 row)"
+   },
+   {
+    "out": "        title         \n----------------------\n Designer (part time)\n(1 row)"
+   },
+   {
+    "out": "     title     \n---------------\n C++ developer\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid regular expression: quantifier operand invalid",
+    "code": "2201B",
+    "from": "RE_compile_and_cache, regexp.c"
+   },
+   {
+    "out": " id \n----\n 42\n(1 row)"
+   }
+  ]
+ }
+}

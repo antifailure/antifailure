@@ -1,0 +1,35 @@
+{
+ "hash": "4db90faea201d037",
+ "ran": "2027-01-01",
+ "names": {
+  "42P17": "invalid_object_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3\nALTER TABLE\nCREATE ROLE\nGRANT"
+   },
+   {
+    "out": "CREATE POLICY"
+   },
+   {
+    "out": "SET\nERROR:  infinite recursion detected in policy for relation \"members\"",
+    "code": "42P17",
+    "from": "fireRIRrules, rewriteHandler.c"
+   },
+   {
+    "out": "RESET\nCREATE FUNCTION\nDROP POLICY\nCREATE POLICY\nSET\n team | login |  role  \n------+-------+--------\n    1 | ada   | admin\n    1 | grace | member\n(2 rows)"
+   },
+   {
+    "out": "RESET\n count \n-------\n     3\n(1 row)"
+   }
+  ]
+ }
+}

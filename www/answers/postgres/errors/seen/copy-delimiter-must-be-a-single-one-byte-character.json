@@ -1,0 +1,45 @@
+{
+ "hash": "256492673558cc4a",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  COPY delimiter must be a single one-byte character",
+    "code": "0A000",
+    "from": "ProcessCopyOptions, copy.c"
+   },
+   {
+    "out": " without_e | with_e \n-----------+--------\n         2 |      1\n(1 row)"
+   },
+   {
+    "out": "COPY 1\n sku | name | price \n-----+------+-------\n A1  | Lamp |   250\n(1 row)"
+   },
+   {
+    "out": "ERROR:  COPY delimiter must be a single one-byte character",
+    "code": "0A000",
+    "from": "ProcessCopyOptions, copy.c"
+   },
+   {
+    "out": "CREATE TABLE\nCOPY 2\nINSERT 0 2\n sku |     name     | price \n-----+--------------+-------\n A1  | Lamp         |   250\n A2  | Chair        |   120\n A3  | Shelf, small |   300\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  COPY delimiter must be a single one-byte character",
+    "code": "0A000",
+    "from": "ProcessCopyOptions, copy.c"
+   }
+  ]
+ }
+}

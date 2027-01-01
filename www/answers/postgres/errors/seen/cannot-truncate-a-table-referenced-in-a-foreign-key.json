@@ -1,0 +1,41 @@
+{
+ "hash": "b5e331a0434a4bb2",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  cannot truncate a table referenced in a foreign key constraint\nDETAIL:  Table \"orders\" references \"users\".\nHINT:  Truncate table \"orders\" at the same time, or use TRUNCATE ... CASCADE.",
+    "code": "0A000",
+    "from": "heap_truncate_check_FKs, heap.c"
+   },
+   {
+    "out": "TRUNCATE TABLE"
+   },
+   {
+    "out": "INSERT 0 1\nINSERT 0 2"
+   },
+   {
+    "out": "NOTICE:  truncate cascades to table \"orders\"\nTRUNCATE TABLE\n count \n-------\n     0\n(1 row)"
+   },
+   {
+    "out": "INSERT 0 2\nINSERT 0 1"
+   },
+   {
+    "out": "DELETE 1\n id | name \n----+------\n  1 | Ada\n(1 row)"
+   }
+  ]
+ }
+}

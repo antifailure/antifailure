@@ -179,6 +179,7 @@ gate-full: _reports
     run "the run page is not clipped"    just consolelayout
     run "the built docs carry their head" just docscheck
     run "the site's own claims"          just seo
+    run "the answers hold"               just answers
     run "prose stays readable"           just readability
     run "the examples still compile"     just examples
     run "gate matches CI"                just gatecheck
@@ -1312,6 +1313,12 @@ spell:
 vale:
     vale sync
     vale docs/src/content/docs examples README.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md
+
+# The pages under /answers, against the output that real servers gave. Needs
+# www/out, so run `npm run build` in www first. To record new output, run
+# www/answers/postgres/errors/run.mjs on a machine with Docker.
+answers:
+    node --test www/answers/*.test.mjs www/answers/postgres/*.test.mjs
 
 # Every link on the assembled site, including fragments.
 #

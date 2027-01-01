@@ -1,0 +1,161 @@
+{
+ "hash": "6ee4f7bfcd274c04",
+ "ran": "2027-01-01",
+ "names": {
+  "42P01": "undefined_table"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"orders\"\nLINE 1: SELECT orders.id FROM orders o WHERE o.customer_id = 1;\n               ^\nHINT:  Perhaps you meant to reference the table alias \"o\".",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"o\"\nLINE 3: JOIN products p ON p.id = o.product_id\n                                  ^\nHINT:  There is an entry for table \"o\", but it cannot be referenced from this part of the query.",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " id | name | title \n----+------+-------\n 10 | Ada  | Lamp\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"c\"\nLINE 2: ...ers c, (SELECT id FROM orders WHERE customer_id = c.id ORDER...\n                                                             ^\nHINT:  There is an entry for table \"c\", but it cannot be referenced from this part of the query.",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " name | id \n------+----\n Ada  | 10\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"orders\"\nLINE 1: SELECT orders.id FROM orders o WHERE o.customer_id = 1;\n               ^\nHINT:  Perhaps you meant to reference the table alias \"o\".",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"o\"\nLINE 3: JOIN products p ON p.id = o.product_id\n                                  ^\nDETAIL:  There is an entry for table \"o\", but it cannot be referenced from this part of the query.",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " id | name | title \n----+------+-------\n 10 | Ada  | Lamp\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"c\"\nLINE 2: ...ers c, (SELECT id FROM orders WHERE customer_id = c.id ORDER...\n                                                             ^\nDETAIL:  There is an entry for table \"c\", but it cannot be referenced from this part of the query.\nHINT:  To reference that table, you must mark this subquery with LATERAL.",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " name | id \n------+----\n Ada  | 10\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"orders\"\nLINE 1: SELECT orders.id FROM orders o WHERE o.customer_id = 1;\n               ^\nHINT:  Perhaps you meant to reference the table alias \"o\".",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"o\"\nLINE 3: JOIN products p ON p.id = o.product_id\n                                  ^\nDETAIL:  There is an entry for table \"o\", but it cannot be referenced from this part of the query.",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " id | name | title \n----+------+-------\n 10 | Ada  | Lamp\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"c\"\nLINE 2: ...ers c, (SELECT id FROM orders WHERE customer_id = c.id ORDER...\n                                                             ^\nDETAIL:  There is an entry for table \"c\", but it cannot be referenced from this part of the query.\nHINT:  To reference that table, you must mark this subquery with LATERAL.",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " name | id \n------+----\n Ada  | 10\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"orders\"\nLINE 1: SELECT orders.id FROM orders o WHERE o.customer_id = 1;\n               ^\nHINT:  Perhaps you meant to reference the table alias \"o\".",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"o\"\nLINE 3: JOIN products p ON p.id = o.product_id\n                                  ^\nDETAIL:  There is an entry for table \"o\", but it cannot be referenced from this part of the query.",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " id | name | title \n----+------+-------\n 10 | Ada  | Lamp\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"c\"\nLINE 2: ...ers c, (SELECT id FROM orders WHERE customer_id = c.id ORDER...\n                                                             ^\nDETAIL:  There is an entry for table \"c\", but it cannot be referenced from this part of the query.\nHINT:  To reference that table, you must mark this subquery with LATERAL.",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " name | id \n------+----\n Ada  | 10\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"orders\"\nLINE 1: SELECT orders.id FROM orders o WHERE o.customer_id = 1;\n               ^\nHINT:  Perhaps you meant to reference the table alias \"o\".",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " id \n----\n 10\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"o\"\nLINE 3: JOIN products p ON p.id = o.product_id\n                                  ^\nDETAIL:  There is an entry for table \"o\", but it cannot be referenced from this part of the query.",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " id | name | title \n----+------+-------\n 10 | Ada  | Lamp\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid reference to FROM-clause entry for table \"c\"\nLINE 2: ...ers c, (SELECT id FROM orders WHERE customer_id = c.id ORDER...\n                                                             ^\nDETAIL:  There is an entry for table \"c\", but it cannot be referenced from this part of the query.\nHINT:  To reference that table, you must mark this subquery with LATERAL.",
+    "code": "42P01",
+    "from": "errorMissingRTE, parse_relation.c"
+   },
+   {
+    "out": " name | id \n------+----\n Ada  | 10\n(1 row)"
+   }
+  ]
+ }
+}

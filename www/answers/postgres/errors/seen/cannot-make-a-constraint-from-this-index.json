@@ -1,0 +1,44 @@
+{
+ "hash": "9b45325aa3482c82",
+ "ran": "2027-01-01",
+ "names": {
+  "42809": "wrong_object_type"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2\nCREATE INDEX\nCREATE INDEX\nCREATE INDEX\nCREATE INDEX"
+   },
+   {
+    "out": "ERROR:  \"users_email_idx\" is not a unique index\nLINE 1: ALTER TABLE users ADD CONSTRAINT users_email_key UNIQUE USIN...\n                              ^\nDETAIL:  Cannot create a primary key or unique constraint using such an index.",
+    "code": "42809",
+    "from": "transformIndexConstraint, parse_utilcmd.c"
+   },
+   {
+    "out": "ERROR:  \"users_living_idx\" is a partial index\nLINE 1: ALTER TABLE users ADD CONSTRAINT users_email_key UNIQUE USIN...\n                              ^\nDETAIL:  Cannot create a primary key or unique constraint using such an index.",
+    "code": "42809",
+    "from": "transformIndexConstraint, parse_utilcmd.c"
+   },
+   {
+    "out": "ERROR:  index \"users_lower_idx\" contains expressions\nLINE 1: ALTER TABLE users ADD CONSTRAINT users_email_key UNIQUE USIN...\n                              ^\nDETAIL:  Cannot create a primary key or unique constraint using such an index.",
+    "code": "42809",
+    "from": "transformIndexConstraint, parse_utilcmd.c"
+   },
+   {
+    "out": "ERROR:  index \"users_desc_idx\" column number 1 does not have default sorting behavior\nLINE 1: ALTER TABLE users ADD CONSTRAINT users_email_key UNIQUE USIN...\n                              ^\nDETAIL:  Cannot create a primary key or unique constraint using such an index.",
+    "code": "42809",
+    "from": "transformIndexConstraint, parse_utilcmd.c"
+   },
+   {
+    "out": "CREATE INDEX\nNOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index \"users_email_new\" to \"users_email_key\"\nALTER TABLE"
+   }
+  ]
+ }
+}

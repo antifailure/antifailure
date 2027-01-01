@@ -1,0 +1,46 @@
+{
+ "hash": "62eb6d82cd5cad39",
+ "ran": "2027-01-01",
+ "names": {
+  "3F000": "invalid_schema_name"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "SET"
+   },
+   {
+    "out": "ERROR:  no schema has been selected to create in\nLINE 1: CREATE TABLE orders (id integer PRIMARY KEY);\n                     ^",
+    "code": "3F000",
+    "from": "RangeVarGetCreationNamespace, namespace.c"
+   },
+   {
+    "out": " search_path \n-------------\n shop\n(1 row)\n\n current_schemas \n-----------------\n {}\n(1 row)"
+   },
+   {
+    "out": "CREATE SCHEMA\nCREATE TABLE\n schemaname | tablename \n------------+-----------\n shop       | orders\n(1 row)"
+   },
+   {
+    "out": " set_config \n------------\n \n(1 row)"
+   },
+   {
+    "out": "ERROR:  no schema has been selected to create in\nLINE 1: CREATE TABLE customers (id integer PRIMARY KEY);\n                     ^",
+    "code": "3F000",
+    "from": "RangeVarGetCreationNamespace, namespace.c"
+   },
+   {
+    "out": "RESET\nCREATE TABLE"
+   },
+   {
+    "out": " setdatabase | setrole | setconfig \n-------------+---------+-----------\n(0 rows)"
+   }
+  ]
+ }
+}

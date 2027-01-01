@@ -1,0 +1,186 @@
+{
+ "hash": "7bb9b20d28992d0f",
+ "ran": "2027-01-01",
+ "names": {
+  "22023": "invalid_parameter_value"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "ERROR:  invalid value for parameter \"work_mem\": \"1 gb\"\nHINT:  Valid units for this parameter are \"B\", \"kB\", \"MB\", \"GB\", and \"TB\".",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET\n work_mem \n----------\n 1GB\n(1 row)"
+   },
+   {
+    "out": "ERROR:  32 kB is outside the valid range for parameter \"work_mem\" (64 .. 2147483647)",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET\n statement_timeout \n-------------------\n 5s\n(1 row)"
+   },
+   {
+    "out": "        name        | unit | min_val |  max_val   \n--------------------+------+---------+------------\n checkpoint_timeout | s    | 30      | 86400\n statement_timeout  | ms   | 0       | 2147483647\n work_mem           | kB   | 64      | 2147483647\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  invalid value for parameter \"default_transaction_isolation\": \"repeatable_read\"\nHINT:  Available values: serializable, repeatable read, read committed, read uncommitted.",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET"
+   },
+   {
+    "out": "ERROR:  parameter \"enable_seqscan\" requires a Boolean value",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   }
+  ],
+  "16": [
+   {
+    "out": "ERROR:  invalid value for parameter \"work_mem\": \"1 gb\"\nHINT:  Valid units for this parameter are \"B\", \"kB\", \"MB\", \"GB\", and \"TB\".",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET\n work_mem \n----------\n 1GB\n(1 row)"
+   },
+   {
+    "out": "ERROR:  32 kB is outside the valid range for parameter \"work_mem\" (64 .. 2147483647)",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET\n statement_timeout \n-------------------\n 5s\n(1 row)"
+   },
+   {
+    "out": "        name        | unit | min_val |  max_val   \n--------------------+------+---------+------------\n checkpoint_timeout | s    | 30      | 86400\n statement_timeout  | ms   | 0       | 2147483647\n work_mem           | kB   | 64      | 2147483647\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  invalid value for parameter \"default_transaction_isolation\": \"repeatable_read\"\nHINT:  Available values: serializable, repeatable read, read committed, read uncommitted.",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET"
+   },
+   {
+    "out": "ERROR:  parameter \"enable_seqscan\" requires a Boolean value",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   }
+  ],
+  "17": [
+   {
+    "out": "ERROR:  invalid value for parameter \"work_mem\": \"1 gb\"\nHINT:  Valid units for this parameter are \"B\", \"kB\", \"MB\", \"GB\", and \"TB\".",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET\n work_mem \n----------\n 1GB\n(1 row)"
+   },
+   {
+    "out": "ERROR:  32 kB is outside the valid range for parameter \"work_mem\" (64 kB .. 2147483647 kB)",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET\n statement_timeout \n-------------------\n 5s\n(1 row)"
+   },
+   {
+    "out": "        name        | unit | min_val |  max_val   \n--------------------+------+---------+------------\n checkpoint_timeout | s    | 30      | 86400\n statement_timeout  | ms   | 0       | 2147483647\n work_mem           | kB   | 64      | 2147483647\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  invalid value for parameter \"default_transaction_isolation\": \"repeatable_read\"\nHINT:  Available values: serializable, repeatable read, read committed, read uncommitted.",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET"
+   },
+   {
+    "out": "ERROR:  parameter \"enable_seqscan\" requires a Boolean value",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   }
+  ],
+  "18": [
+   {
+    "out": "ERROR:  invalid value for parameter \"work_mem\": \"1 gb\"\nHINT:  Valid units for this parameter are \"B\", \"kB\", \"MB\", \"GB\", and \"TB\".",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET\n work_mem \n----------\n 1GB\n(1 row)"
+   },
+   {
+    "out": "ERROR:  32 kB is outside the valid range for parameter \"work_mem\" (64 kB .. 2147483647 kB)",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET\n statement_timeout \n-------------------\n 5s\n(1 row)"
+   },
+   {
+    "out": "        name        | unit | min_val |  max_val   \n--------------------+------+---------+------------\n checkpoint_timeout | s    | 30      | 86400\n statement_timeout  | ms   | 0       | 2147483647\n work_mem           | kB   | 64      | 2147483647\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  invalid value for parameter \"default_transaction_isolation\": \"repeatable_read\"\nHINT:  Available values: serializable, repeatable read, read committed, read uncommitted.",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET"
+   },
+   {
+    "out": "ERROR:  parameter \"enable_seqscan\" requires a Boolean value",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   }
+  ],
+  "19": [
+   {
+    "out": "ERROR:  invalid value for parameter \"work_mem\": \"1 gb\"\nHINT:  Valid units for this parameter are \"B\", \"kB\", \"MB\", \"GB\", and \"TB\".",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET\n work_mem \n----------\n 1GB\n(1 row)"
+   },
+   {
+    "out": "ERROR:  32 kB is outside the valid range for parameter \"work_mem\" (64 kB .. 2147483647 kB)",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET\n statement_timeout \n-------------------\n 5s\n(1 row)"
+   },
+   {
+    "out": "        name        | unit | min_val |  max_val   \n--------------------+------+---------+------------\n checkpoint_timeout | s    | 30      | 86400\n statement_timeout  | ms   | 0       | 2147483647\n work_mem           | kB   | 64      | 2147483647\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  invalid value for parameter \"default_transaction_isolation\": \"repeatable_read\"\nHINT:  Available values: serializable, repeatable read, read committed, read uncommitted.",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   },
+   {
+    "out": "SET"
+   },
+   {
+    "out": "ERROR:  parameter \"enable_seqscan\" requires a Boolean value",
+    "code": "22023",
+    "from": "parse_and_validate_value, guc.c"
+   }
+  ]
+ }
+}

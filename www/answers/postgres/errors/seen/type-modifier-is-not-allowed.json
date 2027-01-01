@@ -1,0 +1,37 @@
+{
+ "hash": "8c73f04ee624083c",
+ "ran": "2027-01-01",
+ "names": {
+  "42601": "syntax_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "ERROR:  type modifier is not allowed for type \"text\"\nLINE 1: CREATE TABLE users (id integer PRIMARY KEY, name text(255));\n                                                         ^",
+    "code": "42601",
+    "from": "typenameTypeMod, parse_type.c"
+   },
+   {
+    "out": "ERROR:  type modifier is not allowed for type \"uuid\"\nLINE 1: CREATE TABLE users (id uuid(36) PRIMARY KEY, name text);\n                               ^",
+    "code": "42601",
+    "from": "typenameTypeMod, parse_type.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": " letters | digits |       seconds       \n---------+--------+---------------------\n abc     |  12.35 | 2026-01-10 09:00:00\n(1 row)"
+   }
+  ]
+ }
+}

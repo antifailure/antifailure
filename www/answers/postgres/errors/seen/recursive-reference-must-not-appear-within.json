@@ -1,0 +1,47 @@
+{
+ "hash": "f52e56ebbec8169a",
+ "ran": "2027-01-01",
+ "names": {
+  "42P19": "invalid_recursion"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  recursive reference to query \"tree\" must not appear within a subquery\nLINE 4: ...id, name FROM parts WHERE parent_id IN (SELECT id FROM tree)\n                                                                  ^",
+    "code": "42P19",
+    "from": "checkWellFormedRecursionWalker, parse_cte.c"
+   },
+   {
+    "out": " id | name  \n----+-------\n  1 | bike\n  2 | wheel\n  3 | tyre\n  4 | bell\n(4 rows)"
+   },
+   {
+    "out": "ERROR:  recursive reference to query \"tree\" must not appear within an outer join\nLINE 4:   SELECT p.id, p.name FROM parts p LEFT JOIN tree ON p.paren...\n                                                     ^",
+    "code": "42P19",
+    "from": "checkWellFormedRecursionWalker, parse_cte.c"
+   },
+   {
+    "out": "ERROR:  recursive reference to query \"tree\" must not appear more than once\nLINE 4: ...OM parts p JOIN tree a ON p.parent_id = a.id JOIN tree b ON ...\n                                                             ^",
+    "code": "42P19",
+    "from": "checkWellFormedRecursionWalker, parse_cte.c"
+   },
+   {
+    "out": "ERROR:  aggregate functions are not allowed in a recursive query's recursive term\nLINE 4:   SELECT p.id, max(tree.level) + 1 FROM parts p JOIN tree ON...\n                       ^",
+    "code": "42P19",
+    "from": "parseCheckAggregates, parse_agg.c"
+   },
+   {
+    "out": " depth | parts \n-------+-------\n     2 |     4\n(1 row)"
+   }
+  ]
+ }
+}

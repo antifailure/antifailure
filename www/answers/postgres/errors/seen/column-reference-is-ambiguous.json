@@ -1,0 +1,51 @@
+{
+ "hash": "a0b20a8fb2b22374",
+ "ran": "2027-01-01",
+ "names": {
+  "42702": "ambiguous_column"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  column reference \"id\" is ambiguous\nLINE 1: SELECT id, name FROM orders JOIN customers ON customers.id =...\n               ^",
+    "code": "42702",
+    "from": "scanRTEForColumn, parse_relation.c"
+   },
+   {
+    "out": " id | name \n----+------\n 10 | Ada\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  column reference \"count\" is ambiguous\nLINE 1: ...('/', 1) ON CONFLICT (page) DO UPDATE SET count = count + 1;\n                                                             ^",
+    "code": "42702",
+    "from": "colNameToVar, parse_relation.c"
+   },
+   {
+    "out": "INSERT 0 1\n page | count \n------+-------\n /    |     2\n(1 row)"
+   },
+   {
+    "out": "CREATE FUNCTION"
+   },
+   {
+    "out": "ERROR:  column reference \"id\" is ambiguous\nLINE 1: SELECT id, created_at FROM orders WHERE customer_id = custom...\n               ^\nDETAIL:  It could refer to either a PL/pgSQL variable or a table column.\nQUERY:  SELECT id, created_at FROM orders WHERE customer_id = customer\nCONTEXT:  PL/pgSQL function orders_of(integer) line 3 at RETURN QUERY",
+    "code": "42702",
+    "from": "plpgsql_post_column_ref, pl_comp.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n id | created_at \n----+------------\n 10 | 2026-01-10\n(1 row)"
+   }
+  ]
+ }
+}

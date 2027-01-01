@@ -1,0 +1,54 @@
+{
+ "hash": "d4283438a5b07242",
+ "ran": "2027-01-01",
+ "names": {
+  "2201E": "invalid_argument_for_logarithm",
+  "2201F": "invalid_argument_for_power_function"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  cannot take logarithm of zero",
+    "code": "2201E",
+    "from": "dlog1, float.c"
+   },
+   {
+    "out": " id | score \n----+-------\n  1 |  6.91\n  2 |      \n  3 |  3.91\n(3 rows)"
+   },
+   {
+    "out": " id | score \n----+-------\n  1 |  6.91\n  3 |  3.93\n  2 |  0.00\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  cannot take square root of a negative number",
+    "code": "2201F",
+    "from": "sqrt_var, numeric.c"
+   },
+   {
+    "out": "      by_hand      | built_in \n-------------------+----------\n 0.000000000000000 | t\n(1 row)"
+   },
+   {
+    "out": "ERROR:  zero raised to a negative power is undefined",
+    "code": "2201F",
+    "from": "dpow, float.c"
+   },
+   {
+    "out": "ERROR:  a negative number raised to a non-integer power yields a complex result",
+    "code": "2201F",
+    "from": "power_var, numeric.c"
+   },
+   {
+    "out": " cbrt \n------\n   -2\n(1 row)"
+   }
+  ]
+ }
+}
