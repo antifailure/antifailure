@@ -1254,7 +1254,7 @@ export class Session {
           // button instead of falling through to a heading with its name.
           const pending = pw.getByRole('button', { name: control });
           if (await pending.count() > 0) {
-            await pending.click({ timeout: 10_000, noWaitAfter: true });
+            await button.click({ timeout: 10_000, noWaitAfter: true });
             return;
           }
           // Falls back to anything with that accessible name, which covers the
