@@ -224,17 +224,15 @@ func decisionVerdict(run report.Run) string {
 		return run.Verdict()
 	}
 	for _, finding := range run.Findings {
-		if finding.Level == report.LevelFail && finding.Rule != ruleUnevaluated {
+		if finding.Level == report.LevelFail && finding.Rule != ruleUnevaluated && finding.Rule != ruleWorkflowsUnverified {
 			return report.VerdictFail
 		}
 	}
-	if rules, checks := run.Unevaluated(); rules+checks > 0 {
-		run.Findings = nil
-		if run.Verdict() != report.VerdictFail {
-			return report.VerdictBlocked
-		}
+	run.Findings = nil
+	if run.Verdict() == report.VerdictFail {
+		return report.VerdictFail
 	}
-	return report.VerdictFail
+	return report.VerdictBlocked
 }
 
 func decisionRecord(out *checked, attempts int) (decisionFile, error) {
