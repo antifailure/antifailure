@@ -18306,6 +18306,15 @@ the goal words appear. Each platform goal allows one input, even if the
 result falls short. If Pickup and Delivery both matter, give each its own
 goal and expectation. A matching replay covers only the choices tried.
 
+For two choices in one desktop or phone session, omit ` + "`" + `control` + "`" + ` and
+name the buttons in order, as in “Review basket then Finalize purchase.”
+Separate tasks start separate sessions. In a terminal, list the keys in
+one task. A runner that recognises Confirm may miss another unnamed
+choice. A receipt can already be visible before any action. A browser
+POST shows a request. A service check can read a file that records the
+order. A database rule checks the selected rows directly. Calls from a
+native app remain unobserved even when a separate check verifies a result.
+
 An advisory ` + "`" + `af explore` + "`" + ` command can exit zero with a blocked goal.
 Check each goal's result and whether it was reached. A plain ` + "`" + `af test` + "`" + `
 without decision flags needs a written task for a browser verdict.

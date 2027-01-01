@@ -18,7 +18,7 @@
 
 import { accessibleText } from './axsource.ts';
 import { judgeAll, DeterministicPlanner, freshIdentity, anchored, namedControls,
-  goalChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
+  goalChoice, nextPlatformChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
 import { stays, finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { readFile } from 'node:fs/promises';
@@ -292,9 +292,9 @@ async function runOneMobile(
       }
       if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
       const action = workflow.control ? goalChoice(approved, snapshot, history)
-        : choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
+        : nextPlatformChoice(workflow.description, snapshot, history) ?? (choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
         ? await planner.next(workflow, choices, history, true)
-        : await planner.next(workflow, choices, history);
+        : await planner.next(workflow, choices, history));
       // The opening screen can load before its controls. Wait before
       // recording an unavailable choice so replay observes the settled screen.
       if (!action || (action.kind === 'stuck' && action.missingControl)) {

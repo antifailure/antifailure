@@ -568,7 +568,27 @@ export function answerFor(workflow: Workflow, field: string): string | undefined
   return best;
 }
 
-/** anchored turns an accessible name into a pattern that matches it exactly. */
+/** Keep a written sequence of platform labels ahead of a stale receipt.
+ * Only enter the sequence after matching its first label exactly. */
+export function nextPlatformChoice(description: string, page: Snapshot, history: readonly Action[]): Action | undefined {
+  const labels = description.trim().replace(/\.$/, '').split(/\s+then\s+/i)
+    .map(part => part.replace(/^(?:press|click|tap)\s+/i, '').trim());
+  if (labels.length < 2 || labels.some(label => !label || /[.!?\n]/.test(label) ||
+    /^(?:see|check|expect|verify|wait for|make sure)\b/i.test(label))) return undefined;
+  const clicks = history.filter(action => action.kind === 'click');
+  if (!clicks.length && !page.controls.some(name => anchored(labels[0]!).test(name))) return undefined;
+  if (clicks.some((action, i) => !labels[i] || !action.control.test(labels[i]!))) return undefined;
+  const label = labels[clicks.length];
+  if (!label) return undefined;
+  const control = anchored(label);
+  if (!uniqueControl(page, control)) {
+    return { kind: 'stuck', reason: 'no-control', missingControl: true,
+      why: 'The next named control is missing or ambiguous.' };
+  }
+  return { kind: 'click', control, reason: 'named-control', why: 'Follow the next control named in the task.' };
+}
+
+
 /** Resolve a declared alternative on this launch. Never fall back to a
  *  generic submit action when the requested control is missing or ambiguous. */
 export function goalChoice(label: string, page: Snapshot, history: readonly Action[]): Action | undefined {
@@ -583,6 +603,7 @@ export function uniqueControl(page: Snapshot, control: RegExp): boolean {
     && page.controls.filter(name => control.test(name)).length === 1;
 }
 
+/** Turn an accessible name into a pattern that matches it exactly. */
 export function anchored(name: string): RegExp {
   return new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
 }

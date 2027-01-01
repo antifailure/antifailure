@@ -1109,3 +1109,19 @@ test('two enabled Pay controls block before input even with identical receipts',
   assert.ok((await visit(2, single.events)).different);
   assert.deepEqual((await visit(2, duplicate.events)).events, duplicate.events);
 });
+
+test('an early receipt cannot skip a second named desktop choice', async () => {
+  for (const present of [true, false]) {
+    const surface = scripted([
+      screen({ controls: ['Review basket'] }),
+      screen({ text: 'Order completed', controls: present ? ['Finalize purchase'] : [] }),
+      screen({ text: 'Order completed' }),
+    ]);
+    const [result] = await runDesktop({
+      app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface,
+      workflows: [{ name: 'order', description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'] }],
+    });
+    assert.deepEqual(surface.acted, present ? ['click ^Review basket$', 'click ^Finalize purchase$'] : ['click ^Review basket$']);
+    assert.equal(result!.outcome.verdict, present ? 'pass' : 'blocked');
+  }
+});

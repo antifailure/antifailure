@@ -184,7 +184,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		slices.ContainsFunc(m.TerminalWorkflows, func(w schema.TerminalWorkflow) bool { return w.Control != "" && slices.Contains(plan.Only, w.Name) }) {
 		source = strings.TrimSpace(source + " Each platform goal authorizes one input. Other visible choices remain outside that goal.")
 	}
-	source = strings.TrimSpace(source + replayCoverage(out))
+	source = strings.TrimSpace(source + " " + desktopBuildNote(m, out.Test) + replayCoverage(out))
 	if e.Out.Format == FormatJSON {
 		summary := map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}
 		if difference != "" {
@@ -368,6 +368,19 @@ func commandRecord(out *checked, attempts int) (decisionFile, error) {
 		f.Checks = append(f.Checks, fmt.Sprintf("%s %s %d", id, c.Verdict, c.ExitCode))
 	}
 	return f, nil
+}
+
+func desktopBuildNote(m *schema.Manifest, r *env.TestReport) string {
+	if r != nil {
+		for _, w := range m.Workflows {
+			if w.Surface == schema.SurfaceDesktop && slices.ContainsFunc(r.Results, func(result env.WorkflowResult) bool {
+				return result.Workflow == w.Name
+			}) {
+				return "Desktop tasks use the configured host app. Separate copies can share its build and local files."
+			}
+		}
+	}
+	return ""
 }
 
 // Native clients do not route their traffic through the service proxy. Keep

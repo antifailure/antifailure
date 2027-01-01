@@ -1252,6 +1252,9 @@ func runPhases(
 		withCounts = run.Egress.BrowserUnwatched
 	}
 	run.Notes = browserNotes(run.Notes, o.BrowserNotes(), withCounts)
+	if note := desktopBuildNote(m, out.Test); note != "" {
+		run.Notes = append(run.Notes, note)
+	}
 
 	finish()
 	return out
