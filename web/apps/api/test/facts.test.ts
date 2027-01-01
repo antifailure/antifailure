@@ -60,6 +60,20 @@ test('unknown data stays unknown and summaries are bounded', () => {
   }
 })
 
+test('warnings cannot crowd a failed check out of what broke', () => {
+  for (const length of [199, 200]) {
+    const facts = factsOf({
+      Findings: Array.from({ length }, (_, i) => ({ Title: 'Warning ' + i, Level: 'warn' })),
+      Checks: [{ Name: 'Unit', Verdict: 'fail' }],
+    })
+    assert.equal(facts.ran[0]?.result, 'fail')
+    assert.equal(facts.broke[0]?.title, 'Unit')
+    assert.equal(facts.broke.length, 200)
+    assert.equal(facts.broke.at(-1)?.title, 'Warning 198')
+    assert.equal(facts.cut, length === 200)
+  }
+})
+
 test('a rehearsal or an inspection can finish without passing', () => {
   const facts = factsOf({
     Migration: { Tool: 'SQL', Pending: 1 }, InterfaceInspected: true,

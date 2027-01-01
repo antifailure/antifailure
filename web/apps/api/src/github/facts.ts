@@ -64,6 +64,7 @@ export function factsOf(report: unknown) {
   const run = object(report) ?? {}
   const ran: { kind: Kind; name: string; result: Result }[] = []
   const broke: { rule: string; title: string; level: 'fail' | 'warn'; count: number }[] = []
+  const warnings: typeof broke = []
   const older: { title: string; count: number }[] = []
   const notChecked: { what: string; reason: string }[] = []
   let cut = false
@@ -207,7 +208,7 @@ export function factsOf(report: unknown) {
     }
     if (kind && (item.Level === 'fail' || rule === 'migration_failed')) failed.add(kind)
     if (item.Level === 'fail' || item.Level === 'warn') {
-      add(broke, { rule, title, level: item.Level, count: count(item.Count) ?? 1 })
+      add(item.Level === 'fail' ? broke : warnings, { rule, title, level: item.Level, count: count(item.Count) ?? 1 })
     } else if (item.Level !== 'ignore') cut = true
   }
 
@@ -326,7 +327,7 @@ export function factsOf(report: unknown) {
   }
   if (!notChecked.length && answer === 'could_not_tell') gap('Run', 'The run could not give a definite answer.')
 
-  broke.sort((a, b) => Number(a.level === 'warn') - Number(b.level === 'warn'))
+  for (const warning of warnings) add(broke, warning)
   return {
     answer: run.conclusion == null ? null : answer === 'ready' || answer === 'not_ready' ? answer : 'could_not_tell',
     data, ran, broke, older, notChecked, cut,
