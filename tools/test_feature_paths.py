@@ -53,6 +53,7 @@ class FeaturePaths(unittest.TestCase):
                          "--attempts", "1", "-o", "json", *flags)
                 self.assertEqual(run.returncode, 0 if mode == "online" else 8,
                                  run.stderr + run.stdout)
+
                 def read_logs():
                     logs = af("logs", "web", "--tail", "1000")
                     self.assertEqual(logs.returncode, 0, logs.stderr)
@@ -83,9 +84,10 @@ class FeaturePaths(unittest.TestCase):
             # A second read diagnoses late logs, never replaces the first observation.
             time.sleep(1)
             later = bool(re.search(pattern, read_logs()))
-            self.fail(f"{task['workflow']} {task['outcome']['verdict']}: expected GET {path} "
+            self.fail(f"{task['workflow']} {task['outcome']}: expected GET {path} "
                       f"({status}); browser request={browser}, service log={logged}, "
-                      f"service log after 1s={later}; requests={task.get('requests')}")
+                      f"service log after 1s={later}; requests={task.get('requests')}; "
+                      f"failed={task.get('evidence', {}).get('failed')}")
 
     def verify(self, report, scope, mode, logs):
         self.assertEqual(report["scope"], scope)
