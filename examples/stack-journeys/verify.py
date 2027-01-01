@@ -64,9 +64,7 @@ def verify(args):
     binary_hash = digest(binary)
     args.output.mkdir(parents=True, exist_ok=True)
     for feature in FAULTS:
-        modes = ["working", "broken", "recovered"]
-        if feature == "profile":
-            modes.append("blind")
+        modes = ["working", "broken", "recovered", "blind"]
         baseline = None
         for mode in modes:
             file = args.output / f"{feature}-{mode}.json"
@@ -77,7 +75,8 @@ def verify(args):
                     raise FileNotFoundError(file)
                 trace, metrics = run(binary, feature, mode)
                 expected = {"blind": "blocked", "broken": "fail"}.get(mode, "pass")
-                if trace["verdict"] != expected or not trace["decisions"]:
+                expected_exit = {"pass": 0, "fail": 8, "blocked": 9}[expected]
+                if trace["verdict"] != expected or trace["exit"] != expected_exit or not trace["decisions"]:
                     raise ValueError((feature, mode, trace))
                 record = dict(engine=binary_hash, trace=trace, metrics=[metrics])
             if mode == "working":

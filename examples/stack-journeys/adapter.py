@@ -35,7 +35,7 @@ def post(port, timeout=3):
         conn.close()
 
 
-def gateway(db, path):
+def gateway(db, path, config):
     with open("gateway.auto.tfvars.json") as source:
         milliseconds = json.load(source)["timeout_ms"]
     if type(milliseconds) is not int or not 1 <= milliseconds <= 2000:
@@ -102,6 +102,9 @@ def gateway(db, path):
                 status = post(port)
                 yield state("accepted" if status == 201 else "timeout", offers=["inspect-worker"])
             elif action == "inspect-worker":
+                if not config["observable"]:
+                    yield state("unavailable", verdict="blocked")
+                    return
                 db.execute("create table receipts(id integer)")
                 db.execute("insert into receipts select id from events")
                 count = db.execute("select count(*) from receipts").fetchone()[0]
@@ -116,6 +119,9 @@ def queue(db, path, config):
     yield state("synthetic", "pending", offers=["deliver"], pending=len(pending), tick=0)
     for action in path:
         if action == "inspect-order":
+            if not config["observable"]:
+                yield state("unavailable", verdict="blocked")
+                return
             rows = db.execute("select event from processed order by rowid").fetchall()
             ok = rows == [(1,), (2,)] and downstream == [1, 2] and not pending
             yield state("ordered" if ok else "duplicate", tick=clock, pending=len(pending), verdict="pass" if ok else "fail")
@@ -166,6 +172,9 @@ def appointment(db, path, config):
     yield state("synthetic", "ready", offers=actors)
     for action in path:
         if action == "inspect-views":
+            if not config["observable"]:
+                yield state("unavailable", verdict="blocked")
+                return
             owners = db.execute("select owner from bookings").fetchall()
             ok = owners == [(path[0],)] and replies == {path[0]: "reserved", path[1]: "rejected"}
             yield state("consistent" if ok else "inconsistent", verdict="pass" if ok else "fail")
@@ -204,6 +213,9 @@ def bank(db, path, config):
             outstanding.clear()
             yield state("recovered", offers=["inspect-payment"], tick=2, pending=len(outstanding))
         elif action == "inspect-payment":
+            if not config["observable"]:
+                yield state("unavailable", verdict="blocked")
+                return
             paid = db.execute("select paid from orders").fetchall()
             ok = paid == [(1,)] and payments == notifications == [1] and not outstanding
             yield state("paid", "notified", "single" if ok else "duplicate", tick=2, pending=len(outstanding),
@@ -215,11 +227,9 @@ if __name__ == "__main__":
     if marker != "--af-journey-v1":
         raise ValueError("expected a journey")
     with sqlite3.connect(":memory:", check_same_thread=False) as copy:
-        if scenario == "gateway":
-            trace = gateway(copy, prefix)
-        else:
-            with open("settings.json") as source:
-                settings = json.load(source)
-            app = {"queue": queue, "profile": profile, "appointment": appointment, "bank": bank}
-            trace = app[scenario](copy, prefix, settings)
+        with open("settings.json") as source:
+            settings = json.load(source)
+        app = {"gateway": gateway, "queue": queue, "profile": profile,
+               "appointment": appointment, "bank": bank}
+        trace = app[scenario](copy, prefix, settings)
         print(json.dumps(list(trace)))

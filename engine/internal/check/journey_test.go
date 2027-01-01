@@ -53,6 +53,7 @@ func TestGatewayJourney(t *testing.T) {
 	app, err := os.ReadFile("../../../examples/stack-journeys/adapter.py")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter.py"), app, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "settings.json"), []byte(`{"observable":true}`), 0600))
 	r := Runner{Root: root}
 	s := Spec{Name: "orders", Command: "python3", Args: []string{"adapter.py", "gateway", "--af-journey-v1"}, Timeout: time.Minute}
 	for _, timeout := range []string{"1000", "15", "80", "1000"} {
