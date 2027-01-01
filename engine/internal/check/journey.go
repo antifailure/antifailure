@@ -212,7 +212,11 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 		res.Timeline = append(res.Timeline, Step{"Stop branch", reason})
 	}
 	for len(frontier) > 0 {
-		if started >= maxPrefixes || started+resumed >= maxJourneyPrefixes || ctx.Err() != nil {
+		if started+resumed >= maxJourneyPrefixes {
+			gap(fmt.Sprintf("hard limit of %d prefixes left %d branches unexplored. Split this check into smaller journeys", maxJourneyPrefixes, len(frontier)))
+			break
+		}
+		if started >= maxPrefixes || ctx.Err() != nil {
 			gap(fmt.Sprintf("budget or cancellation left %d branches unexplored", len(frontier)))
 			break
 		}

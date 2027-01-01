@@ -249,3 +249,24 @@ esac`
 	require.Equal(t, 73, strings.Count(string(calls), "call\n"))
 	require.NoFileExists(t, entryPath(filepath.Join(r.CacheDir, "journey-v1"), s.Name))
 }
+
+func TestJourneyHardLimitDoesNotRepeatLastCall(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "input"), []byte("v1"), 0600))
+	r := Runner{Root: root, CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
+	s := Spec{Name: "limit", Command: "unused", Args: []string{"--af-journey-v1"}, Inputs: []string{"input"}, Timeout: time.Minute}
+	files, err := inputFiles(root, s.Inputs)
+	require.NoError(t, err)
+	c := r.checkpoint(s, files)
+	var path []string
+	o := observation{Facts: []string{"ready"}, Offers: []string{"wait"}}
+	for i := 0; i < maxJourneyPrefixes-1; i++ {
+		c.saved = append(c.saved, savedPrefix{Path: path, Result: o})
+		path = append(path, "wait")
+	}
+	c.save(len(c.saved), path, o)
+	got := r.Run(t.Context(), []Spec{s})[0]
+	require.Equal(t, VerdictBlocked, got.Verdict)
+	require.Contains(t, got.Detail, "hard limit")
+	require.Contains(t, got.Timeline[len(got.Timeline)-1].Why, ", 0 started,")
+}
