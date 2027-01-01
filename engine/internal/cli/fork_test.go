@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -338,7 +341,7 @@ func TestForkGate_NeverRefusesAForksPullRequest(t *testing.T) {
 	require.Equal(t, 6, code, "a policy denial is exit 6")
 	require.Contains(t, said, "AF-GH-003")
 	require.Contains(t, said, "stranger/shop")
-	require.NotContains(t, said, "Bringing up",
+	require.NotContains(t, said, "Starting ",
 		"the refusal has to happen before an environment is named, "+
 			"which is the whole difference between this and printing the policy")
 }
@@ -500,7 +503,7 @@ func runCIReport(t *testing.T, dir string, env map[string]string) (int, string, 
 	require.NoError(t, err, "the control plane hears about a refused run from this file")
 	var run report.Run
 	require.NoError(t, json.Unmarshal(encoded, &run))
-	require.NotContains(t, stdout.String()+stderr.String(), "Bringing up")
+	require.NotContains(t, stdout.String()+stderr.String(), "Starting ")
 	return code, strings.Join(strings.Fields(string(body)), " "), run
 }
 
@@ -597,7 +600,8 @@ func TestForkGate_CoversEveryCommandThatTouchesAnEnvironment(t *testing.T) {
 	dir := forkRepo(t, "never", "never")
 	env := prEnv(forkEvent(t, dir, "stranger/shop"))
 
-	for _, args := range [][]string{{"up"}, {"test"}, {"load", "run"}, {"load", "smoke"}} {
+	for _, args := range [][]string{{"up"}, {"test"}, {"load", "run"}, {"load", "smoke"},
+		{"workload", "run", "--kind", "load"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var out, errW bytes.Buffer
 			code := Execute(context.Background(), args, Options{
@@ -608,6 +612,38 @@ func TestForkGate_CoversEveryCommandThatTouchesAnEnvironment(t *testing.T) {
 			said := strings.Join(strings.Fields(out.String()+errW.String()), " ")
 			require.Equal(t, 6, code, "said: %s", said)
 			require.Contains(t, said, "AF-GH-003")
+		})
+	}
+}
+
+// The gate comes before the run is claimed. A run that is claimed and then refused
+// would stay open in the console until it times out.
+func TestForkGate_AWorkloadRunIsRefusedBeforeItIsClaimed(t *testing.T) {
+	dir := forkRepo(t, "never", "never")
+	for name, c := range map[string]struct {
+		env    map[string]string
+		claims bool
+	}{
+		"a fork": {prEnv(forkEvent(t, dir, "stranger/shop")), false},
+		"the button or the timer, which is no pull request": {map[string]string{}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked atomic.Int32
+			hosted := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				asked.Add(1)
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer hosted.Close()
+			c.env["AF_CONTROL_PLANE_URL"], c.env["AF_CONTROL_PLANE_TOKEN"] = hosted.URL, "aft_for_this_test"
+			var out bytes.Buffer
+			code := Execute(context.Background(), []string{"workload", "run", "--kind", "load", "--timeout", "1s"}, Options{
+				Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
+				Getenv: func(k string) string { return c.env[k] },
+				Clock:  clock.New(), WorkDir: dir,
+			})
+			require.Equal(t, c.claims, asked.Load() > 0, out.String())
+			require.Equal(t, !c.claims, strings.Contains(out.String(), "AF-GH-003"), out.String())
+			require.NotZero(t, code)
 		})
 	}
 }

@@ -80,3 +80,34 @@ invariants:
 `))
 	require.NoError(t, err)
 }
+
+func parseInvariant(t *testing.T, lines string) error {
+	t.Helper()
+	_, err := parse(t, "version: 1\nname: shop\nservices:\n  - name: web\n    port: 3000\ninvariants:\n  - name: rule\n"+lines)
+	return err
+}
+
+func TestAlwaysAndMustHappenAreAcceptedAndContradictionsAreRefused(t *testing.T) {
+	const rows = "    sql: SELECT id FROM orders WHERE total < 0\n"
+	require.NoError(t, parseInvariant(t, rows+"    always: true\n"))
+	require.NoError(t, parseInvariant(t, rows+"    must_happen: true\n"))
+	require.NoError(t, parseInvariant(t, rows+"    must_happen: true\n    timeout: 30s\n"))
+
+	require.ErrorContains(t, parseInvariant(t, rows+"    always: true\n    timeout: 30s\n"), "says always and also has a timeout")
+	require.ErrorContains(t, parseInvariant(t, rows+"    always: true\n    must_happen: true\n"), "says always and also must_happen")
+}
+
+// A count is one row whatever happened, so it would be met by nothing at all.
+func TestABareCountWithMustHappenIsRefusedForItsOwnReason(t *testing.T) {
+	err := parseInvariant(t, "    sql: SELECT count(*) FROM orders\n    must_happen: true\n")
+	require.ErrorContains(t, err, "whether or not the thing happened")
+	require.NotContains(t, err.Error(), "can never hold")
+}
+
+func TestAnInvariantThatWouldReachIntoAnotherSessionIsRefused(t *testing.T) {
+	for _, call := range []string{
+		"pg_terminate_backend(1)", "pg_cancel_backend(1)", "pg_advisory_lock(1)", "pg_try_advisory_xact_lock(1)",
+	} {
+		require.ErrorContains(t, parseInvariant(t, "    sql: SELECT "+call+"\n"), "not read only", call)
+	}
+}

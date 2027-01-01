@@ -2,16 +2,20 @@ package masking
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
 )
 
 // maxWhyRunes is the longest reason a decision may carry. A rule's why is
@@ -23,9 +27,8 @@ const maxWhyRunes = 400
 // the file is without claiming af mask init wrote it.
 const decideHeader = `# Masking rules. https://antifailure.dev/docs/concepts/masking
 #
-# Each rule says why. Edit freely, and 'af mask plan' shows the result column
-# by column. A column no rule names is emptied by default and listed by the
-# plan, so this file cannot go stale silently.
+# Run 'af mask plan' to see what happens to each column. Antifailure
+# checks ordinary words and standard codes again on each Postgres copy.
 #
 # Numbers, times and identifiers are not listed: nothing is done to them.
 
@@ -42,8 +45,9 @@ var decideMu sync.Mutex
 // DecideRule records one decision in the masking file at path.
 //
 // The rule replaces the existing rule for the same table and column, in the
-// same position, or is appended when there is none. Every other rule, every
-// comment and the order of the file are kept as parsed. Formatting of the
+// same position, or becomes the first one when there is none or when it would
+// lose there. Every other rule, every comment and the order of the file are
+// kept as parsed. Formatting of the
 // untouched rules may be normalised, because the file is rewritten through
 // yaml.v3's node tree, which keeps the content and the comments but not the
 // exact whitespace.
@@ -69,11 +73,7 @@ func DecideRule(path string, r Rule) (replaced bool, err error) {
 	if err != nil {
 		return false, fmt.Errorf("masking: %s: %w", path, err)
 	}
-	item := decisionNode(r)
-	replaced = replaceRuleNode(rules, r, item)
-	if !replaced {
-		rules.Content = append(rules.Content, item)
-	}
+	replaced = placeDecision(rules, r)
 
 	out, err := encodeDecisionDocument(doc)
 	if err != nil {
@@ -140,7 +140,7 @@ func parseDecisionDocument(path string, body []byte) (*yaml.Node, error) {
 		return nil, fmt.Errorf("masking: %s does not parse, so nothing was written: %w", path, err)
 	}
 	if doc.Kind != yaml.DocumentNode {
-		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
+		return parseDecisionDocument(path, append(body, "\nrules:\n"...)) // only comments, which stay
 	}
 	if len(doc.Content) == 0 || isNullNode(doc.Content[0]) {
 		root := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
@@ -177,22 +177,50 @@ func rulesSequence(doc *yaml.Node) (*yaml.Node, error) {
 	return seq, nil
 }
 
-// replaceRuleNode swaps in the new item where the rule for the same table and
-// column stands. A comment written above the old item is kept above the new
-// one, because it usually explains the rule and not the value.
-func replaceRuleNode(rules *yaml.Node, r Rule, item *yaml.Node) bool {
-	for i, existing := range rules.Content {
-		if existing.Kind != yaml.MappingNode {
-			continue
+// placeDecision puts the decision where it wins: in place of the rule for the same table
+// and column, or first when there is none or when a rule above that one is as specific. A
+// comment written above the old item is kept above the new one, because it usually explains
+// the rule and not the value.
+//
+// A rule that names a type beats one that does not. The file does not say which type the
+// column has, so the decision stands without a type and once more with each such type.
+func placeDecision(rules *yaml.Node, r Rule) (replaced bool) {
+	schema, name, _ := strings.Cut(r.Table, ".")
+	score := func(rule Rule) int {
+		if rule.compile() != nil {
+			return 0 // The whole file is refused when it is read.
 		}
-		if mappingValue(existing, "table") != r.Table || mappingValue(existing, "column") != r.Column {
-			continue
-		}
-		item.HeadComment = existing.HeadComment
-		rules.Content[i] = item
-		return true
+		n, _ := rule.matches(Table{Schema: schema, Name: name}, ColumnInfo{Name: r.Column, Type: rule.Type})
+		return n
 	}
-	return false
+	at, loses, comment, types, rest := 0, false, "", []string{""}, []*yaml.Node(nil)
+	for _, existing := range rules.Content {
+		if mappingValue(existing, "table") == r.Table && mappingValue(existing, "column") == r.Column {
+			if !replaced && !loses {
+				at = len(rest)
+			}
+			replaced, comment = true, cmp.Or(comment, existing.HeadComment)
+			if mappingValue(existing, "keep_keys") == "true" && inPlace(r.Transform) {
+				r.KeepKeys = true // a decision about the values says nothing about the keys
+			}
+			continue
+		}
+		var other Rule
+		if existing.Decode(&other) == nil && score(other) >= score(Rule{Table: r.Table, Column: r.Column, Transform: PreserveTransform}) {
+			loses = true
+			if !slices.Contains(types, other.Type) {
+				types = append(types, other.Type)
+			}
+		}
+		rest = append(rest, existing)
+	}
+	var decided []*yaml.Node
+	for _, r.Type = range types {
+		decided = append(decided, decisionNode(r))
+	}
+	decided[0].HeadComment = comment
+	rules.Content = slices.Insert(rest, at, decided...)
+	return replaced
 }
 
 // mappingValue returns the scalar under key in a mapping node, or "" when the
@@ -207,7 +235,7 @@ func mappingValue(m *yaml.Node, key string) string {
 }
 
 // decisionNode builds one rule as a mapping in the order the file reads:
-// table, column, transform, link, why, satisfies_checks. The strings a person
+// table, column, type, transform, link, why, satisfies_checks, keep_keys. The strings a person
 // wrote are double quoted, and a transform is quoted only when it holds
 // characters a plain scalar cannot carry, the same rule RulesFile follows.
 func decisionNode(r Rule) *yaml.Node {
@@ -223,17 +251,27 @@ func decisionNode(r Rule) *yaml.Node {
 	}
 	add("table", r.Table, yaml.DoubleQuotedStyle)
 	add("column", r.Column, yaml.DoubleQuotedStyle)
+	if r.Type != "" {
+		add("type", r.Type, 0)
+	}
 	add("transform", r.Transform, transformStyle)
 	if r.Link != "" {
 		add("link", r.Link, yaml.DoubleQuotedStyle)
 	}
 	add("why", strings.TrimSpace(r.Why), yaml.DoubleQuotedStyle)
 	if r.SatisfiesChecks {
-		m.Content = append(m.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "satisfies_checks"},
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+		addTrue(m, "satisfies_checks")
+	}
+	if r.KeepKeys {
+		addTrue(m, "keep_keys")
 	}
 	return m
+}
+
+func addTrue(m *yaml.Node, key string) {
+	m.Content = append(m.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
 }
 
 // encodeDecisionDocument renders the tree with the two space indent the rules
@@ -293,7 +331,7 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("masking: close the temporary file for %s: %w", path, err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := privatefs.Replace(tmpName, path); err != nil {
 		return fmt.Errorf("masking: replace %s: %w", path, err)
 	}
 	return nil

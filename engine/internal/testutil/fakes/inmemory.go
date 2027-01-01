@@ -120,6 +120,9 @@ func (d *InMemoryDatabase) RefreshGolden(ctx context.Context, spec provider.Gold
 	defer d.mu.Unlock()
 
 	candidate := secrets.New("postgres://candidate/in-memory")
+	if err := spec.AskToWrite(ctx, candidate); err != nil {
+		return provider.GoldenVersion{}, err
+	}
 	if spec.Mask != nil {
 		if err := spec.Mask(ctx, candidate); err != nil {
 			return provider.GoldenVersion{}, err
@@ -215,6 +218,7 @@ func (d *InMemoryDatabase) Branch(ctx context.Context, version, envID string) (p
 	d.branches[envID] = b
 	d.from[b.ProviderRef] = version
 	delete(d.destroyed, b.ProviderRef)
+	b.New = true
 	return b, nil
 }
 
@@ -249,7 +253,7 @@ func (d *InMemoryDatabase) Inventory(context.Context) ([]provider.Resource, erro
 	defer d.mu.Unlock()
 	out := make([]provider.Resource, 0, len(d.branches)+len(d.goldens))
 	for _, b := range d.branches {
-		out = append(out, provider.Resource{Kind: "branch", ID: b.ProviderRef, EnvID: b.EnvID})
+		out = append(out, provider.Resource{Kind: "branch", ID: b.ProviderRef, EnvID: b.EnvID, CreatedAt: b.CreatedAt})
 	}
 	for _, v := range d.goldens {
 		out = append(out, provider.Resource{Kind: "golden", ID: v.ID})

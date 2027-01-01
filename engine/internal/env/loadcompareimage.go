@@ -375,16 +375,16 @@ func imageCompareNotes(r *LoadCompareResult) []string {
 		// one. Two axes moved, so the numbers are a reading and not a
 		// measurement of either, and saying which axis a difference belongs to
 		// is not something this run is entitled to do.
-		notes = append(notes, fmt.Sprintf("the application revision AND the database build "+
+		notes = append(notes, fmt.Sprintf("the app version AND the database image "+
 			"both differ between the two sides, %s on %s against %s on %s, so a difference in "+
-			"these numbers cannot be attributed to either one; to attribute it, run the "+
-			"comparison twice more varying one axis at a time",
+			"these numbers cannot be blamed on either one. To find the cause, run the "+
+			"comparison twice more and change one thing at a time",
 			short(r.Rev), ImageWords(r.BaselineImage), short(r.CandidateRev),
 			ImageWords(r.CandidateImage)))
 	case AxisImage:
-		notes = append(notes, fmt.Sprintf("both sides ran the same application revision %s, "+
-			"built from the same tree, and differed only in the database build, %s against %s, "+
-			"so a difference in these numbers is the database's and not the application's",
+		notes = append(notes, fmt.Sprintf("both sides ran the same app version %s, "+
+			"built from the same files. Only the database image was different, %s against %s, "+
+			"so a difference in these numbers comes from the database and not the app",
 			short(r.CandidateRev), ImageWords(r.BaselineImage), ImageWords(r.CandidateImage)))
 	}
 	// Who wrote the pages, and who read them. True whenever any side runs a
@@ -392,11 +392,11 @@ func imageCompareNotes(r *LoadCompareResult) []string {
 	// where both sides name the same other build, which is a pairing the axis
 	// alone cannot describe.
 	if sides := imgs.rebasedSides(); sides != nil {
-		notes = append(notes, fmt.Sprintf("the golden's data directory was written by %s and "+
-			"opened by %s, so %s read pages another build laid out; a build that could not "+
-			"open it at all would have been reported as a finding rather than as a slow "+
-			"round, and one that opened it is being measured partly on how well it reads "+
-			"another build's layout",
+		notes = append(notes, fmt.Sprintf("the database copy's data files were written by %s and "+
+			"opened by %s, so %s read pages another image laid out. An image that could not "+
+			"open them at all would have been reported as a finding and not as a slow "+
+			"round. One that opened them is measured partly on how well it reads "+
+			"another image's layout",
 			ImageWords(r.GoldenImage), sideImageWords(sides, r), openerWords(sides)))
 	}
 	return notes

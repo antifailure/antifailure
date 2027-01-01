@@ -20,6 +20,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
 // setupSourceManifest is startManifest with a production source named. It is
@@ -34,11 +35,14 @@ const setupSourceManifest = startManifest + `database:
 // in order and advances the fake clock by three seconds, so the order, the
 // printed seconds and the number of expensive calls can all be asserted.
 type fakeSetup struct {
-	t     *testing.T
-	dir   string
-	env   *Env
-	clk   *clock.Fake
-	calls []string
+	// running is the services af status would list as running.
+	running   []string
+	statusErr error
+	t         *testing.T
+	dir       string
+	env       *Env
+	clk       *clock.Fake
+	calls     []string
 
 	stages []stage
 	// unset is what the chain does not hold. A value written or given at a
@@ -234,6 +238,17 @@ func (f *fakeSetup) deps() setupDeps {
 			f.upSeenValue = f.env.Getenv("NEON_API_KEY")
 			return &upSummary{EnvID: "env-1", URL: "http://localhost:3000", Services: 1, Personas: 2}, nil
 		},
+		status: func(context.Context) (*env.Result, error) {
+			// Not in calls: it only looks, like the probe's own reads.
+			if f.statusErr != nil {
+				return nil, f.statusErr
+			}
+			res := &env.Result{EnvID: "env-1"}
+			for _, name := range f.running {
+				res.Services = append(res.Services, provider.RunningService{Name: name, State: "running"})
+			}
+			return res, nil
+		},
 		test: func(context.Context) (*env.TestReport, error) {
 			f.call("test")
 			if f.report != nil {
@@ -357,6 +372,7 @@ func TestSetup_RerunWithEverythingDoneRerunsOnlyTheWorkflows(t *testing.T) {
 		"a manifest": StageDone, "masking rules": StageDone, "a golden": StageDone,
 		"an environment": StageDone, "workflows to run": StageDone,
 	})
+	f.running = []string{"web"}
 
 	err := runSetup(context.Background(), f.env, setupOptions{yes: true}, f.deps())
 	require.NoError(t, err)
@@ -867,4 +883,47 @@ func TestSetup_JSONModePrintsOneDocument(t *testing.T) {
 	require.NotEmpty(t, doc.Summary.Works)
 	require.NotEmpty(t, doc.Summary.NotCovered)
 	require.NotContains(t, string(raw), f.randomValue)
+}
+
+func TestSetupHelperCount(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		count int
+	}{
+		{"running", 2},
+		{provider.NotStarted, 1},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			s := summarizeUp(&env.Result{Services: []provider.RunningService{
+				{Name: "web", State: "running"},
+				{Name: "jobs", State: tc.state, Detail: "raw log"},
+			}}, nil)
+			require.Equal(t, tc.count, s.Services)
+			if tc.state == provider.NotStarted {
+				require.Len(t, s.Untested, 1)
+				require.Contains(t, s.Untested[0], "jobs did not start")
+				require.NotContains(t, s.Untested[0], "raw log")
+			} else {
+				require.Empty(t, s.Untested)
+			}
+		})
+	}
+}
+
+func TestSetup_SQLite(t *testing.T) {
+	dir := setupTempDir(t)
+	f := newFakeSetup(t, dir, FormatText)
+	f.stages = setupStages(nil)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.py"), []byte("import sqlite3\nfrom flask import Flask\napp = Flask(__name__)\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "requirements.txt"), []byte("Flask\ngunicorn\n"), 0o600))
+	deps := f.deps()
+	deps.draft = realSetupDeps(f.env, "").draft
+	require.NoError(t, runSetup(t.Context(), f.env, setupOptions{yes: true}, deps))
+	require.Contains(t, f.outText(), "This app uses SQLite.")
+	require.NotContains(t, f.outText(), "from the schema")
+	require.NotContains(t, f.outText(), "to sign in as")
+	require.Zero(t, f.count("maskInit"))
+	require.Zero(t, f.count("golden"))
+	require.Equal(t, 1, f.count("up"))
+	require.Equal(t, 1, f.count("test"))
 }

@@ -5,11 +5,32 @@
 // succeeds, so this module retries exactly that error and fails fast on
 // anything else. retries counts attempts after the first, so the total is
 // one plus retries.
+//
+// A navigation that a press or a form started cannot be retried here, because
+// what it sent may have arrived. It is reported as lost instead.
+
+/** MACHINE names the errors a browser gives when it dropped a request because the
+ *  network of the machine it runs on changed, as it does whenever another job starts or
+ *  stops a container. The application did nothing, and its next visitor gets the page. */
+export const MACHINE = /ERR_(?:NETWORK_CHANGED|INTERNET_DISCONNECTED)/;
+
+/** PageLost is thrown where a page would be read that this machine lost. */
+export class PageLost extends Error {
+  constructor(error: string) { super(pageLost(error)); }
+}
+
+/** pageLost is what a report says about a page that was lost that way. */
+export function pageLost(error: string): string {
+  const name = MACHINE.exec(error)?.[0] ?? 'ERR_NETWORK_CHANGED';
+  return `The network of the machine that ran this check ${name === 'ERR_INTERNET_DISCONNECTED' ? 'was gone' : 'changed'} ` +
+    `while a page was loading (net::${name}). ` +
+    `This says nothing about the application. Run the check again.`;
+}
 
 export const NETWORK_CHANGED_RETRIES = 3;
 
 export function isNetworkChanged(error: unknown): boolean {
-  return error instanceof Error && error.message.includes('net::ERR_NETWORK_CHANGED');
+  return error instanceof Error && MACHINE.test(error.message);
 }
 
 export async function retryNetworkChange<T>(
@@ -38,11 +59,11 @@ export async function retryNetworkChange<T>(
         throw error;
       }
       if (attempts - 1 >= retries) {
-        // Every attempt failed with net::ERR_NETWORK_CHANGED, so surface the
+        // Every attempt failed with a network error of the machine, so surface the
         // last error's message with the total attempt count, and chain it as
         // the cause so nothing is lost.
         throw new Error(
-          `${lastError.message} (ERR_NETWORK_CHANGED persisted across ${attempts} attempts)`,
+          `${lastError.message} (${MACHINE.exec(lastError.message)![0]} persisted across ${attempts} attempts)`,
           { cause: lastError },
         );
       }

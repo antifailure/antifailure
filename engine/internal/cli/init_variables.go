@@ -40,7 +40,7 @@ func renderEnvDecisions(env *Env, decisions []detect.EnvDecision) {
 	}
 	env.Out.Section("Variables")
 	if len(rows) > 0 {
-		env.Out.Table([]Column{Col("NAME"), Col("WHAT"), Flex("WHY")}, rows)
+		env.Out.Table([]Column{Col("NAME"), Col("WHAT"), Prose("WHY")}, rows)
 	}
 	if hidden > 0 {
 		env.Out.Note(StyleDim, fmt.Sprintf("and %d more", hidden))
@@ -55,11 +55,11 @@ func renderEnvDecisions(env *Env, decisions []detect.EnvDecision) {
 func envClassWords(class string) string {
 	switch class {
 	case detect.EnvClassProvided:
-		return "supplied by the environment"
+		return "supplied by the app copy"
 	case detect.EnvClassGenerated:
 		return "random secret, made for you"
 	case detect.EnvClassDerived:
-		return "made by the environment"
+		return "made by the app copy"
 	case detect.EnvClassSandbox:
 		return "test mode key"
 	case detect.EnvClassValue:

@@ -105,10 +105,10 @@ export function auditStreamExtension(options: AuditStreamRoutesOptions): Extensi
   return {
     name: 'audit-stream',
     routes: [
-      { method: 'GET', path: PATH, limit: READ_LIMIT, handler: (c) => handle(c, options, false, show) },
-      { method: 'PUT', path: PATH, limit: WRITE_LIMIT, handler: (c) => handle(c, options, true, put) },
-      { method: 'PATCH', path: PATH, limit: WRITE_LIMIT, handler: (c) => handle(c, options, true, patch) },
-      { method: 'DELETE', path: PATH, limit: WRITE_LIMIT, handler: (c) => handle(c, options, true, del) },
+      { method: 'GET', path: PATH, limit: READ_LIMIT, permission: null, handler: (c) => handle(c, options, false, show) },
+      { method: 'PUT', path: PATH, limit: WRITE_LIMIT, permission: null, handler: (c) => handle(c, options, true, put) },
+      { method: 'PATCH', path: PATH, limit: WRITE_LIMIT, permission: null, handler: (c) => handle(c, options, true, patch) },
+      { method: 'DELETE', path: PATH, limit: WRITE_LIMIT, permission: null, handler: (c) => handle(c, options, true, del) },
     ],
   }
 }

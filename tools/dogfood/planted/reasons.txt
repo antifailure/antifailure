@@ -15,8 +15,11 @@ migration-loses-data row_changed, .*branch.*public\.environments
 migration-opens-tenants `security\.authz\.cross_tenant`
 engine-shared-host-is-reached TestAScope_RefusesAHostEveryProjectShares
 engine-dead-run-passes TestChecks_DeclaredIsTheGate
-engine-audit-reaches-no-sink AuditSink is registered by AddAuditSink and nothing in the engine calls Audit
-engine-golden-is-cut-short store_local\.go:[0-9]+:[0-9]+: ineffectual assignment to err
+engine-audit-reaches-no-sink AuditSink.*NOT CONSULTED
+engine-golden-is-cut-short TestLocalStore/an_upload_that_breaks_off_is_refused
+engine-copy-opens-a-closed-function TestRequiredGrants_ReadsEveryShape
+engine-events-read-while-written race detected during execution of test
+engine-half-built-copy-stays af-candidate-[0-9]+ candidate
 enterprise-one-masked-column-is-enough TestAWildcardRequirementIsNotSatisfiedByMaskingOneOfTheColumnsItNames
 enterprise-old-approval-still-counts keeps approvals given after an amendment
 edition-community-binary-has-paid-code the community binary contains enterprise package paths

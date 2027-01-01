@@ -62,14 +62,17 @@ func (r Run) blockers() int {
 func (r Run) because(answer readiness) string {
 	switch answer {
 	case ready:
+		if slices.Contains(r.Notes, VisitorLimit) {
+			return r.Headline() + " The page checks covered visitors only."
+		}
 		return r.Headline()
 	case notReady:
 		var parts []string
 		if n := len(r.workflowsWith(VerdictFail)); n > 0 {
-			parts = append(parts, plural(n, "workflow", "workflows")+" failed")
+			parts = append(parts, plural(n, "task", "tasks")+" failed")
 		}
 		if n := r.InvariantsViolated(); n > 0 {
-			parts = append(parts, plural(n, "invariant", "invariants")+" did not hold")
+			parts = append(parts, plural(n, "data rule", "data rules")+" did not hold")
 		}
 		if n := len(r.findingsAt(LevelFail, false)); n > 0 {
 			noun := []string{"problem", "problems"}
@@ -82,7 +85,7 @@ func (r Run) because(answer readiness) string {
 	}
 	const notAPass = " This is not a pass."
 	if r.Stopped != "" {
-		return "The environment did not start." + notAPass
+		return "The app copy did not start." + notAPass
 	}
 	switch r.Verdict() {
 	case VerdictBlocked, VerdictUnverified, VerdictFail:
@@ -115,6 +118,18 @@ func (r Run) findingsAt(level Level, unlooked bool) []Finding {
 	return out
 }
 
+// notCompared counts the problems on the pages that would stop the merge and that
+// nobody looked for on the target branch.
+func (r Run) notCompared() int {
+	n := 0
+	for _, f := range r.findingsAt(LevelFail, true) {
+		if f.NotChecked && strings.HasPrefix(f.Rule, "ui.") {
+			n++
+		}
+	}
+	return n
+}
+
 // tally is the one line of counts: what was checked and how it came out, what was
 // meant to run and did not, and what a healthy run leaves out as well. The last
 // two are kept apart. A run where every check finished used to say that five
@@ -127,17 +142,19 @@ func (r Run) tally() string {
 			*to = append(*to, plural(n, one, many))
 		}
 	}
-	count(&did, len(r.workflowsWith(VerdictPass)), "workflow passed", "workflows passed")
-	count(&did, len(r.workflowsWith(VerdictFail)), "workflow failed", "workflows failed")
-	count(&did, len(r.workflowsWith(VerdictFlaky)), "workflow passed only sometimes", "workflows passed only sometimes")
+	count(&did, len(r.workflowsWith(VerdictPass)), "task passed", "tasks passed")
+	count(&did, len(r.workflowsWith(VerdictFail)), "task failed", "tasks failed")
+	count(&did, len(r.workflowsWith(VerdictFlaky)), "task passed only sometimes", "tasks passed only sometimes")
 	if n := r.checksWith(VerdictPass); n > 0 {
 		did = append(did, plural(n, "check passed", "checks passed")+cachedClause(r.cachedPasses()))
 	}
 	count(&did, r.checksWith(VerdictFail), "check failed", "checks failed")
-	count(&did, r.invariantsHeld(), "invariant held", "invariants held")
-	count(&did, r.InvariantsViolated(), "invariant did not hold", "invariants did not hold")
+	count(&did, r.invariantsHeld(), "data rule held", "data rules held")
+	count(&did, r.InvariantsViolated(), "data rule did not hold", "data rules did not hold")
 	count(&did, len(r.findingsAt(LevelFail, false)), "problem found", "problems found")
+	count(&did, len(r.asked()), "question to answer", "questions to answer")
 	count(&did, len(r.warnings()), "warning", "warnings")
+	count(&did, len(r.olderProblems()), "older problem", "older problems")
 
 	// One phrase for each sort of gap, in the order the gaps come.
 	total := map[string]int{}
@@ -172,11 +189,13 @@ func (r Run) tally() string {
 	}
 
 	if r.nothingNeeded() && len(did)+len(not) == 0 {
-		return "**Checked:** which files changed. No environment was started."
+		return "**Checked:** which files changed. No app copy was started."
 	}
 	line := "**Checked:** nothing."
 	if len(did) > 0 {
 		line = "**Checked:** " + strings.Join(did, ", ") + "."
+	} else if r.Migration != nil && r.Migration.TotalMS > 0 {
+		line = "**Checked:** the migration ran on the copy."
 	}
 	if len(not) > 0 {
 		line += " **Not checked:** " + strings.Join(not, "; ") + "."

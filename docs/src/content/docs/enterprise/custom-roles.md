@@ -115,6 +115,10 @@ The rule applies to what changes. An owner may define a role an admin could not,
 and the admin can go on editing the rest of the file without being refused for
 it.
 
+The same goes for people. Nobody can give a role that can do more than their
+own, or change or remove somebody who has one. An admin can invite another admin
+and cannot make anybody an owner, themself included.
+
 ## What is not here
 
 `approvals` is part of the file format and nothing enforces it, so a file

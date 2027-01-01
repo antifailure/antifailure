@@ -48,7 +48,7 @@
 // addresses cannot notice a new domain; a default of no can, because a new
 // domain arrives with no row.
 //
-// Two things are exempt from needing a row, and both are exempt because they
+// Three things are exempt from needing a row, and all are exempt because they
 // can never be a route at all rather than because somebody vouched for them:
 //
 //   - The domains RFC 2606 and RFC 6761 reserve for documentation:
@@ -57,6 +57,10 @@
 //     an illustration cannot accidentally name a real mailbox.
 //   - Addresses under users.noreply.github.com, which is GitHub's own
 //     no-reply space and reads as one to anybody who sees it in a git log.
+//   - A git remote over ssh, git@host:owner/repo. That is the login and the
+//     place of a repository, and mail has no path after the domain. The user
+//     has to be git and the path has to follow at once, so the same login
+//     without a path still needs a row, and so does any other name.
 //
 // THE THREE VERDICTS a row may carry are a closed set, because "allowed" with
 // a free text reason is a box anybody can tick.
@@ -152,6 +156,16 @@ var (
 // reads as one, so it is not a mailbox anybody mistakes for a route.
 const noReplySuffix = "users.noreply.github.com"
 
+// remotePath is what follows the host in git@host:owner/repo. It does not start with
+// a digit, because "git@host:24/7" is somebody saying when they answer.
+var remotePath = regexp.MustCompile(`^:[A-Za-z._~][A-Za-z0-9._~\-]*/[A-Za-z0-9._\-]`)
+
+// sshRemote reports whether an address is the start of a git remote over ssh,
+// given the text right behind it.
+func sshRemote(addr, after string) bool {
+	return strings.HasPrefix(addr, "git@") && remotePath.MatchString(after)
+}
+
 // deadDomains are the domains proven not to receive, with the evidence and the
 // date somebody looked. A `receives` row at one of these is refused no matter
 // what its reason says.
@@ -221,8 +235,7 @@ var deadEvidence = regexp.MustCompile(`(?i)cannot receive|can never receive|coul
 	`bounces|authorises no sender|authorizes no sender`)
 
 // skipDirs are trees whose contents are not ours to publish or not read by
-// anybody. `docs/plan` is NOT here: it is a working note rather than a
-// published page, but it is in the repository and a reader can open it.
+// anybody.
 var skipDirs = map[string]bool{
 	"node_modules": true, "vendor": true, "dist": true, "out": true,
 	".git": true, "testdata": true, "__pycache__": true,
@@ -368,7 +381,7 @@ func Check(rel, body string, rows []*row) []finding {
 	for _, hit := range address.FindAllStringIndex(body, -1) {
 		found := body[hit[0]:hit[1]]
 		domain := domainOf(found)
-		if exempt(domain) {
+		if exempt(domain) || sshRemote(found, body[hit[1]:]) {
 			continue
 		}
 		num := 1 + strings.Count(body[:hit[0]], "\n")

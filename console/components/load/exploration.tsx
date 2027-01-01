@@ -74,7 +74,7 @@ export function Promote({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Promotion | null>(null);
 
-  if (!canEdit) return <Denied what="Promote an exploration" />;
+  if (!canEdit) return <Denied what="Turn an exploration into a task" />;
 
   // Parsed here as well as on the server, so a paste that is not JSON is said
   // beside the field rather than coming back as a refusal about the whole
@@ -108,7 +108,7 @@ export function Promote({
       <div className="border-b border-rule px-4 py-3">
         <p className="max-w-[74ch] text-[12.5px] leading-6 text-muted">
           <code className="font-mono">af explore</code> uses your app in a real browser. This
-          page turns what it found into a workflow that <code className="font-mono">af
+          page turns what it found into a task that <code className="font-mono">af
           test</code> can run. Paste what <code className="font-mono">af explore --json</code>{" "}
           printed on the machine that ran it.
         </p>
@@ -125,7 +125,7 @@ export function Promote({
         <TableSkeleton rows={2} cols={2} />
       ) : repositories.data.length === 0 ? (
         <Empty title="No repository connected">
-          A workflow belongs to a repository. Install the GitHub App on at least one first.
+          A task belongs to a repository. Install the GitHub App on at least one first.
         </Empty>
       ) : (
         (() => {
@@ -176,8 +176,8 @@ export function Promote({
                   </select>
                 </Field>
                 <Field
-                  label="Workload"
-                  hint="Optional. Leave empty to create one named after the exploration, or name a browser workflow to add a version to it."
+                  label="Saved test"
+                  hint="Optional. Leave empty to create one named after the exploration, or name a browser task to add a version to it."
                 >
                   <input
                     className={inputClass}
@@ -197,7 +197,7 @@ export function Promote({
                     placeholder="the run id"
                   />
                 </Field>
-                <Field label="Test user" hint="Optional. Who the workflow should sign in as.">
+                <Field label="Test user" hint="Optional. Who the task should sign in as.">
                   <input
                     className={inputClass}
                     value={persona}
@@ -247,7 +247,7 @@ export function Promote({
                   busy={busy}
                   disabled={picked === null || parseError !== null}
                 >
-                  {busy ? "Creating" : "Create the workflow"}
+                  {busy ? "Creating" : "Create the task"}
                 </Button>
                 {error ? (
                   <p role="alert" className="max-w-[74ch] text-[12.5px] leading-6 text-fail">
@@ -300,7 +300,7 @@ function Chooser({
         hint={
           found.length === 1
             ? "One goal was explored, so this one is used."
-            : `${found.length} goals were explored. Choose one to turn into a workflow.`
+            : `${found.length} goals were explored. Choose one to turn into a task.`
         }
       >
         <select
@@ -319,7 +319,7 @@ function Chooser({
       </Field>
       {picked?.goal ? (
         <p className="mt-2 max-w-[74ch] text-[12.5px] leading-6 text-muted">
-          The goal, which becomes what the workflow checks:{" "}
+          The goal, which becomes what the task checks:{" "}
           <span className="text-ink">{picked.goal}</span>
         </p>
       ) : null}
@@ -329,8 +329,8 @@ function Chooser({
           className="mt-2 max-w-[74ch] rounded-md bg-[rgba(138,90,0,0.07)] px-3 py-2 text-[12.5px] leading-6 text-warn"
         >
           {blocked
-            ? "This exploration was blocked, so there is no path to turn into a workflow. af explore --emit-workflow skips blocked ones too."
-            : "This exploration never reached its goal, so nobody has seen this workflow succeed. You can still create it, but it reports unverified until the path exists."}
+            ? "This exploration was blocked, so there is no path to turn into a task. af explore --emit-workflow skips blocked ones too."
+            : "This exploration never reached its goal, so nobody has seen this task succeed. You can still create it, but it reports unverified until the path exists."}
         </p>
       ) : null}
     </div>
@@ -351,11 +351,11 @@ function Result({ result }: { result: Promotion }) {
       <div className="bg-[rgba(30,122,58,0.06)] px-4 py-3">
         <p role="status" className="max-w-[74ch] text-[12.5px] leading-6 text-ink">
           Saved as{" "}
-          <code className="break-all font-mono text-[12.5px]">{result.slug ?? "a workflow"}</code>
+          <code className="break-all font-mono text-[12.5px]">{result.slug ?? "a task"}</code>
           {result.version === null ? "" : ` as v${result.version}`}
           {result.created
-            ? ", a new workload."
-            : ", a new version of that workload."}{" "}
+            ? ", a new saved test."
+            : ", a new version of that saved test."}{" "}
           It cannot run until the block below is in your repository.
         </p>
       </div>
@@ -374,7 +374,7 @@ function Result({ result }: { result: Promotion }) {
       ) : (
         <p role="alert" className="border-t border-rule px-4 py-4 text-[12.5px] leading-6 text-warn">
           The list of what was left out is missing. Something is always left out, such as the
-          text a passing page should show. Read the workflow before you trust it.
+          text a passing page should show. Read the task before you trust it.
         </p>
       )}
 
@@ -382,7 +382,7 @@ function Result({ result }: { result: Promotion }) {
         <ManifestBlock block={result.manifestBlock} heading="Paste into antifailure.yaml" />
       ) : (
         <p className="px-4 py-4 text-[12.5px] leading-6 text-warn" role="alert">
-          The block to paste is missing. Without it, <code className="font-mono">af test --only</code> cannot find this workflow.
+          The block to paste is missing. Without it, <code className="font-mono">af test --only</code> cannot find this task.
         </p>
       )}
     </div>

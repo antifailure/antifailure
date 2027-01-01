@@ -2,12 +2,17 @@ package insights
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
@@ -31,6 +36,13 @@ type Applier interface {
 
 // StatementTiming is one statement and what it cost.
 type StatementTiming struct {
+	// FileMS bounds the hold through commit, even if the sampler saw a lock
+	// just once. FileTables includes other tables the transaction locked.
+	FileMS     float64  `json:"-"`
+	FileTables []string `json:"-"`
+	removals   []removal
+	// raw is SQL as it was sent.
+	raw string
 	// Migration and Index locate the statement in the repository.
 	Migration string `json:"migration,omitempty"`
 	Index     int    `json:"index,omitempty"`
@@ -38,6 +50,13 @@ type StatementTiming struct {
 	SQL string `json:"sql"`
 	// MS is how long it took.
 	MS float64 `json:"ms"`
+	// Replayed means the previous release already had this statement, and it only ran here
+	// because the copy started empty.
+	Replayed bool `json:"-"`
+	// RewriteUncertain means a fallback attributed a rewrite to this line.
+	RewriteUncertain bool `json:"-"`
+	// RewriteGuessed means that no statement had the text Postgres reported.
+	RewriteGuessed bool `json:"-"`
 	// Rewrote names the tables Postgres rewrote while running it, reported by
 	// the database rather than inferred from the statement. A rewrite is the
 	// difference between a migration that returns instantly and one that
@@ -45,8 +64,83 @@ type StatementTiming struct {
 	Rewrote []string `json:"rewrote,omitempty"`
 }
 
+// AdviceSQL hides values on lines that a short lock adds to the report.
+func (s StatementTiming) AdviceSQL() string {
+	if s.raw != "" {
+		return shown(s.raw)
+	}
+	return shown(s.SQL)
+}
+
+// A command can send several statements in one call. Read past the display limit.
+func (s StatementTiming) CommandStatements() []Statement {
+	if s.raw != "" {
+		return Split(s.Migration, redact.PostgresStatement(s.raw))
+	}
+	return Split(s.Migration, s.SQL)
+}
+
+// RepeatCommand checks the new statements on the rolling copy. A successful
+// exit alone could mean that the command ran against a different database.
+func RepeatCommand(ctx context.Context, url secrets.Value, applier Applier, want []Statement) error {
+	if len(want) == 0 {
+		_, err := applier.Apply(ctx, url, nil)
+		return err
+	}
+	conn, err := pgx.Connect(ctx, url.Reveal())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	watcher, stop, err := installCapture(ctx, conn)
+	if err != nil {
+		return fmt.Errorf("could not watch the migration command on the previous release's copy: %w", err)
+	}
+	defer stop()
+	if _, err := applier.Apply(ctx, url, nil); err != nil {
+		return err
+	}
+	waitForQuiet(ctx, conn, 5*time.Second)
+	seen := make(map[string]bool)
+	for _, timing := range watcher.timings(ctx) {
+		for _, st := range timing.CommandStatements() {
+			seen[st.SQL] = true
+		}
+	}
+	for _, st := range want {
+		if !seen[st.SQL] {
+			return fmt.Errorf("the previous release's copy did not record %s", shown(st.SQL))
+		}
+	}
+	return nil
+}
+
 // Rehearsal is what happened when the migrations ran against the branch.
 type Rehearsal struct {
+	RecordNotes []string `json:"record_notes,omitempty"`
+	// RecordsUnread is the part of RecordNotes that a healthy run does not have: records
+	// that should have been counted and were not.
+	RecordsUnread []string       `json:"records_unread,omitempty"`
+	External      bool           `json:"external,omitempty"`
+	Records       []RecordChange `json:"records,omitempty"`
+	digests       map[string]string
+	completed     int // Files committed, including ones without statements.
+	// started says that the start of the app is compared, and not a list of
+	// migrations. usual is what the version before the change loses at every start.
+	started bool
+	usual   map[recordPlace]int64
+	// values are the filled values that changed.
+	values *Values
+	// moving are the tables that were still changing when they were counted.
+	moving map[string]bool
+	// emptied is what Antifailure itself removed when the change was started.
+	emptied Emptied
+	// RecordsCompared is how many tables with records were compared as a whole, after
+	// something was done to the database. It is zero when a loss was excused.
+	RecordsCompared int `json:"records_compared,omitempty"`
+	// Only records from this many finished files survived an interruption.
+	CommittedFiles int  `json:"committed_files,omitempty"`
+	RecordsSkipped bool `json:"records_skipped,omitempty"`
 	// Tool is the migration tool that was recognised.
 	Tool Tool `json:"tool,omitempty"`
 	// Applier says how the migrations were run.
@@ -60,8 +154,23 @@ type Rehearsal struct {
 	TotalMS float64 `json:"total_ms"`
 	// Locks is the strongest lock seen on each table while it ran.
 	Locks []LockHold `json:"locks,omitempty"`
+	// Waits is who had to wait for a table and how long. Nil when nobody could look.
+	Waits []Wait `json:"waits,omitempty"`
+	// LocksNotObserved says that Locks is empty because nothing saw the
+	// migrations' locks, not because they took none. Missing says why.
+	LocksNotObserved bool `json:"locks_not_observed,omitempty"`
+	// LocksUnreadMS is the longest time in which nobody looked at the locks while
+	// migrations ran, and never more than the longest of them ran. A lock that long can
+	// have gone unseen. LocksCutOff says that the looks ended before the migrations did.
+	LocksUnreadMS float64 `json:"locks_unread_ms,omitempty"`
+	LocksCutOff   bool    `json:"locks_cut_off,omitempty"`
+	// LocksUnreadWhy is the error of the first look that failed.
+	LocksUnreadWhy string `json:"locks_unread_why,omitempty"`
 	// Lint is what the statements would do to a table this size.
 	Lint []LintFinding `json:"lint,omitempty"`
+	// SourceRows contains only exact counts from a verified full source copy.
+	SourceRows map[string]int64 `json:"-"`
+	LargeRows  int              `json:"-"`
 	// BranchRows is what the branch held in each table before the migrations
 	// ran, keyed the way the lock sampler names a relation. It is the
 	// denominator every timing above was measured over, and it is recorded
@@ -73,17 +182,34 @@ type Rehearsal struct {
 	// when there is no profile, which Missing then says.
 	Extrapolations     []Extrapolation `json:"extrapolations,omitempty"`
 	ProfileCollectedAt time.Time       `json:"profile_collected_at,omitempty"`
+	// Recorded is what the project's own tool had written to its history when it
+	// finished. The rolling deploy check compares its own copy with it, because
+	// a command that ends well may still have applied nothing. Nil when the
+	// history could not be read, and for a tool whose files are SQL.
+	Recorded map[string]bool `json:"-"`
+	// Unmoved says that the history reads the same as before the tool ran. The
+	// project's command can still have changed something its tool does not record.
+	Unmoved bool `json:"-"`
 	// Unseen says that the project's own tool ran, and that nobody knows what it
 	// changed: the tool's files are not SQL and the server could not be asked.
 	Unseen bool `json:"unseen,omitempty"`
-	// Failed and Error record a migration that did not apply. This is the
-	// AF-DB-030 case, and it is a finding rather than an error from the
-	// rehearsal itself: the rehearsal did its job.
+	// Failed means the migrations did not finish. Broke says whether the
+	// failure counts against the migration.
 	Failed bool   `json:"failed"`
 	Error  string `json:"error,omitempty"`
+	// Declined covers refusals and interruptions for older readers.
+	Declined bool `json:"declined,omitempty"`
+	// Interrupted means the test copy could not finish. OwnTimeout names
+	// the limit set by the migration when that caused a real failure.
+	Interrupted Interruption `json:"interrupted,omitempty"`
+	OwnTimeout  string       `json:"own_timeout,omitempty"`
 	// Missing says what could not be measured, and why.
 	Missing []string `json:"missing,omitempty"`
 }
+
+// Broke reports a migration that was run and did not apply, which is what would have
+// happened in production.
+func (r *Rehearsal) Broke() bool { return r != nil && r.Failed && !r.Declined && r.Interrupted == "" }
 
 // LargeTableRows is the default row count above which a table is large enough
 // that a rewrite or a blocking lock on it is an outage rather than a pause.
@@ -112,11 +238,13 @@ func Rehearse(
 	if largeRows <= 0 {
 		largeRows = LargeTableRows
 	}
-	r := Rehearsal{Tool: set.Tool, Applier: applier.Name()}
+	r := Rehearsal{Tool: set.Tool, Applier: applier.Name(), LargeRows: largeRows}
 	if set.Reason != "" {
 		r.Missing = append(r.Missing, set.Reason)
 	}
 
+	r.digests = make(map[string]string)
+	set.digests = r.digests
 	applied, err := set.Applied(ctx, conn)
 	if err != nil {
 		r.Missing = append(r.Missing,
@@ -162,6 +290,17 @@ func Rehearse(
 		r.Lint = Lint(stmts, schema, largeRows)
 	}
 
+	r.External = !set.SQLAvailable() && set.Tool != ToolNone
+	checkRecords := len(r.Pending) > 0 || r.External
+	var original *recordSnapshot
+	if checkRecords {
+		// Before the event triggers, because the copies are no part of the migration.
+		original = settledRecords(ctx, conn, nil, recordTime)
+		r.values = NewValues(conn)
+		r.values.Keep(ctx, &Records{snap: original})
+		r.values.Triggers(ctx)
+	}
+
 	// What the server did comes from the server. Event triggers record every
 	// DDL command and its duration, and every table Postgres rewrote, neither
 	// of which is knowable from the statement: whether an ALTER TABLE rewrites
@@ -188,21 +327,22 @@ func Rehearse(
 	if p, err := backendPID(ctx, conn); err == nil {
 		exclude = append(exclude, p)
 	}
-	collect := watchLocks(ctx, watch, exclude, LockSampleInterval)
+	var helpers []uint32
+	if checkRecords && watcher != nil {
+		if err := conn.QueryRow(ctx, `SELECT ARRAY['af_insights_ddl'::regclass::oid,'af_insights_rewrites'::regclass::oid]`).Scan(&helpers); err != nil {
+			return r, err
+		}
+	}
 
-	ledger, ledgerRead := readLedger(ctx, conn, set.Tool)
+	before := Recorded(ctx, conn, set.Tool)
 
+	waits := newWaitLog(ctx, watch)
+	locks := watchLocks(ctx, watch, exclude, LockSampleInterval, waits)
 	clock := startStopwatch()
-	timings, applyErr := applier.Apply(ctx, url, r.Pending)
-	r.TotalMS = clock.elapsedMS()
-
-	r.Locks = collect()
-	// The lint said which lock this migration would ask for. The sampler now
-	// says how long it actually held it against production's row counts, and
-	// that number is the length of the queue the missing lock_timeout would
-	// have let build up.
+	runsTransactions := r.apply(ctx, url, applier, locks)
+	r.TotalMS = max(0, clock.elapsedMS()-locks.waitedMS())
+	r.Locks = locks.finish()
 	annotateLockTimeout(r.Lint, r.Locks)
-	r.Statements = timings
 	if watcher != nil {
 		// The applier may have finished before the server did, which is
 		// normal when it ran somewhere else.
@@ -216,31 +356,146 @@ func Rehearse(
 		}
 		attachRewrites(&r, watcher.rewrites(ctx))
 	}
+	r.Waits = waits.result(r.Statements)
 
-	r.Unseen = watcher == nil && len(r.Statements) == 0 && !set.SQLAvailable() &&
-		!sameLedger(ctx, conn, set.Tool, ledger, ledgerRead)
+	if r.Interrupted != "" {
+		if checkRecords {
+			r.compareCommitted(ctx, original, func() *recordSnapshot {
+				return settledRecords(ctx, conn, helpers, 3*recordTime)
+			})
+		}
+		return r, nil
+	}
+	// A tool's history that reads the same before and after says that the command
+	// applied nothing. One that cannot be read says neither.
+	after := Recorded(ctx, conn, set.Tool)
+	readable := before != nil && after != nil
+	same := readable && maps.Equal(before, after)
+	if !set.SQLAvailable() {
+		r.Recorded = after
+		if readable {
+			nameRan(r.Waits, before, after)
+		}
+		r.Unmoved = same
+		r.Unseen = watcher == nil && len(r.Statements) == 0 && !same
+	}
 
-	if applyErr != nil {
-		r.Failed = true
-		r.Error = short(applyErr)
+	// An empty list of locks reads as migrations that locked nothing. Where a
+	// lock could have been missed, that has to be said.
+	looks, refused, sampleErr := locks.observed()
+	ran := len(r.Pending) > 0
+	if !runsTransactions {
+		// A project's own command has no pending files to count. Its history
+		// says whether it applied anything, and where there is none to read,
+		// what the server recorded does.
+		ran = ran || (readable && !same)
+		if !readable {
+			ran = ran || len(r.Statements) > 0 || r.Unseen || set.Tool == ToolCommand
+		}
+	}
+	switch {
+	case runsTransactions && refused > 0:
+		r.LocksNotObserved = len(r.Locks) == 0
+		r.Missing = append(r.Missing, fmt.Sprintf("the locks of %d of %d migrations were not "+
+			"all observed, because pg_locks could not be read before their COMMIT (%s)",
+			refused, len(r.Pending), short(sampleErr)))
+	case len(r.Locks) > 0:
+	case runsTransactions:
+		// A statement that cannot run in a transaction has no COMMIT to look
+		// before, so its locks are seen only by the periodic reads.
+		if anyRunsAlone(stmts, serverMajor(conn)) {
+			r.LocksNotObserved = true
+			r.Missing = append(r.Missing, notObserved(r.TotalMS, looks, sampleErr))
+		}
+	default:
+		if ran {
+			r.LocksNotObserved = true
+			r.Missing = append(r.Missing, notObserved(r.TotalMS, looks, sampleErr))
+		}
+	}
+
+	// Looks that came late, were refused or stopped leave more of a lock unseen.
+	if ran || len(r.Locks) > 0 {
+		// No lock was held for longer than the migration ran, so a longer time without
+		// a look says nothing more. A project's own command is timed as a whole.
+		most := time.Duration(r.TotalMS * float64(time.Millisecond))
+		if runsTransactions {
+			most = locks.longestFile()
+		}
+		apart := min(locks.apart(), most)
+		r.LocksUnreadMS = float64(apart) / float64(time.Millisecond)
+		r.LocksCutOff = locks.cutOff && apart > WideGap
+		if sampleErr != nil {
+			r.LocksUnreadWhy = short(sampleErr)
+		}
+		if apart > WideGap {
+			r.Missing = append(r.Missing, fmt.Sprintf(LocksUnread+"%s at a "+
+				"time, so a lock may have been held that much longer than the report says, or not seen",
+				duration(r.LocksUnreadMS)))
+		}
+	}
+
+	if checkRecords {
+		now := settledRecords(ctx, conn, helpers, 3*recordTime)
+		r.values.Compare(ctx, &Records{snap: now})
+		r.compareRecords(original, now)
 	}
 	return r, nil
 }
 
-// annotateLockTimeout folds what the sampler saw into the lock_timeout
-// finding.
-//
-// The rule fires from the SQL, because it has to fire before the migrations
-// run and on a migration that turns out to be quick. What the rehearsal adds
-// is the measurement: how long that lock was really held on a table with
-// production's row counts, which is how long every query arriving behind it
-// would have waited in production. A claim about queueing is an argument; a
-// second and a half of ACCESS EXCLUSIVE on a table holding forty million rows
-// is the thing that makes somebody add the line.
-//
-// It mutates in place because LintFinding is carried by value in a slice the
-// caller already owns, and a copy returned here would be a second list nothing
-// reads.
+// apply keeps the completed work even when a later statement stopped the run.
+func (r *Rehearsal) apply(ctx context.Context, url secrets.Value, applier Applier, locks *sampler) bool {
+	var err error
+	watched, transactions := applier.(transactionApplier)
+	if transactions {
+		r.Statements, r.completed, err = watched.applyWatched(ctx, url, r.Pending, locks)
+	} else {
+		r.Statements, err = applier.Apply(ctx, url, r.Pending)
+	}
+	if err != nil {
+		r.stop(err)
+		if r.Interrupted != "" {
+			var failure *applyFailure
+			if errors.As(err, &failure) {
+				r.RecordsSkipped = !failure.isolated
+			} else {
+				// A connection failure before the first file leaves nothing to compare.
+				r.RecordsSkipped = !transactions || r.completed > 0
+			}
+		}
+	}
+	return transactions
+}
+
+// LocksUnread opens the note about a time without a look. The gate knows the
+// project's limit, and says it as a finding when a lock over it fits in that time.
+const LocksUnread = "pg_locks was not read for up to "
+
+// anyRunsAlone reports whether one of the statements ran outside a transaction.
+func anyRunsAlone(stmts []Statement, major int) bool {
+	return slices.ContainsFunc(stmts, func(st Statement) bool { return runsAlone(st.SQL, major) })
+}
+
+// notObserved says why no lock in a rehearsal by a project's own command, or by a
+// statement that has no transaction to look into, does
+// not mean that its migrations took none.
+func notObserved(totalMS float64, looks int, err error) string {
+	const notNone = "; no table locked here does not mean no lock was taken"
+	if err != nil {
+		return "the locks these migrations took were not observed, because pg_locks could not " +
+			"be read while they ran (" + short(err) + ")" + notNone
+	}
+	reads := "reads"
+	if looks == 1 {
+		reads = "read"
+	}
+	return fmt.Sprintf("no lock was seen in %d %s of pg_locks while these migrations ran for "+
+		"%s, one every %s, and a lock held for less than that can fall between two reads%s",
+		looks, reads, duration(totalMS), LockSampleInterval, notNone)
+}
+
+// annotateLockTimeout adds the observed hold. It cannot predict the wait
+// for another session to release its lock in production.
 func annotateLockTimeout(findings []LintFinding, locks []LockHold) {
 	for i := range findings {
 		if findings[i].Rule != RuleNoLockTimeout || findings[i].Table == "" {
@@ -251,9 +506,9 @@ func annotateLockTimeout(findings []LintFinding, locks []LockHold) {
 				continue
 			}
 			findings[i].Detail += fmt.Sprintf(
-				" This rehearsal held %s on %s for at least %s, which is how long production's "+
-					"queries would have been queued behind it.",
-				l.Mode, l.Table, duration(l.HeldMS))
+				" This migration test held locks on %s for at least %s, the strongest was %s. In "+
+					"production, a query that one of them blocks waits until it is released.",
+				l.Table, duration(l.HeldMS), l.Mode)
 			if l.Blocking {
 				findings[i].Detail +=
 					" Another session was seen waiting on it even here, on a branch nothing " +
@@ -281,30 +536,35 @@ func attachRewrites(r *Rehearsal, rewrites []recordedRewrite) {
 		return
 	}
 	for _, rw := range rewrites {
-		matched := false
-		for i := range r.Statements {
-			if strings.EqualFold(
-				strings.Join(strings.Fields(r.Statements[i].SQL), " "),
-				normalise(rw.Statement)) {
-				r.Statements[i].Rewrote = append(r.Statements[i].Rewrote, rw.Table)
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			for i := range r.Statements {
-				if strings.Contains(fold(r.Statements[i].SQL), strings.ToUpper(rw.Table)) &&
-					strings.HasPrefix(fold(r.Statements[i].SQL), "ALTER TABLE") {
-					r.Statements[i].Rewrote = append(r.Statements[i].Rewrote, rw.Table)
-					matched = true
-					break
+		// Keep the old display fallback. Only a unique match against the
+		// original SQL is strong enough to change a warning.
+		index, matches := -1, 0
+		for i, st := range r.Statements {
+			if st.raw != "" && st.raw == rw.Statement {
+				if index < 0 {
+					index = i
 				}
+				matches++
 			}
 		}
-		if !matched && len(r.Statements) > 0 {
-			last := len(r.Statements) - 1
-			r.Statements[last].Rewrote = append(r.Statements[last].Rewrote, rw.Table)
+		if index < 0 {
+			index = slices.IndexFunc(r.Statements, func(st StatementTiming) bool {
+				return strings.EqualFold(normalise(st.SQL), normalise(rw.Statement))
+			})
 		}
+		if index < 0 {
+			index = slices.IndexFunc(r.Statements, func(st StatementTiming) bool {
+				return strings.Contains(fold(st.SQL), strings.ToUpper(rw.Table)) &&
+					strings.HasPrefix(fold(st.SQL), "ALTER TABLE")
+			})
+		}
+		if index < 0 {
+			index = len(r.Statements) - 1
+		}
+		st := &r.Statements[index]
+		st.Rewrote = append(st.Rewrote, rw.Table)
+		st.RewriteUncertain = st.RewriteUncertain || matches != 1
+		st.RewriteGuessed = st.RewriteGuessed || matches == 0
 	}
 }
 
@@ -337,6 +597,19 @@ func (r Rehearsal) Rewrote() []string {
 	return out
 }
 
+// transactionApplier is an applier that opens and commits each migration's
+// transaction itself, so it can let the lock sampler look just before each
+// COMMIT, when everything the transaction still has locked can be seen.
+//
+// An applier that hands the migrations to the project's own tool cannot: the
+// tool commits when it likes, in a process the rehearsal does not drive, and
+// its locks are seen only if a periodic sample happens to land on them.
+type transactionApplier interface {
+	applyWatched(
+		ctx context.Context, url secrets.Value, pending []Migration, locks *sampler,
+	) ([]StatementTiming, int, error)
+}
+
 // SQLApplier applies a set of SQL migrations statement by statement.
 //
 // Each statement is timed on its own, which is the point: a migration file is
@@ -352,63 +625,86 @@ func (*SQLApplier) Name() string { return "sql" }
 
 // Apply runs every statement, stopping at the first failure.
 //
-// Each migration runs in its own transaction, which is what every tool in the
-// list does, so a failure leaves the branch in the state a real failed deploy
-// would leave production in rather than halfway through a file.
+// Each migration runs in its own transaction, so a failure leaves the branch in
+// the state a real failed deploy would leave production in. A file that holds a
+// statement Postgres refuses inside a transaction, such as CREATE INDEX
+// CONCURRENTLY, is the exception: see fileTx.
 func (a *SQLApplier) Apply(
 	ctx context.Context, url secrets.Value, pending []Migration,
 ) ([]StatementTiming, error) {
+	out, _, err := a.applyWatched(ctx, url, pending, nil)
+	return out, err
+}
+
+// applyWatched is Apply, with the lock sampler asked to look just before each
+// COMMIT when locks is not nil.
+func (a *SQLApplier) applyWatched(
+	ctx context.Context, url secrets.Value, pending []Migration, locks *sampler,
+) ([]StatementTiming, int, error) {
 	conn, err := pgx.Connect(ctx, url.Reveal())
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 
 	var out []StatementTiming
-	for _, m := range pending {
+	if locks != nil {
+		defer locks.nextFile()
+	}
+	limits := newMigrationLimits()
+	for i, m := range pending {
 		if a.Progress != nil {
 			a.Progress("rehearsing " + m.Name)
 		}
-		tx, err := conn.Begin(ctx)
-		if err != nil {
-			return out, err
+		if locks != nil {
+			locks.nextFile()
 		}
-		for _, st := range Split(m.Name, m.SQL) {
-			if isTransactionControl(st.SQL) {
-				// The file carries its own BEGIN and COMMIT, which is what a
-				// runner that sends the whole file as one simple query wants
-				// from it. Here each file already runs inside one transaction,
-				// so the file's COMMIT would end that transaction early and
-				// leave the statements after it, and the Commit below, outside
-				// of it. Skipped rather than executed, and not timed, because
-				// a COMMIT that takes no time is not a finding.
-				continue
+		// Only Drizzle's migrations carry a time, and Drizzle keeps every
+		// statement in a transaction.
+		tx := &fileTx{conn: conn, limits: limits, whole: m.When > 0}
+		start := len(out)
+		file := startStopwatch()
+		var notes []removal
+		if locks != nil {
+			tx.beforeCommit = locks.beforeCommit
+		}
+		for _, st := range splitStatements(m.Name, m.SQL, func(line string) {
+			if n, ok := parseRemoval(line); ok {
+				notes = append(notes, n)
 			}
+		}) {
 			clock := startStopwatch()
-			_, err := tx.Exec(ctx, st.SQL)
+			ran, err := tx.exec(ctx, st.SQL)
 			ms := clock.elapsedMS()
-			out = append(out, StatementTiming{
-				Migration: st.Migration, Index: st.Index,
-				SQL: normalise(st.SQL), MS: ms,
-			})
+			if ran {
+				out = append(out, StatementTiming{
+					Migration: st.Migration, Index: st.Index,
+					SQL: normalise(st.SQL), raw: st.SQL, MS: ms,
+				})
+			}
 			if err != nil {
-				_ = tx.Rollback(ctx)
-				return out, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, err)
+				failure := &applyFailure{err, conn.IsClosed(), !tx.partial}
+				tx.rollback(ctx)
+				var pgErr *pgconn.PgError
+				if url.Source() == "pgurl" && errors.As(err, &pgErr) && pgErr.Code == "42501" && strings.HasPrefix(pgErr.Message, "must be owner of extension ") {
+					return out, i, declined("Not checked: this migration changes an extension, and the login of a copy may not do that")
+				}
+				return out, i, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, verifyResource(ctx, url, failure, probeResource))
 			}
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return out, fmt.Errorf("%s: %w", m.Name, err)
+		if err := tx.commit(ctx); err != nil {
+			failure := &applyFailure{err, conn.IsClosed(), false}
+			return out, i, fmt.Errorf("%s: %w", m.Name, verifyResource(ctx, url, failure, probeResource))
+		}
+		if len(out) > start {
+			out[start].removals = notes
+			if locks != nil {
+				ms, tables := file.elapsedMS(), locks.tablesInFile()
+				for j := start; j < len(out); j++ {
+					out[j].FileMS, out[j].FileTables = ms, tables
+				}
+			}
 		}
 	}
-	return out, nil
-}
-
-// isTransactionControl reports whether a statement opens or closes a
-// transaction, which the SQL applier does on the file's behalf.
-func isTransactionControl(sql string) bool {
-	switch firstWord(sql) {
-	case "BEGIN", "COMMIT", "END", "START", "ROLLBACK":
-		return true
-	}
-	return false
+	return out, len(pending), nil
 }

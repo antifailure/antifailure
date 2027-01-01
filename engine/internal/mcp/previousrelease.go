@@ -14,7 +14,8 @@ import (
 // caller gets words from closed sets, and names only when they look like names.
 type previousReleaseDoc struct {
 	// Result is pass, fail, blocked, unverified or off.
-	Result string `json:"result"`
+	Result      string `json:"result"`
+	VisitorOnly bool   `json:"visitor_only,omitempty"`
 	// NotCheckedBecause is one of the insights.Gap words.
 	NotCheckedBecause string `json:"not_checked_because,omitempty"`
 	// Broken are the workflows that pass without the migrations and fail with them.
@@ -41,7 +42,7 @@ func describePreviousRelease(r *insights.Rolling) *previousReleaseDoc {
 	if r == nil {
 		return nil
 	}
-	doc := &previousReleaseDoc{Result: identifierOf(string(r.Verdict))}
+	doc := &previousReleaseDoc{Result: identifierOf(string(r.Verdict)), VisitorOnly: r.VisitorOnly}
 	if why := r.WhyUnknown(); why != "" {
 		doc.NotCheckedBecause = identifierOf(string(why))
 	}
@@ -79,10 +80,11 @@ func describePreviousRelease(r *insights.Rolling) *previousReleaseDoc {
 // workflows or files, or repeats a message.
 func safeRollingNote(note string) string {
 	for _, opening := range []string{
-		gate.RollingNotNeeded, gate.RollingPartly, insights.SharedVersion, insights.ShippedUnknown,
+		gate.RollingNotNeeded, gate.RollingPartly, gate.RollingChecked, insights.RollingVisitors,
+		insights.SharedVersion, insights.ShippedUnknown,
 	} {
 		if strings.HasPrefix(note, opening) {
-			return strings.TrimSuffix(opening, ": ") + ". Read the rest with af insights."
+			return strings.TrimSuffix(strings.TrimSuffix(opening, ": "), ".") + ". Read the rest with af insights."
 		}
 	}
 	return note

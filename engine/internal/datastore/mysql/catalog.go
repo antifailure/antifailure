@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,6 +42,8 @@ type column struct {
 	// may be written to it, and a copy that named it would be refused.
 	generated bool
 	unique    bool
+	// inUnique is a column any unique index reads, alone or with others.
+	inUnique bool
 	// foreignKey is the column this one references, as database.table.column.
 	foreignKey string
 }
@@ -75,7 +78,7 @@ func (t table) maskingTable(schema, physical string) masking.Table {
 		}
 		cols = append(cols, masking.ColumnInfo{
 			Name: c.name, Type: c.typ, SQLType: c.typ, Nullable: c.nullable,
-			Unique: c.unique, ForeignKey: fk, Generated: c.generated,
+			Unique: c.unique, InUnique: c.inUnique, ForeignKey: fk, Generated: c.generated,
 		})
 	}
 	return masking.Table{
@@ -120,7 +123,7 @@ ORDER BY TABLE_NAME`, []any{database}, func(r *sql.Rows) error {
 			// where a golden lives. Said rather than dropped.
 			skips = append(skips, skipped{Name: name, Kind: strings.ToLower(kind),
 				Reason: "a view is not copied: its definition names the source's database and " +
-					"definer, so the golden holds the tables it reads and not the view"})
+					"definer, so the database copy holds the tables it reads and not the view"})
 			return nil
 		}
 		byName[name] = &table{name: name, engine: engine, rows: rows}
@@ -206,6 +209,11 @@ ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`, []any{database}, func(r *sql.Row
 		}
 		if len(ix.columns) == 1 {
 			t.markUnique(ix.columns[0])
+		}
+		for i := range t.columns {
+			if slices.Contains(ix.columns, t.columns[i].name) {
+				t.columns[i].inUnique = true
+			}
 		}
 	}
 

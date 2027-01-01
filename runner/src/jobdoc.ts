@@ -11,9 +11,12 @@ import type { ResolvedDiversity } from './personality.ts';
 import type { Goal } from './explore.ts';
 import type { UIJobDoc } from './ui/types.ts';
 import type { AccessObjectDoc } from './access.ts';
+import type { OthersDoc } from './others.ts';
+import type { GateDoc } from './gate.ts';
 import type { Surface } from './drivers/driver.ts';
 import type { TerminalWorkflow } from './drivers/terminal.ts';
 import type { DesktopApp } from './drivers/desktop.ts';
+import type { PagesDoc } from './pages/read.ts';
 
 export interface JobDocument {
   readonly base_url: string;
@@ -42,12 +45,19 @@ export interface JobDocument {
   /** ui asks for an inspection of the interface. Present for `af ui` and for a
    *  check whose manifest turns it on. */
   readonly ui?: UIJobDoc | null;
+  /** gate is the proxy every browser of this job has to use. Absent from an engine
+   *  that predates it. */
+  readonly gate?: GateDoc | null;
   /** accessProbes are the declared ownership-scoped objects the access-probe
    *  pass reaches as each persona for the authenticated authorization
    *  differential. Optional and tolerant like the lists above: a nil Go slice
    *  arrives as null or is absent, and either means no access probing, which is
    *  every run that has not declared access fixtures. */
   readonly accessProbes?: readonly AccessObjectDoc[] | null;
+  /** pages asks what the pages of this copy say. */
+  readonly pages?: PagesDoc | null;
+  /** others asks for the first user's addresses to be opened as somebody else. */
+  readonly others?: OthersDoc | null;
   /** af is the path to the engine binary, used to read the inbox. Absent
    *  means no inbox, and a workflow needing one is blocked rather than
    *  failed. */
@@ -98,6 +108,9 @@ export interface JobDocument {
    *  are here so that the runner can keep them out of what it sends to a model,
    *  and are used for nothing else. */
   readonly secrets?: readonly string[] | null;
+  /** short_secrets are hidden only where they stand by themselves, because they
+   *  are short enough to be a part of an ordinary word. */
+  readonly short_secrets?: readonly string[] | null;
 }
 
 /** The device and application a mobile run drives.
@@ -127,10 +140,16 @@ export interface MobileDoc {
   readonly server?: string;
 }
 
-/** parseJobDocument reads the document the engine sent. It parses and nothing
- *  more: every field is optional on the way in, and main.ts is where an absent
- *  one is given its default, so the document reads the same as the engine wrote
- *  it. */
+/** parseJobDocument reads the document the engine sent. Every field is optional on the
+ *  way in, and main.ts is where an absent one is given its default. What a workflow
+ *  expects is the exception: a dozen places read that list, and the engine sends null for
+ *  a workflow that has none, so it is made a list here and nowhere else. */
 export function parseJobDocument(raw: string): JobDocument {
-  return JSON.parse(raw) as JobDocument;
+  const doc = JSON.parse(raw) as JobDocument;
+  const listed = <T extends { readonly expect: readonly string[] }>(all: readonly T[]) => all.map((w) => ({ ...w, expect: w.expect ?? [] }));
+  return {
+    ...doc,
+    ...(doc.workflows ? { workflows: listed(doc.workflows) } : {}),
+    ...(doc.terminal ? { terminal: listed(doc.terminal) } : {}),
+  };
 }

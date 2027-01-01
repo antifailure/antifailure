@@ -19,6 +19,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -55,6 +56,10 @@ const cronKeyName = "cron.key"
 // that names the path and never its content.
 func cronInstallKey(root string) ([]byte, error) {
 	path := filepath.Join(root, StateDir, cronKeyName)
+	// A key from the repository is known to everybody who can read it.
+	if err := state.CheckOwn(context.Background(), filepath.Dir(path)); err != nil {
+		return nil, err
+	}
 
 	// A key already on disk wins: another process may have just created it.
 	if key, err := readCronKeyFile(path); err == nil {
@@ -234,7 +239,7 @@ func (o *Orchestrator) Crons() []CronJob {
 			job.Method, job.Path = s.CronMethod(), s.HealthPath
 			t, ok := o.opts.Manifest.CronTarget(s)
 			if !ok {
-				job.Reason = "no single web service is named in its depends_on, and the manifest has more than one"
+				job.Reason = "no single web service is named in its depends_on, and antifailure.yaml has more than one"
 			}
 			job.Service = t.Name
 		}
@@ -277,6 +282,12 @@ func (o *Orchestrator) FireCron(ctx context.Context, name string, timeout time.D
 type cronRequester interface {
 	Request(ctx context.Context, envID, service, method, path string, body []byte,
 		headers map[string]string, timeout time.Duration) (local.Delivery, error)
+}
+
+// CanFireCron says why a scheduled route cannot be called at all, whatever is running.
+func (o *Orchestrator) CanFireCron(name string) error {
+	_, err := o.cronJob(name)
+	return err
 }
 
 // cronJob finds a fireable job by name, or says which names exist.

@@ -159,6 +159,10 @@ export const ENDPOINT_LIMITS: Record<string, EndpointLimit> = {
     rate: 1, burst: 10, key: 'ip',
     reason: 'Opening an invitation link is a human action, once, from an email. Ten at once covers a person refreshing a page that looked slow.',
   },
+  'POST /auth/organization': {
+    rate: 1, burst: 10, key: 'ip',
+    reason: 'Each choice replaces a session and writes an audit entry. Ten covers quick changes between teams.',
+  },
   'POST /auth/invitation/accept': {
     rate: 1, burst: 10, key: 'ip',
     reason: 'Pressing accept, once, and possibly twice because the first press looked like it did nothing. Same shape as approving a terminal login and the same number.',
@@ -364,12 +368,11 @@ export const ENDPOINT_LIMITS: Record<string, EndpointLimit> = {
 
   // GitHub's own deliveries, keyed by address because a delivery carries no
   // token. Generous: an organization adding twenty repositories at once sends a
-  // burst, and a refused delivery is one GitHub retries with backoff for a
-  // while and then abandons, which loses an installation nothing else will
-  // tell us about.
+  // burst, and GitHub does not send a refused delivery again by itself. It comes
+  // back only when github/redeliver.ts asks for it, minutes later.
   'POST /webhooks/github': {
     rate: 20, burst: 200, key: 'ip',
-    reason: 'GitHub sends bursts when an installation changes, and a delivery lost to a rate limit is an installation this control plane never learns about. The signature check runs before any work, so an unsigned flood is cheap to refuse.',
+    reason: 'GitHub sends bursts when an installation changes, and a delivery refused by a rate limit is an installation this control plane learns about minutes late. The signature check runs before any work, so an unsigned flood is cheap to refuse.',
   },
   'POST /webhooks/stripe': {
     rate: 20, burst: 200, key: 'ip',
@@ -430,6 +433,10 @@ export const ENDPOINT_LIMITS: Record<string, EndpointLimit> = {
   'GET /v1/environments/:envId': {
     rate: 10, burst: 60, key: 'token',
     reason: 'Polled by af env pull and by a CI step, not by a loop.',
+  },
+  'POST /v1/checks/compare': {
+    rate: 2, burst: 30, key: 'token',
+    reason: 'Asked once at the end of an af ci, before the report is written.',
   },
   // Run artifacts. See artifacts/routes.ts.
   'POST /v1/environments/:envId/runs/:runId/artifacts': {

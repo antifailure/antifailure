@@ -26,6 +26,8 @@ type TestJSON struct {
 	Duration   string                `json:"duration"`
 	Results    []env.WorkflowResult  `json:"results"`
 	Invariants []env.InvariantResult `json:"invariants,omitempty"`
+	// MustHappen is what the run was meant to do at least once.
+	MustHappen []env.MustHappenResult `json:"mustHappen,omitempty"`
 	// Phases is where the time went during the run, one entry per phase.
 	// Always an array, never null, so a consumer can read it without a check.
 	Phases []phasetime.Timing `json:"phases"`
@@ -45,187 +47,66 @@ func newTestCommand(e *Env) *cobra.Command {
 	var headed, noCache, ci bool
 	cmd := &cobra.Command{
 		Use:   "test",
-		Short: "Test your change in the environment",
+		Short: "Check your change and say if it is ready to merge",
 		Long: strings.TrimSpace(`
-Agents use your app in a real browser and follow the workflows in
-antifailure.yaml. Each workflow gives you a result, a video, a trace and steps
-to repeat it. Workflows for terminal programs run in the same way.
+Checks your change and gives one answer: ready to merge, not ready to merge, or
+could not tell.
 
-It also opens the pages your change can reach. It checks their layout, submits
-their forms and makes their requests fail on purpose. This needs no setup. A
-defect your change can reach fails the run. --only skips this part.
+It reads what you changed since your branch left main, committed or not. It uses
+the app copy that is up and restarts the services whose code changed. If none is
+up, it starts one. The app copy stays up. Run af down to remove it.
 
-Your checks run next. A check is a command that passes or fails by its exit
-code. policy.check_failed decides whether a failed check fails the run, and
-policy.unevaluated decides the same for a check that could not run.
+It checks:
 
-A workflow is blocked when it could not be tested, for example because the
-browser crashed. Blocked does not count as a failure of your app. The command
-exits 8 when a workflow or an invariant fails, and 9 when nothing could be
-tested.
+` + checkedList() + `
 
-If you use a control plane and your organization turned on artifact storage,
-videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to
-keep them on this machine.`),
+The change decides which of these run. A change to your app runs your tasks, your
+data rules, the screens and the security checks. A migration is also applied to
+a second copy of your data. Web services get a short traffic test unless
+load.enabled is false. With load.enabled set to true the full load run follows
+the change, as do faults you turned on. One line names what
+was left out and why. A change to your tests, or to a file it cannot classify,
+runs everything. A change to nothing but documentation that no check reads starts
+nothing.
+
+Your checks run as well. A check is a command that passes or fails by its exit
+code. A project that has only checks needs no app copy.
+
+--only is the quick path. It runs the tasks and checks you name on the app copy
+as it is, and it does not say if the change is ready to merge. If that copy is
+older than the code on disk, one line says so.
+
+af ci makes the same checks on an app copy of its own, runs all of them, and
+removes the app copy.
+
+A task is blocked when it could not be tested, for example because the browser
+crashed. Blocked does not count as a failure of your app, and it is never a pass.
+The command exits 8 when a task or a data rule fails, and 9 when nothing could be
+tested. Any other problem exits as it does in af ci.
+
+If you use a control plane and your organization turned on Artifact storage,
+videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to keep
+them on this machine.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if fork := forkGate(e); fork.Refused {
-				return refuseFork(fork)
-			}
-			o, m, err := orchestratorWithManifest(e, branch)
-			if err != nil {
-				return err
-			}
-			if noCache {
-				o.MarkNoCache()
-			}
-			if ci {
-				o.MarkFreshDatabase()
-			}
-
-			// A checks-only project has no environment to drive and nothing to
-			// bring up, so Test is not called at all: calling it would ask the
-			// environment for a URL that a project with no service never has.
-			started := e.Clock.Now()
-			rep := &env.TestReport{}
-			if !m.ChecksOnly() {
-				e.Out.Section("Running workflows")
-				rep, err = o.Test(cmd.Context(), env.TestOptions{
-					Only: only, Attempts: attempts, Headed: headed, RunnerPath: runner,
-					Concurrency: concurrency,
-				})
-				if err != nil {
-					return err
-				}
-			}
-			// Coverage never fails the command: it is a report about the run, and
-			// the run's verdict is decided by the workflows alone.
-			// A project with only checks has no routes and no workflows to count.
-			var cov *coverage.Report
-			if !m.ChecksOnly() {
-				cov = testCoverage(e, m, rep.Results, started)
-			}
-			checks, err := o.RunChecks(cmd.Context(), only)
-			if err != nil {
-				return err
-			}
-			rep.Checks = env.CheckResultsOf(checks)
-			checksOnly := m.ChecksOnly()
-			warning, failure := checksVerdict(m, checks, e.Clock.Now())
-			unevalWarning, unevalFailure := unevaluatedVerdict(m, rep.Invariants, checks, e.Clock.Now())
-			if warning == "" {
-				warning = unevalWarning
-			}
-			if failure == nil {
-				failure = unevalFailure
-			}
-
-			if e.Out.Format == FormatJSON {
-				if err := e.Out.JSON(TestJSON{
-					Passed: rep.Passed, Failed: rep.Failed, Flaky: rep.Flaky,
-					Blocked: rep.Blocked, Unverified: rep.Unverified,
-					Duration:   rep.Duration.Round(time.Millisecond).String(),
-					Results:    rep.Results,
-					Invariants: rep.Invariants,
-					Checks:     rep.Checks,
-					Phases:     phasesOrEmpty(rep.Phases),
-					Usage:      rep.Usage,
-					Coverage:   cov,
-					UI:         rep.UI,
-				}); err != nil {
-					return err
-				}
-				return testVerdict(rep, failure, checksOnly)
-			}
-
-			e.Out.Println("")
-			for _, r := range rep.Results {
-				symbol, style := verdictStyle(e, r.Outcome.Verdict)
-				// The personality that drove this run, when several agents
-				// with different behavioral lenses drove one workflow, so a
-				// verdict reads against the personality that produced it.
-				label := r.Workflow
-				if r.Personality != "" {
-					label = fmt.Sprintf("%s [%s]", r.Workflow, r.Personality)
-				}
-				took := fmt.Sprintf("%s in %s", style, (time.Duration(r.DurationMs) * time.Millisecond).Round(time.Millisecond))
-				if r.Usage != nil {
-					took += ", " + groupDigits(r.Usage.InputTokens+r.Usage.OutputTokens) + " tokens"
-				}
-				e.Out.Status(symbol, label, took)
-				if r.Outcome.Verdict != "pass" {
-					e.Out.Printf("      %s\n", e.Out.Wrap(r.Outcome.Detail, 6))
-				}
-				for _, line := range r.Outcome.Reproduction {
-					e.Out.Printf("      %s\n", e.Out.S(StyleDim, line))
-				}
-				if r.Evidence.Trace != "" {
-					e.Out.Printf("      %s %s\n", e.Out.S(StyleDim, "trace"), e.Out.S(StyleDim, r.Evidence.Trace))
-				}
-				if len(r.Evidence.Failed) > 0 {
-					// Usually the egress policy, and saying so beats leaving
-					// somebody to guess why a page half loaded.
-					e.Out.Printf("      %s %d requests the page could not make, the first was %s\n",
-						e.Out.S(StyleDim, "network"), len(r.Evidence.Failed), r.Evidence.Failed[0])
-				}
-			}
-
-			printInvariants(e, rep)
-			printInterface(e, rep)
-
-			// What the run noticed that belongs to no single workflow. A
-			// note nobody prints is a note nobody has.
-			for _, n := range rep.Notes {
-				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), e.Out.Wrap(n, 4))
-			}
-
-			if len(checks) > 0 {
-				e.Out.Section("Checks")
-				printCheckRows(e, checks, e.Clock.Now())
-			}
-			if warning != "" {
-				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), warning)
-			}
-
-			e.Out.Println("")
-			if !checksOnly {
-				e.Out.Printf("  %d passed, %d failed, %d flaky, %d blocked, %d unverified, in %s\n",
-					rep.Passed, rep.Failed, rep.Flaky, rep.Blocked,
-					rep.Unverified, rep.Duration.Round(time.Second))
-			}
-			if rep.Usage != nil {
-				e.Out.Printf("  %s\n", formatUsage(rep.Usage))
-			}
-			if len(checks) > 0 {
-				printChecksSummary(e, checks)
-			}
-			if cov == nil {
-			} else if text := cov.Text(10); text != "" {
-				e.Out.Println("")
-				e.Out.Raw(text)
-			}
-			if rep.Blocked > 0 || rep.Unverified > 0 {
-				e.Out.Println(e.Out.Wrap(
-					"  Blocked is the runner or the environment failing to carry a workflow "+
-						"through. Unverified is a workflow that ran and proved nothing either "+
-						"way. Neither counts against the application, and a run made only of "+
-						"them has not tested it.", 2))
-			}
-			renderPhases(e, rep.Phases)
-			return testVerdict(rep, failure, checksOnly)
+			return runTest(cmd.Context(), e, CheckOptions{
+				Branch: branch, Only: only, Fresh: ci, NoCache: noCache, Runner: runner,
+				Attempts: attempts, Concurrency: concurrency, Headed: headed,
+			})
 		},
 	}
 	cmd.Flags().StringArrayVar(&only, "only", nil,
-		"Run only these workflows, by name")
-	cmd.Flags().IntVar(&attempts, "attempts", 2, "How many times to try a workflow before deciding its result")
+		"Run only these tasks, by name")
+	cmd.Flags().IntVar(&attempts, "attempts", defaultAttempts, "How many times to try a task before deciding its result")
 	cmd.Flags().IntVar(&concurrency, "concurrency", 0,
-		"The most workflows marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count")
+		"The most tasks marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count")
 	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser window")
 	cmd.Flags().BoolVar(&noCache, "no-cache", false,
 		"Run every check again, even when nothing it reads has changed")
 	cmd.Flags().BoolVar(&ci, "ci", false, "Run in CI mode, which always uses a new database")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to test (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to test (default: the current branch)")
 	return cmd
 }
 
@@ -250,9 +131,9 @@ func formatUsage(u *env.Usage) string {
 	}
 	if u.UnreportedCalls > 0 {
 		if u.UnreportedCalls == 1 {
-			s += "; 1 call reported no usage and counts as zero"
+			s += ". 1 call reported no usage and counts as zero"
 		} else {
-			s += fmt.Sprintf("; %s calls reported no usage and count as zero", groupDigits(u.UnreportedCalls))
+			s += fmt.Sprintf(". %s calls reported no usage and count as zero", groupDigits(u.UnreportedCalls))
 		}
 	}
 	return s
@@ -326,7 +207,7 @@ func printInvariants(e *Env, report *env.TestReport) {
 		return
 	}
 	e.Out.Println("")
-	e.Out.Printf("  %s\n", e.Out.S(StyleDim, "invariants"))
+	e.Out.Printf("  %s\n", e.Out.S(StyleDim, "data rules"))
 	for _, inv := range report.Invariants {
 		switch {
 		case inv.Error != "":
@@ -335,13 +216,32 @@ func printInvariants(e *Env, report *env.TestReport) {
 				text = fmt.Sprintf("could not be checked (after %d checks)", inv.Attempts)
 			}
 			e.Out.Status(e.Out.S(StyleAccent, SymbolSkip), inv.Name, text)
-			e.Out.Printf("      %s\n", e.Out.Wrap(inv.Error, 6))
-		case inv.Held && inv.Attempts > 1:
-			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name,
-				fmt.Sprintf("held after %d checks in %s", inv.Attempts, inv.WaitedText()))
+			e.Out.Printf("      %s\n", asData(e.Out.Wrap(inv.Error, 8), 6))
+			if inv.WatchError != "" {
+				e.Out.Printf("      %s\n", asData(e.Out.Wrap("While the workflows ran: "+inv.WatchError, 8), 6))
+			}
+			if inv.Healed != nil {
+				e.Out.Printf("      %s\n", e.Out.Wrap("It was "+inv.Healed.Text()+".", 6))
+				printRows(e, inv.Healed.Columns, inv.Healed.Evidence)
+			}
+		case inv.Held && inv.Healed != nil:
+			e.Out.Status(e.Out.S(StyleWarn, SymbolWarn), inv.Name, inv.Healed.Text())
+			if inv.Description != "" {
+				e.Out.Printf("      %s\n", e.Out.Wrap(inv.Description, 6))
+			}
+			printNote(e, inv)
+			printRows(e, inv.Healed.Columns, inv.Healed.Evidence)
 		case inv.Held:
-			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name,
-				fmt.Sprintf("held in %s", (time.Duration(inv.DurationMs)*time.Millisecond).Round(time.Millisecond)))
+			text := fmt.Sprintf("held in %s", (time.Duration(inv.DurationMs) * time.Millisecond).Round(time.Millisecond))
+			if inv.Attempts > 1 {
+				text = fmt.Sprintf("held after %d checks in %s", inv.Attempts, inv.WaitedText())
+			} else if inv.Asked > 0 {
+				text = fmt.Sprintf("held at the end, asked %d times while the workflows ran", inv.Asked)
+			}
+			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name, text)
+			if inv.WatchError != "" {
+				printNote(e, inv)
+			}
 		default:
 			text := "does not hold"
 			if inv.TimedOut {
@@ -351,17 +251,75 @@ func printInvariants(e *Env, report *env.TestReport) {
 			if inv.Description != "" {
 				e.Out.Printf("      %s\n", e.Out.Wrap(inv.Description, 6))
 			}
-			if len(inv.Columns) > 0 {
-				e.Out.Printf("      %s\n", e.Out.S(StyleDim, strings.Join(inv.Columns, "  ")))
-			}
-			if inv.Note != "" {
-				e.Out.Printf("      %s\n", e.Out.S(StyleDim, e.Out.Wrap(inv.Note, 6)))
-			}
-			for _, row := range inv.Rows {
-				e.Out.Printf("      %s\n", strings.Join(row, "  "))
-			}
+			printNote(e, inv)
+			printRows(e, inv.Columns, inv.Rows)
 			if inv.More {
-				e.Out.Printf("      %s\n", e.Out.S(StyleDim, "and more; run the statement to see them all"))
+				e.Out.Printf("      %s\n", e.Out.S(StyleDim, "and more. Run the query to see them all"))
+			}
+		}
+	}
+}
+
+// printNote writes what is ours to say about a result, and under it what the
+// database said.
+func printNote(e *Env, inv env.InvariantResult) {
+	if inv.Note != "" {
+		e.Out.Printf("      %s\n", e.Out.S(StyleDim, e.Out.Wrap(inv.Note, 6)))
+	}
+	if inv.WatchError != "" {
+		e.Out.Printf("      %s\n", asData(e.Out.Wrap("The database said: "+inv.WatchError, 8), 6))
+	}
+}
+
+func printRows(e *Env, columns []string, rows [][]string) {
+	if len(rows) == 0 {
+		return
+	}
+	e.Out.Printf("      %s\n", e.Out.S(StyleDim, asData(strings.Join(columns, "  "), 6)))
+	for _, row := range rows {
+		e.Out.Printf("      %s\n", asData(strings.Join(row, "  "), 6))
+	}
+}
+
+// asData marks every line of text that a database had a part in, for a place that is
+// indent wide. What we print goes into the log of a CI job, and GitHub Actions and
+// Azure Pipelines obey some lines of it: "::name::" at the start of one, and "##[name]"
+// or "##vso[name]" anywhere. Nobody who can write a row may do that, so each line goes
+// through oneLineOnly. Wrap the text for indent+2 before this and colour it after: a
+// change to it in between could put a command together again.
+func asData(text string, indent int) string {
+	pad := strings.Repeat(" ", indent)
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = "| " + oneLineOnly(strings.TrimPrefix(line, pad+"  "))
+	}
+	return strings.Join(lines, "\n"+pad)
+}
+
+// printMustHappen writes what the run was meant to do and whether it did.
+func printMustHappen(e *Env, rep *env.TestReport) {
+	if len(rep.MustHappen) == 0 {
+		return
+	}
+	e.Out.Println("")
+	e.Out.Printf("  %s\n", e.Out.S(StyleDim, "must happen"))
+	for _, m := range rep.MustHappen {
+		switch {
+		case m.NotJudged != "":
+			e.Out.Status(e.Out.S(StyleDim, SymbolSkip), m.Name, "not asked: "+m.NotJudged)
+		case m.Error != "":
+			e.Out.Status(e.Out.S(StyleAccent, SymbolSkip), m.Name, "could not be asked")
+			e.Out.Printf("      %s\n", asData(e.Out.Wrap(m.Error, 8), 6))
+		case m.Happened:
+			e.Out.Status(e.Out.S(StyleGood, SymbolOK), m.Name, "happened")
+		default:
+			text := "this run never did it"
+			if m.WasThere > 0 {
+				text += fmt.Sprintf("; %s there before it started", plural(int(m.WasThere), "row was", "rows were"))
+			}
+			e.Out.Status(e.Out.S(StyleWarn, SymbolWarn), m.Name, text)
+			if m.Description != "" {
+				e.Out.Printf("      %s\n", e.Out.Wrap(m.Description, 6))
 			}
 		}
 	}
@@ -398,7 +356,7 @@ func nothingVerified(r *env.TestReport) error {
 		"%d blocked and %d unverified, and none passed, failed or was flaky",
 		r.Blocked, r.Unverified)
 	if len(r.Results) == 0 {
-		detail = "the manifest declares no workflows to run"
+		detail = "antifailure.yaml lists no tasks to run"
 	}
 	return aferrors.Coded(aferrors.AFAGT007, "detail", detail)
 }
@@ -419,8 +377,11 @@ func failure(report *env.TestReport) error {
 	if report.Failed > 0 {
 		return aferrors.Coded(aferrors.AFAGT002, "workflow", firstFailing(report))
 	}
+	if f := report.InvariantsFailed(); f != nil && report.InvariantsViolated() == 0 {
+		return aferrors.Coded(aferrors.AFAGT012, "invariant", f.Where, "detail", f.Title+" "+f.Detail)
+	}
 	if f := report.UIFailed(); f != nil && report.InvariantsViolated() == 0 {
-		return aferrors.Coded(aferrors.AFAGT026, "check", "the interface", "detail", f.Title+". "+f.Detail)
+		return gateError(*f)
 	}
 	name := firstViolated(report)
 	detail := "the statement returned rows"
@@ -439,5 +400,5 @@ func firstFailing(report *env.TestReport) string {
 			return r.Workflow
 		}
 	}
-	return "a workflow"
+	return "(name unknown)"
 }

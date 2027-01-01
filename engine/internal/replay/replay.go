@@ -3,6 +3,7 @@ package replay
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
+	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -362,6 +365,10 @@ func (s Store) path(kind, id string) (string, error) {
 	default:
 		return "", fmt.Errorf("invalid artifact kind")
 	}
+	// A scenario decides whether a replay passes, so it has to be af's own.
+	if err := state.CheckOwn(context.Background(), filepath.Dir(s.Root)); err != nil {
+		return "", err
+	}
 	return filepath.Join(s.Root, kind, id+".json"), nil
 }
 
@@ -419,7 +426,7 @@ func (s Store) write(kind, id string, body []byte, replace bool) error {
 		return closeErr
 	}
 	if replace {
-		err = os.Rename(f.Name(), path)
+		err = privatefs.Replace(f.Name(), path)
 	} else {
 		err = os.Link(f.Name(), path)
 		if os.IsExist(err) {

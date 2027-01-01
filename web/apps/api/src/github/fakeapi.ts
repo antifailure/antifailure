@@ -16,9 +16,13 @@ import {
   GitHubPermissionError,
   grantRemedy,
   type CheckRunInput,
+  type CommitRun,
+  type InstallationNow,
+  type InstalledRepository,
   type IssueComment,
   type OpenedPullRequest,
   type PullRequestInput,
+  type PullRequestNow,
   type PutFileInput,
   type RepositoryApi,
   type WorkflowRunStatus,
@@ -82,6 +86,9 @@ export interface FakeWorkflowRun {
   reruns: number
   /** Since when it has been open, for a run of a pull request. */
   openSince?: Date
+  name?: string
+  path?: string
+  event?: string
 }
 
 export class FakeRepositoryApi implements RepositoryApi {
@@ -95,6 +102,14 @@ export class FakeRepositoryApi implements RepositoryApi {
   private readonly files = new Map<string, FakeFile>()
   private readonly pulls: FakePullRequest[] = []
   readonly calls: RecordedCall[] = []
+  /** What GitHub would answer now, keyed `repository#number`. */
+  readonly pullsNow = new Map<string, PullRequestNow>()
+  /** An installation nobody put here is live, on no account a test asked about. */
+  readonly installationsNow = new Map<number, InstallationNow>()
+  readonly repositoriesNow = new Map<number, InstalledRepository[]>()
+  /** Runs before each of the "now" answers, for the test in which something
+   *  newer is handled between the question and the write. */
+  beforeAnswering: (() => Promise<void>) | null = null
   private nextId = 1000
   private failure: { message: string; status: number } | null = null
 
@@ -404,7 +419,129 @@ export class FakeRepositoryApi implements RepositoryApi {
     this.require('actions: read')
     const run = this.runs.get(runId)
     if (!run) return null
-    return { id: run.id, status: run.status, conclusion: run.conclusion, headSha: run.headSha }
+    return {
+      id: run.id, status: run.status, conclusion: run.conclusion, headSha: run.headSha,
+      runAttempt: run.reruns + 1,
+    }
+  }
+
+  async pullRequestNow(
+    _installationId: number,
+    repository: string,
+    number: number,
+  ): Promise<PullRequestNow | null> {
+    this.require('pull requests: write')
+    const answer = structuredClone(this.pullsNow.get(`${repository}#${number}`) ?? null)
+    await this.beforeAnswering?.()
+    return answer
+  }
+
+  /**
+   * Makes GitHub be as an event says it is, which is what is true at the moment
+   * an event happens. A test about an old event does not call this for it.
+   */
+  happened(event: string, payload: Record<string, unknown>): void {
+    type Repo = Partial<InstalledRepository> & { owner?: { login?: string } }
+    const installation = payload.installation as { id?: number; account?: { login?: string } } | undefined
+    const id = installation?.id
+    if (typeof id !== 'number') return
+    const repo = payload.repository as Repo | undefined
+    const login =
+      installation?.account?.login ??
+      (payload.organization as { login?: string } | undefined)?.login ?? repo?.owner?.login ?? null
+    const action = payload.action
+    const full = (r: Repo): InstalledRepository => ({
+      id: r.id!, full_name: r.full_name!, private: r.private ?? true,
+      default_branch: r.default_branch ?? 'main', archived: r.archived ?? false,
+    })
+    const covers = (gone: Repo[], come: Repo[]) => {
+      const left = [...gone, ...come].map((r) => r.id)
+      this.repositoriesNow.set(id, [
+        ...(this.repositoriesNow.get(id) ?? []).filter((r) => !left.includes(r.id)),
+        ...come.map(full),
+      ])
+    }
+    if (event === 'installation') {
+      this.installationsNow.set(
+        id,
+        action === 'deleted'
+          ? { state: 'gone', login: null }
+          : { state: action === 'suspend' ? 'suspended' : 'live', login },
+      )
+      covers([], (payload.repositories as Repo[] | undefined) ?? [])
+    } else if (event === 'installation_repositories' || event === 'repository') {
+      if (action === 'transferred' && repo) {
+        for (const [other, held] of this.repositoriesNow) {
+          this.repositoriesNow.set(other, held.filter((r) => r.id !== repo.id))
+        }
+        // An installation stays on its account, whoever owns the repository now.
+        const on = this.installationsNow.get(id)?.login
+        if (on && on !== login) return
+      }
+      this.installationsNow.set(id, { state: 'live', login })
+      if (event === 'repository' && repo) {
+        if (action === 'deleted') covers([repo], [])
+        else covers([], [{ ...repo, archived: action === 'archived' }])
+      } else {
+        covers(
+          (payload.repositories_removed as Repo[] | undefined) ?? [],
+          (payload.repositories_added as Repo[] | undefined) ?? [],
+        )
+      }
+    } else if (event === 'pull_request' && repo?.full_name) {
+      const pr = payload.pull_request as {
+        user?: { login?: string } | null; merged_at?: string; merged_by?: { login?: string } | null
+        number?: number; title?: string; draft?: boolean; state?: string; merged?: boolean
+        labels?: { name: string }[]
+        head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null }
+        base?: { ref?: string }
+      } | undefined
+      const number = pr?.number ?? (payload.number as number | undefined)
+      if (!pr?.head?.sha || typeof number !== 'number') return
+      const key = `${repo.full_name}#${number}`
+      const label = (payload.label as { name?: string } | undefined)?.name
+      const labels = new Set(pr.labels?.map((l) => l.name) ?? this.pullsNow.get(key)?.labels ?? [])
+      if (label && action === 'labeled') labels.add(label)
+      if (label && action === 'unlabeled') labels.delete(label)
+      this.pullsNow.set(key, {
+        authorLogin: pr.user?.login, mergedAt: pr.merged_at, mergedBy: pr.merged_by?.login,
+        number, title: pr.title ?? null, draft: pr.draft ?? false, merged: pr.merged ?? false,
+        state: pr.state === 'closed' ? 'closed' : 'open', labels: [...labels],
+        head: { sha: pr.head.sha, ref: pr.head.ref ?? '', repository: pr.head.repo?.full_name ?? null },
+        base: { ref: pr.base?.ref ?? '', repository: repo.full_name },
+      })
+    }
+  }
+
+  async installationNow(installationId: number): Promise<InstallationNow> {
+    const answer = this.installationsNow.get(installationId) ?? { state: 'live' as const, login: null }
+    await this.beforeAnswering?.()
+    return answer
+  }
+
+  async repositoryNow(installationId: number, repositoryId: number): Promise<InstalledRepository | null> {
+    return (await this.installedRepositories(installationId)).find((r) => r.id === repositoryId) ?? null
+  }
+
+  async installedRepositories(installationId: number): Promise<InstalledRepository[]> {
+    const answer = structuredClone(this.repositoriesNow.get(installationId) ?? [])
+    await this.beforeAnswering?.()
+    return answer
+  }
+
+  async workflowRunsFor(
+    _installationId: number,
+    repository: string,
+    headSha: string,
+  ): Promise<CommitRun[]> {
+    this.require('actions: read')
+    return [...this.runs.values()]
+      .filter((r) => r.repository === repository && r.headSha === headSha)
+      .reverse()
+      .map((r) => ({
+        id: r.id, status: r.status, conclusion: r.conclusion, headSha: r.headSha,
+        runAttempt: r.reruns + 1, name: r.name, path: r.path, event: r.event,
+      }))
   }
 
   async unfinishedSince(

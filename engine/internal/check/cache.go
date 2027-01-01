@@ -12,14 +12,18 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // cacheFormat tags the key. It is the first thing hashed, so a change to what
@@ -87,6 +91,9 @@ func cacheKey(s Spec, files []inputFile, digest string, env []envFingerprint) st
 	writeField(h, s.Service)
 	writeField(h, strconv.Itoa(s.ExpectExit))
 	writeField(h, digest)
+	if s.Image != "" {
+		writeField(h, "image:"+s.Image)
+	}
 	writeCount(h, len(files))
 	for _, f := range files {
 		writeField(h, f.rel)
@@ -537,7 +544,7 @@ func writeEntry(dir string, e cacheEntry, macKey []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), entryPath(dir, e.Name))
+	return privatefs.Replace(tmp.Name(), entryPath(dir, e.Name))
 }
 
 // forgetEntry removes a check's entry after a failure. A failure is a result the
@@ -558,8 +565,7 @@ func forgetEntry(dir, name string) {
 func gitHead(root string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "HEAD")
-	out, err := cmd.Output()
+	out, err := projectgit.Output(ctx, root, "rev-parse", "HEAD")
 	if err != nil {
 		return ""
 	}
@@ -696,6 +702,14 @@ func (r *Runner) envRefusal(s Spec) string {
 		return r.EnvBlocked
 	}
 	for _, name := range s.Env {
+		for _, secret := range slices.Sorted(maps.Keys(r.RefusedBy)) {
+			if isRefusedName(name, []string{secret}) {
+				return fmt.Sprintf(
+					"the check names %s in env, which %s on the base branch uses as a secret or without a value, so it was not run; "+
+						"give the check a variable with a name of its own, or give this one a value in that file if it is no secret",
+					name, r.RefusedBy[secret])
+			}
+		}
 		if isRefusedName(name, r.Refused) || DeclaredEnvRefused(name) {
 			return fmt.Sprintf(
 				"the check names %s in env, which is one of the engine's own credentials, so it was not run", name)
@@ -715,6 +729,11 @@ func (r *Runner) cacheOn() bool {
 // none, so it returns empty and true. ok is false when a service check's digest
 // cannot be read, and the caller runs the check without the cache.
 func (r *Runner) keyDigest(ctx context.Context, s Spec) (string, bool) {
+	// An image check depends on a live database and an install in a fresh
+	// volume. A tag and the files on disk cannot identify either one.
+	if s.Image != "" {
+		return "", false
+	}
 	if s.Service == "" {
 		return "", true
 	}

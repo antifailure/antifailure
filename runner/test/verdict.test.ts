@@ -51,6 +51,37 @@ test('passing then failing is also flaky', () => {
   assert.equal(out.verdict, 'flaky');
 });
 
+test('a flaky result says what went wrong on the attempt that failed', () => {
+  // The retry that passed is the last attempt, and its cause is succeeded. A
+  // flaky row that reported that, with a detail saying only that something was
+  // wrong, gave the reader nothing to act on.
+  const out = classify([
+    attempt('expectation-not-met', '"Welcome" is not on the page, which shows Nothing yet.'),
+    attempt('succeeded', 'Welcome aboard.'),
+  ]);
+  assert.equal(out.verdict, 'flaky');
+  assert.equal(out.cause, 'expectation-not-met');
+  assert.match(out.detail, /1 of 2 attempts/);
+  assert.match(out.detail, /Attempt 1 failed: "Welcome" is not on the page, which shows Nothing yet\.$/);
+
+  const later = classify([
+    attempt('succeeded'),
+    attempt('runner-failure', 'the browser closed'),
+    attempt('application-error', 'The page at /billing answered HTTP 500'),
+  ]);
+  assert.equal(later.verdict, 'flaky');
+  assert.equal(later.cause, 'application-error', 'the failure, not the runner problem before it');
+  assert.match(later.detail, /Attempt 3 failed: The page at \/billing answered HTTP 500$/);
+});
+
+test('a flaky result whose failing attempt said nothing does not end on a colon', () => {
+  for (const detail of ['', '   ']) {
+    const out = classify([attempt('application-error', detail), attempt('succeeded')]);
+    assert.equal(out.verdict, 'flaky');
+    assert.match(out.detail, /Attempt 1 failed\.$/);
+  }
+});
+
 test('failing every time is a failure', () => {
   const out = classify([
     attempt('expectation-not-met', 'no paid plan'),

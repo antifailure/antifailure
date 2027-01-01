@@ -47,11 +47,16 @@ type cval struct {
 	at   Position
 	kind cvalKind
 	s    string
-	list []cval
+	// written is how an unreadable value is written, so that two of them can be
+	// compared. Only a read with WithDetail sets it.
+	written string
+	list    []cval
 	// keys keeps object key order, so that env variable names come out in the
 	// order somebody wrote them rather than in map order.
 	keys []string
 	obj  map[string]cval
+	// asked is whether a variable had a part in it. See Attr.FromVariable.
+	asked bool
 }
 
 func unknownVal(at Position, format string, args ...any) cval {
@@ -120,6 +125,18 @@ type evalCtx struct {
 	// through others. Without it a cycle is a stack overflow, which takes the
 	// whole process down rather than reporting an unreadable value.
 	resolving map[string]bool
+	// depth is how many values are being worked out inside each other.
+	depth int
+	// detail is set when two versions of the files are going to be compared. Only
+	// then are each, the value of the for_each a block has, and loops, what the
+	// names of the dynamic blocks around stand for, known.
+	detail *detail
+	each   cval
+	loops  map[string]cval
+	// asked is set as soon as a variable is looked up, and given are the variables of
+	// a module whose caller wrote the value out.
+	asked bool
+	given map[string]bool
 }
 
 // enterBlock binds a dynamic block's iterator while its body is read, and
@@ -135,6 +152,30 @@ func (e *evalCtx) enterBlock(blk hclBlock) string {
 }
 
 func (e *evalCtx) eval(toks []token) cval {
+	if e.depth >= maxDepth {
+		if e.detail != nil {
+			*e.detail.work = maxWork + 1
+		}
+		return unknownVal(Position{}, "more than %d values refer to each other", maxDepth)
+	}
+	e.depth++
+	defer func() { e.depth-- }()
+	if e.detail == nil {
+		return e.evalPlain(toks)
+	}
+	// A few lines can ask for more work than any machine has, by naming each other.
+	if *e.detail.work > maxWork {
+		return unknownVal(Position{}, "there is too much to work out")
+	}
+	v := e.evalPlain(toks)
+	if v.st == Unreadable {
+		v.written = short(e.writtenAs(trimNewlines(toks), v.written))
+	}
+	*e.detail.work += 1 + (len(toks)+len(v.s)+len(v.list)+len(v.keys))/16
+	return v
+}
+
+func (e *evalCtx) evalPlain(toks []token) cval {
 	// Line breaks reach here from inside an interpolation or a wrapped
 	// collection, where they are layout rather than part of the expression.
 	toks = trimNewlines(toks)
@@ -162,6 +203,9 @@ func (e *evalCtx) eval(toks []token) cval {
 	case isPunct(toks[0], "{") && matching(toks, 0) == len(toks)-1:
 		return e.evalObject(toks, at)
 	case toks[0].kind == tokIdent && isPunct(toks[1], "(") && matching(toks, 1) == len(toks)-1:
+		if e.detail != nil && sameValue[toks[0].text] {
+			return e.eval(toks[2 : len(toks)-1])
+		}
 		return unknownVal(at, "the expression calls %s, and this reader evaluates no functions, "+
 			"so the value it would produce is decided when Terraform runs", toks[0].text)
 	case toks[0].kind == tokIdent && (toks[0].text == "for" || toks[0].text == "if"):
@@ -331,6 +375,10 @@ func (e *evalCtx) evalTraversal(parts []string, at Position) cval {
 		return unknownVal(at, "an empty reference")
 	}
 	root := parts[0]
+	if v, ok := e.loops[root]; ok {
+		e.asked = e.asked || v.asked
+		return e.index(v, parts[1:], at, root)
+	}
 	if e.iterator != "" && root == e.iterator {
 		return unknownVal(at, "the value comes from the dynamic block's iterator, so it differs "+
 			"for every instance the block generates and only a plan decides what those are")
@@ -341,6 +389,7 @@ func (e *evalCtx) evalTraversal(parts []string, at Position) cval {
 			return unknownVal(at, "a reference to var with no variable named after it")
 		}
 		name := parts[1]
+		e.asked = e.asked || !e.given[name]
 		if e.sensitive[name] {
 			// The configuration itself said this holds a credential. Its
 			// default is right there in the file and this reader has already
@@ -378,6 +427,9 @@ func (e *evalCtx) evalTraversal(parts []string, at Position) cval {
 		return unknownVal(at, "the value depends on terraform.%s, which only Terraform itself knows",
 			strings.Join(parts[1:], "."))
 	case "each":
+		if len(parts) > 1 && parts[1] == "value" && e.each.kind == cvalObject {
+			return e.eachValue(parts, at)
+		}
 		return unknownVal(at, "the value depends on which instance of a for_each this is, which "+
 			"only a plan decides")
 	case "count":

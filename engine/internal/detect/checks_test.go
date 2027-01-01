@@ -266,9 +266,9 @@ func TestChecks_TheDraftIsBoundedAndSaysWhatWasLeftOut(t *testing.T) {
 }
 
 // A web project's run holds the address of its real database, and a check could
-// read it out of the engine's process. So its tests are listed with that reason,
-// whatever language they are in, and the draft is the one it would be without them.
-func TestChecks_TestsAreNotDraftedBesideTheRealDatabaseAddress(t *testing.T) {
+// read it out of the engine's process. Tests that cannot be moved into a container
+// are listed with that reason, and the draft is the one it would be without them.
+func TestChecks_TestsWithNoLockfileAreNotDraftedBesideTheRealDatabaseAddress(t *testing.T) {
 	t.Parallel()
 	const pkg = `{"name":"shop","scripts":{"start":"next start","test":"jest"},"dependencies":{"next":"15.0.0"}}`
 	const pkgWithoutTest = `{"name":"shop","scripts":{"start":"next start"},"dependencies":{"next":"15.0.0"}}`
@@ -289,6 +289,70 @@ func TestChecks_TestsAreNotDraftedBesideTheRealDatabaseAddress(t *testing.T) {
 	require.Equal(t, string(b), string(a))
 }
 
+// Beside a web service a project's own tests are drafted with an image, so they
+// run where the real database's address cannot be read. The version is the one
+// the project runs on.
+func TestChecks_TestsBesideAWebServiceAreDraftedInAContainer(t *testing.T) {
+	t.Parallel()
+	const start = `"scripts":{"start":"next start","test":"jest"},"dependencies":{"next":"15.0.0"}`
+	const locked = "[[package]]\nname = \"pytest\"\n"
+	cases := []struct {
+		name  string
+		files map[string]string
+		image string
+	}{
+		{"npm", map[string]string{"package.json": `{"name":"shop",` + start + `}`, "package-lock.json": "{}"}, "node:24"},
+		{"the engines field", map[string]string{"package.json": `{"name":"shop","engines":{"node":">=22.4"},` + start + `}`, "pnpm-lock.yaml": ""}, "node:22"},
+		{"an old engines field", map[string]string{"package.json": `{"name":"shop","engines":{"node":">=14"},` + start + `}`, "yarn.lock": ""}, "node:24"},
+		{"nvmrc", map[string]string{"package.json": `{"name":"shop",` + start + `}`, "package-lock.json": "{}", ".nvmrc": "v20.11.0\n"}, "node:20"},
+		{"the Dockerfile", map[string]string{"package.json": `{"name":"shop",` + start + `}`, "package-lock.json": "{}", "Dockerfile": "FROM --platform=linux/amd64 node:26-alpine AS deps\nEXPOSE 3000\n"}, "node:26"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := run(t, "shop", tc.files)
+			c := checkNamed(t, res.Draft, "test")
+			require.Equal(t, tc.image, c.Image)
+			require.Empty(t, c.Service)
+		})
+	}
+	web := map[string]string{"Dockerfile": "FROM python:3.12-slim\nEXPOSE 8000\n", "manage.py": "", "pytest.ini": ""}
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		image string
+	}{
+		{"requirements", map[string]string{"requirements.txt": "Django==5\n", "requirements-dev.txt": "pytest-django==4\n"}, "python:3.12"},
+		{"uv", map[string]string{"requirements.txt": "Django==5\n", "uv.lock": locked, ".python-version": "3.14.1\n"}, "python:3.14"},
+		{"pipenv", map[string]string{"requirements.txt": "Django==5\n", "Pipfile.lock": "{\n \"develop\": {\n  \"pytest\": {\n"}, "python:3.12"},
+		{"nothing names pytest", map[string]string{"requirements.txt": "Django==5\npytest-cov-like\n", "uv.lock": "[[package]]\nname = \"pytest-cov\"\n"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{}
+			for _, m := range []map[string]string{web, tc.files} {
+				for k, v := range m {
+					files[k] = v
+				}
+			}
+			res := run(t, "shop", files)
+			p := proposedNamed(t, res, "pytest")
+			require.Equal(t, tc.image != "", p.Drafted, p.Note)
+			if p.Drafted {
+				require.Equal(t, tc.image, checkNamed(t, res.Draft, "pytest").Image)
+			}
+		})
+	}
+}
+
+// A project with no web service has no such address, and its checks stay where
+// they were.
+func TestChecks_ALibraryNeedsNoContainer(t *testing.T) {
+	t.Parallel()
+	res := run(t, "lib", map[string]string{"package.json": `{"name":"lib","scripts":{"test":"jest"}}`, "package-lock.json": "{}"})
+	require.Empty(t, checkNamed(t, res.Draft, "test").Image)
+}
+
 // A repository with nothing runnable reports nothing and drafts nothing.
 func TestChecks_NothingToCheckProposesNothing(t *testing.T) {
 	t.Parallel()
@@ -296,4 +360,39 @@ func TestChecks_NothingToCheckProposesNothing(t *testing.T) {
 	require.Empty(t, res.Checks)
 	require.Empty(t, res.Draft.Checks)
 	require.Empty(t, res.Draft.Services)
+}
+
+func TestChecksNestedManager(t *testing.T) {
+	t.Parallel()
+	res := run(t, "shop", map[string]string{
+		"web/package.json":   `{"name":"shop","scripts":{"start":"next start","test":"jest"},"dependencies":{"next":"15.0.0"}}`,
+		"web/pnpm-lock.yaml": "",
+	})
+	require.Equal(t, "pnpm", checkNamed(t, res.Draft, "web-test").Command)
+}
+
+func TestWebEngineBounds(t *testing.T) {
+	for constraint, want := range map[string]string{
+		"<22": "node:20", ">=20 <22": "node:20", "<20": "", ">=22 <21": "",
+		"^22 || ^24": "node:24", ">22": "node:24", "<=22": "node:22",
+		"22.x": "node:22", "22.1.0": "", ">=22.4 <23": "node:22", ">=99": "",
+	} {
+		t.Run(constraint, func(t *testing.T) {
+			res := run(t, "shop", map[string]string{"package.json": `{"name":"shop","scripts":{"start":"next start","test":"jest"},"dependencies":{"next":"15.0.0"},"engines":{"node":"` + constraint + `"}}`, "package-lock.json": "{}"})
+			if want == "" {
+				p := proposedNamed(t, res, "test")
+				require.False(t, p.Drafted)
+				require.Contains(t, p.Note, "engines.node")
+				return
+			}
+			require.Equal(t, want, checkNamed(t, res.Draft, "test").Image)
+		})
+	}
+}
+
+func TestWebGoProposal(t *testing.T) {
+	res := run(t, "shop", map[string]string{"Dockerfile": "FROM golang:1.25\nEXPOSE 8080\n", "go.mod": "module example.test/shop\n\ngo 1.25\n", "go.sum": "", "main_test.go": "package main"})
+	p := proposedNamed(t, res, "go-test")
+	require.Contains(t, p.Note, "Go")
+	require.NotContains(t, p.Note, "no lockfile")
 }

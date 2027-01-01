@@ -5,12 +5,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/egress"
+	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
+	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 )
 
@@ -53,11 +56,18 @@ func migrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 	return gate.MigrationFindings(full, p)
 }
 
-// egressFinding delegates to the shared reader, so that af ci and the MCP
+// egressFindings delegates to the shared reader, so that af ci and the MCP
 // server cannot disagree about what a surprise host is.
-func egressFinding(e *report.Egress, p report.Policy) *report.Finding {
-	return egress.Finding(e, p)
+func egressFindings(e *report.Egress, p report.Policy, base *egress.Beside) []report.Finding {
+	return egress.Findings(e, p, base)
 }
+
+// What a run says when the runner is not installed, before it starts and in its report.
+const (
+	noRunnerTitle  = "No tasks ran, because the browser runner is not installed."
+	noRunnerDetail = "Antifailure opens your app's pages with its browser runner, and this machine has none, so nothing can check the pages."
+	noRunnerFix    = "Run 'af runner install', then run the check again."
+)
 
 // workflowsUnverifiedFinding is a whole run that reached no verdict about the
 // application.
@@ -94,7 +104,7 @@ func egressFinding(e *report.Egress, p report.Policy) *report.Finding {
 // neither.
 // budgetStoppedTitle is the title of the finding a budget-stopped workflow
 // produces, and what gateError recognises it by.
-const budgetStoppedTitle = "A workflow was stopped by its budget before it reached a verdict."
+const budgetStoppedTitle = "A task hit its budget and stopped before it got a result."
 
 func workflowsUnverifiedFinding(run report.Run, p report.Policy) *report.Finding {
 	if p.WorkflowsUnverified == report.LevelIgnore {
@@ -103,12 +113,12 @@ func workflowsUnverifiedFinding(run report.Run, p report.Policy) *report.Finding
 	if !run.NothingVerified() {
 		return nil
 	}
-	title := "No workflow reached a verdict about the application."
-	detail := "Every workflow was blocked or proved nothing either way, so this run " +
-		"says nothing about whether the application works."
-	fix := "Read the workflow rows for what stopped each one. If the project has no " +
-		"workflows yet, set policy.workflows_unverified to warn so the choice is " +
-		"recorded rather than assumed."
+	title := "No task got a result for your app."
+	detail := "Every task was blocked or proved nothing either way, so this run " +
+		"says nothing about whether your app works."
+	fix := "Read the task rows to see what stopped each one. If the project has no " +
+		"tasks yet, set policy.workflows_unverified to warn so that choice is " +
+		"written down."
 	// A workflow its own budget stopped is a reason nothing was verified that
 	// the reader can fix in the manifest, so it is named, with the budget, ahead
 	// of the general sentence, and it exits with the budget's own code.
@@ -119,9 +129,9 @@ func workflowsUnverifiedFinding(run report.Run, p report.Policy) *report.Finding
 				Count: len(run.Workflows), Where: w.Name,
 				Title:  budgetStoppedTitle,
 				Detail: w.Detail,
-				Fix: "Raise budget.steps or budget.duration for " + w.Name + " if the flow is " +
-					"genuinely that long, or read its trace to see where it waited or went in " +
-					"circles. A workflow stopped by its budget is blocked, never a pass and " +
+				Fix: "Raise budget.steps or budget.duration for " + w.Name + " if the task really " +
+					"is that long, or read its trace to see where it waited or went in " +
+					"circles. A task stopped by its budget is blocked. It is never a pass and " +
 					"never a failure of the change.",
 			}
 		}
@@ -136,31 +146,30 @@ func workflowsUnverifiedFinding(run report.Run, p report.Policy) *report.Finding
 				Rule: ruleWorkflowsUnverified, Level: p.WorkflowsUnverified,
 				Count: len(run.Checks), Where: "the checks",
 				Title:  "No check could be run, so nothing about the change was checked.",
-				Detail: fmt.Sprintf("Every check was blocked, so this run says nothing about whether the change is sound. The first one said: %s.", firstBlockedDetail(run.Checks)),
-				Fix:    "Read the check rows for what stopped each one, usually a program that is not installed on the machine running the check. If the project is not meant to have checks yet, set policy.workflows_unverified to warn so the choice is recorded.",
+				Detail: fmt.Sprintf("Every check was blocked, so this run says nothing about whether the change is good. The first one said: %s.", firstBlockedDetail(run.Checks)),
+				Fix:    "Read the check rows to see what stopped each one. It is usually a program that is not installed on the machine running the check. If the project should not have checks yet, set policy.workflows_unverified to warn so that choice is written down.",
 			}
 		}
-		title = "No workflows ran, so nothing about the application was checked."
+		title = "No tasks ran."
 		switch {
 		case run.Declared > 0:
 			detail = fmt.Sprintf(
-				"The manifest declares %s and none of them produced a result, so the "+
-					"run stopped before the application was reached. The manifest is "+
-					"not the thing to change.",
-				plural(run.Declared, "workflow", "workflows"))
-			fix = "Read the errors above this line for what stopped the run before the " +
-				"workflows. An environment that did not come up and a runner that " +
-				"could not be found both land here."
+				"antifailure.yaml lists %s and none of them gave a result, so the "+
+					"run stopped before it reached your app. Do not change antifailure.yaml "+
+					"to fix this.",
+				plural(run.Declared, "task", "tasks"))
+			fix = "Read the errors above this line to see what stopped the run before the " +
+				"tasks. An app copy that did not start and a runner that " +
+				"could not be found both end up here."
 		default:
-			detail = "The manifest declares no workflows, so there was nothing to carry through."
-			fix = "Add a workflow to the manifest. If the project has no workflows yet, " +
-				"set policy.workflows_unverified to warn so the choice is recorded " +
-				"rather than assumed."
+			detail = "antifailure.yaml lists no tasks."
+			fix = "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, " +
+				"set policy.workflows_unverified to warn so that choice is written down."
 		}
 	}
 	return &report.Finding{
 		Rule: ruleWorkflowsUnverified, Level: p.WorkflowsUnverified,
-		Count: len(run.Workflows), Where: "the workflows",
+		Count: len(run.Workflows), Where: "the tasks",
 		Title: title, Detail: detail,
 		Fix: fix,
 	}
@@ -226,7 +235,7 @@ func checkFailedFinding(run report.Run, p report.Policy) *report.Finding {
 		Title:  fmt.Sprintf("%s failed.", plural(len(failing), "check", "checks")),
 		Detail: detail,
 		Fix: "Read the output of the failing check in the checks section of the report. Run the same " +
-			"command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+			"command on your machine with the same arguments. To accept a failing check and only record it, set policy.check_failed to warn.",
 	}
 }
 
@@ -255,7 +264,7 @@ func unevaluatedFinding(run report.Run, p report.Policy) *report.Finding {
 	reason := ""
 	for _, i := range run.Invariants {
 		if i.Error != "" {
-			where, reason = i.Name, i.Error
+			where, reason = i.Name, strings.TrimSuffix(i.Error, ".")
 			break
 		}
 	}
@@ -268,12 +277,16 @@ func unevaluatedFinding(run report.Run, p report.Policy) *report.Finding {
 		}
 	}
 	return &report.Finding{
-		Rule: ruleUnevaluated, Level: p.Unevaluated,
+		// The reason can quote the project: a version, an address, the text of a
+		// database error. All of it is written as text, and none of our own words
+		// here need markup.
+		FromPage: true,
+		Rule:     ruleUnevaluated, Level: p.Unevaluated,
 		Count: invariants + checks, Where: where,
 		Title: "Something could not be checked, so the change is not proven.",
-		Detail: fmt.Sprintf("%s could not be evaluated and %s could not run. The first reason given: %s.",
-			plural(invariants, "invariant", "invariants"), plural(checks, "check", "checks"), reason),
-		Fix: "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+		Detail: fmt.Sprintf("%s could not be checked and %s could not run. The first reason given: %s.",
+			plural(invariants, "data rule", "data rules"), plural(checks, "check", "checks"), reason),
+		Fix: "Read the rows to see what stopped each one. To accept work that was not checked, set policy.unevaluated to warn.",
 	}
 }
 
@@ -295,12 +308,23 @@ func maskingFinding(v *report.Verification, p report.Policy) *report.Finding {
 	if v == nil || v.Unavailable != "" || v.Clean || p.Masking == report.LevelIgnore {
 		return nil
 	}
+	if len(v.Findings) == 0 {
+		// Nobody saw real data, and nobody saw all of the copy. It stops the check like real
+		// data does, and says what is so.
+		return &report.Finding{
+			Rule: ruleMasking, Level: p.Masking, NotChecked: true,
+			Title: fmt.Sprintf("%s of the app copy's database could not be read, so nobody knows whether real data is there.",
+				plural(len(v.Unread), "column", "columns")),
+			Detail: strings.Join(v.Unread, ", "),
+			Fix:    "Run the check again. If it stays, the reason is in the report, next to the name of the column.",
+		}
+	}
 	return &report.Finding{
 		Rule: ruleMasking, Level: p.Masking,
-		Title: fmt.Sprintf("The branch read back with %s that still parses as real data.",
+		Title: fmt.Sprintf("The scan of the app copy's database found %s that still looks like real data.",
 			plural(len(v.Findings), "column", "columns")),
 		Detail: strings.Join(v.Findings, " "),
-		Fix:    "Add a masking rule for each column and refresh the golden. The value itself is never printed.",
+		Fix:    "Add a masking rule for each column and run af golden refresh. The value itself is never printed.",
 	}
 }
 
@@ -312,13 +336,15 @@ func cleanupFinding(c *report.Cleanup, p report.Policy) *report.Finding {
 	if c == nil || p.Cleanup == report.LevelIgnore {
 		return nil
 	}
-	if c.Error == "" && len(c.Pending) == 0 {
+	if c.Error == "" && len(c.Pending) == 0 || c.OnlyUnproven() {
+		// What may be somebody else's is in the report's own cleanup section. Even a
+		// warning here would hide the verdict of a run that was blocked.
 		return nil
 	}
-	title := fmt.Sprintf("Teardown left %s behind.", plural(len(c.Pending), "resource", "resources"))
+	title := fmt.Sprintf("Cleanup left %s behind.", plural(len(c.Pending), "resource", "resources"))
 	detail := strings.Join(c.Pending, "; ")
 	if c.Error != "" {
-		title = "Teardown failed."
+		title = "Cleanup failed."
 		detail = c.Error
 	}
 	count := len(c.Pending)
@@ -327,7 +353,7 @@ func cleanupFinding(c *report.Cleanup, p report.Policy) *report.Finding {
 	}
 	return &report.Finding{
 		Rule: ruleCleanup, Level: p.Cleanup, Count: count, Title: title, Detail: detail,
-		Fix: "Run 'af down' against this environment once the provider is reachable. The " +
+		Fix: "Run 'af down' for this app copy once the provider can be reached. The " +
 			"journal remembers what is left.",
 	}
 }
@@ -341,14 +367,28 @@ func loadFinding(l *report.Load, p report.Policy) *report.Finding {
 	if l == nil || len(l.Regressed) == 0 || p.LoadRegression == report.LevelIgnore {
 		return nil
 	}
+	var slower []string
+	for _, r := range l.Routes {
+		if r.Slower && !r.Production {
+			slower = append(slower, fmt.Sprintf("%s p95 was %.2fms before and %.2fms after.", r.Route, r.PairedBeforeP95Ms, r.PairedAfterP95Ms))
+		}
+	}
+	if len(slower) > 0 {
+		return &report.Finding{Rule: ruleLoadRegression, Level: p.LoadRegression, Count: len(l.Regressed),
+			Where: strings.Join(l.Regressed, ", "), Title: "Pages took longer under the same traffic.",
+			Detail: strings.Join(slower, " "), Fix: "Check the affected pages and their queries."}
+	}
+	if l.Clients == 2 && len(l.Regressed) > 0 && strings.HasPrefix(l.Regressed[len(l.Regressed)-1], "error rate on ") {
+		return &report.Finding{Rule: ruleLoadRegression, Level: p.LoadRegression, Count: len(l.Regressed), Where: strings.Join(l.Regressed, ", "), Title: "More requests failed after the change.", Detail: "At least two requests failed on a page and its failure rate rose by at least five percentage points.", Fix: "Check the page errors in the traffic results."}
+	}
 	return &report.Finding{
 		Rule: ruleLoadRegression, Level: p.LoadRegression,
 		Count: len(l.Regressed), Where: strings.Join(l.Regressed, ", "),
-		Title: fmt.Sprintf("Load crossed %s the manifest sets.",
-			plural(len(l.Regressed), "threshold", "thresholds")),
+		Title: fmt.Sprintf("The load test crossed %s set in antifailure.yaml.",
+			plural(len(l.Regressed), "limit", "limits")),
 		Detail: fmt.Sprintf("%d requests at %.1f a second, p95 %.0fms, %.1f%% failed.",
 			l.Sent, l.Rate, l.P95Ms, l.ErrorRate*100),
-		Fix: "Raise the threshold in load.thresholds, or fix the regression.",
+		Fix: "Raise the limit in load.thresholds, or fix what got worse.",
 	}
 }
 
@@ -361,6 +401,11 @@ func loadFinding(l *report.Load, p report.Policy) *report.Finding {
 // behind really is AF-RUN-030, whichever command noticed.
 func gateError(f report.Finding) error {
 	switch f.Rule {
+	case gate.RuleMigrationNotChecked:
+		if insights.InterruptionFor(f.Title) != "" {
+			return aferrors.Coded(aferrors.AFDB033, "detail", f.Title+" "+f.Fix)
+		}
+		return aferrors.Coded(aferrors.AFDB031, "rule", f.Rule, "detail", coverage.Flatten(f.Title))
 	case ruleEgressSurprise:
 		return aferrors.Coded(aferrors.AFNET013, "hosts", f.Where)
 	case ruleMasking:
@@ -380,6 +425,8 @@ func gateError(f report.Finding) error {
 		// exit this gap has: a declared invariant or check that was never
 		// looked at. The detail carries the counts and the first reason.
 		return aferrors.Coded(aferrors.AFAGT007, "detail", f.Detail)
+	case env.RuleMustHappen, env.RuleInvariantHealed:
+		return aferrors.Coded(aferrors.AFAGT012, "invariant", f.Where, "detail", f.Title+" "+f.Detail)
 	case ruleWorkflowsUnverified:
 		if f.Title == budgetStoppedTitle {
 			return aferrors.Coded(aferrors.AFAGT024, "workflow", f.Where, "detail", f.Detail)
@@ -403,7 +450,17 @@ func gateError(f report.Finding) error {
 		// that reported that as a verification failure would be claiming to
 		// have found something it never looked at.
 		if strings.HasPrefix(f.Rule, uiinspect.RulePrefix) {
+			if f.NotChecked {
+				// Nobody knows whether the change made it, so it is no failed check.
+				return aferrors.Coded(aferrors.AFAGT007, "detail", f.Title+". "+f.Detail)
+			}
 			return aferrors.Coded(aferrors.AFAGT026, "check", "the interface", "detail", f.Title+". "+f.Detail)
+		}
+		if f.Rule == servicehealth.RuleNotChecked {
+			return aferrors.Coded(aferrors.AFAGT007, "detail", f.Title+". "+f.Detail)
+		}
+		if strings.HasPrefix(f.Rule, servicehealth.RulePrefix) {
+			return aferrors.Coded(aferrors.AFAGT026, "check", "the services", "detail", f.Title+". "+f.Detail)
 		}
 		if strings.HasPrefix(f.Rule, chaosPrefix) {
 			code := aferrors.AFCHS008
@@ -421,7 +478,7 @@ func gateError(f report.Finding) error {
 		}
 		// Every migration finding, including the seventeen lint rules, which have
 		// rule names of their own.
-		return aferrors.Coded(aferrors.AFDB031, "rule", f.Rule, "detail", f.Title)
+		return aferrors.Coded(aferrors.AFDB031, "rule", f.Rule, "detail", coverage.Flatten(f.Title))
 	}
 }
 

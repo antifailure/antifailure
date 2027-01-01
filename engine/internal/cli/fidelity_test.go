@@ -35,7 +35,7 @@ func TestRequirementError_TellsTheTwoFailuresApart(t *testing.T) {
 	require.Contains(t, unmet.Error(), "services")
 
 	unmeasurable := codedError(t, requirementError([]fidelity.Requirement{
-		{Dimension: schema.FidelityTraffic, Because: "the manifest does not ask for traffic"},
+		{Dimension: schema.FidelityTraffic, Because: "antifailure.yaml does not ask for traffic"},
 	}))
 	require.Equal(t, aferrors.AFFID002, unmeasurable.Code())
 	require.Contains(t, unmeasurable.Error(), "could not be measured")
@@ -49,7 +49,7 @@ func TestRequirementError_ReportsTheUnmeasurableOneFirst(t *testing.T) {
 	t.Parallel()
 	err := codedError(t, requirementError([]fidelity.Requirement{
 		{Dimension: schema.FidelityServices, Measurable: true, Because: "worker is absent"},
-		{Dimension: schema.FidelityTraffic, Because: "the manifest does not ask for traffic"},
+		{Dimension: schema.FidelityTraffic, Because: "antifailure.yaml does not ask for traffic"},
 	}))
 	require.Equal(t, aferrors.AFFID002, err.Code())
 }

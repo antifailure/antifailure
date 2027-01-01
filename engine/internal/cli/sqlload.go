@@ -81,23 +81,23 @@ func newLoadSQLCommand(e *Env) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "sql",
-		Short: "Load test the environment's database directly with SQL",
+		Short: "Load test the app copy's database directly with SQL",
 		Long: strings.TrimSpace(`
 Runs many clients at once, each sending whole transactions straight to the
 database. Use it to test a change to an index, a query or a database setting. To
 test your app, use 'af load run'.
 
 The statements come from a file in your repository, or from pg_stat_statements,
-which records the queries that ran in this environment. Those records do not
-include the original values, so it generates values of the right type. It
-refuses to write unless antifailure.yaml allows it.
+which records the queries that ran in this app copy. Those records do not include
+the original values, so it generates values of the right type. It refuses to
+write unless antifailure.yaml allows it.
 
-It reports transactions a second, statement times and how many rows were
-touched. It also samples how many clients were in a transaction at once and
-which ones waited for a lock. Short waits can be missed, so those counts are
-minimums.
+It reports transactions a second, statement times and how many rows were touched.
+It also samples how many clients were in a transaction at once and which ones
+waited for a lock. Short waits can be missed, so those counts are minimums.
 
-Exits 8 when a limit you set is exceeded, and 3 when the run proved nothing.`),
+Exits 8 when a limit you set is exceeded, and 3 when the run proved nothing.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// The same defence in depth af load run takes. A workload is sent
@@ -135,6 +135,7 @@ Exits 8 when a limit you set is exceeded, and 3 when the run proved nothing.`),
 					p.Elapsed.Round(time.Second), p.Transactions, p.Failed, p.TPS, p.P95Ms, p.Clients)
 			}
 
+			sayOlderCopy(cmd.Context(), e, o, branch)
 			res, plan, err := o.SQLLoad(cmd.Context(), opts)
 			if err != nil && res == nil {
 				return err
@@ -194,7 +195,7 @@ Exits 8 when a limit you set is exceeded, and 3 when the run proved nothing.`),
 	cmd.Flags().Int64Var(&seed, "seed", 1, "Use the same number to run the same sequence again")
 	cmd.Flags().StringArrayVar(&only, "only", nil,
 		"Run only these transactions, by name. Repeat the flag for several")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to test (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to test (default: the current branch)")
 	return cmd
 }
 

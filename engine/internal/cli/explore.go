@@ -19,6 +19,13 @@ type ExploreJSON struct {
 	Explorations []explore.Exploration `json:"explorations"`
 	Findings     []explore.Finding     `json:"findings"`
 	Blocked      int                   `json:"blocked"`
+	Notes        []string              `json:"notes,omitempty"`
+}
+
+func exploreJSON(r *explore.Report) ExploreJSON {
+	return ExploreJSON{
+		Headline: r.Headline(), Explorations: r.Explorations, Findings: r.Findings(), Blocked: r.Blocked(), Notes: r.Notes,
+	}
 }
 
 // exploreFlags is what the command line adds to the manifest's goal.
@@ -64,18 +71,19 @@ func newExploreCommand(e *Env) *cobra.Command {
 		Use:   "explore",
 		Short: "Send an AI agent to use your app and note what is confusing",
 		Long: strings.TrimSpace(`
-You give a goal, such as "upgrade to a paid plan", with no steps. An agent
-works toward it in a real browser and writes down each place your app made
-that hard. Goals are listed under explore in antifailure.yaml.
+You give a goal, such as "upgrade to a paid plan", with no steps. An agent works
+toward it in a real browser and writes down each place your app made that hard.
+Goals are listed under explore in antifailure.yaml.
 
-Findings are observations and never fail the command. A run that could not
-start is reported as blocked. Each finding comes with the command that repeats
-it, because the same seed makes the same choices.
+Findings are notes and never fail the command. A run that could not start is
+reported as blocked. Each finding comes with the command that repeats it, because
+the same seed makes the same choices.
 
 Flags change the goal for one run and write nothing. --viewport takes phone
 (390x844 with touch), tablet (768x1024), desktop (1440x900), or a size such as
-1024x600, from 320 to 3840 a side. --budget takes a number of steps such as 8,
-or a time such as 5m. --persona takes a test user from antifailure.yaml.`),
+1024x600, from 320 to 3840 a side. --budget takes a number of steps such as 8, or
+a time such as 5m. --persona takes a test user from antifailure.yaml.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			steering, err := steer.options()
@@ -86,6 +94,7 @@ or a time such as 5m. --persona takes a test user from antifailure.yaml.`),
 			if err != nil {
 				return err
 			}
+			sayOlderCopy(cmd.Context(), e, o, branch)
 			e.Out.Section("Exploring")
 			report, err := o.Explore(cmd.Context(), env.ExploreOptions{
 				Only: only, Seed: seed, Headed: headed, RunnerPath: runner, Steer: steering,
@@ -99,12 +108,7 @@ or a time such as 5m. --persona takes a test user from antifailure.yaml.`),
 			}
 
 			if e.Out.Format == FormatJSON {
-				return e.Out.JSON(ExploreJSON{
-					Headline:     report.Headline(),
-					Explorations: report.Explorations,
-					Findings:     report.Findings(),
-					Blocked:      report.Blocked(),
-				})
+				return e.Out.JSON(exploreJSON(report))
 			}
 
 			printExplorations(e, report)
@@ -116,9 +120,9 @@ or a time such as 5m. --persona takes a test user from antifailure.yaml.`),
 		"Repeat a run with this seed, overriding the one in antifailure.yaml")
 	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser window")
 	cmd.Flags().BoolVar(&emit, "emit-workflow", false,
-		"Print a workflow that repeats what was explored, in place of the report")
+		"Print a task that repeats what was explored, in place of the report")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to use (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to use (default: the current branch)")
 	cmd.Flags().StringVar(&steer.persona, "persona", "",
 		"Explore as this test user from antifailure.yaml")
 	cmd.Flags().StringVar(&steer.start, "start", "",
@@ -139,6 +143,9 @@ or a time such as 5m. --persona takes a test user from antifailure.yaml.`),
 // finding is which run saw it and what it was trying to do at the time.
 func printExplorations(e *Env, report *explore.Report) {
 	e.Out.Println("")
+	for _, n := range report.Notes {
+		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), e.Out.Wrap(n, 4))
+	}
 	for _, x := range report.Explorations {
 		symbol, style := verdictStyle(e, x.Outcome.Verdict)
 		e.Out.Status(symbol, x.Name, style)
@@ -175,7 +182,9 @@ func printExplorations(e *Env, report *explore.Report) {
 			e.Out.Printf("      %s %s\n",
 				e.Out.S(StyleDim, "trace"), e.Out.S(StyleDim, x.Evidence.Trace))
 		}
-		for _, line := range x.Outcome.Reproduction {
+		// The detail is printed above, so a closing Got: that only repeats it
+		// is left out here, as af test leaves it out.
+		for _, line := range withoutRepeatedGot(x.Outcome.Reproduction, x.Outcome.Detail) {
 			e.Out.Printf("      %s\n", e.Out.S(StyleDim, line))
 		}
 	}
@@ -184,7 +193,7 @@ func printExplorations(e *Env, report *explore.Report) {
 	e.Out.Println("  " + e.Out.Wrap(report.Headline(), 2))
 	if report.Blocked() > 0 {
 		e.Out.Println(e.Out.Wrap(
-			"  Blocked means the runner or the environment could not carry the exploration "+
+			"  Blocked means the runner or the app copy could not carry the exploration "+
 				"through, so nothing was explored rather than nothing being found.", 2))
 	}
 }
@@ -218,7 +227,7 @@ func emitWorkflows(e *Env, o *env.Orchestrator, report *explore.Report) error {
 	}
 	if len(workflows) == 0 {
 		return aferrors.Coded(aferrors.AFAGT020,
-			"detail", "no exploration got far enough to compile into a workflow")
+			"detail", "no exploration got far enough to turn into a task")
 	}
 
 	body, err := yaml.Marshal(struct {

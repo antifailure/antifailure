@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -156,6 +157,12 @@ type EnvSpec struct {
 	// MockPacks are fixture packs from the repository, as raw JSON. The packs
 	// that ship with the engine are always available and are not listed here.
 	MockPacks []string
+	// CodeNames and CodeValues are what the project's code writes itself, for a
+	// rule in synth mode and empty without one. A name in a request, or a short
+	// value of a few fixed fields, leaves for the model only when it is one of
+	// these. No secret and no persona is on them.
+	CodeNames  []string
+	CodeValues []string
 	// Emulators are the third party services answered inside the environment,
 	// one per emulator an egress rule names.
 	//
@@ -226,6 +233,8 @@ type EnvSpec struct {
 	// and must respect an error from it, because a resource created before it
 	// was recorded is a resource teardown cannot find.
 	Journal func(kind, id string) error
+	// OnEmptyDatabase checks the branch immediately before the create step.
+	OnEmptyDatabase func(context.Context, func() error) error
 	// Progress receives human readable progress, already redacted.
 	Progress func(line string)
 }
@@ -388,11 +397,15 @@ type ServiceSpec struct {
 	Image string
 	// Kind is web, worker, or cron.
 	Kind string
-	// Command overrides the image's command. Empty uses the image's own.
+	// Args replaces the image's default arguments and keeps its entrypoint.
+	Args []string
+	// Command replaces the image's start with a shell command.
 	Command string
 	// Port is the port the service listens on inside the container. Zero
 	// means it does not listen.
 	Port int
+	// PortGuessed means init supplied the port as a starting point.
+	PortGuessed bool
 	// HealthPath is the path to poll for readiness. Empty means the runtime
 	// waits for the port to accept a connection instead.
 	HealthPath string
@@ -401,6 +414,14 @@ type ServiceSpec struct {
 	// Env are additional variables. Values are secrets because some of them
 	// are, and separating the two at this layer means guessing.
 	Env map[string]secret.Value
+	// PublicURLNames receive the service address after publication.
+	PublicURLNames []string
+	// CreateIfEmpty runs once before the migration on an empty branch.
+	CreateIfEmpty string
+	// Optional lets the rest of the app start if this service fails.
+	Optional bool
+	// SkipReason records a build or pull that failed before launch.
+	SkipReason string
 	// DependsOn names services that must be ready first.
 	DependsOn []string
 	// Migrate is a command to run to completion before the service starts.
@@ -431,6 +452,25 @@ type ServiceSpec struct {
 	MemoryBytes int64
 }
 
+// RunMigration keeps both commands on the same image and connection.
+// A missing or failed check must never authorize a create command.
+func (spec EnvSpec) RunMigration(ctx context.Context, s ServiceSpec, run func(string) error) error {
+	if s.CreateIfEmpty != "" {
+		// The checked branch and the target of the command must agree.
+		// A service setting otherwise wins over the runtime's DATABASE_URL.
+		if override, ok := s.Env["DATABASE_URL"]; ok && (override.IsZero() || override.Reveal() != spec.MigrationDatabaseURL.Reveal() && override.Reveal() != spec.DatabaseURL.Reveal()) {
+			return fmt.Errorf("%s overrides DATABASE_URL, so the target of create_if_empty cannot be verified", s.Name)
+		}
+		if spec.OnEmptyDatabase == nil || s.Migrate == "" {
+			return errors.New("cannot verify that the app database is empty")
+		}
+		if err := spec.OnEmptyDatabase(ctx, func() error { return run(s.CreateIfEmpty) }); err != nil {
+			return err
+		}
+	}
+	return run(s.Migrate)
+}
+
 // Instances is how many containers or pods this service asks for.
 //
 // The single place zero is read as one. Every runtime goes through it, so a
@@ -458,8 +498,9 @@ type Env struct {
 	ProxyReady bool
 }
 
-// URL returns the address of the first web service, which is what af up
-// prints and what a pull request comment links to.
+// URL returns the address of the first web service that has one, in the order the
+// runtime lists them. That can be another service than the manifest's first, so the
+// engine asks URLOf.
 func (e Env) URL() string {
 	for _, s := range e.Services {
 		if s.Kind == "web" && s.URL != "" {
@@ -469,8 +510,34 @@ func (e Env) URL() string {
 	return ""
 }
 
+// URLOf returns the address of the named service, and nothing when that service is
+// not running or has no address. It never answers with another service's. Which
+// service a run opens is the manifest's to say, in OpenedService.
+func (e Env) URLOf(service string) string {
+	for _, s := range e.Services {
+		if s.Name == service {
+			return s.URL
+		}
+	}
+	return ""
+}
+
+// NotStarted marks a service that the app could start without.
+const NotStarted = "not started"
+
+// Skipped keeps the reason after the runtime removes the container.
+func (s ServiceSpec) Skipped(reason string) RunningService {
+	return RunningService{Name: s.Name, Kind: s.Kind, State: NotStarted, Detail: reason}
+}
+
 // RunningService is one container in a running environment.
 type RunningService struct {
+	// HealthWait is the part of health_timeout used by the initial
+	// readiness checks. The opening page gets the remaining retries.
+	HealthWait time.Duration `json:"-"`
+	// GatewayPeers identifies the service instances during the opening
+	// page check. Container addresses are local to this run.
+	GatewayPeers []string `json:"-" yaml:"-"`
 	// Name is the manifest service name.
 	Name string
 	// Kind is web, worker, or cron.
@@ -540,6 +607,12 @@ type PendingResource struct {
 	Kind   string
 	ID     string
 	Reason string
+	// Unproven says that it stays only because nobody can tell who made it. It may be
+	// somebody else's.
+	Unproven bool
+	// Sessions says that it is a database that can still hold the sessions of real
+	// people. It counts against the run, whoever made it, and a person has to delete it.
+	Sessions bool
 }
 
 // LogReader is implemented by a runtime that can return a service's output.
@@ -563,6 +636,76 @@ type LogLine struct {
 	Stream string
 	// Text is the line, already redacted.
 	Text string
+}
+
+// ServiceWatcher is implemented by a runtime that can say how a service ended.
+//
+// Optional, like LogReader. A run on a runtime without it says that nobody
+// looked for crashes, which is not the same as there being none.
+type ServiceWatcher interface {
+	// ServiceInstances lists every running or ended copy of every service.
+	// Containers that prepare the environment, such as a migration, are not in
+	// it.
+	ServiceInstances(ctx context.Context, envID string) ([]ServiceInstance, error)
+	// ServiceLog calls line for each log line written after from, oldest first,
+	// and answers where to go on from, also beside an error. ended reads the run
+	// that in.Ended describes, also when the service has been started again since,
+	// and ErrRunGone says that its log is no longer there. Otherwise the run that
+	// was going when in was listed is read, and a line it has not finished writing
+	// is left for the next read. An error from line ends the read and is returned.
+	//
+	// The lines are those of that run and not of the one after it. A runtime that
+	// finds them gone gives an error and no line.
+	//
+	// THE TEXT IS NOT REDACTED. A private key is many lines and a read can begin
+	// in the middle of one, so the reader that follows the log from look to look
+	// removes secrets, before it keeps anything.
+	ServiceLog(ctx context.Context, envID string, in ServiceInstance, ended bool,
+		from LogPosition, line func(at time.Time, text string) error) (LogPosition, error)
+}
+
+// ErrRunGone is the answer for the log of a run that the runtime no longer has.
+var ErrRunGone = errors.New("the log of that run is gone, because the service has ended again since")
+
+// LogPosition is how far a service's log has been read: the time of the last
+// line of each stream. They are apart because a line of one can be unfinished
+// while the other goes on. A runtime that keeps one log uses Out.
+type LogPosition struct {
+	Out, Err time.Time
+	// Run is the run that wrote the last line, where a service is started again in
+	// place. It lets the next read prove whose log it was given.
+	Run string
+}
+
+// ServiceInstance is one copy of a service, as the runtime sees it now.
+type ServiceInstance struct {
+	// Service and Kind are the manifest's name and web, worker or cron.
+	Service string
+	Kind    string
+	// ID is the runtime's identifier and Name what its log is read by.
+	ID   string
+	Name string
+	// Running is false for a copy that ended and was not started again.
+	Running bool
+	// RunID names the run that is going, where a runtime starts a service again in
+	// place. The service can have been started again by the time its log is read.
+	RunID string
+	// StartedAt is when the current run began, or the last one if it ended.
+	StartedAt time.Time
+	// Restarts is how often the runtime has started it again.
+	Restarts int
+	// Ended is the most recent end, and nil when it never ended.
+	Ended *ServiceEnd
+}
+
+// ServiceEnd is how one run of a service ended.
+type ServiceEnd struct {
+	// RunID names that one run, where a runtime starts a service again in place.
+	RunID       string
+	ExitCode    int
+	OutOfMemory bool
+	StartedAt   time.Time
+	At          time.Time
 }
 
 // CloudResource is one cloud resource that production's infrastructure as code

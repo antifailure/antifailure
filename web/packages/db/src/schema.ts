@@ -7,6 +7,7 @@
 // the database still agree column for column, so the two cannot drift into
 // disagreeing about what a row looks like.
 
+import { sql } from 'drizzle-orm'
 import {
   bigint,
   bigserial,
@@ -86,6 +87,10 @@ export const users = pgTable('users', {
   githubLogin: text('github_login'),
   email: text('email').notNull(),
   identitySource: text('identity_source').notNull().default('github'),
+  // The organization whose directory or single sign-on made this account, and
+  // the directory's own identifier for the person. Null for GitHub accounts.
+  // Written by a trigger; see migrations/0058.
+  provisionedBy: uuid('provisioned_by'),
   name: text('name'),
   avatarUrl: text('avatar_url'),
   // Set when somebody closes their own account. The row survives because
@@ -133,6 +138,7 @@ export const members = pgTable('members', {
   userId: uuid('user_id').notNull(),
   role: memberRole('role').notNull().default('member'),
   source: text('source').notNull().default('github'),
+  sessionsRevokedAt: timestamp('sessions_revoked_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex('members_org_user_key').on(t.orgId, t.userId), index('members_user_idx').on(t.userId)])
@@ -142,6 +148,7 @@ export const sessions = pgTable('sessions', {
   tokenHash: bytea('token_hash').notNull(),
   userId: uuid('user_id').notNull(),
   orgId: uuid('org_id'),
+  signInMethod: text('sign_in_method'),
   userAgent: text('user_agent'),
   ip: inet('ip'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -175,10 +182,11 @@ export const oauthStates = pgTable('oauth_states', {
 export const emailSignInTokens = pgTable('email_signin_tokens', {
   id: uuid('id').primaryKey().defaultRandom(),
   tokenHash: bytea('token_hash').notNull(),
-  // Lowercased. The user is resolved when the token comes back, not when it is
-  // issued: see migrations/0012 for why issuing must not be able to read a
-  // user row by address.
+  // Lowercased. Issuing cannot read a user row by address: see migrations/0017.
   email: text('email').notNull(),
+  // The account the address opened when the link was sent. A trigger writes it,
+  // and the link opens no other one: see migrations/0058.
+  accountId: uuid('account_id'),
   redirectTo: text('redirect_to'),
   ip: inet('ip'),
   userAgent: text('user_agent'),
@@ -188,6 +196,7 @@ export const emailSignInTokens = pgTable('email_signin_tokens', {
 }, (t) => [
   uniqueIndex('email_signin_tokens_hash_key').on(t.tokenHash),
   index('email_signin_tokens_expiry_idx').on(t.expiresAt),
+  index('email_signin_tokens_account_idx').on(t.accountId),
 ])
 
 export const githubInstallations = pgTable('github_installations', {
@@ -255,11 +264,21 @@ export const runs = pgTable('runs', {
   environmentId: uuid('environment_id').notNull(),
   kind: text('kind').notNull(),
   state: runState('state').notNull().default('queued'),
+  /** The repository and the branch GitHub signed that this run is of. Null for a
+   *  run of a pull request or a laptop. */
+  ofRepository: uuid('of_repository').references(() => repositories.id, { onDelete: 'set null' }),
+  ofBranch: text('of_branch'),
+  ofProject: text('of_project'),
   startedAt: timestamp('started_at', { withTimezone: true }),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
   lastSequence: bigint('last_sequence', { mode: 'number' }).notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [index('runs_env_idx').on(t.environmentId, t.createdAt)])
+  // Who may write to it. Null for a run from before 0053.
+  beganBy: text('began_by'),
+}, (t) => [
+  index('runs_env_idx').on(t.environmentId, t.createdAt),
+  index('runs_of_branch_idx').on(t.ofRepository, t.ofBranch, t.finishedAt),
+])
 
 export const verdicts = pgTable('verdicts', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -389,6 +408,8 @@ export const engineTokens = pgTable('engine_tokens', {
   bindingId: uuid('binding_id'),
   mcpClientId: text('mcp_client_id'),
   mcpResource: text('mcp_resource'),
+  // What GitHub signed about the job this token was given to. See 0053.
+  workflow: jsonb('workflow'),
 }, (t) => [index('engine_tokens_org_idx').on(t.orgId)])
 
 // Which organization a GitHub repository may report as.
@@ -652,12 +673,26 @@ export const scimResources = pgTable('scim_resources', {
   givenName: text('given_name'),
   familyName: text('family_name'),
   displayName: text('display_name'),
+  removalRefusedAt: timestamp('removal_refused_at', { withTimezone: true }),
+  personRef: text('person_ref'),
+  sharedUserId: uuid('shared_user_id').references(() => users.id, { onDelete: 'set null' }),
+  earlierAccounts: uuid('earlier_accounts').array().notNull().default([]),
   version: integer('version').notNull().default(1),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   uniqueIndex('scim_resources_org_id_user_name_key').on(t.orgId, t.userName),
+  uniqueIndex('scim_resources_account_key').on(t.orgId, t.userId).where(sql`${t.userId} IS NOT NULL`),
   index('scim_resources_user_idx').on(t.userId),
+])
+
+export const scimAccounts = pgTable('scim_accounts', {
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  personRef: text('person_ref'),
+}, (t) => [
+  primaryKey({ columns: [t.orgId, t.userId] }),
+  index('scim_accounts_user_idx').on(t.userId),
 ])
 
 export const scimGroups = pgTable('scim_groups', {
@@ -1273,9 +1308,42 @@ export const githubDeliveries = pgTable('github_deliveries', {
   event: text('event').notNull(),
   action: text('action'),
   receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  firstReceivedAt: timestamp('first_received_at', { withTimezone: true }),
+  failedAt: timestamp('failed_at', { withTimezone: true }),
   handledAt: timestamp('handled_at', { withTimezone: true }),
   outcome: text('outcome'),
 }, (t) => [index('github_deliveries_org_idx').on(t.orgId, t.receivedAt)])
+
+/** Events GitHub could not deliver, until they are handled or given up on. */
+export const githubRedeliveries = pgTable('github_redeliveries', {
+  deliveryId: text('delivery_id').primaryKey(),
+  attemptId: text('attempt_id').notNull(),
+  installationId: bigint('installation_id', { mode: 'number' }),
+  event: text('event').notNull(),
+  action: text('action'),
+  firstFailedAt: timestamp('first_failed_at', { withTimezone: true }).notNull(),
+  lastStatus: text('last_status'),
+  asks: integer('asks').notNull().default(0),
+  lastAskedAt: timestamp('last_asked_at', { withTimezone: true }),
+  nextAskAt: timestamp('next_ask_at', { withTimezone: true }).notNull(),
+  state: text('state').notNull().default('waiting'),
+  reason: text('reason'),
+  settledAt: timestamp('settled_at', { withTimezone: true }),
+})
+
+/** One row: which replica is asking GitHub, and how far back it has read. */
+export const githubRedeliverySweep = pgTable('github_redelivery_sweep', {
+  onlyRow: boolean('only_row').primaryKey().default(true),
+  holder: text('holder'),
+  leasedUntil: timestamp('leased_until', { withTimezone: true }),
+  asking: text('asking').notNull().default('new'),
+  asksFrom: timestamp('asks_from', { withTimezone: true }).notNull().defaultNow(),
+  readThrough: timestamp('read_through', { withTimezone: true }),
+  cursor: text('cursor'),
+  readingSince: timestamp('reading_since', { withTimezone: true }),
+  lastFinishedAt: timestamp('last_finished_at', { withTimezone: true }),
+  lastError: text('last_error'),
+})
 
 export const pullRequests = pgTable('pull_requests', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -1284,6 +1352,9 @@ export const pullRequests = pgTable('pull_requests', {
   number: integer('number').notNull(),
   title: text('title'),
   headSha: text('head_sha').notNull(),
+  authorLogin: text('author_login'),
+  mergedAt: timestamp('merged_at', { withTimezone: true }),
+  mergedBy: text('merged_by'),
   headRef: text('head_ref').notNull(),
   baseRef: text('base_ref').notNull(),
   headRepository: text('head_repository').notNull(),
@@ -1725,6 +1796,150 @@ export const customRoleGrants = pgTable('custom_role_grants', {
   index('custom_role_grants_role_idx').on(t.roleId),
 ])
 
+/* The history of each check (0053). One row for each `af ci`, and one for what
+ * each check said in it. `looked` is what makes an absence mean something: see
+ * the migration. */
+export const checkRuns = pgTable('check_runs', {
+  id: uuid('id').primaryKey(),
+  orgId: uuid('org_id').notNull(),
+  repositoryId: uuid('repository_id').notNull(),
+  project: text('project').notNull().default(''),
+  envId: text('env_id'),
+  branch: text('branch').notNull(),
+  baseBranch: text('base_branch'),
+  pullRequest: integer('pull_request'),
+  commitSha: text('commit_sha'),
+  trigger: text('trigger'),
+  ofBranch: boolean('of_branch').notNull().default(false),
+  ofPullRequest: boolean('of_pull_request').notNull().default(false),
+  otherCommit: boolean('other_commit').notNull().default(false),
+  beganBy: text('began_by').notNull(),
+  state: text('state').notNull(),
+  reason: text('reason'),
+  truncated: boolean('truncated').notNull().default(false),
+  looked: textArray('looked').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  reportedAt: timestamp('reported_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('check_runs_branch_idx').on(t.orgId, t.repositoryId, t.project, t.branch, t.startedAt),
+  index('check_runs_repository_idx').on(t.orgId, t.repositoryId, t.startedAt),
+])
+
+export const checkResults = pgTable('check_results', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull(),
+  checkRunId: uuid('check_run_id').notNull(),
+  key: text('key').notNull(),
+  kind: text('kind').notNull(),
+  name: text('name').notNull(),
+  place: text('place').notNull().default(''),
+  title: text('title').notNull().default(''),
+  result: text('result').notNull(),
+  reason: text('reason'),
+  newScope: text('new_scope').notNull().default(''),
+  goneScope: text('gone_scope').notNull().default(''),
+}, (t) => [
+  index('check_results_org_idx').on(t.orgId),
+  uniqueIndex('check_results_check_run_id_key_key').on(t.checkRunId, t.key),
+])
+
+/* ---------------------------------------------------------------------------
+ * Checks on a timer, and who is told (0054)
+ * ------------------------------------------------------------------------- */
+
+export const checkSchedules = pgTable('check_schedules', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  repositoryId: uuid('repository_id').notNull().unique().references(() => repositories.id, { onDelete: 'cascade' }),
+  atMinute: integer('at_minute').notNull(),
+  timeZone: text('time_zone').notNull(),
+  workflows: text('workflows').array().notNull(),
+  workflowFile: text('workflow_file').notNull().default('antifailure.yml'),
+  nextFireAt: timestamp('next_fire_at', { withTimezone: true }).notNull(),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('check_schedules_org_idx').on(t.orgId),
+])
+
+export const scheduledCheckRuns = pgTable('scheduled_check_runs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  repositoryId: uuid('repository_id').notNull().references(() => repositories.id, { onDelete: 'cascade' }),
+  scheduleId: uuid('schedule_id').references(() => checkSchedules.id, { onDelete: 'set null' }),
+  dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+  branch: text('branch').notNull(),
+  workflows: text('workflows').array().notNull(),
+  workflowFile: text('workflow_file').notNull(),
+  setBy: uuid('set_by').references(() => users.id, { onDelete: 'set null' }),
+  state: text('state').notNull().default('starting'),
+  beganBy: text('began_by'),
+  verdict: text('verdict'),
+  rules: jsonb('rules').notNull().default([]),
+  detail: text('detail'),
+  attempts: integer('attempts').notNull().default(0),
+  lookAt: timestamp('look_at', { withTimezone: true }).notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('scheduled_check_runs_schedule_id_due_at_key').on(t.scheduleId, t.dueAt),
+  index('scheduled_check_runs_org_idx').on(t.orgId),
+  index('scheduled_check_runs_repository_idx').on(t.repositoryId, t.branch, t.dueAt),
+])
+
+export const alertChannels = pgTable('alert_channels', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  repositoryId: uuid('repository_id').notNull().references(() => repositories.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  branch: text('branch'),
+  userId: uuid('user_id'),
+  host: text('host'),
+  last4: text('last4'),
+  ciphertext: bytea('ciphertext'),
+  nonce: bytea('nonce'),
+  keyVersion: text('key_version'),
+  fingerprint: text('fingerprint'),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('alert_channels_org_idx').on(t.orgId),
+  index('alert_channels_repository_idx').on(t.repositoryId),
+])
+
+export const alertStates = pgTable('alert_states', {
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  channelId: uuid('channel_id').notNull().references(() => alertChannels.id, { onDelete: 'cascade' }),
+  branch: text('branch').notNull(),
+  subject: text('subject').notNull(),
+  failing: boolean('failing').notNull(),
+  since: timestamp('since', { withTimezone: true }).notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.channelId, t.branch, t.subject] }),
+  index('alert_states_org_idx').on(t.orgId),
+])
+
+export const alertMessages = pgTable('alert_messages', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  channelId: uuid('channel_id').notNull().references(() => alertChannels.id, { onDelete: 'cascade' }),
+  seq: bigint('seq', { mode: 'number' }).generatedAlwaysAsIdentity(),
+  body: jsonb('body').notNull(),
+  state: text('state').notNull().default('waiting'),
+  attempts: integer('attempts').notNull().default(0),
+  lookAt: timestamp('look_at', { withTimezone: true }).notNull(),
+  lastError: text('last_error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+}, (t) => [
+  index('alert_messages_org_idx').on(t.orgId),
+  index('alert_messages_channel_idx').on(t.channelId, t.seq),
+])
+
 export const tenantScopedTables = [
   environmentUsage, environmentUsageDaily, usageRollupState,
   members, githubInstallations, repositories, environments, goldenVersions,
@@ -1733,7 +1948,7 @@ export const tenantScopedTables = [
   providerKeys, providerBudgets,
   ssoConnections, ssoConnectionSecrets, ssoDomains, ssoLoginStates,
   ssoAssertionsSeen, ssoBreakGlassCodes,
-  scimTokens, scimResources, scimGroups, scimGroupMembers,
+  scimTokens, scimResources, scimAccounts, scimGroups, scimGroupMembers,
   billingCustomers, billingCheckoutAttempts, paymentMethods, subscriptions, invoices,
   billingEvents,
   invitations, billingContacts, organizationDeletions, organizationDeletionExports,
@@ -1747,6 +1962,9 @@ export const tenantScopedTables = [
 
   customRoles, customRolePermissions, repositoryGroups, repositoryGroupMembers,
   customRoleGrants,
+
+  checkRuns, checkResults,
+  checkSchedules, scheduledCheckRuns, alertChannels, alertStates, alertMessages,
 ] as const
 
 /* ---------------------------------------------------------------------------

@@ -21,6 +21,8 @@ interface Accepted {
   organization: string;
   role: string;
   alreadyMember: boolean;
+  opened: boolean;
+  message?: string;
 }
 
 /**
@@ -109,7 +111,7 @@ function Accept() {
             "This link is not valid. Ask whoever invited you to send a new one."}
         </Lede>
         <div className="mt-7">
-          <LinkButton href="/">Go to the console</LinkButton>
+          <LinkButton href="/">Go to the dashboard</LinkButton>
         </div>
       </Standalone>
     );
@@ -120,14 +122,21 @@ function Accept() {
       <Standalone title={`You are in ${accepted.organization}`}>
         <Lede>
           {accepted.alreadyMember
-            ? `You were already a member of ${accepted.organization}. Nothing changed.`
+            ? `You were already a member of ${accepted.organization}.`
             : `You joined ${accepted.organization} as ${accepted.role}.`}
         </Lede>
-        <div className="mt-7">
-          <LinkButton href="/environments" full>
-            Open the console
-          </LinkButton>
-        </div>
+        {accepted.opened === true ? (
+          <div className="mt-7">
+            <LinkButton href="/environments" full>Open the dashboard</LinkButton>
+          </div>
+        ) : (
+          <>
+            <Lede>{typeof accepted.message === "string" ? accepted.message : "Sign in again to open this organization."}</Lede>
+            <div className="mt-7">
+              <LinkButton href="/" full variant="secondary">Return to the console</LinkButton>
+            </div>
+          </>
+        )}
       </Standalone>
     );
   }
@@ -143,7 +152,7 @@ function Accept() {
       <Standalone title={`Invitation to ${invitation.organization}`} alert>
         <Lede>{said}</Lede>
         <div className="mt-7">
-          <LinkButton href="/">Go to the console</LinkButton>
+          <LinkButton href="/">Go to the dashboard</LinkButton>
         </div>
       </Standalone>
     );
@@ -194,7 +203,7 @@ function Accept() {
 
       {signedIn ? (
         <>
-          <div className="mt-7">
+          <div className="mt-7 flex flex-wrap gap-3">
             <Button
               variant="primary"
               busy={busy}
@@ -224,6 +233,9 @@ function Accept() {
             >
               Accept and join
             </Button>
+            <LinkButton variant="secondary" href={`/auth/github?account=choose&redirect_to=${encodeURIComponent("/invite")}`}>
+              Use another account
+            </LinkButton>
           </div>
           <p className="mt-3 text-[12.5px] leading-5 text-dim">
             Signed in as {session.data?.label}. Accepting adds this account, even if the invitation went to another address.

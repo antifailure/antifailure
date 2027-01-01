@@ -10,8 +10,8 @@ package secrets
 // is left here is the part that belongs to the store, which is what it says
 // when it cannot be built and what it says when no credentials answered.
 //
-// Everything else in this adapter needs a real account and is marked `written`
-// rather than `proven` in STATUS.md until it has one.
+// Everything else in this adapter needs a real account and has not been run against
+// one.
 
 import (
 	"context"

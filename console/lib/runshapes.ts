@@ -127,20 +127,20 @@ export function nothingWasVerified(values: readonly unknown[]): boolean {
 export function noVerdictsReason(state: unknown): string {
   if (runIsInFlight(state)) {
     return (
-      "This run is still going. Each workflow's result appears here when it " +
+      "This run is still going. Each task's result appears here when it " +
       "finishes. This page refreshes on its own."
     );
   }
   if (runStateOf(state) === null) {
     return (
-      "This run has produced no results, and its state is not one this console " +
+      "This run has produced no results, and its state is not one this page " +
       "recognizes. Do not read this as a pass."
     );
   }
   return (
     "This run finished with no results, so nothing about your app was " +
-    "checked. It usually failed before the first workflow started, most often " +
-    "because the environment or a test user could not be created."
+    "checked. It usually failed before the first task started, most often " +
+    "because the app copy or a test user could not be created."
   );
 }
 
@@ -169,8 +169,8 @@ export function nothingWasVerifiedNotice(values: readonly unknown[]): string | n
   if (t.blocked > 0) {
     parts.push(
       t.blocked === 1
-        ? "One never reached your app."
-        : `${t.blocked} never reached your app.`,
+        ? "One could not be finished."
+        : `${t.blocked} could not be finished.`,
     );
   }
   if (t.unverified > 0) {
@@ -183,8 +183,8 @@ export function nothingWasVerifiedNotice(values: readonly unknown[]): string | n
   if (t.unknown > 0) {
     parts.push(
       t.unknown === 1
-        ? "One has a result this console does not recognize, so it is not counted as a pass."
-        : `${t.unknown} have a result this console does not recognize, so they are not counted as passes.`,
+        ? "One has a result this page does not recognize, so it is not counted as a pass."
+        : `${t.unknown} have a result this page does not recognize, so they are not counted as passes.`,
     );
   }
 
@@ -418,8 +418,8 @@ export function runForReport(
     return {
       kind: "none",
       reason: report === null || report.pending
-        ? "The check has not reported yet. The run appears here when it names its environment."
-        : "The check finished without naming an environment, as one that timed out or was stopped does. Its run, if there is one, is in the list of all runs. It is not picked out by number, because another repository can have a pull request with the same one.",
+        ? "The check has not reported yet. The run appears here when it names its app copy."
+        : "The check finished without naming an app copy, as one that timed out or was stopped does. Its run, if there is one, is in the list of all runs. It is not picked out by number, because another repository can have a pull request with the same one.",
     };
   }
   const run = runs.find((r) => r.env_id === report.envId);
@@ -427,7 +427,7 @@ export function runForReport(
     ? { kind: "run", runId: run.id }
     : {
         kind: "none",
-        reason: `Environment ${report.envId} has no run on this control plane. The report above is everything the check sent.`,
+        reason: `App copy ${report.envId} has no run on this site. The report above is everything the check sent.`,
       };
 }
 

@@ -186,13 +186,13 @@ func TestRunWorkflows_InvariantRowsAreWithheldAndTheirCountIsNot(t *testing.T) {
 		Passed:  1,
 		Results: []env.WorkflowResult{workflowResult("checkout", report.VerdictPass, "")},
 		Invariants: []env.InvariantResult{{
-			Name: "no-orphaned-orders", Held: false,
+			Name: "no-orphaned-orders", Held: false, Description: "privatedescription",
 			Columns: []string{"id", "email"},
 			Rows: [][]string{
 				{"41", "jazmin@example.com"},
 				{"42", "vir@example.com"},
 			},
-			More: true,
+			More: true, Note: "The last 3 checks could not reach the database.", WatchError: "privateerror",
 		}},
 	}
 	h := newToolHarness(t)
@@ -203,9 +203,11 @@ func TestRunWorkflows_InvariantRowsAreWithheldAndTheirCountIsNot(t *testing.T) {
 
 	encoded, err := json.Marshal(body)
 	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "privateerror")
 	require.NotContains(t, string(encoded), "jazmin@example.com",
 		"a row out of the masked branch must never reach a caller")
 	require.NotContains(t, string(encoded), "vir@example.com")
+	require.NotContains(t, string(encoded), "privatedescription")
 
 	var doc workflowsDoc
 	require.NoError(t, remarshal(body.Detail, &doc))
@@ -394,7 +396,7 @@ func TestExplore_AnIncompleteExplorationIsBlockedRatherThanClean(t *testing.T) {
 	require.Nil(t, fault)
 	require.Equal(t, report.VerdictBlocked, native)
 	require.Equal(t, VerdictInconclusive, verdictFor(native))
-	require.Contains(t, body.Summary, "incomplete")
+	require.Contains(t, body.Summary, "this exploration is not complete. It is INCONCLUSIVE")
 }
 
 func TestExplore_ACompleteExplorationPasses(t *testing.T) {
@@ -557,17 +559,17 @@ func TestRunWorkflows_ADefectInTheInterfaceIsNotAPass(t *testing.T) {
 	t.Parallel()
 	h := newToolHarness(t)
 	h.project.Manifest = &schema.Manifest{Workflows: []schema.Workflow{{Name: "checkout"}}}
-	run := func(level report.Level) (string, *ResultBody) {
+	run := func(level report.Level, older bool) (string, *ResultBody) {
 		rep := &env.TestReport{
 			Results: []env.WorkflowResult{workflowResult("checkout", report.VerdictPass, "")}, Passed: 1,
 			UI:         &uiinspect.Report{Verdict: "fail", Missing: []string{"The time ran out before 3 checks."}},
-			UIFindings: []report.Finding{{Rule: "ui", Level: level, Count: 1, Title: "Dead control on /cart", Detail: "Nothing happens.", Fix: "Wire it up."}},
+			UIFindings: []report.Finding{{Rule: "ui.dead_control", Level: level, Older: older, Count: 1, Title: "Dead control on /cart", Detail: "Nothing happens.", Fix: "Wire it up."}},
 		}
 		native, body, fault := runWorkflows(context.Background(), h.project, h.engine, fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 		require.Nil(t, fault)
 		return native, body
 	}
-	native, body := run(report.LevelFail)
+	native, body := run(report.LevelFail, false)
 	require.Equal(t, report.VerdictFail, native)
 	require.Contains(t, body.Summary, "Dead control on /cart")
 	require.Len(t, body.Findings.Items, 1)
@@ -576,7 +578,62 @@ func TestRunWorkflows_ADefectInTheInterfaceIsNotAPass(t *testing.T) {
 	require.NotEmpty(t, doc.Interface)
 	require.Equal(t, []string{"The time ran out before 3 checks."}, doc.NotInspected)
 
-	native, body = run(report.LevelWarn)
+	native, body = run(report.LevelWarn, false)
 	require.Equal(t, report.VerdictWarn, native, "a page the change cannot reach is a warning")
 	require.Len(t, body.Findings.Items, 1, "and it is still said")
+	require.False(t, body.Findings.Items[0].Older)
+
+	native, body = run(report.LevelWarn, true)
+	require.Equal(t, report.VerdictPass, native)
+	require.Len(t, body.Findings.Items, 1)
+	require.True(t, body.Findings.Items[0].Older)
+	require.Equal(t, "Wire it up.", body.Findings.Items[0].Fix)
+}
+
+func TestRunWorkflows_AProblemNobodyComparedSaysSo(t *testing.T) {
+	t.Parallel()
+	h := newToolHarness(t)
+	h.project.Manifest = &schema.Manifest{Workflows: []schema.Workflow{{Name: "checkout"}}}
+	rep := &env.TestReport{
+		Results: []env.WorkflowResult{workflowResult("checkout", report.VerdictPass, "")}, Passed: 1,
+		UI:         &uiinspect.Report{Verdict: "fail", NotCompared: "the change touches the manifest"},
+		UIFindings: []report.Finding{{Rule: "ui.dead_control", Level: report.LevelFail, NotChecked: true, Count: 1, Title: "Dead control on /cart"}},
+	}
+	native, body, fault := runWorkflows(context.Background(), h.project, h.engine, fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
+	require.Nil(t, fault)
+	require.NotEqual(t, report.VerdictPass, native)
+	require.Contains(t, body.Summary, "nobody knows whether this change made it: Dead control on /cart")
+	require.NotContains(t, body.Summary, "this change can reach")
+	require.True(t, body.Findings.Items[0].NotChecked)
+	require.Len(t, body.Detail.(*workflowsDoc).NotInspected, 1)
+	require.Contains(t, body.Detail.(*workflowsDoc).NotInspected[0], "the change touches the manifest")
+}
+
+// A model gets the rule's name, our own words and a count, and nothing that was
+// read out of the database. The other readers are tested in internal/cli.
+func TestWorkflows_WhatTheWatchReadIsWithheld(t *testing.T) {
+	broken := &env.HealedBreak{Rows: 1, Columns: []string{"marker-column"}, Evidence: [][]string{{"marker-cell"}}}
+	rep := &env.TestReport{
+		Passed: 1, Results: []env.WorkflowResult{{Workflow: "a"}},
+		Invariants: []env.InvariantResult{
+			{Name: "healed", Held: true, Healed: broken},
+			{Name: "never", Healed: broken, Columns: broken.Columns, Rows: broken.Evidence},
+			{Name: "unwatched", Error: "it is not known", WatchError: "marker-error"},
+		},
+		MustHappen: []env.MustHappenResult{{Name: "asked", Error: "marker-error"}},
+	}
+	rep.Results[0].Outcome.Verdict = "pass"
+
+	p := evidenceProject(nil)
+	body, err := json.Marshal(struct {
+		Findings any
+		Detail   any
+		Summary  string
+	}{
+		safeWorkflowFindings(env.InvariantFindings(rep, p.Gate)), describeWorkflows(rep), workflowSummary(rep, false, ""),
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(body), "healed")
+	require.Contains(t, string(body), env.RuleMustHappen)
+	require.NotContains(t, string(body), "marker-")
 }

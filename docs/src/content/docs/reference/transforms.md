@@ -24,7 +24,8 @@ before anything runs.
 | `date_shift` | no | Moves a date or timestamp by a deterministic offset of up to a year, keeping its format and its time of day. |
 | `domain` | yes | Replaces a domain name with a unique synthetic one under example.test, which is reserved and can never resolve. It keeps the shape a domain check expects: lower case, dotted, no leading or trailing hyphen. |
 | `email` | yes | Replaces an address with a unique synthetic one at example.test, which is reserved and can never receive mail. |
-| `empty_json` | no | Replaces a JSON value with an empty one of the same kind, an object or an array. This is what empties a JSON column that cannot hold null, which nullify cannot do. |
+| `empty_json` | no | Replaces a JSON value with an empty one of the same kind, an object or an array. A bare null stays. This is what empties a JSON column that cannot hold null, which nullify cannot do. |
+| `empty_list` | no | Replaces a list or a map with an empty one, for a list whose elements each: cannot rewrite. |
 | `empty_string` | no | Sets the column to an empty string. For a string column an application reads as never null, where nullify would break the reader and a hash would keep a value that is not needed. |
 | `first_name` | no | Replaces a given name with a synthetic one. |
 | `free_text` | no | Replaces prose with synthetic prose of the same length, so a layout built for three paragraphs still gets three paragraphs. |
@@ -33,16 +34,17 @@ before anything runs.
 | `ip` | no | Replaces an IP address with one from a documentation range reserved by RFC 5737, which can never route anywhere. |
 | `last_name` | no | Replaces a family name with a synthetic one. |
 | `name` | no | Replaces a person's name with a synthetic one of a similar shape, keeping the number of parts. |
-| `nullify` | no | Sets the column to null. This is the default for unclassified free text, because a column nobody has confirmed is safe is not safe. |
+| `nullify` | no | Sets every row to NULL. Use this to empty a column that allows NULL. |
 | `numeric_noise` | no | Moves a number by up to ten percent, keeping its sign, scale, and decimal places, so totals stay the right order of magnitude. |
-| `phone` | no | Replaces the digits of a phone number in place, keeping its length, punctuation, and country prefix so that format checks still pass. |
+| `phone` | no | Replaces the digits of each phone number in the value, keeping the length and the punctuation. A number with a country code becomes one that starts with 1000, any other one starts with 000, and nobody can have either. Fewer than five digits only become other digits. Words beside the number are replaced too, except the ones that say what it is: ext, extn, extension, x, tel, sms, whatsapp, fax, mobile, sip, rcs, client, messenger, unknown and anonymous. |
 | `postcode` | no | Rewrites a postal code in place, keeping letters as letters and digits as digits so the country's format still validates. |
 | `prefixed_id` | yes | Replaces a third party identifier such as cus_ABC123 with one of the same length and prefix, the body being a keyed hash in lowercase hex. Equality and joins survive; the real account it pointed at does not. |
 | `preserve` | yes | Leaves the value unchanged. Use it to record that a column was reviewed and found safe, rather than leaving it out. |
 | `region` | no | Replaces a state or subdivision code with a synthetic two letter one. For a column holding the full name of a region, use city or nullify instead. |
 | `repository` | yes | Replaces an owner/name repository reference with synthetic handles for both halves, the owner masking identically to a username column that shares its link. |
-| `string_fpe` | no | Replaces a string with one of the same length, keeping digits as digits and letters as letters so a format check still matches. |
-| `url` | no | Keeps a URL's scheme and path shape, replacing its host with a synthetic one at example.test. |
+| `string_fpe` | no | Replaces a string with one of the same length, keeping digits as digits and letters as letters of the same alphabet so a format check still matches. |
+| `string_remap` | yes | Replaces every letter and digit of a string with another of the same kind, so a unique column stays unique. A string of up to about 12 characters becomes 16 letters, because a short one could meet a value that is already there. So does one whose punctuation makes it read as an email address or a card number. |
+| `url` | no | Uses a host under example.test with the original scheme if recognized, or https otherwise. |
 | `username` | yes | Replaces a handle with a unique synthetic one made of a word and a number. |
 | `uuid_remap` | yes | Maps a UUID to a different valid UUID. Columns that share a link map identically, so foreign keys still join. |
 <!-- transforms:end -->
@@ -57,19 +59,18 @@ column limited to three words:
 
 ```
 Problems
-  fail public.orders.status: public.orders.status: the rule's transform string_fpe writes values the CHECK constraint orders_status_known (CHECK ((status = ANY (ARRAY['new'::text, 'paid'::text, 'shipped'::text])))) rejects (1 of 1 sampled values). Change the transform, or keep the column with preserve.
+  fail public.orders.status: the rule's transform string_fpe writes values the CHECK constraint orders_status_known (CHECK ((status = ANY (ARRAY['new'::text, 'paid'::text, 'shipped'::text])))) rejects (1 of 1 sampled values). Change the transform, or keep the column with preserve.
 
 This plan will not be run. A masking run that fails partway leaves a table
-neither real nor safe, with nothing to say which rows are which.
-AF-MSK-010 Masking could not run: public.orders.status: public.orders.status:
-           the rule's transform string_fpe writes values the CHECK constraint
-           orders_status_known (CHECK ((status = ANY (ARRAY['new'::text,
+neither real nor safe, and you cannot tell which rows are which.
+AF-MSK-010 Masking could not run: public.orders.status: the rule's transform
+           string_fpe writes values the CHECK constraint orders_status_known
+           (CHECK ((status = ANY (ARRAY['new'::text,
            'paid'::text, 'shipped'::text])))) rejects (1 of 1 sampled values).
            Change the transform, or keep the column with preserve.
   Next: Fix each problem listed above. Give the column a rule that preserves it,
         or change the table so masking can address a row in it. Once 'af up' has
-        created an environment, 'af mask plan' shows what happens to every
-        column.
+        created an app copy, 'af mask plan' shows what happens to every column.
   More: https://antifailure.dev/docs/concepts/masking
 ```
 
@@ -93,15 +94,18 @@ produces three paragraphs. A report that sums a column needs `numeric_noise`,
 which keeps totals the right order of magnitude, rather than `int_fpe`, which
 does not.
 
-A column that nothing reads can have `nullify`, and that is the default for
-unclassified free text on purpose: it makes the absence visible.
+For Postgres text that looks like codes, the plan can use
+`string_remap:shape`. It scrambles letters and digits. You can still see the
+length, the punctuation and which rows are equal. NULL and empty strings
+stay as they are. The [masking plan](/docs/concepts/masking#columns-with-no-rule)
+explains when a different replacement applies. A saved rule for this
+transform still needs a fresh sample. A column with only a few different
+values can reveal the answers through their frequency.
 
-`nullify` cannot empty a column that is `NOT NULL`, and the commonest shape of
-free-form column in any schema is `jsonb NOT NULL DEFAULT '{}'`. That is what
-`empty_json` is for: it writes an empty object or an empty array rather than
-removing the value, so the constraint still holds and a reader that indexes
-into an array still finds one. It is the default for an unclassified JSON
-column for the same reason `nullify` is the default for unclassified text.
+To empty a nullable column, set `transform: nullify` in its rule. For a
+`NOT NULL` text column, `empty_string` writes an empty string if the constraints
+allow it. For JSON without a rule, `empty_json` writes an empty object or
+array. A JSON null stays null.
 
 ## Uniqueness
 
@@ -114,19 +118,18 @@ Problems
   fail public.users.email: name does not preserve uniqueness and this column has a unique constraint, so the update would fail partway through and leave the table half masked
 
 This plan will not be run. A masking run that fails partway leaves a table
-neither real nor safe, with nothing to say which rows are which.
+neither real nor safe, and you cannot tell which rows are which.
 AF-MSK-010 Masking could not run: public.users.email: name does not preserve
            uniqueness and this column has a unique constraint, so the update
            would fail partway through and leave the table half masked
   Next: Fix each problem listed above. Give the column a rule that preserves it,
         or change the table so masking can address a row in it. Once 'af up' has
-        created an environment, 'af mask plan' shows what happens to every
-        column.
+        created an app copy, 'af mask plan' shows what happens to every column.
   More: https://antifailure.dev/docs/concepts/masking
 ```
 
 <!-- unique:start -->
-`domain`, `email`, `hash_hex`, `prefixed_id`, `preserve`, `repository`, `username` and `uuid_remap` preserve uniqueness.
+`domain`, `email`, `hash_hex`, `prefixed_id`, `preserve`, `repository`, `string_remap`, `username` and `uuid_remap` preserve uniqueness.
 <!-- unique:end -->
 
 `name`, `city`, `company` and the rest do not, because two people can share a
@@ -143,6 +146,27 @@ This paragraph said otherwise about both of them, one at a time. It is checked
 against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
+
+When a value is a JSON object or list, `phone`, `string_fpe` and `postcode` change the
+text and the numbers inside it, and it stays valid JSON. `null`, `true` and `false` stay.
+A text inside gets the replacement it has in a column of its own, with one exception: with
+`string_fpe` and `postcode`, a phone number inside JSON gets the made-up digits of the
+`phone` rule. A number that JSON writes without quotes can also come out different, because
+JSON allows no 0 at the start. So a made-up phone number written like that does not start
+with 000.
+A key can be the name of a person, so a key stays only when it is made of common words for
+fields, such as `home`, `country_code` or `line1`. Any other key is replaced too, and then
+your app may not be able to read the column. `af golden refresh` names each column where
+that happened and says how many keys it was. If they are names of fields, add
+`keep_keys: true` to the rule of that column. If it has no rule yet, the message holds one:
+add it as the first rule in your masking rules. The values are still masked.
+
+`string_remap` keeps the shape of many longer values. Their length, spaces
+and punctuation can make a typical name or address recognizable. Use a
+specific rule for personal data. Short values can become 16 letters.
+The transform can also change
+the format of a value that looks like an address or card number. Use
+`af mask plan` to see which replacement the copy will use.
 
 ## Array transforms
 

@@ -2,11 +2,13 @@ import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
 import { startDefectApp, DEFECTS, type DefectApp } from './fixtures/uidefects/server.ts';
+import { limitCalls } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 import { find } from '../src/ui/control.ts';
-import { judgeUnderFailure, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
-import { newLines, saysEmpty, saysFailure, saysLoading, saysSuccess } from '../src/ui/words.ts';
+import { judgeUnderFailure, readState, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
+import { newLines, saysEmpty, saysFailure, saysItBroke, saysLoading, saysSuccess } from '../src/ui/words.ts';
 import { probe } from '../src/ui/probe.ts';
+import { emptyWindow, tabOf, windowOf } from './fixtures/window.ts';
 
 let browser: Browser;
 let broken: DefectApp;
@@ -15,8 +17,8 @@ before(async () => { [browser, broken, healthy] = await Promise.all([chromium.la
 after(async () => { await Promise.all([browser.close(), broken.close(), healthy.close()]); });
 
 const open = async () => {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  const pw = await context.newPage();
+  const context = await emptyWindow(browser, { viewport: { width: 1280, height: 800 } });
+  const pw = await tabOf(context); limitCalls(pw);
   const watch = await Watch.attach(context, pw);
   return { pw, watch, close: () => context.close() };
 };
@@ -84,11 +86,29 @@ test('the judge, on plain readings', () => {
   assert.deepEqual(judge(at(healthyPage.text, { busy: true })), ['stuck_loading']);
 });
 
+test('each place that still loads is a part of the finding', async () => {
+  const { c, pw } = await windowOf(browser);
+  try {
+    const parts = async (html: string) => {
+      await pw.setContent(`<!doctype html><body>${html}`); const after = await readState(pw);
+      const [f] = judgeUnderFailure({ ...after, text: 'Orders and people, all of them', busy: false }, { before: after, after: { ...after, text: after.text.includes('Loading') ? after.text : 'Orders' }, failed: [{ method: 'GET', path: '/api' }], hung: false }, 'x');
+      assert.equal(f?.kind, 'stuck_loading'); return f.parts ?? [];
+    };
+    const spins = '<div class="spinner" style="width:20px;height:20px"></div>';
+    const one = await parts(`<main><section>${spins}</section><section>Rows</section></main>`); const other = await parts(`<main><section>People</section><section>${spins}</section></main>`); const both = await parts(`<main><section>${spins}</section><section>${spins}</section></main>`);
+    assert.equal(one.length, 1); assert.notDeepEqual(one, other); assert.deepEqual(both, [...one, ...other]);
+    assert.deepEqual(await parts('<p>Loading people</p><p>Loading rows</p>'), ['Loading people', 'Loading rows']);
+    assert.deepEqual(await parts('<p>Loading people</p><p>Please wait</p>'), ['Please wait', 'Loading people']);
+  } finally { await c.close(); }
+});
+
 test('words, on both sides', () => {
   const yes = (f: (t: string) => boolean, ...t: string[]) => t.forEach((s) => assert.ok(f(s), s));
   const no = (f: (t: string) => boolean, ...t: string[]) => t.forEach((s) => assert.ok(!f(s), s));
   yes(saysFailure, 'We couldn\u2019t load that', 'Something went wrong', 'Try again', 'Error 500', 'You are offline', 'Not saved');
   no(saysFailure, 'No errors', '0 errors found', 'Failed payments', 'Profile saved.', 'Orders');
+  yes(saysItBroke, 'We couldn\u2019t load that', 'Failed to load orders', 'Loading failed', 'Something went wrong', 'An error occurred', 'Orders cannot be loaded', 'Error 500');
+  no(saysItBroke, 'We couldn\u2019t find any orders', 'You can\u2019t see invoices', 'No errors', 'Failed payments', 'Not available', 'Try again', 'Orders');
   yes(saysSuccess, 'Profile saved.', 'Thank you!', 'Order placed', 'Successfully updated');
   no(saysSuccess, 'Unsaved changes', 'Not saved', 'Could not be saved. Try again', 'Not yet sent', 'Save');
   yes(saysLoading, 'Loading...', 'Orders\nLoading orders...\nHome', 'Please wait', 'Saving\u2026');
@@ -117,7 +137,49 @@ test('almost nothing on the page, and whose doing that is', () => {
   const said = (after: PageState, hung: boolean) => judgeUnderFailure(healthy, { name: 'Next', before: healthy, after, failed, hung }, 'it failed').map((o) => o.kind);
   assert.deepEqual(said(page(''), false), ['blank_page']);
   assert.deepEqual(said(page('', { url: 'chrome-error://chromewebdata/' }), false), [], 'the browser says there is no connection');
+  assert.deepEqual(said(page('Invoices'), false), ['blank_page'], 'a title and nothing under it');
+  assert.deepEqual(said(page('Server Error (500)'), false), [], 'short, and it says what happened');
   assert.deepEqual(said(page('Loading'), true), ['no_timeout'], 'still waiting, with a word and a mark');
   assert.deepEqual(said(page(''), true), ['blank_page'], 'still waiting, with nothing at all');
-  assert.deepEqual(said(page('Loading'), false), ['blank_page'], 'the answer came, and it still says so');
+  assert.deepEqual(said(page('Loading'), false), ['stuck_loading'], 'the answer came, and it still says so');
+  assert.deepEqual(said(page('Username\nPassword\nLogin', { fields: { Username: '', Password: '' } }), false), [], 'it asks to sign in, which is a page');
+  const search = { fields: { Search: '' } };
+  assert.deepEqual(judgeUnderFailure({ ...healthy, ...search }, { before: healthy, after: page('Invoices', search), failed, hung: false }, 'it failed').map((o) => o.kind), ['blank_page'], 'a field that is always there says nothing');
+});
+
+// A slow machine shows the word Loading for longer. The page has a message, and
+// the check has to wait for it. The one that never says more is stuck.
+test('a page that says it is loading is looked at until it says something else', { timeout: 120_000 }, async () => {
+  const kinds = async (late: number | undefined) => {
+    const r = await runCondition({ url: 'http://app.test/', condition: 'api_error', seed: 's', open: async () => {
+      const { c, pw } = await windowOf(browser); limitCalls(pw);
+      await pw.route('http://app.test/**', (x) => (x.request().url().includes('/api') ? x.fulfill({ contentType: 'application/json', body: '{}' }) : x.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,"><main id="m" role="status">Loading</main><script>fetch('/api/me').then((r)=>{if(r.ok)m.textContent='Choose how you want to begin. '.repeat(12);else ${late === undefined ? '0' : `setTimeout(()=>{m.textContent='We could not load how you may begin. Wait a moment and try again.'},${late})`}})</script>` })));
+      return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
+    } });
+    return r.observations.map((o) => o.kind);
+  };
+  const [slow, never] = await Promise.all([kinds(6_000), kinds(undefined)]);
+  assert.deepEqual([slow, never], [[], ['stuck_loading']]);
+});
+
+// Seen on a real application: with every request failing it sends its visitor to
+// the page to sign in, and in between there is nothing on the page.
+test('a page on its way to another is not a blank one', { timeout: 120_000 }, async () => {
+  const kinds = async (then: string) => {
+    const r = await runCondition({ url: 'http://app.test/', condition: 'api_error', seed: 's', open: async () => {
+      const { c, pw } = await windowOf(browser); limitCalls(pw);
+      const html = (body: string) => ({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,">${body}` });
+      await pw.route('http://app.test/**', (x) => {
+        const { pathname } = new URL(x.request().url());
+        if (pathname.startsWith('/api')) return x.fulfill({ contentType: 'application/json', body: '{}' });
+        if (pathname === '/login') return x.fulfill(html(`<main id="m"></main><script>setTimeout(()=>{m.innerHTML='<label>Username <input></label><label>Password <input type="password"></label><button>Login</button>'},4000)</script>`));
+        return x.fulfill(html(`<main id="m">${'<p>Orders that are on their way to you.</p>'.repeat(9)}<button onclick="ask()">Links</button></main><script>const ask=()=>fetch('/api/links').then((r)=>{if(!r.ok){m.textContent='';${then}}})</script>`));
+      });
+      return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
+    } });
+    assert.ok(!r.missing.some((m) => m.startsWith('Pressing') || m.startsWith('Could not press')), r.missing.join('\n'));
+    return r.observations.map((o) => o.kind);
+  };
+  const [moves, says, stays] = await Promise.all([kinds("location.href='/login'"), kinds("setTimeout(()=>{m.textContent='We could not open your links. Try again.'},4000)"), kinds('')]);
+  assert.deepEqual([moves, says, stays], [[], [], ['blank_page']]);
 });

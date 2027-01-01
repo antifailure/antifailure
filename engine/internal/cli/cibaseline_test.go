@@ -138,7 +138,7 @@ func TestEarlyBaseline_APanicIsAGapAndNotACrash(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, ruleNotCompared, got[0].Rule, "an unmeasured base is never a base of zero")
 	require.Contains(t, got[0].Detail, "the base could not be measured")
-	require.Contains(t, got[0].Detail, "the daemon went away")
+	require.NotContains(t, got[0].Detail, "the daemon went away")
 }
 
 // The second environment is the most expensive thing a run builds, so it is

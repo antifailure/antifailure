@@ -140,18 +140,19 @@ func newLoginCommand(e *Env) *cobra.Command {
 		Use:   "login",
 		Short: "Sign in to a control plane from this terminal",
 		Long: strings.TrimSpace(`
-Connects this machine to a control plane, the hosted or self-hosted server
-behind the Antifailure console. It prints a short code and opens a browser.
-Approve the code there to finish.
+Connects this machine to a control plane, the hosted or self-hosted server behind
+the Antifailure console. It prints a short code and opens a browser. Approve the
+code there to finish.
 
 The token is saved in your operating system's credential store and is never
-printed. By default it can read environments and runs, and write events. It
-cannot manage members, change policy or use a provider key.
+printed. By default it can read app copies and runs, and write events. It cannot
+manage members, change policy or use a provider key.
 
 Use --scope to ask for more, such as providers.write or tokens.manage. The
 approval page shows what you asked for. No scope can read a stored key back.
 
-Run 'af logout' to remove the token and revoke it.`),
+Run 'af logout' to remove the token and revoke it.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()

@@ -41,6 +41,8 @@ type changeReader interface {
 	// off, so a family that reasons about what a dependency change adds needs
 	// this beside it.
 	DependencyFiles(ctx context.Context, opts env.ChangeOptions) ([]change.File, error)
+	// RepoReader reads whole files on both sides of the same diff.
+	RepoReader(ctx context.Context, opts env.ChangeOptions) (func(path string, base bool) (string, bool, error), error)
 	// BaselineTwin brings a second environment up from the base revision and
 	// drives it, so the side_effect family can diff what this change made against
 	// what the base branch made. It is on the interface, not called through the
@@ -89,7 +91,7 @@ func securityFindings(
 	run *report.Run,
 	m *schema.Manifest,
 	decisions []local.Decision,
-	branch string,
+	head string,
 	runner string,
 	baseTTL time.Duration,
 ) []report.Finding {
@@ -102,7 +104,7 @@ func securityFindings(
 		return nil
 	}
 
-	profile, err := o.Change(ctx, env.ChangeOptions{Head: branch, Getenv: e.Getenv})
+	profile, err := o.Change(ctx, env.ChangeOptions{Head: head, Getenv: e.Getenv})
 	if err != nil {
 		// The router could not read the change, which is not evidence about the
 		// change. It is said in a note and no security check runs, the same way
@@ -123,9 +125,9 @@ func securityFindings(
 	// browser evidence is folded out of what exploration already captured.
 	//
 	// All three of these are sourced now, each honestly absent when its data is
-	// not present. Routes is sourced from the exploration the run observed:
+	// not present. Routes is sourced from what the browsers of the run reached:
 	// observedRoutes returns the routes the browser reached and nil when there
-	// was no exploration to read, which the injection family reads as
+	// no browser reached anything, which the injection family reads as
 	// UNAVAILABLE rather than as a clean pass. Observations are folded out of
 	// what the exploration recorded: the runner emits a structured per-persona
 	// reading for each object it reached across an ownership boundary, and
@@ -137,8 +139,8 @@ func securityFindings(
 	// no baseline reader, which a reader reads as "not measured" and skips its
 	// comparison rather than diffing against a base of zero. Nil here is absent,
 	// never a misleading empty.
-	messages, messagesErr := o.Messages(ctx, securityLogLimit)
-	compared := baselineArtifact(ctx, o, selections, run, m, runner, baseTTL)
+	messages, messagesErr := o.Messages(ctx, -1)
+	compared := baselineArtifact(ctx, e, o, selections, run, m, runner, baseTTL)
 	if messagesErr != nil && compared.wanted {
 		compared.changeDidLess = append(compared.changeDidLess, "what the change sent could not be read: "+messagesErr.Error())
 	}
@@ -153,7 +155,10 @@ func securityFindings(
 		// The dependency diff, read only when the change touched the dependency
 		// surface, so a code-only change does not pay for a second read of the
 		// diff. Nil otherwise, which the supply family reads as "not measured".
-		DependencyFiles: dependencyArtifacts(ctx, o, e, profile, branch, run),
+		DependencyFiles: dependencyArtifacts(ctx, o, e, profile, head, run),
+	}
+	if artifacts.DependencyFiles != nil {
+		artifacts.RepoFile = repoFile(ctx, o, e, head, run)
 	}
 
 	base := security.Input{
@@ -190,11 +195,11 @@ func securityFindings(
 			// turn "incomplete" into "clean".
 			if len(findings) == 0 {
 				run.Notes = append(run.Notes, fmt.Sprintf(
-					"the %s security family could not complete, so it reached no verdict: %s",
+					"the %s security checks could not finish, so they gave no result: %s",
 					fam.Name(), probeErr.Error()))
 			} else {
 				run.Notes = append(run.Notes, fmt.Sprintf(
-					"the %s security family could not complete, so what it did not reach is unjudged rather than clean: %s",
+					"the %s security checks could not finish. What they did not reach was not checked: %s",
 					fam.Name(), probeErr.Error()))
 			}
 		}
@@ -221,7 +226,7 @@ func securityFindings(
 // the runner are af ci's, so the base env is reaped on the same terms as the
 // candidate and driven through the same runner.
 func baselineArtifact(
-	ctx context.Context, o changeReader, selections []security.Selection,
+	ctx context.Context, e *Env, o changeReader, selections []security.Selection,
 	run *report.Run, m *schema.Manifest, runner string, baseTTL time.Duration,
 ) comparison {
 	if !security.SelectionsWantBaseline(selections) {
@@ -232,30 +237,48 @@ func baselineArtifact(
 	}
 
 	out := comparison{wanted: true, changeDidLess: changeMissed(run, m)}
+	for i, why := range out.changeDidLess {
+		out.changeDidLess[i] = reasonCleaner(e)(why)
+	}
 	twin, err := o.BaselineTwin(ctx, baselineOptions(run, runner, baseTTL))
 	if err != nil {
 		if errors.Is(err, env.ErrBaselineSameCommit) {
 			run.Notes = append(run.Notes,
-				"the base and this change are the same commit, so the side-effect comparison had nothing to compare")
+				"the base and this change are the same commit, so there was no difference in side effects to look for")
 			return comparison{}
 		}
-		out.baseDidLess = append(out.baseDidLess, "the base could not be measured: "+err.Error())
+		sayNotMeasured(e, err)
+		out.baseDidLess = append(out.baseDidLess, "the base could not be measured (run af ci on your own computer to see why)")
 		return out
 	}
-	if twin != nil && !twin.TornDown {
-		// The base env came up and was not removed, which is the leak this
-		// product exists to prevent. Named with the exact command, because the
-		// base env carries a branch suffix a reader would not otherwise guess.
-		run.Notes = append(run.Notes,
-			"the side-effect base environment is still up; run this where it ran: "+twin.Finish)
+	noteLeftUp(run, twin)
+	if twin.VisitorOnly != slices.Contains(run.Notes, report.VisitorLimit) {
+		if twin.VisitorOnly {
+			out.baseDidLess = append(out.baseDidLess, "only visitors could use the base branch")
+		} else {
+			out.changeDidLess = append(out.changeDidLess, "only visitors could use this change")
+		}
 	}
 	base, change := unequalWorkflows(run.Workflows, twin.Workflows)
 	out.baseDidLess = append(out.baseDidLess, base...)
 	out.changeDidLess = append(out.changeDidLess, change...)
+	if env.PagesOnOneSide(ctx) {
+		out.baseDidLess = append(out.baseDidLess, "the pages could not be read on both sides, and reading them signs people in")
+	}
 	if len(out.baseDidLess) == 0 {
 		out.base = &security.Baseline{Decisions: twin.Decisions, Messages: twin.Messages}
 	}
 	return out
+}
+
+// noteLeftUp names a base environment that came up and was not removed, which is
+// the leak this product exists to prevent. Named with the exact command, because
+// the base env carries a branch suffix a reader would not otherwise guess.
+func noteLeftUp(run *report.Run, twin *env.BaselineTwin) {
+	if twin != nil && !twin.TornDown && !twin.HeldForPages {
+		run.Notes = append(run.Notes,
+			"the side-effect base environment is still up; run this where it ran: "+twin.Finish)
+	}
 }
 
 // comparison is the base to compare a change with, and why the two were not put
@@ -322,6 +345,9 @@ func changeMissed(run *report.Run, m *schema.Manifest) []string {
 	if env.HasAccessProbes(m) {
 		var results []explore.Exploration
 		if run.AccessProbe != nil {
+			if run.AccessProbe.Unavailable == report.NoUsersTable {
+				return out
+			}
 			results = run.AccessProbe.Results
 		}
 		if err := env.PassRan(results); err != nil {
@@ -377,10 +403,16 @@ func unequalWorkflows(change []report.Workflow, base []env.WorkflowResult) (base
 		return sides[name]
 	}
 	for _, w := range change {
+		if w.Verdict == report.VerdictBlocked && w.Detail == report.NoUsersTable {
+			continue
+		}
 		p := of(w.Name)
 		p.change = append(p.change, driveOf(w.Verdict, w.Trace))
 	}
 	for _, w := range base {
+		if w.Outcome.Verdict == report.VerdictBlocked && w.Outcome.Detail == report.NoUsersTable {
+			continue
+		}
 		p := of(w.Workflow)
 		p.base = append(p.base, driveOf(w.Outcome.Verdict, w.Evidence.Trace))
 	}
@@ -402,15 +434,15 @@ func unequalWorkflows(change []report.Workflow, base []env.WorkflowResult) (base
 			}
 			switch {
 			case !b.finished():
-				baseDidLess = append(baseDidLess, "workflow "+name+" did not finish on the base branch")
+				baseDidLess = append(baseDidLess, "task "+name+" did not finish on the base branch")
 			case c.retried():
-				baseDidLess = append(baseDidLess, "workflow "+name+" was tried again on this change")
+				baseDidLess = append(baseDidLess, "task "+name+" was tried again on this change")
 			}
 			switch {
 			case !c.finished():
-				changeDidLess = append(changeDidLess, "workflow "+name+" did not finish on this change")
+				changeDidLess = append(changeDidLess, "task "+name+" did not finish on this change")
 			case b.retried():
-				changeDidLess = append(changeDidLess, "workflow "+name+" was tried again on the base branch")
+				changeDidLess = append(changeDidLess, "task "+name+" was tried again on the base branch")
 			}
 		}
 	}
@@ -421,7 +453,7 @@ func unequalWorkflows(change []report.Workflow, base []env.WorkflowResult) (base
 // asked for early on a large machine and by baselineArtifact on a small one.
 func baselineOptions(run *report.Run, runner string, ttl time.Duration) env.BaselineTwinOptions {
 	return env.BaselineTwinOptions{
-		Golden: run.Golden, RunnerPath: runner, TTL: ttl, Limit: securityLogLimit,
+		Golden: run.Golden, RunnerPath: runner, TTL: ttl,
 	}
 }
 
@@ -432,12 +464,15 @@ func baselineOptions(run *report.Run, runner string, ttl time.Duration) env.Base
 // tooling, so it is a note and leaves the artifact absent, which the family
 // reads as "not measured" rather than as a clean dependency change.
 func dependencyArtifacts(
-	ctx context.Context, o changeReader, e *Env, profile *change.Profile, branch string, run *report.Run,
+	ctx context.Context, o changeReader, e *Env, profile *change.Profile, head string, run *report.Run,
 ) []security.DependencyFile {
+	// The profile knows every file of a change, however many there are. A package
+	// list that could not be read is named by ReadChange, so a profile that was cut
+	// has not missed one without a word.
 	if !profileTouchesDependency(profile) {
 		return nil
 	}
-	files, err := o.DependencyFiles(ctx, env.ChangeOptions{Head: branch, Getenv: e.Getenv})
+	files, err := o.DependencyFiles(ctx, env.ChangeOptions{Head: head, Getenv: e.Getenv})
 	if err != nil {
 		run.Notes = append(run.Notes,
 			"the supply-chain family could not read the dependency diff, so it did not run: "+err.Error())
@@ -452,9 +487,10 @@ func dependencyArtifacts(
 			added = append(added, al.Text)
 		}
 		out = append(out, security.DependencyFile{
-			Path: f.Path, Status: string(f.Status), Added: added,
+			Path: f.Path, OldPath: f.OldPath, Status: string(f.Status), Added: added, Truncated: f.LinesTruncated,
 		})
 	}
+	noteUnreadDependencies(files, run)
 	return out
 }
 
@@ -465,6 +501,9 @@ func profileTouchesDependency(profile *change.Profile) bool {
 	if profile == nil {
 		return false
 	}
+	if profile.Reads(change.DependencyCheck) {
+		return true
+	}
 	for _, f := range profile.Facts {
 		if f.Surface == change.SurfaceDependency {
 			return true
@@ -472,11 +511,6 @@ func profileTouchesDependency(profile *change.Profile) bool {
 	}
 	return false
 }
-
-// securityLogLimit is how many captured messages a family reads. Egress
-// decisions use the complete sidecar log so high volume runs cannot hide
-// earlier decisions from containment analysis.
-const securityLogLimit = 500
 
 // resolveSecurityPolicy overlays the registered families' default levels under
 // the manifest's overrides, so a family reading in.Policy.Level(key) gets the

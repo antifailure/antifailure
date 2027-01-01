@@ -14,6 +14,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -30,9 +31,11 @@ func newExplainCommand(env *Env) *cobra.Command {
 		Use:   "explain [code]",
 		Short: "Show every setting in use, or look up an error code",
 		Long: strings.TrimSpace(`
-Prints the value of every setting in antifailure.yaml, including the defaults
-you did not set. Give it an error code to see what the error means and what to
-do next.`),
+Shows the settings in antifailure.yaml, including defaults. In CI, it hides
+the description and SQL of each data check because other people can read
+the job log. Run 'af explain -o json' locally to see both.
+
+Give it an error code to see what the error means and what to do next.`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
@@ -45,6 +48,9 @@ do next.`),
 			m, err := manifest.Load(path)
 			if err != nil {
 				return err
+			}
+			if sharedLog(env) {
+				m = report.SharedSettings(m)
 			}
 			if env.Out.Format == FormatJSON {
 				return env.Out.JSON(m)
@@ -97,7 +103,7 @@ func explainErrorCode(env *Env, arg string) error {
 		NextStep:  nextStepText(entry.NextStep),
 		Retryable: entry.Retryable,
 		ExitCode:  int(entry.ExitCode),
-		Docs:      (&aferrors.Error{Entry: entry}).DocsURL(),
+		Docs:      entry.DocsURL(),
 	}
 	if env.Out.Format == FormatJSON {
 		return env.Out.JSON(doc)

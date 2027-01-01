@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -81,6 +82,79 @@ func runStoreSuite(t *testing.T, open func(t *testing.T) golden.Store) {
 		require.NoError(t, r.Close())
 		require.NoError(t, err)
 		require.Equal(t, "second", string(got))
+	})
+
+	t.Run("an upload that breaks off is refused and the last copy stays", func(t *testing.T) {
+		// Saved as if it were whole, an environment starts with rows missing.
+		// Azurite keeps a place for each upload that broke off and has about fifty of
+		// them. After some dozens of runs against one server the next upload waits.
+		s := open(t)
+		ctx := context.Background()
+		read := func(name string) (string, error) {
+			r, err := s.Get(ctx, name)
+			if err != nil {
+				return "", err
+			}
+			defer func() { _ = r.Close() }()
+			got, err := io.ReadAll(r)
+			return string(got), err
+		}
+		broken := func() io.Reader {
+			return io.MultiReader(strings.NewReader("half of "), iotest.ErrReader(errors.New("the line broke")))
+		}
+		for name, tc := range map[string]struct {
+			size int64
+			body func() io.Reader
+		}{
+			"it fails":                          {12, broken},
+			"it fails and nobody knew how long": {-1, broken},
+			"it ends early":                     {12, func() io.Reader { return strings.NewReader("half of ") }},
+			"it is longer than was said":        {5, func() io.Reader { return strings.NewReader("half of ") }},
+			// The server has all it was told to expect before the rest shows up.
+			"the rest of it comes late": {1 << 20, func() io.Reader {
+				return io.MultiReader(strings.NewReader(strings.Repeat("x", 1<<20)), &lateReader{rest: strings.NewReader("more")})
+			}},
+			"it was said to be empty": {0, func() io.Reader { return strings.NewReader("half of ") }},
+		} {
+			// A name of its own, so that no case hides behind another.
+			at := "gv_06/" + strings.ReplaceAll(name, " ", "-") + "/"
+			require.Error(t, s.Put(ctx, at+"new", tc.size, tc.body()), name)
+			_, err := read(at + "new")
+			require.ErrorIs(t, err, golden.ErrNotFound, name)
+
+			require.NoError(t, s.Put(ctx, at+"old", 5, strings.NewReader("whole")), name)
+			require.Error(t, s.Put(ctx, at+"old", tc.size, tc.body()), name)
+			got, err := read(at + "old")
+			require.NoError(t, err, name)
+			require.Equal(t, "whole", got, name)
+
+			listed, err := s.List(ctx, at)
+			require.NoError(t, err, name)
+			require.Len(t, listed, 1, name)
+		}
+	})
+
+	t.Run("a copy of a size that nobody knows, and an empty one, are taken", func(t *testing.T) {
+		s := open(t)
+		ctx := context.Background()
+		for name, tc := range map[string]struct {
+			size int64
+			body io.Reader
+			want string
+		}{
+			"nobody knows the size": {-1, strings.NewReader("a few bytes"), "a few bytes"},
+			"empty":                 {0, strings.NewReader(""), ""},
+			// net/http does not know this kind of reader and would send it in chunks.
+			"empty, from any reader": {0, io.MultiReader(), ""},
+		} {
+			require.NoError(t, s.Put(ctx, "gv_08/dump.pgcustom", tc.size, tc.body), name)
+			r, err := s.Get(ctx, "gv_08/dump.pgcustom")
+			require.NoError(t, err, name)
+			got, err := io.ReadAll(r)
+			require.NoError(t, r.Close())
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(got), name)
+		}
 	})
 
 	t.Run("a listing carries the names and the sizes", func(t *testing.T) {
@@ -348,6 +422,58 @@ func TestGCSStore(t *testing.T) {
 		return s
 	})
 }
+
+// A server may close a connection just as the upload starts on it. Go then sends the copy
+// once more, but only when the request says how its body starts again.
+func TestAnUploadCanBeSentASecondTime(t *testing.T) {
+	for kind, at := range map[golden.Kind]string{
+		golden.KindAzureBlob: "http://127.0.0.1:1/account/goldens?sig=none",
+		golden.KindGCS:       "http://127.0.0.1:1/goldens",
+	} {
+		for name, tc := range map[string]struct {
+			body  string
+			size  int64
+			whole bool
+		}{
+			"a whole copy":                 {"the whole copy", 14, true},
+			"a copy of unknown size":       {"the whole copy", -1, true},
+			"an empty copy":                {"", 0, true},
+			"a copy that ends early":       {"the whole", 14, false},
+			"a copy longer than announced": {"the whole copy and more", 14, false},
+		} {
+			t.Run(string(kind)+" "+name, func(t *testing.T) {
+				s, err := golden.OpenStore(kind, at, nil, nil)
+				require.NoError(t, err)
+				sent := 0
+				golden.AnswerForTest(s, roundTrip(func(req *http.Request) (*http.Response, error) {
+					again := req.GetBody
+					require.NotNil(t, again)
+					second, err := again()
+					require.NoError(t, err)
+					for _, body := range []io.ReadCloser{req.Body, second} {
+						got, err := io.ReadAll(body)
+						require.NoError(t, body.Close())
+						if !tc.whole {
+							require.ErrorContains(t, err, "14 bytes")
+							continue
+						}
+						require.NoError(t, err)
+						require.Equal(t, tc.body, string(got))
+						require.Equal(t, int64(len(tc.body)), req.ContentLength)
+					}
+					sent++
+					return &http.Response{StatusCode: http.StatusCreated, Body: http.NoBody, Request: req}, nil
+				}))
+				require.NoError(t, s.Put(context.Background(), "gv_01/dump.pgcustom", tc.size, bytes.NewReader([]byte(tc.body))))
+				require.Equal(t, 1, sent)
+			})
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 // TestGCSStore_TheObjectNameIsOnePathSegment is the one check that the slash
 // in an object name is percent encoded, and it needs no server.
@@ -937,4 +1063,12 @@ func TestABuiltInKindIsNeverTakenOverByARegistration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "the directory "+dir, s.Name(),
 		"a registration took over the built in local store")
+}
+
+// lateReader waits a moment before it hands out the rest.
+type lateReader struct{ rest io.Reader }
+
+func (r *lateReader) Read(p []byte) (int, error) {
+	time.Sleep(200 * time.Millisecond)
+	return r.rest.Read(p)
 }

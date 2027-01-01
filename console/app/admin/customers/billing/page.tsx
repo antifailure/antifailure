@@ -103,7 +103,7 @@ function PickOrganization({
     { key: "plan", header: "Plan", cell: (t) => t.plan },
     { key: "members", header: "Members", numeric: true, cell: (t) => t.members.toLocaleString() },
     { key: "created", header: "Created", cell: (t) => <When value={t.createdAt} /> },
-    { key: "open", header: "Open", cell: (t) => <Button onClick={() => onPick(t)}>Open</Button> },
+    { key: "open", header: "Open", action: true, cell: (t) => <Button onClick={() => onPick(t)}>Open</Button> },
   ];
 
   return (

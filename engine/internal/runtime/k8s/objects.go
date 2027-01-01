@@ -19,6 +19,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -29,6 +30,15 @@ const configPath = "/etc/antifailure/proxy.json"
 // configKey is the key inside the Secret holding it.
 const configKey = "proxy.json"
 
+func podCommand(command string) []string {
+	argv := hostshell.ImageCommand(command)
+	// Keep the kubelet from expanding variables before the shell sees them.
+	for i, word := range argv {
+		argv[i] = strings.ReplaceAll(word, "$", "$$")
+	}
+	return argv
+}
+
 // sidecarConfig mirrors the sidecar's own Config, exactly as the local
 // runtime's copy does and for the same reason: the runtime must not depend on
 // a main package.
@@ -38,6 +48,8 @@ type sidecarConfig struct {
 	Internal       []string                 `json:"internal"`
 	EnvID          string                   `json:"env_id"`
 	MockPacks      []string                 `json:"mock_packs,omitempty"`
+	CodeNames      []string                 `json:"code_names,omitempty"`
+	CodeValues     []string                 `json:"code_values,omitempty"`
 	Credentials    map[string]string        `json:"credentials,omitempty"`
 	Resolver       string                   `json:"resolver,omitempty"`
 	CACert         string                   `json:"ca_cert,omitempty"`
@@ -86,7 +98,7 @@ func (r *Runtime) networkGate(proxyIP string, resources corev1.ResourceRequireme
 
 // namespaceFor builds the environment's namespace.
 func (r *Runtime) namespaceObject(envID string) *corev1.Namespace {
-	labels := labelsFor(envID, "namespace")
+	labels := r.owner.Mark(labelsFor(envID, "namespace"))
 	if r.ttl > 0 {
 		now := r.clock.Now()
 		labels[dockerutil.LabelExpires] = strconv.FormatInt(now.Add(r.ttl).UTC().Unix(), 10)
@@ -376,6 +388,9 @@ func internalNames(namespace string, services []provider.ServiceSpec) []string {
 	return out
 }
 
+// proxyContainer is the sidecar's container in its pod.
+const proxyContainer = "proxy"
+
 // proxyObjects builds the sidecar's Secret, Deployment and Service.
 func (r *Runtime) proxyObjects(
 	ctx context.Context,
@@ -400,6 +415,7 @@ func (r *Runtime) proxyObjects(
 		Internal:  internalNames(namespace, spec.Services),
 		EnvID:     envID,
 		MockPacks: spec.MockPacks,
+		CodeNames: spec.CodeNames, CodeValues: spec.CodeValues,
 		// The sidecar forwards to an endpoint, so the port goes on here and
 		// nowhere else. A pod's nameserver is a bare address.
 		Credentials:    credentials,
@@ -464,7 +480,7 @@ func (r *Runtime) proxyObjects(
 				Spec: corev1.PodSpec{
 					AutomountServiceAccountToken: falseRef(),
 					Containers: []corev1.Container{{
-						Name:  "proxy",
+						Name:  proxyContainer,
 						Image: proxyRef,
 						Args:  []string{"-config", configPath},
 						Env:   env,
@@ -478,13 +494,17 @@ func (r *Runtime) proxyObjects(
 						},
 						VolumeMounts: []corev1.VolumeMount{{
 							Name: "config", MountPath: "/etc/antifailure", ReadOnly: true,
+						}, {
+							// Its private sockets: what it decided, and the browser's
+							// entrance. No other pod can see them.
+							Name: "sockets", MountPath: "/tmp",
 						}},
 						SecurityContext: &corev1.SecurityContext{
 							AllowPrivilegeEscalation: falseRef(),
 							SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-							// The sidecar reads its configuration and writes
-							// its decisions to stdout. It opens no file, so
-							// there is nothing for a writable root to be for.
+							// The sidecar reads its configuration, writes its
+							// decisions to stdout and keeps its sockets in a
+							// volume, so nothing needs a writable root.
 							ReadOnlyRootFilesystem: trueRef(),
 							RunAsNonRoot:           trueRef(),
 							RunAsUser:              int64Ref(65532),
@@ -509,6 +529,9 @@ func (r *Runtime) proxyObjects(
 						VolumeSource: corev1.VolumeSource{
 							Secret: &corev1.SecretVolumeSource{SecretName: ProxyName},
 						},
+					}, {
+						Name:         "sockets",
+						VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
 					}},
 				},
 			},
@@ -651,7 +674,12 @@ func containerFor(spec provider.EnvSpec, s provider.ServiceSpec, migration bool)
 		// cleared for the same reason: a migration that inherited an
 		// entrypoint starting the server would run the application instead of
 		// the migration and report success when it was killed.
-		c.Command = []string{"/bin/sh", "-c", command}
+		c.Command = podCommand(command)
+	} else if !migration {
+		// The kubelet expands $(NAME) and turns each pair of dollars into one.
+		for _, arg := range s.Args {
+			c.Args = append(c.Args, strings.ReplaceAll(arg, "$", "$$"))
+		}
 	}
 	if !migration && s.Port > 0 {
 		c.Ports = []corev1.ContainerPort{{ContainerPort: int32(s.Port), Protocol: corev1.ProtocolTCP}}
@@ -784,8 +812,12 @@ func (r *Runtime) migrationJob(
 	// The true is what selects the migration's own command and the migration
 	// database URL, which bypasses a transaction pooler because a schema
 	// migration uses session level features one does not support.
+	role := "migrate"
+	if s.CreateIfEmpty != "" && s.Migrate == s.CreateIfEmpty {
+		role = "create"
+	}
 	return r.oneShotJob(spec, namespace, resolverIP,
-		s.Name+"-migrate", "migrate", oneShotContainer(spec, s, s.Migrate, true))
+		s.Name+"-"+role, role, oneShotContainer(spec, s, s.Migrate, true))
 }
 
 // stanceJob builds the Job that brings one datastore to its declared stance.
@@ -830,7 +862,8 @@ func oneShotContainer(
 		// service's own command for anything that is not a migration. A
 		// stance job runs in the store's image and must not start the store a
 		// second time.
-		c.Command = []string{"/bin/sh", "-c", command}
+		c.Command = podCommand(command)
+		c.Args = nil
 	}
 	return c
 }

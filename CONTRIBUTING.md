@@ -40,7 +40,7 @@ when you change something those gates cover, or let the nightly run do it.
 
 What blocks a push is the blocking lane, a CI job named `blocking lane` that runs
 on every push and every pull request. It passes only when all of these pass:
-the engine tests in shards, the engine static checks, the engine lint and gate
+the engine tests in shards, the same tests run by Antifailure itself, the engine static checks, the engine lint and gate
 tests, the engine live checks, the
 control plane, the runner, www, the check that no credentials are in the tree,
 the check that commits are attributed to their author, the action, which must
@@ -207,8 +207,9 @@ part of the diff, ask about the rest before approving.
 Merge with `just merge <number>` and not with `gh pr merge` by hand.
 
 ```
-just merge 231
-just merge 231 -dry-run       # check everything and merge nothing
+gh pr view 231 --json body --jq .body > /tmp/merge-231.md
+just merge 231 -body-file /tmp/merge-231.md -dry-run  # check everything and merge nothing
+just merge 231 -body-file /tmp/merge-231.md
 just merge 231 -check-fields  # ask the API whether its field names still exist
 just merge 231 -confirm-only  # prove a merge landed, and name its commit
 ```
@@ -216,22 +217,44 @@ just merge 231 -confirm-only  # prove a merge landed, and name its commit
 GitHub merges whatever branch protection lets through and says nothing about
 what landed. `just merge` checks first and reads back afterwards:
 
-* it requires all eleven of main's required contexts to report the literal word
+* it requires all twelve of main's required contexts to report the literal word
   `success` on the pull request's exact head sha, and confirms that list
   against branch protection rather than trusting the copy in its own source;
 * it reads `mergeStateStatus` and never `mergeable`, which only says whether
   the branch conflicts;
-* it says which red checks it is ignoring, because `Antifailure` and
-  `dogfood, against the control plane` are not required and reading a red mark
-  on either as a block has cost this project hours;
-* it always passes the squash body it was given, even an empty one, so nothing
-  writes one nobody chose, and it refuses an attribution trailer in it;
+* one of the twelve is Antifailure's own run on the change, `dogfood / dogfood,
+  against the control plane`. It takes about 35 minutes. When it says that it
+  could not tell, the change does not merge;
+* it says which red checks it is ignoring, because `Antifailure` and `dogfood /
+  dogfood, our own test suites` are not required and reading a red mark on
+  either as a block has cost this project hours;
+* it always passes the squash body it was given, so nothing writes one nobody
+  chose, and it refuses an attribution trailer in it. It also refuses an empty
+  body when the pull request has a text, because the changelog is made from the
+  commit and would show only the headline;
 * it never passes `--delete-branch`, which deletes the branch even when the
   merge is refused and so closes the pull request. It prints the deletion
   command for you to run afterwards;
 * and it reads the commit back off the remote afterwards, so a merge that was
   accepted and never landed is not reported as done. `-confirm-only` runs that
   one check on its own against any merged pull request.
+
+The list of required checks is in two places: in GitHub's branch protection and
+in `tools/prmerge/main.go`. When they differ, `just merge` refuses every merge.
+So a new required check goes in with a pull request that changes the list, and
+protection is changed in the minute before that pull request is merged, from its
+own worktree.
+
+When a required check stops everybody and cannot be repaired soon, take it out
+of protection, and out of the list with the next pull request:
+
+```
+gh api repos/antifailure/antifailure/branches/main/protection/required_status_checks > before.json
+jq --arg name "<the check>" '{strict, checks: [.checks[] | select(.context != $name)]}' before.json > after.json
+gh api -X PATCH repos/antifailure/antifailure/branches/main/protection/required_status_checks --input after.json
+```
+
+Until that pull request is merged, `just merge` runs from its worktree.
 
 The first version of this command asked `gh pr view` for a field called
 `merged`. There is no such field, and all 25 of its tests passed anyway,

@@ -69,6 +69,7 @@ gate: _reports
     run "lint findings keep their ids" just lintcheck
     run "the event stream keeps its shape" just eventcheck
     run "the stable Go surface holds" just surfacecheck
+    run "people have no more to learn" just surfacelimit
     run "no credential in the tree" just scanrepo
     run "no unfinished merge" just conflictcheck
     run "gate matches CI" just gatecheck
@@ -150,7 +151,6 @@ gate-full: _reports
     run "the sidebar order is chosen"    just sidebarcheck
     run "runbook numbers agree"          just runbookcheck
     run "spoken variables are documented" just varcheck
-    run "STATUS keeps its own rule"      just statuscheck
     run "no commit attributes itself"    just attribution
     run "documented manifests are valid" just manifestcheck
     run "closed sets are counted right"  just constcheck
@@ -158,6 +158,7 @@ gate-full: _reports
     run "self-hosting inputs are stable" just inputcheck
     run "documented config can be set"   just wirecheck
     run "a capability reaches every surface" just paritycheck
+    run "people have no more to learn" just surfacelimit
     run "every socket is plugged in"     just socketcheck
     run "the site calls routes that exist" just routecheck
     run "every hostname has an origin"   just origincheck
@@ -822,9 +823,9 @@ test-ee:
 # The SOC 2 and HIPAA packs, run against a real Postgres, publishing what they
 # found.
 #
-# WHY THIS EXISTS SEPARATELY from `just test-ee`, which already runs it. Row
-# 13.12 of docs/plan/STATUS.md claimed a run against a real control plane that
-# nobody could repeat, and the repair is not only that a job runs it. Somebody
+# WHY THIS EXISTS SEPARATELY from `just test-ee`, which already runs it.
+# A run against a real control plane was once claimed that nobody could repeat,
+# and the repair is not only that a job runs it. Somebody
 # told the packs are proven needs one command to type and a document to read
 # afterwards. This is that command. It writes soc2.md, hipaa.md, their JSON
 # forms and a coverage note saying what the run did NOT check into
@@ -858,8 +859,8 @@ compliance:
 # suite creates namespaces, deletes namespaces and runs pods that try to reach
 # the internet, and a default would eventually run all of that against
 # somebody's real cluster. So the answer was a paragraph of setup nobody
-# repeated, and row 288 of docs/plan/STATUS.md carried numbers from runs that
-# could not be reproduced. This is the command.
+# repeated, and the numbers quoted from it came from runs that could not be
+# reproduced. This is the command.
 #
 # It does NOT default the variable away. It creates a throwaway cluster, names
 # that cluster's own context in AF_KUBE_CONTEXT, and deletes it afterwards. The
@@ -959,7 +960,7 @@ k8s-conformance cluster="af-conformance":
     mkdir -p .gate-reports
     set +e
     (cd engine && env -u AF_SKIP_SLOW AF_KUBE_CONTEXT="$ctx" AF_KUBE_DOMAIN=127.0.0.1.sslip.io \
-      flock /tmp/af-gobuild.lock go test ./internal/runtime/k8s -run '^(TestConformance|TestImmediateStartupCannotBypassContainment)$' -count=1 -json -timeout 90m) \
+      flock /tmp/af-gobuild.lock go test ./internal/runtime/k8s -run '^(TestConformance|TestImmediateStartupCannotBypassContainment|TestTheBrowserIsAnsweredByTheClustersSidecar|TestAServiceThatFailsIsToldFromOneThatWasStopped)$' -count=1 -json -timeout 90m) \
       > .gate-reports/k8s-runtime.jsonl
     result=$?
     set -e
@@ -1652,16 +1653,6 @@ runbookcheck:
 operator-init environment:
     node deploy/cd/operator-init.mjs {{quote(environment)}}
 
-# STATUS.md keeps the rule it states about itself.
-#
-# That file opens by saying every component carries one of a fixed set of
-# states and nothing else, and four rows carried a word outside the set, in
-# three different spellings. It is the page this project points at when
-# somebody asks whether a thing works yet, so a word in it that nobody defined
-# is an answer nobody can check, and nothing read it before this.
-statuscheck:
-    go run ./tools/statuscheck .
-
 # The built documentation carries its head, and its entity graph resolves.
 #
 # check-seo.mjs reads www/out and never opens docs/dist, so the documentation,
@@ -1744,6 +1735,14 @@ wirecheck:
 # it, so a fourth importer fails rather than being ignored.
 paritycheck:
     go run ./tools/paritycheck .
+
+# The number of top level commands, default agent tools, required settings and
+# top level manifest blocks stays at the limit in tools/docs/surface-limits.tsv.
+#
+# Only Vir may raise a limit. A new capability goes inside `af test`. Print the
+# names behind each count with `go run ./tools/surfacelimit -list .`
+surfacelimit:
+    go run ./tools/surfacelimit .
 
 # Every extension point in engine/pkg/extension is implementable from outside
 # the engine module, and either consulted by the engine or declared as one that
@@ -2033,7 +2032,7 @@ typecheck:
     # A reason that has stopped being true. Without this the excuses rot: a
     # project gets deleted or renamed and its entry sits here claiming another
     # gate covers something that no longer exists.
-    for named in console docs ee/web/audit ee/web/features ee/web/rbac ee/web/scim ee/web/sso examples/next-app; do
+    for named in console docs ee/web/audit ee/web/features ee/web/rbac ee/web/record ee/web/scim ee/web/sso examples/next-app; do
       [ -f "$named/tsconfig.json" ] || { echo "  $named is named as checked elsewhere and has no tsconfig.json; remove it"; exit 1; }
     done
 

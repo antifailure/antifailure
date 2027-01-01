@@ -156,13 +156,12 @@ function BookerFallback() {
   return (
     <div className="flex flex-col items-start p-7 md:p-5">
       <p className="max-w-[560px] text-[15px] leading-normal tracking-extra-tight text-gray-new-30">
-        The booking calendar is served in a frame by cal.com, and this browser
-        or network did not load it. The calendar itself is fine. Open it
-        directly and the times are the same.
+        The calendar did not load here. Open it on cal.com to see the same
+        times.
       </p>
       <a
         href={CAL_PROFILE}
-        className="mt-6 inline-flex h-11 items-center rounded-full bg-[#0c0d0d] px-7 text-[15px] font-medium tracking-extra-tight text-white transition-colors duration-200 hover:bg-[#303236]"
+        className="mt-6 inline-flex h-11 items-center rounded-full bg-[#0c0d0d] px-7 text-[15px] font-medium tracking-extra-tight text-white! no-underline! transition-colors duration-200 hover:bg-[#303236]"
       >
         Open the calendar on cal.com
       </a>

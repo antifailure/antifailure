@@ -1,5 +1,6 @@
 "use client";
 
+import { wordFor } from "@/lib/tone";
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -22,8 +23,9 @@ import {
   type Column,
 } from "@/components/admin/primitives";
 import { More } from "@/components/pagination";
-import { duration } from "@/lib/loadshapes";
-import { toneForStanding } from "@/lib/productshapes";
+import { duration, runStateOf, verdictOf } from "@/lib/loadshapes";
+import { RunOutcome } from "@/components/load/primitives";
+import { stateBeside, toneForStanding } from "@/lib/productshapes";
 import { useRuns, type RunKind, type RunRow } from "@/lib/admin-product";
 
 /**
@@ -84,7 +86,7 @@ function RunsView() {
           <p className="text-[12.5px] leading-5 text-ink">
             {environmentId ? (
               <>
-                Showing runs on one twin only: environment{" "}
+                Showing runs on one app copy only:{" "}
                 <span className="font-mono text-[12px]">{environmentId.slice(0, 8)}</span>.
               </>
             ) : (
@@ -105,8 +107,8 @@ function RunsView() {
           search={{
             value: search,
             onChange: setSearch,
-            label: "Search runs by repository, branch or environment",
-            placeholder: "Repository, branch or environment",
+            label: "Search runs by repository, branch or app copy",
+            placeholder: "Repository, branch or app copy",
           }}
           filters={[
             {
@@ -208,7 +210,7 @@ function RunsEmpty({
         action={<Button onClick={onShowEverything}>Show everything</Button>}
       >
         {scoped
-          ? "Nothing has reported a failure on this twin. A run that never reported is not here. Look for it in the full list."
+          ? "Nothing has reported a failure on this app copy. A run that never reported is not here. Look for it in the full list."
           : "Nothing of this type has reported a failure recently. A run that never reported is not here. Show everything to look for one past its deadline."}
       </EmptyList>
     );
@@ -226,9 +228,9 @@ function RunsEmpty({
   return (
     <EmptyList title={`No ${FAMILY[kind]} on this installation`}>
       {kind === "agent"
-        ? "No agent run has ever been reported. If there are twins but no runs, the af command is not reporting back."
+        ? "No agent run has ever been reported. If there are app copies but no runs, the af command is not reporting back."
         : kind === "load"
-          ? "Nobody has run a workload yet. Load runs start only when somebody asks for one."
+          ? "Nobody has run a saved test yet. Load runs start only when somebody asks for one."
           : "No pull request has been checked. If connected repositories have open pull requests, look into why."}
     </EmptyList>
   );
@@ -259,11 +261,11 @@ function Outcome({ run }: { run: RunRow }) {
   // needs to read `abandoned` rather than a word this console chose for it, and
   // a run whose state is `failed` under a chip reading FAILED said the same
   // thing twice in two type sizes.
-  const state = run.state.replace(/_/g, " ");
+  const state = stateBeside(run.standing, run.state, wordFor(run.state));
   return (
     <span className="flex flex-wrap items-center gap-1.5">
       <Badge tone={toneForStanding(run.standing)}>{run.standing}</Badge>
-      {state === run.standing ? null : (
+      {state === null ? null : (
         <span className="text-[12px] text-muted">{state}</span>
       )}
     </span>
@@ -376,17 +378,12 @@ const COLUMNS: Record<RunKind, Column<RunRow>[]> = {
       key: "outcome",
       header: "Outcome",
       cell: (r) => (
-        <span className="block min-w-0">
-          <Outcome run={r} />
-          <span className="mt-0.5 block text-[12px] text-muted">
-            {r.verdict ? `result ${r.verdict}` : "no result reported"}
-          </span>
-        </span>
+        <RunOutcome verdict={verdictOf(r.verdict)} state={runStateOf(r.state)} />
       ),
     },
     {
       key: "env",
-      header: "Twin",
+      header: "App copy",
       cell: (r) =>
         r.envId ? (
           <span className="block break-words font-mono text-[12px]">{r.envId}</span>

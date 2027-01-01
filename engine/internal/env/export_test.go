@@ -91,6 +91,11 @@ func (o *Orchestrator) RulesDigestForTest() (string, error) {
 	return hash, err
 }
 
+// OldGoldenIdentitiesForTest exposes oldGoldenIdentities.
+func (o *Orchestrator) OldGoldenIdentitiesForTest() map[string]madeBefore {
+	return o.oldGoldenIdentities()
+}
+
 // AttestedProvenanceForTest exposes attestedProvenance, which is the check a
 // machine pulling from a shared store makes before it restores anything.
 func AttestedProvenanceForTest(attestation string) string {

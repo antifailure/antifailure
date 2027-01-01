@@ -26,10 +26,10 @@ type reported struct {
 	at         string
 }
 
-// green is the eleven required contexts, all successful, plus the two that are
-// NOT required and are red. That pairing is deliberate: the ordinary state of a
-// pull request in this repository is eleven green and Dogfood red, and a command
-// that refused it would be a command nobody could merge with.
+// green is the twelve required contexts, all successful, plus two that are NOT
+// required and are red. That pairing is deliberate: a red check that protection
+// does not require is ordinary in this repository, and a command that refused it
+// would be a command nobody could merge with.
 func green() []reported {
 	var out []reported
 	for _, name := range required {
@@ -37,7 +37,7 @@ func green() []reported {
 	}
 	out = append(out,
 		reported{"Antifailure", "completed", "action_required", when},
-		reported{"dogfood, against the control plane", "completed", "failure", when},
+		reported{"dogfood / dogfood, our own test suites", "completed", "failure", when},
 	)
 	return out
 }
@@ -84,7 +84,8 @@ const noStatuses = `{"state":"pending","statuses":[],"total_count":0}`
 const protectionBody = `{"required_status_checks":{"strict":false,"contexts":` +
 	`["engine","control plane","edition boundary","enterprise","runner","www",` +
 	`"known vulnerabilities","no credentials in the tree",` +
-	`"commits are attributed to their author","engine on Windows","runner on Windows"]}}`
+	`"commits are attributed to their author","engine on Windows","runner on Windows",` +
+	`"dogfood / dogfood, against the control plane"]}}`
 
 // The two payloads below are the bytes `gh pr view --json ...` really returned,
 // for pull request 235 while it was open and for 228 after it was merged, with
@@ -141,6 +142,8 @@ type fake struct {
 	mergeErr   error
 	protErr    error
 	pullErr    error
+	text       string
+	textErr    error
 
 	issued [][]string
 }
@@ -149,6 +152,8 @@ func (f *fake) run(name string, args ...string) ([]byte, error) {
 	f.issued = append(f.issued, append([]string{name}, args...))
 	joined := strings.Join(args, " ")
 	switch {
+	case name == "gh" && args[0] == "pr" && args[1] == "view" && strings.HasSuffix(joined, "--json body --jq .body"):
+		return []byte(f.text + "\n"), f.textErr
 	case name == "gh" && args[0] == "pr" && args[1] == "view":
 		if f.pullErr != nil {
 			return nil, f.pullErr
@@ -265,7 +270,7 @@ func TestAGreenPullRequestMerges(t *testing.T) {
 	f := ready(green(), "CLEAN")
 	out, err := attempt(f)
 	if err != nil {
-		t.Fatalf("a pull request with all eleven required contexts green was refused: %v\n%s", err, out)
+		t.Fatalf("a pull request with all twelve required contexts green was refused: %v\n%s", err, out)
 	}
 	if !f.merged() {
 		t.Fatal("it reported success without ever issuing a merge")
@@ -342,10 +347,10 @@ func TestAMissingRequiredContextIsRefused(t *testing.T) {
 	}
 }
 
-// THE OTHER DIRECTION, and it matters as much. `Antifailure` and Dogfood are
-// not required contexts, three agents in one session read a red mark on one of
-// them as a block, and a command that refused on them would have refused every
-// pull request this repository has open.
+// THE OTHER DIRECTION, and it matters as much. `Antifailure` and the run of
+// our own test suites are not required contexts, three agents in one session read
+// a red mark on a check like these as a block, and a command that refused on them
+// would refuse pull requests that protection lets through.
 func TestOnlyANonRequiredContextRedStillMerges(t *testing.T) {
 	red := append(green(),
 		reported{"site", "completed", "failure", when},
@@ -365,7 +370,7 @@ func TestOnlyANonRequiredContextRedStillMerges(t *testing.T) {
 	if !strings.Contains(out, "not required by protection") {
 		t.Errorf("it never mentioned the red checks it ignored:\n%s", out)
 	}
-	for _, name := range []string{"Antifailure", "dogfood, against the control plane", "site"} {
+	for _, name := range []string{"Antifailure", "dogfood / dogfood, our own test suites", "site"} {
 		if !strings.Contains(out, name) {
 			t.Errorf("the ignored check %q is not named in the output:\n%s", name, out)
 		}
@@ -401,7 +406,7 @@ func TestAMergeThatCannotBeConfirmedIsNotASuccess(t *testing.T) {
 // The merge has to name the commit whose contexts were read. Without
 // `--match-head-commit` the command means whatever the head is when GitHub
 // gets to it, so a push landing between the reads and the merge can be
-// squashed onto main with eleven green contexts that were all about the commit
+// squashed onto main with twelve green contexts that were all about the commit
 // before it. Whoever runs this could read protection, so they are an
 // administrator, and protection lets an administrator through unless it has
 // been told not to.
@@ -610,6 +615,62 @@ func TestTheBodyIsPassedOnAsGiven(t *testing.T) {
 		if body, _ := f.argument("--body"); body != given {
 			t.Errorf("the squash body is %q, want %q", body, given)
 		}
+	}
+}
+
+// The changelog is made from the commit, so a text that stands only in the pull request
+// is lost to it. A dry run says so too, because that is when it is still cheap.
+func TestATextThatWouldBeLostIsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		text, given string
+		refused     bool
+	}{
+		"no body":             {"What was wrong, and what is better now.", "", true},
+		"only spaces":         {"What was wrong, and what is better now.", " \r\n\t\n", true},
+		"text after a remark": {"<!-- one\nparagraph --> What was wrong. <!-- end -->", "", true},
+		"a body":              {"What was wrong, and what is better now.", "What was wrong.", false},
+		"no text either":      {"", "", false},
+		"only remarks":        {"<!-- one\nparagraph -->\r\n<!-- end -->", "", false},
+	} {
+		for _, dry := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, dry run %v", name, dry), func(t *testing.T) {
+				f := ready(green(), "CLEAN")
+				f.text = c.text
+				err := merge(hub{runner: f, repo: "antifailure/antifailure"}, 231, c.given, dry, 2, 0, io.Discard)
+				if f.merged() != (!c.refused && !dry) {
+					t.Errorf("merged: %v", f.merged())
+				}
+				if !c.refused {
+					if err != nil {
+						t.Fatalf("it was refused: %v", err)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatal("the text would have been lost without a word")
+				}
+				for _, want := range []string{
+					"gh pr view 231 --json body --jq .body > /tmp/merge-231.md\n",
+					"just merge 231 -body-file /tmp/merge-231.md",
+				} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("the refusal does not name %q: %v", want, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A description that could not be read is not an empty one.
+func TestATextThatCannotBeReadStopsTheMerge(t *testing.T) {
+	f := ready(green(), "CLEAN")
+	f.textErr = errors.New("the network went away")
+	if _, err := attempt(f); err == nil || !strings.Contains(err.Error(), "the network went away") {
+		t.Fatalf("got %v", err)
+	}
+	if f.merged() {
+		t.Fatal("it merged without knowing whether a text was lost")
 	}
 }
 
@@ -911,8 +972,33 @@ func TestTheNewestReportUnderANameIsTheOneThatCounts(t *testing.T) {
 	})
 }
 
+// The product's own run stops a merge while it is red, while it has not ended and
+// when it never ran. It is a job of a called workflow, and the short name of that
+// job is not the check that protection waits for.
+func TestTheProductsOwnRunIsRequired(t *testing.T) {
+	const name = "dogfood / dogfood, against the control plane"
+	for what, checks := range map[string][]reported{
+		"red":          with(name, "completed", "failure"),
+		"running":      with(name, "in_progress", ""),
+		"skipped":      with(name, "completed", "skipped"),
+		"never ran":    without(name),
+		"a short name": append(without(name), reported{"dogfood, against the control plane", "completed", "success", when}),
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := ready(checks, "UNSTABLE")
+			out, err := attempt(f)
+			if err == nil || f.merged() {
+				t.Fatalf("it was merged without the product's own run:\n%s", out)
+			}
+			if !strings.Contains(err.Error(), name) {
+				t.Errorf("the refusal does not name the check: %v", err)
+			}
+		})
+	}
+}
+
 // A required context can arrive as a commit status rather than as a check run.
-// None of the eleven does today, and a command that read only check runs would
+// None of the twelve does today, and a command that read only check runs would
 // report such a context as never having run and refuse a pull request that was
 // green, so both endpoints are read.
 func TestARequiredContextArrivingAsACommitStatusIsRead(t *testing.T) {
@@ -1129,7 +1215,7 @@ func TestCheckFieldsRefusesAResponseMissingAKeyItAskedFor(t *testing.T) {
 	}
 }
 
-// The check run shape, which is where the eleven required contexts are read from.
+// The check run shape, which is where the twelve required contexts are read from.
 func TestCheckFieldsRefusesACheckRunMissingAFieldItReads(t *testing.T) {
 	f := fieldsFake()
 	f.checkRuns = `{"total_count":1,"check_runs":[{"id":1,"name":"engine","status":"completed"}]}`
@@ -1263,5 +1349,64 @@ func TestTheDoubleHyphenRuleExemptsCodeSpansAndStillRefusesProse(t *testing.T) {
 				t.Fatalf("this should have been allowed and was refused as %q: %q", problems[0], c.text)
 			}
 		})
+	}
+}
+
+// pages is what gh prints for a list that is longer than one page: one object after the
+// other, each with the count of the whole list.
+func pages(rs []reported, size int) string {
+	var out strings.Builder
+	for i := 0; i < len(rs); i += size {
+		_, rest, _ := strings.Cut(checkRunsBody(rs[i:min(i+size, len(rs))]), ",")
+		_, _ = fmt.Fprintf(&out, `{"total_count":%d,%s`, len(rs), rest)
+	}
+	return out.String()
+}
+
+// crowd is the checks nobody requires, enough of them to fill the first page.
+func crowd() []reported {
+	var rs []reported
+	for i := range 119 {
+		rs = append(rs, reported{fmt.Sprintf("extra %d", i), "completed", "success", "2026-12-27T10:00:00Z"})
+	}
+	return rs
+}
+
+// #1299 had 130 checks. The three required ones after the first hundred were green, and
+// the merge was refused because they "never reported".
+func TestARequiredCheckOnTheSecondPageIsRead(t *testing.T) {
+	f := ready(nil, "CLEAN")
+	f.checkRuns = pages(append(crowd(), green()...), 100)
+	if out, err := attempt(f); err != nil {
+		t.Fatalf("a pull request with every required check green was refused: %v\n%s", err, out)
+	}
+	for _, path := range []string{"/check-runs", "/status"} {
+		asked := false
+		for _, cmd := range f.issued {
+			joined := strings.Join(cmd, " ")
+			asked = asked || strings.Contains(joined, path) && strings.Contains(joined, "--paginate")
+		}
+		if !asked {
+			t.Errorf("%s was not asked for all of its pages", path)
+		}
+	}
+}
+
+// The other direction: an older green run is on the first page, the newer red one on the
+// second.
+func TestARedCheckOnTheSecondPageStopsTheMerge(t *testing.T) {
+	f := ready(nil, "CLEAN")
+	red := reported{"engine", "completed", "failure", "2099-01-01T00:00:00Z"}
+	f.checkRuns = pages(append(append(green(), crowd()...), red), 100)
+	if out, err := attempt(f); err == nil || !strings.Contains(err.Error(), "engine") {
+		t.Fatalf("a red engine on the second page did not stop the merge: %v\n%s", err, out)
+	}
+}
+
+func TestAListThatWasNotReadToItsEndStopsTheMerge(t *testing.T) {
+	f := ready(green(), "CLEAN")
+	f.checkRuns = strings.Replace(f.checkRuns, fmt.Sprintf(`"total_count":%d`, len(green())), `"total_count":130`, 1)
+	if out, err := attempt(f); err == nil || !strings.Contains(err.Error(), "GitHub counts 130") {
+		t.Fatalf("a list that was cut off was taken for the whole: %v\n%s", err, out)
 	}
 }

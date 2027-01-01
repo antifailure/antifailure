@@ -88,7 +88,7 @@
       "items": {
         "$ref": "#/$defs/invariant"
       },
-      "description": "Read only statements that must hold after every workflow. They are the assertions a test cannot make from the outside: no orphaned rows, no negative balances, no subscription without a customer."
+      "description": "Read only statements that must hold while the workflows run and after them. They are the assertions a test cannot make from the outside: no orphaned rows, no negative balances, no subscription without a customer."
     },
     "insights": {
       "$ref": "#/$defs/insights"
@@ -170,7 +170,16 @@
         "command": {
           "type": "string",
           "maxLength": 4096,
-          "description": "Command that starts the service, overriding the image's own. Executed with an argument vector, never through a shell."
+          "description": "Run this line with /bin/sh -c in place of the image's start command."
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "description": "Keep the image's entrypoint and pass these words as they are. Use either args or command."
         },
         "port": {
           "type": "integer",
@@ -184,6 +193,11 @@
           "default": "/",
           "description": "HTTP path that reports readiness. A service is not considered up until this returns a 2xx or 3xx status."
         },
+        "optional": {
+          "type": "boolean",
+          "default": false,
+          "description": "If this service cannot start, keep going and say what was not checked. The first web service and anything a required service depends on must start."
+        },
         "health_timeout": {
           "type": "string",
           "pattern": "^[0-9]+(ms|s|m)$",
@@ -196,7 +210,7 @@
           "items": {
             "$ref": "#/$defs/envVar"
           },
-          "description": "Names of environment variables this service needs. Names only. Values come from the secrets subsystem, and a name with no value anywhere fails with AF-SEC-001 rather than starting a service that will misbehave."
+          "description": "Settings for this service. Each entry names a secret, gives a plain value or requests the service's public address."
         },
         "replicas": {
           "type": "integer",
@@ -220,6 +234,11 @@
           ],
           "default": "GET",
           "description": "For a cron service that calls an HTTP path: the method the platform sends. Vercel crons send GET; a Vercel schedule with a path sends POST unless it says otherwise."
+        },
+        "create_if_empty": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "Run this command before migrate only when the app copy has no user tables. Requires migrate and a database."
         },
         "migrate": {
           "type": "string",
@@ -300,7 +319,7 @@
     },
     "envVar": {
       "title": "Environment variable",
-      "description": "One variable a service needs. The manifest declares the name and where the value comes from; it never holds the value itself, which is why the file is safe to commit.",
+      "description": "One variable a service needs. Choose one of value, from or public_url. Leave all three out to look up a secret by name.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -326,6 +345,11 @@
           "type": "string",
           "maxLength": 2048,
           "description": "A literal value for a variable that is configuration rather than a secret, such as a feature flag or a public URL. A value that looks like a credential is rejected."
+        },
+        "public_url": {
+          "type": "boolean",
+          "default": false,
+          "description": "Set this variable to the address a person opens for this web service, without a trailing slash. The runtime supplies it after choosing the port."
         },
         "from": {
           "type": "string",
@@ -377,10 +401,11 @@
             "aurora",
             "cloudsql",
             "azurepg",
-            "rds"
+            "rds",
+            "none"
           ],
           "default": "docker",
-          "description": "Which provider creates branches. docker is local and needs nothing; neon, supabase, dblab and xata talk to a service; pgurl is any reachable Postgres, which is where the goldens and the branches are kept as databases on a server you name. For xata, database.project is '<organization>/<project>'. aurora clones an Amazon Aurora PostgreSQL cluster and is in the enterprise edition, so a community build names it here and refuses it when a manifest selects it. `cloudsql` fast clones a Google Cloud SQL for PostgreSQL instance and `azurepg` restores an Azure Database for PostgreSQL Flexible Server to a point in time; both are enterprise for the same reason. `azurepg` is the one provider here that does not branch in time flat in the size of the database, because a restore replays write ahead logs after the snapshot and that half is not flat. `rds` restores an Amazon RDS for PostgreSQL DB snapshot, is enterprise for the same reason, and does not branch in flat time either, because a restore hydrates a new volume with every byte."
+          "description": "Which provider creates branches. none is for an app without Postgres, for example one that keeps its data in a SQLite file: it runs as it is, and no database is copied, masked or migrated for it. docker is local and needs nothing; neon, supabase, dblab and xata talk to a service; pgurl is any reachable Postgres, which is where the goldens and the branches are kept as databases on a server you name. For xata, database.project is '<organization>/<project>'. aurora clones an Amazon Aurora PostgreSQL cluster and is in the enterprise edition, so a community build names it here and refuses it when a manifest selects it. `cloudsql` fast clones a Google Cloud SQL for PostgreSQL instance and `azurepg` restores an Azure Database for PostgreSQL Flexible Server to a point in time; both are enterprise for the same reason. `azurepg` is the one provider here that does not branch in time flat in the size of the database, because a restore replays write ahead logs after the snapshot and that half is not flat. `rds` restores an Amazon RDS for PostgreSQL DB snapshot, is enterprise for the same reason, and does not branch in flat time either, because a restore hydrates a new volume with every byte."
         },
         "version": {
           "type": "integer",
@@ -1246,6 +1271,13 @@
           "maxLength": 40,
           "description": "Runs the command inside this service's container instead of on the host, for a check that needs the toolchain the image was built with. Must name a web or worker service, because a cron has no container of its own to run anything in."
         },
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^[a-z0-9][A-Za-z0-9._/:@-]*$",
+          "description": "Runs the command in a container of this image, such as python:3.13 or node:24, instead of on the machine that runs Antifailure. The container gets the files git tracks and the packages the lockfile names. It can reach the environment and its copy of the database. It cannot read any credential of the run. Not together with service or env."
+        },
         "timeout": {
           "type": "string",
           "maxLength": 16,
@@ -1283,7 +1315,7 @@
     },
     "invariant": {
       "title": "Invariant",
-      "description": "One read only statement that must hold after every workflow. Invariants are the assertions a test cannot make from the outside, checked against the database rather than the interface.",
+      "description": "One read only statement that must hold while the workflows run and after them. Invariants are the assertions a test cannot make from the outside, checked against the database rather than the interface.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1315,7 +1347,17 @@
         "timeout": {
           "type": "string",
           "maxLength": 16,
-          "description": "How long, counted from the first check, the invariant may take to hold, as a duration such as 30s or 5m, at most 30m. Setting it makes the invariant eventual: it is checked again after each wait until it returns no rows or the timeout has passed, and a final check is always made at the timeout, so a row that appears in time is seen. Left out, the invariant is checked once after every workflow, exactly as before, and nothing about polling appears in any output. Error policy: a SQL error on a check fails the invariant at once and is never retried; a lost or refused database connection is retried until the timeout; a statement timeout and a write attempt are never retried. The statement is run again and again, so it must be a pure read of data that something else will change, never a statement with side effects."
+          "description": "How long, counted from the first check, the invariant may take to hold, as a duration such as 30s or 5m, at most 30m. Setting it makes the invariant eventual: it is checked again after each wait until it returns no rows or the timeout has passed, and a final check is always made at the timeout, so a row that appears in time is seen. Left out, the invariant is asked during the workflows and once after them. With it, the invariant is asked only after them. Error policy: a SQL error on a check fails the invariant at once and is never retried; a lost or refused database connection is retried until the timeout; a statement timeout and a write attempt are never retried. The statement is run again and again, so it must be a pure read of data that something else will change, never a statement with side effects."
+        },
+        "always": {
+          "type": "boolean",
+          "default": false,
+          "description": "The rule may never be broken, not even for a moment. Every invariant without a timeout is also asked a few times a second while the workflows run. Without always, a break of about two seconds or more that heals is a warning, and a shorter one is not mentioned. With it, one sighting fails the run. It cannot be combined with timeout or must_happen."
+        },
+        "must_happen": {
+          "type": "boolean",
+          "default": false,
+          "description": "Turns the statement around: it selects what the run should have made, such as a refunded order, and the run is told when it never returned a row that was not there before the workflows started. It is asked before, during and after the workflows. What it does to the check is policy.must_happen, a warning by default. With timeout it is asked until the row appears or the timeout has passed."
         }
       }
     },
@@ -1660,7 +1702,7 @@
       "title": "Interface",
       "type": "object",
       "additionalProperties": false,
-      "description": "The inspection of the interface that runs with every test. It needs no configuration: it maps every flow it can reach starting from what the change touches, measures each screen, fails the requests behind it, and keeps walking until its time is spent. This block exists to give it more time, to accept a finding, or to turn it off.",
+      "description": "The inspection of the interface that runs with every test. It needs no configuration: it maps every flow it can reach starting from what the change touches, measures each screen, fails the requests behind it, and then takes longer walks through the rest. This block exists to give it more time, to accept a finding, or to turn it off.",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -1670,8 +1712,7 @@
         "duration": {
           "type": "string",
           "pattern": "^[0-9]+(s|m)$",
-          "default": "3m",
-          "description": "How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left."
+          "description": "The inspection aims to finish in three minutes and can take up to twelve minutes in all if page checks are still open. A value you set is the limit."
         },
         "ignore": {
           "type": "array",
@@ -2153,7 +2194,7 @@
         "migration_lock": {
           "type": "object",
           "additionalProperties": false,
-          "description": "How long a migration may hold a lock on a table. Both figures are compared against a sampled lower bound, so a breach really did hold the lock at least that long.",
+          "description": "How long a migration may hold locks on a table. Both figures are compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0.",
           "properties": {
             "warn_ms": {
               "type": "number",
@@ -2227,7 +2268,7 @@
             "fail"
           ],
           "default": "warn",
-          "description": "A statement that runs more often, or slower, than the saved baseline did. Needs a baseline to compare against."
+          "description": "A statement that runs more often, or slower, than the saved baseline did. Without a saved baseline, af ci compares how often it runs on the base branch."
         },
         "load_regression": {
           "type": "string",
@@ -2323,6 +2364,26 @@
           "default": "fail",
           "description": "An invariant that could not be evaluated, or a check that could not run, counts against the change at this level, which defaults to fail; warn records it and exits zero, and ignore drops it."
         },
+        "must_happen": {
+          "type": "string",
+          "enum": [
+            "ignore",
+            "warn",
+            "fail"
+          ],
+          "default": "warn",
+          "description": "An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change."
+        },
+        "invariant_healed": {
+          "type": "string",
+          "enum": [
+            "ignore",
+            "warn",
+            "fail"
+          ],
+          "default": "warn",
+          "description": "An invariant was broken for a while during the workflows and held again after them. It defaults to warn. An invariant with always fails instead, whatever this says."
+        },
         "review": {
           "type": "string",
           "enum": [
@@ -2331,7 +2392,7 @@
             "fail"
           ],
           "default": "warn",
-          "description": "A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so."
+          "description": "A finding from the static code reviewer, the model-backed lane that reads the lines the change adds and removes and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so."
         },
         "chaos_failure": {
           "type": "string",
@@ -2362,6 +2423,16 @@
           ],
           "default": "fail",
           "description": "A defect in the interface that the change can reach. A defect on a page the change does not reach is a warning at most, and so is anything smaller than a defect."
+        },
+        "service_crash": {
+          "type": "string",
+          "enum": [
+            "ignore",
+            "warn",
+            "fail"
+          ],
+          "default": "fail",
+          "description": "A service that ended by itself, ran out of memory or logged a crash while the environment was in use. A crash the base branch has as well is a warning at most."
         },
         "security": {
           "type": "object",
@@ -2719,6 +2790,15 @@
             "maxLength": 128
           },
           "description": "Extra tables holding sessions or tokens, emptied so that no real session survives into a branch. Masking does not touch them, because a session token is not personal data by any rule a scanner applies."
+        },
+        "keep_sessions": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "description": "Tables that look like they hold sessions or tokens and do not. They are never emptied, and the report names them."
         },
         "password": {
           "$ref": "#/$defs/passwordRules"

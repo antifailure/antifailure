@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 // jsonUnmarshal exists so that the third party analyzer does not import
@@ -64,6 +68,13 @@ var envRefPatterns = []*regexp.Regexp{
 var sourceExtensions = []string{
 	".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rb",
 	".php", ".java", ".kt", ".rs", ".sh", ".yml", ".yaml",
+}
+
+var sqlitePython = regexp.MustCompile(`(?im)^[ \t]*(?:import[ \t]+sqlite3\b|from[ \t]+sqlite3[ \t]+import\b)|^[^#\n]*\b(?:sqlite3\.connect\(|django\.db\.backends\.sqlite3\b|sqlite(?:\+\w+)?://)`)
+
+func sqliteFinding(file, source string) Finding {
+	return Finding{Kind: KindDatabase, Subject: "sqlite", Value: source, Confidence: High,
+		Evidence: file, Detail: file + " uses SQLite."}
 }
 
 // maxSourceFiles bounds the reference scan. A repository with a hundred
@@ -130,6 +141,9 @@ func (a *EnvAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 			continue
 		}
 		scanned++
+		if strings.HasSuffix(p, ".py") && sqlitePython.MatchString(body) {
+			out = append(out, sqliteFinding(p, "python"))
+		}
 		for _, re := range envRefPatterns {
 			for _, m := range re.FindAllStringSubmatch(body, -1) {
 				name := m[1]
@@ -352,9 +366,17 @@ func (a *MigrationAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, erro
 
 	for _, p := range r.Glob("alembic.ini") {
 		dir := dirOf(p)
+		command := "alembic upgrade head"
+		// Flask supplies the database through its app when it runs migrations.
+		if path.Base(dir) == "migrations" && r.Exists(joinDir(dirOf(dir), "manage.py")) {
+			body, _ := r.ReadString(joinDir(dir, "env.py"))
+			if strings.Contains(body, "current_app.extensions[\"migrate\"]") || strings.Contains(body, "current_app.extensions['migrate']") {
+				dir, command = dirOf(dir), "python manage.py db upgrade"
+			}
+		}
 		out = append(out, Finding{
 			Kind: KindMigration, Subject: sanitizeServiceName(baseNameFor(dir, r)),
-			Value: "alembic upgrade head", Confidence: High, Evidence: p,
+			Value: command, Confidence: High, Evidence: p,
 			Extra: map[string]string{"tool": "alembic", "dir": dir},
 		})
 	}
@@ -447,24 +469,38 @@ func (a *MigrationAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, erro
 					"these files differently, or reads them from a table this did not find, needs its own "+
 					"migrate command written in by hand.",
 				d, len(files)),
-			Extra: map[string]string{"tool": "sql", "dir": owner},
+			Extra: map[string]string{"tool": "sql", "dir": owner, "files": strconv.Itoa(len(files))},
 		})
 	}
 
-	// Any Postgres connection string in an example file confirms the database.
+	out = append(out, databaseDrivers(r)...)
+	for _, p := range slices.Concat(r.Files(), r.Skipped()) {
+		if hasAnySuffix(p, []string{".sqlite", ".sqlite3"}) && isAppSourcePath(p) && !isExamplePath(p) {
+			out = append(out, sqliteFinding(p, "file"))
+			break
+		}
+	}
+
+	// Look at the scheme only. A commented example is not a setting.
+	connection := regexp.MustCompile(`(?im)^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=[ \t]*["']?(postgres(?:ql)?|sqlite)(?:\+\w+)?://`)
 	for _, name := range envExampleNames {
 		for _, p := range r.Glob(name) {
 			body, ok := r.ReadString(p)
 			if !ok {
 				continue
 			}
-			if regexp.MustCompile(`(?i)postgres(ql)?://`).MatchString(body) {
+			for _, match := range connection.FindAllStringSubmatch(body, -1) {
+				if strings.EqualFold(match[2], "sqlite") {
+					if isDatabaseURLName(match[1]) && isAppSourcePath(path.Dir(p)) {
+						out = append(out, sqliteFinding(p, "connection-string"))
+					}
+					continue
+				}
 				out = append(out, Finding{
 					Kind: KindDatabase, Subject: "postgres", Value: "connection-string",
 					Confidence: High, Evidence: p,
 					Detail: fmt.Sprintf("%s contains a Postgres connection string.", p),
 				})
-				break
 			}
 		}
 	}
@@ -472,6 +508,132 @@ func (a *MigrationAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, erro
 }
 
 var prismaProviderRe = regexp.MustCompile(`(?s)datasource\s+\w+\s*\{[^}]*provider\s*=\s*["'](\w+)["']`)
+
+// nodePostgres, goPostgres and pythonPostgres are packages that speak to
+// Postgres and to nothing else, so depending on one answers the question af
+// init used to ask: whether the application uses Postgres at all.
+var (
+	goSQLite       = regexp.MustCompile(`(?m)^\s*(?:require\s+)?(?:github\.com/mattn/go-sqlite3|modernc\.org/sqlite|gorm\.io/driver/sqlite)\s+v[^\s]+\s*$`)
+	nodePostgres   = []string{"pg", "postgres", "@neondatabase/serverless", "@vercel/postgres"}
+	goPostgres     = regexp.MustCompile(`(?m)^\s*(?:require\s+)?(github\.com/jackc/pgx(?:/v\d+)?|github\.com/lib/pq)\s+v[^\s]+\s*$`)
+	pythonPostgres = []string{"psycopg", "psycopg2", "psycopg2-binary", "asyncpg"}
+)
+
+// databaseDrivers looks for direct Postgres and SQLite dependencies.
+// A Go module lists what its dependencies need too, marked indirect, and those
+// say nothing about the application.
+func databaseDrivers(r *Repo) []Finding {
+	found := func(file, driver string) Finding {
+		return Finding{
+			Kind: KindDatabase, Subject: "postgres", Value: "driver", Confidence: High, Evidence: file,
+			Detail: fmt.Sprintf("%s depends on %s, which only speaks to Postgres.", file, driver),
+		}
+	}
+	var out []Finding
+	node := func() {
+		for _, p := range r.Glob("package.json") {
+			var pkg packageJSON
+			if b, ok := r.Read(p); isExamplePath(p) || !ok || json.Unmarshal(b, &pkg) != nil {
+				continue
+			}
+			for _, driver := range []string{"better-sqlite3", "sqlite3", "sqlite"} {
+				if _, ok := pkg.Dependencies[driver]; ok && isAppSourcePath(p) {
+					out = append(out, sqliteFinding(p, driver))
+					break
+				}
+			}
+			for _, driver := range nodePostgres {
+				if _, ok := pkg.Dependencies[driver]; ok {
+					out = append(out, found(p, driver))
+					return
+				}
+			}
+		}
+	}
+	golang := func() {
+		for _, p := range r.Glob("go.mod") {
+			body, _ := r.ReadString(p)
+			if isAppSourcePath(p) && goSQLite.MatchString(body) {
+				out = append(out, sqliteFinding(p, "driver"))
+			}
+			if m := goPostgres.FindStringSubmatch(body); m != nil && !isExamplePath(p) {
+				out = append(out, found(p, m[1]))
+				return
+			}
+		}
+	}
+	python := func() {
+		for _, dir := range pythonProjectDirs(r) {
+			if isAppSourcePath(dir) && hasPythonDriver(r, dir, "aiosqlite") {
+				out = append(out, sqliteFinding(pythonEvidence(r, dir), "aiosqlite"))
+			}
+			for _, driver := range pythonPostgres {
+				if !isExamplePath(dir) && hasPythonDriver(r, dir, driver) {
+					out = append(out, found(pythonEvidence(r, dir), driver))
+					return
+				}
+			}
+		}
+	}
+	node()
+	golang()
+	python()
+	return out
+}
+
+// Lock files and development groups also list drivers the app never installs.
+func hasPythonDriver(r *Repo, dir, driver string) bool {
+	dep := regexp.MustCompile(`(?im)^[ \t]*` + regexp.QuoteMeta(driver) + `(?:$|[\s\[<>=!~@;])`)
+	for _, name := range pythonDepFiles {
+		if strings.HasSuffix(name, ".lock") {
+			continue
+		}
+		body, ok := r.ReadString(joinDir(dir, name))
+		if !ok {
+			continue
+		}
+		switch name {
+		case "pyproject.toml", "Pipfile":
+			var cfg struct {
+				Project struct {
+					Dependencies []string
+					Optional     map[string][]string `toml:"optional-dependencies"`
+				}
+				Tool struct {
+					Poetry struct{ Dependencies map[string]any }
+				}
+				Packages map[string]any
+			}
+			if toml.Unmarshal([]byte(body), &cfg) != nil {
+				continue
+			}
+			for group, deps := range cfg.Project.Optional {
+				switch group {
+				case "dev", "test", "tests", "development":
+					continue
+				}
+				cfg.Project.Dependencies = append(cfg.Project.Dependencies, deps...)
+			}
+			for _, d := range cfg.Project.Dependencies {
+				if dep.MatchString(d) {
+					return true
+				}
+			}
+			if cfg.Tool.Poetry.Dependencies[driver] != nil || cfg.Packages[driver] != nil {
+				return true
+			}
+		case "setup.py":
+			if regexp.MustCompile(`(?i)["']` + regexp.QuoteMeta(driver) + `["'\[><=,\s]`).MatchString(body) {
+				return true
+			}
+		default:
+			if dep.MatchString(body) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // cronNameFromPath names a scheduled job after the meaningful part of its
 // route.

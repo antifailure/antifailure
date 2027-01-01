@@ -7,14 +7,15 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/change"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/oracle"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -73,6 +74,8 @@ type OracleResult struct {
 	// false here with Keep unset is a leak somebody has to finish by hand, and
 	// the command says the exact line to run.
 	BaselineTornDown bool
+	// Leftover is what of it was not removed, and why.
+	Leftover []Leftover
 	// BaselineBranch is the branch name the baseline environment was created
 	// under, which is what `af down --branch` takes.
 	BaselineBranch string
@@ -114,6 +117,7 @@ func (o *Orchestrator) Oracle(ctx context.Context, opts OracleOptions) (*OracleR
 	if err != nil {
 		return nil, err
 	}
+	defer o.Using("af oracle")()
 	if candidate.URL == "" {
 		return nil, aferrors.Coded(aferrors.AFORC006, "side", "candidate")
 	}
@@ -139,13 +143,8 @@ func (o *Orchestrator) Oracle(ctx context.Context, opts OracleOptions) (*OracleR
 		// prevent. Registered before the error is checked, because a failed Up
 		// leaves resources behind and those are exactly the ones to remove.
 		defer func() {
-			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-			defer cancel()
-			if td, downErr := baseline.Down(c); downErr == nil {
-				result.BaselineTornDown = true
-				o.progress("the baseline is torn down, " +
-					plural(td.Removed, "resource", "resources") + " removed")
-			}
+			result.Leftover = removeBase(ctx, baseline, "the baseline", baselineSuffix, o.progress)
+			result.BaselineTornDown = len(result.Leftover) == 0
 		}()
 	}
 	if upErr != nil {
@@ -195,6 +194,23 @@ func (o *Orchestrator) Oracle(ctx context.Context, opts OracleOptions) (*OracleR
 	}
 	result.Result = res
 	return result, nil
+}
+
+// removeBase removes the second app copy of a comparison, and says what of it stayed.
+func removeBase(ctx context.Context, base *Orchestrator, name, suffix string, progress func(string)) []Leftover {
+	c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer cancel()
+	td, err := base.Down(c)
+	left := leftBehind(td, err)
+	if len(left) == 0 {
+		progress(name + " is torn down, " + plural(td.Removed, "resource", "resources") + " removed")
+		return nil
+	}
+	for _, l := range left {
+		progress(name + " was not wholly removed: " + l.Line)
+	}
+	progress("to remove the rest, run: " + base.finishTeardown(suffix))
+	return left
 }
 
 // snapshotBoth reads the two branches, naming which one failed.
@@ -248,6 +264,15 @@ func (o *Orchestrator) snapshotBranch(
 // application at once, and then no difference in the report could be attributed
 // to either.
 func (o *Orchestrator) baselineOrchestrator(tree, golden, suffix string) (*Orchestrator, error) {
+	base, err := New(o.baselineOptions(tree, golden, suffix))
+	if err != nil {
+		return nil, err
+	}
+	base.seen = o.seen
+	return base, nil
+}
+
+func (o *Orchestrator) baselineOptions(tree, golden, suffix string) Options {
 	opts := o.opts
 	opts.Branch = o.opts.Branch + suffix
 	opts.BuildRoot = tree
@@ -257,7 +282,7 @@ func (o *Orchestrator) baselineOrchestrator(tree, golden, suffix string) (*Orche
 		// streams of "web is starting" and a reader cannot tell which is which.
 		o.progress("baseline: " + line)
 	}
-	return New(opts)
+	return opts
 }
 
 // withBranchImage is this same environment, with its database branches opened by
@@ -338,8 +363,9 @@ func resolveBaseline(root string, source schema.BaselineSource, ref string) (rev
 		// two names almost everybody uses, remote before local because a local
 		// main can be behind.
 		for _, candidate := range []string{"origin/HEAD", "origin/main", "origin/master", "main", "master"} {
-			if gitOutput(root, "rev-parse", "--verify", "--quiet", candidate+"^{commit}") != "" {
-				ref = candidate
+			// By the full name, or a pushed tag called origin/main is the base.
+			if full := change.FullBranch(candidate); gitOutput(root, "rev-parse", "--verify", "--quiet", full+"^{commit}") != "" {
+				ref = full
 				break
 			}
 		}
@@ -354,18 +380,18 @@ func resolveBaseline(root string, source schema.BaselineSource, ref string) (rev
 		rev = gitOutput(root, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 		if rev == "" {
 			return "", "", aferrors.Coded(aferrors.AFORC003, "detail",
-				ref+" is not a revision this checkout can resolve")
+				change.ShortBranch(ref)+" is not a revision this checkout can resolve")
 		}
-		return rev, "the ref " + ref, nil
+		return rev, "the ref " + change.ShortBranch(ref), nil
 	}
 
 	rev = gitOutput(root, "merge-base", "HEAD", ref)
 	if rev == "" {
 		return "", "", aferrors.Coded(aferrors.AFORC003, "detail",
-			"HEAD and "+ref+" have no merge base in this checkout, which usually "+
+			"HEAD and "+change.ShortBranch(ref)+" have no merge base in this checkout, which usually "+
 				"means the clone is shallow")
 	}
-	return rev, "the merge base with " + ref, nil
+	return rev, "the merge base with " + change.ShortBranch(ref), nil
 }
 
 // repoLayout reports the repository's top level and where the manifest's
@@ -385,7 +411,7 @@ func repoLayout(root string) (top, prefix string) {
 // asking "does this resolve" and an exit status is the answer. The one caller
 // that needs a reason builds it from what it asked for.
 func gitOutput(root string, args ...string) string {
-	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
+	out, err := projectgit.Output(context.Background(), root, args...)
 	if err != nil {
 		return ""
 	}
@@ -436,7 +462,11 @@ func (o *Orchestrator) baselineTree(ctx context.Context, rev string) (string, fu
 	if top, prefix := repoLayout(o.opts.Root); prefix != "" {
 		from, spec = top, rev+":"+prefix
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", from, "archive", "--format=tar", spec)
+	cmd, err := projectgit.Command(ctx, from, "archive", "--format=tar", spec)
+	if err != nil {
+		clean()
+		return "", nil, aferrors.Coded(aferrors.AFORC005, "commit", short(rev), "detail", err.Error())
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

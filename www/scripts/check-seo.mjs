@@ -625,11 +625,20 @@ if (JSON.parse(read("cms-version.json")).revision === 0) {
     "If something breaks, only the copy breaks.",
     "Every part of your app gets tested.",
     "It stays in your browser.",
-    "From $500 a month, depending on your size and needs.",
   ]) {
     assert(
       htmlText.includes(passage) && markdown.includes(passage),
       `the home page's story is readable in HTML and Markdown: ${passage}`,
+    );
+  }
+  for (const [plan, price] of [
+    ["Free", "$0, for as long as you like."],
+    ["Team", "$500 a month for the whole organization."],
+    ["Enterprise", "Priced with you."],
+  ]) {
+    assert(
+      htmlText.includes(`### ${plan}\n${price}`) && markdown.includes(`### ${plan}\n\n${price}`),
+      `the home page gives ${plan} its own price in HTML and Markdown`,
     );
   }
 }

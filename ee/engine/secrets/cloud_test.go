@@ -6,8 +6,8 @@ package secrets
 // taken without an account.
 //
 // Two different kinds of proof here and it is worth being precise about which
-// is which, because calling both of them "tested" is how a row in STATUS.md
-// stops meaning anything.
+// is which, because calling both of them "tested" would stop the word meaning
+// anything.
 //
 // The first kind is real. The service account assertion is signed with a real
 // RSA key and verified with its public half, so the signing is proved rather
@@ -17,8 +17,7 @@ package secrets
 // The second kind is not. The conformance runs below are against a local
 // server speaking the documented wire format, which proves what the ADAPTER
 // does with each response and proves nothing about whether the request is one
-// the service accepts. That is a real gap and it is why these rows stay
-// `written` in STATUS.md rather than `proven`. What it does catch is the class
+// the service accepts. That is a real gap. What it does catch is the class
 // of mistake the contract exists to prevent: a 404 reported as a failure rather
 // than a miss, a 403 reported as a miss rather than a refusal, a token renewed
 // on every lookup. Those are adapter bugs and they are catchable here.

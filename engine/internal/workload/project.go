@@ -329,6 +329,10 @@ func runWorkflows(ctx context.Context, opts Options, res *Result) {
 		settle(res, opts, orFailure(err), "", "")
 		return
 	}
+	// The copy leaves this machine, so it goes without the rows the watch saw.
+	shared := *out
+	shared.Invariants, shared.MustHappen = env.SharedInvariants(out.Invariants), env.SharedMustHappen(out.MustHappen)
+	out = &shared
 	nativeOf(res, out)
 	projectWorkflows(res, opts, out)
 	settle(res, opts, err, workflowVerdict(out), workflowDetail(out))
@@ -359,16 +363,16 @@ func projectWorkflows(res *Result, opts Options, out *env.TestReport) {
 			Name:     inv.Name,
 			Measure:  "invariant",
 			Value:    VerdictPass,
-			Detail:   inv.Description,
+			Detail:   "the data rule holds",
 			Position: i,
 		}
 		switch {
 		case inv.Error != "":
 			v.Value = VerdictUnverified
-			v.Detail = "the invariant could not be evaluated: " + inv.Error
+			v.Detail = "the data rule could not be checked: " + inv.Error
 		case inv.Violated():
 			v.Value = VerdictFail
-			v.Detail = "the invariant does not hold"
+			v.Detail = "the data rule does not hold. " + inv.Note
 		}
 		res.Thresholds = append(res.Thresholds, v)
 	}
@@ -386,13 +390,15 @@ func workflowVerdict(out *env.TestReport) string {
 		return VerdictBlocked
 	}
 	switch {
-	case out.Failed > 0 || out.InvariantsViolated() > 0:
+	// The same question af test asks, so that one run cannot be red in one
+	// place and green in the other.
+	case out.AnyFailed():
 		return VerdictFail
 	case out.Flaky > 0:
 		return VerdictFlaky
 	case out.Blocked > 0:
 		return VerdictBlocked
-	case out.Unverified > 0:
+	case out.Unverified > 0 || out.InvariantsBlocked() > 0:
 		return VerdictUnverified
 	}
 	return VerdictPass
@@ -400,12 +406,15 @@ func workflowVerdict(out *env.TestReport) string {
 
 func workflowDetail(out *env.TestReport) string {
 	if out.Passed+out.Failed+out.Flaky+out.Blocked+out.Unverified == 0 {
-		return "no workflow ran, so nothing was checked"
+		return "no task ran, so nothing was checked"
 	}
 	for _, r := range out.Results {
 		if r.Outcome.Verdict == VerdictFail {
 			return named(r.Workflow, r.Outcome.Detail)
 		}
+	}
+	if f := out.InvariantsFailed(); f != nil {
+		return f.Title
 	}
 	return ""
 }

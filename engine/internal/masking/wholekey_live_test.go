@@ -56,6 +56,10 @@ INSERT INTO contact_twins (uid, email)
   SELECT tenant_id || '/' || id, email FROM tenant_contacts;
 `
 
+// The uid of a twin says which row it is the twin of, and the comparisons below
+// read it. No built in rule names it, so it needs a rule to stay.
+var keepTwinKey = []masking.Rule{{Table: "contact_twins", Column: "uid", Transform: "preserve", Why: "a row number"}}
+
 func TestApply_ACompositeKeyMasksEveryRowExactlyOnce(t *testing.T) {
 	conn, done := requireDatabase(t)
 	defer done()
@@ -66,7 +70,7 @@ func TestApply_ACompositeKeyMasksEveryRowExactlyOnce(t *testing.T) {
 
 	tables, err := masking.ReadCatalog(ctx, conn)
 	require.NoError(t, err)
-	rules, err := masking.NewRuleSet(nil)
+	rules, err := masking.NewRuleSet(keepTwinKey)
 	require.NoError(t, err)
 	plan := masking.BuildPlan(tables, rules.Assign(tables), "test")
 	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
@@ -139,7 +143,7 @@ func planWithSmallChunks(t *testing.T, conn *pgx.Conn) masking.Plan {
 	ctx := context.Background()
 	tables, err := masking.ReadCatalog(ctx, conn)
 	require.NoError(t, err)
-	rules, err := masking.NewRuleSet(nil)
+	rules, err := masking.NewRuleSet(keepTwinKey)
 	require.NoError(t, err)
 	plan := masking.BuildPlan(tables, rules.Assign(tables), "test")
 	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
@@ -284,7 +288,7 @@ ANALYZE keyless_contacts;`)
 
 	tables, err := masking.ReadCatalog(ctx, conn)
 	require.NoError(t, err)
-	rules, err := masking.NewRuleSet(nil)
+	rules, err := masking.NewRuleSet(keepTwinKey)
 	require.NoError(t, err)
 	plan := masking.BuildPlan(tables, rules.Assign(tables), "test")
 	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
@@ -306,7 +310,7 @@ ANALYZE keyless_contacts;`)
 	requireIndexed(t, conn, "the per row UPDATE on a composite key", update, argsFor(update, "7"), "Index", false, true)
 
 	byTid := keyless.Compile().SQL
-	requireIndexed(t, conn, "the UPDATE that addresses a row by ctid", byTid, argsFor(byTid, "(0,1)"), "Tid Scan", false, false)
+	requireIndexed(t, conn, "the UPDATE that addresses a row by its table and ctid", byTid, argsFor(byTid, "1/(0,1)"), "Tid Scan", false, false)
 }
 
 func tablePlanNamed(t *testing.T, plan masking.Plan, name string) masking.TablePlan {

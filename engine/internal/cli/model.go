@@ -126,12 +126,13 @@ func newModelCommand(e *Env) *cobra.Command {
 The agents use an AI model to decide what to do on a page. You bring your own
 key. It is stored on this machine, and calls go straight to the provider.
 
-Without a key, the agents follow fixed rules. Workflows still run in a real
-browser and still pass or fail. With a key, an agent can follow a workflow you
-wrote as a plain sentence.
+Without a key, the agents follow fixed rules. Tasks (workflows in antifailure.yaml)
+still run in a real browser and still pass or fail. With a key, an agent can
+follow a task you wrote as a plain sentence.
 
 If you use a control plane, store the key there with 'af provider'. It encrypts
-the key and limits what you spend on it each month.`),
+the key and limits what you spend on it each month.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
@@ -188,8 +189,8 @@ that it is the key you expect.`),
 					})
 				}
 				e.Out.Section("Model")
-				e.Out.Println("  No key is configured, so runs use the deterministic planner.")
-				e.Out.Println("  That is a supported mode: workflows still run and still produce a verdict.")
+				e.Out.Println("  No key is set, so runs use the built-in planner, with no model.")
+				e.Out.Println("  That is fine. Tasks still run and still give a result.")
 				e.Out.Println("")
 				// Considered rather than Sources: the place a key most often
 				// belongs is the .env that does not exist yet, and a list of
@@ -370,8 +371,9 @@ it fails, it tells you why: a revoked key, an empty balance, an unknown model, a
 rate limit, or a provider that is down or unreachable.
 
 Exits 5 when the provider is down, unreachable, too slow or limiting requests,
-and 4 for other failures. With no key stored it says so and exits 0. 'af model
-show' remembers a success until you change the key.`),
+and 4 for other failures. With no key stored it says so and exits 0.
+'af model show' remembers a success until you change the key.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := contextOf(cmd)
@@ -390,7 +392,7 @@ show' remembers a success until you change the key.`),
 				}
 				e.Out.Section("Model")
 				e.Out.Println("  No key is configured, so there is nothing to test.")
-				e.Out.Println("  Runs use the deterministic planner, which needs no key.")
+				e.Out.Println("  Runs use the built-in planner, which needs no key.")
 				e.Out.Println("")
 				e.Out.Printf("  Store one with: af model set %s\n", model.Providers[0].Name)
 				return nil
@@ -580,14 +582,17 @@ too.`),
 					args[0], strings.Join(model.Names(), ", "))
 			}
 
-			removed, err := model.Remove(e.WorkDir, e.Getenv, e.Keyring(), provider)
-			if err != nil {
+			// The verification note is about a key that is about to go. Left
+			// behind it would attach to whatever key is stored next if the
+			// fingerprints ever collided, and it is meaningless either way.
+			//
+			// First, because it refuses a project whose state is not af's own,
+			// and a refusal must leave the key where it is.
+			if err := model.ForgetRecord(e.WorkDir); err != nil {
 				return err
 			}
-			// The verification note is about a key that is gone. Left behind it
-			// would attach to whatever key is stored next if the fingerprints
-			// ever collided, and it is meaningless either way.
-			if err := model.ForgetRecord(e.WorkDir); err != nil {
+			removed, err := model.Remove(e.WorkDir, e.Getenv, e.Keyring(), provider)
+			if err != nil {
 				return err
 			}
 

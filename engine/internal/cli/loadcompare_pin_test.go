@@ -56,7 +56,7 @@ func TestTheHTTPComparisonReportIsUnchanged(t *testing.T) {
 				P95Baseline: f(80), Direction: workload.DirectionUnmeasurable},
 		},
 		Notes: []string{
-			"two runs against two environments are not a controlled experiment",
+			"two runs against two app copies are not a controlled experiment",
 			"both sides branched the same golden abc1234",
 		},
 	}
@@ -94,16 +94,16 @@ func TestTheHTTPComparisonReportIsUnchanged(t *testing.T) {
   GET /health      4         9               +125.0%  too close to say  240%
   GET /statements  80        none            none     unmeasurable      nothing
 
-What crossed a declared threshold:
+What went over a limit you set:
   p95 went from 44ms on the base branch to 61ms on this one
 
-  2 declared thresholds could not be measured on both sides.
+  2 set limits could not be measured on both sides.
 
-What this run could not resolve:
+What this run could not tell:
   GET /health: the limit sits inside the interval
 
 What this comparison cannot see:
-  two runs against two environments are not a controlled experiment
+  two runs against two app copies are not a controlled experiment
   both sides branched the same golden abc1234
 
   fail  the base branch comparison is fail

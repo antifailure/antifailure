@@ -59,6 +59,7 @@ import type { GitHubClient } from '../auth/github.ts'
 import type { Billing } from '../billing/index.ts'
 import { LIVE_STATUSES } from '../billing/plans.ts'
 import { StripeError } from '../billing/stripe.ts'
+import { removeAlerts } from '../alerts/store.ts'
 import { buildExport } from './export.ts'
 
 /** How long the export stays downloadable after the organization is gone. */
@@ -320,8 +321,11 @@ export async function requestDeletion(
   const exportToken = randomBytes(32).toString('base64url')
 
   await deps.pool.withTenant({ orgId: actor.orgId, userId: actor.userId }, async (db) => {
+    // Locked, because connecting the GitHub App can turn an unused personal
+    // organization into a company's. That holds this row while it checks that no
+    // deletion was asked for, so the two answer one after the other.
     const orgs = await db.execute<{ slug: string; name: string }>(sql`
-      SELECT slug, name FROM organizations WHERE id = ${actor.orgId}::uuid`)
+      SELECT slug, name FROM organizations WHERE id = ${actor.orgId}::uuid FOR SHARE`)
     const org = orgs[0]
     if (!org) throw new DeletionError('This organization no longer exists.')
 
@@ -671,7 +675,7 @@ async function cancelSubscription(deps: DeletionDeps, orgId: string): Promise<bo
       // at all. The other two are named because they are what makes the whole
       // configuration resolve, which is the condition being reported.
       throw new DeletionError(
-        'This organization has a live subscription and this control plane is not configured to ' +
+        'This organization has a live subscription and this installation is not configured to ' +
           'talk to Stripe, so the subscription cannot be cancelled from here. Cancelling needs ' +
           'AF_STRIPE_SECRET_KEY; billing turns on only when AF_STRIPE_WEBHOOK_SECRET and ' +
           'AF_STRIPE_PRICE_TEAM are set with it. Set those three, or cancel the subscription in ' +
@@ -899,6 +903,9 @@ async function revokeCredentials(deps: DeletionDeps, orgId: string): Promise<boo
     const sessions = await db.execute<{ id: string }>(sql`
       UPDATE sessions SET revoked_at = ${now}
       WHERE org_id = ${orgId}::uuid AND revoked_at IS NULL RETURNING id`)
+    // An address that alerts go to is a credential of somebody else's system, and
+    // a timer starts runs.
+    const alerts = await removeAlerts(db, orgId)
     await db.execute(sql`
       UPDATE github_installations SET suspended_at = ${now}, updated_at = ${now}
       WHERE suspended_at IS NULL`)
@@ -922,6 +929,8 @@ async function revokeCredentials(deps: DeletionDeps, orgId: string): Promise<boo
         engineTokens: tokens.length,
         providerKeys: keys.length,
         sessions: sessions.length,
+        alertAddresses: alerts.channels,
+        timers: alerts.timers,
         installations: removed,
         installationsSeen: installations.length,
       },

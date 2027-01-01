@@ -95,7 +95,7 @@ func TestLoadReport_SaysWhichRoutesWereNeverSent(t *testing.T) {
 	}, 0, 0.02, &run)
 	require.Len(t, l.Refused, 2)
 	body := strings.Join(strings.Fields(reportOf(run, l)), " ")
-	require.Contains(t, body, "were not sent, because nothing in the manifest named them safe")
+	require.Contains(t, body, "were not sent, because antifailure.yaml did not name them safe")
 	require.Contains(t, body, "/checkout")
 }
 

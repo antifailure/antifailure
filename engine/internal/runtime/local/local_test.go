@@ -159,16 +159,36 @@ func envID(t *testing.T, r *local.Runtime, name string) string {
 // busybox, so the test does not depend on a language runtime being pullable.
 func tinyWebImage(t *testing.T, port int, body string) string {
 	t.Helper()
+	return scriptImage(t, fmt.Sprintf(`#!/bin/sh
+while true; do
+  printf 'HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' | nc -l -p %d -s 0.0.0.0
+done
+`, len(body), body, port))
+}
+
+// toldAddressImage builds an image that answers every request with the two
+// addresses its container was told at creation, AF_PUBLIC_URL and AF_ENV_URL,
+// on one line with a space between them. It is how a test reads what a service
+// believes its own address to be from the only place that matters, which is
+// inside the service.
+func toldAddressImage(t *testing.T, port int) string {
+	t.Helper()
+	return scriptImage(t, fmt.Sprintf(`#!/bin/sh
+body="$AF_PUBLIC_URL $AF_ENV_URL"
+while true; do
+  printf 'HTTP/1.1 200 OK\r\nContent-Length: %%d\r\nConnection: close\r\n\r\n%%s' "${#body}" "$body" | nc -l -p %d -s 0.0.0.0
+done
+`, port))
+}
+
+// scriptImage builds an image that runs one shell script, using only busybox.
+func scriptImage(t *testing.T, script string) string {
+	t.Helper()
 	b, err := build.NewDockerBuilder(build.DockerOptions{Clock: clock.New()})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = b.Close() })
 
 	dir := t.TempDir()
-	script := fmt.Sprintf(`#!/bin/sh
-while true; do
-  printf 'HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' | nc -l -p %d -s 0.0.0.0
-done
-`, len(body), body, port)
 	require.NoError(t, os.WriteFile(dir+"/serve.sh", []byte(script), 0o755))
 	require.NoError(t, os.WriteFile(dir+"/Dockerfile", []byte(
 		"FROM alpine:3.20\nCOPY serve.sh /serve.sh\nCMD [\"/bin/sh\", \"/serve.sh\"]\n"), 0o644))
@@ -1049,6 +1069,62 @@ func TestCapture_SendsNothingToTheRealProvider(t *testing.T) {
 	require.True(t, sawCapture, "the decision log does not show the capture")
 }
 
+// A call and the container that made it are compared with this clock, so all three have
+// to be the same one. This test never looks at the clock of its own process.
+func TestNow_IsTheClockOfTheCallsAndOfTheContainers(t *testing.T) {
+	r := requireRuntime(t)
+	img := curlImage(t)
+	id := envID(t, r, "clock1")
+	ca, err := envcert.Generate("test-clock1", time.Now())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	before, err := r.Now(ctx)
+	require.NoError(t, err)
+	_, err = r.Up(ctx, provider.EnvSpec{
+		EnvID: id,
+		Egress: &schema.Egress{
+			Default: schema.ModeBlock,
+			Rules:   []schema.EgressRule{{Host: allowedHost, Mode: schema.ModeCapture}},
+		},
+		CACertPEM: ca.CertPEM, CAKeyPEM: ca.KeyPEM,
+		Services: []provider.ServiceSpec{{
+			Name: "sender", Image: img, Kind: "worker",
+			Command: `curl -sS --max-time 25 -X POST https://` + allowedHost + `/anything ` +
+				`-d 'subject=captured' -o /tmp/body; sleep 45`,
+		}},
+	})
+	require.NoError(t, err)
+	msg, err := r.WaitForMessage(ctx, id, func(local.Message) bool { return true }, 60*time.Second)
+	require.NoError(t, err)
+	decisions, err := r.Decisions(ctx, id, -1)
+	require.NoError(t, err)
+	require.NotEmpty(t, decisions)
+	items, err := r.Inventory(ctx)
+	require.NoError(t, err)
+	after, err := r.Now(ctx)
+	require.NoError(t, err)
+
+	between := func(at time.Time, what string) {
+		t.Helper()
+		require.False(t, at.Before(before.Truncate(time.Second)), "%s at %s, before %s", what, at, before)
+		require.False(t, at.After(after), "%s at %s, after %s", what, at, after)
+	}
+	between(msg.At(), "the message")
+	for _, d := range decisions {
+		between(d.At, "the call")
+	}
+	made := 0
+	for _, it := range items {
+		if it.EnvID == id && it.Kind == "container/service" {
+			made++
+			between(it.CreatedAt, "the container")
+		}
+	}
+	require.Equal(t, 1, made)
+}
+
 // fakeLiveKey builds a credential that looks live without any string in this
 // repository looking like one.
 func fakeLiveKey() string {
@@ -1301,6 +1377,45 @@ func TestUp_SurvivesAPortTakenBetweenTheReservationAndTheBind(t *testing.T) {
 	require.Equal(t, portOf(t, env.URL()), reserved["web"])
 }
 
+// TestUp_AServiceIsToldTheAddressThatAnswersWhenItsPortWasTaken is the same
+// race, read from inside the service.
+//
+// Surviving the race is not enough. A service is told its own address when its
+// container is created, and an application builds every absolute link from it:
+// the sign in mail, the OAuth redirect, the webhook callback. The daemon used
+// to bind the port after the service had started, so a service that lost its
+// port was moved and went on naming the one it lost. Two environments brought
+// up in the same minute reserved the same lowest free port, and the one that
+// lost mailed sign in links that opened the other.
+func TestUp_AServiceIsToldTheAddressThatAnswersWhenItsPortWasTaken(t *testing.T) {
+	r := requireRuntime(t)
+	img := toldAddressImage(t, 8080)
+	id := envID(t, r, "porttold")
+
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = held.Close() }()
+	taken := held.Addr().(*net.TCPAddr).Port
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+
+	env, err := r.Up(ctx, provider.EnvSpec{
+		EnvID:       id,
+		PublicPorts: map[string]int{"web": taken},
+		Services: []provider.ServiceSpec{{
+			Name: "web", Image: img, Kind: "web", Port: 8080,
+		}},
+	})
+	require.NoError(t, err)
+	require.NotContains(t, env.URL(), strconv.Itoa(taken),
+		"the environment must have moved off the port something else holds")
+
+	require.Equal(t, env.URL()+" "+env.URL(), get(t, env.URL()),
+		"the service must be told the address it answers on, in AF_PUBLIC_URL and in AF_ENV_URL, "+
+			"and not the port it lost, which is %d", taken)
+}
+
 // TestUp_PublishesInsideTheRangeAFPortRangeStartNames traces the variable from
 // set to observably effective.
 //
@@ -1350,4 +1465,33 @@ func portOf(t *testing.T, raw string) int {
 	p, err := strconv.Atoi(u.Port())
 	require.NoError(t, err, "the environment URL must carry a port: %s", raw)
 	return p
+}
+
+func TestOptionalStartAfterWeb(t *testing.T) {
+	r := requireRuntime(t)
+	id := envID(t, r, "optional")
+	ctx := t.Context()
+	img := tinyWebImage(t, 8080, "hello")
+	env, err := r.Up(ctx, provider.EnvSpec{EnvID: id, Services: []provider.ServiceSpec{
+		{Name: "web", Image: img, Kind: "web", Port: 8080},
+		{Name: "side", Optional: true, Image: "alpine:3.20", Kind: "web", Port: 8081, Command: "exit 7", DependsOn: []string{"web"}},
+		{Name: "child", Optional: true, Image: img, Kind: "web", Port: 8080, DependsOn: []string{"side"}},
+		{Name: "slow", Optional: true, Image: "alpine:3.20", Kind: "web", Port: 8082, Command: "sleep 90", HealthTimeout: time.Second},
+		{Name: "missing", Optional: true, Image: "127.0.0.1:1/missing:1", Kind: "worker"},
+	}})
+	require.NoError(t, err)
+	require.Len(t, env.Services, 5)
+	require.True(t, env.Services[0].Ready)
+	for _, s := range env.Services[1:] {
+		require.Equal(t, "not started", s.State, s.Name)
+		require.NotEmpty(t, s.Detail)
+	}
+	require.Contains(t, env.Services[1].Detail, "7")
+	require.Contains(t, env.Services[2].Detail, "needs side")
+	require.Contains(t, env.Services[3].Detail, "did not become ready within 1s")
+	require.Contains(t, env.Services[4].Detail, "could not get image 127.0.0.1:1/missing:1")
+	live, err := r.Status(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, live.Services, 1)
+	require.Equal(t, "web", live.Services[0].Name)
 }

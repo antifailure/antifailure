@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/moby/moby/client"
@@ -98,6 +100,35 @@ func (o *Orchestrator) reconcile(ctx context.Context, s *session, envID string, 
 	// they can act on and "the network shop-main-a1b2 is still recorded"
 	// tells them where to look.
 	for _, e := range result.Errors {
+		var held *HeldDatabaseError
+		if errors.As(e, &held) {
+			// Named once, also when destroyDatabase had another reason for it.
+			if !slices.ContainsFunc(td.Pending, func(p provider.PendingResource) bool {
+				return p.Sessions && strings.HasPrefix(p.Reason, held.Advice())
+			}) {
+				td.Pending = append(td.Pending, provider.PendingResource{
+					Kind: "database", ID: held.Name, Reason: held.Error(), Sessions: true,
+				})
+			}
+			continue
+		}
+		var not notProvenError
+		if errors.As(e, &not) {
+			// The app copy's own database was named by destroyDatabase just now.
+			if !slices.ContainsFunc(td.Pending, func(p provider.PendingResource) bool { return p.Reason == not.Error() }) {
+				td.Pending = append(td.Pending, provider.PendingResource{
+					Kind: "database", ID: envID, Reason: not.Error(), Unproven: true,
+				})
+			}
+			continue
+		}
+		var kept *leftDatabase
+		if errors.As(e, &kept) {
+			if !slices.ContainsFunc(td.Pending, func(p provider.PendingResource) bool { return p.Reason == kept.Error() }) {
+				td.Pending = append(td.Pending, provider.PendingResource{Kind: "database", ID: kept.Name, Reason: kept.Error()})
+			}
+			continue
+		}
 		td.Pending = append(td.Pending, provider.PendingResource{
 			Kind: "journal", ID: envID, Reason: e.Error(),
 		})
@@ -108,6 +139,10 @@ func (o *Orchestrator) reconcile(ctx context.Context, s *session, envID string, 
 		if dockerDown && rec.Provider == runtimeName &&
 			(rec.Kind == journal.KindContainer || rec.Kind == journal.KindNetwork || rec.Kind == journal.KindVolume) {
 			// Keep the record live (not compensated) so the next af down finishes it.
+			continue
+		}
+		// Named already, with the reason, by datastoreTeardown.
+		if slices.ContainsFunc(s.stores, func(h *datastoreHandle) bool { return h.kept && h.recordedBy(envID)(rec) }) {
 			continue
 		}
 		td.Pending = append(td.Pending, provider.PendingResource{
@@ -148,8 +183,8 @@ func (o *Orchestrator) deleters(s *session, cli *client.Client, cliErr error) (*
 	// what this engine meant to create; what the name resolves to on the
 	// daemon today is a separate question, and on a machine where somebody has
 	// their own container called the same thing the two answers differ. Every
-	// one of these checks the managed label and refuses with ErrNotOurs
-	// otherwise, so the worst a replay can do to a resource it does not own is
+	// one of these checks the environment label and refuses with ErrNotOurs
+	// when it names another environment or none, so the worst a replay can do to a resource it does not own is
 	// report it. `af down`'s label sweep has always had this property because
 	// a filter can only match what it labelled; the replay reaches resources by
 	// name and so has to assert it, and for two of these three it did not.
@@ -160,18 +195,19 @@ func (o *Orchestrator) deleters(s *session, cli *client.Client, cliErr error) (*
 		return rec.IdemKey
 	}
 
+	owner := o.Owner()
 	// Bound each Docker deleter call to 30s so a daemon that dies mid-replay cannot hang it.
-	makeDockerDeleter := func(fn func(context.Context, *client.Client, string) error) journal.DeleterFunc {
+	makeDockerDeleter := func(fn func(context.Context, *client.Client, string, string, *dockerutil.Owner) error) journal.DeleterFunc {
 		return journal.DeleterFunc(func(ctx context.Context, rec journal.Record) error {
 			boundedCtx, cancel := dockerutil.CleanupContextWithin(ctx, 30*time.Second)
 			defer cancel()
-			return fn(boundedCtx, cli, handle(rec))
+			return fn(boundedCtx, cli, handle(rec), rec.Env, owner)
 		})
 	}
 
-	reg.Register("local", journal.KindContainer, makeDockerDeleter(dockerutil.RemoveContainer))
-	reg.Register("local", journal.KindNetwork, makeDockerDeleter(dockerutil.RemoveNetwork))
-	reg.Register("local", journal.KindVolume, makeDockerDeleter(dockerutil.RemoveVolume))
+	reg.Register("local", journal.KindContainer, makeDockerDeleter(dockerutil.RemoveContainerOf))
+	reg.Register("local", journal.KindNetwork, makeDockerDeleter(dockerutil.RemoveNetworkOf))
+	reg.Register("local", journal.KindVolume, makeDockerDeleter(dockerutil.RemoveVolumeOf))
 
 	return o.datastoreDeleters(o.databaseDeleters(reg, s), s), nil
 }
@@ -186,10 +222,24 @@ func (o *Orchestrator) databaseDeleters(reg *journal.Registry, s *session) *jour
 		return reg
 	}
 	destroy := journal.DeleterFunc(func(ctx context.Context, rec journal.Record) error {
-		return o.guardedDestroy(ctx, s, rec.Env, rec.ExternalID, func(c context.Context) error {
-			return s.dbProv.Destroy(c, provider.Branch{EnvID: rec.Env, ProviderRef: rec.ExternalID})
+		envID := rec.Env
+		if rec.Kind == journal.KindDatabaseCopy {
+			envID = rec.IdemKey
+		}
+		err := o.guardedDestroy(ctx, s, envID, rec.ExternalID, func(c context.Context) error {
+			return s.dbProv.Destroy(c, provider.Branch{EnvID: envID, ProviderRef: rec.ExternalID, CreatedAt: rec.CreatedAt})
 		})
+		var left *provider.LeftAloneError
+		switch {
+		case !errors.As(err, &left):
+		case rec.Found():
+			err = nil // it was never this checkout's, and destroyDatabase named it just now
+		default:
+			err = mayBeOurs(left.Names) // the record stays open until the database is gone
+		}
+		return o.stillHeld(ctx, s, envID, err)
 	})
+	reg.Register(s.dbProv.Name(), journal.KindDatabaseCopy, destroy)
 	reg.Register(s.dbProv.Name(), journal.KindDatabaseBranch, destroy)
 	reg.Register(s.dbProv.Name(), journal.Kind("database"), destroy)
 	// Records written before the provider name was recorded correctly all say

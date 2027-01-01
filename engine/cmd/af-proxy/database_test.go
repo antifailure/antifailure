@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,6 +43,8 @@ func databaseTestPort(t *testing.T) int {
 }
 
 func TestDatabaseRelayPreservesSSLRequestAndTreatsClientTargetsAsBytes(t *testing.T) {
+	fixture := startSharedPostgres(t, false)
+	name := standInCopy + "." + standInDomain
 	upstream, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer upstream.Close()
@@ -64,6 +67,7 @@ func TestDatabaseRelayPreservesSSLRequestAndTreatsClientTargetsAsBytes(t *testin
 		}
 		seen <- request
 		_, _ = conn.Write([]byte("S"))
+		conn = tls.Server(conn, fixture.config)
 		payload := make([]byte, len(clientTarget))
 		_, err = io.ReadFull(conn, payload)
 		if err == nil {
@@ -74,7 +78,7 @@ func TestDatabaseRelayPreservesSSLRequestAndTreatsClientTargetsAsBytes(t *testin
 	var records bytes.Buffer
 	p := databaseTestProxy(&records, upstream.Addr().String())
 	port := databaseTestPort(t)
-	relays, err := p.startDatabaseRelays(context.Background(), "127.0.0.1", []provider.DatabaseRoute{{Port: port, Upstream: databaseTestUpstream}}, nil)
+	relays, err := p.startDatabaseRelays(context.Background(), "127.0.0.1", []provider.DatabaseRoute{{Port: port, Upstream: databaseTestUpstream, ServerName: name, Shared: true}}, nil)
 	require.NoError(t, err)
 	defer relays.Close()
 	client, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
@@ -88,6 +92,9 @@ func TestDatabaseRelayPreservesSSLRequestAndTreatsClientTargetsAsBytes(t *testin
 	require.NoError(t, err, "PostgreSQL's SSLRequest did not reach its server")
 	require.Equal(t, []byte("S"), response)
 	require.Equal(t, sslRequest, <-seen)
+	// The address-like payload is ordinary application data only after
+	// the relay has seen the correct name in a real handshake.
+	client = tls.Client(client, &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: fixture.roots, ServerName: name})
 	_, err = client.Write(clientTarget)
 	require.NoError(t, err)
 	got := make([]byte, len("fixed upstream: ")+len(clientTarget))
@@ -104,8 +111,8 @@ func TestDatabaseRelayClosesPartialStartup(t *testing.T) {
 	first := databaseTestPort(t)
 	p := &proxy{}
 	relays, err := p.startDatabaseRelays(context.Background(), "127.0.0.1", []provider.DatabaseRoute{
-		{Port: first, Upstream: "10.10.0.1:5432"},
-		{Port: occupied.Addr().(*net.TCPAddr).Port, Upstream: "10.10.0.2:5432"},
+		{Port: first, Upstream: "10.10.0.1:5432", ServerName: "db.example.test"},
+		{Port: occupied.Addr().(*net.TCPAddr).Port, Upstream: "10.10.0.2:5432", ServerName: "db.example.test"},
 	}, nil)
 	if relays != nil {
 		defer relays.Close()
@@ -131,7 +138,7 @@ func TestDatabaseRelayCloseEndsActiveConnections(t *testing.T) {
 	var records bytes.Buffer
 	p := databaseTestProxy(&records, upstream.Addr().String())
 	port := databaseTestPort(t)
-	relays, err := p.startDatabaseRelays(context.Background(), "127.0.0.1", []provider.DatabaseRoute{{Port: port, Upstream: databaseTestUpstream}}, nil)
+	relays, err := p.startDatabaseRelays(context.Background(), "127.0.0.1", []provider.DatabaseRoute{{Port: port, Upstream: databaseTestUpstream, ServerName: "db.example.test"}}, nil)
 	require.NoError(t, err)
 	defer relays.Close()
 	client, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
@@ -161,7 +168,7 @@ func TestDatabaseRelayCloseEndsActiveConnections(t *testing.T) {
 func TestDatabaseRelayRefusesMetadataBeforeListening(t *testing.T) {
 	p := &proxy{}
 	port := databaseTestPort(t)
-	relays, err := p.startDatabaseRelays(context.Background(), "127.0.0.1", []provider.DatabaseRoute{{Port: port, Upstream: "169.254.169.254:80"}}, nil)
+	relays, err := p.startDatabaseRelays(context.Background(), "127.0.0.1", []provider.DatabaseRoute{{Port: port, Upstream: "169.254.169.254:80", ServerName: "db.example.test"}}, nil)
 	if relays != nil {
 		defer relays.Close()
 	}

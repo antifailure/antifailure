@@ -5,12 +5,14 @@ export type NavItem = {
   description: string;
   /** The small drawing on a card-style item: "agents" or "platforms". */
   graphic?: string;
+  /** The logo of a tool, a file in public/home/tools. */
+  icon?: string;
 };
 export type NavSection = {
   id: string;
   title: string;
   items: NavItem[];
-  /** "cards" draws the items as two illustrated cards instead of a list. */
+  /** "cards" draws the items as two illustrated cards instead of a list, "tools" as names without a description. */
   variant?: string;
 };
 export type HeaderMenu = {
@@ -18,6 +20,12 @@ export type HeaderMenu = {
   text: string;
   href?: string;
   sections?: NavSection[];
+};
+
+/** A tool that Antifailure is compared with. Its page is named after it: /docs/compare/qa-wolf for "QA Wolf". */
+const tool = (title: string, icon: string): NavItem => {
+  const id = title.toLowerCase().replaceAll(" ", "-");
+  return { id, title, href: `/docs/compare/${id}`, description: "", icon };
 };
 
 export const HEADER_MENUS: HeaderMenu[] = [
@@ -33,7 +41,7 @@ export const HEADER_MENUS: HeaderMenu[] = [
           { id: "masking", title: "Safe data", href: "/docs/concepts/masking", description: "Your real data, with made-up names" },
           { id: "egress", title: "Closed off", href: "/docs/concepts/egress", description: "No real card is charged, no real email is sent" },
           { id: "agents", title: "AI agents", href: "/docs/concepts/agents", description: "Describe a task and an agent does it" },
-          { id: "sql", title: "Database tests", href: "/docs/concepts/sql-workloads", description: "See if your data still loads fast" },
+          { id: "sql", title: "Database speed", href: "/docs/concepts/sql-workloads", description: "See if your data still loads fast" },
           { id: "load", title: "Traffic tests", href: "/docs/concepts/load", description: "See what slows down when everyone shows up" },
         ],
       },
@@ -44,7 +52,7 @@ export const HEADER_MENUS: HeaderMenu[] = [
           { id: "insights", title: "Database changes", href: "/docs/concepts/insights", description: "Find the ones that would freeze your app" },
           { id: "mcp", title: "For your coding agent", href: "/docs/reference/mcp", description: "Let it test its own work" },
           { id: "quickstart", title: "Quickstart", href: "/docs/getting-started/quickstart", description: "Install with one command" },
-          { id: "enterprise", title: "Enterprise", href: "/docs/enterprise/licensing", description: "Single sign-on, roles and support" },
+          { id: "enterprise", title: "Enterprise", href: "/docs/enterprise/licensing", description: "Company sign-in, roles and support" },
         ],
       },
     ],
@@ -75,6 +83,51 @@ export const HEADER_MENUS: HeaderMenu[] = [
       },
     ],
   },
+  {
+    id: "compare",
+    text: "Compare",
+    sections: [
+      {
+        id: "pages",
+        title: "Tests your pages",
+        items: [
+          { ...tool("Momentic", "momentic.webp"), title: "Why not Momentic?", description: "It needs an app that is running. We make one to test" },
+          { ...tool("QA Wolf", "qawolf.webp"), title: "Why not QA Wolf?", description: "You set up its test site. We make a new one each time" },
+          { ...tool("Cypress", "cypress.svg"), title: "Why not Cypress?", description: "You write its tests. Many of our checks need nothing" },
+          { ...tool("Meticulous", "meticulous.webp"), title: "Why not Meticulous?", description: "It plays back old visits. We run your app for real" },
+        ],
+      },
+      {
+        id: "rest",
+        title: "Checks code, data or speed",
+        items: [
+          { ...tool("CodeRabbit", "coderabbit.svg"), title: "Why not CodeRabbit?", description: "It reads the code. We try it on a copy of your data" },
+          { ...tool("Greptile", "greptile.webp"), title: "Why not Greptile?", description: "It runs your app too. We add a safe copy of your data" },
+          { ...tool("Neon", "neon.svg"), title: "Why not Neon?", description: "It copies your database. We copy your whole app" },
+          { ...tool("Signadot", "signadot.webp"), title: "Why not Signadot?", description: "It shares one test setup. We copy it for each change" },
+        ],
+      },
+      {
+        id: "more",
+        title: "More tools",
+        variant: "tools",
+        items: [
+          tool("k6", "k6.svg"),
+          tool("mabl", "mabl.webp"),
+          tool("Autosana", "autosana.webp"),
+          tool("Playwright", "playwright.webp"),
+          tool("Selenium", "selenium.svg"),
+          tool("Puppeteer", "puppeteer.svg"),
+          tool("Snyk", "snyk.svg"),
+          tool("GitGuardian", "gitguardian.webp"),
+          tool("Tonic", "tonic.webp"),
+          tool("LocalStack", "localstack.webp"),
+          tool("Testcontainers", "testcontainers.webp"),
+          { id: "all", title: "All comparisons", href: "/docs/compare", description: "" },
+        ],
+      },
+    ],
+  },
   { id: "docs", text: "Docs", href: "/docs" },
   { id: "pricing", text: "Pricing", href: "/#cost" },
   {
@@ -85,8 +138,8 @@ export const HEADER_MENUS: HeaderMenu[] = [
         id: "learn",
         title: "Learn",
         items: [
-          { id: "writing", title: "Writing", href: "/blog", description: "Technical posts and product updates" },
-          { id: "case-studies", title: "Case studies", href: "/case-studies", description: "Explore customer stories" },
+          { id: "writing", title: "Writing", href: "/blog", description: "What we learned about testing changes" },
+          { id: "case-studies", title: "Case studies", href: "/case-studies", description: "How a customer uses it" },
           { id: "changelog", title: "Changelog", href: "/changelog", description: "Every change, newest first" },
           { id: "community", title: "Community", href: "https://github.com/antifailure/antifailure", description: "Issues and pull requests on GitHub" },
           { id: "quickstart", title: "Quickstart", href: "/docs/getting-started/quickstart", description: "Set it up in minutes" },
@@ -96,10 +149,10 @@ export const HEADER_MENUS: HeaderMenu[] = [
         id: "company",
         title: "Company",
         items: [
-          { id: "about", title: "About us", href: "/about", description: "The company and the mission" },
+          { id: "about", title: "About us", href: "/about", description: "What we do and why" },
           { id: "careers", title: "Careers", href: "/careers", description: "Join the team" },
           { id: "contact", title: "Contact", href: "/contact", description: "Talk to the team" },
-          { id: "security", title: "Security", href: "/security", description: "How to report a vulnerability" },
+          { id: "security", title: "Security", href: "/security", description: "How to report a security problem" },
           { id: "status", title: "Status", href: "https://antifailure.github.io/antifailure/", description: "Service status" },
         ],
       },
@@ -158,7 +211,7 @@ export const FOOTER_MENUS: { id: string; heading: string; items: FooterItem[] }[
       { id: "docs", text: "Docs", href: "/docs" },
       { id: "changelog", text: "Changelog", href: "/changelog" },
       { id: "quickstart", text: "Quickstart", href: "/docs/getting-started/quickstart" },
-      { id: "mcp", text: "MCP reference", href: "/docs/reference/mcp" },
+      { id: "mcp", text: "For coding agents", href: "/docs/reference/mcp" },
       { id: "case-studies", text: "Case studies", href: "/case-studies" },
       { id: "solutions", text: "Use cases", href: "/solutions" },
       { id: "pricing", text: "Pricing", href: "/#cost" },

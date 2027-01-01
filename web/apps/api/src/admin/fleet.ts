@@ -241,8 +241,8 @@ export async function teardownLedger(
       route: r.workflow_run_id
         ? `the workflow run ${r.workflow_run_id} that built it`
         : r.env_id
-          ? `the engine, by environment id ${r.env_id}`
-          : 'nothing. No workflow run and no environment id were recorded, so no cancel was ever sent',
+          ? `the af command, by app copy name ${r.env_id}`
+          : 'nothing. No workflow run and no app copy name were recorded, so no stop request was ever sent',
     }
   })
 }

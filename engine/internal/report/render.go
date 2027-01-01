@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// A docs base appears in both a quoted HTML attribute and a Markdown link.
+var docsAddress = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$`)
+
 // Markdown renders the comment.
 //
 // The order is the reader's: may this merge, what is wrong and how to see it
@@ -23,13 +26,13 @@ import (
 // holds them.
 func (r Run) Markdown() string {
 	docs := r.DocsBase
-	if docs == "" {
+	if !docsAddress.MatchString(docs) {
 		docs = "https://antifailure.dev/docs"
 	}
 	answer := r.readiness()
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", answer, r.because(answer))
+	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", answer, r.because(answer)+r.toRead())
 
 	if r.Skipped != "" {
 		fmt.Fprintf(&b, "**This check did not run.** %s\n\n", proseWithCode(r.Skipped))
@@ -42,32 +45,59 @@ func (r Run) Markdown() string {
 	if r.EmptySource {
 		b.WriteString(EmptySourceSentence + "\n\n")
 	}
+	if r.OldDatabase != "" {
+		b.WriteString("**The database was not new.** " + prose(r.OldDatabase) + "\n\n")
+	}
 
+	b.WriteString(r.questionSection())
+	b.WriteString(r.askSection())
 	b.WriteString(r.problemSection())
+	b.WriteString(r.fixedSection())
 	b.WriteString(r.gapSection(answer))
 	b.WriteString(r.tally() + "\n\n")
 	b.WriteString(r.restSection(docs))
 
-	fmt.Fprintf(&b, "<sub>%s", r.Branch)
+	fmt.Fprintf(&b, "<sub>%s", prose(r.Branch))
 	if r.Commit != "" {
-		fmt.Fprintf(&b, " at `%s`", short(r.Commit))
+		fmt.Fprintf(&b, " at %s", codeSpan(short(r.Commit)))
 	}
 	if r.Duration != "" {
-		fmt.Fprintf(&b, " in %s", r.Duration)
+		fmt.Fprintf(&b, " in %s", prose(r.Duration))
 	}
 	if r.Golden != "" {
-		fmt.Fprintf(&b, ", from golden `%s`", r.Golden)
+		fmt.Fprintf(&b, ", from database copy %s", codeSpan(r.Golden))
 	}
 	fmt.Fprintf(&b, ". <a href=\"%s\">Docs</a></sub>\n", docs)
 	return b.String()
 }
+
+// askSection is what changed so much that somebody should say whether it was meant. It
+// is directly under the answer, because the answer can be "ready".
+func (r Run) askSection() string {
+	var b strings.Builder
+	for _, f := range r.asked() {
+		b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "**Different from the base branch. Did you mean to?**\n\n" + b.String()
+}
+
+func (r Run) asked() []Finding {
+	return slices.DeleteFunc(r.findingsAt(LevelWarn, false), func(f Finding) bool { return !f.Ask })
+}
+
+// watchLink is an address that stays a link: nothing in it can end the link and
+// begin something else in the comment.
+var watchLink = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9/._~%?&=#-]*$`)
 
 // problemSection is everything that stops the merge: what a person would see,
 // and how to see it again.
 func (r Run) problemSection() string {
 	var b strings.Builder
 	for _, w := range r.workflowsWith(VerdictFail) {
-		fmt.Fprintf(&b, "**Workflow %s failed.**", codeSpan(w.Name))
+		fmt.Fprintf(&b, "**Task %s failed.**%s", codeSpan(w.Name), r.sinceCheck(historyWorkflow, w.Name))
 		if w.Detail != "" {
 			b.WriteString(" " + prose(w.Detail))
 		}
@@ -77,12 +107,15 @@ func (r Run) problemSection() string {
 		} else {
 			fmt.Fprintf(&b, "- See it again: %s\n", r.rerun())
 		}
+		if watchLink.MatchString(w.Watch) {
+			fmt.Fprintf(&b, "\n[Watch it happen](%s)\n", w.Watch)
+		}
 		b.WriteString(traceLine(w.Trace))
 		b.WriteString("\n")
 	}
 	for _, i := range r.Invariants {
 		if i.Violated() {
-			b.WriteString(violated(i))
+			b.WriteString(violated(i, r.sinceCheck(historyInvariant, i.Name)))
 			fmt.Fprintf(&b, "- See it again: %s\n\n", r.rerun())
 		}
 	}
@@ -92,7 +125,7 @@ func (r Run) problemSection() string {
 		if ownOutput {
 			again = "run the command below."
 		}
-		b.WriteString(findingBlock(f, again))
+		b.WriteString(findingBlock(f, again, r.sinceFinding(f)))
 		if ownOutput {
 			b.WriteString(r.checkOutput(VerdictFail))
 		}
@@ -108,7 +141,7 @@ func (r Run) rerun() string {
 	if r.Commit == "" {
 		return "run `af ci`."
 	}
-	return fmt.Sprintf("check out `%s` and run `af ci`.", short(r.Commit))
+	return fmt.Sprintf("check out %s and run `af ci`.", codeSpan(short(r.Commit)))
 }
 
 // gapSection is what was not looked at, kept apart from what failed so the two
@@ -119,7 +152,7 @@ func (r Run) gapSection(answer readiness) string {
 		// Fenced past any fence of its own, as a check's output is.
 		body := tail(r.Stopped, 3000)
 		fence := strings.Repeat("`", max(3, longestBacktickRun(body)+1))
-		fmt.Fprintf(&b, "**The environment did not start.**\n\n%s\n%s\n%s\n\n", fence, body, fence)
+		fmt.Fprintf(&b, "**The app copy did not start.**\n\n%s\n%s\n%s\n\n", fence, body, fence)
 	}
 	var lines, findings strings.Builder
 	for _, g := range r.openGaps() {
@@ -127,7 +160,7 @@ func (r Run) gapSection(answer readiness) string {
 			continue
 		}
 		if g.finding != nil {
-			findings.WriteString(findingBlock(*g.finding, ""))
+			findings.WriteString(findingBlock(*g.finding, "", ""))
 		} else if g.line != "" {
 			lines.WriteString("- " + g.line + "\n")
 		}
@@ -166,7 +199,16 @@ func (r Run) expectedSection() string {
 // reason to stop, warnings first, and it drops nothing.
 func (r Run) restSection(docs string) string {
 	var b strings.Builder
+	b.WriteString(r.moreQuestions())
+	b.WriteString(r.comparedSection())
 	b.WriteString(r.warningSection(docs))
+	older := r.olderProblems()
+	if len(older) > 0 {
+		b.WriteString("**Older problems**\n\nThe target branch shows these problems too, so they were there before this change and do not count against it.\n\n")
+		for _, f := range older {
+			b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+		}
+	}
 	b.WriteString(r.workflowSection())
 	b.WriteString(r.checksSection())
 	b.WriteString(r.invariantSection())
@@ -176,7 +218,7 @@ func (r Run) restSection(docs string) string {
 	b.WriteString(r.migrationSection())
 	b.WriteString(r.chaosSection())
 	b.WriteString(r.environmentSection())
-	b.WriteString(r.loadSection())
+	b.WriteString(r.LoadSection())
 	b.WriteString(r.Exploration.markdown())
 	if r.Coverage != nil {
 		if section := strings.TrimSpace(r.Coverage.Markdown(15)); section != "" {
@@ -189,7 +231,7 @@ func (r Run) restSection(docs string) string {
 	// decision somebody made on purpose, and it reads as an apology for a bug.
 	if r.Verdict() == VerdictBlocked && r.Skipped == "" {
 		fmt.Fprintf(&b,
-			"Blocked means the environment or the runner could not carry a workflow through. "+
+			"Blocked means the app copy or the runner could not finish a task. "+
 				"It is not counted against this change. [What blocked means](%s/concepts/verdicts)\n\n",
 			docs)
 	}
@@ -197,8 +239,15 @@ func (r Run) restSection(docs string) string {
 		return ""
 	}
 	summary := "Everything else this run recorded"
+	var counts []string
 	if n := len(r.warnings()); n > 0 {
-		summary = plural(n, "warning", "warnings") + ", and everything else this run recorded"
+		counts = append(counts, plural(n, "warning", "warnings"))
+	}
+	if n := len(older); n > 0 {
+		counts = append(counts, plural(n, "older problem", "older problems"))
+	}
+	if len(counts) > 0 {
+		summary = strings.Join(counts, ", ") + ", and everything else this run recorded"
 	}
 	return "<details><summary>" + summary + "</summary>\n\n" + b.String() + "</details>\n\n"
 }
@@ -206,7 +255,7 @@ func (r Run) restSection(docs string) string {
 func (r Run) warningSection(docs string) string {
 	var b strings.Builder
 	for _, w := range r.workflowsWith(VerdictFlaky) {
-		fmt.Fprintf(&b, "Workflow %s passed only sometimes.", codeSpan(w.Name))
+		fmt.Fprintf(&b, "Task %s passed only sometimes.", codeSpan(w.Name))
 		if w.Detail != "" {
 			b.WriteString(" " + prose(w.Detail))
 		}
@@ -214,13 +263,17 @@ func (r Run) warningSection(docs string) string {
 	}
 	warned := r.warnings()
 	for _, f := range warned {
-		b.WriteString(findingBlock(f, ""))
+		b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
 	}
-	if len(warned) > 0 {
+	switch {
+	case len(warned) == 0:
+	case !slices.ContainsFunc(warned, func(f Finding) bool { return !f.Setup }):
+		fmt.Fprintf(&b, "This is about the setup, and says nothing about this change. [What the results mean](%s/concepts/verdicts)\n\n", docs)
+	default:
 		fmt.Fprintf(&b,
-			"A warning is a real finding about this change that does not fail the check. "+
+			"A warning is worth a look and does not fail the check. This change is not always its cause. "+
 				"The `policy` block in antifailure.yaml sets which findings fail it. "+
-				"[What the verdicts mean](%s/concepts/verdicts)\n\n",
+				"[What the results mean](%s/concepts/verdicts)\n\n",
 			docs)
 	}
 	if b.Len() == 0 {
@@ -229,10 +282,13 @@ func (r Run) warningSection(docs string) string {
 	return "**Warnings**\n\n" + b.String()
 }
 
-// warnings is every finding at warn that is not already above the fold: the ones
-// that found something, and the ones that could not look and are expected.
+func (r Run) olderProblems() []Finding {
+	return slices.DeleteFunc(r.findingsAt(LevelWarn, false), func(f Finding) bool { return !f.Older })
+}
+
+// Warnings leave out questions above the fold and problems the target branch showed too.
 func (r Run) warnings() []Finding {
-	out := r.findingsAt(LevelWarn, false)
+	out := slices.DeleteFunc(r.findingsAt(LevelWarn, false), func(f Finding) bool { return f.Ask || f.Older })
 	for _, g := range r.openGaps() {
 		if g.expected() && g.finding != nil && g.finding.Level == LevelWarn {
 			out = append(out, *g.finding)
@@ -246,31 +302,31 @@ const toSeeIt = " To see it: "
 
 // findingBlock is one finding: what is wrong, what a person would see, how to see
 // it again, and what to do. again is the general answer, given after any steps the
-// finding carries itself, and empty says nothing. A finding that stops the
+// finding carries itself, and empty says nothing. since is what the last run of the
+// base branch says about it, or empty. A finding that stops the
 // merge or could not look is bold and a warning is not.
-func findingBlock(f Finding, again string) string {
-	title, detail := flatten(f.Title), f.Detail
-	if i := strings.LastIndex(detail, toSeeIt); i >= 0 {
-		steps := flatten(detail[i+len(toSeeIt):])
-		if f.FromPage {
-			steps = AsText(steps)
-		}
+func findingBlock(f Finding, again, since string) string {
+	detail := f.Says()
+	// Only the inspection writes its steps this way. Any other finding can quote
+	// the application, and the application can write anything.
+	if i := strings.LastIndex(detail, toSeeIt); i >= 0 && strings.HasPrefix(f.Rule, "ui.") {
+		steps := prose(detail[i+len(toSeeIt):])
 		if again != "" {
 			steps += " Or " + again
 		}
 		detail, again = detail[:i], steps
 	}
-	detail, fix := flatten(detail), flatten(f.Fix)
-	if f.FromPage {
-		title, detail, fix = AsText(title), AsText(detail), AsText(fix)
-	}
+	title, detail, fix := prose(f.Title), prose(detail), prose(f.Fix)
 	if f.Level == LevelFail {
 		title = "**" + title + "**"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s `%s`", title, f.Rule)
+	fmt.Fprintf(&b, "%s %s", title, codeSpan(f.Rule))
 	if f.Where != "" {
-		fmt.Fprintf(&b, " on `%s`", strings.ReplaceAll(f.Where, "`", "'"))
+		fmt.Fprintf(&b, " on %s", codeSpan(strings.ReplaceAll(f.Where, "`", "'")))
+	}
+	if since != "" {
+		b.WriteString("." + since)
 	}
 	b.WriteString("\n\n")
 	if detail != "" {
@@ -285,6 +341,9 @@ func findingBlock(f Finding, again string) string {
 	if again != "" || fix != "" {
 		b.WriteString("\n")
 	}
+	if f.FixLine != "" {
+		b.WriteString(codeSpan(f.FixLine) + "\n\n")
+	}
 	return b.String()
 }
 
@@ -295,17 +354,19 @@ func (r Run) workflowSection() string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("| Workflow | Result | Detail |\n| --- | --- | --- |\n")
+	b.WriteString("| Task | Result | Detail |\n| --- | --- | --- |\n")
 	sorted := append([]Workflow(nil), r.Workflows...)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		return rank(sorted[i].Verdict) < rank(sorted[j].Verdict)
 	})
 	for _, w := range sorted {
 		detail := w.Detail
-		if w.Verdict == VerdictPass {
+		if w.Verdict == VerdictPass && w.Cause != "opens-as-before" {
 			detail = ""
+		} else if w.Verdict == VerdictBlocked && detail == NoUsersTable {
+			detail = "Needs a test user."
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", w.Name, symbol(w.Verdict), cell(detail))
+		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(w.Name), symbol(w.Verdict), cell(detail))
 	}
 	b.WriteString("\n")
 	for _, w := range r.Workflows {
@@ -349,31 +410,48 @@ func traceLine(trace string) string {
 	if trace == "" {
 		return ""
 	}
-	return fmt.Sprintf("\nTrace: `%s`\n", strings.Join(strings.Fields(trace), " "))
+	return fmt.Sprintf("\nTrace: %s\n", codeSpan(trace))
 }
 
 // violated is one invariant that does not hold, with the rows that break it. The
 // rows are the diagnosis, and a reader who has to run the query to get them has
 // been told there is a problem and not what it is.
-func violated(i Invariant) string {
+func violated(i Invariant, since string) string {
 	var b strings.Builder
 	if i.TimedOut {
 		// Says how long it was asked for and how often, so a reader can tell a
 		// check that was given a fair chance from one read once and found wrong.
-		fmt.Fprintf(&b, "**Invariant `%s` does not hold after %s (%d checks).**",
-			i.Name, FormatWait(i.Waited), i.Attempts)
+		fmt.Fprintf(&b, "**Data rule %s does not hold after %s (%d checks).**",
+			codeSpan(i.Name), FormatWait(i.Waited), i.Attempts)
 	} else {
-		fmt.Fprintf(&b, "**Invariant `%s` does not hold.**", i.Name)
+		fmt.Fprintf(&b, "**Data rule %s does not hold.**", codeSpan(i.Name))
 	}
+	b.WriteString(since)
 	if i.Description != "" {
-		fmt.Fprintf(&b, " %s", i.Description)
+		fmt.Fprintf(&b, " %s", prose(i.Description))
 	}
 	b.WriteString("\n\n")
 	if i.Note != "" {
 		fmt.Fprintf(&b, "%s\n\n", prose(i.Note))
 	}
-	b.WriteString(evidenceTable(i))
+	if i.WatchError != "" {
+		fmt.Fprintf(&b, "The database said: %s\n\n", prose(i.WatchError))
+	}
+	if i.WithheldRows > 0 {
+		b.WriteString(i.RowSummary() + "\n\n")
+	} else {
+		b.WriteString(evidenceTable(i))
+	}
 	return b.String()
+}
+
+// RowSummary describes the sample without treating the sample size as a total.
+func (i Invariant) RowSummary() string {
+	count := plural(RowCount(i.Rows, i.WithheldRows), "row", "rows")
+	if i.More {
+		count = "more than " + count
+	}
+	return "The query returned " + count + ". Run `af ci` locally on this commit to see the rows."
 }
 
 // invariantSection is the invariants that held. The others are above the fold.
@@ -382,10 +460,10 @@ func (r Run) invariantSection() string {
 		return ""
 	}
 	var b strings.Builder
-	held := plural(r.invariantsHeld(), "invariant", "invariants")
+	held := plural(r.invariantsHeld(), "data rule", "data rules")
 	switch {
 	case r.invariantsHeld() == len(r.Invariants):
-		fmt.Fprintf(&b, "Invariants: %s held.\n\n", held)
+		fmt.Fprintf(&b, "Data rules: %s held.\n\n", held)
 	case r.invariantsHeld() > 0:
 		fmt.Fprintf(&b, "%s of %d held.\n\n", held, len(r.Invariants))
 	}
@@ -403,7 +481,7 @@ func (r Run) checksSection() string {
 	var b strings.Builder
 	b.WriteString("| Check | Result | Duration |\n| --- | --- | --- |\n")
 	for _, c := range r.Checks {
-		fmt.Fprintf(&b, "| %s | %s | %s |\n", codeSpan(c.Name), checkSymbol(c), checkTiming(c))
+		fmt.Fprintf(&b, "| %s | %s | %s |\n", tableSpan(c.Name), checkSymbol(c), checkTiming(c))
 	}
 	b.WriteString("\n")
 	above := slices.ContainsFunc(r.findingsAt(LevelFail, false), func(f Finding) bool { return f.Rule == ruleCheckFailed })
@@ -428,8 +506,8 @@ func (r Run) checkOutput(verdict string) string {
 		// The command is shown so the reader can run exactly what ran. It is
 		// quoted as a code span, not as text, so a backtick in it cannot end the
 		// span and put the rest of the line into the comment's Markdown.
-		fmt.Fprintf(&b, "**Check %s %s.** Ran %s.\n\n",
-			codeSpan(c.Name), checkOutcome(c), codeSpan(flatten(c.Command)))
+		fmt.Fprintf(&b, "**Check %s %s.** Ran %s.%s\n\n",
+			codeSpan(c.Name), checkOutcome(c), codeSpan(flatten(c.Command)), r.sinceCheck(historyCheck, c.Name))
 		// The output is the command's own text, so it is fenced with a run of
 		// backticks longer than any run inside it. A line of output cannot close
 		// the fence early and turn what follows into links, mentions or HTML.
@@ -449,39 +527,68 @@ func (r Run) migrationSection() string {
 		return ""
 	}
 	var b strings.Builder
-	if m.Pending == 0 {
+	for _, note := range m.RecordNotes {
+		fmt.Fprintf(&b, "%s\n\n", prose(note))
+	}
+	if m.Pending <= 0 && m.Tool != "command" {
 		// With notes, the notes say what happened, and it may be that nobody
 		// could look for one.
-		if len(m.Notes) == 0 {
+		if m.Pending == 0 && len(m.Notes) == 0 && !m.Interrupted {
 			b.WriteString("Migrations: nothing pending on this branch.\n\n")
 		}
 		return b.String()
 	}
 
-	fmt.Fprintf(&b, "**%s rehearsed against production's row counts, %s in total**\n\n",
-		plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
-	if m.Tool != "" {
-		fmt.Fprintf(&b, "Tool: `%s`\n\n", m.Tool)
+	switch {
+	case m.Interrupted && m.Pending > 0:
+		fmt.Fprintf(&b, "**%s pending when the test started.**\n\n", plural(m.Pending, "migration", "migrations"))
+	case m.Interrupted:
+		// The notes say that the command did not get to its end.
+	case m.Tool == "command":
+		fmt.Fprintf(&b, "**Migration command tried on a test copy in %s**\n\n", duration(m.TotalMS))
+	default:
+		fmt.Fprintf(&b, "**%s tried on a test copy, %s in total**\n\n",
+			plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
+	}
+	if m.Tool != "" && m.Tool != "command" {
+		fmt.Fprintf(&b, "Tool: %s\n\n", codeSpan(m.Tool))
 	}
 	if len(m.Slowest) > 0 {
-		b.WriteString("| Statement | Took | Rewrote |\n| --- | --- | --- |\n")
+		hasAdvice := slices.ContainsFunc(m.Slowest, func(st Statement) bool { return st.Advice != "" })
+		if hasAdvice {
+			b.WriteString("| Statement | Took | Rewrote | Lock details |\n| --- | --- | --- | --- |\n")
+		} else {
+			b.WriteString("| Statement | Took | Rewrote |\n| --- | --- | --- |\n")
+		}
 		for _, st := range m.Slowest {
-			fmt.Fprintf(&b, "| `%s` | %s | %s |\n",
-				oneLine(st.SQL), duration(st.MS), strings.Join(st.Rewrote, ", "))
+			took := duration(st.MS)
+			if st.MS > 0 && st.MS < 1 {
+				took = "under 1ms"
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s |",
+				tableSpan(clip(strings.TrimSpace(st.SQL), 120)), took, cell(strings.Join(st.Rewrote, ", ")))
+			if hasAdvice {
+				fmt.Fprintf(&b, " %s |", cell(st.Advice))
+			}
+			b.WriteString("\n")
 		}
 		b.WriteString("\n")
 	}
 	if len(m.Locks) > 0 {
-		b.WriteString("| Table | Lock | Held for at least | Blocked another session |\n")
+		b.WriteString("| Table | Strongest lock | Locked for at least | Blocked another session |\n")
 		b.WriteString("| --- | --- | --- | --- |\n")
 		for _, l := range m.Locks {
 			waited := "no"
 			if l.Blocking {
 				waited = "yes"
 			}
-			fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", l.Table, l.Mode, duration(l.HeldMS), waited)
+			held := duration(l.HeldMS)
+			if l.HeldMS == 0 {
+				held = "not seen long enough to time"
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", tableSpan(l.Table), cell(l.Mode), held, waited)
 		}
-		b.WriteString("\nSampled every 250ms, so each figure is a lower bound rather than a measurement.\n\n")
+		b.WriteString("\nSampled every 50ms, so each figure is a lower bound rather than a measurement.\n\n")
 	}
 	return b.String()
 }
@@ -492,18 +599,20 @@ func (r Run) migrationSection() string {
 func (r Run) environmentSection() string {
 	var b strings.Builder
 	if r.URL != "" {
-		fmt.Fprintf(&b, "Environment `%s` is at %s\n\n", r.Environment, r.URL)
+		fmt.Fprintf(&b, "App copy %s is at %s\n\n", codeSpan(r.Environment), codeSpan(r.URL))
 	}
 	if v := r.Verification; v != nil {
-		switch {
+		switch why := v.NothingToScan(); {
 		case v.Unavailable != "":
 			// Said above the fold, with the rest that could not be checked.
+		case why != "":
+			fmt.Fprintf(&b, "%s\n\n", why)
 		case v.Clean:
 			fmt.Fprintf(&b,
-				"Masking verified: %d columns read back, %d rows sampled, nothing that still parses as real.\n\n",
+				"The app copy's database passed the scan: %d columns read back, %d rows sampled, nothing that still looks like real data.\n\n",
 				v.Columns, v.RowsSampled)
 		default:
-			fmt.Fprintf(&b, "**Masking did not verify.** %s\n\n", strings.Join(v.Findings, " "))
+			fmt.Fprintf(&b, "**The app copy's database did not pass the scan.** %s\n\n", AsText(strings.Join(v.Findings, " ")))
 		}
 	}
 	b.WriteString(r.Insights.markdown())
@@ -511,17 +620,21 @@ func (r Run) environmentSection() string {
 	if c := r.Cleanup; c != nil {
 		switch {
 		case c.Error != "":
-			fmt.Fprintf(&b, "**Teardown failed after removing %d resources.** %s\n\n",
+			fmt.Fprintf(&b, "**Cleanup failed after removing %d resources.** %s\n\n",
 				c.Removed, prose(c.Error))
 		case len(c.Pending) > 0:
-			fmt.Fprintf(&b, "**Teardown removed %d resources and left %s behind:**\n\n",
+			fmt.Fprintf(&b, "**Cleanup removed %d resources and left %s behind:**\n\n",
 				c.Removed, plural(len(c.Pending), "resource", "resources"))
 			for _, p := range c.Pending {
 				fmt.Fprintf(&b, "- %s\n", prose(p))
 			}
-			b.WriteString("\nThe journal remembers them. Run `af down` against this environment to finish the job.\n\n")
+			if c.OnlyUnproven() {
+				b.WriteString("\nThis does not count against the change.\n\n")
+				break
+			}
+			b.WriteString("\nAntifailure has a record of them. Run `af down` against this app copy to finish the job.\n\n")
 		default:
-			fmt.Fprintf(&b, "Torn down: %d resources removed, nothing left behind.\n\n", c.Removed)
+			fmt.Fprintf(&b, "Cleaned up: %d resources removed, nothing left behind.\n\n", c.Removed)
 		}
 	}
 	return b.String()
@@ -541,7 +654,7 @@ func (i *Insights) markdown() string {
 	if len(i.Sequential) > 0 {
 		names := make([]string, 0, len(i.Sequential))
 		for _, s := range i.Sequential {
-			names = append(names, fmt.Sprintf("`%s` (%d rows)", s.Table, s.Rows))
+			names = append(names, fmt.Sprintf("%s (%d rows)", codeSpan(s.Table), s.Rows))
 		}
 		parts = append(parts, "read end to end: "+strings.Join(names, ", "))
 	}
@@ -557,6 +670,28 @@ func (i *Insights) markdown() string {
 	return fmt.Sprintf("Insights: %s.\n\n", strings.Join(parts, "; "))
 }
 
+// hostToPaste is a host as a rule can name it. A page chose these words, and this is
+// the one place of the section where they are not escaped.
+var hostToPaste = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`)
+
+// browserRules is every host a page asked for and no rule mentions, as one block to
+// paste. A project that meets these rules for the first time needs one paste for all
+// of them, and not one run for each.
+func browserRules(hosts []string) string {
+	var b strings.Builder
+	for _, h := range hosts {
+		if hostToPaste.MatchString(h) {
+			b.WriteString("    - host: " + h + "\n      mode: allow\n")
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "Pages asked for hosts no rule mentions, and were refused. Paste the ones your pages need under " +
+		"`egress.rules`, and use `mode: block` for the rest. A rule with `mode: allow` opens the host for your services " +
+		"too, so look twice at a host that this change added.\n\n```yaml\n" + b.String() + "```\n\n"
+}
+
 func (e *Egress) markdown() string {
 	if e == nil {
 		return ""
@@ -564,6 +699,9 @@ func (e *Egress) markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Outbound: %d allowed, %d refused, %d captured, %d mocked.\n",
 		e.Allowed, e.Refused, e.Captured, e.Mocked)
+	for _, why := range e.BrowserUnwatched {
+		b.WriteString("These counts are not all that left. " + AsText(why) + "\n")
+	}
 	if e.Sandbox > 0 {
 		// Stated either way. "All 4 sandbox calls had the credential replaced"
 		// is worth a line precisely because its absence is the thing that
@@ -584,40 +722,143 @@ func (e *Egress) markdown() string {
 		fmt.Fprintf(&b, "%s opened to %s. What was sent inside was not looked at.\n",
 			plural(e.Sockets, "websocket was", "websockets were"), AsText(strings.Join(e.SocketHosts, ", ")))
 	}
+	if e.BrowserUnsubstituted > 0 {
+		fmt.Fprintf(&b,
+			"%d of those came from a page in the test browser, to %s. The application hands that credential to its "+
+				"front end, where every visitor can read it.\n",
+			e.BrowserUnsubstituted, AsText(strings.Join(e.BrowserCredentials, ", ")))
+	}
+	if len(e.BrowserLive) > 0 {
+		fmt.Fprintf(&b,
+			"A page in the test browser tried to send a live credential to %s, and was refused. The application "+
+				"hands it to its front end. Give this app copy a test one.\n",
+			AsText(strings.Join(e.BrowserLive, ", ")))
+	}
+	if len(e.BrowserUnknown) > 0 {
+		fmt.Fprintf(&b,
+			"Could not tell whether a page sent a credential of its own to %s.\n",
+			AsText(strings.Join(e.BrowserUnknown, ", ")))
+	}
+	if len(e.BrowserInside) > 0 {
+		fmt.Fprintf(&b,
+			"A page asked for %s, a name only the services know. A visitor's browser cannot open it either. Use the "+
+				"application's public address.\n",
+			AsText(strings.Join(e.BrowserInside, ", ")))
+	}
+	if len(e.BrowserLocal) > 0 {
+		fmt.Fprintf(&b,
+			"A page asked for %s, on the machine the test ran on, and was refused. It is not an address of the "+
+				"application, and no rule opens it.\n",
+			AsText(strings.Join(e.BrowserLocal, ", ")))
+	}
+	if len(e.MadeUp) > 0 {
+		fmt.Fprintf(&b, "Refused made-up hosts: %s. These names are reserved for tests, so no real service has one.\n",
+			AsText(strings.Join(e.MadeUp, ", ")))
+	}
+	b.WriteString(browserRules(e.BrowserSurprises))
 	if len(e.Surprises) > 0 {
 		fmt.Fprintf(&b,
-			"Refused hosts nothing in the manifest mentions: %s. If this change means to reach one, add a rule.\n",
+			"Refused hosts that antifailure.yaml does not mention: %s. If this change means to reach one, add a rule.\n",
 			AsText(strings.Join(e.Surprises, ", ")))
 	}
 	return b.String() + "\n"
 }
 
-func (r Run) loadSection() string {
+func loadTime(ms float64) string {
+	if ms > 0 && ms < 1 {
+		return fmt.Sprintf("%.3f", ms)
+	}
+	return fmt.Sprintf("%.0f", ms)
+}
+
+// LoadSection is shared by the pull request and the local test output.
+func (r Run) LoadSection() string {
 	l := r.Load
 	if l == nil {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Load: %d requests at %.0f a second, p95 %.0fms, %.1f%% failed.\n",
-		l.Sent, l.Rate, l.P95Ms, l.ErrorRate*100)
+	if l.Clients == 2 {
+		fmt.Fprintf(&b, "Load: %d requests in all.\n", max(l.TotalSent, l.Sent))
+	} else {
+		fmt.Fprintf(&b, "Load: %d requests at %.0f a second, p95 %sms, %.1f%% failed.\n",
+			l.Sent, l.Rate, loadTime(l.P95Ms), l.ErrorRate*100)
+	}
 	if l.DuringAgents {
 		b.WriteString("Measured while the agents ran.\n")
 	}
 	if l.Source != "" {
-		fmt.Fprintf(&b, "Traffic source: %s.\n", oneLine(l.Source))
+		fmt.Fprintf(&b, "Traffic source: %s.\n", cell(l.Source))
 	}
-	if len(l.Regressed) > 0 {
-		fmt.Fprintf(&b, "Slower than production: %s\n", AsText(strings.Join(l.Regressed, ", ")))
+	if l.Clients == 2 {
+		b.WriteString("Sent two requests at the same time.\n")
+	} else if l.Clients > 0 {
+		fmt.Fprintf(&b, "Up to %d requests at the same time.\n", l.Clients)
 	}
+	for _, breach := range l.Regressed {
+		if strings.HasPrefix(breach, "error rate") {
+			b.WriteString("Too many requests failed.\n")
+			break
+		}
+	}
+	if l.LeftOut > 0 {
+		fmt.Fprintf(&b, "Pages left out: %d.\n", l.LeftOut)
+	}
+
 	if len(l.Refused) > 0 {
 		// The verb travels with the noun, because the singular case rendered
 		// "1 route were not sent".
-		fmt.Fprintf(&b, "%s not sent, because nothing in the manifest named them safe: %s\n",
+		fmt.Fprintf(&b, "%s not sent, because antifailure.yaml did not name them safe: %s\n",
 			plural(len(l.Refused), "route was", "routes were"), AsText(strings.Join(l.Refused, ", ")))
 	}
 	b.WriteString("\n")
 	for _, route := range l.Routes {
-		fmt.Fprintf(&b, "- %s: %d requests, %d errors.\n", cell(route.Route), route.Sent, route.Errors)
+		if l.Clients == 2 {
+			fmt.Fprintf(&b, "- %s: %d measured requests on the change, %d errors.", cell(route.Route), route.Sent, route.Errors)
+		} else {
+			fmt.Fprintf(&b, "- %s: %d requests, %d errors.", cell(route.Route), route.Sent, route.Errors)
+		}
+		switch {
+		case route.NotMeasured != "":
+			fmt.Fprintf(&b, " Page not measured, %s.", cell(route.NotMeasured))
+		case !route.Production && route.MiddleMs > 0:
+			if route.BeforeMs > 0 {
+				fmt.Fprintf(&b, " The middle %sms before, %sms after. The slowest %sms before, %sms after.", loadTime(route.BeforeMs), loadTime(route.MiddleMs), loadTime(route.BeforeSlowestMs), loadTime(route.SlowestMs))
+				if route.Slower {
+					fmt.Fprintf(&b, " Paired p95 %sms before, %sms after. Slower.", loadTime(route.PairedBeforeP95Ms), loadTime(route.PairedAfterP95Ms))
+				}
+			} else {
+				fmt.Fprintf(&b, " The middle %sms, slowest %sms, not compared.", loadTime(route.MiddleMs), loadTime(route.SlowestMs))
+			}
+		case route.P95Ms <= 0:
+			if route.Errors > 0 {
+				b.WriteString(" No time available, not compared.")
+			}
+		case route.BeforeMs <= 0:
+			fmt.Fprintf(&b, " %sms, not compared.", loadTime(route.P95Ms))
+		default:
+			before := "before"
+			if route.Production {
+				before = "in production"
+			}
+			fmt.Fprintf(&b, " %sms %s, %sms after.", loadTime(route.BeforeMs), before, loadTime(route.P95Ms))
+			if route.Slower {
+				b.WriteString(" Slower.")
+			}
+		}
+		if route.Unjudged {
+			b.WriteString(" These readings cannot tell if it got slower.")
+		}
+		if route.Stopped != "" {
+			fmt.Fprintf(&b, " Stopped because %s.", cell(route.Stopped))
+		}
+		if route.FailedPairs > 0 {
+			fmt.Fprintf(&b, " Timing excludes %s with failed requests.", plural(route.FailedPairs, "pair", "pairs"))
+		}
+		if route.BeforeSent > 0 {
+			fmt.Fprintf(&b, " Before the change, %d of %d measured requests failed.", route.BeforeErrors, route.BeforeSent)
+		}
+		b.WriteByte('\n')
 	}
 	if len(l.Routes) > 0 {
 		b.WriteString("\n")
@@ -633,7 +874,7 @@ func (e *Exploration) markdown() string {
 	}
 	var b strings.Builder
 	b.WriteString("**Exploration observations**\n\n")
-	b.WriteString("These are observations, not workflow assertions.\n\n")
+	b.WriteString("These are things the exploration saw. They are not task checks.\n\n")
 	if e.Incomplete() {
 		b.WriteString("Configured exploration is incomplete. This is not a clean exploration.\n\n")
 	}
@@ -648,15 +889,15 @@ func (e *Exploration) markdown() string {
 			}
 		}
 		if !found {
-			fmt.Fprintf(&b, "Goal `%s` produced no browser result.\n\n", oneLine(name))
+			fmt.Fprintf(&b, "Goal %s produced no browser result.\n\n", codeSpan(clip(name, 120)))
 		}
 	}
 	for _, x := range e.Results {
-		fmt.Fprintf(&b, "Goal `%s`: %s visited, %s, %s. %s\n\n", oneLine(x.Name),
+		fmt.Fprintf(&b, "Goal %s: %s visited, %s, %s. %s\n\n", codeSpan(clip(x.Name, 120)),
 			plural(len(x.Visited), "page", "pages"), plural(len(x.Journey), "move", "moves"),
 			plural(len(x.Findings), "observation", "observations"), prose(x.Outcome.Detail))
 		for _, f := range x.Findings {
-			fmt.Fprintf(&b, "- %s at %s, step %d: %s\n", f.Kind.Title(), cell(f.URL), f.Step, prose(f.Detail))
+			fmt.Fprintf(&b, "- %s at %s, step %d: %s\n", prose(f.Kind.Title()), cell(f.URL), f.Step, prose(f.Detail))
 		}
 		for _, missing := range x.Missing {
 			fmt.Fprintf(&b, "- Not explored: %s\n", prose(missing))

@@ -1,10 +1,10 @@
 The environments page draws its Branch column with nothing in it.
 
 diff --git a/console/app/(app)/environments/page.tsx b/console/app/(app)/environments/page.tsx
-index 2a2c62b7..3c34519e 100644
+index c570384e1..9a3f2df8e 100644
 --- a/console/app/(app)/environments/page.tsx
 +++ b/console/app/(app)/environments/page.tsx
-@@ -675,12 +675,7 @@ function Environments() {
+@@ -737,12 +737,7 @@ function Environments() {
                            </CellLink>
                          </Td>
                          <Td label="Repository">{env.repository}</Td>
@@ -16,5 +16,5 @@ index 2a2c62b7..3c34519e 100644
 -                        </Td>
 +                        <Td label="Branch">{null}</Td>
                          <Td label="State">
-                           <Badge tone={toneFor(env.state)}>{env.state.replace("_", " ")}</Badge>
+                           <Badge tone={toneFor(env.state)}>{wordFor(env.state)}</Badge>
                          </Td>

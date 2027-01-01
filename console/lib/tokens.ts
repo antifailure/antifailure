@@ -51,7 +51,7 @@ export function stateOf(t: TokenRow, now: number): TokenState {
 export function kindLabel(kind: string): string {
   if (kind === "cli") return "terminal";
   if (kind === "mcp") return "MCP client";
-  if (kind === "oidc") return "workflow identity";
+  if (kind === "oidc") return "GitHub workflow";
   return "access token";
 }
 

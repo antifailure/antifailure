@@ -292,7 +292,7 @@ func TestPersonaSession_UnknownPersona(t *testing.T) {
 	}, "unknown", 10*time.Second)
 
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "no persona named \"unknown\" is declared")
+	require.Contains(t, err.Error(), "no test user named unknown is declared")
 }
 
 func TestPersonaSession_PasswordLoginRefused(t *testing.T) {
@@ -306,7 +306,7 @@ func TestPersonaSession_PasswordLoginRefused(t *testing.T) {
 	}, "customer", 10*time.Second)
 
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "does not sign in with a session the environment makes")
+	require.Contains(t, err.Error(), "does not sign in with a session the app copy makes")
 	require.Contains(t, err.Error(), "password")
 }
 

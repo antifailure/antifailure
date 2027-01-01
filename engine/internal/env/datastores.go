@@ -3,7 +3,10 @@ package env
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/datastore/clickhouse"
@@ -73,6 +76,11 @@ type datastoreHandle struct {
 	// environment's network so a service can reach the store by name.
 	server    local.Attachable
 	serverRef string
+	// warning says that other containers can open the server.
+	warning string
+	// kept says that the teardown now running left this store's branch and gave
+	// the reason, so the replay of the log does not try it or name it again.
+	kept bool
 }
 
 // datastoreDeclarations returns the stores a manifest declares other than the
@@ -213,14 +221,19 @@ func (o *Orchestrator) newDatastoreProvider(
 			}
 			return nil, err
 		}
+		o.hideAddress(server.URL)
 		p, err := clickhouse.New(clickhouse.Options{
 			ServerURL: server.URL, Name: ds.Name,
-			Clock: o.opts.Clock, Progress: o.progress,
+			// The admin of an older server cannot always make users, and
+			// everybody knows its password anyway.
+			OwnUsers: !server.Public,
+			Clock:    o.opts.Clock, Progress: o.progress, Owner: o.Owner(),
 		})
 		if err != nil {
 			return nil, err
 		}
-		return &datastoreHandle{decl: ds, prov: p, server: &server, serverRef: server.ContainerRef}, nil
+		return &datastoreHandle{decl: ds, prov: p, server: &server,
+			serverRef: server.ContainerRef, warning: server.Warning}, nil
 	case "mysql":
 		server, err := mysql.EnsureLocalServer(ctx, mysql.LocalServerOptions{
 			Getenv:        o.opts.Getenv,
@@ -233,14 +246,19 @@ func (o *Orchestrator) newDatastoreProvider(
 			}
 			return nil, err
 		}
+		o.hideAddress(server.URL)
 		p, err := mysql.New(mysql.Options{
 			ServerURL: server.URL, Name: ds.Name,
-			Clock: o.opts.Clock, Progress: o.progress,
+			// The admin of an older server cannot always make users, and
+			// everybody knows its password anyway.
+			OwnUsers: !server.Public,
+			Clock:    o.opts.Clock, Progress: o.progress, Owner: o.Owner(),
 		})
 		if err != nil {
 			return nil, err
 		}
-		return &datastoreHandle{decl: ds, prov: p, server: &server, serverRef: server.ContainerRef}, nil
+		return &datastoreHandle{decl: ds, prov: p, server: &server,
+			serverRef: server.ContainerRef, warning: server.Warning}, nil
 	default:
 		// Named and not built here, and saying so beats every alternative. A
 		// silent skip would leave the store empty in an environment whose
@@ -254,6 +272,16 @@ func (o *Orchestrator) newDatastoreProvider(
 					"register a provider for %q and name it in the datastore's provider key",
 				ds.Name, ds.Engine,
 				strings.Join(provider.BuiltInDatastoreEngines(), ", "), ds.Engine))
+	}
+}
+
+// hideAddress keeps an address, and the password in it alone, out of everything that is printed.
+func (o *Orchestrator) hideAddress(address secrets.Value) {
+	o.opts.Redactor.Register(address.Reveal())
+	if u, err := url.Parse(address.Reveal()); err == nil {
+		if password, ok := u.User.Password(); ok {
+			o.opts.Redactor.Register(password)
+		}
 	}
 }
 
@@ -298,14 +326,12 @@ func (o *Orchestrator) datastores(
 	return vars, provided, nil
 }
 
-// datastoreGolden chooses or makes a golden for one store, branches it, and
-// returns the branch's address on this machine.
-func (o *Orchestrator) datastoreGolden(
-	ctx context.Context, s *session, h *datastoreHandle,
-) (secrets.Value, error) {
+// datastoreVersion chooses the golden for one store. No version and no error means that
+// there is none yet and one may be made here.
+func (o *Orchestrator) datastoreVersion(ctx context.Context, h *datastoreHandle) (version, want string, goldens []provider.GoldenVersion, refused int, err error) {
 	prov, err := o.provenanceOf()
 	if err != nil {
-		return secrets.Value{}, err
+		return "", "", nil, 0, err
 	}
 	// The project's identity AND the store's name. A golden pool is shared,
 	// and the lesson pickGolden's comment records cost two environments their
@@ -313,13 +339,13 @@ func (o *Orchestrator) datastoreGolden(
 	// somebody else's production. A digest that did not name the store would
 	// make one store's golden selectable for another's, which is the same
 	// mistake one level down.
-	want := prov.digest() + ":" + h.decl.Name
+	want = prov.digest() + ":" + h.decl.Name
 
-	goldens, err := h.prov.ListGoldens(ctx)
+	goldens, err = h.prov.ListGoldens(ctx)
 	if err != nil {
-		return secrets.Value{}, err
+		return "", "", nil, 0, err
 	}
-	version, refused := pickGolden(goldens, want)
+	version, refused = pickGolden(goldens, want)
 	if version == "" && h.decl.SourceURLEnv != "" {
 		// A configured source and nothing to branch is a refusal rather than
 		// an empty store, which is the rule the primary database already has
@@ -332,41 +358,90 @@ func (o *Orchestrator) datastoreGolden(
 		// holds nothing is one unset variable, and answering that with a count
 		// of other people's goldens sends somebody to the wrong command.
 		if _, srcErr := o.datastoreSource(ctx, h.decl); srcErr != nil {
-			return secrets.Value{}, srcErr
+			if old := o.goldenFromOldDefaults(goldens, h.decl.Name, h.decl.SourceURLEnv); old != nil {
+				return "", "", nil, 0, old
+			}
+			return "", "", nil, 0, srcErr
 		}
-		return secrets.Value{}, aferrors.Coded(aferrors.AFDB012, "count", fmt.Sprint(refused))
+		if old := o.goldenFromOldDefaults(goldens, h.decl.Name, ""); old != nil {
+			return "", "", nil, 0, old
+		}
+		return "", "", nil, 0, aferrors.Coded(aferrors.AFDB012, "count", fmt.Sprint(refused))
+	}
+	return version, want, goldens, refused, nil
+}
+
+// datastoreGolden chooses or makes a golden for one store, branches it, and
+// returns the branch's address on this machine.
+func (o *Orchestrator) datastoreGolden(
+	ctx context.Context, s *session, h *datastoreHandle,
+) (secrets.Value, error) {
+	version, want, goldens, refused, err := o.datastoreVersion(ctx, h)
+	if err != nil {
+		return secrets.Value{}, err
 	}
 	if version == "" {
-		o.progress(fmt.Sprintf("no golden for the datastore %s yet, creating one", h.decl.Name))
+		o.progress(fmt.Sprintf("no database copy for the datastore %s yet, creating one", h.decl.Name))
 		made, refreshErr := o.refreshDatastore(ctx, s, h, want)
 		if refreshErr != nil {
 			return secrets.Value{}, refreshErr
 		}
 		version = made.Version
 	} else {
-		o.progress(fmt.Sprintf("the datastore %s branches golden %s, %d other versions were "+
+		o.progress(fmt.Sprintf("the datastore %s uses database copy %s. %d other versions were "+
 			"made for something else", h.decl.Name, version, refused))
 	}
 
+	gone := false
+	if o.wantsFresh(s) {
+		if gone, err = o.removeStoreForFresh(ctx, s, h); err != nil {
+			return secrets.Value{}, err
+		}
+	}
+	earlier, err := inOwnLog(ctx, s, o.envID, h.recordedBy(o.envID))
+	if err != nil {
+		return secrets.Value{}, err
+	}
 	rec, err := s.journal.Intent(ctx, o.envID, h.prov.Name(),
 		journal.KindDatastoreBranch, o.envID+"/"+h.decl.Name, nil)
 	if err != nil {
 		return secrets.Value{}, err
 	}
+	asked := o.opts.Clock.Now()
 	branch, err := h.prov.Branch(ctx, version, o.envID)
 	if err != nil {
+		return secrets.Value{}, oldOneIsGone(gone, err)
+	}
+	_, registered := o.extensions().DatastoreProviderNamed(h.decl.Provider)
+	found := wasFound(branch, registered, asked)
+	if found && o.wantsFresh(s) {
+		if !earlier {
+			_ = s.journal.Compensated(ctx, rec.ID)
+		}
+		return secrets.Value{}, oldOneIsGone(gone, notReplaced(madeMeanwhile, waitForIt))
+	}
+	// The database is there by now, also when the run was cancelled meanwhile.
+	noteCtx := context.WithoutCancel(ctx)
+	if err := s.journal.Commit(noteCtx, rec.ID, branch.ProviderRef); err != nil {
 		return secrets.Value{}, err
 	}
-	if err := s.journal.Commit(ctx, rec.ID, branch.ProviderRef); err != nil {
-		return secrets.Value{}, err
+	if branch.New {
+		if err := s.journal.NoteMade(noteCtx, rec.ID, branch.ProviderRef, branch.CreatedAt, o.Owner().Hash); err != nil {
+			return secrets.Value{}, err
+		}
 	}
 	url, err := h.prov.ConnString(ctx, branch)
 	if err != nil {
 		return secrets.Value{}, err
 	}
-	o.opts.Redactor.Register(url.Reveal())
+	o.hideAddress(url)
+	for _, g := range goldens {
+		if g.ID == branch.From && o.goldenFromOldDefaults([]provider.GoldenVersion{g}, h.decl.Name, "") != nil {
+			o.progress(fmt.Sprintf(oldCopyInUse, "The datastore "+h.decl.Name, "Run 'af down', then 'af up'."))
+		}
+	}
 	o.event(s, events.Progress,
-		fmt.Sprintf("the datastore %s is branched from %s", h.decl.Name, version))
+		fmt.Sprintf("the datastore %s is made from database copy %s", h.decl.Name, branch.From))
 	return url, nil
 }
 
@@ -406,7 +481,7 @@ func (o *Orchestrator) refreshDatastore(
 		// legitimate starting point and an unannounced one is how somebody
 		// ends up trusting a blank ClickHouse.
 		o.progress(fmt.Sprintf(
-			"the datastore %s has no source, so its golden holds no rows. Set "+
+			"the datastore %s has no source, so its database copy holds no rows. Set "+
 				"source_url_env on it and add that secret to the repository.", h.decl.Name))
 	}
 
@@ -420,15 +495,19 @@ func (o *Orchestrator) refreshDatastore(
 			// one, and a reader cannot tell which assignment wins by looking.
 			var maskErr error
 			masked, maskErr = o.maskStore(ctx, h.decl, candidate, source, key, rules, hash)
+			for _, r := range masked.ReplacedKeys {
+				o.progress("the datastore " + h.decl.Name + ": " + r.String())
+			}
 			return maskErr
 		},
 		Verify: func(ctx context.Context, candidate secrets.Value) (string, error) {
 			var scanErr error
-			report, scanErr = o.scanStore(ctx, h.decl, candidate, masked.CopiedUnchanged)
+			report, scanErr = o.scanStore(ctx, h.decl, candidate, masked)
 			if scanErr != nil {
 				return "", aferrors.Wrap(scanErr, aferrors.AFMSK002,
 					"detector", "scan", "table", "any", "column", "any")
 			}
+			o.tellKept("the datastore "+h.decl.Name+": ", report)
 			if !report.Clean() {
 				// The refusal the whole product rests on, arriving for the
 				// second store. A golden that fails here is never published,
@@ -443,19 +522,27 @@ func (o *Orchestrator) refreshDatastore(
 				return "", aferrors.Coded(aferrors.AFMSK011,
 					"table", table, "column", column, "detail", detail)
 			}
+			report.ReplacedKeys = masked.ReplacedKeys
 			return signDatastoreReport(report, hash, want)
 		},
 	})
 	if err != nil {
 		return DatastoreGolden{}, err
 	}
-	o.progress(fmt.Sprintf(
-		"the datastore %s golden %s holds %d rows across %d tables, masked and verified over "+
-			"%d columns", h.decl.Name, gv.ID, masked.Rows, masked.Tables, report.Columns))
+	o.progress(storeScanSummary(h.decl.Name, gv.ID, masked, report))
 	return DatastoreGolden{
 		Name: h.decl.Name, Version: gv.ID, Rows: masked.Rows,
 		Tables: masked.Tables, Columns: report.Columns, Empty: source.IsZero(),
 	}, nil
+}
+
+func storeScanSummary(name, version string, masked maskedStore, report verify.Report) string {
+	scan := report.NothingToScan()
+	if scan == "" {
+		scan = fmt.Sprintf("It passed the scan of %d columns.", report.Columns)
+	}
+	return fmt.Sprintf("The datastore %s copy %s holds %d rows across %d tables. %s",
+		name, version, masked.Rows, masked.Tables, scan)
 }
 
 // maskedStore is what masking one store's candidate did, in the terms the
@@ -464,6 +551,8 @@ type maskedStore struct {
 	Rows            int64
 	Tables          int
 	CopiedUnchanged []string
+	ReplacedKeys    []verify.ReplacedKeys
+	Masked          *verify.Masked
 }
 
 // maskStore masks a golden candidate with the engine's own executor.
@@ -481,7 +570,7 @@ func (o *Orchestrator) maskStore(
 		res, err := clickhouse.Mask(ctx, candidate, clickhouse.MaskOptions{
 			Key: key, Rules: rules, RulesHash: hash, Progress: progress,
 		})
-		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged}, err
+		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged, ReplacedKeys: res.ReplacedKeys, Masked: res.Masked}, err
 	case "mysql":
 		// The schema masking derives every key from is the source database's
 		// name, so the same address masks the same way on every refresh. A
@@ -494,7 +583,7 @@ func (o *Orchestrator) maskStore(
 		res, err := mysql.Mask(ctx, candidate, mysql.MaskOptions{
 			Key: key, Rules: rules, RulesHash: hash, Schema: schemaName, Progress: progress,
 		})
-		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged}, err
+		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged, ReplacedKeys: res.ReplacedKeys, Masked: res.Masked}, err
 	default:
 		return maskedStore{}, fmt.Errorf(
 			"the datastore %s declares the engine %s and this build has no masking executor for it",
@@ -504,17 +593,17 @@ func (o *Orchestrator) maskStore(
 
 // scanStore reads a masked candidate back with the shared detectors.
 func (o *Orchestrator) scanStore(
-	ctx context.Context, ds schema.Datastore, candidate secrets.Value, unruled []string,
+	ctx context.Context, ds schema.Datastore, candidate secrets.Value, masked maskedStore,
 ) (verify.Report, error) {
 	progress := func(line string) { o.progress("verification: " + line) }
 	switch ds.Engine {
 	case "clickhouse":
 		return clickhouse.Scan(ctx, candidate, clickhouse.ScanOptions{
-			Unruled: unruled, Now: o.opts.Clock.Now, Progress: progress,
+			Unruled: masked.CopiedUnchanged, Masked: masked.Masked, Now: o.opts.Clock.Now, Progress: progress,
 		})
 	case "mysql":
 		return mysql.Scan(ctx, candidate, mysql.ScanOptions{
-			Unruled: unruled, Now: o.opts.Clock.Now, Progress: progress,
+			Unruled: masked.CopiedUnchanged, Masked: masked.Masked, Now: o.opts.Clock.Now, Progress: progress,
 		})
 	default:
 		return verify.Report{}, fmt.Errorf(
@@ -616,13 +705,79 @@ func (o *Orchestrator) datastoreSource(
 	return value, nil
 }
 
+// UnseenStores says which datastores could not be asked for their goldens. What the
+// others hold comes back beside it.
+type UnseenStores struct{ Names, Reasons []string }
+
+func (e *UnseenStores) Error() string {
+	return "these datastores could not be looked at: " + strings.Join(e.Reasons, "; ")
+}
+
+// GoldensToSweep lists the goldens af golden gc decides about: the database's, and
+// after them this project's in each datastore, whose versions are named store.version
+// here and in DestroyGolden. A datastore that does not answer is named in an
+// UnseenStores, beside the list of the rest.
+func (o *Orchestrator) GoldensToSweep(ctx context.Context) ([]provider.GoldenVersion, error) {
+	all, err := o.Goldens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	mine, err := o.GoldenIdentity()
+	if err != nil {
+		return nil, err
+	}
+	unseen := &UnseenStores{}
+	for _, ds := range datastoreDeclarations(o.opts.Manifest) {
+		if !isGoldenStore(ds) {
+			continue
+		}
+		var goldens []provider.GoldenVersion
+		if err := o.withDatastore(ctx, ds, func(p provider.Datastore) (err error) {
+			goldens, err = p.ListGoldens(ctx)
+			return err
+		}); err != nil {
+			unseen.Names = append(unseen.Names, ds.Name)
+			unseen.Reasons = append(unseen.Reasons, ds.Name+": "+o.hidden(ctx, err).Error())
+			continue
+		}
+		for i := range goldens {
+			identity, ours := strings.CutSuffix(goldens[i].Provenance, storeSuffix(ds.Name))
+			if ours {
+				goldens[i].Provenance = identity
+			}
+		}
+		o.MarkOldGoldens(goldens)
+		for _, g := range goldens {
+			if g.Provenance == mine || g.FromOlderAF {
+				g.ID = ds.Name + "." + g.ID
+				all = append(all, g)
+			}
+		}
+	}
+	if len(unseen.Names) > 0 {
+		return all, unseen
+	}
+	return all, nil
+}
+
+// withDatastore opens one datastore for do, so that another one that does not answer is
+// not in the way. A server that is not there holds nothing, and do is not called.
+func (o *Orchestrator) withDatastore(ctx context.Context, ds schema.Datastore, do func(provider.Datastore) error) error {
+	h, err := o.newDatastoreProvider(ctx, ds, true)
+	if err != nil || h == nil {
+		return err
+	}
+	defer func() { _ = h.prov.Close() }()
+	return do(h.prov)
+}
+
 // datastoreTeardown removes every declared store's branch for an environment.
 //
 // It runs after the runtime sweep and beside the database's, for the same
 // reason the database's does: a service still running against a store that has
 // been taken away produces a page of errors that has nothing to do with why
 // the environment went away.
-func (o *Orchestrator) datastoreTeardown(ctx context.Context, s *session, envID string, td *Teardown) {
+func (o *Orchestrator) datastoreTeardown(ctx context.Context, s *session, envID string, td *Teardown, finish string) {
 	// mustExist, so that a teardown does not START a ClickHouse in order to
 	// drop databases that went away with the container.
 	if err := o.openDatastores(ctx, s, true); err != nil {
@@ -632,38 +787,188 @@ func (o *Orchestrator) datastoreTeardown(ctx context.Context, s *session, envID 
 		return
 	}
 	for _, h := range s.stores {
-		// Bound each store's Destroy so a local Docker-backed store cannot
-		// hold the rest of teardown forever.
-		destroyCtx, cancel := context.WithTimeout(ctx, storeDestroyWait)
-		if err := h.prov.Destroy(destroyCtx, o.datastoreBranchFor(ctx, s, h, envID)); err != nil {
+		pend := func(why error) {
 			td.Pending = append(td.Pending, provider.PendingResource{
-				Kind: "datastore/" + h.decl.Name, ID: envID, Reason: err.Error(),
+				Kind: "datastore/" + h.decl.Name, ID: envID, Reason: reasonOf(why), Unproven: unproven(why),
 			})
-			cancel()
+		}
+		mine, err := inOwnLog(ctx, s, envID, h.recordedBy(envID))
+		if err != nil {
+			pend(err)
 			continue
 		}
+		// Bound each store's calls so a local Docker-backed store cannot hold the
+		// rest of teardown forever.
+		destroyCtx, cancel := context.WithTimeout(ctx, storeDestroyWait)
+		there, why := o.storeHere(destroyCtx, s, h, envID, mine, finish)
+		h.kept = why != nil
+		if why == nil && there {
+			why = h.prov.Destroy(destroyCtx, o.datastoreBranchFor(ctx, s, h, envID))
+		}
 		cancel()
-		td.Removed++
-		o.progress("removed the " + h.decl.Name + " datastore branch")
+		if why != nil {
+			pend(why)
+			continue
+		}
+		if there {
+			td.Removed++
+			o.progress("removed the " + h.decl.Name + " datastore branch")
+		}
 	}
+}
+
+// branchOwner is a datastore that keeps the owner in the branch's own record.
+type branchOwner interface {
+	CheckBranch(ctx context.Context, envID string) (there bool, err error)
+}
+
+// foreignBranch refuses a start while a built in store holds a branch of this
+// environment that another checkout made, or that nobody can name the owner of.
+//
+// The branch has its rows, and a start would use them as its own. It is asked
+// before anything is made, because a start that stopped halfway would leave a
+// database and a network that keep the branch's own checkout out. A store that
+// does not answer is no refusal here: the start opens it again and says why, and
+// Branch asks for the owner once more.
+func (o *Orchestrator) foreignBranch(ctx context.Context) error {
+	for _, ds := range datastoreDeclarations(o.opts.Manifest) {
+		if _, registered := o.extensions().DatastoreProviderNamed(ds.Provider); registered || !isGoldenStore(ds) {
+			continue
+		}
+		h, err := o.newDatastoreProvider(ctx, ds, true)
+		if err != nil || h == nil {
+			continue
+		}
+		if checker, ok := h.prov.(branchOwner); ok {
+			_, err = checker.CheckBranch(ctx, o.envID)
+		}
+		_ = h.prov.Close()
+		if refusal := asRefusal(err); refusal != nil {
+			return refusal
+		}
+	}
+	return nil
+}
+
+// storeHere reports whether a teardown has a branch to remove in this store,
+// and why it leaves one alone.
+//
+// The branch itself says whose it is, so a later CI job in a new clone can remove
+// what an earlier one made. A registered provider's branch does not say that, and
+// there only this checkout's own log does.
+func (o *Orchestrator) storeHere(
+	ctx context.Context, s *session, h *datastoreHandle, envID string, mine bool, finish string,
+) (bool, error) {
+	checker, knows := h.prov.(branchOwner)
+	there := mine
+	if knows {
+		found, err := checker.CheckBranch(ctx, envID)
+		if err != nil {
+			return true, err
+		}
+		there = there || found
+	}
+	if there && s.unsure != nil && h.server != nil {
+		return true, errors.New(unsureReason(s.unsure, finish))
+	}
+	if knows || s.refused != nil {
+		return there, nil
+	}
+	held, err := h.prov.Inventory(ctx)
+	if err != nil {
+		return false, err
+	}
+	if held, err = o.notOfAnother(ctx, s, h, envID, held); err != nil {
+		return true, err
+	}
+	for _, r := range held {
+		if r.EnvID != envID {
+			continue
+		}
+		made, err := inOwnLog(ctx, s, envID, func(rec journal.Record) bool { return h.recordedBy(envID)(rec) && o.begun(rec, r) })
+		if err != nil {
+			return true, err
+		}
+		if !made {
+			return true, notProvenError("the cleanup log does not say that this checkout made " + nameOf(r) +
+				", so it was left alone. If it is yours, remove it there")
+		}
+	}
+	return mine, nil
+}
+
+// notOfAnother leaves out what this checkout made for another store at the same
+// provider, which can list the branches of all of them.
+func (o *Orchestrator) notOfAnother(
+	ctx context.Context, s *session, h *datastoreHandle, envID string, held []provider.Resource,
+) ([]provider.Resource, error) {
+	records, err := s.journal.Pending(ctx, envID)
+	return slices.DeleteFunc(slices.Clone(held), func(r provider.Resource) bool {
+		return slices.ContainsFunc(records, func(rec journal.Record) bool {
+			return rec.Kind == journal.KindDatastoreBranch && rec.Provider == h.prov.Name() &&
+				!h.recordedBy(envID)(rec) && rec.Made(r.ID, r.CreatedAt, o.Owner().Hash)
+		})
+	}), err
+}
+
+// recordedBy matches the log's record of a store's branch.
+func (h *datastoreHandle) recordedBy(envID string) func(journal.Record) bool {
+	return func(rec journal.Record) bool {
+		return rec.Kind == journal.KindDatastoreBranch && rec.Provider == h.prov.Name() &&
+			rec.IdemKey == envID+"/"+h.decl.Name
+	}
+}
+
+// inOwnLog reports whether this checkout's own log has a live record that
+// matches. A log that was refused is not in the session, so it names nothing.
+func inOwnLog(ctx context.Context, s *session, envID string, match func(journal.Record) bool) (bool, error) {
+	records, err := s.journal.Pending(ctx, envID)
+	return slices.ContainsFunc(records, match), err
 }
 
 // datastoreDeleters registers the compensating delete for a store's branch.
 //
 // Destroying a branch twice must succeed, which the datastore conformance
 // suite checks, so this is safe to run after the ordinary teardown has already
-// destroyed it.
+// destroyed it. Several stores can share a provider, and with it the deleter, so
+// that one looks for the store the record is about. A store that was kept has
+// its reason, and the replay must not go around it.
 func (o *Orchestrator) datastoreDeleters(reg *journal.Registry, s *session) *journal.Registry {
 	for _, h := range s.stores {
-		h := h
 		reg.Register(h.prov.Name(), journal.KindDatastoreBranch,
 			journal.DeleterFunc(func(ctx context.Context, rec journal.Record) error {
+				h := s.storeOf(rec)
+				if h == nil {
+					return journal.ErrNoDeleter
+				}
 				return h.prov.Destroy(ctx, provider.Branch{
 					EnvID: rec.Env, ProviderRef: rec.ExternalID,
 				})
 			}))
 	}
 	return reg
+}
+
+// storeOf is the store that a record's branch may be deleted through. A branch
+// of a store that is no longer in the manifest goes through another one of its
+// provider, when that provider can say whose the branches are.
+func (s *session) storeOf(rec journal.Record) *datastoreHandle {
+	var other *datastoreHandle
+	for _, h := range s.stores {
+		if h.prov.Name() != rec.Provider {
+			continue
+		}
+		if h.recordedBy(rec.Env)(rec) {
+			if h.kept {
+				return nil
+			}
+			return h
+		}
+		if _, knows := h.prov.(branchOwner); knows && !h.kept {
+			other = h
+		}
+	}
+	return other
 }
 
 // attachDatastores puts every local store on the environment's network and

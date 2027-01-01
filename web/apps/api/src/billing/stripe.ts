@@ -1,7 +1,7 @@
 // Stripe, behind an interface, so that taking money can be tested.
 //
 // The interface is narrow on purpose, the same rule src/auth/github.ts states:
-// six calls, each returning exactly what the application stores. A wider one
+// each call returns just what the application uses. A wider one
 // would tempt callers into passing Stripe's response shape around, and then the
 // test double has to reproduce Stripe's response shape rather than its
 // behaviour, which is how a double stops being worth anything.
@@ -204,7 +204,18 @@ export interface StripeCharge {
   failureMessage: string | null
 }
 
+export interface StripePrice {
+  id: string
+  unitAmount: number
+  currency: string
+  interval: 'day' | 'week' | 'month' | 'year' | null
+  intervalCount: number
+  active: boolean
+}
+
 export interface StripeClient {
+  getPrice(id: string, signal?: AbortSignal): Promise<StripePrice | null>
+
   /** Creates the customer an organization is billed as. */
   createCustomer(input: {
     email: string | null
@@ -422,6 +433,28 @@ export class RealStripeClient implements StripeClient {
 
   constructor(config: StripeConfig) {
     this.config = config
+  }
+
+  async getPrice(id: string, signal?: AbortSignal): Promise<StripePrice | null> {
+    const body = await this.get(`/v1/prices/${encodeURIComponent(id)}`, signal)
+    if (!body || body.id !== id || body.billing_scheme === 'tiered') return null
+
+    const unitAmount = wholeNumber(body.unit_amount)
+    const currency = text(body.currency)
+    if (unitAmount === null || !currency || !/^[a-z]{3}$/i.test(currency)) return null
+    if (body.unit_amount_decimal != null && wholeNumber(body.unit_amount_decimal) !== unitAmount) {
+      return null
+    }
+
+    const recurring = body.recurring as { interval?: unknown; interval_count?: unknown } | null
+    const interval = recurring?.interval ?? null
+    if (
+      interval !== null && interval !== 'day' && interval !== 'week' &&
+      interval !== 'month' && interval !== 'year'
+    ) return null
+    const intervalCount = recurring == null ? 1 : wholeNumber(recurring.interval_count)
+    if (!intervalCount) return null
+    return { id, unitAmount, currency, interval, intervalCount, active: body.active === true }
   }
 
   async createCustomer(input: {
@@ -888,8 +921,9 @@ export class RealStripeClient implements StripeClient {
   }
 
   /** Null for a 404, which several callers treat as an answer. */
-  private async get(path: string): Promise<Record<string, unknown> | null> {
+  private async get(path: string, signal?: AbortSignal): Promise<Record<string, unknown> | null> {
     const res = await this.reach(path, new URL(path, this.base()), {
+      signal,
       headers: {
         authorization: `Bearer ${this.config.secretKey}`,
         'stripe-version': STRIPE_API_VERSION,
@@ -993,6 +1027,12 @@ function instant(v: unknown): Date | null {
   const seconds = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : Number.NaN
   if (!Number.isFinite(seconds) || seconds <= 0) return null
   return new Date(seconds * 1000)
+}
+
+// Truncating a fractional minor unit would quote a different price.
+function wholeNumber(value: unknown): number | null {
+  const n = typeof value === 'string' && /^\d+(?:\.0+)?$/.test(value) ? Number(value) : value
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : null
 }
 
 function count(v: unknown, fallback: number): number {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/detect"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -15,6 +16,17 @@ import (
 // notBuiltCause is the cause of a workflow whose pass could not have been about
 // the change.
 const notBuiltCause = "not-built-from-the-change"
+
+// UntestedServices names each gap without copying container logs into reports.
+func UntestedServices(running []provider.RunningService) []string {
+	var notes []string
+	for _, s := range running {
+		if s.State == provider.NotStarted {
+			notes = append(notes, s.Name+" did not start, so features that need it were not checked.")
+		}
+	}
+	return notes
+}
 
 // markNotBuilt is why a published image cannot pass a change. A service that runs
 // what a registry holds is the same whatever the change does, so when a workflow
@@ -27,12 +39,23 @@ const notBuiltCause = "not-built-from-the-change"
 func (o *Orchestrator) markNotBuilt(report *TestReport, running []provider.RunningService) {
 	services := o.opts.Manifest.Services
 	images := map[string]string{}
+	missing := map[string]bool{}
+	for _, svc := range running {
+		if svc.State == provider.NotStarted {
+			missing[svc.Name] = true
+		}
+	}
+	if len(missing) > 0 {
+		report.Notes = append(report.Notes, UntestedServices(running)...)
+		services = slices.DeleteFunc(slices.Clone(services), func(s schema.Service) bool { return missing[s.Name] })
+	}
 	for _, s := range services {
 		if image, ok := o.publishedImage(s); ok {
 			images[s.Name] = image
 		}
 	}
-	opened, known := openedService(services, running)
+	opened, _ := openedService(o.opts.Manifest, running)
+	known := hasService(o.opts.Manifest, opened)
 	if known && reachesTheChange(services, images, opened) {
 		report.Notes = append(report.Notes, o.imageNotes(images)...)
 		return
@@ -54,6 +77,7 @@ func (o *Orchestrator) markNotBuilt(report *TestReport, running []provider.Runni
 	changed := 0
 	for i := range report.Results {
 		r := &report.Results[i]
+		r.cannotCompare = true
 		if r.Outcome.Verdict != "pass" || !browser[r.Workflow] {
 			continue
 		}
@@ -62,7 +86,7 @@ func (o *Orchestrator) markNotBuilt(report *TestReport, running []provider.Runni
 		report.Unverified++
 		r.Outcome.Verdict = "unverified"
 		r.Outcome.Cause = notBuiltCause
-		r.Outcome.Detail = "This workflow passed, and that says nothing about this change. " + why
+		r.Outcome.Detail = "This task passed, and that says nothing about this change. " + why
 		r.Outcome.Reproduction = nil
 	}
 	switch {
@@ -151,16 +175,37 @@ func (o *Orchestrator) publishedImage(s schema.Service) (string, bool) {
 	return base, !takes
 }
 
-// openedService is the name of the service a browser workflow opens, and whether
-// the manifest has it. It is the first web service with an address, which is what
-// provider.Env.URL returns.
-func openedService(services []schema.Service, running []provider.RunningService) (string, bool) {
+// openedService is the service that a run opens, and its address: the one the manifest
+// says, and no other of the manifest's when that one is not running, since its pages
+// would be looked for in the wrong application.
+//
+// An environment from before a change of the manifest can hold none of its web services.
+// Then the first one with an address is opened, and markNotBuilt says that nobody knows
+// what it runs.
+func openedService(m *schema.Manifest, running []provider.RunningService) (name, url string) {
+	if m == nil {
+		return "", ""
+	}
+	want := m.OpenedService()
+	if at := (provider.Env{Services: running}).URLOf(want); at != "" {
+		return want, at
+	}
 	for _, r := range running {
-		if r.Kind == string(schema.ServiceWeb) && r.URL != "" {
-			return r.Name, slices.ContainsFunc(services, func(s schema.Service) bool { return s.Name == r.Name })
+		if r.Kind != string(schema.ServiceWeb) || r.URL == "" {
+			continue
+		}
+		if hasService(m, r.Name) {
+			return "", ""
+		}
+		if name == "" {
+			name, url = r.Name, r.URL
 		}
 	}
-	return "", false
+	return name, url
+}
+
+func hasService(m *schema.Manifest, name string) bool {
+	return slices.ContainsFunc(m.Services, func(s schema.Service) bool { return s.Name == name })
 }
 
 // reachesTheChange reports whether something built from this checkout can have
@@ -194,4 +239,33 @@ func reachesTheChange(services []schema.Service, images map[string]string, opene
 		return false
 	}
 	return visit(opened)
+}
+
+// An older draft can mark the checkout optional and open a registry
+// image. A running helper alone cannot make that start a success.
+func (o *Orchestrator) missingCheckout(running []provider.RunningService) error {
+	if o.opts.Manifest == nil {
+		return nil
+	}
+	ready := map[string]bool{}
+	for _, s := range running {
+		ready[s.Name] = s.Ready && s.State != provider.NotStarted
+	}
+	var missing []string
+	for _, s := range StartedServices(o.opts.Manifest) {
+		if s.Kind == schema.ServiceCron {
+			continue
+		}
+		if _, published := o.publishedImage(s); published {
+			continue
+		}
+		if ready[s.Name] {
+			return nil
+		}
+		missing = append(missing, s.Name)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return aferrors.Coded(aferrors.AFRUN040, "detail", "No service built from this repository started. Check "+strings.Join(missing, ", ")+".")
 }

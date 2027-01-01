@@ -8,9 +8,10 @@ import { may } from "@/lib/roles";
 import { useStartChoice } from "@/lib/start-choice";
 import { useSetup } from "@/lib/onboarding-state";
 import { OPTIONS, guideFor, type Guide, type Path } from "@/lib/start";
-import { describeSetup, type RepositorySetup } from "@/lib/setup";
+import { describeSetup, stillConnecting, toMerge, type RepositorySetup } from "@/lib/setup";
 import {
   BENEFITS,
+  CHECKOUT_TAG,
   CONTACT,
   COVER,
   LIMIT_LABELS,
@@ -26,6 +27,7 @@ import {
   formatLimit,
   nextStep,
   previousStep,
+  returnedFromInstall,
   selectedUses,
   tierAvailability,
   toggleDone,
@@ -335,12 +337,14 @@ function TierStep({
                         {tier.label}
                       </span>
                       <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-dim">
-                        {current ? "Current plan" : tier.tag}
+                        {current ? "Current plan" : availability.ends === "checkout" ? CHECKOUT_TAG : tier.tag}
                       </span>
                     </span>
-                    <span className="mt-2.5 block max-w-[62ch] text-[13px] leading-5 text-muted">
-                      {tier.detail}
-                    </span>
+                    {availability.ends !== "checkout" ? (
+                      <span className="mt-2.5 block max-w-[62ch] text-[13px] leading-5 text-muted">
+                        {tier.detail}
+                      </span>
+                    ) : null}
                     {/* The six limits as a figure grid: the number first and
                         large, the label under it, tabular so the columns
                         line up across the three cards. Two rows of three
@@ -403,7 +407,59 @@ function TierStep({
  * failure is a sentence and a retry, and nothing connected yet is said in
  * words rather than as a count of zero.
  */
-function ConnectionLine() {
+function Connection({ guide: { step, ack }, prose, done, onDone }: {
+  guide: Guide; prose: string; done: boolean; onDone: () => void;
+}) {
+  const state = useConnections();
+  const merge = state.status === "ready" ? toMerge(state.data.rows) : null;
+  const ready = !merge && state.status === "ready" && state.data.rows.some((row) => row.state === "present");
+  const connected = merge !== null || ready;
+  // Ticked once when the last repository is set up. The person can still untick it.
+  const ticked = useRef(false);
+  useEffect(() => {
+    if (!ready || ticked.current) return;
+    ticked.current = true;
+    if (!done) onDone();
+  }, [ready, done, onDone]);
+  return (
+    <>
+      <div className="flex items-start gap-3">
+        <IconPullRequest className="mt-0.5 h-[18px] w-[18px] shrink-0 text-ink" />
+        <p className={`max-w-[70ch] text-[13px] leading-6 ${prose}`}>
+          {merge ? "Connected. One step is left, on GitHub."
+            : ready ? "You are set up. Open a pull request, and its check starts by itself." : ack}
+        </p>
+      </div>
+      {step ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            {merge ? (
+              <LinkButton href={merge.url}>
+                <GitHubMark />
+                Merge pull request #{merge.number}
+              </LinkButton>
+            ) : null}
+            <LinkButton href={step.href} variant={connected ? "secondary" : "primary"}>
+              {connected ? null : <GitHubMark />}
+              {connected ? "Connect another repository" : step.label}
+            </LinkButton>
+          </div>
+          {merge ? (
+            <p className={`max-w-[74ch] text-[13px] leading-6 ${prose}`}>
+              It adds one file, .github/workflows/antifailure.yml. After you merge it, the next pull
+              request in that repository gets a check.
+            </p>
+          ) : step.note && !ready ? (
+            <p className={`max-w-[74ch] text-[13px] leading-6 ${prose}`}>{step.note}</p>
+          ) : null}
+        </div>
+      ) : null}
+      <ConnectionLine state={state} />
+    </>
+  );
+}
+
+function useConnections() {
   const state = useApi(async () => {
     const [repositories, rows] = await Promise.all([
       query<{ id: string }[]>("repositories.list", { includeArchived: false }),
@@ -412,6 +468,20 @@ function ConnectionLine() {
     return { repositories: repositories.length, rows };
   }, []);
 
+  // GitHub opens and merges the pull request while this page is on screen.
+  const { reload } = state;
+  const waiting = state.status === "ready" && stillConnecting(state.data.rows);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") reload();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [waiting, reload]);
+  return state;
+}
+
+function ConnectionLine({ state }: { state: ReturnType<typeof useConnections> }) {
   if (state.status === "loading") {
     return (
       <p role="status" className="text-[13px] leading-5 text-muted">
@@ -548,23 +618,12 @@ function SetupCard({
         <DoneToggle done={done} onToggle={onToggleDone} />
       </header>
       <div className="space-y-5 px-4 py-4">
-        <div className="flex items-start gap-3">
-          <Icon className="mt-0.5 h-[18px] w-[18px] shrink-0 text-ink" />
-          <p className={`max-w-[70ch] text-[13px] leading-6 ${prose}`}>{guide.ack}</p>
-        </div>
-        {guide.step ? (
-          <div className="space-y-3">
-            <div>
-              <LinkButton href={guide.step.href}>
-                <GitHubMark />
-                {guide.step.label}
-              </LinkButton>
-            </div>
-            {guide.step.note ? (
-              <p className={`max-w-[74ch] text-[13px] leading-6 ${prose}`}>{guide.step.note}</p>
-            ) : null}
+        {path === "ci" ? <Connection guide={guide} prose={prose} done={done} onDone={onToggleDone} /> : (
+          <div className="flex items-start gap-3">
+            <Icon className="mt-0.5 h-[18px] w-[18px] shrink-0 text-ink" />
+            <p className={`max-w-[70ch] text-[13px] leading-6 ${prose}`}>{guide.ack}</p>
           </div>
-        ) : null}
+        )}
         {guide.copy.map((item) => (
           <div key={item.value} className="space-y-2">
             {origin === null ? (
@@ -575,7 +634,6 @@ function SetupCard({
             {item.note ? <p className={`max-w-[74ch] text-[13px] leading-6 ${prose}`}>{item.note}</p> : null}
           </div>
         ))}
-        {path === "ci" ? <ConnectionLine /> : null}
         <Permissions>{guide.permissions}</Permissions>
       </div>
     </section>
@@ -686,7 +744,7 @@ export default function StartPage() {
   const me = session.data;
   const orgId = me?.orgId;
   const { choice, ready: choiceReady, remember } = useStartChoice(orgId);
-  const { setup, setSetup } = useSetup(orgId);
+  const { setup, ready: setupReady, setSetup } = useSetup(orgId);
   const [step, setStep] = useState<Step>("uses");
   // Whether an answer existed when the page opened, which decides what the
   // corner link says: Skip for now on a first visit, Back to environments on
@@ -701,18 +759,28 @@ export default function StartPage() {
     setHadAnswer((had) => (had === null ? choice !== null : had));
   }, [choiceReady, choice]);
 
+  const returned = useRef(false);
+  useEffect(() => {
+    if (!choiceReady || !setupReady || returned.current) return;
+    returned.current = true;
+    const next = returnedFromInstall(window.location.search, setup);
+    if (!next) return;
+    setSetup(() => next);
+    remember(choiceFor(next.uses));
+    setStep("setup");
+  }, [choiceReady, setupReady, setup, setSetup, remember]);
+
   const mayBill = may(me?.role, "billing.manage");
   // subscriptions.current answers under billing.manage only. Asked when this
   // person holds it and resolved to nothing when they do not, so a member is
   // told the plan is an owner's to do rather than shown a refusal.
   const billing = useApi<BillingFacts | null>(async () => {
     if (!mayBill) return null;
-    const current = await query<{ configured: boolean; plans: string[]; arrangedPlans?: string[] }>(
-      "subscriptions.current",
-    );
+    const current = await query<BillingFacts>("subscriptions.current");
     return {
       configured: current.configured,
       plans: current.plans ?? [],
+      prices: current.prices,
       arrangedPlans: current.arrangedPlans ?? [],
     };
   }, [mayBill]);
@@ -849,7 +917,7 @@ export default function StartPage() {
     // box; the column must not grow to fit it.
     <div className="grid min-h-dvh w-full grid-cols-[minmax(0,1fr)] bg-paper lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       <Cover step={step} />
-      <div className="relative flex min-w-0 flex-col px-5 py-6 sm:px-8 lg:px-16 lg:py-8 max-sm:pb-[max(2rem,env(safe-area-inset-bottom))]">
+      <main className="relative flex min-w-0 flex-col px-5 py-6 sm:px-8 lg:px-16 lg:py-8 max-sm:pb-[max(2rem,env(safe-area-inset-bottom))]">
         <div className="flex items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-3">
             <LogoMark className="h-6 w-6 shrink-0 lg:hidden" />
@@ -860,7 +928,7 @@ export default function StartPage() {
             onClick={leave}
             className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted hover:text-ink"
           >
-            {hadAnswer ? "Back to environments" : "Skip for now"}
+            {hadAnswer ? "Back to app copies" : "Skip for now"}
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" aria-hidden>
               <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.4" />
             </svg>
@@ -893,7 +961,7 @@ export default function StartPage() {
                       {checkoutBusy ? "Opening checkout" : "Continue to checkout"}
                     </Button>
                   ) : (
-                    <LinkButton href="/environments">Open environments</LinkButton>
+                    <LinkButton href="/environments">Open app copies</LinkButton>
                   )
                 ) : (
                   <Button variant="primary" disabled={!canContinue(step, setup.uses)} onClick={forward}>
@@ -917,7 +985,7 @@ export default function StartPage() {
             </div>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

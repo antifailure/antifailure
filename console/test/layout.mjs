@@ -61,12 +61,39 @@ function fail(message) {
 // The origin: the export, and a control plane that answers with the fixture.
 // ---------------------------------------------------------------------------
 
+const organizations = [
+  { id: fixture.session.orgId, name: "Test personal", slug: "test-personal", role: "owner" },
+  { id: "test-team", name: "Test team", slug: "test-team", role: "member" },
+];
+let current = fixture.session.orgId;
+
 function serve() {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://fixture");
     if (url.pathname === "/auth/session") {
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(fixture.session));
+      res.setHeader("cache-control", "no-store");
+      res.end(JSON.stringify({
+        ...fixture.session, orgId: current,
+        organizations: organizations.map((org) => ({ ...org, current: org.id === current })),
+      }));
+      return;
+    }
+    if (url.pathname === "/auth/organization" && req.method === "POST") {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        const { orgId } = JSON.parse(body);
+        res.setHeader("content-type", "application/json");
+        if (req.headers["x-antifailure-csrf"] !== fixture.session.csrfToken ||
+            !organizations.some((org) => org.id === orgId)) {
+          res.statusCode = 403;
+          res.end(JSON.stringify({ error: "Invalid organization choice." }));
+          return;
+        }
+        current = orgId;
+        res.end(JSON.stringify({ orgId, csrfToken: fixture.session.csrfToken }));
+      });
       return;
     }
     if (url.pathname.startsWith("/trpc/")) {
@@ -87,7 +114,7 @@ function serve() {
 
 const MEASURE = `(() => {
   const card = [...document.querySelectorAll("section")].find(
-    (s) => s.querySelector("h2")?.textContent === "Verdicts",
+    (s) => s.querySelector("h2")?.textContent === "Results",
   );
   if (!card || !card.querySelector("table")) return { ready: false };
   const text = card.innerText;
@@ -181,7 +208,7 @@ const MENU_STATE = `(() => {
     closers: [...document.querySelectorAll('button[aria-label="Close the menu"]')].length,
     mainTookFocus,
     overflow: document.body.style.overflow,
-    stops: dialog ? dialog.querySelectorAll("a[href], button").length : 0,
+    stops: dialog ? dialog.querySelectorAll("a[href], button, select").length : 0,
   };
 })()`;
 
@@ -212,6 +239,38 @@ async function openMenu(client, sessionId) {
   await key(client, sessionId, "Enter", "Enter", 13);
   await sleep(150);
   return state(client, sessionId);
+}
+
+async function checkOrganizations(client, sessionId, base) {
+  const send = (method, params) => client.send(method, params, sessionId);
+  async function waitFor(expression) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      await sleep(100);
+      const { result } = await send("Runtime.evaluate", { expression, returnByValue: true });
+      if (result.value === true) return;
+    }
+    throw new Error(`Organization choice at 390px never reached ${expression}`);
+  }
+  current = null;
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  const link = `${base}/runs?run=${fixture.runId}`;
+  await send("Page.navigate", { url: link });
+  await waitFor(`innerWidth === 390 && document.documentElement.scrollWidth === 390 &&
+    document.querySelector("h1")?.textContent === "Choose an organization" &&
+    document.querySelectorAll("main li button").length === 2`);
+  await key(client, sessionId, "Tab", "Tab", 9);
+  await waitFor('document.activeElement === document.querySelector("main li button")');
+  await key(client, sessionId, "Enter", "Enter", 13);
+  await waitFor(`location.href === ${JSON.stringify(link)} && document.body.innerText.includes(${JSON.stringify(fixture.marker)})`);
+  await openMenu(client, sessionId);
+  await key(client, sessionId, "Tab", "Tab", 9);
+  await waitFor(`document.activeElement === document.querySelector("dialog[open] select") &&
+    document.activeElement.getBoundingClientRect().right <= innerWidth &&
+    document.activeElement.getBoundingClientRect().height >= 44`);
+  await key(client, sessionId, "ArrowDown", "ArrowDown", 40);
+  await waitFor(`["/start", "/environments"].includes(location.pathname) && !location.search &&
+    !document.body.innerText.includes(${JSON.stringify(fixture.marker)})`);
+  if (current !== "test-team") fail("The menu did not open the second organization");
 }
 
 async function checkMenu(client, sessionId, base) {
@@ -349,6 +408,7 @@ async function main() {
       else console.log(`layout: ${width} ok, nothing in the verdicts is clipped (document ${m.docWidth}px)`);
     }
     await checkMenu(client, sessionId, base);
+    await checkOrganizations(client, sessionId, base);
   } finally {
     client?.close();
     server.close();

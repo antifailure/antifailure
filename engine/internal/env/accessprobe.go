@@ -76,6 +76,9 @@ func (o *Orchestrator) AccessProbe(ctx context.Context, opts AccessProbeOptions)
 	if err != nil {
 		return nil, err
 	}
+	if provisioned.VisitorOnly() {
+		return nil, provisioned.Reason
+	}
 
 	job := jobDocument{
 		BaseURL:      status.URL,
@@ -93,7 +96,7 @@ func (o *Orchestrator) AccessProbe(ctx context.Context, opts AccessProbeOptions)
 	if err != nil {
 		return nil, err
 	}
-	return decodeExplorationReport(out)
+	return o.explored(ctx, out)
 }
 
 // accessProbeDocs turns the manifest's access fixtures into what the runner

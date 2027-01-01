@@ -10,6 +10,7 @@ import { destructive } from '../explore.ts';
 import { fillForm, settle, turnedDown } from './conditions.ts';
 import { controls, find, judged, pressJudged } from './control.ts';
 import { goTo, look } from './map.ts';
+import { others, partsOfAll, type Spot } from './spots.ts';
 import type { Watched } from './sweep.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
 import { UI_KINDS } from './types.ts';
@@ -61,9 +62,18 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         return out;
       });
       const tour = async () => { for (let step = 0; step < 400 && await pw.evaluate((n) => { const y = n * innerHeight * 0.8; scrollTo(0, y); return y <= document.documentElement.scrollHeight; }, step); step++) await pw.waitForTimeout(120); await pw.evaluate(() => scrollTo(0, 0)); await pw.waitForTimeout(1_200); };
-      await tour(); const usual = new Set(await seen());
-      await pw.emulateMedia({ reducedMotion: 'reduce' }); await goTo(pw, o.state, o.seed); await tour();
-      const now = new Set(await seen()); return [...usual].filter((t) => !now.has(t));
+      const visit = async (reducedMotion: 'reduce' | 'no-preference') => {
+        await pw.emulateMedia({ reducedMotion });
+        if (!await goTo(pw, o.state, o.seed)) throw new Error('the way to the page did not lead there again');
+        await tour(); return new Set(await seen());
+      };
+      await tour(); const usual = await seen(); const less = await visit('reduce');
+      const gone = usual.filter((t) => !less.has(t));
+      if (gone.length === 0) return gone;
+      // A page also changes on its own between two visits, and a slow one is late. The
+      // setting is the reason when the words come back without it and go again with it.
+      const back = await visit('no-preference'); const again = await visit('reduce');
+      return [...new Set(gone)].filter((t) => back.has(t) && !again.has(t));
     });
     if (gone && gone.length > 0) add('lost_under_setting', gone[0]!.slice(0, 60), `With the system set to reduce motion, ${gone.length} ${gone.length === 1 ? 'piece' : 'pieces'} of the page never ${gone.length === 1 ? 'appears' : 'appear'}, starting with "${gone[0]!.slice(0, 60)}". What waits for an animation to be shown has to be shown without it.`, 'Start from the finished state when motion is reduced.', { missing: gone.length, setting: 'reduced motion' });
   });
@@ -120,6 +130,9 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         if (r.secret && r.got !== undefined && r.got.length < r.phrase.length && r.limit > 0 && !r.told) { add('typed_is_changed', r.name, `A password longer than ${r.limit} characters is cut short in "${r.name}" with nothing said. The person believes in a password that was never set.`, 'Take the length limit off, or say it and refuse a longer one.', { limit: r.limit }); return; }
         if (r.secret || r.limit > 0 && r.got === r.phrase.slice(0, r.limit).trim()) continue;
         const letters = (t: string) => t.toLowerCase().replace(/[^a-z]/g, '');
+        // A field for a code writes what is typed in its own way and keeps the beginning. A
+        // shortcut that takes the focus leaves the beginning as it was typed.
+        if (!r.moved && r.got !== undefined && letters(r.phrase).startsWith(letters(r.got)) && !r.phrase.startsWith(r.got)) continue;
         if (r.moved || (r.got !== undefined && letters(r.got) !== letters(r.phrase) && letters(r.got).length > 2)) { add('typing_swallowed', r.name, `"${r.phrase}" typed in "${r.name}" ${r.moved ? 'took the person to another place in the middle of it' : `came out as "${(r.got ?? '').slice(0, 60)}"`}. A shortcut is listening while somebody writes.`, 'Leave single letter shortcuts alone whenever a field or an editable box has the focus.'); return; }
       }
     });
@@ -136,10 +149,12 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
             e.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' })); e.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: '\u306b\u307b' }));
             e.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true, data: '\u306b\u307b', inputType: 'insertCompositionText' }));
           });
-          await pw.waitForTimeout(250); const mid = await text(pw); const asked = sent; const by = pw.url();
+          const empty = () => f.evaluate((e) => ((e as HTMLInputElement).value ?? (e as HTMLElement).innerText) === '', undefined, { timeout: 1_000 }).catch(() => true);
+          // A field that takes no such letters is empty before the Enter.
+          await pw.waitForTimeout(250); const mid = await text(pw); const asked = sent; const by = pw.url(); const refused = await empty();
           await f.evaluate((e) => { e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true })); });
           await pw.waitForTimeout(400); const after = await text(pw);
-          const emptied = await f.evaluate((e) => ((e as HTMLInputElement).value ?? (e as HTMLElement).innerText) === '', undefined, { timeout: 1_000 }).catch(() => true);
+          const emptied = !refused && await empty();
           return before !== '' && by === was && (pw.url() !== by || emptied || (after !== mid && sent > asked)) ? await f.evaluate(nameOf, undefined, { timeout: 1_000 }).catch(() => 'a field') : undefined;
         });
         if (acted) { add('enter_while_composing', acted, `In "${acted}", the Enter that accepts a word in Japanese, Chinese or Korean is taken as the end of the entry, so half written text is sent.`, 'Do nothing on Enter while event.isComposing is true.'); return; }
@@ -149,12 +164,19 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
     // Numbers are not always numbers.
     attempt('a leading nought', async () => {
       const cut = await at(async ({ pw }) => {
-        const f = pw.locator('input[inputmode=numeric], input[autocomplete=one-time-code], input[type=tel], input[autocomplete=postal-code]').filter({ visible: true }).first(); if (await f.count() === 0) return undefined;
+        // A seed, a number of days or an amount is the same without its nought.
+        // What is one is said by the field: its kind, or its name.
+        const all = pw.locator('input[inputmode=numeric], input[autocomplete=one-time-code], input[type=tel], input[autocomplete=postal-code]');
+        const nth = await all.evaluateAll((es) => es.findIndex((e) => {
+          const i = e as HTMLInputElement; const name = i.labels?.[0]?.textContent ?? i.getAttribute('aria-label') ?? i.placeholder;
+          return i.checkVisibility({ visibilityProperty: true }) && (i.type === 'tel' || /one-time-code|postal-code/.test(i.autocomplete) || /code|card|post|zip|phone|mobile|account|passport|\bpin\b|\bid\b|\w number\b/i.test(`${i.name} ${name}`));
+        }));
+        if (nth < 0) return undefined; const f = all.nth(nth);
         const bodies: string[] = []; pw.on('request', (r) => { bodies.push(`${r.url()} ${r.postData() ?? ''}`); });
         await fillForm(pw, o.seed); const said = await text(pw); await f.fill('042917', { timeout: 2_000 }); if (await f.inputValue() !== '042917') return undefined;
         await f.press('Enter'); await settle(pw, 4_000, 300);
-        const got = newLines(said, await text(pw)); const all = bodies.join('\n');
-        const lost = /(?<!0)42917/.test(all) && !/042917/.test(all) || (!/042917/.test(all) && /\b(?:five|5|short|six|6) ?(?:digits?|numbers?)?\b/i.test(got) && /\b(?:five|5|too short)\b/i.test(got));
+        const got = newLines(said, await text(pw)); const sent = bodies.join('\n');
+        const lost = /(?<!0)42917/.test(sent) && !/042917/.test(sent) || (!/042917/.test(sent) && /\b(?:five|5|short|six|6) ?(?:digits?|numbers?)?\b/i.test(got) && /\b(?:five|5|too short)\b/i.test(got));
         return lost ? await f.evaluate(nameOf, undefined, { timeout: 1_000 }).catch(() => 'a field') : undefined;
       });
       if (cut) add('typed_is_changed', cut, `"042917" typed in "${cut}" is sent without its first digit, so everybody whose number begins with a nought is refused.`, 'Keep it as text. It is made of digits and it is not an amount.');
@@ -257,7 +279,7 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
   for (const f of about.forms.slice(0, 3)) {
     // Saved means it is there tomorrow.
     if (f.keeps && !f.secret) attempt('that what was saved stays saved', async () => {
-      const lost = await at(async ({ pw }) => {
+      const once = () => at(async ({ pw }) => {
         const form = pw.locator('form').nth(f.i); const boxes = form.locator('input[type=checkbox], select, input[type=text], input[type=tel], input[type=email], input[type=url], input[type=number], input:not([type]), textarea, input[type=radio]').filter({ visible: true });
         const read = () => boxes.evaluateAll((all) => all.map((e) => { const x = e as HTMLInputElement; return { name: (x.labels?.[0]?.textContent ?? x.name).replace(/\s+/g, ' ').trim().slice(0, 60), v: /^(?:checkbox|radio)$/.test(x.type) ? String(x.checked) : x.value, type: x.type }; }));
         const was = await read(); if (was.length === 0 || was.length > 30) return undefined;
@@ -269,6 +291,9 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         await pw.goto(url, { waitUntil: 'load' }); await settle(pw); const now = await read(); if (now.length !== sent.length) return undefined;
         const back = now.filter((n, i) => n.v !== sent[i]!.v && n.v === was[i]!.v && sent[i]!.v !== was[i]!.v); return back.length > 0 ? { names: back.map((b) => b.name), said: said.split('\n').find(saysSuccess) ?? said } : undefined;
       });
+      // Another check with the same account may save the old values in between. That does
+      // not happen every time, and a form that loses what it was given does.
+      let lost = await once(); for (let more = 2; lost && more > 0; more--) lost = await once();
       if (lost) add('not_kept', lost.names[0]!, `The page says "${lost.said.slice(0, 60)}", and when it is opened again ${lost.names.slice(0, 3).map((n) => `"${n}"`).join(', ')} ${lost.names.length === 1 ? 'is' : 'are'} back as before.`, 'Save what was sent. A box that is not ticked is left out of a form, and missing has to mean no.', { fields: lost.names.length });
     });
 
@@ -356,21 +381,32 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
 
   // Something to press that only a mouse can.
   attempt('what only a mouse can press', async () => {
-    const name = await at(async ({ pw }) => {
-      const n = await pw.evaluate(() => {
-        const CAN = 'a[href], button, input, select, textarea, summary, label, option, [tabindex]:not([tabindex^="-"]), [contenteditable], [role=option], [role=menuitem], [role=tab], [role=gridcell], th, canvas, video';
-        const all = [...document.querySelectorAll<HTMLElement>('body *')].filter((e) => { const s = getComputedStyle(e); return s.cursor === 'pointer' && getComputedStyle(e.parentElement!).cursor !== 'pointer' && e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !e.hasAttribute('tabindex') && !e.closest(CAN) && !e.querySelector(CAN) && !e.closest('[aria-hidden=true], [aria-disabled=true]') && (e.innerText.trim() || e.getAttribute('aria-label')); }).slice(0, 4);
-        all.forEach((e, i) => e.setAttribute('data-af-mouse', String(i))); return all.map((e) => (e.getAttribute('aria-label') ?? e.innerText).replace(/\s+/g, ' ').trim().slice(0, 60));
+    const hits: Spot[] = [];
+    try {
+      await at(async ({ pw }) => {
+        const mark = () => pw.evaluate(() => {
+          const CAN = 'a[href], button, input, select, textarea, summary, label, option, [tabindex]:not([tabindex^="-"]), [contenteditable], [role=option], [role=menuitem], [role=tab], [role=gridcell], th, canvas, video';
+          const all = [...document.querySelectorAll<HTMLElement>('body *')].filter((e) => { const s = getComputedStyle(e); return s.cursor === 'pointer' && getComputedStyle(e.parentElement!).cursor !== 'pointer' && e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !e.hasAttribute('tabindex') && !e.closest(CAN) && !e.querySelector(CAN) && !e.closest('[aria-hidden=true], [aria-disabled=true]') && (e.innerText.trim() || e.getAttribute('aria-label')); });
+          const where = (e: Element) => { const steps: string[] = []; for (let c: Element | null = e; c && c !== document.documentElement && steps.length < 8; c = c.parentElement) { if (c.id) { steps.unshift(`#${c.id}`); break; } const like = [...c.parentElement!.children].filter((x) => x.tagName === c!.tagName); steps.unshift(c.tagName.toLowerCase() + (like.length > 1 ? `:nth-of-type(${like.indexOf(c) + 1})` : '')); } return steps.join(' > '); };
+          document.querySelectorAll('[data-af-mouse]').forEach((e) => e.removeAttribute('data-af-mouse'));
+          return all.map((e, i) => { e.setAttribute('data-af-mouse', String(i)); return { name: (e.getAttribute('aria-label') ?? e.innerText).replace(/\s+/g, ' ').trim().slice(0, 60), where: where(e) }; });
+        });
+        let now = await mark(); const first = now.slice(0, 4); let pressed = false;
+        if (now.length > first.length) missing.push(`Only the first ${first.length} of ${now.length} things on ${o.state.place} that look as if a mouse can press them were pressed.`);
+        for (const x of first) {
+          // What a press changed is no page to try the next one on.
+          if (pressed) { if (!await goTo(pw, o.state, o.seed)) throw new Error('the way to the page did not lead there again'); now = await mark(); pressed = false; }
+          const i = now.findIndex((y) => y.name === x.name && y.where === x.where); if (i < 0) continue;
+          const j = await judged(pw, pw.locator(`[data-af-mouse="${i}"]`)); if (j.harms || destructive(x.name)) continue;
+          await pw.evaluate(() => { const w = window as unknown as { __afMoved: boolean }; w.__afMoved = false; new MutationObserver(() => { w.__afMoved = true; }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true }); });
+          const was = pw.url(); if (!await pressJudged(pw, j, 2_000).catch(() => false)) continue; await pw.waitForTimeout(400);
+          if (pw.url() !== was || await pw.evaluate(() => (window as unknown as { __afMoved?: boolean }).__afMoved !== false)) { hits.push(x); pressed = true; }
+        }
       });
-      for (let i = 0; i < n.length; i++) {
-        const j = await judged(pw, pw.locator(`[data-af-mouse="${i}"]`)); if (j.harms || destructive(n[i]!)) continue;
-        await pw.evaluate(() => { const w = window as unknown as { __afMoved: boolean }; w.__afMoved = false; new MutationObserver(() => { w.__afMoved = true; }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true }); });
-        const was = pw.url(); if (!await pressJudged(pw, j, 2_000).catch(() => false)) continue; await pw.waitForTimeout(400);
-        if (pw.url() !== was || await pw.evaluate(() => (window as unknown as { __afMoved?: boolean }).__afMoved !== false)) return n[i];
-      }
-      return undefined;
-    });
-    if (name) add('mouse_only', name, `"${name}" answers a click and cannot be reached with the keyboard, so nobody without a mouse can use it.`, 'Make it a button, or give it a role, tabindex="0" and the keys that go with it.');
+    } finally {
+      const name = hits[0]?.name;
+      if (name) observations.push({ kind: 'mouse_only', severity: UI_KINDS.mouse_only, url, control: name, confidence: 'high', detail: `"${name}" answers a click and cannot be reached with the keyboard, so nobody without a mouse can use it.${others(hits)}`, fix: 'Make it a button, or give it a role, tabindex="0" and the keys that go with it.', measured: {}, parts: partsOfAll(hits) });
+    }
   });
 
   // A slider under a finger.

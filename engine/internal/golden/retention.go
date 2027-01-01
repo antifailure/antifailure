@@ -3,14 +3,25 @@ package golden
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
+
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
 // Version is one published golden, as retention sees it.
 type Version struct {
-	ID        string
-	CreatedAt time.Time
-	Verified  bool
+	ID          string
+	CreatedAt   time.Time
+	Verified    bool
+	SealUnknown bool
+	// Old says that an earlier version of af made it, so nothing can branch from it.
+	Old bool
+}
+
+// ForRetention keeps uncertainty separate from permission to branch.
+func ForRetention(g provider.GoldenVersion) Version {
+	return Version{ID: g.ID, CreatedAt: g.CreatedAt, Verified: g.Verified, SealUnknown: g.SealUnknown, Old: g.FromOlderAF}
 }
 
 // Decision is what should happen to one version, and why.
@@ -40,6 +51,30 @@ func Sweep(versions []Version, keep int) []Decision {
 	if keep < 1 {
 		keep = 1
 	}
+	// In a shared pool an earlier af may still make copies, so the newest one is not
+	// always one that can be used.
+	current, old := make([]Version, 0, len(versions)), []Version(nil)
+	for _, v := range versions {
+		if v.Old {
+			old = append(old, v)
+		} else {
+			current = append(current, v)
+		}
+	}
+	_, usable := Newest(current)
+	if !usable && len(current) > 0 && len(old) > 0 {
+		// Each kind by itself. An old copy says nothing about a current one that could
+		// not be checked.
+		return append(Sweep(current, keep), Sweep(old, keep)...)
+	}
+	if usable && len(old) > 0 {
+		out := Sweep(current, keep)
+		for _, d := range SweepAll(old) {
+			d.Reason = "an earlier version of af made it, and there is a newer kind of copy to use"
+			out = append(out, d)
+		}
+		return out
+	}
 	sorted := append([]Version(nil), versions...)
 	// Newest first, with the identifier as the tiebreak so that two versions
 	// created in the same second are ordered the same way on every run.
@@ -50,28 +85,19 @@ func Sweep(versions []Version, keep int) []Decision {
 		return sorted[i].ID > sorted[j].ID
 	})
 
-	newestVerified := ""
-	for _, v := range sorted {
-		if v.Verified {
-			newestVerified = v.ID
-			break
-		}
-	}
-
+	haveVerified := false
 	out := make([]Decision, 0, len(sorted))
 	kept := 0
 	for _, v := range sorted {
 		switch {
-		case v.ID == newestVerified:
+		case v.SealUnknown && !haveVerified:
+			out = append(out, Decision{Version: v, Reason: "its seal could not be verified and no newer verified copy exists"})
+		case v.Verified && !haveVerified:
+			haveVerified = true
 			kept++
-			out = append(out, Decision{Version: v, Reason: "it is the newest verified golden, and removing it would leave nothing to branch"})
+			out = append(out, Decision{Version: v, Reason: "it is the newest safe database copy, and removing it would leave nothing to make app copies from"})
 		case !v.Verified:
-			// Never counted against the budget and always collected. A version
-			// that is not verified cannot be branched, so keeping it holds
-			// disk for something no environment can ever use, and counting it
-			// would let it push out a golden that can. A provider never
-			// publishes one, so this only fires on a version that arrived some
-			// other way.
+			// Keep the verified budget independent of unusable versions.
 			out = append(out, Decision{
 				Version: v, Remove: true,
 				Reason: "it is not verified, so nothing can branch from it",
@@ -90,6 +116,36 @@ func Sweep(versions []Version, keep int) []Decision {
 		}
 	}
 	return out
+}
+
+// SweepProject decides about one project's copies in a listing that can hold those of
+// others, which it counts and leaves alone. The database and each datastore, whose
+// versions are named store.version, are swept apart.
+func SweepProject(goldens []provider.GoldenVersion, mine string, keep int, all bool) (decisions []Decision, others int) {
+	var stores []string
+	byStore := map[string][]Version{}
+	for _, g := range goldens {
+		if !g.FromOlderAF && (g.Provenance == "" || g.Provenance != mine) {
+			others++
+			continue
+		}
+		store, _, ok := strings.Cut(g.ID, ".gv_")
+		if !ok {
+			store = ""
+		}
+		if byStore[store] == nil {
+			stores = append(stores, store)
+		}
+		byStore[store] = append(byStore[store], ForRetention(g))
+	}
+	for _, store := range stores {
+		if all {
+			decisions = append(decisions, SweepAll(byStore[store])...)
+		} else {
+			decisions = append(decisions, Sweep(byStore[store], keep)...)
+		}
+	}
+	return decisions, others
 }
 
 // Stale reports whether the newest golden is old enough that branching it is
@@ -167,4 +223,24 @@ func SweepAll(versions []Version) []Decision {
 		})
 	}
 	return out
+}
+
+// LeftByStoppedRuns splits off the goldens that af ci had the version before a change
+// fill, which is what oldSeed names, and removes them whatever the project retains. One
+// of the last day can belong to a run that goes on, so it stays unless everything goes.
+func LeftByStoppedRuns(
+	goldens []provider.GoldenVersion, oldSeed string, now time.Time, all bool,
+) (rest []provider.GoldenVersion, left []Decision) {
+	for _, g := range goldens {
+		if oldSeed == "" || g.Provenance != oldSeed {
+			rest = append(rest, g)
+			continue
+		}
+		d := Decision{Version: ForRetention(g), Reason: "a run of af ci may still use it"}
+		if all || now.Sub(g.CreatedAt) > 24*time.Hour {
+			d.Remove, d.Reason = true, "a run of af ci that was stopped left it"
+		}
+		left = append(left, d)
+	}
+	return rest, left
 }

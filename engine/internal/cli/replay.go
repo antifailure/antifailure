@@ -127,7 +127,7 @@ func newIncidentCommand(e *Env) *cobra.Command {
 		return printReplayValue(e, scenario)
 	}}
 	save.Flags().StringVar(&id, "scenario", "", "Name for the test case. It cannot be changed later")
-	save.Flags().StringVar(&golden, "golden", "", "Verified masked copy (golden) to use (default: the one named in the recording)")
+	save.Flags().StringVar(&golden, "golden", "", "Safe database copy (golden) to use (default: the one named in the recording)")
 	save.Flags().StringVar(&endpoint, "endpoint", "/af-replay", "Path in your app that handles the replay. Your app must turn it on")
 	save.Flags().StringVar(&pointer, "pointer", "", "JSON pointer to the value to check in the agent's result")
 	save.Flags().StringVar(&original, "original", "", "The wrong value, as JSON")
@@ -163,10 +163,10 @@ func renderReplay(e *Env, report *replay.Report) error {
 		return e.Out.JSON(report)
 	}
 	e.Out.Printf("%s  %s\n", report.Verdict, report.Scenario)
-	e.Out.Printf("  Attempt: %s\n  Fidelity: %s\n", report.ID, report.Fidelity)
+	e.Out.Printf("  Attempt: %s\n  How closely it matches: %s\n", report.ID, report.Fidelity)
 	e.Out.Printf("  Baseline reproduced: %t\n  Candidate assertion: %t\n", report.Baseline.Assertion, report.Candidate.Assertion)
-	e.Out.Printf("  Declared database tables unchanged: %t\n", report.DatabaseUnchanged)
-	e.Out.Printf("  Teardown: baseline %t, candidate %t\n", report.Baseline.TornDown, report.Candidate.TornDown)
+	e.Out.Printf("  Listed database tables unchanged: %t\n", report.DatabaseUnchanged)
+	e.Out.Printf("  Cleaned up: baseline %t, candidate %t\n", report.Baseline.TornDown, report.Candidate.TornDown)
 	for _, issue := range report.Issues {
 		e.Out.Printf("  %s\n", e.Out.Wrap(issue, 2))
 	}
@@ -218,7 +218,7 @@ func newReplayCommand(e *Env) *cobra.Command {
 		}
 		return printReplayValue(e, report)
 	}})
-	cmd.AddCommand(&cobra.Command{Use: "recover <attempt>", Short: "Clean up the two environments of an interrupted replay", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd.AddCommand(&cobra.Command{Use: "recover <attempt>", Short: "Clean up the two app copies of an interrupted replay", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		o, err := replayEngine(e)
 		if err != nil {
 			return err

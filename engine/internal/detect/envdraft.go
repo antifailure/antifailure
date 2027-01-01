@@ -62,6 +62,10 @@ func draftEnv(findings []Finding, m *schema.Manifest) ([]schema.EnvVar, []EnvDec
 	var decisions []EnvDecision
 	for _, name := range sortedEnvNames(names) {
 		entry, decision := d.classify(name, names[name])
+		if decision != nil && decision.Class == EnvClassUnknown && localLogin(m.Name, name, names) {
+			entry = &schema.EnvVar{Name: name}
+			decision = newDecision(name, EnvClassGenerated, "generated for the application's local login", names[name])
+		}
 		if entry != nil {
 			entries = append(entries, *entry)
 		}
@@ -127,7 +131,7 @@ func newEnvDraft(m *schema.Manifest) *envDraft {
 		d.urlEnv = m.Database.URLEnv
 		d.sourceEnv = m.Database.SourceURLEnv
 	}
-	if d.urlEnv == "" {
+	if m.HasPostgres() && d.urlEnv == "" {
 		d.urlEnv = "DATABASE_URL"
 	}
 	if m.Egress != nil {
@@ -202,7 +206,7 @@ func (d *envDraft) classify(name, evidence string) (*schema.EnvVar, *EnvDecision
 	}
 	if isBrowserPublicName(name) {
 		return nil, newDecision(name, EnvClassUnset,
-			"a public setting the application reads; set it in the manifest if the environment needs one", evidence)
+			"a public setting the application reads; set it in antifailure.yaml if the app copy needs one", evidence)
 	}
 	return nil, newDecision(name, EnvClassUnknown,
 		fmt.Sprintf("read by %s; its purpose is unknown, so nothing was set", evidence), evidence)
@@ -219,11 +223,11 @@ func (d *envDraft) supabaseName(name, evidence string) (*schema.EnvVar, *EnvDeci
 	if d.provided[name] {
 		optional := false
 		return &schema.EnvVar{Name: name, Required: &optional},
-			newDecision(name, EnvClassProvided, "supplied by the environment's own Supabase branch", evidence), true
+			newDecision(name, EnvClassProvided, "supplied by the app copy's own Supabase branch", evidence), true
 	}
 	if d.removed[name] {
 		return nil, newDecision(name, EnvClassUnset,
-			"the provider removes it because an environment has no value to give it", evidence), true
+			"the provider removes it because an app copy has no value to give it", evidence), true
 	}
 	return nil, nil, false
 }
@@ -234,12 +238,12 @@ func (d *envDraft) supabaseName(name, evidence string) (*schema.EnvVar, *EnvDeci
 func (d *envDraft) derivedName(name, evidence string) (*schema.EnvVar, *EnvDecision, bool) {
 	if name == "CRON_SECRET" && d.hasCron {
 		return &schema.EnvVar{Name: name},
-			newDecision(name, EnvClassDerived, "made by the environment for the platform's cron calls", evidence), true
+			newDecision(name, EnvClassDerived, "made by the app copy for the platform's cron calls", evidence), true
 	}
 	if provider, ok := d.derived[name]; ok {
 		return &schema.EnvVar{Name: name},
 			newDecision(name, EnvClassDerived,
-				fmt.Sprintf("made by the environment, which signs the %s webhook with it", provider), evidence), true
+				fmt.Sprintf("made by the app copy, which signs the %s webhook with it", provider), evidence), true
 	}
 	return nil, nil, false
 }
@@ -273,16 +277,42 @@ func (d *envDraft) sandboxOrThirdParty(name, evidence string) (*schema.EnvVar, *
 // what the environment does with calls to that party. The mode is the one the
 // draft gives the party's host, or blocked when the draft gives it no rule.
 func (d *envDraft) unsetCredentialWhy(label string, tp *ThirdParty) string {
-	mode := string(schema.ModeBlock)
+	mode := schema.ModeBlock
 	if tp != nil {
 		for _, host := range tp.Hosts {
 			if rule, ok := d.ruleFor(host); ok {
-				mode = string(rule.Mode)
+				mode = rule.Mode
 				break
 			}
 		}
 	}
-	return fmt.Sprintf("%s credential: environment calls to it are %s, so the application gets no key", label, mode)
+	return fmt.Sprintf("%s credential: app copy calls to it are %s, so the application gets no key", label, callsAre(mode))
+}
+
+// callsAre finishes the sentence "environment calls to it are ..." for a mode.
+//
+// The mode's own name used to go there, which read "are block", "are mock" and
+// "are allow": the word a manifest spells a rule with is not the words a person
+// uses for what happens to a request. The words are af net explain's (modeVerb
+// in internal/cli/net.go), so the two commands never describe one rule two ways.
+func callsAre(mode schema.Mode) string {
+	switch mode {
+	case schema.ModeBlock:
+		return "blocked"
+	case schema.ModeAllow:
+		return "allowed through"
+	case schema.ModeCapture:
+		return "captured into the inbox"
+	case schema.ModeMock:
+		return "answered from a mock"
+	case schema.ModeEmulate:
+		return "answered by an emulator inside the app copy"
+	case schema.ModeSandbox:
+		return "sent to the provider's sandbox"
+	case schema.ModeSynth:
+		return "answered by a model"
+	}
+	return "handled as " + string(mode)
 }
 
 func (d *envDraft) ruleFor(host string) (schema.EgressRule, bool) {
@@ -304,11 +334,11 @@ func (d *envDraft) adminOrGenerated(name, evidence string) (*schema.EnvVar, *Env
 	if adminEmailNames[name] {
 		if d.admin == "" {
 			return nil, newDecision(name, EnvClassUnset,
-				"the application lets one address into its admin pages, and no admin persona was drafted, so nothing was set", evidence), true
+				"the application lets one address into its admin pages, and no admin test user was drafted, so nothing was set", evidence), true
 		}
 		return &schema.EnvVar{Name: name, Value: d.admin},
 			newDecision(name, EnvClassValue,
-				"the application lets only this address into its admin pages, and this is the admin persona's address", evidence), true
+				"the application lets only this address into its admin pages, and this is the admin test user's address", evidence), true
 	}
 	if secrets.Synthesizable(name) {
 		return &schema.EnvVar{Name: name},
@@ -403,4 +433,23 @@ func isVendorCredentialName(name, first string) bool {
 		}
 	}
 	return false
+}
+
+// Only the application's own local authentication module can establish
+// this group. Never infer a login from a password name alone.
+func localLogin(project, name string, names map[string]string) bool {
+	prefix := strings.ToUpper(strings.ReplaceAll(project, "-", "_")) + "_"
+	file := names[name]
+	if !strings.Contains("/"+file, "/auth/local/") || !secrets.Synthesizable(prefix+"SECRET") {
+		return false
+	}
+	member := false
+	for _, suffix := range []string{"USERNAME", "PASSWORD", "SECRET_KEY"} {
+		key := prefix + suffix
+		if names[key] != file {
+			return false
+		}
+		member = member || key == name
+	}
+	return member
 }

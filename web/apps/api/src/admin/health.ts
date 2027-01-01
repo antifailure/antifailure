@@ -18,6 +18,7 @@
 // for the installation. That seam is why there is no second copy of these
 // queries for the per-organization console.
 
+import { GIVEN_UP_SHOWN_MS } from '../github/redeliver.ts'
 import { sql } from 'drizzle-orm'
 import type { Db } from '@antifailure/db'
 
@@ -89,18 +90,18 @@ export async function leakedEnvironments(db: Db, now: Date): Promise<Check> {
   const n = Number(rows[0]?.n ?? 0)
   return {
     id: 'leaked-environments',
-    title: 'Environments past their expiry',
+    title: 'App copies that should be gone',
     verdict: verdictFor(n, 1, 10),
     value: n,
-    unit: n === 1 ? 'environment' : 'environments',
+    unit: n === 1 ? 'app copy' : 'app copies',
     detail:
       n === 0
-        ? 'Every environment that has an expiry is inside it.'
-        : `${n} ${n === 1 ? 'environment is' : 'environments are'} past the lifetime they were created with and have not been torn down. Each one is still holding a database branch, a network and its containers.`,
+        ? 'No app copy has outlived its time limit.'
+        : `${n} ${n === 1 ? 'app copy is' : 'app copies are'} past their time limit and still not deleted. Each one still uses a copy of the database, a network and its containers.`,
     remedy:
       n === 0
         ? null
-        : 'Check that the reaper is running on the runtime holding these. Tearing one down from here records a request; it does not reach the containers by itself.',
+        : 'Check that cleanup is running on the machine that holds them. Deleting one here only records a request. It does not reach the containers by itself.',
   }
 }
 
@@ -139,7 +140,7 @@ export async function teardownBacklog(db: Db, now: Date): Promise<Check[]> {
   return [
     {
       id: 'teardown-waiting',
-      title: 'Teardowns waiting for a runtime to confirm',
+      title: 'Cleanups waiting to be confirmed',
       // The count alone is not the signal. One request made a second ago and
       // one made yesterday are the same number and completely different
       // situations, so the age decides the verdict and the count is the value.
@@ -149,18 +150,18 @@ export async function teardownBacklog(db: Db, now: Date): Promise<Check[]> {
       unit: waiting === 1 ? 'request' : 'requests',
       detail:
         waiting === 0
-          ? 'Nothing is waiting. Every teardown asked for has been confirmed or abandoned.'
+          ? 'Nothing is waiting. Every cleanup was confirmed, or ran out of attempts.'
           : waitedMs >= TEARDOWN_STUCK_MS
-            ? `The oldest has been waiting ${Math.floor(waitedMs / 60000)} minutes. The sweeper leases for minutes and retries, so this has survived many passes and is not waiting, it is failing.`
-            : 'Asked for recently. A request is confirmed when the runtime says the environment is gone.',
+            ? `The oldest has been waiting ${Math.floor(waitedMs / 60000)} minutes. It was tried many times in that time, so it is failing.`
+            : 'Asked for recently. A request is confirmed when the machine that ran the app copy says it is gone.',
       remedy:
         waiting > 0 && waitedMs >= TEARDOWN_STUCK_MS
-          ? 'Open the teardown ledger and read last_error on the oldest rows. A request with no workflow run and no env id has nothing to reach.'
+          ? 'Open the cleanup list and read the last error of the oldest rows. A request with no GitHub workflow run and no app copy name has nothing to reach.'
           : null,
     },
     {
       id: 'teardown-abandoned',
-      title: 'Teardowns abandoned after every attempt failed',
+      title: 'Cleanups that ran out of attempts',
       // Any abandoned row is a failure by definition: the queue gave up, and
       // nothing else will try. There is no tolerable quantity of these, so the
       // degraded threshold is one.
@@ -169,12 +170,12 @@ export async function teardownBacklog(db: Db, now: Date): Promise<Check[]> {
       unit: abandoned === 1 ? 'request' : 'requests',
       detail:
         abandoned === 0
-          ? 'No teardown has run out of attempts.'
-          : `${abandoned} ${abandoned === 1 ? 'request' : 'requests'} ran out of attempts. Nothing will try again, and the environment each one names is still running as far as this control plane knows.`,
+          ? 'No cleanup has run out of attempts.'
+          : `${abandoned} ${abandoned === 1 ? 'request' : 'requests'} ran out of attempts. Nothing will try again, and as far as this site knows, each app copy is still running.`,
       remedy:
         abandoned === 0
           ? null
-          : 'Each of these is a possible leak. Confirm on the runtime whether the environment is actually gone, then tear it down by hand if it is not.',
+          : 'Look on the machine that ran it whether the app copy is gone. If it is not, delete it by hand.',
     },
   ]
 }
@@ -203,7 +204,7 @@ export async function ingestionLag(db: Db): Promise<Check> {
       verdict: 'ok',
       value: 0,
       unit: 'seconds',
-      detail: 'No events have been ingested yet, so there is no delay to measure.',
+      detail: 'No events have arrived yet, so there is no delay to measure.',
       remedy: null,
     }
   }
@@ -224,49 +225,119 @@ export async function ingestionLag(db: Db): Promise<Check> {
     unit: 'seconds',
     detail:
       lagMs < 0
-        ? `The newest event says it happened ${Math.abs(seconds)} seconds after it arrived. An engine's clock is ahead of this one, and every run view orders by a time that is wrong.`
+        ? `The newest event says it happened ${Math.abs(seconds)} seconds after it arrived. The clock on the sending machine is ahead of this one, so runs are listed in the wrong order.`
         : `The newest event took ${seconds} seconds to arrive. Above ${INGEST_LAG_DEGRADED_MS / 60000} minutes means events are landing for work that finished long ago.`,
     remedy:
       lagMs < 0
-        ? 'Check the clock on the engine that sent it. Ordering by occurred_at is wrong until it is fixed.'
+        ? 'Check the clock on the machine that sent it. The order stays wrong until it is fixed.'
         : lagMs >= INGEST_LAG_DEGRADED_MS
-          ? 'Check the engines for a backed up event buffer, and this control plane for ingestion rate limiting.'
+          ? 'Check whether the sending machines have events waiting, and whether this site is refusing events because too many arrive.'
           : null,
   }
 }
 
+/** How old the last finished pass may be before nothing is known. It runs every
+ *  minute, so this is fifteen missed in a row. */
+const REDELIVERY_SILENT_MS = 15 * 60 * 1000
+
 /**
- * Webhook deliveries that arrived and were never handled.
+ * GitHub deliveries that failed and are not handled.
  *
- * A delivery with no handled_at is one this control plane accepted and did not
- * finish, which is how a pull request ends up with no check and no explanation.
- * GitHub will not send it again: the delivery was answered.
+ * GitHub does not send a failed delivery again by itself. github/redeliver.ts
+ * reads GitHub's own log of failures and asks for them, so the rows it keeps
+ * are the count that matters: a delivery that failed cleanly leaves nothing in
+ * our ledger, and one that never reached us leaves nothing here at all.
+ *
+ * Three different answers, because a reader does three different things. Waiting
+ * mends itself. Given up on is a check somebody never got. And when no pass has
+ * finished lately the number is only what was known then, which must not read as
+ * nothing being wrong.
  */
 export async function unhandledDeliveries(db: Db, now: Date): Promise<Check> {
-  // A window rather than all time. A delivery received two seconds ago and not
-  // yet handled is a request in flight, and counting it would make the row
-  // flicker red under ordinary load.
-  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-  const rows = await db.execute<{ n: string }>(sql`
-    SELECT count(*) AS n FROM github_deliveries
-    WHERE handled_at IS NULL
-      AND received_at < ${new Date(now.getTime() - 5 * 60 * 1000).toISOString()}::timestamptz
-      AND received_at >= ${since.toISOString()}::timestamptz`)
-  const n = Number(rows[0]?.n ?? 0)
+  const ago = (ms: number): string => new Date(now.getTime() - ms).toISOString()
+  const rows = await db.execute<{
+    waiting: number; given_up: number; abandoned: number
+    any_delivery: boolean; finished_at: Date | string | null; asking: string; counted: number; kinds: string | null
+  }>(sql`
+    SELECT
+      -- One that was found a moment ago and is about to be asked for is in
+      -- flight, and counting it would make the row flicker under ordinary load.
+      (SELECT count(*) FROM github_redeliveries
+        WHERE state = 'waiting' AND first_failed_at < ${ago(5 * 60 * 1000)}::timestamptz)::int AS waiting,
+      (SELECT count(*) FROM github_redeliveries
+        WHERE state = 'given_up' AND settled_at >= ${ago(GIVEN_UP_SHOWN_MS)}::timestamptz)::int AS given_up,
+      -- Taken and never finished, and not known to have failed either.
+      (SELECT count(*) FROM github_deliveries d
+        WHERE d.handled_at IS NULL
+          AND d.received_at < ${ago(5 * 60 * 1000)}::timestamptz
+          AND d.received_at >= ${ago(24 * 60 * 60 * 1000)}::timestamptz
+          AND NOT EXISTS (SELECT 1 FROM github_redeliveries r WHERE r.delivery_id = d.delivery_id))::int AS abandoned,
+      -- An installation with no GitHub App receives none and asks for none.
+      EXISTS (SELECT 1 FROM github_deliveries) AS any_delivery,
+      (SELECT last_finished_at FROM github_redelivery_sweep) AS finished_at,
+      coalesce((SELECT asking FROM github_redelivery_sweep), 'new') AS asking,
+      -- Of those waiting, the ones GitHub is not asked for.
+      (SELECT count(*) FROM github_redeliveries r, github_redelivery_sweep s
+        WHERE r.state = 'waiting' AND r.first_failed_at < ${ago(5 * 60 * 1000)}::timestamptz
+          AND (s.asking = 'none' OR (s.asking = 'new' AND r.first_failed_at < s.asks_from)))::int AS counted,
+      -- GitHub's own names for its events, so the number can be judged.
+      (SELECT string_agg(n || ' ' || event, ', ' ORDER BY n DESC, event) FROM (
+         SELECT event, count(*) AS n FROM github_redeliveries
+         WHERE state = 'waiting' AND first_failed_at < ${ago(5 * 60 * 1000)}::timestamptz
+         GROUP BY event) k) AS kinds`)
+  const row = rows[0]!
+  const lost = Number(row.given_up)
+  const pending = Number(row.waiting) + Number(row.abandoned)
+  const counted = Number(row.counted)
+  const n = lost + pending
+  const silent =
+    row.any_delivery &&
+    (row.finished_at === null || now.getTime() - new Date(row.finished_at).getTime() > REDELIVERY_SILENT_MS)
+
+  const said: string[] = []
+  if (lost > 0) {
+    said.push(
+      `${lost} ${lost === 1 ? 'delivery was' : 'deliveries were'} given up on in the last seven days: ` +
+        'GitHub does not send them any more, and none was handled.',
+    )
+  }
+  if (pending > 0) {
+    said.push(`${pending} ${pending === 1 ? 'delivery' : 'deliveries'} failed and ${pending === 1 ? 'is' : 'are'} not handled yet` + (row.kinds ? ` (${row.kinds}).` : '.'))
+    if (counted > 0) {
+      said.push(
+        `${counted} of them ${counted === 1 ? 'is' : 'are'} only counted, because ` +
+          (row.asking === 'none'
+            ? 'AF_GITHUB_REDELIVER is 0.'
+            : `${counted === 1 ? 'it' : 'they'} failed before this control plane began to ask GitHub for failed deliveries.`),
+      )
+    }
+  }
+  if (silent) {
+    said.push(
+      'Whether anything else failed is not known: ' +
+        (row.finished_at === null
+          ? 'GitHub has never been asked for its list of failed deliveries.'
+          : `GitHub was last asked for its list of failed deliveries at ${new Date(row.finished_at).toISOString()}.`),
+    )
+  }
   return {
     id: 'unhandled-deliveries',
-    title: 'GitHub deliveries accepted and never handled',
-    verdict: n === 0 ? 'ok' : n < 5 ? 'degraded' : 'failing',
+    title: 'GitHub deliveries that failed',
+    verdict: lost > 0 || pending >= 5 ? 'failing' : pending > 0 || silent ? 'degraded' : 'ok',
     value: n,
     unit: n === 1 ? 'delivery' : 'deliveries',
-    detail:
-      n === 0
-        ? 'Every delivery in the last day that is older than five minutes was handled.'
-        : `${n} ${n === 1 ? 'delivery' : 'deliveries'} in the last day ${n === 1 ? 'was' : 'were'} accepted and never finished. GitHub will not send ${n === 1 ? 'it' : 'them'} again, because the delivery was answered.`,
+    detail: said.join(' ') || 'No GitHub delivery is waiting to be handled, and none was lost in the last seven days.',
     remedy:
-      n === 0
-        ? null
-        : 'Open the delivery ledger, filter to unhandled, and read the event and action. Each one is a pull request that silently got no check.',
+      lost > 0
+        ? 'Read event, action, last_status and reason in github_redeliveries where state is given_up. Each pull request event there is a check somebody did not get: push a commit or press Re-run on it.'
+        : counted > 0
+          ? 'Look at the number and the kinds. Setting AF_GITHUB_REDELIVER=1 asks GitHub for each of them again, the oldest first, at most three a minute for one installation. GitHub keeps them for three days.' +
+            (row.asking === 'none' ? ' Unset, it asks only for what failed since this control plane began to ask.' : '')
+        : pending > 0
+          ? 'Nothing to do yet: each one is asked for again, up to six times. If the number does not go down, read the failing handler in the logs.'
+          : silent
+            ? 'Look in the logs for "github redelivery sweep". A GitHub App whose ID or private key is wrong cannot be asked for its deliveries.'
+            : null,
   }
 }
 
@@ -297,7 +368,7 @@ export async function stalledGenerations(db: Db, now: Date): Promise<Check> {
     remedy:
       n === 0
         ? null
-        : 'Open pull request generations and read the detail on each. A generation with no workflow run never dispatched; one with a run is waiting on the customer CI.',
+        : 'Open the pull request checks and read the detail of each. One with no GitHub workflow run never started. One with a run is waiting for the CI of the customer.',
   }
 }
 

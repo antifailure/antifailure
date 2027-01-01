@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +39,9 @@ type GoldenJSON struct {
 	// an operator reading it wants to see that two rows differ.
 	Provenance string `json:"provenance,omitempty"`
 	Mine       bool   `json:"mine"`
+	// FromOlderAF says that an earlier version of af made it for this project, so it
+	// can hold names and is not used any more.
+	FromOlderAF bool `json:"made_by_an_older_af,omitempty"`
 	// CopiedUnchanged is how many columns masking left exactly as production
 	// had them because no rule covered them, read from the attestation, and
 	// Unruled names them. Absent when the attestation predates the count,
@@ -53,28 +58,36 @@ type GoldenJSON struct {
 
 // RefreshJSON is the result of a refresh.
 type RefreshJSON struct {
-	Version     string      `json:"version"`
-	Verified    bool        `json:"verified"`
-	Tables      int         `json:"tables_masked"`
-	Rows        int64       `json:"rows_masked"`
-	Duration    string      `json:"duration"`
-	Verify      VerifyJSON  `json:"verification"`
+	Version  string `json:"version"`
+	Verified bool   `json:"verified"`
+	Tables   int    `json:"tables_masked"`
+	Rows     int64  `json:"rows_masked"`
+	Duration string `json:"duration"`
+	// Verify is what the scan found. It is left out when no scan came to its end,
+	// because an empty one reads as a clean copy.
+	Verify      *VerifyJSON `json:"verification,omitempty"`
 	Attestation interface{} `json:"attestation,omitempty"`
-	// Phases is where the time went, one entry per stage of the refresh.
-	Phases []phasetime.Timing `json:"phases,omitempty"`
+
+	PublishError string             `json:"publish_error,omitempty"`
+	Phases       []phasetime.Timing `json:"phases,omitempty"`
+	// Error is why the refresh failed. A copy that the scan refused has its reasons
+	// in verification.
+	Error *ErrorJSON `json:"error,omitempty"`
 }
 
 func newGoldenCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "golden",
-		Short: "Manage the masked copies of your production database",
+		Short: "Manage the copies of your production database",
 		Long: strings.TrimSpace(`
-A golden is a masked copy of your production database. Each environment gets
-its own database, branched from a golden.
+A safe database copy is a copy of your production database with personal details
+replaced. Each app copy gets its own database, branched from a safe database
+copy.
 
-'af golden refresh' copies production, masks the data, then scans a sample for
-personal data. If the scan finds any, the copy is not published and no
-environment can use it.`),
+'af golden refresh' copies production, replaces personal details, then scans a
+sample for personal data. If the scan finds any, the copy is not published and no
+app copy can use it.
+`),
 	}
 	cmd.AddCommand(newGoldenRefreshCommand(env))
 	cmd.AddCommand(newGoldenListCommand(env))
@@ -85,28 +98,25 @@ environment can use it.`),
 }
 
 func newGoldenRefreshCommand(env *Env) *cobra.Command {
+	var asJSON bool
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "refresh",
-		Short: "Copy production, mask it, check it and publish the masked copy",
+		Short: "Copy production, replace personal details, scan it and publish the copy",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if asJSON {
+				env.Out.Format = FormatJSON
+			}
 			o, err := orchestrator(env, branch, false)
 			if err != nil {
 				return err
 			}
-			env.Out.Section("Refreshing the golden")
+			env.Out.Section("Refreshing the database copy")
 			res, refreshErr := o.RefreshGolden(cmd.Context())
 
 			if env.Out.Format == FormatJSON && res != nil {
-				doc := RefreshJSON{
-					Version: res.Version, Verified: res.Verified,
-					Tables: res.Tables, Rows: res.Rows,
-					Duration: res.Duration.Round(time.Second).String(),
-					Verify:   verifyJSON(res.Report),
-					Phases:   res.Phases,
-				}
-				if err := env.Out.JSON(doc); err != nil {
+				if err := env.Out.JSON(refreshJSON(env, res, refreshErr)); err != nil {
 					return err
 				}
 				if refreshErr != nil {
@@ -132,25 +142,54 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 
 			env.Out.Println("")
 			env.Out.Status(SymbolOK, res.Version,
-				fmt.Sprintf("%d rows across %d tables masked in %s",
+				fmt.Sprintf("replaced personal details in %d rows across %d tables in %s",
 					res.Rows, res.Tables, res.Duration.Round(time.Second)))
-			env.Out.Printf("  Verified %d columns across %d tables, %d rows sampled.\n",
-				res.Report.Columns, res.Report.Tables, res.Report.RowsSampled)
-			printVerifyCoverage(env, res.Report)
+			printScan(env, res.Report, "verified")
 			renderPhases(env, res.Phases)
-			env.Out.Hint("Bring an environment up from it with", "af up")
+			env.Out.Hint("Start an app copy from it with", "af up")
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the refresh result as JSON")
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
 	return cmd
+}
+
+// refreshJSON is the document of a refresh, also of one that failed.
+func refreshJSON(e *Env, res *envpkg.GoldenResult, err error) RefreshJSON {
+	doc := RefreshJSON{
+		Version: res.Version, Verified: res.Verified,
+		Tables: res.Tables, Rows: res.Rows,
+		Duration: res.Duration.Round(time.Second).String(),
+		Phases:   res.Phases,
+
+		PublishError: reasonCleaner(e)(res.PublishError),
+	}
+	if !res.Report.FinishedAt.IsZero() || !res.Report.Clean() {
+		scan := verifyJSON(res.Report)
+		doc.Verify = &scan
+	}
+	if err != nil && res.Report.Clean() {
+		doc.Error = errorIn(e, err)
+	}
+	return doc
+}
+
+func goldenScanState(env *Env, verified bool, rep verify.Report) string {
+	if !verified {
+		return env.Out.S(StyleBad, "unverified")
+	}
+	if rep.Scanner != "" && rep.NothingToScan() != "" {
+		return "nothing to scan"
+	}
+	return env.Out.S(StyleGood, "verified")
 }
 
 func newGoldenListCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List the masked copies that exist",
+		Short: "List the database copies that exist, and if each one passed the scan",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -178,6 +217,7 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 						CreatedAt: g.CreatedAt.UTC().Format(time.RFC3339),
 						SizeBytes: g.SizeBytes, RulesHash: g.RulesHash,
 						Provenance: g.Provenance, Mine: g.Provenance == mine,
+						FromOlderAF: g.FromOlderAF,
 					}
 					if att, ok := verify.ParseAttestation(g.Attestation); ok && att.Report.CoverageRecorded() {
 						doc.CoverageRecorded = true
@@ -189,16 +229,14 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 				return env.Out.JSON(docs)
 			}
 			if len(goldens) == 0 {
-				env.Out.Empty("No goldens yet. A golden is the masked copy every branch is made from.",
+				env.Out.Empty("No database copies yet.",
 					"Make one with", "af golden refresh")
 				return nil
 			}
 			rows := make([][]string, 0, len(goldens))
 			for _, g := range goldens {
-				state := env.Out.S(StyleBad, "unverified")
-				if g.Verified {
-					state = env.Out.S(StyleGood, "verified")
-				}
+				att, _ := verify.ParseAttestation(g.Attestation)
+				state := goldenScanState(env, g.Verified, att.Report)
 				// An empty rules hash is said rather than left blank. A blank
 				// cell under a heading reads as zero or as none, and this is
 				// neither: it is a golden made before the hash was recorded,
@@ -221,18 +259,20 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 				// cannot happen anyway, because an identity always carries at
 				// least the manifest name and the major version.
 				owner := env.Out.S(StyleWarn, "another project")
-				switch g.Provenance {
-				case mine:
+				switch {
+				case g.Provenance == mine:
 					owner = env.Out.S(StyleGood, "this project")
-				case "":
+				case g.Provenance == "":
 					owner = env.Out.S(StyleWarn, "not recorded")
+				case g.FromOlderAF:
+					owner = env.Out.S(StyleWarn, "this project, from an older af")
 				}
 				// How many columns hold exactly what production held, beside
 				// the word verified. A verified golden with 145 of them is a
 				// different thing from one with none, and the listing said
 				// verified about both.
 				unruled := "not recorded"
-				if att, ok := verify.ParseAttestation(g.Attestation); ok && att.Report.CoverageRecorded() {
+				if att.Report.CoverageRecorded() {
 					unruled = fmt.Sprintf("%d", len(att.Report.Unruled))
 				}
 				rows = append(rows, []string{
@@ -244,8 +284,8 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 				Col("VERSION"), Col("STATE"), Num("NO RULE"), Col("CREATED"), Num("SIZE"),
 				Flex("RULES"), Flex("FOR"),
 			}, rows)
-			env.Out.Note(StyleDim, "NO RULE is the number of columns copied unchanged with no "+
-				"masking rule, from the golden's own attestation.")
+			env.Out.Note(StyleDim, "NO RULE is the number of columns copied unchanged, with no "+
+				"rule to replace them. It comes from the copy's own scan report.")
 
 			// What this project publishes, and when it refreshes next. Both
 			// are configuration that used to be invisible: a store nobody can
@@ -304,7 +344,11 @@ type GoldenGCJSON struct {
 	Kept          int      `json:"kept"`
 	Refused       []string `json:"refused"`
 	OtherProjects int      `json:"other_projects"`
-	Proceed       string   `json:"proceed,omitempty"`
+	// RemovedVersions names what went. NotLookedAt names the datastores that did not
+	// answer, so nothing is known about their copies.
+	RemovedVersions []string `json:"removed_versions,omitempty"`
+	NotLookedAt     []string `json:"not_looked_at,omitempty"`
+	Proceed         string   `json:"proceed,omitempty"`
 }
 
 // GoldenUseJSON is one entry in the in_use array.
@@ -338,33 +382,16 @@ func planGoldenGC(
 	// enforced was a count across all of them. The same shared pool
 	// that let `af up` branch somebody else's golden let this delete
 	// it. Left alone is counted so the outcome is not silent.
-	skipped := 0
-	versions := make([]golden.Version, 0, len(goldens))
-	for _, g := range goldens {
-		if g.Provenance != mine {
-			skipped++
-			continue
-		}
-		versions = append(versions, golden.Version{
-			ID: g.ID, CreatedAt: g.CreatedAt, Verified: g.Verified,
-		})
-	}
-
-	var decisions []golden.Decision
-	if all {
-		decisions = golden.SweepAll(versions)
-	} else {
-		decisions = golden.Sweep(versions, keep)
-	}
+	decisions, skipped := golden.SweepProject(goldens, mine, keep, all)
 
 	// Filter inUse to only this project's versions. The Docker provider
 	// keeps every project's goldens and environments on one daemon, so
 	// the provider's Inventory lists other projects' environments too.
 	// An environment of ANOTHER project must never make `--all --yes`
 	// refuse, and must never be removed by --with-environments.
-	ourVersions := make(map[string]struct{}, len(versions))
-	for _, v := range versions {
-		ourVersions[v.ID] = struct{}{}
+	ourVersions := make(map[string]struct{}, len(decisions))
+	for _, d := range decisions {
+		ourVersions[d.Version.ID] = struct{}{}
 	}
 	projectInUse := make([]envpkg.GoldenUse, 0, len(inUse))
 	for _, iu := range inUse {
@@ -383,8 +410,9 @@ func planGoldenGC(
 // goldenSweep is what af golden gc decided, before anything is destroyed.
 type goldenSweep struct {
 	decisions   []golden.Decision
-	keep        int                // number to keep (0 when --all)
-	source      string             // where keep came from ("--all" or "database.golden.retain")
+	keep        int    // number to keep (0 when --all)
+	source      string // where keep came from ("--all" or "database.golden.retain")
+	unseen      *envpkg.UnseenStores
 	skipped     int                // other projects' versions, left alone
 	all         bool               // whether --all was passed
 	inUse       []envpkg.GoldenUse // goldens still used by environments (this project only)
@@ -400,25 +428,30 @@ func newGoldenGCCommand(env *Env) *cobra.Command {
 	var withEnvironments bool
 	cmd := &cobra.Command{
 		Use:   "gc",
-		Short: "Remove old masked copies. Lists them unless you add --yes",
+		Short: "Remove old database copies. Lists them unless you add --yes",
 		Long: strings.TrimSpace(`
-Lists which masked copies would be removed and which would stay. Without --yes
-it removes nothing. Every branch of this project on this machine shares these
-copies, so read the list first.
+Lists which database copies would be removed and which would stay. Without
+--yes it removes nothing. Every branch of this project on this machine shares
+these copies, so read the list first.
 
-It keeps the newest ones, as many as database.golden.retain says. --keep
-changes that number for one run. It never removes the newest verified copy, or a
-copy that an environment or a saved replay test case is using.
+It keeps the newest ones, as many as database.golden.retain says. --keep changes
+that number for one run. It never removes the newest verified copy, or a copy
+that an app copy or a saved replay test case is using. A copy that an earlier
+version of af made goes as soon as there is a newer kind to use.
+
+The copies of the databases under datastores are counted apart, and listed with
+the name of the datastore in front.
 
 --all removes every copy of this project, including the newest verified one, and
-ignores the number to keep. If an environment still uses a copy, --all --yes
-stops and removes nothing. Add --with-environments to delete those environments'
-databases too. Their containers stay, so run 'af down' for them.`),
+ignores the number to keep. If an app copy still uses one, --all --yes stops
+and removes nothing. Add --with-environments to delete those app copies'
+databases too. Their containers stay, so run 'af down' for them.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Usage error: --all and --keep are mutually exclusive
 			if all && cmd.Flags().Changed("keep") {
-				return &usageError{err: fmt.Errorf("af golden gc: --all removes every golden, so --keep has nothing to count; drop one of them")}
+				return &usageError{err: fmt.Errorf("af golden gc: --all removes every database copy, so --keep has nothing to count. Use only one of them")}
 			}
 			// Usage error: --with-environments only applies with --all
 			if withEnvironments && !all {
@@ -439,8 +472,9 @@ databases too. Their containers stay, so run 'af down' for them.`),
 				effective, source = policy.Retain, "database.golden.retain"
 			}
 
-			goldens, err := o.Goldens(cmd.Context())
-			if err != nil {
+			goldens, err := o.GoldensToSweep(cmd.Context())
+			var unseen *envpkg.UnseenStores
+			if err != nil && !errors.As(err, &unseen) {
 				return err
 			}
 			mine, err := o.GoldenIdentity()
@@ -457,12 +491,15 @@ databases too. Their containers stay, so run 'af down' for them.`),
 				inUse = inUseResult
 			}
 
+			goldens, left := golden.LeftByStoppedRuns(goldens, policy.OldSeed, env.Clock.Now(), all)
 			plan := planGoldenGC(goldens, mine, all, effective, inUse)
+			plan.decisions = append(plan.decisions, left...)
 
 			return runGoldenGC(cmd.Context(), env, goldenSweep{
 				decisions:   plan.decisions,
 				keep:        effective,
 				source:      source,
+				unseen:      unseen,
 				skipped:     plan.skipped,
 				all:         all,
 				inUse:       plan.projectInUse,
@@ -472,11 +509,11 @@ databases too. Their containers stay, so run 'af down' for them.`),
 		},
 	}
 	cmd.Flags().IntVar(&keep, "keep", 0,
-		"How many of the newest masked copies to keep, overriding database.golden.retain")
+		"How many of the newest database copies to keep, overriding database.golden.retain")
 	cmd.Flags().BoolVar(&all, "all", false,
-		"Remove every masked copy of this project, including the newest verified one. Without --yes it lists them and removes nothing")
+		"Remove every database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing")
 	cmd.Flags().BoolVar(&withEnvironments, "with-environments", false,
-		"With --all, also delete the database of every environment that uses a masked copy. The containers stay, so run af down for them")
+		"With --all, also delete the database of every app copy that uses one. The containers stay, so run af down for them")
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
 	cmd.Flags().BoolVar(&yes, "yes", false,
 		"Remove what was listed. Without it nothing is removed")
@@ -509,6 +546,9 @@ func runGoldenGC(
 		Refused:       []string{},
 		OtherProjects: sweep.skipped,
 	}
+	if sweep.unseen != nil {
+		doc.NotLookedAt = sweep.unseen.Names
+	}
 	for _, iu := range sweep.inUse {
 		doc.InUse = append(doc.InUse, GoldenUseJSON{Version: iu.Version, Environments: iu.Environments})
 	}
@@ -519,7 +559,7 @@ func runGoldenGC(
 		// Print in-use block before returning error
 		if env.Out.Format != FormatJSON {
 			for _, iu := range sweep.inUse {
-				env.Out.Printf("  in use: %s is the source of %d environment(s): %s\n",
+				env.Out.Printf("  in use: %s is used by app copies (%d): %s\n",
 					iu.Version, len(iu.Environments), strings.Join(iu.Environments, ", "))
 			}
 		}
@@ -552,7 +592,7 @@ func runGoldenGC(
 		}
 		removedEnvs, err := sweep.destroyEnvs(ctx, uniqueEnvIDs)
 		if env.Out.Format != FormatJSON && removedEnvs > 0 {
-			env.Out.Printf("Removed %d environment database(s) first.\n", removedEnvs)
+			env.Out.Printf("Removed %d app copy database(s) first.\n", removedEnvs)
 		}
 		if err != nil {
 			return err
@@ -576,6 +616,7 @@ func runGoldenGC(
 			continue
 		}
 		doc.Removed++
+		doc.RemovedVersions = append(doc.RemovedVersions, d.Version.ID)
 	}
 
 	// Proceed hint: when --all and inUse is non-empty, always suggest --with-environments
@@ -598,12 +639,14 @@ func runGoldenGC(
 		}
 	} else if remove {
 		if sweep.all {
-			if doc.Removed > 0 && len(doc.Refused) == 0 {
-				env.Out.Printf("Removed %d goldens. This project has no golden now; the next af golden refresh makes one.\n", doc.Removed)
-			} else if doc.Removed > 0 && len(doc.Refused) > 0 {
-				env.Out.Printf("Removed %d goldens, %d refused.\n", doc.Removed, len(doc.Refused))
+			if doc.Removed > 0 && len(doc.Refused) == 0 && sweep.unseen == nil {
+				env.Out.Printf("Removed %d database copies. This project has none now. The next af golden refresh makes one.\n", doc.Removed)
+			} else if doc.Removed > 0 && len(doc.Refused) == 0 {
+				env.Out.Printf("Removed %d database copies. Not looked at: %s.\n", doc.Removed, strings.Join(doc.NotLookedAt, ", "))
+			} else if doc.Removed > 0 {
+				env.Out.Printf("Removed %d database copies. %d could not be removed.\n", doc.Removed, len(doc.Refused))
 			} else {
-				env.Out.Printf("Removed 0 goldens, keeping 0 from --all.\n")
+				env.Out.Printf("Removed 0 database copies, keeping 0 from --all.\n")
 			}
 		} else {
 			env.Out.Printf("Removed %d, kept %d, keeping %d from %s.\n",
@@ -611,7 +654,7 @@ func runGoldenGC(
 		}
 	} else {
 		if sweep.all {
-			env.Out.Printf("Would remove %d goldens (all of them). Nothing has been removed.\n", len(doc.WouldRemove))
+			env.Out.Printf("Would remove %d database copies (all of them). Nothing has been removed.\n", len(doc.WouldRemove))
 		} else {
 			env.Out.Printf("Would remove %d, keeping %d from %s. Nothing has been removed.\n",
 				len(doc.WouldRemove), sweep.keep, sweep.source)
@@ -625,12 +668,12 @@ func runGoldenGC(
 		// Print in-use block if there are any
 		if len(sweep.inUse) > 0 {
 			for _, iu := range sweep.inUse {
-				env.Out.Printf("  in use: %s is the source of %d environment(s): %s\n",
+				env.Out.Printf("  in use: %s is used by app copies (%d): %s\n",
 					iu.Version, len(iu.Environments), strings.Join(iu.Environments, ", "))
 			}
 			// When --all and there are in-use goldens, add the sentence about removing databases first
 			if sweep.all {
-				env.Out.Println("This removes the databases of the environments listed above first.")
+				env.Out.Println("This removes the databases of the app copies listed above first.")
 			}
 		}
 		for _, d := range sweep.decisions {
@@ -640,6 +683,13 @@ func runGoldenGC(
 					env.Out.S(StyleGood, SymbolOK), d.Version.ID, d.Reason)
 			case !remove:
 				env.Out.Printf("  would remove %s: %s\n", d.Version.ID, d.Reason)
+			case slices.Contains(doc.RemovedVersions, d.Version.ID):
+				env.Out.Printf("  removed %s: %s\n", d.Version.ID, d.Reason)
+			}
+		}
+		if sweep.unseen != nil {
+			for _, r := range sweep.unseen.Reasons {
+				env.Out.Printf("  %s not looked at: %s\n", env.Out.S(StyleWarn, SymbolWarn), r)
 			}
 		}
 		for _, r := range doc.Refused {
@@ -653,6 +703,12 @@ func runGoldenGC(
 	if len(doc.Refused) > 0 {
 		return aferrors.Coded(aferrors.AFRUN030, "count", fmt.Sprint(len(doc.Refused)))
 	}
+	if sweep.unseen != nil {
+		unseen := aferrors.Wrap(sweep.unseen, aferrors.AFRUN030, "count", fmt.Sprint(len(doc.NotLookedAt)))
+		unseen.Entry.Message = "The database copies of these datastores could not be looked at: " + strings.Join(doc.NotLookedAt, ", ") + "."
+		unseen.Entry.NextStep = "Make sure that each one can be reached, then run 'af golden gc' again."
+		return unseen
+	}
 	return nil
 }
 
@@ -660,15 +716,16 @@ func newGoldenPullCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "pull [version]",
-		Short: "Download a published masked copy to this machine",
+		Short: "Download a published safe database copy to this machine",
 		Long: strings.TrimSpace(`
-Lets one machine read production and share the masked copy with the others. A
-machine that pulls never needs access to production. Set the shared store with
-database.golden.storage and storage_url in antifailure.yaml.
+Lets one machine read production and share the safe database copy with the
+others. A machine that pulls never needs access to production. Set the shared
+store with database.golden.storage and storage_url in antifailure.yaml.
 
 Without a version it takes the newest complete one. After the download it scans
 the data for personal data again on this machine. If the scan fails, the copy
-cannot be used.`),
+cannot be used.
+`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -679,7 +736,7 @@ cannot be used.`),
 			if len(args) == 1 {
 				want = args[0]
 			}
-			env.Out.Section("Pulling a published golden")
+			env.Out.Section("Downloading a published database copy")
 			res, pullErr := o.PullGolden(cmd.Context(), want)
 
 			if env.Out.Format == FormatJSON {
@@ -689,6 +746,9 @@ cannot be used.`),
 						"version": res.Version, "from": res.From,
 						"verified": res.Verified, "bytes": res.Bytes,
 					}
+				}
+				if pullErr != nil {
+					doc["error"] = errorIn(env, pullErr)
 				}
 				if err := env.Out.JSON(doc); err != nil {
 					return err
@@ -703,11 +763,9 @@ cannot be used.`),
 			}
 			env.Out.Println("")
 			env.Out.Status(env.Out.S(StyleGood, SymbolOK), res.Version,
-				fmt.Sprintf("restored %s from the store and verified it here", res.From))
-			env.Out.Printf("  Verified %d columns across %d tables, %d rows sampled.\n",
-				res.Report.Columns, res.Report.Tables, res.Report.RowsSampled)
-			printVerifyCoverage(env, res.Report)
-			env.Out.Println("  Bring an environment up from it with: af up")
+				fmt.Sprintf("downloaded %s from the shared store", res.From))
+			printScan(env, res.Report, "verified")
+			env.Out.Println("  Start an app copy from it with: af up")
 			return nil
 		},
 	}
@@ -719,11 +777,12 @@ func newGoldenVerifyCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "verify <version>",
-		Short: "Scan a masked copy for personal data again",
+		Short: "Scan a database copy for personal data again",
 		Long: strings.TrimSpace(`
-Makes a temporary database from the masked copy, scans it for personal data,
-then deletes the temporary database. Run it after you change your masking
-rules. Exits 7 when the scan finds personal data.`),
+Makes a temporary database from the database copy, scans it for personal
+data, then deletes the temporary database. Run it after you change the rules
+that replace personal details. Exits 7 when the scan finds personal data.
+`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -745,10 +804,7 @@ rules. Exits 7 when the scan finds personal data.`),
 				return nil
 			}
 			if report.Clean() {
-				env.Out.Status(env.Out.S(StyleGood, SymbolOK), "clean",
-					fmt.Sprintf("%d columns across %d tables, %d rows sampled",
-						report.Columns, report.Tables, report.RowsSampled))
-				printVerifyCoverage(env, report)
+				printScan(env, report, "clean")
 				return nil
 			}
 			printVerifyRefusal(env, report)

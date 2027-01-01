@@ -11,6 +11,7 @@ package pgcopy
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -344,10 +345,10 @@ func tooOld(name string, have, want int) error {
 // CopyWith copies a source database into a target, narrowed by opts.
 //
 // The subprocess environment is constructed explicitly rather than inherited,
-// so that the workstation's own credentials cannot reach the child, and the
-// connection strings go through flags the child reads rather than being echoed,
-// with PGCONNECT_TIMEOUT set so that an unreachable source fails rather than
-// hangs.
+// so that the workstation's own credentials cannot reach the child, and each
+// connection string reaches its child with the password in that environment and
+// the rest on the command line (toolCommand), with PGCONNECT_TIMEOUT set so
+// that an unreachable source fails rather than hangs.
 func CopyWith(ctx context.Context, source, target secrets.Value, opts CopyOptions) error {
 	// The roles the source's policies and grants name have to exist in the
 	// target before the restore runs, or every CREATE POLICY in the dump fails,
@@ -411,7 +412,7 @@ func CopyWith(ctx context.Context, source, target secrets.Value, opts CopyOption
 		return nil
 	}
 	return phasetime.Stage(ctx, "analyze", func() error {
-		return Analyze(ctx, target)
+		return analyzeTables(ctx, target)
 	})
 }
 
@@ -429,12 +430,8 @@ func copyThroughPipe(ctx context.Context, source, target secrets.Value, opts Cop
 		return err
 	}
 
-	dump := exec.CommandContext(ctx, dumpPath, append(dumpArgs(opts), "--dbname="+source.Reveal())...)
-	dump.Env = []string{"PGCONNECT_TIMEOUT=30"}
-
-	restore := exec.CommandContext(ctx, restorePath,
-		append(restoreArgs(), "--dbname="+target.Reveal())...)
-	restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
+	dump := toolCommand(ctx, dumpPath, source, dumpArgs(opts)...)
+	restore := restoreCommand(ctx, restorePath, target)
 
 	// runPipeline waits for both sides of the pipe and reports whichever
 	// fails first. Waiting for the dump first hangs when pg_restore exits
@@ -455,6 +452,10 @@ func dumpArgs(opts CopyOptions) []string {
 		// because a Supabase schema depends on them and restoring without them
 		// produces a database where every query returns nothing.
 		"--quote-all-identifiers",
+		// A subscription holds the connection string of the server it follows,
+		// password included, and once enabled it fetches that server's rows into
+		// the copy, where nothing masks them.
+		"--no-subscriptions",
 	}
 	if opts.SchemaOnly {
 		args = append(args, "--schema-only")
@@ -467,26 +468,12 @@ func dumpArgs(opts CopyOptions) []string {
 		// because the two are the same case: a target the platform has already
 		// furnished. A database with no platform behind it has neither, so
 		// nothing is lost by the pairing.
-		args = append(args, "--no-publications", "--no-subscriptions")
+		args = append(args, "--no-publications")
 	}
 	for _, schema := range opts.ExcludeSchemas {
 		args = append(args, "--exclude-schema="+schema)
 	}
 	return args
-}
-
-// restoreArgs builds pg_restore's flags.
-func restoreArgs() []string {
-	return []string{
-		"--no-owner", "--no-privileges",
-		// A restore that stops at the first error leaves a half loaded
-		// database that looks complete. Exiting on error is what makes a
-		// failed refresh fail rather than publish something partial. It is not
-		// a nicety: a foreign key that could not be validated is reported and
-		// skipped by default, so without this a copy can land the rows and
-		// silently omit the constraint.
-		"--exit-on-error",
-	}
 }
 
 // numCPU is the machine's CPU count, a variable rather than a direct call so a
@@ -591,9 +578,7 @@ func DumpArchive(ctx context.Context, source secrets.Value, opts CopyOptions) (*
 	}
 	a := &Archive{Path: filepath.Join(dir, "source.dump"), dir: dir, restorePath: restorePath}
 
-	dump := exec.CommandContext(ctx, dumpPath,
-		append(dumpArgs(opts), "--file="+a.Path, "--dbname="+source.Reveal())...)
-	dump.Env = []string{"PGCONNECT_TIMEOUT=30"}
+	dump := toolCommand(ctx, dumpPath, source, append(dumpArgs(opts), "--file="+a.Path)...)
 	var dumpErr strings.Builder
 	dump.Stderr = &dumpErr
 	if err := phasetime.Stage(ctx, "dump", dump.Run); err != nil {
@@ -629,17 +614,14 @@ func RestoreArchive(ctx context.Context, source, target secrets.Value, a *Archiv
 			return fmt.Errorf("pgcopy: write the filtered table of contents: %w", err)
 		}
 
-		restore := exec.CommandContext(ctx, a.restorePath,
-			append(restoreArgs(),
-				"--jobs="+strconv.Itoa(restoreJobs()),
-				"--use-list="+toc,
-				"--dbname="+target.Reveal(),
-				a.Path)...)
-		restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
-		var restoreErr strings.Builder
-		restore.Stderr = &restoreErr
-		if err := restore.Run(); err != nil {
-			return transcriptError(ctx, source, "pg_restore", scrub(restoreErr.String()))
+		restore := restoreCommand(ctx, a.restorePath, target,
+			"--jobs="+strconv.Itoa(restoreJobs()),
+			"--use-list="+toc)
+		// The archive is the one argument that is not an option, so it stays
+		// last, after the database.
+		restore.Args = append(restore.Args, a.Path)
+		if text, err := restoreResult(restore, restore.Run()); err != nil {
+			return transcriptError(ctx, source, "pg_restore", scrub(text))
 		}
 		return nil
 	})
@@ -723,12 +705,8 @@ func CopyTableData(ctx context.Context, source, target secrets.Value, tables []s
 	for _, t := range tables {
 		args = append(args, "--table="+t)
 	}
-	dump := exec.CommandContext(ctx, dumpPath, append(args, "--dbname="+source.Reveal())...)
-	dump.Env = []string{"PGCONNECT_TIMEOUT=30"}
-
-	restore := exec.CommandContext(ctx, restorePath,
-		append(restoreArgs(), "--data-only", "--dbname="+target.Reveal())...)
-	restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
+	dump := toolCommand(ctx, dumpPath, source, args...)
+	restore := restoreCommand(ctx, restorePath, target, "--data-only")
 
 	// runPipeline waits for both sides of the pipe and reports whichever
 	// fails first. Waiting for the dump first hangs when pg_restore exits
@@ -790,13 +768,13 @@ func DumpTo(ctx context.Context, source secrets.Value, w io.Writer) error {
 	if want > 0 && dumpMajor < want {
 		return tooOld("pg_dump", dumpMajor, want)
 	}
-	cmd := exec.CommandContext(ctx, dumpPath,
+	cmd := toolCommand(ctx, dumpPath, source,
 		"--format=custom",
 		"--no-owner", "--no-privileges", "--no-acl",
 		"--quote-all-identifiers",
-		"--dbname="+source.Reveal(),
+		// It belongs to the one copy the dump is taken from. See LoginProof.
+		"--exclude-table=_antifailure.copy_login",
 	)
-	cmd.Env = []string{"PGCONNECT_TIMEOUT=30"}
 	cmd.Stdout = w
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -808,8 +786,8 @@ func DumpTo(ctx context.Context, source secrets.Value, w io.Writer) error {
 
 // RestoreFrom loads a dump from a reader into a database.
 //
-// --exit-on-error for the reason Copy has it: a restore that stops at the
-// first error leaves a half loaded database that looks complete, and a golden
+// It stops at the first error for the reason Copy does: a restore that goes on
+// leaves a half loaded database that looks complete, and a golden
 // pulled from a store and silently half restored is the worst kind, because
 // everything downstream treats it as verified.
 func RestoreFrom(ctx context.Context, target secrets.Value, r io.Reader) error {
@@ -817,17 +795,10 @@ func RestoreFrom(ctx context.Context, target secrets.Value, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, restorePath,
-		"--no-owner", "--no-privileges",
-		"--exit-on-error",
-		"--dbname="+target.Reveal(),
-	)
-	cmd.Env = []string{"PGCONNECT_TIMEOUT=30"}
+	cmd := restoreCommand(ctx, restorePath, target)
 	cmd.Stdin = r
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return transcriptError(ctx, secrets.Value{}, "pg_restore", scrub(stderr.String()))
+	if text, err := restoreResult(cmd, cmd.Run()); err != nil {
+		return transcriptError(ctx, secrets.Value{}, "pg_restore", scrub(text))
 	}
 	return nil
 }
@@ -860,6 +831,34 @@ func Analyze(ctx context.Context, conn secrets.Value) error {
 
 	if _, err := db.ExecContext(ctx, "ANALYZE"); err != nil {
 		return fmt.Errorf("pgcopy: analyse the database: %w", err)
+	}
+	return nil
+}
+
+// analyzeTables is Analyze for a copy that is not masked yet. The materialized
+// views are left out: one that has no row after masking keeps the statistics it had
+// before, real values with them, and not every role may delete those.
+func analyzeTables(ctx context.Context, conn secrets.Value) error {
+	db, err := OpenDB(conn)
+	if err != nil {
+		return fmt.Errorf("pgcopy: open a connection to analyse: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+
+	var tables sql.NullString
+	if err := db.QueryRowContext(ctx, `
+		SELECT string_agg(format('%I.%I', n.nspname, c.relname), ', ' ORDER BY c.oid)
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'`).
+		Scan(&tables); err != nil {
+		return fmt.Errorf("pgcopy: read the tables to analyse: %w", err)
+	}
+	if !tables.Valid {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, "ANALYZE "+tables.String); err != nil {
+		return fmt.Errorf("pgcopy: analyse the tables: %w", err)
 	}
 	return nil
 }

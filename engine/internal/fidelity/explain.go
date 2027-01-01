@@ -17,7 +17,7 @@ func (i Inventory) Headline() string {
 	s := i.Score()
 	pct, ok := s.Percent()
 	if !ok {
-		return "Nothing in this environment could be measured, so there is no score."
+		return "Nothing in this app copy could be measured, so there is no score."
 	}
 	line := fmt.Sprintf("%d of %d measured components are production's own, which is %d percent.",
 		s.Reproduced, s.Counted, pct)
@@ -46,7 +46,7 @@ func (i Inventory) Explain() string {
 	}
 
 	b.WriteString(i.Headline() + "\n")
-	b.WriteString("A component is production's own when the environment reaches the real thing.\n")
+	b.WriteString("A component is production's own when the app copy reaches the real thing.\n")
 	b.WriteString("A substitution, a refusal and an absence are all counted and none of them\n")
 	b.WriteString("counts as reproduced. Nothing unmeasured is counted either way.\n")
 
@@ -97,7 +97,7 @@ func ExplainRequirements(reqs []Requirement) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("Required by the manifest:\n")
+	b.WriteString("Required by antifailure.yaml:\n")
 	for _, r := range reqs {
 		switch {
 		case r.Met:

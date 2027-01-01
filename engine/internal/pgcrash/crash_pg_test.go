@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"strconv"
 	"testing"
@@ -102,11 +101,7 @@ func ensureImage(t *testing.T, cli *client.Client, ref string) {
 	if present {
 		return
 	}
-	rc, err := cli.ImagePull(ctx, ref, client.ImagePullOptions{})
-	require.NoErrorf(t, err, "pulling %s", ref)
-	// Drained before the pull counts as finished, or the next call inspects an
-	// image that is only partly there.
-	dockerutil.Discard(rc)
+	require.NoErrorf(t, dockerutil.PullImage(ctx, cli, ref, nil), "pulling %s", ref)
 	present, err = dockerutil.ImagePresent(ctx, cli, ref)
 	require.NoErrorf(t, err, "asking the daemon about %s after pulling it", ref)
 	require.Truef(t, present, "%s is still absent after pulling it", ref)
@@ -135,7 +130,8 @@ func startDatabase(t *testing.T, cli *client.Client, envID, kind, service string
 	if service != "" {
 		labels[dockerutil.LabelService] = service
 	}
-	port := freePort(t)
+	port, err := dockerutil.NewPortAllocator(freePort(t), cli.ContainerList).Free(ctx)
+	require.NoError(t, err)
 	name := fmt.Sprintf("af-pgcrash-%s-%d", envID, port)
 
 	hostPort := network.MustParsePort("5432/tcp")
@@ -152,9 +148,7 @@ func startDatabase(t *testing.T, cli *client.Client, envID, kind, service string
 			ExposedPorts: network.PortSet{hostPort: struct{}{}},
 		},
 		HostConfig: &container.HostConfig{
-			PortBindings: network.PortMap{hostPort: []network.PortBinding{{
-				HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(port),
-			}}},
+			PortBindings:  dockerutil.LoopbackBinding(labels, hostPort, port),
 			RestartPolicy: container.RestartPolicy{Name: "no"},
 			ShmSize:       256 << 20,
 		},

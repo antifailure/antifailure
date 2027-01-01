@@ -108,7 +108,7 @@ func TestObserveCrossStore_NoManifestIsAReasonRatherThanASilentBlank(t *testing.
 	o.observeCrossStore(context.Background(), nil, &obs)
 
 	require.Nil(t, obs.CrossStore)
-	require.Contains(t, obs.CrossStoreReason, "no manifest",
+	require.Contains(t, obs.CrossStoreReason, "no antifailure.yaml",
 		"an unmeasured line with no reason tells a reader less than no line at all")
 }
 

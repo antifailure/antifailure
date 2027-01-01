@@ -30,8 +30,12 @@ const (
 	ToolDjango   Tool = "django"
 	ToolAlembic  Tool = "alembic"
 	ToolKnex     Tool = "knex"
+	ToolCommand  Tool = "command"
 	ToolNone     Tool = ""
 )
+
+// NoMigrationFiles names the checks that cannot read a program's SQL in advance.
+const NoMigrationFiles = "Without SQL migration files, we could not count pending files, check for edits to applied files or check the SQL before it ran."
 
 // Migration is one migration as it exists in the repository.
 type Migration struct {
@@ -45,6 +49,10 @@ type Migration struct {
 	Path string `json:"path"`
 	// SQL is the file's contents.
 	SQL string `json:"-"`
+	// When is the time Drizzle's journal gives this migration, in milliseconds.
+	// Drizzle compares it with the newest one the database has. Zero for every
+	// other tool.
+	When int64 `json:"-"`
 }
 
 // MigrationSet is what a repository's migrations look like from here.
@@ -68,8 +76,12 @@ type MigrationSet struct {
 	// Ledger is the table a project's own runner records applied files in,
 	// for a plain SQL directory. Empty means probe the usual names.
 	Ledger string `json:"ledger,omitempty"`
+	// Files omitted from replay still matter when ruling out earlier writes.
+	unread []Migration
 	// shipped are the files applyShipped already ran on an empty copy, by path.
 	shipped map[string]bool
+	// digests is populated only for a rehearsal, using the exact ledger name.
+	digests map[string]string
 	// clashes are the files that carry the version of another one, by path, with
 	// a sentence that names both. clashesAreNew says that the base was read and
 	// does not have them.
@@ -119,7 +131,15 @@ func Locate(fsys fs.FS, m *schema.Manifest) MigrationSet {
 			}
 		}
 	}
-	return discover(fsys, hints)
+	set := discover(fsys, hints)
+	if set.Tool == ToolNone && m != nil {
+		for _, svc := range m.Services {
+			if strings.TrimSpace(svc.Migrate) != "" {
+				return MigrationSet{Tool: ToolCommand, Reason: NoMigrationFiles}
+			}
+		}
+	}
+	return set
 }
 
 // Declared reads the directory the manifest names.
@@ -138,10 +158,10 @@ func Declared(fsys fs.FS, d *schema.Migrations) MigrationSet {
 	set.Ledger = d.Table
 	if len(set.Migrations) == 0 {
 		if _, err := fs.Stat(fsys, dir); err != nil {
-			set.Reason = "the manifest declares database.migrations.dir as " + dir +
+			set.Reason = "antifailure.yaml sets database.migrations.dir to " + dir +
 				", and there is no such directory in this checkout"
 		} else {
-			set.Reason = "the manifest declares database.migrations.dir as " + dir +
+			set.Reason = "antifailure.yaml sets database.migrations.dir to " + dir +
 				", and it holds no .sql files"
 		}
 	}
@@ -353,7 +373,7 @@ func (l *locator) findPrisma() (MigrationSet, bool) {
 	// Prisma names a directory per migration and records that directory name
 	// verbatim in _prisma_migrations.migration_name, so the directory name is
 	// the version.
-	var out []Migration
+	set := MigrationSet{Tool: ToolPrisma, Dir: dir}
 	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return MigrationSet{}, false
@@ -362,15 +382,10 @@ func (l *locator) findPrisma() (MigrationSet, bool) {
 		if !e.IsDir() {
 			continue
 		}
-		p := path.Join(dir, e.Name(), "migration.sql")
-		body, err := fs.ReadFile(fsys, p)
-		if err != nil {
-			continue
-		}
-		out = append(out, Migration{Version: e.Name(), Name: e.Name(), Path: p, SQL: string(body)})
+		set.readSQL(fsys, Migration{Version: e.Name(), Name: e.Name(), Path: path.Join(dir, e.Name(), "migration.sql")})
 	}
-	sortMigrations(out)
-	return MigrationSet{Tool: ToolPrisma, Dir: dir, Migrations: out}, true
+	sortMigrations(set.Migrations)
+	return set, true
 }
 
 func (l *locator) findSupabase() (MigrationSet, bool) {
@@ -398,11 +413,10 @@ func (l *locator) findDrizzle() (MigrationSet, bool) {
 	if !ok {
 		return MigrationSet{}, false
 	}
-	// Drizzle hashes the file contents into __drizzle_migrations, which is not
-	// something we can recompute cheaply, so the file stem is the version and
-	// pending is decided by name. That is what drizzle-kit's own journal does.
 	set := sqlFilesIn(fsys, dir, stem)
 	set.Tool = ToolDrizzle
+	set.Migrations, set.Reason = inJournalOrder(fsys, dir, set.Migrations)
+	set.Ledger = drizzleLedger(fsys, dir)
 	return set, true
 }
 
@@ -596,22 +610,25 @@ func sqlFilesIn(fsys fs.FS, dir string, version func(string) string) MigrationSe
 	if err != nil {
 		return MigrationSet{Dir: dir}
 	}
-	var out []Migration
+	set := MigrationSet{Dir: dir}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
 			continue
 		}
-		body, err := fs.ReadFile(fsys, path.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		out = append(out, Migration{
-			Version: version(e.Name()), Name: e.Name(),
-			Path: path.Join(dir, e.Name()), SQL: string(body),
-		})
+		set.readSQL(fsys, Migration{Version: version(e.Name()), Name: e.Name(), Path: path.Join(dir, e.Name())})
 	}
-	sortMigrations(out)
-	return MigrationSet{Dir: dir, Migrations: out}
+	sortMigrations(set.Migrations)
+	return set
+}
+
+func (s *MigrationSet) readSQL(fsys fs.FS, m Migration) {
+	body, err := fs.ReadFile(fsys, m.Path)
+	if err != nil {
+		s.unread = append(s.unread, m)
+		return
+	}
+	m.SQL = string(body)
+	s.Migrations = append(s.Migrations, m)
 }
 
 // sortMigrations puts migrations in the order every one of these tools applies
@@ -691,18 +708,12 @@ func historyQuery(t Tool) (string, bool) {
 		return `SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL`, true
 	case ToolSupabase:
 		return `SELECT version FROM supabase_migrations.schema_migrations`, true
-	case ToolDrizzle:
-		return `SELECT hash FROM drizzle.__drizzle_migrations`, true
 	case ToolFlyway:
 		return `SELECT version FROM flyway_schema_history WHERE success`, true
 	case ToolRails:
 		return `SELECT version FROM schema_migrations`, true
 	case ToolDjango:
 		return `SELECT app || '.' || name FROM django_migrations`, true
-	case ToolAlembic:
-		return `SELECT version_num FROM alembic_version`, true
-	case ToolKnex:
-		return `SELECT name FROM knex_migrations`, true
 	default:
 		return "", false
 	}
@@ -716,6 +727,9 @@ func historyQuery(t Tool) (string, bool) {
 func (s MigrationSet) Applied(ctx context.Context, conn *pgx.Conn) (map[string]bool, error) {
 	if s.Tool == ToolSQLDir {
 		return s.appliedFromLedger(ctx, conn)
+	}
+	if s.Tool == ToolDrizzle {
+		return s.appliedByDrizzle(ctx, conn)
 	}
 	query, ok := historyQuery(s.Tool)
 	if !ok {
@@ -732,13 +746,25 @@ func (s MigrationSet) Applied(ctx context.Context, conn *pgx.Conn) (map[string]b
 
 	applied := map[string]bool{}
 	for rows.Next() {
-		var v string
+		var v *string
 		if err := rows.Scan(&v); err != nil {
 			return nil, err
 		}
-		applied[v] = true
+		if v != nil {
+			applied[*v] = true
+		}
 	}
-	return applied, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if s.Tool == ToolFlyway {
+		// A missing checksum means replay the repeatable, not the versions.
+		_ = s.recordedRepeatables(ctx, conn, applied)
+	}
+	if s.Tool == ToolPrisma && s.digests != nil {
+		s.readDigests(ctx, conn, "SELECT migration_name, checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL")
+	}
+	return applied, nil
 }
 
 // Pending is the migrations on disk that the database has not recorded.
@@ -837,6 +863,9 @@ func (s MigrationSet) appliedFromLedger(ctx context.Context, conn *pgx.Conn) (ma
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
+		if s.digests != nil {
+			s.readDigests(ctx, conn, "SELECT "+quoteIdent(column)+"::text, digest FROM "+quoteQualified(table))
+		}
 		return applied, nil
 	}
 	if s.Ledger != "" {
@@ -917,4 +946,32 @@ func isUndefinedTable(err error) bool {
 		return pgErr.Code == "42P01" || pgErr.Code == "3F000"
 	}
 	return false
+}
+
+// readDigests is optional. A role allowed to read only versions must
+// still get the same pending list. Discard incomplete results.
+func (s MigrationSet) readDigests(ctx context.Context, conn *pgx.Conn, query string) bool {
+	rows, err := conn.Query(ctx, query)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	hashes := map[string]string{}
+	for rows.Next() {
+		var key string
+		var hash *string
+		if err := rows.Scan(&key, &hash); err != nil {
+			return false
+		}
+		if hash != nil {
+			hashes[key] = *hash
+		}
+	}
+	if rows.Err() != nil {
+		return false
+	}
+	for key, hash := range hashes {
+		s.digests[key] = hash
+	}
+	return true
 }

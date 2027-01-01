@@ -57,15 +57,15 @@ func checkWebhookDelivery(_ context.Context, env *Env, _ Prober) CheckResult {
 	path, err := manifest.Find(env.WorkDir)
 	if err != nil {
 		r.Status = CheckSkip
-		r.Detail = "no manifest, so there is nothing to route a delivery to"
-		r.Remediation = "No action needed here; the manifest check above says what to do."
+		r.Detail = "found no antifailure.yaml, so there is nowhere to send a webhook"
+		r.Remediation = "No action needed here. The antifailure.yaml check above says what to do."
 		return r
 	}
 	m, err := manifest.Load(path)
 	if err != nil {
 		r.Status = CheckSkip
-		r.Detail = "not checked because the manifest did not load"
-		r.Remediation = "No action needed here; the manifest check above says what to do."
+		r.Detail = "not checked because antifailure.yaml did not load"
+		r.Remediation = "No action needed here. The antifailure.yaml check above says what to do."
 		return r
 	}
 	routing := webhookRoutingOf(m)
@@ -133,7 +133,7 @@ func describeWebhookDelivery(routing map[string]webhookRouting) CheckResult {
 	}
 	for _, m := range missing {
 		r.Status = CheckWarn
-		parts = append(parts, m+", but no route at that path was found in the code, so a "+
+		parts = append(parts, m+", but the code has no route at that path, so a "+
 			"delivery would get a 404")
 	}
 	if len(half) > 0 {
@@ -143,7 +143,7 @@ func describeWebhookDelivery(routing map[string]webhookRouting) CheckResult {
 			verb = "a delivery is"
 		}
 		parts = append(parts, fmt.Sprintf("%s has its signing secret in a service but no "+
-			"webhook_path on an egress rule, so %s refused (AF-NET-012)",
+			"webhook_path on its outside call rule, so %s refused (AF-NET-012)",
 			strings.Join(half, " and "), verb))
 	}
 	if len(off) > 0 {
@@ -151,25 +151,25 @@ func describeWebhookDelivery(routing map[string]webhookRouting) CheckResult {
 		if len(off) == 1 {
 			whose, them = "its", "it"
 		}
-		parts = append(parts, fmt.Sprintf("%s off: no webhook_path in the manifest, so a "+
-			"delivery is refused (AF-NET-012), nothing in the environment receives %s events, "+
-			"and whatever the application switches on for %s stays off",
+		parts = append(parts, fmt.Sprintf("%s off: no webhook_path in antifailure.yaml, so a "+
+			"delivery is refused (AF-NET-012). Nothing in the app copy receives %s events, "+
+			"and whatever your app turns on for %s stays off",
 			strings.Join(off, " and "), whose, them))
 	}
 	r.Detail = strings.Join(parts, "; ")
 
 	switch {
 	case len(missing) > 0:
-		r.Remediation = "Check webhook_path on the provider's egress rule against the route " +
-			"the application serves."
+		r.Remediation = "Check that webhook_path on the provider's outside call rule matches the route " +
+			"your app serves."
 	case len(half) > 0:
-		r.Remediation = "Set webhook_path on the provider's egress rule to the route the " +
-			"application receives its events on, so 'af webhook send' and send_webhook_event " +
+		r.Remediation = "Set webhook_path on the provider's outside call rule to the route where your " +
+			"app receives its events. Then 'af webhook send' and send_webhook_event " +
 			"have somewhere to deliver. 'af webhook list' names the events each provider can send."
 	case len(routed) == 0:
-		r.Remediation = "No action needed if the application does not receive webhooks. To " +
-			"rehearse one, add an egress rule for the provider's host with webhook_path set " +
-			"and give the service the provider's signing secret; until then every delivery " +
+		r.Remediation = "No action needed if your app does not receive webhooks. To " +
+			"test one, add an outside call rule for the provider's host with webhook_path set, " +
+			"and give the service the provider's signing secret. Until then every delivery " +
 			"is refused with AF-NET-012."
 	default:
 		r.Remediation = "No action needed. 'af webhook send <provider> <event>' delivers a " +

@@ -187,5 +187,12 @@ func (t Table) dialect() Dialect {
 // what they will find there. The canonical name is what decides.
 func canonical(t Table, c ColumnInfo) ColumnInfo {
 	c.Type = t.dialect().Canonical(c.Type)
+	// citext is an extension's type, so the catalog calls it USER-DEFINED, and
+	// it is the ordinary type for an address or a user name. Its category says
+	// what it is. name is the type Postgres gives its own identifiers.
+	if (c.Type == "USER-DEFINED" || c.Type == "name") && !c.Enum &&
+		(c.Category == "S" || bareTypeName(c.SQLType) == "citext") {
+		c.Type = "text"
+	}
 	return c
 }

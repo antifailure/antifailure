@@ -9,6 +9,7 @@ import (
 	"pgregory.net/rapid"
 
 	"github.com/antifailure/antifailure/engine/internal/golden"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
 func versions(n int, base time.Time) []golden.Version {
@@ -258,4 +259,71 @@ func TestSweepAll_ContrastWithSweepKeepsNewestVerified(t *testing.T) {
 	allDecisions := golden.SweepAll(vs)
 	require.True(t, allDecisions[0].Remove, "SweepAll removes newest verified")
 	require.Contains(t, allDecisions[0].Reason, "newest verified one included")
+}
+
+func TestLeftByStoppedRuns(t *testing.T) {
+	now := time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)
+	of := func(id, from string, age time.Duration) provider.GoldenVersion {
+		return provider.GoldenVersion{ID: id, Provenance: from, CreatedAt: now.Add(-age)}
+	}
+	goldens := []provider.GoldenVersion{of("mine", "mine", 90*time.Hour), of("old", "old seed", 25*time.Hour), of("runs", "old seed", time.Hour)}
+	for all, removed := range map[bool][]string{false: {"old"}, true: {"old", "runs"}} {
+		rest, left := golden.LeftByStoppedRuns(goldens, "old seed", now, all)
+		require.Equal(t, goldens[:1], rest)
+		require.Len(t, left, 2)
+		var gone []string
+		for _, d := range left {
+			if d.Remove {
+				gone = append(gone, d.Version.ID)
+			}
+		}
+		require.Equal(t, removed, gone)
+	}
+	rest, left := golden.LeftByStoppedRuns([]provider.GoldenVersion{of("unknown", "", 90*time.Hour)}, "", now, true)
+	require.Len(t, rest, 1, "a project without a seed has none")
+	require.Empty(t, left)
+}
+
+// Two versions of af can share one pool, and then the older one still makes copies that
+// this one cannot use. The newest copy is then not the one to keep.
+func TestSweepProject_KeepsACopyThatCanBeUsed(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	copyOf := func(id string, hours int, old bool) provider.GoldenVersion {
+		g := provider.GoldenVersion{ID: id, CreatedAt: at.Add(time.Duration(hours) * time.Hour), Verified: true, Provenance: "mine"}
+		if old {
+			g.Provenance, g.FromOlderAF = "mine before", true
+		}
+		return g
+	}
+	theirs := copyOf("gv_theirs", 9, false)
+	theirs.Provenance = "somebody"
+	unread := copyOf("gv_unread", 9, false)
+	unread.Provenance = ""
+	unverified := copyOf("gv_unverified", 8, false)
+	unverified.Verified = false
+	unsealed := copyOf("gv_unsealed", 1, false)
+	unsealed.Verified, unsealed.SealUnknown = false, true
+
+	for name, c := range map[string]struct {
+		in      []provider.GoldenVersion
+		all     bool
+		removed []string
+		others  int
+	}{
+		"an old one is newer":                  {in: []provider.GoldenVersion{copyOf("gv_new", 1, false), copyOf("gv_old", 2, true), theirs}, removed: []string{"gv_old"}, others: 1},
+		"only old ones":                        {in: []provider.GoldenVersion{copyOf("gv_older", 1, true), copyOf("gv_old", 2, true)}, removed: []string{"gv_older"}},
+		"the current one is not verified":      {in: []provider.GoldenVersion{unverified, copyOf("gv_old", 2, true)}, removed: []string{"gv_unverified"}},
+		"the current one could not be checked": {in: []provider.GoldenVersion{unsealed, copyOf("gv_old", 2, true), copyOf("gv_older", 0, true)}, removed: []string{"gv_older"}},
+		"a datastore is counted apart": {in: []provider.GoldenVersion{copyOf("gv_new", 1, false), copyOf("events.gv_new", 3, false), copyOf("events.gv_old", 4, true)},
+			removed: []string{"events.gv_old"}},
+		"all":                         {in: []provider.GoldenVersion{copyOf("gv_new", 1, false), copyOf("events.gv_old", 4, true), theirs}, all: true, removed: []string{"gv_new", "events.gv_old"}, others: 1},
+		"a copy that records nothing": {in: []provider.GoldenVersion{copyOf("gv_new", 1, false), unread}, removed: nil, others: 1},
+	} {
+		decisions, others := golden.SweepProject(c.in, "mine", 1, c.all)
+		require.ElementsMatch(t, c.removed, removed(decisions), name)
+		require.Equal(t, c.others, others, name)
+	}
+	_, others := golden.SweepProject([]provider.GoldenVersion{unread}, "", 1, true)
+	require.Equal(t, 1, others, "nothing recorded is nobody's, whatever this project is called")
 }

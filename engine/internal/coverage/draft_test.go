@@ -67,8 +67,8 @@ func TestDraftWorkflows_GroupingAndOrder(t *testing.T) {
 		t.Fatalf("drafts = %q, want %q", gotDrafts, want)
 	}
 	wantNotes := []string{
-		"page group dynamic has only dynamic routes, which need an example id to open. Add a workflow for it by hand: /[slug]",
-		"page group posts has only dynamic routes, which need an example id to open. Add a workflow for it by hand: /posts/[id]",
+		"page group dynamic has only dynamic routes, which need an example id to open. Add a task for it by hand: /[slug]",
+		"page group posts has only dynamic routes, which need an example id to open. Add a task for it by hand: /posts/[id]",
 	}
 	if !reflect.DeepEqual(got.Notes, wantNotes) {
 		t.Errorf("notes = %q, want %q", got.Notes, wantNotes)
@@ -103,8 +103,8 @@ func TestDraftWorkflows_LimitCountsWhatWasLeftOut(t *testing.T) {
 		note    string
 	}{
 		{"unlimited", 0, []string{"cover-blog", "cover-dashboard", "cover-about", "cover-pricing"}, 0, ""},
-		{"two groups", 2, []string{"cover-blog", "cover-dashboard"}, 2, "2 more page groups have no workflow yet and were not drafted because of the limit"},
-		{"one group", 1, []string{"cover-blog"}, 3, "3 more page groups have no workflow yet and were not drafted because of the limit"},
+		{"two groups", 2, []string{"cover-blog", "cover-dashboard"}, 2, "2 more page groups have no task yet and were not drafted because of the limit"},
+		{"one group", 1, []string{"cover-blog"}, 3, "3 more page groups have no task yet and were not drafted because of the limit"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -159,8 +159,8 @@ func TestDraftWorkflows_ExistingWorkflowsAreNeverOverwritten(t *testing.T) {
 		t.Fatalf("drafted %q, want nothing: both groups are covered", draftsOf(got.Drafts))
 	}
 	wantNotes := []string{
-		"page group pricing already covered by workflow sign-in",
-		"page group about not drafted: a workflow named cover-about already exists",
+		"page group pricing already covered by task sign-in",
+		"page group about not drafted: a task named cover-about already exists",
 	}
 	if !reflect.DeepEqual(got.Notes, wantNotes) {
 		t.Errorf("notes = %q, want %q", got.Notes, wantNotes)
@@ -259,7 +259,7 @@ func TestDraftWorkflows_DescriptionTruncatesThePatternList(t *testing.T) {
 	if len(got.Drafts) != 1 {
 		t.Fatalf("drafts = %d, want 1", len(got.Drafts))
 	}
-	want := "DRAFT for review, not a tested workflow. Open /docs, then visit the other pages in this group (/docs/a, /docs/b, /docs/c, /docs/d, /docs/e, /docs/f, and 3 more). Check that each loads without an error and shows what a visitor would expect. Edit this text to say what a person should be able to do here, and fill in expect before relying on it."
+	want := "DRAFT for review, not a tested task. Open /docs, then visit the other pages in this group (/docs/a, /docs/b, /docs/c, /docs/d, /docs/e, /docs/f, and 3 more). Check that each loads without an error and shows what a visitor would expect. Edit this text to say what a person should be able to do here, and fill in expect before relying on it."
 	if got := got.Drafts[0].Workflow.Description; got != want {
 		t.Errorf("description\n got %q\nwant %q", got, want)
 	}
@@ -270,7 +270,7 @@ func TestDraftWorkflows_DescriptionTruncatesThePatternList(t *testing.T) {
 func TestDraftWorkflows_SinglePageDescription(t *testing.T) {
 	t.Parallel()
 	got := DraftWorkflows([]RouteStatus{untouchedPage("/about")}, nil, nil, "", 0)
-	want := "DRAFT for review, not a tested workflow. Open /about. Check that it loads without an error and shows what a visitor would expect. Edit this text to say what a person should be able to do here, and fill in expect before relying on it."
+	want := "DRAFT for review, not a tested task. Open /about. Check that it loads without an error and shows what a visitor would expect. Edit this text to say what a person should be able to do here, and fill in expect before relying on it."
 	if len(got.Drafts) != 1 || got.Drafts[0].Workflow.Description != want {
 		t.Fatalf("description = %q, want %q", got.Drafts[0].Workflow.Description, want)
 	}
@@ -294,7 +294,7 @@ func TestDraftWorkflows_StubShape(t *testing.T) {
 	if w.Persona != "" || w.Surface != "" || w.Budget != nil {
 		t.Errorf("unexpected fields set: persona %q surface %q", w.Persona, w.Surface)
 	}
-	if !strings.HasPrefix(w.Description, "DRAFT for review, not a tested workflow.") {
+	if !strings.HasPrefix(w.Description, "DRAFT for review, not a tested task.") {
 		t.Errorf("description lacks the draft marker: %q", w.Description)
 	}
 }

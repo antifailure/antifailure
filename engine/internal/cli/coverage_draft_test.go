@@ -79,24 +79,24 @@ func TestInitDraft_StubsAfterTheTemplatesForUntouchedPages(t *testing.T) {
 	require.Zero(t, got.code, got.stderr)
 
 	drafts := draftedWorkflows(t, dir)
-	require.Equal(t, []string{"cover-dashboard", "cover-home", "cover-pricing"}, draftNames(drafts))
+	require.Equal(t, []string{"cover-dashboard", "cover-pricing"}, draftNames(drafts))
 
 	dash := drafts["cover-dashboard"]
 	require.Equal(t, "/dashboard", dash.StartPath)
 	require.Equal(t, "member", dash.Persona)
 	require.Nil(t, dash.Expect, "a stub has no expect for the person to find written")
 	require.Equal(t, []string{"draft", "coverage"}, dash.Tags)
-	require.True(t, strings.HasPrefix(dash.Description, "DRAFT for review, not a tested workflow."))
+	require.True(t, strings.HasPrefix(dash.Description, "DRAFT for review, not a tested task."))
 
 	require.Equal(t, "/pricing", drafts["cover-pricing"].StartPath)
 	// Pricing is not behind the middleware, so it never gets the member persona.
 	// The manifest then gives it the first persona declared, as it does every
 	// workflow that names none, so the assertion is about member only.
 	require.NotEqual(t, "member", drafts["cover-pricing"].Persona)
-	require.Equal(t, "/", drafts["cover-home"].StartPath)
 
 	// The templated workflows come first and are untouched by the drafting.
 	m := loadCoverageManifest(t, dir)
+	require.Equal(t, "/", m.Workflows[0].StartPath)
 	firstDraft := -1
 	for i, w := range m.Workflows {
 		if len(w.Tags) > 0 && w.Tags[0] == "draft" {
@@ -109,7 +109,7 @@ func TestInitDraft_StubsAfterTheTemplatesForUntouchedPages(t *testing.T) {
 		require.NotContains(t, w.Tags, "draft")
 	}
 
-	require.Contains(t, prose(got.stdout), "Drafted 3 workflow stubs for page groups no workflow reaches yet (tagged draft).")
+	require.Contains(t, prose(got.stdout), "Drafted 2 starter tasks for page groups that no task visits yet (tagged draft).")
 }
 
 // The stub count is capped at five at init, and the line says how many more
@@ -122,8 +122,9 @@ func TestInitDraft_AtMostFiveStubsAndSaysWhatIsLeft(t *testing.T) {
 	got := runInitIn(t, dir)
 	require.Zero(t, got.code, got.stderr)
 
+	require.Equal(t, "/g1", loadCoverageManifest(t, dir).Workflows[0].StartPath)
 	require.Len(t, draftedWorkflows(t, dir), 5)
-	require.Contains(t, prose(got.stdout), "Drafted 5 workflow stubs for page groups no workflow reaches yet (tagged draft). 2 more page groups can be drafted with af coverage --draft.")
+	require.Contains(t, prose(got.stdout), "Drafted 5 starter tasks for page groups that no task visits yet (tagged draft). 1 more page group can be drafted with af coverage --draft.")
 }
 
 // Nothing is drafted when every page is an existing start path, and init says
@@ -139,7 +140,7 @@ func TestInitDraft_NoPagesNoStubsAndNoLine(t *testing.T) {
 	got := runInitIn(t, dir)
 	require.Zero(t, got.code, got.stderr)
 	require.Empty(t, draftedWorkflows(t, dir))
-	require.NotContains(t, got.stdout, "workflow stub")
+	require.NotContains(t, got.stdout, "starter task")
 }
 
 // af coverage --draft prints the stubs for untouched pages as a YAML list under a
@@ -163,7 +164,7 @@ func TestCoverageDraft_PrintsAndWritesStubsAndNeverTouchesTheManifest(t *testing
 	got := runCoverage(t, dir, "coverage", "--draft", "--refresh")
 	require.Zero(t, got.code, got.stderr)
 
-	require.Contains(t, got.stdout, "# DRAFT workflows for routes no run has reached. Review each one, write its expect list, then copy it into the workflows: list of antifailure.yaml.")
+	require.Contains(t, got.stdout, "# DRAFT tasks for routes no run has reached. Review each one, write its expect list, then copy it into the workflows: list of antifailure.yaml.")
 	require.Contains(t, got.stdout, "- name: cover-home")
 	require.Contains(t, got.stdout, "start_path: /\n")
 	require.NotContains(t, got.stdout, "expect:")

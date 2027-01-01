@@ -2,9 +2,13 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,12 +40,13 @@ ports, your migration command, and network rules based on the SDKs you use. It
 never runs your code. Each setting names the file it came from.
 
 When it is not sure, it asks. A common question is whether a Dockerfile in a
-subdirectory builds from that directory or from the repository root.
+subfolder builds from that folder or from the repository root.
 
 Use --answer id=value to answer a question ahead of time, or to change a value
 it detected, such as a port. An unknown id is refused, with a list of the valid
-ones. Services that share one directory are treated as one service, unless a
-single file such as a compose file declares them separately.`),
+ones. Services that share one folder are treated as one service, unless a single
+file such as a compose file declares them separately.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runInit(cmd.Context(), env, initOptions{
@@ -69,6 +74,11 @@ type initOptions struct {
 	quiet bool
 	// outcome, when set, receives what the draft found and decided.
 	outcome *initOutcome
+	// forAgent is a set up asked for through af mcp. It never opens the
+	// production database, and it takes answers only to the questions that
+	// detection asked. An agent changes anything else by editing the file, where
+	// a person can see the edit.
+	forAgent bool
 }
 
 // initOutcome is what a draft found and decided, for a caller that prints its
@@ -95,6 +105,7 @@ type InitReport struct {
 	Created          bool              `json:"created"`
 	Services         []string          `json:"services"`
 	EgressRules      int               `json:"egress_rules"`
+	Unapplied        []string          `json:"unapplied,omitempty"`
 	Questions        []detect.Question `json:"questions,omitempty"`
 	Assumed          map[string]string `json:"assumed,omitempty"`
 	Findings         int               `json:"findings"`
@@ -116,8 +127,12 @@ type InitReport struct {
 	// environment with "no rule matches" rather than by name, and naming it
 	// here is the only moment it is cheap to fix.
 	CloudGaps []string `json:"cloud_gaps,omitempty"`
+	// DeploymentNotes records what the cloud files could not carry over.
+	DeploymentNotes []string `json:"deployment_notes,omitempty"`
 	// Written is every file the command wrote, the manifest first.
 	Written []string `json:"written"`
+	// IgnoreChanged says that .gitignore was made or got a line for .antifailure/.
+	IgnoreChanged bool `json:"gitignore_changed"`
 	// Workflow says what happened to .github/workflows/antifailure.yml:
 	// written, unchanged, differs, or none when the checkout has no
 	// github.com remote.
@@ -138,6 +153,8 @@ type InitReport struct {
 	// Withheld are the services left out because their image holds what looks
 	// like a login or a key. It says where, and never what.
 	Withheld []InitWithheld `json:"withheld,omitempty"`
+	// LeftOut are the programs found and not drafted as services, and why.
+	LeftOut []detect.LeftOutService `json:"left_out,omitempty"`
 }
 
 // InitDatastore is one store detection found beside the primary database.
@@ -201,10 +218,10 @@ func renderInfrastructure(env *Env, res *detect.Result) {
 		}
 		env.Out.Table([]Column{Flex("STACK"), Col("DECLARED BY")}, rows)
 		env.Out.Note(StyleDim,
-			"Nothing here changes what the environment builds. It is what af fidelity compares "+
-				"the copy against. Each stack's workspace and var_files are empty because nothing "+
+			"This does not change what the app copy builds. af fidelity compares "+
+				"the copy against it. Each stack's workspace and var_files are empty because nothing "+
 				"in this repository says which workspace or which variable file describes "+
-				"production; fill them in if production is read through either.")
+				"production. Fill them in if production uses either one.")
 	}
 	for _, n := range notes {
 		env.Out.Note(StyleWarn, n)
@@ -240,6 +257,9 @@ func cloudGaps(findings []detect.Finding) []string {
 	return out
 }
 
+const sqliteNote = "This app uses SQLite. Antifailure can copy and mask Postgres, MySQL and ClickHouse. " +
+	"The app starts with any SQLite file its image includes. Antifailure does not mask that file."
+
 func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	manifestPath := filepath.Join(env.WorkDir, manifest.FileName)
 
@@ -255,9 +275,25 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	if _, err := os.Stat(manifestPath); err == nil && !opts.force {
 		return aferrors.Coded(aferrors.AFMAN007, "path", manifestPath)
 	}
+	// Before the first write, so that a refusal leaves the checkout as it was.
+	if err := refuseUnplain(env.WorkDir, manifest.FileName, ".gitignore", stateReadme); err != nil {
+		return err
+	}
+	if githubRemote(env.WorkDir) {
+		if err := refuseUnplain(gitWorkTree(env.WorkDir), WorkflowPath); err != nil {
+			return err
+		}
+	}
+	// Opened as a root, so that a link in the checkout cannot put a file from
+	// outside into the draft.
+	checkout, err := os.OpenRoot(env.WorkDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = checkout.Close() }()
 
 	env.Out.Printf("Reading %s\n", env.WorkDir)
-	res, err := detect.Run(ctx, os.DirFS(env.WorkDir), env.WorkDir, detect.Options{Clock: env.Clock})
+	res, err := detect.Run(ctx, checkout.FS(), env.WorkDir, detect.Options{Clock: env.Clock})
 	if err != nil {
 		return err
 	}
@@ -265,15 +301,14 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	// A repository with checks and no service is still a manifest: its checks
 	// run on this machine and no environment is brought up for them.
 	if len(res.Draft.Services) == 0 && len(res.Draft.Checks) == 0 {
-		return aferrors.Coded(aferrors.AFDET001, "path", env.WorkDir)
+		err := aferrors.Coded(aferrors.AFDET001, "path", env.WorkDir)
+		if notes := res.CloudNotes; len(notes) > 0 {
+			err.Entry.Message += " {deployment}"
+			err.Fields["deployment"] = strings.Join(notes, " ")
+		}
+		return err
 	}
-
-	// assumed was fed only by resolveQuestions, so a guess that never became a
-	// question could not be disclosed at all. That is why the one thing this
-	// command admitted to guessing was database.present: personas and workflows
-	// are written unconditionally and are never asked about, so the mechanism
-	// built to catch exactly this could not see them. Seeded first, then the
-	// questions add to it.
+	// Suggested accounts and task wording are never questions.
 	assumed := assumedByConstruction(res.Draft)
 	// No terminal means no questions, and no questions means the defaults.
 	//
@@ -297,6 +332,16 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		return err
 	}
 
+	for i := range res.Draft.Services {
+		svc := &res.Draft.Services[i]
+		svc.DependsOn = slices.DeleteFunc(svc.DependsOn, func(dep string) bool {
+			if slices.ContainsFunc(res.Draft.Services, func(s schema.Service) bool { return s.Name == dep }) {
+				return false
+			}
+			res.Unapplied = append(res.Unapplied, "Add "+dep+" to antifailure.yaml before listing it in "+svc.Name+".depends_on.")
+			return true
+		})
+	}
 	// The workflow, when the checkout is on GitHub. Decided before the draft
 	// is rendered, because the manifest carries the block the workflow reads.
 	onGitHub := githubRemote(env.WorkDir)
@@ -304,15 +349,11 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		res.Draft.GitHub = draftGitHub()
 	}
 
-	// Stubs for page groups no workflow reaches yet, after the templated ones.
-	// They come from this repository's own routes rather than from its
-	// dependencies, so they are added here and not counted under Assumed. Each
-	// is tagged draft and has no expect, and a person writes that before relying
-	// on it. Existing workflows are never changed: init writes a fresh manifest.
+	// Draft tasks for page groups no other task visits.
 	stubs := draftInitStubs(env.WorkDir, res.Draft)
 	if stubs.drafted > 0 || stubs.left > 0 {
-		line := fmt.Sprintf("Drafted %s for page groups no workflow reaches yet (tagged draft).",
-			plural(stubs.drafted, "workflow stub", "workflow stubs"))
+		line := fmt.Sprintf("Drafted %s for page groups that no task visits yet (tagged draft).",
+			plural(stubs.drafted, "starter task", "starter tasks"))
 		if stubs.left > 0 {
 			noun := "page groups"
 			if stubs.left == 1 {
@@ -325,7 +366,8 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 
 	// The draft is normalized and validated before it is written, so af init
 	// can never produce a file that af up then refuses.
-	migrateNotes := dropUnrunnableMigrations(os.DirFS(env.WorkDir), res.Draft)
+	optionalTests(res)
+	migrateNotes := append(dropUnrunnableMigrations(checkout.FS(), res.Draft), res.Unapplied...)
 	for _, n := range migrateNotes {
 		env.Out.Note(StyleWarn, n)
 	}
@@ -350,22 +392,30 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 			"detail", validationDetail(err))
 	}
 
-	if err := writeAtomic(manifestPath, body, 0o644); err != nil {
+	if err := writePlain(env.WorkDir, manifestPath, body, 0o644, 0o755); err != nil {
 		return err
 	}
-	if err := ensureStateIgnored(env.WorkDir); err != nil {
+	ignored, err := ensureStateIgnored(env.WorkDir)
+	if err != nil {
 		return err
 	}
 	if err := writeStateReadme(env.WorkDir); err != nil {
 		return err
 	}
 
+	var made []string
+	if !opts.forAgent {
+		made, err = makeSecrets(env, env.WorkDir, res.Env)
+		if err != nil {
+			return err
+		}
+	}
 	names := make([]string, 0, len(res.Draft.Services))
 	for _, s := range res.Draft.Services {
 		names = append(names, s.Name)
 	}
 	report := InitReport{
-		ManifestPath: manifestPath, Created: true, Services: names,
+		ManifestPath: manifestPath, Created: true, Services: names, Unapplied: migrateNotes,
 		EgressRules: len(egressRulesOf(res.Draft)), Questions: res.Questions,
 		UnassignedImages: res.UnassignedImages,
 		Datastores:       initDatastores(res.Datastores),
@@ -373,12 +423,17 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		Checks:           res.Checks,
 		Env:              res.Env,
 		CloudGaps:        cloudGaps(res.Findings),
+		DeploymentNotes:  res.CloudNotes,
 		PublishedImages:  res.Published,
 		Withheld:         withheldServices(res.Findings),
+		LeftOut:          res.LeftOut,
 		Assumed:          assumed, Findings: len(res.Findings), Partial: res.Partial,
-		Written: []string{manifestPath}, Workflow: "none", NoTerminal: noTerminal,
+		Written: []string{manifestPath}, Workflow: "none", NoTerminal: noTerminal, IgnoreChanged: ignored,
 	}
 	var extra []initExtra
+	if len(made) > 0 {
+		extra = append(extra, initExtra{StyleDim, "Generated in .antifailure/generated.env: " + strings.Join(made, ", ")})
+	}
 	if onGitHub {
 		wfPath, outcome, wErr := writeWorkflow(gitWorkTree(env.WorkDir), false)
 		if wErr != nil {
@@ -391,16 +446,16 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		case workflowUnchanged:
 			report.Workflow = "unchanged"
 			extra = append(extra, initExtra{StyleDim,
-				short(env.WorkDir, wfPath) + " is already the workflow af init writes, so it was left as it is."})
+				short(env.WorkDir, wfPath) + " is already the Actions file af init writes, so it was left as it is."})
 		case workflowDiffers:
 			report.Workflow = "differs"
 			extra = append(extra, initExtra{StyleWarn,
-				short(env.WorkDir, wfPath) + " already exists and differs from the workflow af init writes, " +
+				short(env.WorkDir, wfPath) + " already exists and differs from the Actions file af init writes, " +
 					"so it was left alone. 'af github init --force' replaces it."})
 		}
 	} else {
 		extra = append(extra, initExtra{StyleDim,
-			"No workflow was written, because this checkout has no github.com remote. " +
+			"No Actions file was written, because this checkout has no github.com remote. " +
 				"'af github init' writes one later."})
 	}
 
@@ -409,11 +464,15 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	// its production variable, and the variable has to hold something in
 	// this shell, so most first runs land on the second sentence and are
 	// told the two things that would change that.
-	// Masking rules are for the columns of a database, and a checks-only manifest
-	// has none, so the summary does not report a missing database source for it.
-	if res.Draft.ChecksOnly() {
-		report.MaskingRules = "not needed, because the manifest declares no database"
-	} else {
+	switch {
+	case res.Draft.ChecksOnly():
+		report.MaskingRules = "not needed, because antifailure.yaml lists no database"
+	case !res.Draft.HasPostgres():
+		report.MaskingRules = sqliteNote
+		extra = append(extra, initExtra{StylePlain, sqliteNote})
+	case opts.forAgent:
+		report.MaskingRules = "not written: run af mask init"
+	default:
 		report.MaskingRules, extra = initMaskingRules(ctx, env, res.Draft, extra)
 	}
 
@@ -500,51 +559,58 @@ func validationDetail(err error) string {
 	return err.Error()
 }
 
-// assumedByConstruction names the parts of the draft that no file decided.
-//
-// Written from what merge.go actually does rather than from what it ought to:
-// defaultPersonas returns the same two accounts for every repository, and
-// suggestedWorkflows always emits sign-up whatever the dependencies say. Both
-// are useful starting points and neither is a detection result, so both belong
-// here, where the command already tells the reader what to check.
+// The repository can name a page without saying what a visitor should see.
 func assumedByConstruction(draft *schema.Manifest) map[string]string {
 	out := map[string]string{}
 	if draft == nil {
 		return out
 	}
-	if n := len(draft.Personas); n > 0 {
+	if accounts := draftAccounts(draft.Personas); len(accounts) > 0 {
 		// How they sign in is disclosed beside the fact that they were
 		// written, because it is the one thing about them that is read from
 		// this repository, and because login: none is deliberately an account
 		// nobody can sign in as. A reader who does have a sign in page needs
 		// to know that line is there and that it is a guess.
 		how := "they sign in with a password"
-		if allPersonasAreSession(draft.Personas) {
-			how = "they are signed in by the environment itself (login: session): the engine verifies a code it makes against the branch's own auth and the runner installs the session, because a Supabase branch's mailer cannot send the code the page asks for (to drive the page's own code step instead, set login: email_code and give the branch a working mailer)"
-		} else if signsInByEmailedCode(draft.Personas) {
-			how = "they sign in with an emailed code, read from the environment's inbox, because this " +
+		if allPersonasAreSession(accounts) {
+			how = "the app copy signs them in itself (login: session). Antifailure makes a code, checks it with the branch's own sign-in service, and the runner saves the session. This is because a Supabase branch cannot send the mail with the code the page asks for. To test the page's own code step instead, set login: email_code and give the branch working mail"
+		} else if signsInByEmailedCode(accounts) {
+			how = "they sign in with an emailed code, read from the app copy's inbox, because this " +
 				"repository's sign in asks for one (if it also has a password form, change login to password)"
 			// Append caveat if any persona lacks sign_in_path
 			for _, p := range draft.Personas {
 				if p.Login == schema.LoginEmailCode && p.SignInPath == "" {
-					how += " (sign_in_path could not be determined from the source: set it if the form is not at the workflow's start path)"
+					how += " (could not find sign_in_path in the code. Set it if the form is not at the task's start path)"
 					break
 				}
 			}
 		}
-		if noPersonaSignsIn(draft.Personas) {
+		if noPersonaSignsIn(draft.Personas) && !draft.HasPostgres() {
+			how = "they start signed out because there is no Postgres copy for test accounts"
+		} else if noPersonaSignsIn(draft.Personas) {
 			how = "they never sign in (login: none), because nothing here declares a users table " +
 				"and nothing renders a page to sign in on"
 		}
 		out["personas"] = fmt.Sprintf("%s written for every project, not read from this one, and %s",
-			plural(n, "account", "accounts"), how)
+			plural(len(accounts), "account", "accounts"), how)
+		if len(accounts) < len(draft.Personas) {
+			out["personas"] += ". The visitor opens the start page without signing in"
+		}
 	}
 	if n := len(draft.Workflows); n > 0 {
 		out["workflows"] = fmt.Sprintf(
-			"%s guessed from the dependencies, describing what an application like this usually does",
-			plural(n, "workflow", "workflows"))
+			"%s suggested. Check the start path and add what a visitor should see under expect",
+			plural(n, "task", "tasks"))
 	}
 	return out
+}
+
+// Describe the two accounts separately from the visitor.
+func draftAccounts(list []schema.Persona) []schema.Persona {
+	if n := len(list); n > 0 && list[n-1].Name == "visitor" && list[n-1].Login == schema.LoginNone {
+		return list[:n-1]
+	}
+	return list
 }
 
 // allPersonasAreSession reports whether every drafted persona uses login: session.
@@ -583,6 +649,7 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 	// run with no terminal into a non interactive one. So by here either
 	// there is a terminal or nothing will be asked, and a read that would
 	// block forever cannot be reached.
+	asked := 0
 	for i := range res.Questions {
 		q := &res.Questions[i]
 		answer, given := opts.answers[q.ID]
@@ -595,31 +662,51 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 			answer = q.Default
 			assumed[q.ID] = answer
 		case given:
-		case opts.nonInteractive:
+		case opts.nonInteractive || asked >= 3:
 			answer = q.Default
 			if answer != "" {
 				assumed[q.ID] = answer
 			}
+		case len(q.Options) == 1 && q.Default == q.Options[0]:
+			// One possible answer is not a question. Somebody pressed return on sixty
+			// of these in a row, one per program, before the command got to
+			// the thing that was wrong. It is listed under Assumed, and
+			// --answer still changes it.
+			answer = q.Default
+			assumed[q.ID] = answer
 		default:
 			var err error
+			asked++
 			answer, err = ask(env, *q)
 			if err != nil {
 				return err
 			}
 		}
-		// One refusal for every way a question can arrive unanswered: a
-		// non interactive run with no default, an --answer with nothing after
-		// the equals sign, and a prompt somebody pressed return on when there
-		// was no default to take.
-		//
-		// Letting any of them through applied no answer, which left a web
-		// service with no port, which failed validation and told the user it
-		// was a defect in Antifailure. Two of these used to return AF-MAN-004,
-		// whose next step is "pass --non-interactive", which the run that hit
-		// it had already done. AF-DET-004 names the question and the flag that
-		// answers it instead.
+		// An explicit empty answer still needs correction. Without an
+		// answer, keep the rest of the application usable.
 		if answer == "" && q.Default == "" {
+			if !given {
+				if q.Migration != "" {
+					res.Unapplied = append(res.Unapplied, "Add "+detect.ShortCommand(q.Migration)+" to migrate on the service that runs it in antifailure.yaml.")
+					continue
+				}
+				// An unanswered command can leave out a side process. A
+				// registry image alone cannot take the checkout's place.
+				if name, ok := strings.CutSuffix(strings.TrimPrefix(q.ID, "service."), ".command"); ok && slices.ContainsFunc(res.Draft.Services, func(s schema.Service) bool {
+					return s.Kind == schema.ServiceWeb && s.Name != name && (s.Build == nil || s.Build.Strategy != schema.BuildImage)
+				}) {
+					res.Draft.Services = slices.DeleteFunc(res.Draft.Services, func(s schema.Service) bool { return s.Name == name })
+					res.Unapplied = append(res.Unapplied, "Add "+name+" with its start command to antifailure.yaml to include it.")
+					continue
+				}
+			}
 			prompt := q.Prompt
+			if strings.HasSuffix(q.ID, ".dockerfile") {
+				e := aferrors.Coded(aferrors.AFDET004, "question", prompt, "id", q.ID)
+				e.Entry.Message = "{question}"
+				e.Entry.NextStep = "Choose one of these builds."
+				return e
+			}
 			if len(q.Options) > 0 {
 				prompt = q.Prompt + " (one of: " + strings.Join(q.Options, ", ") + ")"
 			}
@@ -637,6 +724,12 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 			}
 			continue
 		}
+		if strings.HasSuffix(q.ID, ".dockerfile") {
+			if !q.ApplyDockerfile(res.Draft, answer) {
+				return aferrors.Coded(aferrors.AFDET006, "id", q.ID, "known", strings.Join(q.Options, ", "))
+			}
+			continue
+		}
 		if q.Image != "" {
 			if !useImage(res.Draft, *q, answer) {
 				return aferrors.Coded(aferrors.AFDET006, "id", q.ID+"="+answer, "known", strings.Join(q.Options, ", "))
@@ -644,6 +737,13 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 			continue
 		}
 		_ = applyAnswer(res.Draft, q.ID, answer)
+		if q.GuessedPort && assumed[q.ID] != "" {
+			for i, s := range res.Draft.Services {
+				if q.ID == "service."+s.Name+".port" {
+					res.Draft.Services[i].PortGuessed = true
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -670,42 +770,134 @@ func applyRemainingAnswers(res *detect.Result, opts initOptions) error {
 	// which id a repository with two bad answers is told about is a coin flip.
 	sort.Strings(ids)
 	for _, id := range ids {
-		if !applyAnswer(res.Draft, id, opts.answers[id]) {
+		if opts.forAgent || !applyAnswer(res.Draft, id, opts.answers[id]) {
 			return aferrors.Coded(aferrors.AFDET006,
 				"id", id,
-				"known", strings.Join(answerIDs(res.Draft), ", "))
+				"known", strings.Join(knownAnswers(res, opts), ", "))
 		}
 	}
 	return nil
 }
 
-// ask prompts for one question on the terminal.
+// knownAnswers is the ids this run accepts.
+func knownAnswers(res *detect.Result, opts initOptions) []string {
+	if !opts.forAgent {
+		return answerIDs(res.Draft)
+	}
+	ids := []string{}
+	for _, q := range res.Questions {
+		ids = append(ids, q.ID)
+	}
+	if len(ids) == 0 {
+		return []string{"none, because nothing was asked"}
+	}
+	return ids
+}
+
+// ask prompts for one question on the terminal, and asks again until the answer
+// is one the question can take.
+//
+// An answer that was not one of the options used to end the command, and so did
+// return on a question with no default, which threw away every answer given
+// before it.
 func ask(env *Env, q detect.Question) (string, error) {
 	env.Out.Println("")
 	env.Out.Printf("  %s\n", env.Out.S(StyleBold, q.Prompt))
 	if q.Why != "" {
-		env.Out.Printf("  %s\n", env.Out.S(StyleDim, q.Why))
+		env.Out.Printf("  %s\n", env.Out.S(StyleDim, env.Out.Wrap(q.Why, 2)))
 	}
-	if len(q.Options) > 0 {
-		env.Out.Printf("  %s\n", env.Out.S(StyleDim, "Options: "+strings.Join(q.Options, ", ")))
+	for i, option := range q.Options {
+		env.Out.Printf("    %d. %s\n", i+1, option)
 	}
 	prompt := "  > "
 	if q.Default != "" {
 		prompt = fmt.Sprintf("  [%s] > ", q.Default)
 	}
-	env.Out.Raw(prompt)
+	for {
+		env.Out.Raw(prompt)
+		line, err := readAnswer(env.Stdin)
+		if err != nil && line == "" {
+			// The input is closed, so nobody can answer. The default is taken,
+			// and a question without one is refused by the caller.
+			return q.Default, nil
+		}
+		if line == "" && q.Default != "" {
+			return q.Default, nil
+		}
+		if answer, ok := chosen(q, line); ok {
+			return answer, nil
+		}
+		env.Out.Printf("  %s\n", env.Out.S(StyleWarn,
+			fmt.Sprintf("Type a number from 1 to %d, or the name.", len(q.Options))))
+	}
+}
 
-	var line string
-	if _, err := fmt.Fscanln(env.Stdin, &line); err != nil {
-		// An empty line reads as an error from Fscanln, and an empty line
-		// means "take the default", which is the most common answer.
-		line = ""
+// chosen is the option a line names, by its text or by its number. The text
+// comes first, because a port is both. A port question also takes a port that
+// is not on the list, and a question with no list takes any text.
+func chosen(q detect.Question, line string) (string, bool) {
+	for _, option := range q.Options {
+		if strings.EqualFold(line, option) {
+			return option, true
+		}
 	}
-	line = strings.TrimSpace(line)
-	if line == "" {
-		return q.Default, nil
+	n, err := strconv.Atoi(line)
+	if err == nil && n >= 1 && n <= len(q.Options) {
+		return q.Options[n-1], true
 	}
-	return line, nil
+	if strings.HasSuffix(q.ID, ".port") {
+		return line, err == nil && n > 0 && n < 65536
+	}
+	return line, len(q.Options) == 0 && line != ""
+}
+
+// readAnswer reads one line, a byte at a time so that nothing typed ahead for
+// the next question is lost. It replaces a read of one word, which turned
+// "npm run dev" into an error and the error into the default.
+func readAnswer(in io.Reader) (string, error) {
+	var line []byte
+	one := make([]byte, 1)
+	for {
+		n, err := in.Read(one)
+		if n > 0 {
+			if one[0] == '\n' {
+				return strings.TrimSpace(string(line)), nil
+			}
+			line = append(line, one[0])
+		}
+		if err != nil {
+			return strings.TrimSpace(string(line)), err
+		}
+	}
+}
+
+// renderLeftOut names the programs that were found and not added, one line per
+// reason, so that a service left out by mistake can be seen and declared.
+func renderLeftOut(env *Env, left []detect.LeftOutService) {
+	const shown = 6
+	var reasons []string
+	byReason := map[string][]string{}
+	for _, l := range left {
+		if _, ok := byReason[l.Why]; !ok {
+			reasons = append(reasons, l.Why)
+		}
+		where := l.Dir
+		if where == "" {
+			where = l.Name
+		}
+		byReason[l.Why] = append(byReason[l.Why], where)
+	}
+	for _, why := range reasons {
+		names := byReason[why]
+		list := strings.Join(names[:min(shown, len(names))], ", ")
+		if more := len(names) - shown; more > 0 {
+			list += fmt.Sprintf(" and %d more", more)
+		}
+		env.Out.Note(StyleDim, fmt.Sprintf("Not added, %s: %s.", why, list))
+	}
+	if len(left) > 0 {
+		env.Out.Note(StyleDim, "If one of these is part of your application, add it under services.")
+	}
 }
 
 // applyAnswer writes one answer into the draft.
@@ -738,6 +930,7 @@ func applyAnswer(m *schema.Manifest, id, answer string) bool {
 		for i := range m.Services {
 			if m.Services[i].Name == name {
 				m.Services[i].Command = answer
+				m.Services[i].Args = nil
 				applied = true
 			}
 		}
@@ -781,7 +974,7 @@ func applyAnswer(m *schema.Manifest, id, answer string) bool {
 		}
 		return applied
 	case id == "database.present":
-		if strings.EqualFold(answer, "no") {
+		if strings.EqualFold(answer, "yes") && !m.HasPostgres() {
 			m.Database = &schema.Database{Provider: schema.DBDocker, Version: 17}
 		}
 		return true
@@ -819,6 +1012,9 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 				where = "."
 			}
 			command := s.Command
+			if len(s.Args) > 0 {
+				command = fmt.Sprintf("args %q", s.Args)
+			}
 			// A prebuilt image runs what it was built to run, so an empty command
 			// is not a missing one, and the image is what the reader needs to see.
 			if command == "" && s.Build != nil && s.Build.Strategy == schema.BuildImage {
@@ -830,8 +1026,15 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 			Col("SERVICE"), Col("KIND"), Num("PORT"), Col("PATH"), Flex("COMMAND"),
 		}, rows)
 	}
+	renderLeftOut(env, res.LeftOut)
 	for _, line := range imageSources(res) {
 		env.Out.Note(line.style, line.text)
+	}
+	if len(report.DeploymentNotes) > 0 {
+		env.Out.Section("Not added")
+		for _, note := range report.DeploymentNotes {
+			env.Out.Note(StyleWarn, strings.Replace(note, ": Not added: ", ": ", 1))
+		}
 	}
 	if len(res.Checks) > 0 {
 		env.Out.Section("Checks")
@@ -856,11 +1059,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 		}
 	}
 	if len(res.UnassignedImages) > 0 {
-		env.Out.Section("Images without a detected service")
-		for _, dockerfile := range res.UnassignedImages {
-			env.Out.Printf("  %s\n", dockerfile)
-		}
-		env.Out.Note(StyleWarn, "These images were not added. No command or port established their runtime; a base image may supply one. If an image runs part of your application, declare that service and its command in Compose or in this manifest before af up.")
+		env.Out.Printf("  Dockerfiles left out of the draft: %s\n", coverage.Flatten(strings.Join(res.UnassignedImages, ", ")))
 	}
 
 	// What confines the environment to its own project of a shared platform,
@@ -881,7 +1080,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 		for _, r := range egressRulesOf(res.Draft) {
 			ruleRows = append(ruleRows, []string{r.Host, string(r.Mode), r.Note})
 		}
-		env.Out.Table([]Column{Col("HOST"), Col("MODE"), Flex("WHY")}, ruleRows)
+		env.Out.Table([]Column{Col("HOST"), Col("MODE"), Prose("WHY")}, ruleRows)
 		// "Nothing reaches the internet by accident" was printed under every
 		// table, including one whose own catalogue entry is *.supabase.co in
 		// allow, which reaches every Supabase customer's project and not only
@@ -924,7 +1123,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 			dsRows = append(dsRows, []string{d.Name, d.Engine, stance, where, d.Because})
 		}
 		env.Out.Table([]Column{
-			Col("STORE"), Col("ENGINE"), Col("STANCE"), Col("WHERE"), Flex("WHY"),
+			Col("STORE"), Col("ENGINE"), Col("STANCE"), Col("WHERE"), Prose("WHY"),
 		}, dsRows)
 		// The unprovisionable ones get a sentence each rather than a shared
 		// one. A store this build has no provider for is running in the
@@ -944,9 +1143,9 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 			env.Out.Note(StyleDim, e.Note())
 		}
 		env.Out.Note(StyleDim,
-			"Environments reach these clouds through the rules above rather than through an "+
-				"emulator, so no endpoint override is needed and the code under test is the "+
-				"code that ships.")
+			"App copies reach these clouds through the rules above, not through a local "+
+				"stand-in. So you do not need to change any address, and the code you test is the "+
+				"code you ship.")
 	}
 
 	if gaps := cloudGaps(res.Findings); len(gaps) > 0 {
@@ -995,12 +1194,13 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 	if db := res.Draft.Database; db != nil && db.SourceURLEnv != "" {
 		env.Out.Hint(fmt.Sprintf("Read it, edit anything that looks wrong, set %s, then run",
 			db.SourceURLEnv), "af golden refresh")
-		env.Out.Hint("Then bring an environment up with", "af up")
+		env.Out.Hint("Then start an app copy with", "af up")
 		return
 	}
 	// A checks-only manifest has nothing to bring up, so the next command is the
 	// one that runs its checks.
 	if res.Draft.ChecksOnly() {
+		env.Out.Note(StyleWarn, "No app to start was found, so the file only runs the checks. If this is an app, add it under services.")
 		env.Out.Hint("Read it, edit anything that looks wrong, then run", "af test")
 		return
 	}
@@ -1029,6 +1229,9 @@ type initStubs struct {
 // untouched, and the routes come from the source alone. A repository that is not
 // a framework the coverage detectors know gets no stubs, and no error.
 func draftInitStubs(root string, m *schema.Manifest) initStubs {
+	if m.OpenedService() == "" {
+		return initStubs{}
+	}
 	inv := coverage.Enumerate(root, m, coverage.DefaultDetectors()...)
 	rep := coverage.Compute(inv, nil, coverage.Options{})
 	prefixes, _ := coverage.ProtectedPrefixes(root)
@@ -1043,6 +1246,24 @@ func renderManifest(m *schema.Manifest) ([]byte, error) {
 	return renderManifestWithNotes(m, nil)
 }
 
+// Mark only the Make override written by the webpack detector.
+func markWebpackCommand(doc *yaml.Node) {
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		if doc.Content[i].Value != "services" {
+			continue
+		}
+		for _, service := range doc.Content[i+1].Content {
+			for j := 0; j+1 < len(service.Content); j += 2 {
+				key, command := service.Content[j], service.Content[j+1].Value
+				if key.Value == "command" && strings.HasPrefix(command, `npm run start -- "`) &&
+					strings.Contains(command, "webpack serve ") && strings.HasSuffix(command, ` --host 0.0.0.0 --port $PORT"`) {
+					key.HeadComment = "Make still builds the assets. Webpack listens beyond localhost so the app copy can reach it over HTTP."
+				}
+			}
+		}
+	}
+}
+
 // renderManifestWithNotes is renderManifest with paragraphs of explanation
 // written as a comment block above the services key. The notes say why
 // something detection found is absent from the file, which is the one thing a
@@ -1051,21 +1272,6 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 	var b strings.Builder
 	b.WriteString("# Antifailure manifest. https://antifailure.dev/docs/reference/manifest\n")
 	b.WriteString("#\n")
-	// The old sentence read "Every value here came from a file: a package
-	// manifest, a Dockerfile, a compose file, or a dependency list."
-	//
-	// That was false, and falsest exactly where it mattered. personas and
-	// workflows are written unconditionally and are derived from nothing:
-	// two accounts at example.test and a sign-up workflow describing a form,
-	// handed to a JSON API that has neither. So a reader was told the file
-	// described their repository, ran the two commands the tool printed, and
-	// the second one failed on a table their application does not have.
-	//
-	// For a product whose whole claim is evidence rather than assertion, its
-	// first command writing a file that misstates where its own values came
-	// from is the worst defect available. The sentence is a claim, and this
-	// project gates claims. It says what is true now, and everything it does
-	// not cover is marked where it appears.
 	b.WriteString("# Generated by 'af init'. The services, ports, build settings and network\n")
 	b.WriteString("# policy below were read out of files in this repository: a package\n")
 	b.WriteString("# manifest, a Dockerfile, a compose file, or a dependency list. Anything\n")
@@ -1083,13 +1289,21 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 	var buf strings.Builder
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(m); err != nil {
+	var doc yaml.Node
+	if err := doc.Encode(m); err != nil {
+		return nil, fmt.Errorf("init: render the manifest: %w", err)
+	}
+	manifest.MarkPortGuesses(&doc, m.Services)
+	markWebpackCommand(&doc)
+	if err := enc.Encode(&doc); err != nil {
 		return nil, fmt.Errorf("init: render the manifest: %w", err)
 	}
 	if err := enc.Close(); err != nil {
 		return nil, fmt.Errorf("init: render the manifest: %w", err)
 	}
 	body := buf.String()
+	body = strings.Replace(body, "\n    optional: true\n",
+		"\n    # If this service cannot start, af keeps going.\n    optional: true\n", 1)
 
 	// Marked where they appear, not only in the summary the command prints
 	// once. The manifest is committed and read later by people who never ran
@@ -1118,13 +1332,11 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 		"created and no users table has to exist.",
 	}
 	workflowNote := []string{
-		"Starting points, not detected. These are guessed from the dependencies above,",
-		"so they describe what an application like this usually does rather than what",
-		"yours does. Read each one as a sentence and rewrite it to match a real task,",
-		"or delete it. af test refuses a manifest with none rather than reporting a run",
-		"that examined nothing.",
+		"Check the start path. Without expect, a page error can fail the task,",
+		"but opening the page alone does not prove it works.",
 	}
-	if allPersonasAreSession(m.Personas) {
+	accounts := draftAccounts(m.Personas)
+	if allPersonasAreSession(accounts) {
 		personaNote = []string{
 			"Starting points, not detected. Nothing in a repository says who its users are,",
 			"so these two are written for every project: an admin and an ordinary member.",
@@ -1135,7 +1347,7 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 			"installs the session. To use the page's own code flow instead, change to",
 			"'login: email_code' and give the branch a working mailer.",
 		}
-	} else if signsInByEmailedCode(m.Personas) {
+	} else if signsInByEmailedCode(accounts) {
 		personaNote = []string{
 			"Starting points, not detected. Nothing in a repository says who its users are,",
 			"so these two are written for every project: an admin and an ordinary member.",
@@ -1158,13 +1370,9 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 			"created nor used. If your application does have a sign in, change these to",
 			"'login: password' and say where the accounts live under 'auth'.",
 		}
-		workflowNote = append(workflowNote,
-			"",
-			"These describe filling in forms. A service with no pages has no form to fill,",
-			"so rewrite each one as a read and a judgement, with a 'start_path' and",
-			"expectations naming words the response actually contains. Left as they are,",
-			"they will not pass here, and a run that verified nothing is reported as such",
-			"rather than as a pass.")
+	}
+	if len(accounts) < len(m.Personas) {
+		personaNote = append(personaNote, "The visitor opens the start page without signing in.")
 	}
 	if len(notes) > 0 {
 		var lines []string
@@ -1183,7 +1391,7 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 	}
 	b.WriteString(body)
 
-	if m.Database != nil && m.Database.SourceURLEnv == "" {
+	if m.HasPostgres() && m.Database != nil && m.Database.SourceURLEnv == "" {
 		b.WriteString("\n")
 		b.WriteString(strings.TrimSpace(`
 # Detection found no production database to build a golden from, so branches
@@ -1238,50 +1446,24 @@ func noteBefore(body, key string, lines []string) string {
 	return body[:i] + note.String() + body[i+1:]
 }
 
-// writeAtomic writes through a temporary file and a rename, so an interrupted
-// write leaves the previous file rather than a truncated one.
-func writeAtomic(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".af-*")
-	if err != nil {
-		return fmt.Errorf("init: create a temporary file in %s: %w", dir, err)
-	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("init: write %s: %w", tmpName, err)
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("init: set permissions on %s: %w", tmpName, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("init: close %s: %w", tmpName, err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("init: replace %s: %w", path, err)
-	}
-	return nil
-}
-
 // ensureStateIgnored adds the state directory to .gitignore.
 //
 // The directory holds the journal and local handles. Committing it would put
 // one developer's environment identifiers into everyone else's checkout, and
 // the journal would then describe resources that do not exist on their machine.
-func ensureStateIgnored(root string) error {
+//
+// It returns whether it changed the file.
+func ensureStateIgnored(root string) (bool, error) {
 	path := filepath.Join(root, ".gitignore")
 	entry := state.DirName + "/"
 
-	existing, err := os.ReadFile(path) //nolint:gosec // the path is the repository we were pointed at
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("init: read %s: %w", path, err)
+	existing, err := readPlain(root, path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("init: read %s: %w", path, err)
 	}
 	for _, l := range strings.Split(string(existing), "\n") {
 		if strings.TrimSpace(l) == entry || strings.TrimSpace(l) == state.DirName {
-			return nil
+			return false, nil
 		}
 	}
 	var b strings.Builder
@@ -1291,14 +1473,16 @@ func ensureStateIgnored(root string) error {
 	}
 	b.WriteString("\n# Antifailure local state: the journal and local handles. Never commit it.\n")
 	b.WriteString(entry + "\n")
-	return writeAtomic(path, []byte(b.String()), 0o644)
+	if err := writePlain(root, path, []byte(b.String()), 0o644, 0o755); err != nil {
+		return false, fmt.Errorf("init: %w", err)
+	}
+	return true, nil
 }
 
+// stateReadme is the note in the state directory, relative to the checkout.
+const stateReadme = state.DirName + "/README.md"
+
 func writeStateReadme(root string) error {
-	dir := filepath.Join(root, state.DirName)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("init: create %s: %w", dir, err)
-	}
 	readme := strings.TrimSpace(`
 This directory is local state, and it is not committed.
 
@@ -1306,7 +1490,8 @@ It holds the journal, which records every external resource an environment
 created before it was created, so that a crash at any point leaves something
 'af down' can clean up. It also holds environment records and the event log.
 
-It never holds a secret, and it never holds customer data.
+The file generated.env holds keys that were made for your application, so
+keep this directory private. It never holds customer data.
 
 Deleting it is safe but not free: the journal is how teardown knows what to
 remove. If you delete it while an environment is running, run
@@ -1314,7 +1499,7 @@ remove. If you delete it while an environment is running, run
 than reading the journal, so it can still find what the journal no longer
 names.
 `) + "\n"
-	return writeAtomic(filepath.Join(dir, "README.md"), []byte(readme), 0o600)
+	return writePlain(root, filepath.Join(root, state.DirName, "README.md"), []byte(readme), 0o600, 0o700)
 }
 
 var _ = sort.Strings
@@ -1322,6 +1507,6 @@ var _ = sort.Strings
 // scopeNote is the one sentence af init prints about a platform scope.
 func scopeNote(sc policy.Scope) string {
 	return fmt.Sprintf(
-		"Each environment's own %s project is allowed automatically and no other %s project "+
+		"Each app copy's own %s project is allowed automatically and no other %s project "+
 			"is reachable, so no rule for %s is written.", sc.Platform, sc.Platform, sc.Platform)
 }

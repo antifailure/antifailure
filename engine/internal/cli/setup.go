@@ -69,20 +69,23 @@ func newSetupCommand(e *Env) *cobra.Command {
 		Short: "Go from a new project to your first test run, step by step",
 		Long: strings.TrimSpace(`
 Does the whole first run. It checks this machine, installs the test runner,
-writes antifailure.yaml and asks about your database. It then chooses masking
-rules, makes the masked copy, starts an environment and runs your tests.
+writes antifailure.yaml and asks about your database. It then chooses rules to
+replace personal details, makes the safe database copy, starts an app copy and
+runs your tests.
 
 You can stop and run it again. It skips the steps that are already done. Secrets
 it makes for you are random and never printed. Secrets only you have, such as a
 provider key, are asked for without being shown.
 
 --yes accepts the default for every question that has one. If a question has no
-default, or a column needs a masking decision, it stops and prints the --answer
-line to use. You can also put answers in a file with --answers. Secrets are
-refused in answers, so set those as environment variables.
+default, or a column needs a decision about personal details, it stops and prints
+the --answer line to use. You can also put answers in a file with --answers.
+Secrets are refused in answers, so set those as environment variables.
 
-Exits 0 when every step is done and no workflow failed. Exits 3 when it needs
-something from you, and lists what. Exits 8 when a workflow failed.`),
+Exits 0 when every step is done and no task (workflows in antifailure.yaml)
+failed. Exits 3 when it needs something from you, and lists what. Exits 8 when
+a task failed.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runSetup(cmd.Context(), e, opts, realSetupDeps(e, opts.branch))
@@ -97,9 +100,9 @@ something from you, and lists what. Exits 8 when a workflow failed.`),
 	cmd.Flags().BoolVar(&opts.plan, "plan", false,
 		"Print the steps and what was found. Runs nothing and writes nothing")
 	cmd.Flags().BoolVar(&opts.skipTest, "skip-test", false,
-		"Stop once the environment is running, without running the tests")
+		"Stop once the app copy is running, without running the tests")
 	cmd.Flags().BoolVar(&opts.down, "down", false,
-		"Delete the environment at the end (default: leave it running)")
+		"Delete the app copy at the end (default: leave it running)")
 	cmd.Flags().StringVar(&opts.branch, "branch", "",
 		"Git branch to set up (default: the current branch)")
 	return cmd
@@ -148,9 +151,11 @@ type setupRun struct {
 	maskWritten *maskingWritten
 	goldenInfo  *goldenSummary
 	upInfo      *upSummary
-	report      *env.TestReport
-	downed      bool
-	exit        aferrors.ExitCode
+	// alreadyUp describes an environment this run found whole and left alone.
+	alreadyUp string
+	report    *env.TestReport
+	downed    bool
+	exit      aferrors.ExitCode
 }
 
 // setupStepRecord is one finished step, for the summary and the JSON document.
@@ -284,7 +289,7 @@ func (r *setupRun) tearDown(ctx context.Context) error {
 		return err
 	}
 	r.downed = true
-	r.e.Out.Status(SymbolOK, "the environment", "removed (af down)")
+	r.e.Out.Status(SymbolOK, "the app copy", "removed (af down)")
 	return nil
 }
 
@@ -367,17 +372,20 @@ func (r *setupRun) renderScreen(s setupSummary, code aferrors.ExitCode, err erro
 func (r *setupRun) nextCommand(code aferrors.ExitCode, err error) (string, string) {
 	switch {
 	case r.downed:
-		return "The environment is removed. Bring it back with", "af up"
-	case err != nil || len(r.needs) > 0:
-		return "Settle the item above, then run this again; it continues where it stopped", "af setup"
+		return "The app copy is removed. Start it again with", "af up"
+	case err != nil && len(r.needs) == 0:
+		// The error is printed under this screen, with what to do about it.
+		return "Fix the error below, then run this again. It continues where it stopped", "af setup"
+	case len(r.needs) > 0:
+		return "Fix the item above, then run this again. It continues where it stopped", "af setup"
 	case code == aferrors.ExitTestFailure:
-		return "Read the failing workflow's trace and steps to reproduce with", "af test"
+		return "To see the failed task's trace and the steps to repeat it, run", "af test"
 	case code != aferrors.ExitSuccess:
 		return "Read why the run stopped with", "af test"
 	case r.opts.down:
 		return "", ""
 	}
-	return "When you are finished with it, stop the environment with", "af down"
+	return "When you are finished with it, remove the app copy with", "af down"
 }
 
 // document is the JSON form of the run: the steps, what is needed, the three

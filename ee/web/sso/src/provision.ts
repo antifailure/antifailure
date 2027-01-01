@@ -144,6 +144,10 @@ export async function provision(options: ProvisionOptions): Promise<ProvisionRes
   )
 
   return pool.withTenant({ orgId: connection.orgId }, async (db) => {
+    // The lock every directory write takes. A sign-in and the directory creating
+    // the same person at one moment would otherwise make two accounts.
+    await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`directory:${connection.orgId}`}))`)
+
     // THE DIRECTORY WINS. If SCIM has this person marked inactive, they do not
     // get in, whatever the provider's assertion says.
     //
@@ -169,12 +173,29 @@ export async function provision(options: ProvisionOptions): Promise<ProvisionRes
       )
     }
 
-    const existing = await db.execute<{ user_id: string; role: Role; source: string }>(sql`
-      SELECT m.user_id, m.role, m.source
+    // The account the directory's entry for this address points at comes first.
+    const existing = await db.execute<{ user_id: string; role: Role; source: string; left: boolean }>(sql`
+      SELECT m.user_id, m.role, m.source, account_left_its_address(u.id, m.org_id) AS left
       FROM members m JOIN users u ON u.id = m.user_id
-      WHERE m.org_id = ${connection.orgId} AND lower(u.email) = ${email}`)
+      WHERE m.org_id = ${connection.orgId} AND lower(u.email) = ${email}
+      ORDER BY EXISTS (SELECT 1 FROM scim_resources r WHERE r.org_id = m.org_id AND r.user_id = u.id) DESC,
+               u.created_at, u.id`)
 
-    const found = existing[0]
+    const found = existing.find((row) => !row.left)
+    if (!found && existing[0]) {
+      // The account belongs to somebody the directory moved to another address or
+      // removed. The assertion can be about them or about whoever has the address
+      // now, and only an entry for it tells.
+      const named = await db.execute(sql`
+        SELECT 1 FROM scim_resources WHERE org_id = ${connection.orgId} AND user_name = ${email}`)
+      if (named.length === 0) {
+        throw new ProvisioningRefused(
+          'AF-EE-SSO-004',
+          `Your directory has no user with the address ${email} any more. If it gave you another address, ` +
+            `sign in with that one. Otherwise ask an administrator to add ${email} to the directory.`,
+        )
+      }
+    }
     if (found) {
       // Already a member. Never re-checked against the seat limit: somebody who
       // is already here signing in again must not be refused because the plan
@@ -240,37 +261,25 @@ export async function provision(options: ProvisionOptions): Promise<ProvisionRes
       }
     }
 
-    // Somebody this organisation already had, and deprovisioned, is ADOPTED
-    // rather than duplicated.
+    // An account of its own, also when somebody with this address was here before.
+    // The assertion says who holds the address today and carries nothing that
+    // shows it is the same person. The directory links to this account when it
+    // names them, so a later deactivation still reaches it.
     //
-    // The lookup above joins through members, so a person whose membership was
-    // deleted by a SCIM deprovision matches nothing here. Creating a fresh row
-    // for them was measured against a real Entra tenant to break offboarding:
-    // the directory kept managing the old row while the person signed in as the
-    // new one, so a later deprovision reported success and revoked nothing. See
-    // migration 0014, which also explains why this needs a SECURITY DEFINER
-    // function rather than a plain SELECT.
-    const orphan = await db.execute<{ id: string | null }>(
-      sql`SELECT adoptable_directory_user(${email}) AS id`,
-    )
-    const adopted = orphan[0]?.id ?? null
-
     // The key is generated here rather than asked for back. INSERT ...
     // RETURNING has the SELECT policies applied to the returned row, and this
     // account is not readable until its membership row exists, which is written
     // on the next statement. Migration 0006 records the same trap on the GitHub
     // path, and 0013 records the ordering it forces.
-    const userId = adopted ?? randomUUID()
+    const userId = randomUUID()
 
     // github_id and github_login are null here, which migration 0013 made
     // possible: this account did not come from GitHub and there is no id to
     // invent. identity_source records where it did come from.
-    if (!adopted) {
-      await db.execute(sql`
-        INSERT INTO users (id, email, name, identity_source, created_at, updated_at)
-        VALUES (${userId}, ${email}, ${displayNameFor(identity)}, 'sso',
-                ${now.toISOString()}, ${now.toISOString()})`)
-    }
+    await db.execute(sql`
+      INSERT INTO users (id, email, name, identity_source, created_at, updated_at)
+      VALUES (${userId}, ${email}, ${displayNameFor(identity)}, 'sso',
+              ${now.toISOString()}, ${now.toISOString()})`)
 
     await db.execute(sql`
       INSERT INTO members (org_id, user_id, role, source, created_at, updated_at)
@@ -311,8 +320,8 @@ export async function verifiedDomain(
 async function touchUser(db: any, userId: string, identity: Identity, now: Date): Promise<void> {
   const name = displayNameFor(identity)
   if (!name) return
-  // COALESCE on the existing value rather than overwriting: a directory that
-  // sends no display name should not blank one somebody set.
+  // Writes nothing for a GitHub account or one that is in another organization
+  // too: the policy on users leaves those rows out. See migration 0058.
   await db.execute(sql`
     UPDATE users SET name = ${name}, updated_at = ${now.toISOString()} WHERE id = ${userId}`)
 }

@@ -33,9 +33,10 @@
 name: Antifailure
 
 on:
-  # The four inputs are exactly what web/apps/api/src/routers/dispatch.ts
-  # sends, and the names are load bearing: GitHub answers 422 "Unexpected
-  # inputs provided" for anything it is handed that is not declared here.
+  # Every input the control plane can send, and the names are load bearing:
+  # GitHub answers 422 "Unexpected inputs provided" for anything it is handed
+  # that is not declared here. The list is DISPATCH_INPUTS in
+  # web/apps/api/src/auth/github.ts, and tools/actioncheck compares the two.
   #
   # GitHub reads this trigger list from the DEFAULT branch. Adding the file on
   # a feature branch alone changes nothing, and the dispatch keeps answering
@@ -60,6 +61,18 @@ on:
         description: Multiplier on production's rate, for load.
         required: false
         default: ''
+      seed:
+        description: Makes two runs do the same thing.
+        required: false
+        default: ''
+      concurrency:
+        description: Ceiling on requests in flight. The engine refuses it for a kind that has none.
+        required: false
+        default: ''
+      run_id:
+        description: The run a timer started. Leave it empty.
+        required: false
+        default: ''
 
 concurrency:
   group: antifailure-dispatch-${{ github.ref_name }}
@@ -72,11 +85,12 @@ concurrency:
   # False makes the second run queue behind the first instead.
   cancel-in-progress: false
 
-# Read, and nothing else. The example grants pull-requests: write so that it
-# can leave the report comment on a pull request, and a dispatch has no pull
-# request to leave one on. So this token cannot write anything at all to the
-# repository, and the report goes to the artifact below and to the control
-# plane over /v1/events, which is where the console reads it from anyway.
+# Read, and the job below adds the one permission it needs to report. The
+# example grants pull-requests: write so that it can leave the report comment on
+# a pull request, and a dispatch has no pull request to leave one on. So this
+# token cannot write anything at all to the repository, and the report goes to
+# the artifact below and to the control plane over /v1/events, which is where
+# the console reads it from anyway.
 permissions:
   contents: read
 
@@ -84,6 +98,13 @@ jobs:
   dispatched:
     name: ${{ inputs.command }}
     runs-on: ubuntu-latest
+    # `id-token: write` is not a write to the repository. It lets this job ask
+    # GitHub to sign a statement about itself, which the engine trades for the
+    # credential it reports with. Without it nothing this job does reaches the
+    # control plane, and a run a timer started ends as one that never reported.
+    permissions:
+      contents: read
+      id-token: write
     # Larger than the budgets inside it, for the reason dogfood.yml gives: a
     # step over its budget fails and writes a report saying which one and by
     # how much, and a runner timeout kills the job and writes nothing.
@@ -163,9 +184,9 @@ jobs:
 
       - name: Install the runner and its browser
         timeout-minutes: 10
-        # Only the agents need a browser, and only `af test` runs agents. The
-        # install is four minutes, so it is skipped for the two commands that
-        # cannot use it rather than paid on every dispatch.
+        # Only the agents command needs a browser. The install is four minutes, so
+        # it is skipped for the two commands that cannot use it rather than paid
+        # on every dispatch.
         if: inputs.command == 'agents'
         run: |
           npm ci --no-audit --no-fund
@@ -214,13 +235,20 @@ jobs:
         #
         # No key is set for the model. There is no ANTHROPIC_API_KEY secret on
         # this repository, so the agents run and any workflow needing a page
-        # read comes back unverified rather than guessed at, which is the
-        # documented behaviour and not a failure.
+        # read comes back unverified rather than guessed at. One such workflow
+        # makes the whole run unverified and this job red (exit code 7): a run
+        # that did not measure everything must not look like one that passed.
         env:
           AF_COMMAND: ${{ inputs.command }}
           AF_WORKFLOWS: ${{ inputs.workflows }}
           AF_DURATION: ${{ inputs.duration }}
           AF_SCALE: ${{ inputs.scale }}
+          AF_SEED: ${{ inputs.seed }}
+          AF_CONCURRENCY: ${{ inputs.concurrency }}
+          AF_RUN_ID: ${{ inputs.run_id }}
+          # Where the engine reports. Unset, it reports to nobody. The same
+          # address as in dogfood.yml, which says why it is a literal.
+          AF_CONTROL_PLANE_URL: https://app.antifailure.dev
         run: |
           set -euo pipefail
           case "$AF_COMMAND" in
@@ -229,25 +257,27 @@ jobs:
               # belongs to, so the checked out one is already right.
               ./bin/af -C . up
               ;;
-            agents)
-              args=()
-              # `|| true`, and `if` rather than `[ ... ] && ...`, because both
-              # of those return non zero on the ordinary empty case and set -e
-              # would end the job there with no output at all.
-              IFS=',' read -ra names <<< "$AF_WORKFLOWS" || true
-              for name in "${names[@]:-}"; do
-                if [ -n "$name" ]; then args+=(--only "$name"); fi
-              done
-              # ${args[@]+"${args[@]}"} rather than "${args[@]}": under set -u
-              # an empty array is an unbound variable on bash 3.2, and "run
-              # everything" is the ordinary case here.
-              ./bin/af -C . test ${args[@]+"${args[@]}"}
-              ;;
-            load)
-              args=()
-              if [ -n "$AF_DURATION" ]; then args+=(--duration "$AF_DURATION"); fi
-              if [ -n "$AF_SCALE" ]; then args+=(--scale "$AF_SCALE"); fi
-              ./bin/af -C . load run ${args[@]+"${args[@]}"}
+            agents|load)
+              # The engine starts an environment itself only for a run of the
+              # timer, which it knows by this prefix. For a run that a person
+              # started it expects one that is already up, and this machine is
+              # new, so there is none.
+              case "$AF_RUN_ID" in
+                scheduled-*) ;;
+                *) ./bin/af -C . up ;;
+              esac
+              # An empty value is one nobody set. Nobody comes back to this
+              # machine, so the environment is removed at the end.
+              ./bin/af -C . workload run \
+                --kind "$AF_COMMAND" \
+                --select "$AF_WORKFLOWS" \
+                --duration "$AF_DURATION" \
+                --scale "$AF_SCALE" \
+                --seed "$AF_SEED" \
+                --concurrency "$AF_CONCURRENCY" \
+                --run-id "$AF_RUN_ID" \
+                --teardown \
+                --result workload-result.json
               ;;
             *)
               echo "::error::unknown command $AF_COMMAND"
@@ -272,8 +302,8 @@ jobs:
         # `.antifailure/logs`, and the path is worth stating rather than
         # copying. dogfood.yml uploads `.antifailure/events`, which is where
         # the log lived before `attachEventLog` was removed, and telemetry's
-        # FileSink has written to `logs` since. STATUS.md records that same
-        # wrong path being fixed inside tools/dogfood, where it had silently
+        # FileSink has written to `logs` since. The same wrong
+        # path was once fixed inside tools/dogfood, where it had silently
         # killed every check downstream of the stream; the copy in the workflow
         # was not fixed with it, and `if-no-files-found: warn` is why nobody
         # noticed a record that recorded nothing.
@@ -285,7 +315,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: antifailure-${{ inputs.command }}-${{ github.run_id }}
-          path: .antifailure/logs
+          path: |
+            .antifailure/logs
+            workload-result.json
           retention-days: 14
           # warn rather than error. A run that failed before it opened the log
           # has nothing to upload and is already failing for its own reason,

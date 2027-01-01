@@ -154,7 +154,7 @@ func TestSearchDocs_NothingWithheldIsAlsoStated(t *testing.T) {
 	got := searchDocs(t, map[string]any{
 		"query": "topology", "max_results": 5, "max_chars": 20000})
 	require.Equal(t, 0, got.Omitted.PagesNotShown)
-	require.Contains(t, got.Omitted.Note, "Nothing was withheld")
+	require.Contains(t, got.Omitted.Note, "Nothing is left out")
 }
 
 func TestSearchDocs_AQueryThatMatchesNothingSaysSoAndSuggestsTheNextCall(t *testing.T) {
@@ -209,7 +209,7 @@ func TestReadDocsPage_ASectionIsReadOnItsOwn(t *testing.T) {
 		"a section has to be smaller than the page, or the anchor bought nothing")
 	require.Contains(t, section.Content, "immutable")
 	require.Equal(t, "versions-are-immutable", section.Anchor)
-	require.Contains(t, section.Withheld.Note, "Nothing was withheld")
+	require.Contains(t, section.Withheld.Note, "Nothing is left out")
 }
 
 func TestReadDocsPage_ASectionThatDoesNotExistIsADifferentRefusal(t *testing.T) {
@@ -358,16 +358,16 @@ func TestDocsTools_AreRegisteredByTheServer(t *testing.T) {
 	}
 }
 
-func TestDocsTools_RequireTheProjectAssertionLikeEveryOtherTool(t *testing.T) {
+func TestDocsTools_TakeTheProjectNameLikeEveryOtherTool(t *testing.T) {
 	t.Parallel()
 	// Uniformity is the point. A caller that has learned to pass project_id on
 	// every tool of this server would have the call refused by any tool that
 	// did not declare it, because the schema refuses unknown members.
 	for _, tool := range documentationTools() {
-		require.Contains(t, tool.Input.Required, "project_id", tool.Name)
-		_, fault := tool.Handler(context.Background(), &Call{}, map[string]any{})
-		require.NotNilf(t, fault, "%s answered a call that named no project", tool.Name)
-		require.Equal(t, "project_id", fault.Field, tool.Name)
+		require.Contains(t, tool.Input.Properties, "project_id", tool.Name)
+		_, fault := tool.Handler(context.Background(), &Call{}, map[string]any{"project_id": "another"})
+		require.NotNilf(t, fault, "%s answered a call that named another project", tool.Name)
+		require.Equal(t, FaultProjectMismatch, fault.Code, tool.Name)
 	}
 }
 

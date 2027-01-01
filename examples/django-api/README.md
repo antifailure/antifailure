@@ -44,8 +44,10 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-They need no database. The manifest names them under `checks`, so `af ci` runs
-them on every pull request and installs the packages first.
+The one that needs a database is skipped unless `DATABASE_URL` is set. `af init`
+writes them into the manifest as a check with an image, so `af ci` runs them in a
+container that has this project's packages and the copy of the database, and none
+of the run's credentials.
 
 ## What to look at, and why
 

@@ -25,13 +25,25 @@ type Statement struct {
 // turns one CREATE FUNCTION into a dozen syntax errors, and a rehearsal that
 // fails on a migration production applies cleanly is worse than no rehearsal.
 func Split(migration, body string) []Statement {
+	return splitStatements(migration, body, nil)
+}
+
+func splitStatements(migration, body string, comment func(string)) []Statement {
+	return scanStatements(migration, body, comment, nil)
+}
+
+// end receives the byte offset of each terminating semicolon, or EOF.
+func scanStatements(migration, body string, comment func(string), end func(int)) []Statement {
 	var out []Statement
 	var cur strings.Builder
-	emit := func() {
+	emit := func(at int) {
 		text := strings.TrimSpace(cur.String())
 		cur.Reset()
 		if text == "" {
 			return
+		}
+		if end != nil {
+			end(at)
 		}
 		out = append(out, Statement{Migration: migration, Index: len(out) + 1, SQL: text})
 	}
@@ -41,23 +53,38 @@ func Split(migration, body string) []Statement {
 		switch {
 		case c == '-' && i+1 < len(body) && body[i+1] == '-':
 			j := strings.IndexByte(body[i:], '\n')
+			if comment != nil && strings.TrimSpace(body[strings.LastIndexByte(body[:i], 10)+1:i]) == "" {
+				end := len(body)
+				if j >= 0 {
+					end = i + j
+				}
+				comment(body[i:end])
+			}
 			if j < 0 {
 				i = len(body)
 			} else {
 				i += j // leave the newline, so statements stay readable
 			}
 		case c == '/' && i+1 < len(body) && body[i+1] == '*':
-			j := strings.Index(body[i+2:], "*/")
-			if j < 0 {
-				i = len(body)
+			// Postgres reads a comment as a space, and lets one hold another.
+			end, closed := scanComment(body, i)
+			if closed {
+				cur.WriteByte(' ')
 			} else {
-				i += 2 + j + 2
+				// It would hide the rest of the file. Sent as it is, Postgres
+				// refuses it.
+				cur.WriteString(body[i:])
 			}
+			i = end
+		case c == '\'' && isEscapeString(body, i):
+			j := scanEscaped(body, i)
+			cur.WriteString(body[i:j])
+			i = j
 		case c == '\'' || c == '"':
 			j := scanQuoted(body, i, c)
 			cur.WriteString(body[i:j])
 			i = j
-		case c == '$':
+		case c == '$' && (i == 0 || !isIdentByte(body[i-1])):
 			if tag, end := dollarTag(body, i); end > i {
 				j := strings.Index(body[end:], tag)
 				if j < 0 {
@@ -72,15 +99,55 @@ func Split(migration, body string) []Statement {
 				i++
 			}
 		case c == ';':
-			emit()
+			emit(i)
 			i++
 		default:
 			cur.WriteByte(c)
 			i++
 		}
 	}
-	emit()
+	emit(len(body))
 	return out
+}
+
+// scanComment returns the index just past the block comment at i, with the
+// comments inside it, and whether it ended at all.
+func scanComment(s string, i int) (int, bool) {
+	depth := 0
+	for i < len(s) {
+		switch {
+		case strings.HasPrefix(s[i:], "/*"):
+			depth++
+			i += 2
+		case strings.HasPrefix(s[i:], "*/"):
+			depth--
+			i += 2
+			if depth == 0 {
+				return i, true
+			}
+		default:
+			i++
+		}
+	}
+	return len(s), false
+}
+
+// isEscapeString reports whether the quote at i opens an E'...' string, where a
+// backslash can hide the closing quote.
+func isEscapeString(s string, i int) bool {
+	return i > 0 && (s[i-1] == 'e' || s[i-1] == 'E') && (i == 1 || !isIdentByte(s[i-2]))
+}
+
+func scanEscaped(s string, i int) int {
+	for i++; i < len(s); i++ {
+		switch {
+		case s[i] == '\\', s[i] == '\'' && i+1 < len(s) && s[i+1] == '\'':
+			i++
+		case s[i] == '\'':
+			return i + 1
+		}
+	}
+	return len(s)
 }
 
 // scanQuoted returns the index just past a quoted run starting at i, treating

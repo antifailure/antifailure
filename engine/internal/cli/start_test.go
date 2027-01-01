@@ -74,7 +74,10 @@ type fakeProber struct {
 	stat         func(string) (os.FileInfo, error)
 	hostShellErr error
 	privateErr   error
+	buildxErr    error
 }
+
+func (f fakeProber) DockerBuildx(context.Context) error { return f.buildxErr }
 
 func (f fakeProber) LookPath(name string) (string, error) {
 	if p, ok := f.lookPath[name]; ok {
@@ -153,6 +156,7 @@ func startProbeFor(t *testing.T, home string) startProbe {
 			dockerVersion: "28.5.1", dockerOS: "linux", dockerAPI: "1.51",
 		},
 		environments: func(context.Context, *Env) ([]environment, error) { return nil, nil },
+		status:       func(context.Context, *Env) (*env.Result, error) { return &env.Result{}, nil },
 		home:         func() (string, error) { return home, nil },
 		// A daemon that answers and holds no goldens, so the rung is answered
 		// rather than declined. The tests about the pool hand this their own
@@ -395,8 +399,27 @@ func TestAManifestWithWorkflowsCountsThem(t *testing.T) {
 	if w.state != StageDone {
 		t.Fatalf("a manifest with one workflow is %q, want done: %s", w.state, w.detail)
 	}
-	if !strings.Contains(w.detail, "1 workflow") || !strings.Contains(w.detail, "1 persona") {
+	if !strings.Contains(w.detail, "1 task") || !strings.Contains(w.detail, "1 test user") {
 		t.Errorf("the detail %q does not count the workflows and personas", w.detail)
+	}
+}
+
+// A copy that an older af made for this very project is not another project's, and the
+// person is told why it does not count.
+func TestTheGoldenRungNamesACopyFromAnOlderAf(t *testing.T) {
+	dir := t.TempDir()
+	writeManifest(t, dir, startManifest+dockerWithSource)
+	write(t, dir, "masking.yaml", "version: 1\nrules: []\n")
+	e, _ := startEnv(t, dir)
+	probe := goldensOf(startProbeFor(t, t.TempDir()), provider.GoldenVersion{ID: "gv_older", Verified: true,
+		// What version 2 of the built in decisions recorded for this project.
+		Provenance: "gp1-c88e3b4f8fb336061a02", CreatedAt: madeYesterday})
+	g := stageNamed(t, firstRun(t.Context(), e, probe), "a golden")
+	if g.state != StagePending || g.command != "af golden refresh" {
+		t.Errorf("the golden rung is %q and offers %q, want pending and af golden refresh", g.state, g.command)
+	}
+	if !strings.Contains(g.detail, "gv_older was made by an older version of af") || strings.Contains(g.detail, "other projects") {
+		t.Errorf("the detail %q does not say that an older af made it", g.detail)
 	}
 }
 
@@ -762,7 +785,7 @@ func TestNoModelKeyIsDoneAndOptionalAndNeverTheNextStep(t *testing.T) {
 	if !k.optional {
 		t.Error("the model key rung is not marked optional, so it reads as an unfinished step forever")
 	}
-	if !strings.Contains(k.detail, "deterministic planner") {
+	if !strings.Contains(k.detail, "built-in planner") {
 		t.Errorf("the detail %q does not say what happens without a key", k.detail)
 	}
 	if next, _ := nextStep(stages); next != nil && next.name == "a model key" {

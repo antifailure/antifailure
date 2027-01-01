@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"fmt"
+	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/events"
@@ -94,6 +95,10 @@ func (o *Orchestrator) clearMailOnBranch(ctx context.Context, s *session, b prov
 	if b.ProviderRef == "" {
 		return aferrors.Coded(aferrors.AFDB050, "reason", "the branch has no reference to clear its mail provider by")
 	}
+	// This changes the database, so it must not be production.
+	if err := o.notProduction(ctx, s, b); err != nil {
+		return err
+	}
 	err := cl.ClearAuthMail(ctx, b)
 	if err == nil {
 		o.progress("the production mail provider is cleared from the branch")
@@ -145,7 +150,7 @@ func (o *Orchestrator) configureAuthSite(ctx context.Context, s *session, siteUR
 // recordPersonaFailure. The error is redacted so no secret leaks into logs
 // or artifacts.
 func (o *Orchestrator) recordAuthSiteFailure(s *session, result *Result, err error) {
-	msg := "the branch's sign in site address could not be set to the environment's own, so a sign in link may lead to the production site: " +
+	msg := "the branch's sign in site address could not be set to the app copy's own, so a sign in link may lead to the production site: " +
 		o.opts.Redactor.String(err.Error())
 	o.progress(msg)
 	o.emit(s, events.LevelWarn, events.Warning, msg)
@@ -165,7 +170,7 @@ func (o *Orchestrator) applyAuthSite(ctx context.Context, s *session, result *Re
 	done, aerr := o.configureAuthSite(ctx, s, siteURL)
 	switch {
 	case aerr == nil && done:
-		o.progress("the branch's sign in site address is the environment's own; the production mail provider was cleared before the services started (Supabase's built-in mailer, team addresses only, remains)")
+		o.progress("the database's sign in site address is the app copy's own; the production mail provider was cleared before the services started (Supabase's built-in mailer, team addresses only, remains)")
 	case aerr != nil && codeOf(aerr) == aferrors.AFDB050:
 		return o.removeAfterMailRefusal(ctx, s, aerr)
 	case aerr != nil:
@@ -179,8 +184,18 @@ func (o *Orchestrator) applyAuthSite(ctx context.Context, s *session, result *Re
 // environment down and returns the original coded error so the exit code and
 // the next step come from the catalog.
 func (o *Orchestrator) removeAfterMailRefusal(ctx context.Context, s *session, cause error) error {
-	msg := "the branch's mail could not be switched away from production's provider, so the environment is being removed: " +
-		o.opts.Redactor.String(cause.Error())
+	return o.removeAfter(ctx, s, cause, "the branch's mail could not be switched away from production's provider")
+}
+
+// lateLimit bounds what must still be done to an environment after the run was stopped.
+const lateLimit = 5 * time.Minute
+
+// removeAfter removes an environment that must not stay, and says why. It does so also
+// when the run was cancelled, because the environment is there all the same.
+func (o *Orchestrator) removeAfter(ctx context.Context, s *session, cause error, why string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lateLimit)
+	defer cancel()
+	msg := why + ", so the app copy is being removed: " + o.opts.Redactor.String(cause.Error())
 	o.progress(msg)
 	o.emit(s, events.LevelWarn, events.Warning, msg)
 
@@ -189,9 +204,9 @@ func (o *Orchestrator) removeAfterMailRefusal(ctx context.Context, s *session, c
 		finish += " --branch " + shellQuote(branch)
 	}
 	td := o.teardown(ctx, s, o.envID, finish)
-	o.progress(fmt.Sprintf("removed %d resources for this environment", td.Removed))
+	o.progress(fmt.Sprintf("removed %d resources for this app copy", td.Removed))
 	if len(td.Pending) > 0 {
 		o.progress(fmt.Sprintf("%d resources were not removed and are still recorded; run: %s", len(td.Pending), finish))
 	}
-	return cause
+	return o.withHeld(cause, td)
 }

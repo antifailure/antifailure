@@ -42,7 +42,7 @@ func assign(t *testing.T, columns ...masking.ColumnInfo) []masking.Assignment {
 	t.Helper()
 	rules, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
-	return rules.Assign([]masking.Table{
+	return rules.Probing(variedSample()).Assign([]masking.Table{
 		{Schema: "public", Name: "orders", Columns: columns, PrimaryKey: []string{"id"}},
 	})
 }
@@ -98,21 +98,20 @@ func TestAssign_DoesNotEmptyAColumnTheDatabaseComputes(t *testing.T) {
 	require.Contains(t, display.Why, "computes it")
 }
 
-func TestAssign_SaysSoWhenItCannotEmptyANotNullColumn(t *testing.T) {
-	// The one case where an unclassified column is still copied as it is. It
-	// cannot hold null, so the default cannot apply, and the plan says that in
-	// words rather than leaving the column silently absent from it.
+func TestAssign_ReplacesANotNullColumnItCannotEmpty(t *testing.T) {
+	// It cannot hold null, and that used to be the one case where a column
+	// nobody classified was copied as it was, with a sentence in the plan.
 	assignments := assign(t,
 		masking.ColumnInfo{Name: "id", Type: "uuid"},
 		masking.ColumnInfo{Name: "reference", Type: "text", Nullable: false},
 	)
 
 	reference := find(t, assignments, "orders", "reference")
-	require.Empty(t, reference.Transform)
-	require.Empty(t, reference.Problem, "an unclassified not-null column made the plan unrunnable")
-	require.True(t, reference.Unmatched)
+	require.Equal(t, "string_remap:shape", reference.Transform)
+	require.Empty(t, reference.Problem)
+	require.True(t, reference.Unmatched, "nobody decided it, so the plan still asks")
 	require.Contains(t, reference.Why, "cannot hold null")
-	require.Contains(t, reference.Why, "verification scan")
+	require.Contains(t, reference.Why, "repeat patterns")
 }
 
 func TestAssign_AWrittenRuleStillBeatsTheDefault(t *testing.T) {

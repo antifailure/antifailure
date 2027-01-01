@@ -32,6 +32,8 @@ import type { Analytics } from './analytics/record.ts'
 import { durationBucket, runKind, runtimeClass, verdictValue } from './analytics/normalize.ts'
 import { storable } from './storable.ts'
 import { isWorkloadEvent, projectWorkloadEvent } from './workloads/projection.ts'
+import { checkRunRowFor, decodeChecks, decodeLooked, projectOf, recordCheckRun, signedWorkflow, startOf, type SignedWorkflow } from './checkhistory.ts'
+import { anotherRepository, logForeignWrite, mayWriteRun, writerOf } from './runwriter.ts'
 
 /** The event types the control plane understands. An event of any other type
  *  is stored but changes nothing, so an older control plane can ingest a newer
@@ -49,6 +51,9 @@ export const EVENT_TYPES = [
   'artifact.stored',
   'golden.published',
   'network.decision',
+  // One af ci, and what every check in it said. See checkhistory.ts.
+  'checks.started',
+  'checks.finished',
   // Workload Studio. A run is created here and its identifier is handed to the
   // engine, so every one of these carries workload_run_id in its payload; see
   // workloads/projection.ts for what each does and which orderings it survives.
@@ -114,6 +119,10 @@ export interface AuthenticatedEngine {
   tokenId: string
   tokenName: string
   plan: string
+  /** 'cli' is a person's terminal. */
+  kind: string
+  /** What GitHub signed about the job that holds this token, when it is one. */
+  workflow: SignedWorkflow | null
 }
 
 /**
@@ -187,8 +196,11 @@ export async function authenticateEngine(
       token_hash: Buffer
       revoked_at: Date | string | null
       expires_at: Date | string | null
+      kind: string
+      workflow: unknown
     }>(sql`
-      SELECT id, org_id, user_id, name, token_hash, revoked_at, expires_at FROM engine_tokens
+      SELECT id, org_id, user_id, name, token_hash, revoked_at, expires_at, kind, workflow
+      FROM engine_tokens
       WHERE token_hash = ${hash}`)
     const row = rows[0]
     if (!row || row.revoked_at) return null
@@ -214,14 +226,17 @@ export async function authenticateEngine(
 
     await db.execute(sql`
       UPDATE engine_tokens SET last_used_at = ${clock.now().toISOString()} WHERE id = ${row.id}`)
-    return { orgId: row.org_id, tokenId: row.id, tokenName: row.name, userId: row.user_id }
+    return {
+      orgId: row.org_id, tokenId: row.id, tokenName: row.name, userId: row.user_id,
+      kind: row.kind, workflow: signedWorkflow(row.workflow),
+    }
   }, { engineTokenHash: hash })
   if (!engine) return null
   const { userId, ...held } = engine
 
   // A token that acts as a person is refused while that person's account is
-  // suspended. `af login` mints one for a terminal and this function accepts
-  // it beside an engine token, so a suspension read only by identify in
+  // suspended, and once they are no longer a member. `af login` mints one for a
+  // terminal and this function accepts it beside an engine token, so a suspension read only by identify in
   // src/auth/device.ts would leave a suspended account's terminal sending
   // events, claiming runs and commands, and spending a provider budget
   // through here. Read on every request, the way resolveSession reads it for
@@ -232,15 +247,16 @@ export async function authenticateEngine(
   // token. An engine token belongs to the organization, so suspending the
   // person who created one does not stop the build machine that holds it.
   //
-  // The person is declared as the actor because a users row is visible only to
-  // its own actor or to an organization the person belongs to. This read asks
-  // about the suspension and nothing else, so its answer must not depend on a
-  // membership it does not look at.
+  // The same read asks for the membership, as identify does. The token outlives
+  // it by up to ninety days, and somebody who was removed from the organization
+  // must not go on reporting to it from the terminal they had signed in.
   const plan = await pool.withTenant({ orgId: held.orgId, userId }, async (db) => {
     if (userId !== null) {
-      const account = await db.execute(sql`
-        SELECT 1 FROM users WHERE id = ${userId}::uuid AND suspended_at IS NULL`)
-      if (account.length === 0) return null
+      const member = await db.execute(sql`
+        SELECT 1 FROM users u
+        JOIN members m ON m.user_id = u.id AND m.org_id = ${held.orgId}::uuid
+        WHERE u.id = ${userId}::uuid AND u.suspended_at IS NULL`)
+      if (member.length === 0) return null
     }
     const rows = await db.execute<{ plan: string }>(sql`
       SELECT plan FROM organizations WHERE id = ${held.orgId}::uuid`)
@@ -302,7 +318,7 @@ export async function ingest(
       // the database refuses would undo every event in it, and the engine would
       // send the same batch again before any newer one.
       const event = storable(sent)
-      const problem = validate(event, clock)
+      const problem = validate(event, clock) ?? foreignChecks(engine, event)
       if (problem) {
         // The entry may not be an object at all, and null is the one value
         // whose id cannot even be asked for: asking threw inside the
@@ -345,6 +361,15 @@ export async function ingest(
 }
 
 const MAX_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000
+
+/** Why a job may not say this. Its checks are of the repository GitHub started it
+ *  in, and a history that takes them for another one would compare against them. */
+function foreignChecks(engine: AuthenticatedEngine, event: IncomingEvent): string | null {
+  if (event.type !== 'checks.started' && event.type !== 'checks.finished') return null
+  const repository = repositoryName(event.payload?.repository)
+  if (repository === null || !anotherRepository(engine, repository)) return null
+  return `these checks are of ${repository}, and the token was given to a job in ${engine.workflow!.repository}`
+}
 
 function validate(event: IncomingEvent, clock: Clock): string | null {
   if (!event || typeof event !== 'object') return 'the event is not an object'
@@ -452,7 +477,7 @@ async function applyToProjection(
   // from an engine that lost the run used to end it, and destroy the report of
   // the engine that had taken it over.
   if (isWorkloadEvent(event.type)) {
-    return projectWorkloadEvent(db, clock, orgId, engine.tokenId, event)
+    return projectWorkloadEvent(db, clock, engine, event)
   }
 
   switch (event.type) {
@@ -460,7 +485,7 @@ async function applyToProjection(
       return applyGolden(db, orgId, event)
     case 'run.started':
     case 'run.finished':
-      return applyRun(db, clock, orgId, event)
+      return applyRun(db, clock, engine, event)
     case 'verdict.recorded':
       // Counted BEFORE the projection and deliberately not instead of it. This
       // hook used to sit above the dispatch and return null, because nothing
@@ -488,9 +513,12 @@ async function applyToProjection(
           verdict: verdictValue(event.payload?.value),
         },
       })
-      return applyVerdict(db, orgId, event)
+      return applyVerdict(db, engine, event)
     case 'artifact.stored':
       return applyArtifactStored(db, orgId, event)
+    case 'checks.started':
+    case 'checks.finished':
+      return applyChecks(db, clock, engine, event)
     default:
       return applyEnvironment(db, clock, orgId, event, analytics)
   }
@@ -917,9 +945,10 @@ async function applyGolden(db: Db, orgId: string, event: IncomingEvent): Promise
 async function applyRun(
   db: Db,
   clock: Clock,
-  orgId: string,
+  engine: AuthenticatedEngine,
   event: IncomingEvent,
 ): Promise<string | null> {
+  const orgId = engine.orgId
   const payload = event.payload ?? {}
   const runId = text(payload.run_id, 200)
   if (!event.envId || runId === null) {
@@ -939,6 +968,7 @@ async function applyRun(
   }
 
   const id = runRowFor(orgId, event.envId, runId)
+  const of = await branchOfRun(db, engine, payload)
   const sequence = event.sequence ?? 0
   const kind = text(payload.kind, 200) ?? 'workflows'
   const finished = event.type === 'run.finished'
@@ -947,12 +977,14 @@ async function applyRun(
   const finishedAt = finished ? event.occurredAt : null
   const now = clock.now().toISOString()
 
-  await db.execute(sql`
+  const written = await db.execute<{ id: string }>(sql`
     INSERT INTO runs (
-      id, org_id, environment_id, kind, state, started_at, finished_at, last_sequence, created_at)
+      id, org_id, environment_id, kind, state, started_at, finished_at, last_sequence, created_at,
+      began_by, of_repository, of_branch, of_project)
     VALUES (
       ${id}::uuid, ${orgId}, ${environmentId}::uuid, ${kind}, ${state}::run_state,
-      ${startedAt}::timestamptz, ${finishedAt}::timestamptz, ${sequence}, ${now}::timestamptz)
+      ${startedAt}::timestamptz, ${finishedAt}::timestamptz, ${sequence}, ${now}::timestamptz,
+      ${writerOf(engine)}, ${of?.repositoryId ?? null}::uuid, ${of?.branch ?? null}, ${of?.project ?? null})
     ON CONFLICT (id) DO UPDATE SET
       -- Lifecycle only forwards, exactly as the environments projection does
       -- it, and inside the statement rather than as a read and then a
@@ -971,9 +1003,19 @@ async function applyRun(
                          ELSE GREATEST(EXCLUDED.finished_at,
                                        COALESCE(runs.started_at, EXCLUDED.started_at,
                                                 EXCLUDED.finished_at)) END,
-      created_at = LEAST(runs.created_at, EXCLUDED.created_at)`)
+      created_at = LEAST(runs.created_at, EXCLUDED.created_at),
+      began_by = EXCLUDED.began_by
+    WHERE ${mayWriteRun(engine)}
+    RETURNING id`)
 
-  return null
+  return written.length > 0 ? null : notItsRun(engine, event, id)
+}
+
+/** Another job reported on a run that is not its own. Said in the log, and to the
+ *  sender, because it may as well be a job that was set up wrong. */
+function notItsRun(engine: AuthenticatedEngine, event: IncomingEvent, row: string): string {
+  logForeignWrite(engine, row, event.type)
+  return 'Stored, but another job began this run, or it ended before this control plane kept which job began it. The run is unchanged.'
 }
 
 /**
@@ -985,7 +1027,10 @@ async function applyRun(
  * primary key is the conflict target and it is derived from the identity the
  * row actually has.
  */
-async function applyVerdict(db: Db, orgId: string, event: IncomingEvent): Promise<string | null> {
+async function applyVerdict(
+  db: Db, engine: AuthenticatedEngine, event: IncomingEvent,
+): Promise<string | null> {
+  const orgId = engine.orgId
   const payload = event.payload ?? {}
   const runId = text(payload.run_id, 200)
   const workflow = text(payload.workflow, 500)
@@ -1010,11 +1055,18 @@ async function applyVerdict(db: Db, orgId: string, event: IncomingEvent): Promis
   // is the ordinary case, not a hypothetical one, and a verdict that waited
   // for a run.started that already came and went would wait forever.
   const runRow = runRowFor(orgId, event.envId, runId)
-  await db.execute(sql`
-    INSERT INTO runs (id, org_id, environment_id, kind, state, created_at)
+  const of = await branchOfRun(db, engine, payload)
+  const own = await db.execute<{ id: string }>(sql`
+    INSERT INTO runs (id, org_id, environment_id, kind, state, created_at, began_by,
+                      of_repository, of_branch, of_project)
     VALUES (${runRow}::uuid, ${orgId}, ${environmentId}::uuid, 'workflows',
-            'running'::run_state, ${event.occurredAt}::timestamptz)
-    ON CONFLICT (id) DO NOTHING`)
+            'running'::run_state, ${event.occurredAt}::timestamptz, ${writerOf(engine)},
+            ${of?.repositoryId ?? null}::uuid, ${of?.branch ?? null}, ${of?.project ?? null})
+    -- Its own row again, so that this says who it belongs to and holds it.
+    ON CONFLICT (id) DO UPDATE SET began_by = EXCLUDED.began_by
+    WHERE ${mayWriteRun(engine)}
+    RETURNING id`)
+  if (own.length === 0) return notItsRun(engine, event, runRow)
 
   const value = verdictValueFrom(payload.value)
   await db.execute(sql`
@@ -1036,6 +1088,62 @@ async function applyVerdict(db: Db, orgId: string, event: IncomingEvent): Promis
       reproduction = COALESCE(EXCLUDED.reproduction, verdicts.reproduction)`)
 
   return null
+}
+
+/**
+ * Records what every check in one run said, for the history of each check.
+ *
+ * Keyed on the repository and the engine's own run identifier, and not on an
+ * environment: a project with only checks brings none up.
+ */
+async function applyChecks(
+  db: Db, clock: Clock, engine: AuthenticatedEngine, event: IncomingEvent,
+): Promise<string | null> {
+  const orgId = engine.orgId
+  const payload = event.payload ?? {}
+  const runId = text(payload.run_id, 200)
+  const repository = repositoryName(payload.repository)
+  const branch = text(payload.branch, 255)
+  if (runId === null || repository === null || branch === null) {
+    return (
+      'Stored, but the event does not name its run, repository and branch, so its checks have ' +
+      'no history to join. Upgrade the engine to a version that reports all three.'
+    )
+  }
+  const { checks, dropped } = decodeChecks(payload.checks)
+  const repositoryId = await repositoryIdFor(db, orgId, repository)
+  const own = await recordCheckRun(
+    db, orgId, repositoryId,
+    {
+      runId,
+      project: projectOf(payload),
+      envId: event.envId ?? null,
+      branch,
+      baseBranch: text(payload.base_branch, 255),
+      pullRequest: wholeNumber(payload.pull_request),
+      commit: text(payload.commit, 100),
+      ...startOf(engine, repository, {
+        branch, pullRequest: wholeNumber(payload.pull_request), commit: text(payload.commit, 100),
+      }, payload),
+      writer: writerOf(engine),
+      receivedAt: clock.now().toISOString(),
+      startedAt: timestamp(payload.started_at) ?? event.occurredAt,
+      reportedAt: event.occurredAt,
+    },
+    event.type === 'checks.started' ? null : {
+      // Anything but the engine's own word for a run that reached its end.
+      complete: payload.state === 'complete',
+      reason: typeof payload.reason === 'string' ? storable(payload.reason.trim().slice(0, 500)) || null : null,
+      truncated: payload.truncated === true || dropped > 0,
+      looked: decodeLooked(payload.looked),
+      finishedAt: event.occurredAt,
+      checks,
+    },
+  )
+  if (!own) return notItsRun(engine, event, checkRunRowFor(orgId, repositoryId, runId))
+  return dropped === 0
+    ? null
+    : `Stored, but ${dropped} of its checks could not be read, so nothing is called fixed because of this run.`
 }
 
 /**
@@ -1191,6 +1299,29 @@ function jsonDocument(value: unknown): string | null {
   } catch {
     return null
   }
+}
+
+/**
+ * The repository, the branch and the project a run is an answer about, or null when it is one
+ * of no branch: a pull request, a laptop, or a job that checked another commit than
+ * it was started for, or does not say which. startOf decides it from the signature,
+ * by the rule the history of the checks has. It is written when the row is and
+ * never again.
+ */
+async function branchOfRun(
+  db: Db, engine: AuthenticatedEngine, payload: Record<string, unknown>,
+): Promise<{ repositoryId: string; branch: string; project: string } | null> {
+  const repository = repositoryName(payload.repository)
+  const branch = text(payload.branch, 255)
+  if (engine.workflow === null || repository === null || branch === null) return null
+  const { ofBranch, otherCommit } = startOf(engine, repository, { branch, pullRequest: null, commit: null }, payload)
+  // The name as GitHub writes it, which is the row the settings hang off.
+  return ofBranch && !otherCommit
+    ? {
+        repositoryId: await repositoryIdFor(db, engine.orgId, engine.workflow.repository), branch,
+        project: projectOf(payload),
+      }
+    : null
 }
 
 /**

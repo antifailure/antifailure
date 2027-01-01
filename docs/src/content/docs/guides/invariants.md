@@ -1,13 +1,13 @@
 ---
 title: Invariants
-description: Statements about your data that must be true after agents have used the application.
+description: Statements about your data that must be true while agents use the application, and after.
 sidebar:
   order: 11
 ---
 
 An invariant is a read only query that must return no rows. It is asked of the
-environment's own database after the workflows have finished. It catches a flow
-that looks correct on the screen and leaves wrong data behind.
+environment's own database while the workflows run and again after them, so a
+flow that looks fine on the screen and damages the data is caught by the data.
 
 ```yaml
 invariants:
@@ -24,15 +24,117 @@ invariants:
 ```
 
 Rows returned means the invariant is violated, and the rows are the evidence.
+`af` prints them on your own machine. In CI and in the pull request comment you
+get their number. A `bytea` value is shown as its length.
 
-## When they run
+## When each one is asked
 
-After the workflows, in `af test` and in `af ci`, against the environment's own
-branch. The workflows are the part that changes the data, so asking before them
-would be asking about the golden.
+In `af test` and in `af ci`, against the environment's own branch:
 
-They are not asked during the workflows. Data that is wrong for a moment and
-correct again by the end is not reported.
+| Invariant | Before the workflows | During them | After them |
+| --- | --- | --- | --- |
+| with nothing added | no | a few times a second | once |
+| with `always: true` | no | a few times a second | once |
+| with `timeout` | no | no | until it holds or the time runs out |
+| with `must_happen: true` | once | a few times a second, until it happened | once, or until the `timeout` |
+
+"During" is the time in which the workflows run, and nothing else. Exploration
+and the inspection of the interface are outside it.
+
+The asking during the workflows takes one more connection to the database, read
+only, and stays small. After each statement the engine waits at least four times
+as long as it took. A statement that did not finish in 2 seconds gets more time
+at its next ask, and is asked less often for it. While it runs, an `ALTER TABLE`
+in your application can wait for it, for up to 2 seconds in the usual case.
+
+While load runs, with `load.during_agents`, everything is asked about once a
+second, and the asking keeps to a tenth of one connection, so that it does not
+change what the load measures.
+
+`af chaos` asks the invariants before and after each fault, and leaves the ones
+with `must_happen` out.
+
+## A break that heals
+
+A balance goes below zero, and three seconds later the application corrects it.
+Asked once at the end, the rule holds. Asked during the workflows, the break is
+seen, and the run says so:
+
+```
+  invariants
+  warn  no-negative-balances         broken from 09:00:03 to 09:00:06 UTC (3s) while the workflows ran, and holds now
+      A balance can be zero and never less.
+      | id
+      | 7
+```
+
+On your own machine, `af ci` and `af test` show the rows, and `af ci -o json`
+writes them to its error stream. [In CI](#what-ci-prints) you get the times and a
+count. Text from the database stands behind a `|`, so that no row can pass for an
+instruction to the CI system.
+
+This is a warning and not a failure, because a correct application can break a
+rule for a moment. It may write an order in one transaction and its lines in the
+next. For the same reason a break of less than about two seconds is not
+mentioned. It is counted for each row, and the first column tells one row from
+another, so select the id first. What the warning does to the check is
+`policy.invariant_healed`.
+
+If the data may never look like that, say so:
+
+```yaml
+invariants:
+  - name: no-negative-balances
+    description: A balance can be zero and never less.
+    sql: SELECT id FROM accounts WHERE balance < 0
+    always: true
+```
+
+Now one sighting fails the run. A break that starts and ends between two rounds
+is still not seen, so `always` is not a proof. A constraint in the database is.
+
+When the database gave no answer to such an invariant for more than 10 seconds,
+or never while the workflows ran, the run says so, and `policy.unevaluated`
+decides what that does to the check. When it was only slow, the report says how
+often it was asked. In a run without workflows there is nothing to watch, and
+the answer at the end counts.
+
+These statements are left out of the query report. On a hosted database, where
+Antifailure is no superuser, Postgres still counts them in its table statistics,
+so a table that only a rule reads can be listed as read end to end.
+
+## Something that must have happened
+
+A run that never refunded an order says nothing about refunds, and passes. Add
+`must_happen: true` and the statement selects what the run should have done:
+
+```yaml
+invariants:
+  - name: an-order-was-refunded
+    description: The refund workflow refunds one order.
+    sql: SELECT id FROM orders WHERE status = 'refunded'
+    must_happen: true
+```
+
+It is met by a row that was not there before the workflows started. The
+environment starts from a copy of your data, and a refund in that copy is not
+one that this run made. When no new row appeared, the run says that it never did
+it:
+
+```
+  must happen
+  warn  an-order-was-refunded        this run never did it; 4 rows were there before it started
+      The refund workflow refunds one order.
+```
+
+That is a warning. It tells you how far the run got, and not that the change
+broke something. `policy.must_happen` turns it into a failure or switches it off.
+
+Add `timeout` when a worker does it after the workflows have returned. A run
+narrowed with `--only` does not judge it. `af invariants` has no run to judge
+either, so it only says whether such a row is there now.
+
+## On their own
 
 `af invariants` asks them on their own, which is what you want while writing
 one, after a migration, or when a run failed and you want to know whether the
@@ -44,15 +146,37 @@ $ af invariants
   invariants
   fail  no-orphaned-orders           does not hold
       Every order belongs to a customer that exists.
-      order_id  customer_id
-      5  999999
-      6  999998
+      | order_id  customer_id
+      | 5  999999
+      | 6  999998
 
   0 held, 1 violated, 0 could not be checked
 ```
 
 A violated invariant fails the run, and the pull request comment says so on its
-first line rather than reporting that every workflow passed.
+first line rather than reporting that every workflow passed. The comment
+gives a count or a lower bound. To see the rows, check out that commit and
+run `af ci` locally. To save the result in a private file, run
+`af ci -o json > local.json`. A new run may return different rows.
+
+With no rules, `af invariants` says there is nothing to check. Its JSON
+includes a reason in `skipped` and sets `held` to false.
+
+## What CI prints
+
+In CI, `af invariants`, `af test`, `af ci` and `af chaos` report rule names,
+results and counts. They leave out the descriptions, column names, rows
+and database messages. The report files always use that limit. In CI,
+`af explain` also leaves out the statements and descriptions. Support
+bundles omit them even on a local machine.
+
+The engine treats any nonempty value of `CI` except `0` and `false` as
+CI. A nonempty value of any of the following also counts, even when
+`CI` is unset or false.
+
+- `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`
+- `TF_BUILD`, `JENKINS_URL`, `TEAMCITY_VERSION`, `BITBUCKET_BUILD_NUMBER`
+- `APPVEYOR`, `DRONE`, `CODEBUILD_BUILD_ID`
 
 ## Waiting for a background worker
 
@@ -71,7 +195,8 @@ invariants:
     timeout: 60s
 ```
 
-Without `timeout` the invariant is asked once, as shown above. With it:
+Without `timeout` the invariant is asked during the workflows and once after
+them. With it, it is asked only after them:
 
 - The statement is asked first. If it returns no rows, the invariant holds and
   the run moves on.
@@ -93,7 +218,7 @@ Cancelling the run stops the polling. The invariant is reported as not run to
 completion. It is never reported as violated, because nothing was shown to be
 wrong.
 
-The report says what happened. A worker that finishes in time reads:
+The local terminal says what happened. A worker that finishes in time reads:
 
 ```
   invariants
@@ -106,8 +231,8 @@ A worker that is not running reads:
   invariants
   fail  every-job-finishes           does not hold after 60s (61 checks)
       Every queued job has a result within a minute.
-      id  status
-      17  queued
+      | id  status
+      | 17  queued
 ```
 
 The rows shown are the rows of the last check only. Earlier checks are not kept,
@@ -154,9 +279,9 @@ query somebody can run again by hand.
 ## They must be read only
 
 ```
-AF-AGT-011 Invariant no-orphan-orders is not read only.
-  Next: Rewrite it as a single SELECT; invariants run inside a read only
-        transaction.
+AF-AGT-011 Data rule no-orphan-orders is not read only.
+  Next: Look under invariants in antifailure.yaml for the rule. Rewrite it as
+        a single SELECT; data rules run inside a read only transaction.
 ```
 
 Enforced rather than trusted. Every statement runs inside a transaction opened
@@ -173,7 +298,7 @@ and a run whose result depends on check order is not a result.
 ## Timeouts
 
 ```
-AF-AGT-010 Invariant no-orphan-orders did not finish within 30s.
+AF-AGT-010 Data rule no-orphan-orders did not finish within 30s.
 ```
 
 Usually a sequential scan on a table that is large even after subsetting. Add

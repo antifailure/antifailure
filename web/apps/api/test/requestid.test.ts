@@ -109,7 +109,7 @@ describe('a tRPC error carries the request id', { skip: hasDatabase ? false : 'n
     // The redaction rule is unchanged: the fixed sentence and nothing of the
     // query. The id is the only thing added.
     const body = JSON.parse(text) as { error: { message: string; data: { code: string; requestId?: unknown; stack?: unknown } } }
-    assert.equal(body.error.message, 'Something went wrong on the control plane. Nothing was changed, and the reason is in its logs.')
+    assert.equal(body.error.message, 'Something went wrong in Antifailure. Nothing was changed, and the reason is in the server logs.')
     assert.equal(body.error.data.code, 'INTERNAL_SERVER_ERROR')
     assert.equal(body.error.data.requestId, header)
     assert.equal(body.error.data.stack, undefined)
@@ -216,6 +216,15 @@ describe('a cross-site refusal is written down and quotable', { skip: hasDatabas
         method: 'POST', headers: { ...json, cookie: member.cookie, 'x-antifailure-csrf': 'not-the-token' }, body: JSON.stringify({ user_code: 'ABCD-EFGH' }),
       }),
       { gate: 'customer-csrf', why: 'header-mismatch', message: /x-antifailure-csrf header from GET \/auth\/session/, secrets: [member.token, member.csrfToken, 'not-the-token'] },
+    )
+  })
+
+  it('POST /auth/organization', async () => {
+    await refused(
+      () => h.fetch('/auth/organization', {
+        method: 'POST', headers: { ...json, cookie: member.cookie }, body: JSON.stringify({ orgId: org.orgId }),
+      }),
+      { gate: 'customer-csrf', why: 'header-missing', message: /x-antifailure-csrf header from GET \/auth\/session/, secrets: [member.token, member.csrfToken] },
     )
   })
 

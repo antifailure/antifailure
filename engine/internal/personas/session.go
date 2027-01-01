@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -198,16 +199,41 @@ func BuildSessionBundle(base, storage string, session []byte) (SessionBundle, er
 	return bundle, nil
 }
 
+// sessionLibraries are the packages that decide where an application keeps a session,
+// and whether that is a cookie.
+var sessionLibraries = map[string]string{
+	"@supabase/ssr":                    StorageCookie,
+	"@supabase/auth-helpers-nextjs":    StorageCookie,
+	"@supabase/auth-helpers-sveltekit": StorageCookie,
+	"@supabase/auth-helpers-remix":     StorageCookie,
+	"@supabase/supabase-js":            StorageLocal,
+}
+
+// SessionLibraries is what a package.json says of where a session is kept: the names
+// of those of its packages that decide it, sorted.
+func SessionLibraries(packageJSON []byte) ([]string, error) {
+	var pkg struct {
+		Dependencies    map[string]string `json:"dependencies"`
+		DevDependencies map[string]string `json:"devDependencies"`
+	}
+	if err := json.Unmarshal(packageJSON, &pkg); err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for name := range sessionLibraries {
+		_, dep := pkg.Dependencies[name]
+		if _, dev := pkg.DevDependencies[name]; dep || dev {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
 // DetectSessionStorage inspects package.json files in the given directories
 // to determine which Supabase auth library the application uses, and returns
 // the corresponding storage mode.
 func DetectSessionStorage(dirs []string) (string, error) {
-	cookieLibs := map[string]bool{
-		"@supabase/ssr":                    true,
-		"@supabase/auth-helpers-nextjs":    true,
-		"@supabase/auth-helpers-sveltekit": true,
-		"@supabase/auth-helpers-remix":     true,
-	}
 	hasSupabaseJS := false
 
 	for _, dir := range dirs {
@@ -218,30 +244,16 @@ func DetectSessionStorage(dirs []string) (string, error) {
 			continue
 		}
 
-		var pkg struct {
-			Dependencies    map[string]string `json:"dependencies"`
-			DevDependencies map[string]string `json:"devDependencies"`
-		}
-		if err := json.Unmarshal(data, &pkg); err != nil {
+		names, err := SessionLibraries(data)
+		if err != nil {
 			// Unparsable package.json is ignored
 			continue
 		}
-
-		for name := range pkg.Dependencies {
-			if cookieLibs[name] {
+		for _, name := range names {
+			if sessionLibraries[name] == StorageCookie {
 				return StorageCookie, nil
 			}
-			if name == "@supabase/supabase-js" {
-				hasSupabaseJS = true
-			}
-		}
-		for name := range pkg.DevDependencies {
-			if cookieLibs[name] {
-				return StorageCookie, nil
-			}
-			if name == "@supabase/supabase-js" {
-				hasSupabaseJS = true
-			}
+			hasSupabaseJS = true
 		}
 	}
 

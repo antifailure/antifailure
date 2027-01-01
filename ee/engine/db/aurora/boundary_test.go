@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -284,6 +285,12 @@ func TestLostBranchResponseCarriesAttemptBoundCleanupHandle(t *testing.T) {
 			require.Error(t, err)
 			require.Contains(t, b.ProviderRef, "#")
 			aurora.SetHTTPForTest(p, http.DefaultTransport)
+			require.True(t, b.New)
+			held, listErr := p.Inventory(ctx)
+			require.NoError(t, listErr)
+			require.True(t, slices.ContainsFunc(held, func(r provider.Resource) bool {
+				return r.ID == strings.SplitN(b.ProviderRef, "#", 2)[0] && r.CreatedAt.Equal(b.CreatedAt)
+			}), "af down compares the two times")
 			err = p.Destroy(ctx, b)
 			if replaceAttempt {
 				require.ErrorIs(t, err, aurora.ErrNotOurs)

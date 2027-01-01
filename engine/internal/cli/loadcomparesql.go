@@ -92,7 +92,7 @@ func renderSQLComparison(
 		// eighty columns and makes it stack on a narrow terminal. The three
 		// numbers are named once, here, and the columns stay the width of
 		// their own data.
-		e.Out.Println("  Latency is p50 / p95 / p99. The change and the verdict are on the p95.")
+		e.Out.Println("  Latency is p50 / p95 / p99. The change and the result are on the p95.")
 		e.Out.Table([]Column{Flex("UNIT"), Num("BASE"), Num("THIS BUILD"),
 			Num("P95 CHANGE"), Col("MOVED"), Num("CAN SEE")}, units)
 	}

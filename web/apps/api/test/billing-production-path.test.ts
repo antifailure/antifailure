@@ -214,7 +214,7 @@ describe('the production billing path', { skip: !hasDatabase }, () => {
     const refused = await createEnvironment(owner, org)
     assert.equal(errorCode(refused.body), 'PRECONDITION_FAILED', JSON.stringify(refused.body))
     assert.match(
-      JSON.stringify(refused.body), /holding 3 of 3 environments on the free plan/,
+      JSON.stringify(refused.body), /holding 3 of 3 app copies on the free plan/,
       'the refusal did not come from the free plan quota',
     )
 

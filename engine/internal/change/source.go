@@ -29,6 +29,13 @@ type Source struct {
 	// system that already has one and a checkout that may not have the base
 	// ref.
 	DiffPath string
+	// WorkingTree measures the files as they are on disk, committed or not. Head
+	// and DiffPath each name something else to measure, and win over it.
+	WorkingTree bool
+	// Rules are what the project says about its files. They count for a diff
+	// from a file only. From git the base's own are taken, because a change can
+	// edit the ones it brings.
+	Rules *schema.Change
 	// Getenv is how the base ref is discovered from the job's environment.
 	// Nil falls back to the process environment.
 	Getenv func(string) string
@@ -38,8 +45,13 @@ type Source struct {
 
 // Read returns the diff the source names, along with the refs it ended up
 // using, so the report can say what was actually compared rather than what was
-// asked for.
+// asked for. Every file says who reads it, or why nobody does.
 func Read(ctx context.Context, s Source) (files []File, base, head string, truncated bool, err error) {
+	files, _, base, head, truncated, err = read(ctx, s)
+	return files, base, head, truncated, err
+}
+
+func read(ctx context.Context, s Source) (files []File, rules *schema.Change, base, head string, truncated bool, err error) {
 	getenv := s.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
@@ -52,35 +64,70 @@ func Read(ctx context.Context, s Source) (files []File, base, head string, trunc
 	if s.DiffPath != "" {
 		body, rErr := os.ReadFile(s.DiffPath)
 		if rErr != nil {
-			return nil, base, head, false, aferrors.Coded(aferrors.AFDET011,
+			return nil, nil, base, head, false, aferrors.Coded(aferrors.AFDET011,
 				"path", s.DiffPath, "detail", rErr.Error())
 		}
-		files, truncated, err = ParseUnifiedDiff(bytes.NewReader(body))
+		files, truncated, err = parseDiff(bytes.NewReader(body), MaxFileBytes, MaxDiffBytes, func(_ int, f *File) bool {
+			return len(readersOf(f.Path, f.Script, s.Rules)) > 0
+		})
 		if err != nil {
-			return nil, base, head, truncated, aferrors.Coded(aferrors.AFDET011,
+			return nil, nil, base, head, truncated, aferrors.Coded(aferrors.AFDET011,
 				"path", s.DiffPath, "detail", err.Error())
 		}
+		assignReaders(files, s.Rules)
 		// A diff read from a file carries no refs of its own, so the report
 		// says only what the caller told it, and says nothing when the caller
 		// said nothing. Inventing "HEAD" here would name a comparison that was
 		// never made.
-		return files, s.Base, s.Head, truncated, nil
+		return files, s.Rules, s.Base, s.Head, truncated, nil
 	}
 
 	if base == "" {
-		base, err = ResolveBase(ctx, s.Root, getenv)
+		full, err := ResolveBase(ctx, s.Root, getenv)
 		if err != nil {
-			return nil, base, head, false, err
+			return nil, nil, base, head, false, err
 		}
+		base = ShortBranch(full)
+	}
+	if s.WorkingTree && s.Head == "" {
+		head = WorkingTree
 	}
 	if s.Progress != nil {
-		s.Progress("reading the diff between " + base + " and " + head)
+		shown := head
+		if isCommitID(head) {
+			shown = head[:12]
+		}
+		s.Progress("reading the diff between " + base + " and " + shown)
 	}
-	files, truncated, err = FromGit(ctx, GitOptions{Dir: s.Root, Base: base, Head: head})
+	commit := head
+	if head == WorkingTree {
+		commit = "HEAD"
+	}
+	rules, rulesErr := rulesBefore(ctx, s.Root, base, commit)
+	if head == WorkingTree {
+		t, diskErr := treeOnDisk(ctx, s.Root)
+		if diskErr != nil {
+			return nil, nil, base, head, false, failedOnDisk(base, diskErr)
+		}
+		defer t.remove()
+		ctx, commit = t.within(ctx), t.id
+		files, truncated, err = t.changes(ctx, s.Root, base, rules)
+	} else {
+		files, truncated, err = FromGit(ctx, GitOptions{Dir: s.Root, Base: base, Head: head, Rules: rules})
+	}
 	if err != nil {
-		return nil, base, head, truncated, err
+		return nil, nil, base, head, truncated, err
 	}
-	return files, base, head, truncated, nil
+	if err = rulesErr; err != nil {
+		return nil, nil, base, head, truncated, aferrors.Coded(aferrors.AFDET010,
+			"base", base, "head", head, "detail", "the project's change.rules on the base could not be read: "+err.Error())
+	}
+	readMovedIn(ctx, s.Root, files, rules, MaxFileBytes, MaxDiffBytes)
+	readBytes(ctx, s.Root, files, rules, MaxFileBytes, MaxDiffBytes)
+	assignReaders(files, rules)
+	settleLinks(ctx, s.Root, commit, files, rules)
+	readTakenAway(ctx, s.Root, files, rules, MaxFileBytes, MaxDiffBytes)
+	return files, rules, base, head, truncated, nil
 }
 
 // ForRepo reads a diff and classifies it against a manifest.
@@ -92,9 +139,17 @@ func Read(ctx context.Context, s Source) (files []File, base, head string, trunc
 // command that refused to answer without one would be withholding the only
 // part of this product that costs nothing to produce.
 func ForRepo(ctx context.Context, m *schema.Manifest, s Source) (*Profile, error) {
-	files, base, head, truncated, err := Read(ctx, s)
+	if m != nil {
+		s.Rules = m.Change
+	}
+	files, rules, base, head, truncated, err := read(ctx, s)
 	if err != nil {
 		return nil, err
+	}
+	if m != nil {
+		own := *m
+		own.Change = rules
+		m = &own
 	}
 	return Analyze(Options{
 		Manifest: m, Base: base, Head: head, Files: files, Truncated: truncated,

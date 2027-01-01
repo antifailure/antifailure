@@ -116,7 +116,7 @@ func (p *Provider) ensureStorage(ctx context.Context, envID, img string) (string
 			"device": "tmpfs",
 			"o":      "size=" + strconv.FormatInt(p.storageBytes, 10),
 		},
-		Labels: dockerutil.Managed(dockerutil.KindVolume, envID, p.clock.Now()),
+		Labels: p.owner.Mark(dockerutil.Managed(dockerutil.KindVolume, envID, p.clock.Now())),
 	}); err != nil {
 		return "", fmt.Errorf("db.docker: create the data directory volume %s: %w", vol, err)
 	}
@@ -155,7 +155,7 @@ func (p *Provider) storageFitsTheDaemon(ctx context.Context) error {
 // startStorageAnchor runs the container that holds the volume mounted.
 func (p *Provider) startStorageAnchor(ctx context.Context, envID, img, vol string) error {
 	name := storageAnchorName(envID)
-	labels := dockerutil.Managed(dockerutil.KindStorage, envID, p.clock.Now())
+	labels := p.owner.Mark(dockerutil.Managed(dockerutil.KindStorage, envID, p.clock.Now()))
 	resp, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:  img,
@@ -269,7 +269,7 @@ func (p *Provider) removeStorage(ctx context.Context, envID string) error {
 	if err := p.remove(ctx, storageAnchorName(envID)); err != nil {
 		return err
 	}
-	if err := dockerutil.RemoveVolume(ctx, p.cli, storageVolumeName(envID)); err != nil {
+	if err := dockerutil.RemoveVolumeOf(ctx, p.cli, storageVolumeName(envID), envID, p.owner); err != nil {
 		return fmt.Errorf("db.docker: remove the data directory volume: %w", err)
 	}
 	return nil
@@ -346,20 +346,26 @@ func (p *Provider) exec(ctx context.Context, id, script string) (execResult, err
 	if readErr != nil {
 		return execResult{Output: string(out)}, fmt.Errorf("reading an exec in %s: %w", id, readErr)
 	}
+	return p.awaitExec(ctx, id, created.ID, string(out))
+}
+
+// awaitExec waits until the daemon says that an exec is over and reads its exit
+// code, which is zero while it still runs.
+func (p *Provider) awaitExec(ctx context.Context, id, execID, out string) (execResult, error) {
 	for {
-		insp, err := p.cli.ExecInspect(ctx, created.ID, client.ExecInspectOptions{})
+		insp, err := p.cli.ExecInspect(ctx, execID, client.ExecInspectOptions{})
 		if err != nil {
 			if cerrdefs.IsNotFound(err) {
-				return execResult{Output: string(out)}, fmt.Errorf("the exec in %s is gone: %w", id, err)
+				return execResult{Output: out}, fmt.Errorf("the exec in %s is gone: %w", id, err)
 			}
-			return execResult{Output: string(out)}, fmt.Errorf("inspecting an exec in %s: %w", id, err)
+			return execResult{Output: out}, fmt.Errorf("inspecting an exec in %s: %w", id, err)
 		}
 		if !insp.Running {
-			return execResult{Output: string(out), ExitCode: insp.ExitCode}, nil
+			return execResult{Output: out, ExitCode: insp.ExitCode}, nil
 		}
 		select {
 		case <-ctx.Done():
-			return execResult{Output: string(out)}, ctx.Err()
+			return execResult{Output: out}, ctx.Err()
 		case <-time.After(execPollInterval):
 		}
 	}

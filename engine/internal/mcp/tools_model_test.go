@@ -30,7 +30,7 @@ func TestDescribeModelKey_NoKeyIsASupportedModeAndNotAFailure(t *testing.T) {
 
 	require.False(t, out.Configured)
 	require.Equal(t, "deterministic", out.Planner)
-	require.Contains(t, out.Summary, "supported mode")
+	require.Contains(t, out.Summary, "That works")
 	require.Equal(t, []string{"this shell's environment", ".env"}, out.Searched,
 		"a not configured answer has to say where a key could go")
 }
@@ -55,7 +55,7 @@ func TestDescribeModelKey_WarnsWhenACapIsNotInForce(t *testing.T) {
 	require.False(t, out.Capped)
 	require.Equal(t, "https://app.antifailure.dev", out.UncappedControlPlane)
 	require.Contains(t, out.Summary, "STRAIGHT TO THE PROVIDER")
-	require.Contains(t, out.Summary, "no ceiling")
+	require.Contains(t, out.Summary, "nothing limits what a run can spend")
 }
 
 func TestDescribeModelKey_NamesTheSecondCopyThatIsNotBeingUsed(t *testing.T) {
@@ -91,7 +91,7 @@ func TestDescribeModelKey_SaysWhenTheKeyWasNeverProvenToWork(t *testing.T) {
 	out := mustInvoke(t, tool, `{"project_id":"test-project"}`).(modelKeyResult)
 
 	require.Empty(t, out.LastVerified)
-	require.Contains(t, out.Summary, "never been proven to work")
+	require.Contains(t, out.Summary, "Nothing has checked yet that this key works")
 }
 
 func TestDescribeModelKey_TheWholeResultCarriesNoKey(t *testing.T) {
@@ -283,7 +283,7 @@ func TestModelToolsRequireTheProjectAssertion(t *testing.T) {
 			return modelProbeState{}, nil
 		}),
 	} {
-		require.Contains(t, tool.Input.Required, "project_id", "tool %s", tool.Name)
+		require.Contains(t, tool.Input.Properties, "project_id", "tool %s", tool.Name)
 
 		_, fault := invoke(t, tool, `{"project_id":"some-other-project"}`)
 		require.NotNil(t, fault, "tool %s answered a call naming another project", tool.Name)

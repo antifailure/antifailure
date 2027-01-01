@@ -170,6 +170,16 @@ describe('the OAuth exchange', { skip: hasDatabase ? false : 'no Postgres' }, ()
     assert.equal(body.role, 'member')
   })
 
+  it('asks GitHub which account to use only when somebody wants another one', async () => {
+    const plain = new URL((await h.fetch('/auth/github?redirect_to=/invite')).headers.get('location')!)
+    assert.equal(plain.searchParams.get('prompt'), null)
+    const other = new URL((await h.fetch('/auth/github?account=choose&redirect_to=/invite')).headers.get('location')!)
+    assert.equal(other.searchParams.get('prompt'), 'select_account')
+    const [row] = await h.admin<{ redirect_to: string | null }[]>`
+      SELECT redirect_to FROM oauth_states WHERE state = ${other.searchParams.get('state')}`
+    assert.equal(row?.redirect_to, '/invite')
+  })
+
   it('stores no invitation token in the handshake row', async () => {
     // The whole exposure: this row lives for ten minutes of handshake, and for
     // a day when nobody comes back, and it is plain text.

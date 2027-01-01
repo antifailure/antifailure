@@ -119,7 +119,7 @@ func TestExplainError_AnExitStatusNamesItsClass(t *testing.T) {
 	res := callExplainError(t, args("exit_code", json.Number("3")))
 
 	require.NotNil(t, res.ExitCode)
-	require.Contains(t, res.ExitCode.Means, "configuration")
+	require.Contains(t, res.ExitCode.Means, "antifailure.yaml or another setting is wrong")
 }
 
 func TestExplainError_ExitNineCoversEveryCodeThatProducesIt(t *testing.T) {
@@ -130,7 +130,7 @@ func TestExplainError_ExitNineCoversEveryCodeThatProducesIt(t *testing.T) {
 
 	require.NotNil(t, res.ExitCode)
 	require.Contains(t, res.ExitCode.Codes, "AF-AGT-007")
-	require.Contains(t, res.ExitCode.Means, "nothing was verified")
+	require.Contains(t, res.ExitCode.Means, "nothing was checked")
 	require.Contains(t, res.ExitCode.Means, "interrupted")
 	require.NotContains(t, res.ExitCode.Means, "everything it created was removed")
 }
@@ -271,7 +271,7 @@ func TestExplainConfig_WithholdsAnInvariantsSQL(t *testing.T) {
 	require.NotContains(t, jsonOf(t, doc), "customer_id is null")
 }
 
-func TestExplainConfig_KeepsTheInvariantNameAndDescription(t *testing.T) {
+func TestExplainConfig_KeepsTheInvariantName(t *testing.T) {
 	t.Parallel()
 	// Withholding the statement must not withhold what somebody needs in
 	// order to go and read it.
@@ -365,13 +365,13 @@ func profileWith(plan []change.Selection, facts []change.Fact) *change.Profile {
 func TestPlanChecks_ACheckSelectedAndUnavailableIsSurfacedInTheSummary(t *testing.T) {
 	t.Parallel()
 	// The most useful line in the whole report: the change touched something
-	// and nothing is going to look at it.
+	// and nothing will look at it.
 	doc, _ := callPlanChecks(t, profileWith([]change.Selection{
 		{Check: change.CheckMigration, Selected: true, Available: false,
 			Unavailable: "no database is configured"},
 	}, nil), nil, nil)
 
-	require.Contains(t, doc.Summary, "nothing is going to look at it")
+	require.Contains(t, doc.Summary, "nothing will look at it")
 }
 
 func TestPlanChecks_TheProjectsOwnChecksRun(t *testing.T) {
@@ -473,7 +473,7 @@ func TestPlanChecks_TheFailureNamesTheShallowCloneCause(t *testing.T) {
 	_, fault := callPlanChecks(t, nil, errors.New("bad revision"), nil)
 
 	require.NotNil(t, fault)
-	require.Contains(t, fault.Detail, "shallow clone")
+	require.Contains(t, fault.Detail, "clone is shallow")
 }
 
 func TestPlanChecks_TheFailureDoesNotForwardTheEngineErrorToTheCaller(t *testing.T) {
@@ -560,6 +560,17 @@ func TestInvariants_AProjectWithNoneDeclaredIsInconclusiveAndNotAPass(t *testing
 	require.Equal(t, VerdictInconclusive, res.Verdict)
 }
 
+// Only a run can say whether something happened, so this tool points at the one
+// that makes a run and does not claim that the manifest is empty.
+func TestInvariants_AProjectWithOnlyMustHappenIsSentToARun(t *testing.T) {
+	t.Parallel()
+	res := callInvariants(t, []schema.Invariant{{Name: "refunded", SQL: "select 1", MustHappen: true}}, nil, true, nil)
+
+	require.Equal(t, VerdictInconclusive, res.Verdict)
+	require.Zero(t, res.Declared)
+	require.Contains(t, res.Summary, "run_browser_workflows")
+}
+
 func TestInvariants_AViolationFails(t *testing.T) {
 	t.Parallel()
 	res := callInvariants(t, oneDeclared(), []env.InvariantResult{{
@@ -587,7 +598,7 @@ func TestInvariants_AViolationReportsHowManyRowsCameBack(t *testing.T) {
 func TestInvariants_TheRowsThemselvesNeverReachTheCaller(t *testing.T) {
 	t.Parallel()
 	// The rows are data out of a copy of production and this result is read by
-	// a model. The columns and the count are the shape; the values are not.
+	// a model. The count tells the reader how many rows broke the rule.
 	res := callInvariants(t, oneDeclared(), []env.InvariantResult{{
 		Name: "orders_have_customers", Held: false,
 		Columns: []string{"email"},
@@ -597,7 +608,7 @@ func TestInvariants_TheRowsThemselvesNeverReachTheCaller(t *testing.T) {
 	require.NotContains(t, jsonOf(t, res), "somebody@example.invalid")
 }
 
-func TestInvariants_TheColumnNamesSurviveSoTheViolationCanBeActedOn(t *testing.T) {
+func TestInvariants_TheRuleNameAndCountSurviveWithoutColumnNames(t *testing.T) {
 	t.Parallel()
 	res := callInvariants(t, oneDeclared(), []env.InvariantResult{{
 		Name: "orders_have_customers", Held: false,
@@ -605,7 +616,9 @@ func TestInvariants_TheColumnNamesSurviveSoTheViolationCanBeActedOn(t *testing.T
 	}}, true, nil)
 
 	require.Len(t, res.Results, 1)
-	require.Equal(t, []string{"customer_id"}, res.Results[0].Columns)
+	require.NotContains(t, jsonOf(t, res), "customer_id")
+	require.Equal(t, "orders_have_customers", res.Results[0].Name)
+	require.Equal(t, 1, res.Results[0].Rows)
 }
 
 func TestInvariants_AnInvariantThatErroredIsNeitherHeldNorViolated(t *testing.T) {
@@ -614,7 +627,7 @@ func TestInvariants_AnInvariantThatErroredIsNeitherHeldNorViolated(t *testing.T)
 	// is INCONCLUSIVE. Reporting it as a pass would be a check that could not
 	// run reading as a check that found nothing.
 	res := callInvariants(t, oneDeclared(), []env.InvariantResult{{
-		Name: "sneaky", Error: "AF-AGT-011 Invariant sneaky is not read only",
+		Name: "sneaky", Error: "AF-AGT-011 Data rule sneaky is not read only",
 	}}, true, nil)
 
 	require.Equal(t, VerdictInconclusive, res.Verdict)
@@ -647,13 +660,11 @@ func TestInvariants_ADatabaseThatCouldNotBeReachedIsInconclusive(t *testing.T) {
 	require.Equal(t, VerdictInconclusive, res.Verdict)
 }
 
-func TestInvariants_TheToolIsMarkedReadOnly(t *testing.T) {
+func TestToolsThatRebuildTheCopyAreNotMarkedReadOnly(t *testing.T) {
 	t.Parallel()
-	// Enforced rather than promised: every statement runs in a transaction
-	// Postgres opened READ ONLY. The hint has to match.
-	tool := newInvariantsTool(evidenceProject(nil), nil)
-
-	require.True(t, tool.ReadOnly)
+	// A client can call a read only tool without asking anybody.
+	require.False(t, newInvariantsTool(evidenceProject(nil), nil).ReadOnly)
+	require.False(t, newInspectEgressTool(evidenceProject(nil), nil).ReadOnly)
 }
 
 func TestInvariants_TheResultStatesThatRowsWereWithheld(t *testing.T) {
@@ -809,11 +820,13 @@ func TestCompareReleases_ABaselineLeftRunningIsRecordedAsEvidence(t *testing.T) 
 	res := oracleResultWith(nil)
 	res.BaselineTornDown = false
 	res.BaselineBranch = "feature_x_oracle_baseline"
+	res.Leftover = []env.Leftover{{Line: "database copy-1: it did not answer"}}
 
 	_, body, fault := runComparisonFor(t, oracleManifest("major"), res, nil)
 	require.Nil(t, fault)
 
 	require.Contains(t, jsonOf(t, body.Evidence), "leaked_environment")
+	require.Contains(t, jsonOf(t, body.Detail), "database copy-1: it did not answer")
 }
 
 func TestCompareReleases_AFailedComparisonSaysNothingAboutTheChange(t *testing.T) {
@@ -949,13 +962,12 @@ func TestEvidenceTools_EveryNumberIsBoundedAtBothEnds(t *testing.T) {
 	}
 }
 
-func TestEvidenceTools_EveryOneRequiresTheProjectAssertion(t *testing.T) {
+func TestEvidenceTools_EveryOneTakesTheProjectName(t *testing.T) {
 	t.Parallel()
-	// Optional, a call routed to the wrong server succeeds quietly against the
-	// wrong checkout and the agent gets a confident verdict about code it was
-	// not asking about.
+	// It may be left out. A caller that passes it must not be refused for an
+	// unknown field, and the next test refuses a wrong one.
 	for _, tool := range evidenceTools(t) {
-		require.Contains(t, tool.Input.Required, "project_id", "%s", tool.Name)
+		require.Contains(t, tool.Input.Properties, "project_id", "%s", tool.Name)
 	}
 }
 
@@ -1003,7 +1015,7 @@ func TestEvidenceTools_TheyAllRegisterOnOneServerWithoutCollidingByName(t *testi
 	// after a merge, which neither git nor the compiler can see.
 	store, _ := newStore(t)
 	server := NewServer("test-project", store, nil)
-	server.Register(newGetRunTool(evidenceProject(nil), store))
+	server.Register(newGetRunTool(evidenceProject(nil), store, nil))
 	server.Register(newCancelRunTool(evidenceProject(nil), store))
 	server.Register(newInspectEgressTool(evidenceProject(nil), nil))
 	for _, tool := range evidenceTools(t) {
@@ -1102,4 +1114,43 @@ func TestCompareReleases_ADigestHintIsWhatToWriteInstead(t *testing.T) {
 	require.Nil(t, fault)
 
 	require.Contains(t, jsonOf(t, body), "add `$.password_hash` to oracle.ignore.fields")
+}
+
+func TestInvariantEvidenceStaysLocal(t *testing.T) {
+	result := callInvariants(t, oneDeclared(), []env.InvariantResult{
+		{Name: "sample", Description: "privatedescription", Columns: []string{"privatecolumn"}, Rows: [][]string{{"privatecell"}}},
+		{Name: "blocked", Error: "privateerror"},
+	}, true, nil)
+	require.NotContains(t, jsonOf(t, result), "private")
+}
+
+func TestInvariantConfigurationPrivacy(t *testing.T) {
+	m := manifestWithSecrets()
+	m.Invariants[0].Description = "privatedescription"
+	for _, section := range []string{"", "invariants"} {
+		require.NotContains(t, jsonOf(t, callExplainConfig(t, m, section)), "privatedescription")
+	}
+}
+
+func TestLateBrokenInvariant(t *testing.T) {
+	rows := make([]env.InvariantResult, 61)
+	for n := range rows {
+		rows[n] = env.InvariantResult{Name: "held", Held: true}
+	}
+	rows[60] = env.InvariantResult{Name: "late", Rows: [][]string{{"private"}}}
+	result := callInvariants(t, make([]schema.Invariant, 61), rows, true, nil)
+	require.Equal(t, "late", result.Results[0].Name)
+	require.Contains(t, result.Summary, "late")
+	require.Contains(t, result.Summary, "1 more")
+	require.Equal(t, 1, result.Results[0].Rows)
+	require.Len(t, result.Results, 60)
+	doc := describeWorkflows(&env.TestReport{Invariants: rows})
+	require.Equal(t, "late", doc.Invariants[0].Name)
+	faults := make([]report.ChaosInvariant, 61)
+	for i := range faults {
+		faults[i] = report.ChaosInvariant{Name: "held", BeforeHeld: true, AfterHeld: true}
+	}
+	faults[60] = report.ChaosInvariant{Name: "late", BeforeHeld: true}
+	shown, _ := describeInvariants(faults)
+	require.Equal(t, "late", shown[0].Name)
 }

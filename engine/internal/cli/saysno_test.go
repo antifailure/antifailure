@@ -89,7 +89,7 @@ func saysNoClasses() []saysNoClass {
 	return []saysNoClass{
 		{
 			ID:     "masking_leaks_a_real_value",
-			Break:  "a masking rule that does not cover the column holding real addresses",
+			Break:  "a masking rule that keeps the column holding real addresses",
 			Expect: "not verified, with the column named in the comment",
 			Prove:  proveMaskingLeakIsNamed,
 		},
@@ -232,8 +232,10 @@ ANALYZE;
 // missed.
 //
 // The break is a rule file, which is the way this actually happens: somebody
-// writes a rule for `email`, the column is called `contact`, the plan runs
-// clean, the golden looks masked, and every address in it is real.
+// keeps `contact` because the name sounds harmless, the plan runs clean, the
+// golden looks masked, and every address in it is real. A rule that only misses
+// the column used to be enough. A column no rule names is replaced now, and the
+// first pass here holds it to that.
 func proveMaskingLeakIsNamed(t *testing.T) bool {
 	conn, _, done, ok := saysNoDatabase(t, "maskingleak")
 	if !ok {
@@ -245,9 +247,9 @@ func proveMaskingLeakIsNamed(t *testing.T) bool {
 	_, err := conn.Exec(ctx, saysNoCustomers)
 	require.NoError(t, err)
 
-	// BROKEN. One rule, for a column this table does not have.
+	// BROKEN. One rule, and it keeps a column of real addresses.
 	broken := saysNoMaskAndVerify(t, ctx, conn, masking.Rule{
-		Column: "email", Transform: "email", Why: "addresses are personal",
+		Column: "contact", Transform: "preserve", Why: "how to reach the shop",
 	})
 	require.False(t, broken.Clean,
 		"the scan read back a column of real addresses and called the branch clean")
@@ -261,10 +263,18 @@ func proveMaskingLeakIsNamed(t *testing.T) bool {
 	require.Equal(t, report.VerdictFail, run.Verdict())
 	require.Contains(t, comment, "public.customers.contact",
 		"the comment refuses without naming the column that leaked")
-	require.Contains(t, comment, "still parses as real data")
+	require.Contains(t, comment, "still looks like real data")
 	require.Contains(t, comment, "`masking`")
 	require.Error(t, ciExit(run))
 	t.Logf("verbatim, the break:\n%s", saysNoHeadlineAndFindings(run))
+
+	// A rule that misses the column leaks nothing any more.
+	missed := saysNoMaskAndVerify(t, ctx, conn, masking.Rule{
+		Column: "email", Transform: "email", Why: "addresses are personal",
+	})
+	require.True(t, missed.Clean, "a column no rule names was copied: %v", missed.Findings)
+	_, err = conn.Exec(ctx, "TRUNCATE customers; "+strings.SplitN(saysNoCustomers, ");\n", 2)[1])
+	require.NoError(t, err)
 
 	// RESTORED. The same code, the same database, one rule that matches.
 	restored := saysNoMaskAndVerify(t, ctx, conn, masking.Rule{
@@ -276,7 +286,7 @@ func proveMaskingLeakIsNamed(t *testing.T) bool {
 		"a clean branch produced a finding, so the case cannot pass and is permanently red")
 	clean := saysNoRun(nil)
 	require.Equal(t, report.VerdictPass, clean.Verdict())
-	require.Contains(t, clean.Comment(), "All 1 workflows passed.")
+	require.Contains(t, clean.Comment(), "All 1 tasks passed.")
 	t.Logf("verbatim, restored: %s", clean.Headline())
 	return true
 }
@@ -344,20 +354,24 @@ func proveInvariantViolationIsNamed(t *testing.T) bool {
 
 	run := saysNoRun(nil)
 	run.Invariants = reportInvariants(
-		env.InvariantResults(invariant.Run(ctx, conn, invs, invariant.Options{}), redact.New()))
+		env.InvariantResults(invariant.Run(ctx, conn, invs, invariant.Options{Redact: redact.New()}), redact.New()))
 	require.Len(t, run.Invariants, 1)
 	require.Empty(t, run.Invariants[0].Error,
 		"the invariant could not be asked, so nothing here is a verdict on the data")
 	require.Equal(t, 1, run.InvariantsViolated(),
 		"a row the statement selects did not register as a violation")
 	require.Equal(t, report.VerdictFail, run.Verdict())
-	require.Equal(t, "Every workflow passed and 1 invariant did not hold.", run.Headline())
+	require.Equal(t, "Every task passed and 1 data rule did not hold.", run.Headline())
 
 	comment := run.Comment()
 	require.Contains(t, comment, "no_paid_order_is_negative",
 		"the comment refuses without naming the invariant")
-	require.Contains(t, comment, "-4200",
-		"the comment names the invariant without carrying the row that broke it")
+	require.Contains(t, comment, "The query returned 1 row.",
+		"the comment names the invariant without saying how many rows broke it")
+	require.NotContains(t, comment, "4200",
+		"the comment carries a value from the database to everyone who can read it")
+	require.Contains(t, run.Markdown(), "-4200",
+		"the person who runs af ci locally cannot see the row that broke the rule")
 	require.Equal(t, aferrors.ExitTestFailure, exitCodeOfSilent(t, ciExit(run)))
 	t.Logf("verbatim, the break:\n%s", saysNoHeadlineAndFindings(run))
 
@@ -366,12 +380,12 @@ func proveInvariantViolationIsNamed(t *testing.T) bool {
 	require.NoError(t, err)
 	restored := saysNoRun(nil)
 	restored.Invariants = reportInvariants(
-		env.InvariantResults(invariant.Run(ctx, conn, invs, invariant.Options{}), redact.New()))
+		env.InvariantResults(invariant.Run(ctx, conn, invs, invariant.Options{Redact: redact.New()}), redact.New()))
 	require.Equal(t, 0, restored.InvariantsViolated(),
 		"an invariant whose statement returns no rows was reported violated, so the case "+
 			"is permanently red and proves nothing")
 	require.Equal(t, report.VerdictPass, restored.Verdict())
-	require.Equal(t, "All 1 workflows passed, and 1 invariant held.", restored.Headline())
+	require.Equal(t, "All 1 tasks passed, and 1 data rule held.", restored.Headline())
 	require.NoError(t, ciExit(restored))
 	t.Logf("verbatim, restored: %s", restored.Headline())
 	return true
@@ -411,10 +425,10 @@ func proveWorkflowFailureIsNamed(t *testing.T) bool {
 		"the workflow failed for some reason other than the expectation it was given, so "+
 			"this case is not about the assertion it claims to be about")
 	require.Equal(t, report.VerdictFail, run.Verdict())
-	require.Equal(t, "1 workflow failed.", run.Headline())
+	require.Equal(t, "1 task failed.", run.Headline())
 
 	comment := run.Comment()
-	require.Contains(t, comment, "1 workflow failed.")
+	require.Contains(t, comment, "1 task failed.")
 	// The table CELL, not the name anywhere in the comment. Two earlier
 	// versions of this line could not say no. The first looked for "checkout",
 	// which is also in `feature/checkout` in the footer. The second looked for
@@ -430,8 +444,11 @@ func proveWorkflowFailureIsNamed(t *testing.T) bool {
 
 	// RESTORED. The same workflow, the same document, a page that says what
 	// the workflow was told to expect.
-	fixed := saysNoDriveWorkflow(t, runner,
+	shared := saysNoDriveWorkflow(t, runner,
 		"Your order is confirmed. Confirmation number 88213.")
+	require.Equal(t, "unverified", shared.Results[0].Outcome.Verdict)
+	fixed := saysNoDriveWorkflow(t, runner,
+		"The order is confirmed with a confirmation number 88213.")
 	restored := saysNoRun(nil)
 	restored.Workflows = reportWorkflows(fixed.Results)
 	require.Len(t, restored.Workflows, 1)
@@ -439,7 +456,7 @@ func proveWorkflowFailureIsNamed(t *testing.T) bool {
 		"the same workflow against a page that confirms the order did not pass, so the case "+
 			"is permanently red and proves nothing; detail was %q", restored.Workflows[0].Detail)
 	require.Equal(t, report.VerdictPass, restored.Verdict())
-	require.Equal(t, "All 1 workflows passed.", restored.Headline())
+	require.Equal(t, "All 1 tasks passed.", restored.Headline())
 	require.NoError(t, ciExit(restored))
 	t.Logf("verbatim, restored: %s", restored.Headline())
 	return true
@@ -552,7 +569,8 @@ func proveBlockingLockIsNamed(t *testing.T) bool {
 	// sampled from a second connection while the statement runs.
 	r := rehearseForGate(t, map[string]string{
 		"001_slow_alter.sql": "ALTER TABLE orders ADD COLUMN refunded_at timestamp;\n" +
-			"SELECT pg_sleep(3);\n",
+			// Half a second over, because what is measured is a lower bound.
+			"SELECT pg_sleep(3.5);\n",
 	}, 2000, "saysnolock")
 	require.False(t, r.Failed, r.Error)
 
@@ -585,8 +603,8 @@ func proveBlockingLockIsNamed(t *testing.T) bool {
 	run.Migration = migration
 	require.Equal(t, report.VerdictFail, run.Verdict())
 	comment := run.Comment()
-	require.Contains(t, comment, "AccessExclusiveLock on orders",
-		"the comment refuses without naming the lock and the table")
+	require.Contains(t, comment, "Nobody can read or change orders for at least 3.",
+		"the comment refuses without naming what is blocked and the table")
 	require.Contains(t, comment, "| `orders` | AccessExclusiveLock |",
 		"the measured hold time is missing from the migration table")
 	require.Equal(t, aferrors.ExitTestFailure, exitCodeOfSilent(t, ciExit(run)))
@@ -852,4 +870,15 @@ func saysNoHeadlineAndFindings(run report.Run) string {
 		return strings.TrimSpace(body[:i])
 	}
 	return strings.TrimSpace(body)
+}
+
+// What a scan never looks at is said in its own report. It is no note of the run, so it
+// cannot turn a clean answer into one that could not tell.
+func TestVerificationOf_APlaceNobodyLookedAtIsNoGap(t *testing.T) {
+	v, note := verificationOf(verify.Report{NotLooked: verify.NeverLooked})
+	require.Contains(t, strings.Join(verify.NeverLooked, " "), "the statistics of the planner")
+	require.True(t, v.Clean)
+	require.Empty(t, note)
+	_, note = verificationOf(verify.Report{Skipped: []string{"public.a.b: refused"}})
+	require.NotEmpty(t, note, "the control: a column nobody could read is a note")
 }

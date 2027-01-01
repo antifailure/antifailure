@@ -283,6 +283,10 @@ func narrowingIn(st Statement) []SchemaChange {
 			old := identAfter(action, "RENAME COLUMN")
 			out = append(out, at(ChangeRenameColumn, table, old, identAfter(action, " TO "), ""))
 
+		case isBareRename(action):
+			old := identAfter(action, "RENAME")
+			out = append(out, at(ChangeRenameColumn, table, old, identAfter(action, " TO "), ""))
+
 		case strings.HasPrefix(action, "RENAME TO"):
 			out = append(out, at(ChangeRenameTable, table, "", identAfter(action, "RENAME TO"), ""))
 
@@ -341,6 +345,16 @@ func isBareAddColumn(action string) bool {
 		return false
 	}
 	return true
+}
+
+// isBareRename recognises `RENAME <name> TO <name>`, the way Alembic and Knex
+// write a column rename. Without it the check took theirs for a migration that
+// only adds things, and never ran.
+func isBareRename(action string) bool {
+	words := strings.Fields(action)
+	// The other forms have a word more, as in RENAME CONSTRAINT a TO b, or one
+	// less, as in RENAME TO b.
+	return len(words) > 3 && words[0] == "RENAME" && words[2] == "TO"
 }
 
 // splitActions cuts the action list of an ALTER TABLE on top level commas.
@@ -456,6 +470,7 @@ const (
 	GapNoRunner       RollingGap = "test_runner_failed"
 	GapNotBuilt       RollingGap = "previous_release_did_not_build"
 	GapNotStarted     RollingGap = "previous_release_did_not_start"
+	GapSignIn         RollingGap = "signed_in_pages_not_checked"
 	GapNoWorkflow     RollingGap = "no_workflow_finished"
 	GapNoSecondRun    RollingGap = "failure_not_compared"
 	GapAlreadyFailing RollingGap = "previous_release_fails_without_the_migrations"
@@ -544,9 +559,14 @@ func (i Incompatibility) Sentence(release string) string {
 // RollingOffEntry opens the entry in Full.Off for this check.
 const RollingOffEntry = "the rolling deploy check, because "
 
+const RollingVisitors = "Only pages without sign-in were checked on the previous release."
+
 // Rolling is the whole check.
 type Rolling struct {
-	Verdict RollingVerdict `json:"verdict"`
+	Verdict     RollingVerdict `json:"verdict"`
+	VisitorOnly bool           `json:"visitor_only,omitempty"`
+	// Trigger names the statement that led to a check of a migration command.
+	Trigger string `json:"trigger,omitempty"`
 	// Reason explains a verdict of off or blocked, and is empty otherwise.
 	Reason string `json:"reason,omitempty"`
 	// Gap is the kind of a blocked answer. See WhyUnknown.
@@ -695,7 +715,7 @@ func GradeRolling(
 			switch {
 			case !ran:
 				w.Verdict = RollingUnverified
-				w.Detail = "this workflow failed and was not re-run against the schema " +
+				w.Detail = "this task failed and was not re-run against the schema " +
 					"that release was deployed against, so nothing here shows the " +
 					"migration is what changed"
 			case c.Verdict == "pass" || c.Verdict == "flaky":
@@ -714,7 +734,7 @@ func GradeRolling(
 			default:
 				w.Verdict = RollingUnverified
 				w.Control = c.Verdict
-				w.Detail = "this workflow does not pass on " + describeRelease(release) +
+				w.Detail = "this task does not pass on " + describeRelease(release) +
 					" against the schema it was deployed against either, so it says " +
 					"nothing about these migrations"
 			}
@@ -731,7 +751,7 @@ func GradeRolling(
 	case len(migrated) == 0:
 		r.Verdict = RollingBlocked
 		r.Gap = GapNoWorkflow
-		r.Reason = "no workflow ran against the previous release, so nothing was proved"
+		r.Reason = "no task ran against the previous release, so nothing was proved"
 	case counts[RollingFail] > 0:
 		r.Verdict = RollingFail
 	case counts[RollingPass] > 0:
@@ -747,7 +767,7 @@ func GradeRolling(
 	default:
 		r.Verdict = RollingBlocked
 		r.Gap = GapNoWorkflow
-		r.Reason = "every workflow was blocked before it could exercise the previous release"
+		r.Reason = "no task got as far as a result with the previous release"
 	}
 	return r
 }
@@ -976,6 +996,12 @@ func (r *Rolling) Explain() string {
 	}
 	var b strings.Builder
 	b.WriteString("Rolling deploy compatibility:\n")
+	if r.Trigger != "" && (r.Verdict != RollingFail || len(r.Changes) == 0) {
+		fmt.Fprintf(&b, "  %s\n", r.Trigger)
+	}
+	if r.VisitorOnly && r.Gap != GapSignIn {
+		fmt.Fprintf(&b, "  %s\n", RollingVisitors)
+	}
 
 	switch r.Verdict {
 	case RollingOff:
@@ -1001,7 +1027,7 @@ func (r *Rolling) Explain() string {
 			fmt.Fprintf(&b, "  pass        %s\n", w.Name)
 		case RollingFail:
 			fmt.Fprintf(&b, "  FAIL        %s\n", w.Name)
-			b.WriteString("              It passes against a branch of the same golden carrying\n" +
+			b.WriteString("              It passes against a branch of the same database copy carrying\n" +
 				"              the schema that release was deployed against, so this\n" +
 				"              branch's migrations are the difference.\n")
 			switch {
@@ -1012,7 +1038,7 @@ func (r *Rolling) Explain() string {
 			case len(r.Findings) > 0:
 				b.WriteString("              More than one thing this migration changed was reported\n" +
 					"              by the previous release, so which of them explains this\n" +
-					"              workflow is not established. They are listed below.\n")
+					"              task is not established. They are listed below.\n")
 			default:
 				b.WriteString("              The previous release printed no Postgres error naming\n" +
 					"              an object this migration changed, so which change it is has\n" +

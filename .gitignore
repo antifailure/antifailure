@@ -201,12 +201,13 @@ runner/artifacts/
 /sidebarcheck
 /site
 /socketcheck
-/statuscheck
 /surfacecheck
+/surfacelimit
 /tfsecignores
 /varcheck
 /vulncheck
 /walkthrough
+/websiteonly
 /wintest
 /wirecheck
 /worktreegc

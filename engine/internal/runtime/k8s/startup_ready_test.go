@@ -202,3 +202,60 @@ func TestRestartableInitSidecarMustBeStartedAndReadyWhenProbed(t *testing.T) {
 	require.False(t, running)
 	require.True(t, completed, "successful jobs stop restartable sidecars after the app exits")
 }
+
+func TestContainerKeepsImageArgs(t *testing.T) {
+	s := provider.ServiceSpec{Name: "db", Image: "db:1", Args: []string{"start-single-node", "a b", "$(PORT)", "$$", ""}, Migrate: "apply"}
+	spec := provider.EnvSpec{}
+	app := containerFor(spec, s, false)
+	require.Empty(t, app.Command)
+	require.Equal(t, []string{"start-single-node", "a b", "$$(PORT)", "$$$$", ""}, app.Args)
+	job := containerFor(spec, s, true)
+	require.Equal(t, []string{"apply"}, job.Command)
+	require.Empty(t, job.Args)
+	require.Empty(t, oneShotContainer(spec, s, "apply", false).Args)
+	r := &Runtime{}
+	before := r.serviceFingerprint(spec, s, "")
+	s.Args[1] = "other"
+	require.NotEqual(t, before, r.serviceFingerprint(spec, s, ""))
+}
+
+func TestOptionalDeployment(t *testing.T) {
+	for _, owner := range []string{"here", "elsewhere"} {
+		t.Run(owner, func(t *testing.T) {
+			var deleted atomic.Bool
+			r, _ := startupAPI(t, func(_ int32, w http.ResponseWriter, req *http.Request) {
+				switch req.Method {
+				case http.MethodGet:
+					_ = json.NewEncoder(w).Encode(map[string]any{"metadata": metav1.ObjectMeta{UID: "old", Labels: map[string]string{LabelManaged: "true", LabelEnv: owner, LabelService: "side"}}})
+				case http.MethodDelete:
+					var opts metav1.DeleteOptions
+					if json.NewDecoder(req.Body).Decode(&opts) == nil && opts.Preconditions != nil && opts.Preconditions.UID != nil && *opts.Preconditions.UID == "old" {
+						deleted.Store(true)
+					}
+					_ = json.NewEncoder(w).Encode(metav1.Status{Status: "Success"})
+				default:
+					t.Errorf("unexpected request %s", req.Method)
+				}
+			})
+			s := provider.ServiceSpec{Name: "side", Optional: true}
+			got, err := r.startOrSkip(t.Context(), provider.EnvSpec{EnvID: "here"}, s, "ns", "", func(string, string) error { return context.DeadlineExceeded }, nil)
+			require.NoError(t, err)
+			require.Equal(t, "not started", got.State)
+			require.Equal(t, context.DeadlineExceeded.Error(), got.Detail)
+			require.Equal(t, owner == "here", deleted.Load())
+		})
+	}
+}
+
+func TestPodCommandsWithoutAShell(t *testing.T) {
+	s := provider.ServiceSpec{Name: "web", Command: "reader -serve", Migrate: "/reader -migrate"}
+	spec := provider.EnvSpec{}
+	require.Equal(t, []string{"reader", "-serve"}, containerFor(spec, s, false).Command)
+	require.Equal(t, []string{"/reader", "-migrate"}, oneShotContainer(spec, s, s.Migrate, true).Command)
+	require.Equal(t, []string{"/bin/sh", "-c", "cd /app && reader $$(pwd)"}, oneShotContainer(spec, s, "cd /app && reader $(pwd)", false).Command)
+	p := startupPod(false, false)
+	p.Status.ContainerStatuses[0].State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{
+		Reason: "CreateContainerError", Message: "exec: /bin/sh: stat /bin/sh: no such file or directory",
+	}}
+	require.ErrorContains(t, podShellError(p), "plain words")
+}

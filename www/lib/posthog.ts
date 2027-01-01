@@ -212,7 +212,7 @@ export function posthogOptions(origin: string): Partial<PostHogConfig> | null {
     // control in the PostHog project interface live, so recording can be
     // turned down later without a deploy. A value set here, including 1,
     // would record the same today and would make that control do nothing,
-    // silently. The cost of every visit is stated in PROGRESS.md: the free
+    // silently. What every visit costs: the free
     // allowance is 5,000 recordings a month, spent in arrival order, so above
     // about 167 visits a day recording stops near day 25 and resumes on the
     // first. If that arrives, change it in the interface, not here.

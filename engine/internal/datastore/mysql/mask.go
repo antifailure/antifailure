@@ -8,6 +8,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 )
 
 // The masking run.
@@ -49,6 +50,10 @@ type MaskResult struct {
 	// name the verification scan of that same database reports them by. NOT
 	// the schema masking derived its keys from: see unruledNames.
 	CopiedUnchanged []string
+	// ReplacedKeys names the columns with JSON in which keys were replaced.
+	ReplacedKeys []verify.ReplacedKeys
+	// Masked is what the scan of the copy has to know, under the same names.
+	Masked *verify.Masked
 }
 
 // Mask applies a masking plan to the MySQL database a URL names, which is a
@@ -105,8 +110,9 @@ func Mask(ctx context.Context, url secrets.Value, opts MaskOptions) (MaskResult,
 	if err != nil {
 		return res, err
 	}
+	var keys masking.Keys
 	for _, tp := range plan.Tables {
-		n, err := maskTable(ctx, db, d, s.database, tp, opts.Key, progress)
+		n, err := maskTable(ctx, db, d, s.database, tp, opts.Key, &keys, progress)
 		res.Rows += n
 		if err != nil {
 			return res, err
@@ -114,6 +120,8 @@ func Mask(ctx context.Context, url secrets.Value, opts MaskOptions) (MaskResult,
 		res.Tables++
 		progress(fmt.Sprintf("masked %s: %d rows", tp.Table.Name, n))
 	}
+	res.ReplacedKeys = keys.Replaced()
+	res.Masked = plan.Masked(s.database)
 	return res, nil
 }
 
@@ -168,7 +176,7 @@ func rewritesKey(tp masking.TablePlan) bool {
 // cost the Postgres executor already pays for a table with no key at all.
 func maskTable(
 	ctx context.Context, db *sql.DB, d masking.Dialect, physical string,
-	tp masking.TablePlan, key *masking.Key, progress func(string),
+	tp masking.TablePlan, key *masking.Key, keys *masking.Keys, progress func(string),
 ) (int64, error) {
 	if len(tp.Columns) == 0 {
 		return 0, nil
@@ -185,7 +193,7 @@ func maskTable(
 	var total int64
 	var after []string
 	for {
-		n, last, err := maskChunk(ctx, db, d, tp, addressed, stmt.SQL, after, key)
+		n, last, err := maskChunk(ctx, db, d, tp, addressed, stmt.SQL, after, key, keys)
 		total += n
 		if err != nil {
 			return total, err
@@ -200,7 +208,7 @@ func maskTable(
 // maskChunk reads one chunk and writes it back inside one transaction.
 func maskChunk(
 	ctx context.Context, db *sql.DB, d masking.Dialect, identity, addressed masking.TablePlan,
-	update string, after []string, key *masking.Key,
+	update string, after []string, key *masking.Key, keys *masking.Keys,
 ) (int64, []string, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -272,10 +280,7 @@ func maskChunk(
 			if !ok {
 				return 0, nil, fmt.Errorf("datastore.mysql: no transform called %s", c.Transform)
 			}
-			col := masking.Column{
-				Schema: identity.Table.Schema, Table: identity.Table.Name,
-				Name: c.Column.Name, Link: c.Link,
-			}
+			col := keys.Column(identity.Table, c)
 			out, err := transform.Apply(key, col, r.values[i])
 			if err != nil {
 				return 0, nil, fmt.Errorf("datastore.mysql: %s.%s: %w",

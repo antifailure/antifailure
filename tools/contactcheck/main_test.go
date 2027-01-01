@@ -198,6 +198,36 @@ func TestASyntheticValueAtTheDeadDomainIsAllowed(t *testing.T) {
 	}
 }
 
+// git@host:owner/repo is where a repository is, and nobody can write to it.
+func TestAGitRemoteOverSSHNeedsNoRow(t *testing.T) {
+	for _, body := range []string{
+		"// git@github.com:org/repo",
+		"git clone git@gitlab.com:group/sub/repo.git",
+		"url = \"git@git.antifailure.dev:~user/repo.git\"",
+	} {
+		if got := problems(t, "engine/a.go", body, nil); len(got) != 0 {
+			t.Errorf("%q is a git remote and was reported: %+v", body, got)
+		}
+	}
+}
+
+// What only resembles one is still an address that somebody could write to.
+func TestAnAddressThatResemblesAGitRemoteIsStillFound(t *testing.T) {
+	for _, body := range []string{
+		"Write to git@github.com",
+		"Write to git@antifailure.dev: we answer",
+		"Write to git@antifailure.dev:\nsales/support",
+		"Write to git@antifailure.dev:24/7 support",
+		"security@antifailure.dev:org/repo",
+		"legit@antifailure.dev:org/repo",
+		"git@github.com:org/repo or security@antifailure.dev",
+	} {
+		if got := problems(t, "engine/a.go", body, nil); len(got) != 1 {
+			t.Errorf("%q names one address without a row, and %d were reported: %+v", body, len(got), got)
+		}
+	}
+}
+
 func TestExemptKnowsTheReservedNames(t *testing.T) {
 	for _, d := range []string{
 		"example.com", "example.net", "example.org",

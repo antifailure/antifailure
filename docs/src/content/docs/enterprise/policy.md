@@ -12,7 +12,7 @@ can refuse.
 
 ```
 AF-EE-010 Your organization's policy no-unmasked-goldens does not allow this
-environment: the golden gv_20260826120000_a1b2c3d4 was published without a
+app copy: the golden gv_20260826120000_a1b2c3d4 was published without a
 verification attestation.
   Next: Change the repository to follow the policy, or ask an organization
   administrator to review no-unmasked-goldens.

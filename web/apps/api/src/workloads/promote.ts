@@ -97,13 +97,13 @@ export function compileExploration(raw: unknown, persona: string | null): Compil
   if (name === null || goal === null) {
     throw new ExplorationRefused(
       'an exploration has to carry a name and a goal; this document carries neither, so there ' +
-        'is nothing to compile into a workflow',
+        'is nothing to turn into a task',
     )
   }
   const slug = slugify(name)
   if (slug === null) {
     throw new ExplorationRefused(
-      `${name} has no letters or digits in it, so there is no name a manifest could carry`,
+      `${name} has no letters or digits in it, so there is no name antifailure.yaml could use`,
     )
   }
 
@@ -116,12 +116,12 @@ export function compileExploration(raw: unknown, persona: string | null): Compil
   const dropped: string[] = [
     'The expectation is the goal, because an exploration knows what it was looking for and not ' +
       'what a passing page should say. Check its words appear on the page the run ends on, or ' +
-      'rewrite it: a workflow whose expectation cannot be read comes back unverified rather ' +
-      'than as a pass.',
+      'rewrite it: a task whose expectation cannot be checked ends as unverified, and not ' +
+      'as a pass.',
   ]
   if (!reached) {
     dropped.push(
-      'This exploration never reached the goal, so the workflow asserts something nobody has ' +
+      'This exploration never reached the goal, so the task expects something nobody has ' +
         'seen happen. Expect it to be unverified until the path exists.',
     )
   }
@@ -129,20 +129,20 @@ export function compileExploration(raw: unknown, persona: string | null): Compil
     if (f.kind === 'goal_unreached') continue
     const where = f.control ? `${JSON.stringify(f.control)} on ${f.url ?? 'a page'}` : (f.url ?? 'a page')
     dropped.push(
-      `The exploration found ${friction(f.kind)} at ${where}, which this workflow will not ` +
-        `assert. A friction finding is something to fix, not an outcome to expect.`,
+      `The exploration found ${friction(f.kind)} at ${where}, which this task will not ` +
+        `check. It is something to fix.`,
     )
   }
   if (missing.length > 0) {
     dropped.push(
       `${missing.length} ${missing.length === 1 ? 'part' : 'parts'} of the application ` +
-        `${missing.length === 1 ? 'was' : 'were'} left unexplored. The compiled workflow covers ` +
+        `${missing.length === 1 ? 'was' : 'were'} left unexplored. The task covers ` +
         `only the route that was walked.`,
     )
   }
   dropped.push(
     'Nothing runs this until the block below is in the repository. `af test --only` selects out ' +
-      'of antifailure.yaml, and a control plane cannot put a file in somebody else’s ' +
+      'of antifailure.yaml, and this site cannot put a file in somebody else’s ' +
       'repository.',
   )
 

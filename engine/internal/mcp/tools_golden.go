@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -59,8 +61,7 @@ type goldenOutcome struct {
 	// golden gets a NEW identifier on this machine, because an identifier
 	// carries the time it was made and the copy here was made now.
 	From string
-	// Verified reports whether the verification scan passed. A golden that
-	// fails it is never published and can never be branched.
+	// Verified records whether the provider allows this version.
 	Verified bool
 	Report   verify.Report
 	// Rows and Tables are what a refresh masked.
@@ -71,7 +72,9 @@ type goldenOutcome struct {
 	// Published names the store a refresh copied to, empty when this project
 	// publishes nowhere.
 	Published string
-	Duration  time.Duration
+	// PublishError is why the copy that was made is not in the store.
+	PublishError string
+	Duration     time.Duration
 }
 
 // prepareGolden runs one of the three long operations.
@@ -91,7 +94,7 @@ type prepareGolden func(ctx context.Context, action, version string) (goldenOutc
 // pkg/provider has a test that fails if it ever leaves this range.
 func goldenVersionSchema(purpose string) *Schema {
 	return &Schema{
-		Type: "string", MaxLength: 64, MinLength: 4, Pattern: `gv_[0-9]{8,20}_[0-9a-f]{4,32}`,
+		Type: "string", MaxLength: 96, MinLength: 4, Pattern: `([A-Za-z0-9_-]{1,40}\.)?gv_[0-9]{8,20}_[0-9a-f]{4,32}`,
 		Description: purpose + " Use a version from inspect_goldens, such as " +
 			"gv_20260830044013125431_74234e98. Wildcards do not work.",
 	}
@@ -124,6 +127,8 @@ type goldensResult struct {
 }
 
 type goldenVersionDoc struct {
+	emptyScan string
+
 	Version   string  `json:"version"`
 	Verified  bool    `json:"verified"`
 	CreatedAt string  `json:"created_at,omitempty"`
@@ -136,6 +141,9 @@ type goldenVersionDoc struct {
 	// Mine says whether this project may branch it. A version made for
 	// another project is refused by the engine rather than branched.
 	Mine bool `json:"branchable_by_this_project"`
+	// FromOlderAF says that an earlier version of af made it for this project, so it
+	// can hold names and is not used any more.
+	FromOlderAF bool `json:"made_by_an_older_af,omitempty"`
 	// CopiedUnchanged is how many columns masking left exactly as production
 	// had them because no rule covered them, and UnruledColumns names them,
 	// both read from the version's own attestation. A verified golden with
@@ -178,15 +186,15 @@ func newInspectGoldensTool(
 ) *Tool {
 	return &Tool{
 		Name:     "inspect_goldens",
-		Title:    "See the masked copies of production",
+		Title:    "See which database copies you can use",
 		ReadOnly: true,
-		Description: "List the masked copies of production, called goldens, that this project " +
-			"can start an environment from. It shows which exist, which passed the " +
-			"personal data scan, how old the newest is, and what is in the project's " +
-			"shared store. Call it when an environment will not start, when a test is " +
-			"refused because there is no golden, or before you refresh one. A golden " +
-			"that failed the scan, or that belongs to another project, is listed but " +
-			"cannot be used. It changes nothing.",
+		Description: "List the copies of your production database that this machine can see. " +
+			"App copies can use an approved database copy even if it had nothing to scan. " +
+			"The list shows which copies you can use, how old the newest is, and " +
+			"what is in the project's shared store. Call it when an app copy will not " +
+			"start, when a test is refused because there is no safe database copy, or " +
+			"before you refresh one. A copy that failed the scan, or that belongs to " +
+			"another project, is listed but cannot be used. It changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -194,9 +202,9 @@ func newInspectGoldensTool(
 				"project_id": projectIDSchema(),
 				"include_published": {
 					Type: "boolean",
-					Description: "Optional, default true. Also list the goldens in the project's shared " +
-						"store, which needs a network call. Set it to false to list only the ones " +
-						"on this machine.",
+					Description: "Optional, default true. Also list the database copies in " +
+						"the project's shared store, which needs a network call. Set it " +
+						"to false to list only the ones on this machine.",
 				},
 			},
 		},
@@ -217,9 +225,9 @@ func inspectGoldens(
 	if err != nil {
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The golden versions could not be listed, so this says nothing about " +
-				"what this project can branch. The database provider has to be reachable " +
-				"for that.",
+			Detail: "The database copies could not be listed, so this says nothing about " +
+				"which one an app copy can start from. This server has to reach the " +
+				"database provider for that.",
 			Retryable: true, wrapped: err,
 		}
 	}
@@ -230,8 +238,8 @@ func inspectGoldens(
 	if len(docs) > maxGoldensReported {
 		out.Truncated = true
 		out.Note = fmt.Sprintf(
-			"%d versions exist and the %d newest are shown, newest first. Everything "+
-				"withheld is older than the last one here.", len(docs), maxGoldensReported)
+			"%d database copies exist and the %d newest are shown, newest first. The ones "+
+				"left out are older than the last one here.", len(docs), maxGoldensReported)
 		docs = docs[:maxGoldensReported]
 	}
 	out.Versions, out.Shown, out.Branchable = docs, len(docs), branchable
@@ -253,8 +261,8 @@ func inspectGoldens(
 			// an unreachable store look identical and mean opposite things,
 			// and reporting the second as the first is how "nothing has been
 			// published" gets said about a store nobody could read.
-			out.PublishedUnavailable = withCause("This project's golden store could not be "+
-				"listed, so nothing here says whether anything is published.", err)
+			out.PublishedUnavailable = withCause("This project's shared store could not be "+
+				"listed, so nothing here says whether a database copy is published.", err)
 		case store != "":
 			out.PublishedStore = store
 			out.Published = describePublished(objects)
@@ -287,17 +295,20 @@ func describeGoldens(
 		isMine := v.Provenance != "" && v.Provenance == mine
 		doc := goldenVersionDoc{
 			Version: id, Verified: v.Verified, SizeBytes: v.SizeBytes,
-			RulesRecorded: v.RulesHash != "", Mine: isMine,
+			RulesRecorded: v.RulesHash != "", Mine: isMine, FromOlderAF: v.FromOlderAF,
 		}
 		if !v.CreatedAt.IsZero() {
 			doc.CreatedAt = v.CreatedAt.UTC().Format(time.RFC3339)
 			doc.AgeHours = time.Since(v.CreatedAt).Hours()
 		}
-		if att, ok := verify.ParseAttestation(v.Attestation); ok && att.Report.CoverageRecorded() {
-			doc.Attested = true
-			doc.CopiedUnchanged = len(att.Report.Unruled)
-			doc.UnreadColumns = len(att.Report.Unread)
-			doc.UnruledColumns = boundIdentifiers(att.Report.Unruled, maxUnclassifiedColumns)
+		if att, ok := verify.ParseAttestation(v.Attestation); ok {
+			doc.emptyScan = att.Report.NothingToScan()
+			if att.Report.CoverageRecorded() {
+				doc.Attested = true
+				doc.CopiedUnchanged = len(att.Report.Unruled)
+				doc.UnreadColumns = len(att.Report.Unread)
+				doc.UnruledColumns = boundIdentifiers(att.Report.Unruled, maxUnclassifiedColumns)
+			}
 		}
 		if branchable == "" && isMine && v.Verified {
 			branchable = id
@@ -348,12 +359,16 @@ func describeGoldenPolicy(p env.GoldenPolicy, newest time.Time) goldenPolicyDoc 
 
 func goldensSummary(out goldensResult, total int) string {
 	if total == 0 {
-		return "There are no goldens at all, so no environment can be brought up and no " +
-			"migration can be rehearsed. Make one with prepare_golden, or pull one this " +
-			"project has already published."
+		return "There is no database copy. If the app needs Postgres, make a database copy " +
+			"with prepare_golden, or use it to download " +
+			"one that this project already published."
 	}
 	mine, verified := 0, 0
+	var emptyScan string
 	for _, v := range out.Versions {
+		if v.Version == out.Branchable {
+			emptyScan = v.emptyScan
+		}
 		if v.Mine {
 			mine++
 			if v.Verified {
@@ -362,24 +377,26 @@ func goldensSummary(out goldensResult, total int) string {
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d %s here, %d made for this project and %d of those verified. ",
-		total, plural(total, "golden version is", "golden versions are"), mine, verified)
+	fmt.Fprintf(&b, "%d %s here, %d made for this project and %d of those available to use. ",
+		total, plural(total, "database copy is", "database copies are"), mine, verified)
 	switch out.Branchable {
 	case "":
-		b.WriteString("NONE of them can be branched by this project, so nothing can be " +
-			"brought up: a version another project made, or one that failed verification, " +
-			"is refused by the engine rather than used. Make one with prepare_golden. ")
+		b.WriteString("NONE of them can be used by this project. A " +
+			"copy must belong to this project and be approved for use. Make a database copy with prepare_golden. ")
 	default:
-		fmt.Fprintf(&b, "The newest this project can branch is %s. ", out.Branchable)
+		fmt.Fprintf(&b, "The newest copy this project can use is %s. ", out.Branchable)
+		if emptyScan != "" {
+			b.WriteString(emptyScan + " ")
+		}
 	}
 	if out.Policy != nil && out.Policy.Stale {
-		fmt.Fprintf(&b, "It is older than the %.0f hours this project treats as fresh, so "+
-			"an environment made from it is that far behind production's shape. ",
+		fmt.Fprintf(&b, "It is older than the %.0f hours that this project allows, so an app "+
+			"copy made from it can be behind production. ",
 			out.Policy.MaxAgeHours)
 	}
 	if out.PublishedUnavailable != "" {
-		b.WriteString("The published store could not be read, so this says nothing about " +
-			"what other machines could pull.")
+		b.WriteString("The shared store could not be read, so this says nothing about what " +
+			"other machines could download.")
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -391,20 +408,22 @@ func goldensSummary(out goldensResult, total int) string {
 func newPrepareGoldenTool(p *Project, eng *Engine, run prepareGolden) *Tool {
 	return &Tool{
 		Name:  "prepare_golden",
-		Title: "Make or check a masked copy of production",
+		Title: "Make or check a safe database copy",
 		// Not read only: it creates a version, and a refresh reads production.
 		// Not destructive: nothing existing is removed by any of the three.
 		ReadOnly: false,
-		Description: "Get a masked copy of production, called a golden, that environments can " +
-			"start from. pull downloads one this project already published and scans " +
-			"it here. Use pull on most machines. refresh READS PRODUCTION, masks the " +
-			"data, scans it for personal data, and publishes it only if the scan " +
-			"passes. It needs the production credential, so run it only on the " +
-			"machine that has it. verify scans an existing golden again. Use verify " +
-			"after the masking rules change. The scan can never be skipped, and a " +
-			"golden that fails it is never published. It takes minutes, so it returns " +
-			"a run_id at once. Poll it with get_rehearsal_run. INCONCLUSIVE means it " +
-			"did not finish, so it says nothing about the golden.",
+		Description: "Get a safe database copy (golden): a copy of your production database " +
+			"with personal details replaced, which passed a scan for personal data. App " +
+			"copies are made from it. pull downloads one this project already published " +
+			"and scans it here. Use pull on most machines. refresh READS PRODUCTION, " +
+			"replaces personal details, scans the copy for personal data, and publishes " +
+			"it only if the scan passes. It needs the production credential, so run it " +
+			"only on the machine that has it. verify scans an existing database copy " +
+			"again. Use verify after you change the masking rules, which say how each " +
+			"column is replaced. The scan can never be skipped, and a copy that fails it " +
+			"is never published. It takes minutes, so it returns a run_id at once. Poll " +
+			"it with get_rehearsal_run. INCONCLUSIVE means it did not finish, so it says " +
+			"nothing about the copy.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "action"},
@@ -414,10 +433,11 @@ func newPrepareGoldenTool(p *Project, eng *Engine, run prepareGolden) *Tool {
 				"action": {
 					Type: "string",
 					Enum: []string{"pull", "refresh", "verify"},
-					Description: "What to do. pull: download a published golden and scan it here. Prefer " +
-						"this. refresh: read production, mask it and publish a new golden. This " +
-						"is slow and needs the production credential. verify: scan an existing " +
-						"golden again. It needs version.",
+					Description: "What to do. pull: download a published copy and scan it " +
+						"here. Prefer this. refresh: read production, replace personal " +
+						"details, scan the result and publish it if it passes. This is " +
+						"slow and needs the production credential. verify: scan an " +
+						"existing copy again. It needs version.",
 				},
 				"version": goldenVersionSchema(
 					"Required for verify. Optional for pull, which takes the newest published " +
@@ -436,13 +456,14 @@ func newPrepareGoldenTool(p *Project, eng *Engine, run prepareGolden) *Tool {
 				// field required by only one value of another cannot be
 				// expressed in the published document.
 				return nil, fieldFault(FaultInvalidArgument, "version",
-					"This field is required when action is verify: verify re-checks one "+
-						"existing version. inspect_goldens lists the versions that exist.")
+					"This field is required when action is verify, because verify scans one "+
+						"existing copy again. inspect_goldens lists the versions that "+
+						"exist.")
 			}
 			if action == "refresh" && version != "" {
 				return nil, fieldFault(FaultInvalidArgument, "version",
-					"A refresh makes a new version and cannot be pointed at an existing "+
-						"one. Use verify to re-check a version that already exists.")
+					"A refresh makes a new version, so it takes no existing one. Use verify "+
+						"to scan a version that already exists.")
 			}
 
 			return eng.Submit(call, "prepare_golden", args,
@@ -474,15 +495,15 @@ func runPrepareGolden(
 		}
 		return "", nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The operation could not be carried out, so this says nothing about " +
-				"whether a golden is available. A refresh needs the production credential " +
-				"and a database provider, a pull needs a configured store, and a verify " +
-				"needs the version to exist.",
+			Detail: "This could not be done, so it says nothing about whether a safe database " +
+				"copy is available. refresh needs the production credential and a " +
+				"database provider. pull needs a shared store in antifailure.yaml. verify " +
+				"needs a version that exists.",
 			Retryable: true, wrapped: err,
 		}
 	}
 
-	eng.Phase(ctx, runID, "reading the verification scan")
+	eng.Phase(ctx, runID, "reading the result of the scan")
 	body := goldenBody(outcome)
 	if outcome.Verified {
 		return report.VerdictPass, body, nil
@@ -493,11 +514,11 @@ func runPrepareGolden(
 func goldenPhase(action string) string {
 	switch action {
 	case "refresh":
-		return "copying production, masking it, and reading it back to check the masking"
+		return "copying production, replacing personal details, and scanning the copy"
 	case "pull":
-		return "bringing the published golden onto this machine and verifying what arrived"
+		return "downloading the published copy and scanning what arrived"
 	default:
-		return "branching the golden and reading it back with the detectors"
+		return "making a temporary database from the copy and scanning it"
 	}
 }
 
@@ -507,13 +528,13 @@ type goldenDoc struct {
 	Version  string `json:"version,omitempty"`
 	From     string `json:"pulled_from_version,omitempty"`
 	Verified bool   `json:"verified"`
-	// Branchable restates Verified in the words that matter: an unverified
-	// golden is not a golden with a warning on it, it is one nothing can use.
+	// An approved copy is branchable even when there was nothing to scan.
 	Branchable   bool    `json:"branchable"`
 	RowsMasked   int64   `json:"rows_masked,omitempty"`
 	TablesMasked int     `json:"tables_masked,omitempty"`
 	BytesPulled  int64   `json:"bytes_pulled,omitempty"`
 	PublishedTo  string  `json:"published_to,omitempty"`
+	PublishError string  `json:"publish_error,omitempty"`
 	DurationSec  float64 `json:"duration_seconds,omitempty"`
 	ScanTables   int     `json:"verification_tables"`
 	ScanColumns  int     `json:"verification_columns"`
@@ -529,6 +550,8 @@ type goldenDoc struct {
 	UnreadColumns  int      `json:"verification_columns_not_readable"`
 	UnruledColumns int      `json:"columns_copied_unchanged_with_no_rule"`
 	Unruled        []string `json:"unruled_columns,omitempty"`
+	// ReplacedKeys says for each column with JSON that the app may not be able to read it.
+	ReplacedKeys []string `json:"columns_with_replaced_json_keys,omitempty"`
 	// Findings are columns that still hold something that looks like real
 	// data. The value found is NEVER reproduced: it is by definition the
 	// production data this whole subsystem exists to keep out of a copy.
@@ -541,6 +564,8 @@ type goldenFindingDoc struct {
 	Column   string `json:"column"`
 	Detector string `json:"detector"`
 	Rows     int64  `json:"rows"`
+	// Keep is for the person to decide on, and not for the agent.
+	Keep string `json:"first_rule_if_the_person_wants_to_keep_it,omitempty"`
 }
 
 // boundIdentifiers passes at most limit names through safeIdentifier.
@@ -567,10 +592,9 @@ func goldenBody(outcome goldenOutcome) *ResultBody {
 		UnruledColumns: len(outcome.Report.Unruled),
 		Unruled:        boundIdentifiers(outcome.Report.Unruled, maxUnclassifiedColumns),
 		Findings:       []goldenFindingDoc{},
-		ValuesNote: "The values the detectors matched are not reproduced anywhere in this " +
-			"result. They are unmasked production data, which is the exact thing this " +
-			"check exists to keep out of a copy, and a report is not a way around that. " +
-			"Read them with af golden verify on the machine itself.",
+		ValuesNote: "This result never shows the values that the scan found, because they can " +
+			"be real personal data from production. Run af golden verify on that machine " +
+			"to read about them.",
 	}
 	doc.Version, _ = safeIdentifier(outcome.Version)
 	if outcome.Version == "" {
@@ -583,18 +607,34 @@ func goldenBody(outcome goldenOutcome) *ResultBody {
 	if outcome.Published != "" {
 		doc.PublishedTo = safeText(outcome.Published, 200)
 	}
+	doc.PublishError = safeText(outcome.PublishError, 600)
 	if outcome.Duration > 0 {
 		doc.DurationSec = outcome.Duration.Seconds()
+	}
+	for i, r := range outcome.Report.ReplacedKeys {
+		if i >= maxFindings {
+			break
+		}
+		// Schema, table and column, each of which can be as long as a name may be.
+		parts := strings.Split(r.Column, ".")
+		if slices.Contains(boundIdentifiers(parts, len(parts)), withheldName) {
+			// The line holds the same name.
+			r.Column, r.Keep = withheldName, "keep_keys: true"
+		}
+		doc.ReplacedKeys = append(doc.ReplacedKeys, safeProse(r.String(), 900))
 	}
 	for i, f := range outcome.Report.Findings {
 		if i >= maxFindings {
 			break
 		}
 		table, _ := safeIdentifier(f.Schema + "." + f.Table)
-		column, _ := safeIdentifier(f.Column)
+		column, named := safeIdentifier(f.Column)
+		if table == withheldName || !named {
+			f.Keep = ""
+		}
 		detector, _ := safeIdentifier(f.Detector)
 		doc.Findings = append(doc.Findings, goldenFindingDoc{
-			Table: table, Column: column, Detector: detector, Rows: int64(f.Rows),
+			Table: table, Column: column, Detector: detector, Rows: int64(f.Rows), Keep: f.Keep,
 		})
 	}
 
@@ -615,8 +655,8 @@ func goldenBody(outcome goldenOutcome) *ResultBody {
 		},
 		Evidence: []Evidence{{
 			URI: "af://golden", Kind: "command",
-			Note: "Run af golden list on the machine for the full inventory, and " +
-				"af golden verify for the detector matches this result withholds.",
+			Note: "Run af golden list on that machine for the full list, and af golden verify " +
+				"for what the scan found, which this result leaves out.",
 		}},
 	}
 	body.Metrics = boundMetrics(body.Metrics)
@@ -628,44 +668,61 @@ func goldenSummary(outcome goldenOutcome, doc goldenDoc) string {
 	var b strings.Builder
 	switch outcome.Action {
 	case "refresh":
-		fmt.Fprintf(&b, "Copied production and masked %d rows across %d tables. ",
+		fmt.Fprintf(&b, "Replaced personal details in %d rows across %d "+
+			"tables. ",
 			outcome.Rows, outcome.Tables)
 	case "pull":
-		fmt.Fprintf(&b, "Brought %s onto this machine as %s. ",
+		fmt.Fprintf(&b, "Downloaded %s to this machine as %s. ",
 			orNotRecorded(doc.From), orNotRecorded(doc.Version))
 	default:
-		fmt.Fprintf(&b, "Re-checked %s by branching it and reading it back. ",
+		fmt.Fprintf(&b, "Scanned %s again in a temporary database. ",
 			orNotRecorded(doc.Version))
 	}
-	fmt.Fprintf(&b, "The verification scan read %d columns across %d tables, sampling %d rows. ",
-		outcome.Report.Columns, outcome.Report.Tables, outcome.Report.RowsSampled)
+	empty := outcome.Report.NothingToScan()
+	if outcome.Verified && empty != "" {
+		b.WriteString(empty + " App copies can still use this database copy. ")
+	} else {
+		fmt.Fprintf(&b, "The scan for personal data read %d columns across %d tables, from a "+
+			"sample of %d rows. ",
+			outcome.Report.Columns, outcome.Report.Tables, outcome.Report.RowsSampled)
+	}
 
 	switch {
 	case len(outcome.Report.Findings) > 0:
-		fmt.Fprintf(&b, "It found %d %s still holding something that looks like real data, "+
-			"so this version was NOT published and nothing can branch it. Add a masking "+
-			"rule for each column named below and run this again. ",
+		fmt.Fprintf(&b, "It found %d %s that still hold something that looks like real "+
+			"personal data. So this copy is NOT safe, it was NOT published and no app "+
+			"copy can use it. Add a masking rule for each column named below and run this "+
+			"again. ",
 			len(outcome.Report.Findings),
 			plural(len(outcome.Report.Findings), "column", "columns"))
 	case len(outcome.Report.Skipped) > 0:
-		fmt.Fprintf(&b, "It could not read %d %s, and a column nobody could read is not a "+
-			"column that passed, so this version is not branchable. ",
+		fmt.Fprintf(&b, "It could not read %d %s. A column that nobody could read did not "+
+			"pass, so no app copy can use this copy. ",
 			len(outcome.Report.Skipped),
 			plural(len(outcome.Report.Skipped), "column", "columns"))
 	case outcome.Verified:
-		fmt.Fprintf(&b, "Nothing that looks like real data survived, so %s is verified and "+
-			"this project can branch environments from it. ", orNotRecorded(doc.Version))
-		fmt.Fprintf(&b, "%d %s copied unchanged with no masking rule, and %d %s not "+
-			"readable by the scanner. ",
-			len(outcome.Report.Unruled), plural(len(outcome.Report.Unruled), "column was", "columns were"),
-			len(outcome.Report.Unread), plural(len(outcome.Report.Unread), "column was", "columns were"))
+		if empty == "" {
+			fmt.Fprintf(&b, "The scan found nothing that looks like real personal data, so %s "+
+				"passed and app copies of this project can be made from it. ", orNotRecorded(doc.Version))
+		}
+		fmt.Fprintf(&b, "%d %s copied unchanged because no masking rule covers them, and the "+
+			"scan could not read the type of %d %s. ",
+			len(outcome.Report.Unruled), plural(len(outcome.Report.Unruled), "column", "columns"),
+			len(outcome.Report.Unread), plural(len(outcome.Report.Unread), "column", "columns"))
+		if n := len(outcome.Report.ReplacedKeys); n > 0 {
+			fmt.Fprintf(&b, "%d %s JSON whose keys were replaced, so the app may not be able to "+
+				"read them. columns_with_replaced_json_keys says what to do. ", n, plural(n, "column holds", "columns hold"))
+		}
 	default:
-		b.WriteString("It did not pass, so this version is not published and cannot be " +
-			"branched. ")
+		b.WriteString("It did not pass, so this copy is not published and no app copy can use " +
+			"it. ")
 	}
 	if outcome.Published != "" {
-		fmt.Fprintf(&b, "It was published to %s, so other machines can pull it rather than "+
-			"reading production themselves.", doc.PublishedTo)
+		b.WriteString("It was published to the store in published_to, so other machines can " +
+			"download it and do not have to read production.")
+	} else if doc.PublishError != "" {
+		b.WriteString("It was NOT published to the store, so other machines cannot download it. " +
+			"publish_error says why.")
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -688,6 +745,8 @@ type goldenSweepResult struct {
 	Refused       int                 `json:"refused"`
 	ConfirmWith   []string            `json:"confirm_with,omitempty"`
 	Note          string              `json:"note,omitempty"`
+	// NotLookedAt names the datastores that did not answer.
+	NotLookedAt []string `json:"not_looked_at,omitempty"`
 }
 
 type goldenDecisionDoc struct {
@@ -703,19 +762,19 @@ func newRemoveOldGoldensTool(
 ) *Tool {
 	return &Tool{
 		Name:  "remove_old_goldens",
-		Title: "Delete old masked copies",
+		Title: "Delete old database copies",
 		// Not read only and genuinely destructive: a removed golden is gone,
 		// and a refresh to make another one reads production.
 		ReadOnly:    false,
 		Destructive: true,
-		Description: "PERMANENTLY DELETES old masked copies of production, called goldens, and " +
-			"keeps the newest. Making another one means reading production again. " +
-			"Call it first with no confirmation. It then only lists what it would " +
-			"delete and what it would keep, and changes nothing. To delete, call it " +
-			"again with confirm_versions naming every version it marked would-remove. " +
-			"If the list has changed since, the call is refused. It never deletes the " +
-			"newest verified golden, or one that an environment is using. It never " +
-			"touches another project's goldens. There is no wildcard.",
+		Description: "PERMANENTLY DELETES old copies of your production database (goldens) " +
+			"and keeps the newest. Making another one means reading production again. " +
+			"Call it first with no confirmation. It then only lists what it would delete " +
+			"and what it would keep, and changes nothing. To delete, call it again with " +
+			"confirm_versions naming every version it marked would-remove. If the list " +
+			"has changed since, the call is refused. It never deletes the newest copy " +
+			"approved for use, or one that an app copy is using. It " +
+			"never touches another project's copies. There is no wildcard.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -723,8 +782,9 @@ func newRemoveOldGoldensTool(
 				"project_id": projectIDSchema(),
 				"keep": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: 100,
-					Description: "Optional. How many of the newest goldens to keep, for this call only. " +
-						"Leave it out to use database.golden.retain from antifailure.yaml.",
+					Description: "Optional. How many of the newest database copies to keep, " +
+						"for this call only. Leave it out to use database.golden.retain " +
+						"from antifailure.yaml.",
 				},
 				"confirm_versions": {
 					Type: "array", MaxItems: 100,
@@ -756,8 +816,9 @@ func removeOldGoldens(
 	settings, err := policy()
 	if err != nil {
 		return nil, &Fault{
-			Code:    FaultSafetyUnavailable,
-			Detail:  "The project's golden retention setting could not be read, so nothing was planned.",
+			Code: FaultSafetyUnavailable,
+			Detail: "database.golden.retain, the number of copies to keep, could not be " +
+				"read, so nothing was planned.",
 			wrapped: err,
 		}
 	}
@@ -772,10 +833,11 @@ func removeOldGoldens(
 	}
 
 	versions, mine, err := read(ctx)
-	if err != nil {
+	var unseen *env.UnseenStores
+	if err != nil && !errors.As(err, &unseen) {
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The golden versions could not be listed, so nothing was planned and " +
+			Detail: "The database copies could not be listed, so nothing was planned and " +
 				"nothing was deleted.",
 			Retryable: true, wrapped: err,
 		}
@@ -785,24 +847,21 @@ func removeOldGoldens(
 	// courtesy. A golden pool is shared, so sweeping every version on the
 	// machine would destroy another repository's copies and enforce a
 	// retention count across all of them.
-	skipped := 0
-	own := make([]golden.Version, 0, len(versions))
-	for _, v := range versions {
-		if v.Provenance == "" || v.Provenance != mine {
-			skipped++
-			continue
-		}
-		own = append(own, golden.Version{ID: v.ID, CreatedAt: v.CreatedAt, Verified: v.Verified})
-	}
-	decisions := golden.Sweep(own, keep)
+	versions, left := golden.LeftByStoppedRuns(versions, settings.OldSeed, time.Now(), false)
+	decisions, skipped := golden.SweepProject(versions, mine, keep, false)
+	decisions = append(decisions, left...)
 
 	out := goldenSweepResult{
 		Kind: "golden_sweep", Keep: keep, KeepFrom: keepFrom,
 		OtherProjects: skipped, Decisions: []goldenDecisionDoc{},
 	}
+	if unseen != nil {
+		out.NotLookedAt = unseen.Names
+		out.Note = "The copies of these datastores could not be looked at: " + strings.Join(checkedNames(unseen.Names), ", ") + ". "
+	}
 	var planned []string
 	for _, d := range decisions {
-		id, ok := safeIdentifier(d.Version.ID)
+		id, ok := safeGoldenID(d.Version.ID)
 		doc := goldenDecisionDoc{Version: id, Outcome: "keep", Reason: safeProse(d.Reason, 200)}
 		if d.Remove {
 			doc.Outcome = "would-remove"
@@ -820,21 +879,22 @@ func removeOldGoldens(
 		switch len(planned) {
 		case 0:
 			out.Summary = fmt.Sprintf(
-				"Nothing would be removed. %d %s made for this project, keeping %d from %s, "+
-					"and the newest verified one is never removed whatever the count says.",
-				len(own), plural(len(own), "version is", "versions are"), keep, keepFrom)
+				"Nothing would be removed. This project has %d %s and keeps %d, as %s says. "+
+					"The newest copy approved for use is never "+
+					"removed, whatever that number says.",
+				len(decisions), plural(len(decisions), "database copy", "database copies"), keep, keepFrom)
 		default:
 			out.Summary = fmt.Sprintf(
-				"%d of this project's %d versions would be PERMANENTLY DELETED, keeping %d "+
-					"from %s. Nothing has been deleted. Each one costs a read of production "+
-					"to replace. Call again with confirm_versions set to exactly the list in "+
-					"confirm_with to carry this out.",
-				len(planned), len(own), keep, keepFrom)
+				"%d of this project's %d database copies would be PERMANENTLY DELETED, "+
+					"keeping %d, as %s says. Nothing has been deleted. To replace one, "+
+					"production has to be read again. Call again with confirm_versions "+
+					"set to exactly the list in confirm_with to carry this out.",
+				len(planned), len(decisions), keep, keepFrom)
 		}
 		if skipped > 0 {
-			out.Note = fmt.Sprintf(
-				"%d versions on this machine were made for another project and were not "+
-					"considered. They are not this project's to remove.", skipped)
+			out.Note += fmt.Sprintf(
+				"%d database copies on this machine were made for another project and were "+
+					"left alone. This project may not remove them.", skipped)
 		}
 		return out, nil
 	}
@@ -864,8 +924,8 @@ func removeOldGoldens(
 		out.Removed++
 	}
 	out.Summary = fmt.Sprintf(
-		"%d versions deleted for good and %d refused. A refusal is almost always an "+
-			"environment still branched from that version; tear it down and call again.",
+		"%d database copies deleted for good and %d refused. A copy is almost always refused "+
+			"because an app copy still uses it. Remove that app copy and call this again.",
 		out.Removed, out.Refused)
 	return out, nil
 }
@@ -891,6 +951,41 @@ func (f *orchestratorFactory) goldens(
 		return nil, "", err
 	}
 	return versions, mine, nil
+}
+
+// safeGoldenID is safeIdentifier for a version that can have a datastore's name in
+// front, which together are longer than one name.
+func safeGoldenID(id string) (string, bool) {
+	store, version, ok := strings.Cut(id, ".")
+	if !ok {
+		return safeIdentifier(id)
+	}
+	_, one := safeIdentifier(store)
+	_, two := safeIdentifier(version)
+	if !one || !two {
+		return withheldName, false
+	}
+	return id, true
+}
+
+// goldensToSweep is goldens, with those of the project's datastores.
+func (f *orchestratorFactory) goldensToSweep(
+	ctx context.Context,
+) ([]provider.GoldenVersion, string, error) {
+	o, err := f.build()
+	if err != nil {
+		return nil, "", err
+	}
+	versions, err := o.GoldensToSweep(ctx)
+	var unseen *env.UnseenStores
+	if err != nil && !errors.As(err, &unseen) {
+		return nil, "", err
+	}
+	mine, identityErr := o.GoldenIdentity()
+	if identityErr != nil {
+		return nil, "", identityErr
+	}
+	return versions, mine, err
 }
 
 // publishedGoldens lists what this project's store holds.
@@ -938,7 +1033,7 @@ func (f *orchestratorFactory) prepare(
 		if res != nil {
 			out.Version, out.Verified = res.Version, res.Verified
 			out.Report, out.Rows, out.Tables = res.Report, res.Rows, res.Tables
-			out.Published, out.Duration = res.Published, res.Duration
+			out.Published, out.PublishError, out.Duration = res.Published, res.PublishError, res.Duration
 		}
 		return out, err
 

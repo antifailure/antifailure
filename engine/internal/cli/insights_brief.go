@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 )
 
@@ -21,20 +22,44 @@ import (
 func briefInsights(o *Output, full insights.Full) string {
 	var b strings.Builder
 	width := min(o.Width, 100)
+	full = full.Measured()
 	r := full.Rehearsal
 
-	if r != nil && r.Failed {
-		fmt.Fprintf(&b, "  %s\n    %s\n\n", o.S(StyleBad, "The migrations did not apply"), r.Error)
+	switch {
+	case r != nil && r.Interrupted != "":
+		fmt.Fprintf(&b, "  %s %s\n\n", o.S(StyleWarn, "Could not tell whether the migration works."), r.Error)
+	case r.Broke():
+		fmt.Fprintf(&b, "  %s\n    %s\n\n", o.S(StyleBad, "The migrations did not apply"), coverage.Flatten(r.Error))
+	case r != nil && r.Failed:
+		fmt.Fprintf(&b, "  %s\n    %s\n\n", o.S(StyleWarn, "The migrations were not checked"), coverage.Flatten(r.Error))
 	}
-	if r != nil && (len(r.Pending) > 0 || r.Failed) {
+	for _, gap := range full.Skipped {
+		fmt.Fprintln(&b, o.S(StyleWarn, gap.String()))
+	}
+	if r != nil && r.Tool == insights.ToolCommand {
+		for _, line := range wrapWords(insights.NoMigrationFiles, width-2) {
+			fmt.Fprintln(&b, o.S(StyleDim, "  "+line))
+		}
+		if !r.Failed && r.Interrupted == "" {
+			fmt.Fprintf(&b, "The migration command ran on the copy in %s.\n", briefDuration(r.TotalMS))
+		}
+	} else if r != nil && r.External {
+		b.WriteString("The number of pending files was unknown.\n")
+	}
+	for _, why := range full.Blocked {
+		fmt.Fprintln(&b, o.S(StyleWarn, coverage.Flatten(why)))
+	}
+	if r != nil && len(r.Pending) > 0 && r.Interrupted == "" {
 		fmt.Fprintf(&b, "  %s rehearsed in %s\n\n",
 			count(len(r.Pending), "migration"), o.S(StyleBold, briefDuration(r.TotalMS)))
+	}
+	if r != nil && (len(r.Pending) > 0 || r.Failed || r.Tool == insights.ToolCommand) {
 		for _, s := range r.Slowest(3) {
 			if s.MS < 1 && len(s.Rewrote) == 0 {
 				continue
 			}
 			took := briefDuration(s.MS)
-			sql := ansi.Truncate(s.SQL, width-6-len(took), "…")
+			sql := ansi.Truncate(coverage.Flatten(s.SQL), width-6-len(took), "…")
 			fmt.Fprintf(&b, "  %s%s%s\n", o.S(StyleBold, sql),
 				strings.Repeat(" ", max(2, width-2-cells(sql)-len(took))), o.S(StyleWarn, took))
 			for _, t := range s.Rewrote {
@@ -43,13 +68,14 @@ func briefInsights(o *Output, full insights.Full) string {
 					line = fmt.Sprintf("rewrote %s (%s rows): every row copied under a lock nothing can read through",
 						t, briefCount(n))
 				}
-				fmt.Fprintf(&b, "  %s %s\n", o.S(StyleDim, "└"), line)
+				fmt.Fprintf(&b, "  %s %s\n", o.S(StyleDim, "└"), coverage.Flatten(line))
 			}
 		}
 		b.WriteString("\n")
 	}
 
 	if r != nil {
+		b.WriteString(r.RecordSummary())
 		if held := briefLocks(r.Locks); len(held) > 0 {
 			fmt.Fprintf(&b, "  %s\n", o.S(StyleBold, "Locks held"))
 			longest := 0.0
@@ -64,18 +90,25 @@ func briefInsights(o *Output, full insights.Full) string {
 				if longest > 0 {
 					n = max(1, int(l.HeldMS/longest*bar+0.5))
 				}
-				fmt.Fprintf(&b, "    %-*s  %s  %s%s  %s\n", name, l.Table, o.S(StyleDim, l.Mode),
+				held := briefDuration(l.HeldMS)
+				if l.HeldMS == 0 {
+					held = "not seen long enough to time"
+				}
+				fmt.Fprintf(&b, "    %-*s  %s  %s%s  %s\n", name, coverage.Flatten(l.Table), o.S(StyleDim, l.Mode),
 					o.S(StyleWarn, strings.Repeat("█", n)), strings.Repeat(" ", bar-n),
-					o.S(StyleBold, briefDuration(l.HeldMS)))
+					o.S(StyleBold, held))
 			}
 			b.WriteString("\n")
 		}
-		if len(r.Lint) > 0 {
-			fmt.Fprintf(&b, "  %s\n", o.S(StyleBold, count(len(r.Lint), "finding")))
-			for _, l := range r.Lint {
+		if lint := r.LintLeft(); len(lint) > 0 {
+			fmt.Fprintf(&b, "  %s\n", o.S(StyleBold, count(len(lint), "finding")))
+			for _, l := range lint {
 				fmt.Fprintf(&b, "    %s  %s\n", o.S(StyleBad, string(l.ID)), l.Rule.Title())
+				if l.Fix == "" {
+					continue
+				}
 				const lead = "              fix  "
-				for i, line := range wrapWords(firstSentence(l.Fix), width-len(lead)) {
+				for i, line := range wrapWords(firstSentence(coverage.Flatten(l.Fix)), width-len(lead)) {
 					prefix := strings.Repeat(" ", len(lead))
 					if i == 0 {
 						prefix = lead
@@ -87,8 +120,22 @@ func briefInsights(o *Output, full insights.Full) string {
 		}
 	}
 
+	if full.Rehearsal != nil {
+		b.WriteString(insights.WaitsText(full.Rehearsal.Waits))
+	}
+
 	var more []string
-	if full.Rolling != nil {
+	if r := full.Rolling; r != nil {
+		if r.Trigger != "" {
+			fmt.Fprintln(&b, "Rolling deploy check for", coverage.Flatten(r.Trigger))
+		}
+		if r.VisitorOnly && r.Gap != insights.GapSignIn {
+			fmt.Fprintln(&b, insights.RollingVisitors)
+		}
+	}
+	if full.Rolling != nil && full.Rolling.Verdict == insights.RollingBlocked {
+		fmt.Fprintln(&b, o.S(StyleWarn, coverage.Flatten(full.Rolling.Reason)))
+	} else if full.Rolling != nil {
 		more = append(more, "rolling deploy compatibility")
 	}
 	if n := len(full.PlanFindings); n > 0 {
@@ -100,8 +147,14 @@ func briefInsights(o *Output, full insights.Full) string {
 	if n := len(full.Stats.Queries); n > 0 {
 		more = append(more, count(n, "query")+" by total time")
 	}
-	if n := len(full.Missing); n > 0 {
-		more = append(more, count(n, "thing")+" that could not be measured")
+	missing := 0
+	for _, note := range full.Missing {
+		if note != insights.NoMigrationFiles {
+			missing++
+		}
+	}
+	if missing > 0 {
+		more = append(more, count(missing, "thing")+" that could not be measured")
 	}
 	tail := "The full report, with the reasoning for each finding: af insights --verbose"
 	if len(more) > 0 {

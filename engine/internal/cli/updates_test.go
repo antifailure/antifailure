@@ -19,7 +19,7 @@ func TestDoctorWarningsDoNotClaimReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an unavailable version check should warn, not fail: %v", err)
 	}
-	if !strings.Contains(output.String(), "Checks completed with warnings") || strings.Contains(output.String(), "This machine can run") {
+	if !strings.Contains(output.String(), "The checks finished with warnings") || strings.Contains(output.String(), "This machine can run") {
 		t.Fatalf("warning was rendered as readiness: %s", output.String())
 	}
 }

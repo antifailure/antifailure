@@ -22,7 +22,7 @@ const Feed = () => (
   <article className="cell fit">
     <div>
       <h2>Get the next one.</h2>
-      <p className="cell-text">Follow along in your reader, and a new post finds you.</p>
+      <p className="cell-text">Add our feed to your reader app, and new posts show up there.</p>
       <p className="more">
         {/* A plain anchor: the feed is a file, not a route to prefetch. */}
         <a href="/blog/rss.xml">Follow by RSS</a>

@@ -22,10 +22,14 @@ func printInterface(e *Env, rep *env.TestReport) {
 	warned := 0
 	for _, level := range []report.Level{report.LevelFail, report.LevelWarn} {
 		for _, f := range rep.UIFindings {
-			if f.Level != level {
+			// printFindings lists every older problem, even when no task came back.
+			if f.Level != level || f.Older {
 				continue
 			}
 			symbol := e.Out.S(StyleBad, SymbolFail)
+			if f.NotChecked {
+				symbol = e.Out.S(StyleWarn, SymbolWarn)
+			}
 			if level == report.LevelWarn {
 				if warned++; warned > maxInterfaceWarnings {
 					continue
@@ -41,7 +45,7 @@ func printInterface(e *Env, rep *env.TestReport) {
 		e.Out.Printf("  %s %s\n", e.Out.S(StyleDim, SymbolSkip), fmt.Sprintf("%s. af test -o json lists them", plural(more, "smaller finding more", "smaller findings more")))
 	}
 	e.Out.Printf("  %s\n", e.Out.Wrap(uiinspect.Summary(rep.UI, nil), 2))
-	if n := len(rep.UI.Missing); n > 0 {
-		e.Out.Printf("  %s\n", e.Out.S(StyleDim, e.Out.Wrap(fmt.Sprintf("Not checked: %s The first: %s", plural(n, "thing.", "things."), rep.UI.Missing[0]), 2)))
+	if missing := rep.UI.NotChecked(); len(missing) > 0 {
+		e.Out.Printf("  %s\n", e.Out.S(StyleDim, e.Out.Wrap(fmt.Sprintf("Not checked: %s The first: %s", plural(len(missing), "thing.", "things."), missing[0]), 2)))
 	}
 }

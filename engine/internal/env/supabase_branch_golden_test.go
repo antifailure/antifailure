@@ -531,46 +531,68 @@ RESET ROLE;
 	require.True(t, hasNonEmpty, "user's deliberate preserve rule must be honored; at least one payload must be non-empty")
 }
 
-func TestSupabaseBranchGolden_ProductionRowsReachingAnUnmaskablePlatformTableRefuseTheRun(t *testing.T) {
-	ctx := t.Context()
-
-	extraSQL := `
+// platformTableWithARowForEachUser is a table of the platform that production rows
+// reach during the copy, with one column that no rule names.
+func platformTableWithARowForEachUser(column, value string) string {
+	return `
 SET ROLE supabase_auth_admin;
--- Create a test platform table in the auth schema with no preset and no triggers
 CREATE TABLE auth.afci_test_unmaskable (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  production_data text NOT NULL,
+  ` + column + ` NOT NULL,
   created_at timestamptz DEFAULT now()
 );
 GRANT ALL PRIVILEGES ON auth.afci_test_unmaskable TO postgres;
 CREATE FUNCTION auth.afci_copy_leak_test() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO auth.afci_test_unmaskable (production_data)
-  VALUES (NEW.email);
+  VALUES (` + value + `);
   RETURN NEW;
 END $$;
 CREATE TRIGGER afci_copy_leak_test AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION auth.afci_copy_leak_test();
 RESET ROLE;
 ` + grantHooksSQL
+}
 
-	r := newBranchRig(t, rigOptions{ExtraBranchSQL: extraSQL})
+// A list of numbers has no replacement, so nothing can mask it.
+func TestSupabaseBranchGolden_ProductionRowsReachingAnUnmaskablePlatformTableRefuseTheRun(t *testing.T) {
+	r := newBranchRig(t, rigOptions{ExtraBranchSQL: platformTableWithARowForEachUser("production_data integer[]", "ARRAY[hashtext(NEW.email)]")})
 	if r == nil {
 		return
 	}
-	defer func() {
-		_ = r.prov.Close()
-	}()
-
-	// Write masking rules WITHOUT any rule for auth.afci_test_unmaskable (platform table in auth schema, no preset)
+	defer func() { _ = r.prov.Close() }()
 	r.WriteMaskingRules(supabaseDecisions())
 
-	_, err := r.Refresh(ctx)
+	_, err := r.Refresh(t.Context())
 	require.Error(t, err, "Refresh must refuse when production rows reach an unmaskable platform table column")
 
 	errMsg := err.Error()
 	require.Contains(t, errMsg, "auth.afci_test_unmaskable", "error must name the platform table")
 	require.Contains(t, errMsg, "production rows", "error must say production rows reached the table")
 	require.Contains(t, errMsg, "production_data", "error must name the unmaskable column")
+}
+
+// Text there was refused too, because text that cannot be NULL was copied. It is
+// replaced now, so the run goes on, and none of the real text is left.
+func TestSupabaseBranchGolden_ProductionTextReachingAPlatformTableIsReplaced(t *testing.T) {
+	r := newBranchRig(t, rigOptions{ExtraBranchSQL: platformTableWithARowForEachUser("production_data text", "NEW.email")})
+	if r == nil {
+		return
+	}
+	defer func() { _ = r.prov.Close() }()
+	r.WriteMaskingRules(supabaseDecisions())
+
+	_, err := r.Refresh(t.Context())
+	require.NoError(t, err)
+	real := map[string]bool{}
+	for _, row := range r.Query("prod", `SELECT email FROM auth.users WHERE email IS NOT NULL`) {
+		real[toString(row[0])] = true
+	}
+	require.NotEmpty(t, real)
+	kept := r.Query("branch", `SELECT production_data FROM auth.afci_test_unmaskable`)
+	require.Len(t, kept, len(real), "the control: the rows did reach the table")
+	for _, row := range kept {
+		require.False(t, real[toString(row[0])], "a real address is in the copy")
+	}
 }
 
 // contains is a simple substring check without strings.Contains to avoid import if not needed.

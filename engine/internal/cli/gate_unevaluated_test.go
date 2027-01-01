@@ -9,6 +9,8 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -127,7 +129,7 @@ func TestUnevaluated_DetailNamesCountsAndFirstReason(t *testing.T) {
 	require.NotNil(t, f)
 	require.Equal(t, "Something could not be checked, so the change is not proven.", f.Title)
 	require.Equal(t, "no-orphan-orders", f.Where)
-	require.Contains(t, f.Detail, "1 invariant could not be evaluated and 2 checks could not run")
+	require.Contains(t, f.Detail, "1 data rule could not be checked and 2 checks could not run")
 	require.Contains(t, f.Detail, "the statement timed out after 30s", "the first reason is the invariant's")
 	require.NotContains(t, f.Detail, "not on PATH", "a later check's reason is not quoted")
 	require.Contains(t, f.Fix, "policy.unevaluated to warn")
@@ -203,4 +205,27 @@ func TestUnevaluatedVerdict_AfTestFollowsTheSamePolicy(t *testing.T) {
 	warning, err = unevaluatedVerdict(ignored, nil, []check.Result{{Name: "types", Verdict: check.VerdictBlocked}}, time.Now())
 	require.NoError(t, err)
 	require.Empty(t, warning, "ignore says nothing")
+}
+
+// A rule with always that nobody could watch holds when it is asked again, so its
+// reason has to arrive everywhere. It is ours, and not what the database said.
+func TestUnevaluated_ARuleThatNobodyCouldWatchHasItsOwnReason(t *testing.T) {
+	t.Parallel()
+	err := invariant.UnwatchedError{Name: "no-debt", Reason: "the database gave no answer for 12s"}
+	results := env.InvariantResults(invariant.Summary{Results: []invariant.Result{{Name: "no-debt", Err: err}}}, redact.New())
+	run := report.Run{Invariants: reportInvariants(results)}
+	f := unevaluatedFinding(run, defaultGate())
+	require.NotNil(t, f)
+	require.Contains(t, f.Detail, "The first reason given: "+err.Error()+".")
+
+	run.Findings = []report.Finding{*f}
+	shared := run.ForSharing()
+	require.Equal(t, f.Detail, shared.Findings[0].Detail)
+	require.Equal(t, err.Error(), shared.Invariants[0].Error)
+	require.Equal(t, err.Error(), shared.ForSharing().Invariants[0].Error, "shared twice")
+	require.Equal(t, err.Error(), env.SharedInvariants(results)[0].Error)
+
+	// Beside a rule the database refused, nobody can tell whose reason it is.
+	run.Invariants = append(run.Invariants, report.Invariant{Name: "b", Error: "marker-error"})
+	require.Equal(t, report.SeeError, run.ForSharing().Findings[0].Detail)
 }

@@ -291,8 +291,9 @@ export async function sense(o: UseRun & { readonly phone?: OpenOptions['viewport
 /** signOutHolds signs out and asks for the same address again. It runs after
  *  everything else, because it ends the session everything else is using. */
 export async function signOutHolds(o: { readonly open: () => Promise<Watched>; readonly state: FlowState; readonly name: string; readonly seed: string }): Promise<Reading> {
-  const p = await o.open(); const { pw } = p;
+  let p: Watched | undefined;
   try {
+    p = await o.open(); const { pw } = p;
     if (!await goTo(pw, o.state, o.seed)) return { observations: [], missing: [`${o.state.place} could not be reached again, so signing out was not tried.`] };
     const [was, before] = [pw.url(), await text(pw)];
     // A sentence half written, which belongs to whoever is signing out.
@@ -311,7 +312,7 @@ export async function signOutHolds(o: { readonly open: () => Promise<Watched>; r
     const after = await text(pw);
     if (new URL(pw.url()).pathname !== new URL(was).pathname || newLines(after, before) !== '' || !(await controls(pw)).some((x) => x.name === o.name)) return { observations: behind, missing: [] };
     return { missing: [], observations: [...behind, { kind: 'still_signed_in', severity: UI_KINDS.still_signed_in, url: was, control: o.name, confidence: 'high', detail: `After "${o.name}", opening the same address again shows everything it showed before. The next person at this computer is signed in as the last one.`, fix: 'End the session on the server and clear its cookie, and not only change the page.', measured: {} }] };
-  } catch (e) { return { observations: [], missing: [`Signing out could not be tried: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`] }; } finally { await p.close(); }
+  } catch (e) { return { observations: [], missing: [`Signing out could not be tried: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`] }; } finally { await p?.close(); }
 }
 
 const MONEY = /[$\u20ac\u00a3]\s?\d[\d,]*(?:\.\d{2})?/;

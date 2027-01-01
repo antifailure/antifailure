@@ -11,6 +11,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/fault"
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -104,7 +105,8 @@ func TestVerify_TheManifestsInvariantsAreAskedOnBothSidesOfACrash(t *testing.T) 
 	}
 
 	res, err := pgcrash.Verify(t.Context(), pgcrash.Options{
-		URL: db.url, Runner: runner{sh}, DataDir: pgData,
+		Redact: redact.New(),
+		URL:    db.url, Runner: runner{sh}, DataDir: pgData,
 		Workload:    pgcrash.WorkloadOptions{Writers: 4},
 		Invariants:  invs,
 		WarmCommits: 200, WarmTimeout: 60 * time.Second,

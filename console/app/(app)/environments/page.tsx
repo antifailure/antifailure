@@ -1,12 +1,14 @@
 "use client";
 
+import { wordFor } from "@/lib/tone";
 import { Suspense, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ago, when } from "@/lib/format";
 import { mutate, query, useApi, usePages } from "@/lib/api";
 import { may } from "@/lib/roles";
-import { describeSetup, stillConnecting, type RepositorySetup } from "@/lib/setup";
+import { describeSetup, stillConnecting, toMerge, type RepositorySetup } from "@/lib/setup";
 import { useSessionContext } from "@/components/session";
+import { PlanLimit } from "@/components/PlanLimit";
 import { More } from "@/components/pagination";
 import {
   Badge,
@@ -72,9 +74,11 @@ interface Environment {
 /** One heading and its value, in the grid the environment's facts are set in. */
 function Fact({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <div>
+    // min-w-0, or a long preview address makes its grid column wider than the
+    // card, and the card cuts it off without the dots.
+    <div className="min-w-0">
       <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">{name}</dt>
-      <dd className="mt-1 text-[13px] text-ink">{children}</dd>
+      <dd className="mt-1 break-words text-[13px] text-ink">{children}</dd>
     </div>
   );
 }
@@ -85,7 +89,7 @@ function TearDown({ children }: { children: ReactNode }) {
   return (
     <div className="border-t border-rule px-4 py-3">
       <p className="text-[12.5px] leading-5 text-muted">
-        This asks for the environment to be deleted. The machine running it does the deleting.
+        This asks for the app copy to be deleted. The machine running it does the deleting.
       </p>
       {children}
     </div>
@@ -104,7 +108,7 @@ function DetailSkeleton({ teardown }: { teardown: boolean }) {
   return (
     <Placeholder>
       <dl className={FACTS}>
-        {["Repository", "Branch", "Pull request", "Runtime", "Masked copy", "Created", "Updated", "Expires", "State", "Preview"].map((name) => (
+        {["Repository", "Branch", "Pull request", "Runs on", "Database copy", "Created", "Updated", "Expires", "State", "Preview"].map((name) => (
           <Fact key={name} name={name}>
             <span className="flex h-[1lh] items-center">
               <Bar className="h-3 w-[46%]" />
@@ -160,7 +164,7 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
   return (
     <Card
       title={envId}
-      note="The latest details for this environment."
+      note="The latest details for this app copy."
       actions={<Button onClick={onClose}>Close</Button>}
     >
       <Loaded state={state} skeleton={<DetailSkeleton teardown={mayTearDown} />}>
@@ -171,8 +175,8 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
                 ["Repository", env.repository],
                 ["Branch", env.branch],
                 ["Pull request", env.pull_request ? `#${env.pull_request}` : "none"],
-                ["Runtime", env.runtime ?? "not reported"],
-                ["Masked copy", env.golden_version ?? "none"],
+                ["Runs on", env.runtime ?? "not reported"],
+                ["Database copy", env.golden_version ?? "none"],
                 ["Created", `${when(env.created_at)} (${ago(env.created_at)})`],
                 ["Updated", `${when(env.updated_at)} (${ago(env.updated_at)})`],
                 ["Expires", env.expires_at ? when(env.expires_at) : "no expiry set"],
@@ -180,7 +184,7 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
                 <Fact key={k} name={k!}>{v}</Fact>
               ))}
               <Fact name="State">
-                <Badge tone={toneFor(env.state)}>{env.state.replace("_", " ")}</Badge>
+                <Badge tone={toneFor(env.state)}>{wordFor(env.state)}</Badge>
               </Fact>
               {env.preview_url ? (
                 <Fact name="Preview">
@@ -211,7 +215,7 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
             ) : null}
             <Confirm
               open={confirming}
-              title="Delete this environment?"
+              title="Delete this app copy?"
               confirmLabel="Delete it"
               busy={busy}
               error={error}
@@ -227,11 +231,11 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
                 its containers and copied data, the next time the machine running it checks in.
               </p>
               <p>
-                Nothing on GitHub is cancelled. If the environment lives on a GitHub runner, it goes
+                Nothing on GitHub is cancelled. If the app copy lives on a GitHub runner, it goes
                 when the Antifailure job there ends.
               </p>
               <p>
-                You cannot undo this. You can create a new environment for{" "}
+                You cannot undo this. You can create a new app copy for{" "}
                 <span className="font-medium text-ink">{env.branch}</span> afterwards.
               </p>
             </Confirm>
@@ -344,7 +348,22 @@ function Blocked({ repository }: { repository: string }) {
     () => query("environments.readiness", { repository }),
     [repository],
   );
-  if (state.status !== "ready" || state.data.status !== "blocked") return null;
+  const setups = useApi<RepositorySetup[]>(() => query("repositories.setup"), []);
+  if (state.status !== "ready" || state.data.status !== "blocked" || setups.status === "loading") return null;
+  // The pull request the App opened adds the missing file. Asking for the same
+  // file by hand beside it gives two instructions for one step.
+  const merge = state.data.cause === "workflow-missing" && setups.status === "ready"
+    ? toMerge(setups.data, repository) : null;
+  if (merge) {
+    return (
+      <p role="status" className="mt-2.5 text-[12px] leading-5 text-warn">
+        <a className="underline underline-offset-4" href={merge.url} rel="noreferrer noopener">
+          Merge pull request #{merge.number}
+        </a>{" "}
+        first. It adds the workflow that starts app copies.
+      </p>
+    );
+  }
   return (
     <p role="status" className="mt-2.5 text-[12px] leading-5 text-warn">
       {state.data.message}
@@ -377,7 +396,7 @@ function Create({ onRequested }: { onRequested: () => void }) {
 
   return (
     <Card
-      title="Start an environment"
+      title="Start an app copy"
       note="Starts the GitHub workflow in your repository."
     >
       <Loaded state={repositories} skeleton={<TableSkeleton rows={1} cols={3} />}>
@@ -455,13 +474,16 @@ function Create({ onRequested }: { onRequested: () => void }) {
                 </Button>
               </div>
               {error ? (
-                <p role="alert" className="mt-2.5 text-[12px] leading-5 text-fail">
-                  {error}
-                </p>
+                <>
+                  <p role="alert" className="mt-2.5 text-[12px] leading-5 text-fail">
+                    {error}
+                  </p>
+                  <PlanLimit message={error} />
+                </>
               ) : (
                 <>
                   <p role={asked ? "status" : undefined} className="mt-2.5 text-[12px] leading-5 text-dim">
-                    {asked ?? "Leave empty to use the default branch. The environment appears below when it starts."}
+                    {asked ?? "Leave empty to use the default branch. The app copy appears below when it starts."}
                   </p>
                   <Blocked repository={repository || repos[0]!.full_name} />
                 </>
@@ -513,8 +535,7 @@ function Runtimes() {
 
   return (
     <Card
-      title="Runtimes"
-      note="The places your environments should run, and where they run now."
+      title="Where app copies run" note="Machines and clusters your team has named, and how many app copies run on each."
       actions={
         error ? (
           <span role="alert" className="min-w-0 max-w-[46ch] break-words text-left text-[12px] leading-4 text-fail sm:text-right">
@@ -556,12 +577,11 @@ function Runtimes() {
               </select>
             </Field>
             <Button type="submit" busy={busy === "register"}>
-              {busy === "register" ? "Registering" : "Register"}
+              {busy === "register" ? "Adding" : "Add"}
             </Button>
           </div>
           <p className="mt-2.5 text-[12px] leading-5 text-dim">
-            Lower case letters, digits and hyphens. This only records a name.
-            antifailure.yaml decides where environments run.
+            Lower case letters, digits and hyphens. This only saves a name. antifailure.yaml decides where app copies run.
           </p>
         </form>
       ) : null}
@@ -569,18 +589,18 @@ function Runtimes() {
       <Loaded state={state} skeleton={<TableSkeleton rows={2} cols={4} />}>
         {(rows) =>
           rows.length === 0 ? (
-            <Empty title="No runtimes">
-              A runtime appears here after an environment reports where it ran.
+            <Empty title="No places yet">
+              A place appears here after an app copy reports where it ran.
             </Empty>
           ) : (
             <TableWrap>
               <Table>
                 <thead>
                   <tr>
-                    <Th>Runtime</Th>
+                    <Th>Place</Th>
                     <Th>Provider</Th>
                     <Th>Labels</Th>
-                    <Th numeric>Environments</Th>
+                    <Th numeric>App copies</Th>
                     <Th>State</Th>
                     {mayManage ? <Th>Registration</Th> : null}
                   </tr>
@@ -591,7 +611,7 @@ function Runtimes() {
                       <Td mono>{r.name}</Td>
                       <Td label="Provider">{r.provider ?? "not reported"}</Td>
                       <Td label="Labels">{r.labels?.length ? r.labels.join(", ") : "--"}</Td>
-                      <Td label="Environments" numeric>
+                      <Td label="App copies" numeric>
                         {Number(r.environments).toLocaleString()}
                       </Td>
                       <Td label="State">
@@ -639,7 +659,7 @@ function Runtimes() {
       </Loaded>
       <Confirm
         open={removing !== null}
-        title={`Remove ${removing?.name ?? "this runtime"}?`}
+        title={`Remove ${removing?.name ?? "this place"}?`}
         confirmLabel="Remove it"
         busy={busy !== null}
         onCancel={() => setRemoving(null)}
@@ -651,11 +671,11 @@ function Runtimes() {
         }}
       >
         <p>
-          This removes the registration for{" "}
-          <span className="font-mono text-ink">{removing?.name}</span>. Environments already
-          running there keep running, and the name stays here while they do.
+          This removes the name{" "}
+          <span className="font-mono text-ink">{removing?.name}</span>. App copies already
+          running there keep running, and it stays in this list while they do.
         </p>
-        <p>You can register the same name again.</p>
+        <p>You can add the same name again.</p>
       </Confirm>
     </Card>
   );
@@ -679,8 +699,8 @@ function Environments() {
 
   return (
     <Page
-      title="Environments"
-      lede="An environment is a temporary copy of your app, made for testing a change. Newest first."
+      title="App copies"
+      lede="An app copy is a temporary copy of your app, made to test a change. Newest first."
     >
       {selected ? (
         <div className="mb-6">
@@ -696,19 +716,19 @@ function Environments() {
         </div>
       ) : null}
 
-      <Card title="All environments">
+      <Card title="All app copies">
         <Loaded state={state} skeleton={<TableSkeleton rows={6} cols={5} />}>
           {(data) =>
             data.length === 0 ? (
               <Empty
-                title="No environments yet"
+                title="No app copies yet"
                 action={
                   <LinkButton href="/cli" variant="secondary">
                     Run your first check
                   </LinkButton>
                 }
               >
-                Your environments appear here. Follow the command line guide to start the first
+                Your app copies appear here. Follow the command line guide to start the first
                 one.
               </Empty>
             ) : (
@@ -717,7 +737,7 @@ function Environments() {
                 <Table>
                   <thead>
                     <tr>
-                      <Th>Environment</Th>
+                      <Th>App copy</Th>
                       <Th>Repository</Th>
                       <Th>Branch</Th>
                       <Th>State</Th>
@@ -743,7 +763,7 @@ function Environments() {
                           ) : null}
                         </Td>
                         <Td label="State">
-                          <Badge tone={toneFor(env.state)}>{env.state.replace("_", " ")}</Badge>
+                          <Badge tone={toneFor(env.state)}>{wordFor(env.state)}</Badge>
                         </Td>
                         <Td label="Created">
                           <When value={env.created_at} />
@@ -755,7 +775,7 @@ function Environments() {
               </TableWrap>
               <More
                 shown={data.length}
-                noun={{ one: "environment", many: "environments" }}
+                noun={{ one: "app copy", many: "app copies" }}
                 hasMore={state.hasMore}
                 busy={state.busy}
                 error={state.moreError}
@@ -771,7 +791,7 @@ function Environments() {
         {state.status === "ready" && state.data.length === 0 ? (
           <details>
             <summary className="cursor-pointer rounded-md px-1 py-3 text-[13px] font-medium text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
-              Optional: name where environments run
+              Optional: name the places where app copies run
             </summary>
             <div className="mt-3"><Runtimes /></div>
           </details>
@@ -783,7 +803,7 @@ function Environments() {
 
 export default function EnvironmentsPage() {
   return (
-    <Suspense fallback={<Page title="Environments"><TableSkeleton /></Page>}>
+    <Suspense fallback={<Page title="App copies"><TableSkeleton /></Page>}>
       <Environments />
     </Suspense>
   );

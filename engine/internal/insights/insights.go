@@ -44,6 +44,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/antifailure/antifailure/engine/internal/coverage"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 )
 
 // Report is what the database noticed.
@@ -108,6 +111,9 @@ type Query struct {
 	ID int64 `json:"id,omitempty"`
 	// Text is the normalised statement, with its parameters replaced.
 	Text string `json:"text"`
+	// redacted keeps a display string out of EXPLAIN even when the
+	// replacement fell beyond the display limit.
+	redacted bool
 	// Calls is how many times it ran.
 	Calls int64 `json:"calls"`
 	// TotalMs and MeanMs are what it cost.
@@ -115,6 +121,8 @@ type Query struct {
 	MeanMs  float64 `json:"mean_ms"`
 	// Rows is how many rows it returned in total.
 	Rows int64 `json:"rows"`
+	// Blocks is how many blocks of the database it read in total, from memory or disk.
+	Blocks int64 `json:"-"`
 }
 
 // Index is one index and whether anything read it.
@@ -235,11 +243,25 @@ func collectQueries(ctx context.Context, conn *pgx.Conn, limit int) ([]Query, er
 	// Ordered by total time rather than by mean. A query taking two
 	// milliseconds four hundred times is the N+1 worth finding, and ordering
 	// by mean buries it under one slow report nobody runs.
+	//
+	// And only this database's statements. The view is the whole server's,
+	// and a server can hold the golden, the rehearsal branch, a baseline twin
+	// or another environment beside this one. Copies of one golden share its
+	// OIDs and so each statement's queryid, so a twin's statement arrived as a
+	// second row with this database's queryid and the twin's call count.
+	// sqlload.readStatements filters the same way for the same reason.
+	//
+	// The engine's own invariants are left out by the alias it puts in each of
+	// them, invariant.StatementMark. Asked again and again while the workflows
+	// run, one of them is otherwise the first statement in the project's report.
 	const query = `
 SELECT COALESCE(queryid, 0), query, calls, total_exec_time, mean_exec_time, rows
 FROM pg_stat_statements
 WHERE query NOT LIKE '%pg_stat_statements%'
+  AND query NOT LIKE '%af_invariant%'
+  AND strpos(query, '/* af_own_password */') = 0
   AND query NOT LIKE 'COMMIT%' AND query NOT LIKE 'BEGIN%'
+  AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
 ORDER BY total_exec_time DESC
 LIMIT $1`
 
@@ -255,7 +277,9 @@ LIMIT $1`
 		if err := rows.Scan(&q.ID, &q.Text, &q.Calls, &q.TotalMs, &q.MeanMs, &q.Rows); err != nil {
 			return nil, err
 		}
-		q.Text = normalise(q.Text)
+		safe := redact.PostgresStatement(q.Text)
+		q.redacted = safe != q.Text
+		q.Text = compactStatement(safe)
 		out = append(out, q)
 	}
 	return out, rows.Err()
@@ -334,6 +358,8 @@ type Diff struct {
 	Busier []Change `json:"busier"`
 	// Slower are statements whose mean time grew.
 	Slower []Change `json:"slower"`
+	// Heavier are statements that read far more of the database each time they run.
+	Heavier []Change `json:"heavier,omitempty"`
 
 	// Unjudged counts the statements this run shows that the baseline has no
 	// record of and could not have told from new ones: they cost less than
@@ -476,11 +502,16 @@ func (r Report) floor() (ms float64, cut bool) {
 
 // Empty reports whether a diff found anything.
 func (d Diff) Empty() bool {
-	return len(d.NewQueries) == 0 && len(d.Busier) == 0 && len(d.Slower) == 0
+	return len(d.NewQueries) == 0 && len(d.Busier) == 0 && len(d.Slower) == 0 && len(d.Heavier) == 0
 }
 
-// normalise makes a statement readable in a table.
+// normalise makes a statement safe to show in a table. Redact before folding
+// lines (which loses the end of a line comment) or cutting a literal in two.
 func normalise(q string) string {
+	return compactStatement(redact.PostgresStatement(q))
+}
+
+func compactStatement(q string) string {
 	q = strings.Join(strings.Fields(q), " ")
 	const max = 160
 	if len(q) > max {
@@ -494,7 +525,7 @@ func short(err error) string {
 	if i := strings.Index(text, "\n"); i > 0 {
 		text = text[:i]
 	}
-	const max = 120
+	const max = 300
 	if len(text) > max {
 		text = text[:max] + "…"
 	}
@@ -508,7 +539,7 @@ func (r Report) Explain() string {
 		b.WriteString("Queries, by total time:\n")
 		for _, q := range r.Queries {
 			fmt.Fprintf(&b, "  %6d calls  %8.1fms total  %6.2fms each  %s\n",
-				q.Calls, q.TotalMs, q.MeanMs, q.Text)
+				q.Calls, q.TotalMs, q.MeanMs, coverage.Flatten(q.Text))
 		}
 		b.WriteString("\n")
 	}
@@ -516,14 +547,14 @@ func (r Report) Explain() string {
 		b.WriteString("Tables read end to end:\n")
 		for _, s := range r.Scans {
 			fmt.Fprintf(&b, "  %-28s %d sequential, %d by index, about %d rows\n",
-				s.Table, s.SeqScans, s.IndexScans, s.LiveRows)
+				coverage.Flatten(s.Table), s.SeqScans, s.IndexScans, s.LiveRows)
 		}
 		b.WriteString("\n")
 	}
 	if len(r.Unused) > 0 {
 		b.WriteString("Indexes nothing read:\n")
 		for _, i := range r.Unused {
-			fmt.Fprintf(&b, "  %-28s %s on %s\n", i.Name, i.Size, i.Table)
+			fmt.Fprintf(&b, "  %-28s %s on %s\n", coverage.Flatten(i.Name), i.Size, coverage.Flatten(i.Table))
 		}
 		b.WriteString("\nAn index nothing read costs disk and slows every write. If the workload\n")
 		b.WriteString("that would use it did not run here, that is the answer rather than a finding.\n\n")

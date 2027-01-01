@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +35,29 @@ import (
 // definition, a service reaching another service is not egress, and the
 // packet cannot leave the environment. Refusing it would break a manifest
 // that names a peer through the proxy rather than around it.
+
+// credentialAddresses are where clouds hand a machine its own credentials. A page or a
+// service that reads one acts as the machine the environment runs on, so naming it in
+// a rule is no consent.
+var credentialAddresses = []net.IP{
+	net.ParseIP("169.254.169.254"), net.ParseIP("fd00:ec2::254"), net.ParseIP("fd20:ce::254"), // AWS, Azure, Google.
+	net.ParseIP("169.254.170.2"),                               // AWS, for containers.
+	net.ParseIP("169.254.170.23"), net.ParseIP("fd00:ec2::23"), // AWS, for pods.
+	net.ParseIP("168.63.129.16"),   // Azure's own host.
+	net.ParseIP("100.100.100.200"), // Alibaba.
+}
+
+// nat64 is the prefix a network translates into IPv4, with the address in its last four
+// bytes.
+var nat64 = net.IPNet{IP: net.ParseIP("64:ff9b::"), Mask: net.CIDRMask(96, 128)}
+
+// handsOutCredentials is whether an address is one of those, in any way of writing it.
+func handsOutCredentials(ip net.IP) bool {
+	if long := ip.To16(); long != nil && ip.To4() == nil && nat64.Contains(ip) {
+		ip = net.IP(long[12:16])
+	}
+	return slices.ContainsFunc(credentialAddresses, ip.Equal)
+}
 
 // destinations decides which addresses the sidecar will open on the
 // environment's behalf.
@@ -79,6 +103,13 @@ func newDestinations(rules []schema.EgressRule, subnet string, allowIPv6 bool) *
 
 // permit reports why an address may not be opened, or nil.
 func (d *destinations) permit(ip net.IP) error {
+	if handsOutCredentials(ip) {
+		where := "an instance metadata address"
+		if ip.IsLinkLocalUnicast() {
+			where = "a link local instance metadata address"
+		}
+		return fmt.Errorf("%s is %s, where a cloud hands a machine its own credentials, so it stays closed even when a rule names it", ip, where)
+	}
 	if d.named[ip.String()] {
 		return nil
 	}
@@ -91,7 +122,7 @@ func (d *destinations) permit(ip net.IP) error {
 	case ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast():
 		return fmt.Errorf(
 			"%s is link local. That range holds the instance metadata endpoint, which hands out "+
-				"the node's own cloud credentials, so it is refused unless a rule names it", ip)
+				"the node's own cloud credentials, so an address in it is refused unless a rule names it", ip)
 	case ip.IsPrivate():
 		return fmt.Errorf(
 			"%s is a private address outside this environment, which is the machine running the "+

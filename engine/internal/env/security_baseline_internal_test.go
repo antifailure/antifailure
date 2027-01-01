@@ -8,8 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/samepage"
 	"github.com/antifailure/antifailure/engine/internal/security"
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -23,6 +25,7 @@ type fakeDriver struct {
 	fail    string
 	blocked string
 	empty   string
+	noUsers bool
 }
 
 func (f *fakeDriver) pass(name string) (*explore.Report, error) {
@@ -49,6 +52,9 @@ func (f *fakeDriver) Explore(context.Context, ExploreOptions) (*explore.Report, 
 }
 
 func (f *fakeDriver) AccessProbe(context.Context, AccessProbeOptions) (*explore.Report, error) {
+	if f.noUsers {
+		return nil, personas.ErrNoUsersTable
+	}
 	return f.pass("access")
 }
 
@@ -59,15 +65,23 @@ func (f *fakeDriver) Test(context.Context, TestOptions) (*TestReport, error) {
 	return &TestReport{Results: []WorkflowResult{{Workflow: "sign-in"}}}, nil
 }
 
+func (f *fakeDriver) ReadPages(_ context.Context, opts PageReading) (*samepage.Side, error) {
+	if _, err := f.pass("pages"); err != nil {
+		return nil, err
+	}
+	return &samepage.Side{Visits: opts.Visits}, nil
+}
+
 func drove(ctx context.Context, d baselineDriver, m *schema.Manifest, runner string) error {
-	_, err := driveBaseline(ctx, d, m, runner)
+	_, err := driveBaseline(ctx, d, m, runner, func(drive func()) { drive() })
 	return err
 }
 
 func driven() *schema.Manifest {
 	return &schema.Manifest{
-		Explore:  &schema.Explore{Enabled: true, Goals: []schema.Goal{{Name: "g"}}},
-		Security: &schema.Security{Access: &schema.SecurityAccess{Objects: []schema.AccessObject{{ID: "1"}}}},
+		Workflows: []schema.Workflow{{Name: "sign-in"}},
+		Explore:   &schema.Explore{Enabled: true, Goals: []schema.Goal{{Name: "g"}}},
+		Security:  &schema.Security{Access: &schema.SecurityAccess{Objects: []schema.AccessObject{{ID: "1"}}}},
 	}
 }
 
@@ -75,13 +89,25 @@ func TestDriveBaseline_DoesWhatTheChangeWasPutThrough(t *testing.T) {
 	d := &fakeDriver{}
 	require.NoError(t, drove(context.Background(), d, driven(), ""))
 	require.Equal(t, []string{"explore", "access", "test"}, d.ran)
-	results, err := driveBaseline(context.Background(), &fakeDriver{}, driven(), "")
+	results, err := driveBaseline(context.Background(), &fakeDriver{}, driven(), "", func(drive func()) { drive() })
 	require.NoError(t, err)
 	require.Len(t, results, 1, "the results of the workflows are handed on")
 
-	bare := &fakeDriver{}
-	require.NoError(t, drove(context.Background(), bare, &schema.Manifest{}, ""))
-	require.Equal(t, []string{"test"}, bare.ran, "nothing is run that the manifest does not declare")
+	d = &fakeDriver{noUsers: true}
+	require.NoError(t, drove(t.Context(), d, driven(), ""))
+	require.Equal(t, []string{"explore", "test"}, d.ran)
+}
+
+func TestDriveBaselineWithoutTasks(t *testing.T) {
+	m := driven()
+	m.Workflows = nil
+	d := &fakeDriver{fail: "test", mail: map[string]int{"access": 1}}
+	require.NoError(t, drove(t.Context(), d, m, ""))
+	require.Equal(t, []string{"explore", "access"}, d.ran)
+	require.Len(t, d.sent, 1)
+
+	m.TerminalWorkflows = []schema.TerminalWorkflow{{Name: "help"}}
+	require.ErrorContains(t, drove(t.Context(), d, m, ""), "runner exited")
 }
 
 func TestDriveBaseline_APassThatDidNotRunIsNotAMeasurement(t *testing.T) {
@@ -116,7 +142,7 @@ func TestDriveBaseline_OnlyMailTheChangeAddsIsReported(t *testing.T) {
 			got, err := sideeffect.New().Probe(context.Background(), security.Input{Policy: report.Policy{
 				Security: map[report.PolicyKey]report.Level{sideeffect.RuleExternalCall: report.LevelWarn},
 			}}.WithRunArtifacts(security.RunArtifacts{
-				Messages: sent(tc.change), Baseline: &security.Baseline{Messages: base},
+				Decisions: []local.Decision{}, Messages: sent(tc.change), Baseline: &security.Baseline{Messages: base},
 			}))
 			require.NoError(t, err)
 			if tc.extra == 0 {

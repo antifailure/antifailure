@@ -98,6 +98,9 @@ body {
  * away.
  */
 .scroll-x {
+  /* Text kept for a screen reader is positioned, and without this it is laid
+     out past the box and widens the whole page. */
+  position: relative;
   overflow-x: auto;
   background:
     linear-gradient(to right, var(--color-card) 30%, rgba(255, 255, 255, 0)) left center,
@@ -493,4 +496,30 @@ body {
   font-variant-numeric: tabular-nums;
   background-color: #14130f;
   color: rgb(214, 211, 201);
+}
+
+@media print {
+  body:has(.change-record) :is(aside, header[data-surface="inverted"], dialog, nav) {
+    display: none !important;
+  }
+
+  body:has(.change-record) div:has(> main) {
+    display: block;
+  }
+
+  .change-record section {
+    display: block;
+  }
+
+  .change-record :is(h1, h2, summary) {
+    break-after: avoid;
+  }
+
+  .change-record p {
+    break-inside: avoid;
+  }
+
+  .change-record details::details-content {
+    content-visibility: visible;
+  }
 }

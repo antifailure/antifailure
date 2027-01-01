@@ -7,21 +7,26 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
+	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/egress"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/fault"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -31,11 +36,30 @@ type uiDoc struct {
 	Changed []string `json:"changed,omitempty"`
 	Routes  []string `json:"routes,omitempty"`
 	MaxMs   int64    `json:"maxMs"`
+	MoreMs  int64    `json:"moreMs,omitempty"`
+	// WorkflowStarts are the addresses the project's workflows start from. The
+	// runner asks them when "/" is missing, to tell an application that only
+	// answers with data from one whose home page is broken.
+	WorkflowStarts []string `json:"workflowStarts,omitempty"`
+	// Home is whether the change took away the file that was the page at "/".
+	Home bool `json:"home,omitempty"`
 	// Outage is where the runner asks for the database to be stopped. Nil when
 	// this runtime has no container to stop, and the runner reports the gap.
 	Outage *outageDoc `json:"outage,omitempty"`
+	// Asks are findings to look for again. Then nothing else is inspected.
+	Asks []uiinspect.Question `json:"asks,omitempty"`
+	// Again is where the runner asks for this change to be looked at again, and
+	// Twice makes a run that second look.
+	Again *outageDoc `json:"again,omitempty"`
+	Twice bool       `json:"twice,omitempty"`
+	// WrongAnswers has wrong answers typed into the forms and the taken ones returned.
+	WrongAnswers bool `json:"wrongAnswers,omitempty"`
+	// Refusals are such answers, for the version before the change. Then nothing else
+	// is looked at.
+	Refusals []uiinspect.Question `json:"refusals,omitempty"`
 }
 
+// outageDoc is a place on this machine where the runner asks for something.
 type outageDoc struct {
 	URL   string `json:"url"`
 	Token string `json:"token"`
@@ -63,19 +87,38 @@ func (o *Orchestrator) inspects(opts TestOptions) (bool, []coverage.Route) {
 	return false, routes
 }
 
-// inspectUI maps and inspects the interface, from the change outward.
-func (o *Orchestrator) inspectUI(
-	ctx context.Context, runner string, base jobDocument, routes []coverage.Route,
-) (*uiinspect.Report, error) {
-	duration := manifest.DefaultUIDuration
-	if ui := o.opts.Manifest.UI; ui != nil && ui.Duration != "" {
-		duration = ui.Duration
+// inspectionSeed decides who the simulated people are and what they do.
+const inspectionSeed = "ui"
+
+// inspectionTime gives each open service a share of half the time left.
+// Keep the same divisor as they finish, or the later ones spend the other half.
+func inspectionTime(ui *schema.UI, now, deadline time.Time, services int) (maxMs, moreMs int64, err error) {
+	if ui != nil && ui.Duration != "" {
+		limit, err := manifest.ParseDuration(ui.Duration)
+		return limit.Milliseconds(), 0, err
 	}
-	limit, err := manifest.ParseDuration(duration)
+	target, err := manifest.ParseDuration(manifest.DefaultUIDuration)
 	if err != nil {
-		return nil, err
+		return 0, 0, err
 	}
-	doc := uiDoc{Seed: "ui", MaxMs: limit.Milliseconds()}
+	limit, err := manifest.ParseDuration(manifest.DefaultUILimit)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !deadline.IsZero() {
+		share := max(0, deadline.Sub(now)) / 2 / time.Duration(services)
+		limit = min(limit, share)
+	}
+	target = min(target, limit)
+	return target.Milliseconds(), (limit - target).Milliseconds(), nil
+}
+
+// inspectUI maps and inspects the interface of one web service, from the change
+// outward. The first one has no name here.
+func (o *Orchestrator) inspectUI(
+	ctx context.Context, runner string, base jobDocument, service string, routes []coverage.Route, services int,
+) (*uiinspect.Report, error) {
+	doc := uiDoc{Seed: inspectionSeed}
 	for _, r := range routes {
 		if r.Kind == coverage.KindPage {
 			doc.Routes = append(doc.Routes, r.Pattern)
@@ -87,6 +130,27 @@ func (o *Orchestrator) inspectUI(
 	var note string
 	doc.Changed, note = uiinspect.ChangedRoutes(o.opts.Root, extent.files, routes)
 
+	// A check can be dropped in the service that answers, so the routes are those of all.
+	doc.WrongAnswers = extent.unread == "" && !extent.same && uiinspect.TouchesServer(o.opts.Root, o.opts.Manifest, extent.files,
+		coverage.Enumerate(o.opts.Root, o.opts.Manifest, coverage.DefaultDetectors()...).Routes)
+	if service == "" {
+		// The workflows run at the first web service and say nothing of another.
+		doc.WorkflowStarts = webStarts(o.workflowDocs(nil))
+	}
+	var gap string
+	// reach is what the change is known to touch. Empty means that nobody knows,
+	// and then no defect is excused as older than the change.
+	reach := doc.Changed
+	if doc.Home, gap = o.lostHome(ctx, extent, service, routes); doc.Home {
+		// The page is gone, so no import leads to it any more. It is a place to
+		// look at. It joins what the change reaches only where that is known,
+		// or knowing of this one page would excuse every other.
+		doc.Changed = append(slices.Clone(reach), "/")
+		if len(reach) > 0 {
+			reach = doc.Changed
+		}
+	}
+
 	if gate, close := o.openOutageGate(ctx); gate != nil {
 		// Whatever happens to the runner, the database is started again here.
 		defer close()
@@ -95,6 +159,12 @@ func (o *Orchestrator) inspectUI(
 	base.Workflows, base.Terminal, base.Diversity, base.Live = nil, nil, nil, ""
 	base.UI = &doc
 	began := time.Now()
+	deadline, _ := ctx.Deadline()
+	maxMs, moreMs, err := inspectionTime(o.opts.Manifest.UI, began, deadline, services)
+	if err != nil {
+		return nil, err
+	}
+	doc.MaxMs, doc.MoreMs = maxMs, moreMs
 	out, err := o.invokeRunner(ctx, runner, base)
 	if err != nil {
 		return nil, err
@@ -113,24 +183,64 @@ func (o *Orchestrator) inspectUI(
 		return nil, aferrors.Coded(aferrors.AFAGT003,
 			"detail", "the runner returned no inspection of the interface, so it is older than this engine. Run af runner install")
 	}
-	rep.Changed, rep.NoChange, rep.Unread, rep.Loose = doc.Changed, extent.same, extent.unread, extent.loose
-	// Not having the log is not worth losing the inspection over. Without it a
-	// server error is reported as one, which is the strict reading.
+	rep.Changed, rep.NoChange, rep.Unread, rep.Loose = reach, extent.same, extent.unread, extent.loose
+	// A page that a framework writes in a file is known, and its loss is a defect
+	// already. Of any other, only the change can say whether it took one away.
+	why := extent.takesHome[service]
+	switch {
+	case gap != "":
+		why = changeUnread
+	case listsPages(routes):
+		why = ""
+	case extent.unread != "":
+		why = changeUnread
+	}
+	rep.HomeUnknown(why)
+	// Not having the log is not worth losing the inspection over. What it would
+	// have explained is then reported as not checked.
 	if decisions, dErr := o.Decisions(ctx, -1); dErr == nil {
 		rep.Refused = refusals(decisions, began)
+		rep.Unruled = unruled(decisions, began)
+	} else {
+		rep.RefusedUnread = true
 	}
-	if note != "" {
-		rep.Missing = append([]string{note}, rep.Missing...)
+	for _, n := range []string{gap, note} {
+		if n != "" {
+			rep.Missing = append([]string{n}, rep.Missing...)
+		}
 	}
 	return rep, nil
+}
+
+// webStarts are the addresses the browser workflows start from, each once.
+func webStarts(docs []workflowDoc) []string {
+	var out []string
+	for _, d := range docs {
+		if (d.surface == "" || d.surface == string(schema.SurfaceWeb)) && !slices.Contains(out, d.StartPath) {
+			out = append(out, d.StartPath)
+		}
+	}
+	return out
 }
 
 // refusals are the calls that were kept in while the inspection ran.
 func refusals(decisions []local.Decision, since time.Time) []uiinspect.Refusal {
 	var out []uiinspect.Refusal
 	for _, d := range decisions {
-		if !d.Allowed && d.Mode == string(schema.ModeBlock) && !d.At.Before(since) {
+		// A host kept from the page did not make the server fail.
+		if !d.Browser && !d.Allowed && d.Mode == string(schema.ModeBlock) && !d.At.Before(since) {
 			out = append(out, uiinspect.Refusal{Host: d.Host, At: d.At})
+		}
+	}
+	return out
+}
+
+// unruled are the hosts the pages asked for and no rule mentions.
+func unruled(decisions []local.Decision, since time.Time) []string {
+	var out []string
+	for _, d := range decisions {
+		if d.Browser && !d.Allowed && d.Mode == string(schema.ModeBlock) && d.Rule == "" && d.Via != "internal" && !egress.OnThisMachine(d.Host) && !d.At.Before(since) && !slices.Contains(out, d.Host) {
+			out = append(out, d.Host)
 		}
 	}
 	return out
@@ -143,53 +253,74 @@ func refusals(decisions []local.Decision, since time.Time) []uiinspect.Refusal {
 // requests and stops the database, so anything measured after it would be a
 // measurement of what it did.
 func (o *Orchestrator) InspectInterface(ctx context.Context, opts TestOptions) (*uiinspect.Report, []report.Finding, error) {
-	inspect, routes := o.inspects(opts)
+	inspect, _ := o.inspects(opts)
 	if !inspect {
 		return nil, nil, nil
 	}
-	o.progress("mapping every flow from the change outward")
-	rep, err := o.runInspection(ctx, opts, routes)
-	// Once, here, so that a terminal, a pull request and an agent asking over
-	// MCP are all handed the same clean words.
-	rep.Redact(o.opts.Redactor.String)
-	return rep, uiinspect.Findings(rep, o.opts.Manifest.UI, report.Configure(o.opts.Manifest.Policy)), err
+	was := &targetBranch{of: o, opts: opts}
+	defer was.close(ctx)
+	return o.inspectApps(ctx, func(ctx context.Context, service string, routes []coverage.Route, services int) (*uiinspect.Report, error) {
+		return o.runInspection(ctx, opts, service, routes, services)
+	}, was.ask, was.askRefused)
 }
 
-func (o *Orchestrator) runInspection(ctx context.Context, opts TestOptions, routes []coverage.Route) (*uiinspect.Report, error) {
-	status, err := o.Status(ctx)
+// runInspection inspects one web service, or the one a run opens when it has no name.
+func (o *Orchestrator) runInspection(
+	ctx context.Context, opts TestOptions, service string, routes []coverage.Route, services int,
+) (*uiinspect.Report, error) {
+	doc, err := o.inspectionJob(ctx, opts, service, routes)
 	if err != nil {
 		return nil, err
 	}
-	if status.URL == "" {
-		return nil, aferrors.Coded(aferrors.AFAGT001,
-			"detail", "nothing is running for this branch; bring it up with 'af up' first")
+	rep, err := o.inspectUI(ctx, opts.RunnerPath, doc, service, routes, services)
+	if rep != nil {
+		rep.VisitorOnly = o.people.VisitorOnly()
+	}
+	return rep, err
+}
+
+// inspectionJob is what the runner is told of one web service and who signs in.
+func (o *Orchestrator) inspectionJob(
+	ctx context.Context, opts TestOptions, service string, routes []coverage.Route,
+) (doc jobDocument, err error) {
+	status, err := o.Status(ctx)
+	if err != nil {
+		return doc, err
+	}
+	address, signIn, err := whereToInspect(status, service, routes)
+	if err != nil {
+		return doc, err
 	}
 	provisioned, err := o.ProvisionPersonas(ctx)
 	if err != nil {
-		return nil, err
+		return doc, err
 	}
 	artifacts := filepath.Join(o.opts.Root, StateDir, "artifacts", o.envID)
 	if err := os.MkdirAll(artifacts, 0o755); err != nil {
-		return nil, err
+		return doc, err
 	}
-	return o.inspectUI(ctx, opts.RunnerPath, documentFor(runnerJob{
-		BaseURL: status.URL, Artifacts: artifacts, Personas: o.personaDocs(provisioned),
+	people := signIn(o.personaDocs(provisioned))
+	if provisioned.VisitorOnly() {
+		people = nil
+	}
+	return documentFor(runnerJob{
+		BaseURL: address, Artifacts: artifacts, Personas: people,
 		WorkDir: o.opts.Root, Headless: !opts.Headed,
-	}, selfPath()), routes)
+	}, selfPath()), nil
 }
 
 // openOutageGate listens for the runner to ask for the database to be stopped
 // and started. The address is loopback and the token is new each time, so
 // nothing else on this machine can ask.
 func (o *Orchestrator) openOutageGate(ctx context.Context) (*outageDoc, func()) {
-	if runtimeProvider(o.opts.Manifest) != schema.RuntimeLocal {
+	if !o.opts.Manifest.HasPostgres() || runtimeProvider(o.opts.Manifest) != schema.RuntimeLocal {
 		return nil, nil
 	}
 	cli, err := dockerutil.Client()
 	if err != nil {
 		return nil, nil
 	}
-	inj, err := fault.New(cli, o.envID)
+	inj, err := o.injector(cli)
 	if err == nil {
 		// A database that is not a container of this environment's is one this
 		// must never offer to stop.
@@ -206,7 +337,7 @@ func (o *Orchestrator) openOutageGate(ctx context.Context) (*outageDoc, func()) 
 		if err != nil {
 			return nil, err
 		}
-		return in.Undo, nil
+		return startedAgain(in.Undo, o.databaseAnswers), nil
 	})
 	if err != nil {
 		_ = cli.Close()
@@ -220,19 +351,43 @@ func (o *Orchestrator) openOutageGate(ctx context.Context) (*outageDoc, func()) 
 	}
 }
 
+// startedAgain is an undo that is over when the database answers. Docker says that
+// a container runs as soon as its process does, and Postgres reads its log first.
+// How long a page needs to come back is counted from here, and on a busy machine
+// the application would be blamed for the time its database took.
+func startedAgain(undo, answers func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := undo(ctx); err != nil {
+			return err
+		}
+		if err := answers(ctx); err != nil {
+			return fmt.Errorf("it was started and does not answer: %w", err)
+		}
+		return nil
+	}
+}
+
+// databaseAnswers waits for the environment's database to answer a query. Its
+// address is asked for each time, since a restart may have moved it.
+func (o *Orchestrator) databaseAnswers(ctx context.Context) error {
+	s, err := o.openReading(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	url, err := s.dbProv.ConnString(ctx, o.environmentBranch(ctx, s), provider.ConnDirect)
+	if err != nil {
+		return err
+	}
+	o.opts.Redactor.Register(url.Reveal())
+	// The runner waits ninety seconds for the whole answer.
+	return pgcopy.WaitReady(ctx, url, time.Minute, o.opts.Clock.Now, o.opts.Clock.Sleep)
+}
+
 // serveOutage answers break and mend, and hands back a stop that mends
 // whatever is still broken. It takes the breaking as a function so that its
 // promise, that nothing is left broken, is proved without a daemon.
 func serveOutage(breakIt func(context.Context) (func(context.Context) error, error)) (*outageDoc, func() error, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return nil, nil, err
-	}
-	token := hex.EncodeToString(raw)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, nil, err
-	}
 	var mu sync.Mutex
 	var undo func(context.Context) error
 	closed := false
@@ -250,11 +405,7 @@ func serveOutage(breakIt func(context.Context) (func(context.Context) error, err
 		undo = nil
 		return nil
 	}
-	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			http.Error(w, "refused", http.StatusUnauthorized)
-			return
-		}
+	at, end, err := listenToRunner(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		var err error
@@ -274,16 +425,41 @@ func serveOutage(breakIt func(context.Context) (func(context.Context) error, err
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
-	})}
-	go func() { _ = srv.Serve(ln) }()
-	return &outageDoc{URL: "http://" + ln.Addr().String(), Token: token}, func() error {
-		_ = srv.Close()
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return at, func() error {
+		end()
 		// The lock waits for a break still in progress, whose undo is needed.
 		mu.Lock()
 		defer mu.Unlock()
 		closed = true
 		return mend()
 	}, nil
+}
+
+// listenToRunner answers the runner on a loopback address with a token that is new
+// each time, so nothing else on this machine can ask.
+func listenToRunner(answer http.HandlerFunc) (*outageDoc, func(), error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, nil, err
+	}
+	token := hex.EncodeToString(raw)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, nil, err
+	}
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+			http.Error(w, "refused", http.StatusUnauthorized)
+			return
+		}
+		answer(w, r)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	return &outageDoc{URL: "http://" + ln.Addr().String(), Token: token}, func() { _ = srv.Close() }, nil
 }
 
 // selfPath is this binary, which the runner calls back for the inbox. Empty

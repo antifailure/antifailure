@@ -258,6 +258,8 @@ type run struct {
 	commit   string
 	markdown string
 	log      string
+	// reason is why the run stopped, when the report says so.
+	reason string
 	// finished is false for a run that wrote no report, or one whose
 	// environment never came up.
 	finished bool
@@ -603,6 +605,7 @@ type report struct {
 	Commit     string
 	Declared   int
 	Skipped    string
+	Stopped    string
 	Workflows  []json.RawMessage
 	Invariants []json.RawMessage
 	Checks     []json.RawMessage
@@ -636,6 +639,7 @@ func readRun(dir string) (run, error) {
 		return r, fmt.Errorf("%s: %w", filepath.Join(dir, "report.json"), err)
 	}
 	r.commit = rep.Commit
+	r.reason = strings.TrimSpace(rep.Skipped + "\n" + rep.Stopped)
 	r.finished = rep.Skipped == "" && (rep.Declared == 0 || len(rep.Workflows) > 0)
 	unreadable := func(kind string, i int, err error) error {
 		if err == nil {
@@ -832,17 +836,19 @@ func quote(s string) string {
 	return "```text\n" + strings.TrimSpace(s) + "\n```"
 }
 
+// timings is the table of where the time went, which af prints after each command
+// and which is not why one stopped.
+var timings = regexp.MustCompile(`(?m)^ *Where the time went *\n(?: +\S+.*\d\.\d.*\n?)*`)
+
 func tail(runs []run) string {
 	if len(runs) == 0 {
 		return " It never ran."
 	}
 	r := runs[len(runs)-1]
-	log := r.log
-	// af ends with a table of where the time went, which is not why it stopped.
-	if i := strings.LastIndex(log, "Where the time went"); i > 0 {
-		log = log[:i]
+	if r.reason != "" {
+		return fmt.Sprintf(" Its last run exited %d and gave this reason:\n\n%s", r.exit, quote(r.reason))
 	}
-	lines := strings.Split(strings.TrimSpace(log), "\n")
+	lines := strings.Split(strings.TrimSpace(timings.ReplaceAllString(r.log, "")), "\n")
 	if len(lines) > 15 {
 		lines = lines[len(lines)-15:]
 	}

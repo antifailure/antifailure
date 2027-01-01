@@ -43,6 +43,7 @@ func (o *Orchestrator) RunChaos(ctx context.Context, gate report.Policy) (*Chaos
 	if provider := runtimeProvider(m); provider != schema.RuntimeLocal {
 		return nil, aferrors.Coded(aferrors.AFCHS007, "provider", string(provider))
 	}
+	defer o.Using("af chaos")()
 
 	cli, err := dockerutil.Client()
 	if err != nil {
@@ -50,23 +51,27 @@ func (o *Orchestrator) RunChaos(ctx context.Context, gate report.Policy) (*Chaos
 	}
 	defer func() { _ = cli.Close() }()
 
-	inj, err := fault.New(cli, o.envID)
+	inj, err := o.injector(cli)
 	if err != nil {
 		return nil, err
 	}
 
-	s, err := o.openReading(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer s.close()
-	url, err := o.branchURL(ctx, s)
-	if err != nil {
-		return nil, err
+	var url string
+	if m.HasPostgres() {
+		s, err := o.openReading(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer s.close()
+		branch, err := o.branchURL(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		url = branch.Reveal()
 	}
 
 	for _, declared := range m.Chaos.Faults {
-		entry, proof := o.runOneFault(ctx, inj, url.Reveal(), declared, m.Chaos.CrashRecovery)
+		entry, proof := o.runOneFault(ctx, inj, url, declared, m.Chaos.CrashRecovery)
 		run.Report.Faults = append(run.Report.Faults, entry)
 		run.Findings = append(run.Findings, ChaosFindings(entry, proof, gate)...)
 	}
@@ -218,6 +223,7 @@ func (o *Orchestrator) crashProof(
 	timeout, _ := time.ParseDuration(cr.RecoveryTimeout)
 
 	res, err := pgcrash.Verify(ctx, pgcrash.Options{
+		Redact:  redactWith(o.opts.Redactor),
 		URL:     url,
 		Runner:  shellRunner{sh},
 		DataDir: dataDir,
@@ -431,13 +437,13 @@ func ChaosFindings(f report.ChaosFault, proof *pgcrash.Result, gate report.Polic
 	}
 	for _, p := range proof.Problems {
 		out = append(out, report.Finding{
-			Rule: p.Rule, Level: gate.ChaosFailure, Title: p.Title,
+			Invariant: p.Invariant, Rule: p.Rule, Level: gate.ChaosFailure, Title: p.Title,
 			Detail: p.Detail, Fix: p.Fix, Count: p.Count, Where: where,
 		})
 	}
 	for _, p := range proof.Unverified {
 		out = append(out, report.Finding{
-			Rule: p.Rule, Level: gate.ChaosUnverified, Title: p.Title,
+			Invariant: p.Invariant, Rule: p.Rule, Level: gate.ChaosUnverified, Title: p.Title,
 			Detail: p.Detail, Fix: p.Fix, Count: p.Count, Where: where,
 		})
 	}
@@ -452,14 +458,14 @@ func faultFindings(f report.ChaosFault, gate report.Policy, where string) []repo
 	case f.Injected && !f.Undone:
 		detail := fmt.Sprintf("%s was injected and its undo did not run, so this environment is still broken.", where)
 		if f.Error != "" {
-			detail = fmt.Sprintf("%s was injected and its undo failed, so this environment is still broken: %s", where, sentence(f.Error))
+			detail = fmt.Sprintf("%s was injected and its undo failed, so this app copy is still broken: %s", where, sentence(f.Error))
 		}
 		out = append(out, report.Finding{
 			Rule:   RuleFaultNotUndone,
 			Level:  gate.ChaosUnverified,
 			Title:  "A fault was left in place",
 			Detail: detail,
-			Fix:    "Tear the environment down and build it again. Anything that ran after this fault was measured against a broken environment.",
+			Fix:    "Remove the app copy and start it again. Anything that ran after this fault was measured against a broken app copy.",
 			Where:  where,
 		})
 	case f.Refused:
@@ -475,12 +481,12 @@ func faultFindings(f report.ChaosFault, gate report.Policy, where string) []repo
 			Level: gate.ChaosUnverified,
 			Title: "A fault was refused before it touched anything",
 			Detail: fmt.Sprintf("%s was not applied: %s It was turned down by the guard that keeps a fault "+
-				"inside this environment, before it acted, so it left this environment as it was and changed "+
-				"nothing the other faults in this run measured. What this fault was declared to establish "+
-				"was not established.", where, sentence(f.Error)),
-			Fix: "Read the refusal, which names what would have reached past this environment. Change the fault " +
-				"or the environment so the effect stays inside it, or remove the fault: while it is declared, " +
-				"every run reports its claim as not established.",
+				"inside this app copy, before it acted, so it left this app copy as it was and changed "+
+				"nothing the other faults in this run measured. What this fault was meant to prove "+
+				"was not proved.", where, sentence(f.Error)),
+			Fix: "Read the refusal, which names what would have reached past this app copy. Change the fault " +
+				"or the app copy so the effect stays inside it, or remove the fault. While it is listed, " +
+				"every run reports its claim as not proved.",
 			Where: where,
 		}}
 	case f.Error != "":
@@ -489,7 +495,7 @@ func faultFindings(f report.ChaosFault, gate report.Policy, where string) []repo
 			Level:  gate.ChaosUnverified,
 			Title:  "A fault could not be injected",
 			Detail: fmt.Sprintf("%s was not applied: %s Nothing measured after it means anything.", where, sentence(f.Error)),
-			Fix:    "Read what the container said, and correct the fault or the environment it is aimed at.",
+			Fix:    "Read what the container said, and correct the fault or the app copy it is aimed at.",
 			Where:  where,
 		}}
 	}

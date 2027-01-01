@@ -43,7 +43,7 @@ func (o *Orchestrator) ProvisionPersonas(ctx context.Context) (*personas.Result,
 	if len(o.opts.Manifest.Personas) == 0 {
 		return nil, nil
 	}
-	s, err := o.open(ctx, "af personas")
+	s, err := o.openLocking(ctx, "af personas", o.envID)
 	if err != nil {
 		return nil, err
 	}
@@ -63,17 +63,18 @@ func (o *Orchestrator) provisionPersonas(
 
 	adapter, closeAdapter, err := o.personaAdapter(ctx, s)
 	if err != nil {
-		// Nowhere to write an account, and nothing that wanted one. Every
-		// persona here signs in with `none`, which means the runner goes
-		// straight to the workflow's start path and authenticates nothing, so
-		// the missing table is a fact about the application rather than a
-		// problem with it. Refusing here is what stopped examples/go-api, a
-		// JSON API with no sign in, from ever running its one workflow.
-		if personas.NoAccountNeeded(err, list) {
-			o.progress("no persona signs in, so no accounts were created")
-			return nil, nil
+		result, err := personas.WithoutTable(err, list)
+		if err != nil {
+			return nil, err
 		}
-		return nil, err
+		if result == nil {
+			o.progress("no test user signs in, so no accounts were created")
+		}
+		if err := o.emptyNamedSessions(ctx, s); err != nil {
+			return nil, err
+		}
+		o.people = result
+		return result, nil
 	}
 	defer closeAdapter()
 
@@ -84,27 +85,32 @@ func (o *Orchestrator) provisionPersonas(
 	// One line before the accounts are written, counts only. Each account is
 	// created or updated through the auth admin API, and the names, emails and
 	// ids stay out of the log.
-	o.progress(fmt.Sprintf("personas: creating %d accounts", len(list)))
+	o.progress(fmt.Sprintf("test users: creating %d accounts", len(list)))
 	result, err := personas.Provision(ctx, adapter, deriver, list)
 	if err != nil {
 		return nil, err
 	}
-
-	// The second half of the objective, and the half that is about safety
-	// rather than convenience: no real session survives into a branch.
-	// Masking rewrites a customer's name and leaves the session row that
-	// still authenticates as them, because a session token is not personal
-	// data by any rule the verification scanner applies.
-	if sql, ok := adapter.(*personas.SQLAdapter); ok {
-		emptied, err := sql.TruncateSessions(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, table := range emptied {
-			o.progress(fmt.Sprintf("emptied %s so no real session reaches the branch", table))
-		}
-	}
+	o.people = result
 	return result, nil
+}
+
+// emptyNamedSessions empties what auth.sessions names when no users table was found.
+// The run goes on without test users, and a real session must not go on with it.
+// It ends also when the run was stopped: half of it would read as sessions that stayed.
+func (o *Orchestrator) emptyNamedSessions(ctx context.Context, s *session) error {
+	if auth := o.opts.Manifest.Auth; auth == nil || len(auth.Sessions) == 0 || !o.opts.Manifest.HasPostgres() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lateLimit)
+	defer cancel()
+	done, err := o.emptySessionsBy(ctx, s, o.environmentBranch(ctx, s), o.sessionRules(), true)
+	if err != nil {
+		return err
+	}
+	for _, line := range sessionLines(personas.EmptiedSessions{Tables: done.Tables, Removed: done.Removed}) {
+		o.progress(line)
+	}
+	return nil
 }
 
 // personaPolicy is the manifest's shape for generated passwords, which both
@@ -145,9 +151,7 @@ func (o *Orchestrator) personaAdapter(
 		if err != nil {
 			return nil, noop, err
 		}
-		return personas.NewSeedAdapter(personas.SeedOptions{
-			Command: auth.Seed, Dir: o.opts.Root, DatabaseURL: url,
-		}), noop, nil
+		return o.personaSeed(url.ServiceDatabaseURL(), o.personaTree, o.seedPath), noop, nil
 
 	case schema.AuthSupabaseAPI, schema.AuthClerk, schema.AuthAuth0, schema.AuthWorkOS:
 		hosted, err := hostedFor(auth)
@@ -161,6 +165,10 @@ func (o *Orchestrator) personaAdapter(
 		return personas.NewAPIAdapter(hosted, personas.APIOptions{
 			Token: token, Sandbox: auth.Sandbox,
 		}), noop, nil
+	}
+
+	if !o.opts.Manifest.HasPostgres() {
+		return nil, noop, personas.ErrNoUsersTable
 	}
 
 	// Everything left writes rows, so it needs the branch. Connected through
@@ -188,12 +196,12 @@ func (o *Orchestrator) personaScheme(
 
 	switch auth.Adapter {
 	case schema.AuthSupabase:
-		return withExtraSessions(personas.SchemeSupabase, auth), nil
+		return personas.SchemeSupabase, nil
 	case schema.AuthNextAuth:
-		return withExtraSessions(personas.SchemeNextAuth, auth), nil
+		return personas.SchemeNextAuth, nil
 	case schema.AuthDirect:
 		if auth.Table != nil {
-			return withExtraSessions(personas.GenericScheme(tableFrom(auth.Table), nil), auth), nil
+			return personas.GenericScheme(tableFrom(auth.Table), nil), nil
 		}
 		// Described by the database rather than by the manifest, which is
 		// allowed and is what the validator suggests.
@@ -205,7 +213,7 @@ func (o *Orchestrator) personaScheme(
 			return personas.Scheme{}, aferrors.Wrap(personas.ErrNoUsersTable, aferrors.AFDB022,
 				"detail", "the direct adapter is selected and no users table could be found")
 		}
-		return withExtraSessions(scheme, auth), nil
+		return scheme, nil
 	}
 
 	// auto: the live schema first, because a table is a fact and a dependency
@@ -213,8 +221,8 @@ func (o *Orchestrator) personaScheme(
 	if scheme, found, err := personas.DetectFromSchema(ctx, probe); err != nil {
 		return personas.Scheme{}, err
 	} else if found {
-		o.progress(fmt.Sprintf("personas will be created in the %s schema", scheme.Name))
-		return withExtraSessions(scheme, auth), nil
+		o.progress(fmt.Sprintf("test users will be created in the %s schema", scheme.Name))
+		return scheme, nil
 	}
 
 	scheme, found, err := personas.InferGeneric(ctx, probe)
@@ -236,20 +244,8 @@ func (o *Orchestrator) personaScheme(
 		return personas.Scheme{}, aferrors.Wrap(personas.ErrNoUsersTable, aferrors.AFDB022,
 			"detail", "no table that looks like a users table was found")
 	}
-	o.progress("personas will be created in " + scheme.Users.Name)
-	return withExtraSessions(scheme, auth), nil
-}
-
-// withExtraSessions adds the manifest's own session tables to a scheme.
-//
-// An application usually keeps its own sessions alongside whatever its
-// framework keeps, and those rows are live logins for the same reason.
-func withExtraSessions(s personas.Scheme, auth *schema.Auth) personas.Scheme {
-	if auth == nil || len(auth.Sessions) == 0 {
-		return s
-	}
-	s.Sessions = append(append([]string{}, s.Sessions...), auth.Sessions...)
-	return s
+	o.progress("test users will be created in " + scheme.Users.Name)
+	return scheme, nil
 }
 
 // tableFrom converts the manifest's description into the adapter's.
@@ -322,6 +318,9 @@ func (o *Orchestrator) branchURL(ctx context.Context, s *session) (secrets.Value
 // With no record the branch carries no reference, and a provider that needs one
 // refuses with a coded error instead of guessing.
 func (o *Orchestrator) environmentBranch(ctx context.Context, s *session) provider.Branch {
+	if o.rollingBranch != nil {
+		return *o.rollingBranch
+	}
 	return o.branchFor(ctx, s, o.envID)
 }
 

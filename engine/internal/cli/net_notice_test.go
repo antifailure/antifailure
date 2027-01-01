@@ -40,7 +40,7 @@ func TestNetPolicy_NamesAnExactSupabaseHostBesideANonSupabaseDatabase(t *testing
 	require.Zero(t, r.code, r.stderr)
 	said := prose(r.stdout)
 	require.Contains(t, said, "Egress allows abcdefghijklmnopqrst.supabase.co, a Supabase project, "+
-		"and this environment's database is not a Supabase branch, so the application's own key for that "+
+		"and this app copy's database is not a Supabase branch, so the application's own key for that "+
 		"project is sent to the real service.")
 
 	r = runCLI(t, dir, nil, "--output", "json", "net", "policy")

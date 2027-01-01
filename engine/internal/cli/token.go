@@ -37,11 +37,12 @@ func newTokenCommand(e *Env) *cobra.Command {
 		Long: strings.TrimSpace(`
 An engine token lets CI, or an engine you host, report to the control plane. Put
 it in AF_CONTROL_PLANE_TOKEN. It belongs to your organization, so it keeps
-working after you leave. It can send events and read environments. It cannot
-reach keys, members or other tokens.
+working after you leave. It can send events and read app copies. It cannot reach
+keys, members or other tokens.
 
 You need extra permission for these commands. Sign in with the tokens.manage
-scope: 'af login --scope tokens.manage'.`),
+scope: 'af login --scope tokens.manage'.
+`),
 	}
 	cmd.AddCommand(newTokenCreateCommand(e))
 	cmd.AddCommand(newTokenListCommand(e))

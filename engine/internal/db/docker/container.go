@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +26,12 @@ type started struct {
 	id   string
 	name string
 	port int
+	// password is the random superuser password this container was started
+	// with. It is held here so the callers that build a connection string
+	// right after start have it in hand. ConnString, which runs in a later
+	// process that never saw this value, reads it back from the container's
+	// own environment instead.
+	password string
 }
 
 // dataDir is where Postgres keeps its data directory, and it is deliberately
@@ -93,9 +98,18 @@ func (p *Provider) start(
 	return p.startWithRetry(ctx, name, img, labels, preload, binds, 0)
 }
 
+// anotherAttempt stands between the name of a candidate and the number of the attempt.
+const anotherAttempt = "-again-"
+
 func (p *Provider) startWithRetry(
 	ctx context.Context, name, img string, labels map[string]string, preload, binds []string, attempt int,
 ) (started, error) {
+	// A candidate is found by its id and not by its name, so another attempt gets a name
+	// that nothing holds: a container whose removal failed or has not ended keeps its own.
+	base, candidate := name, labels[LabelKind] == "candidate"
+	if candidate && attempt > 0 {
+		name = fmt.Sprintf("%s%s%d", base, anotherAttempt, attempt)
+	}
 	// A container left by a previous run under the same deterministic name is
 	// removed rather than adopted. Adopting one would mean starting an
 	// environment on data whose provenance nothing recorded.
@@ -109,7 +123,14 @@ func (p *Provider) startWithRetry(
 		return started{}, err
 	}
 
-	port, err := p.freePort()
+	port, err := p.freePort(ctx)
+	if err != nil {
+		return started{}, err
+	}
+
+	// The server does not take this from its environment when the data directory
+	// is already filled, as a branch's is. ownPassword gives it to the role.
+	password, err := newContainerPassword()
 	if err != nil {
 		return started{}, err
 	}
@@ -122,7 +143,16 @@ func (p *Provider) startWithRetry(
 		all[k] = v
 	}
 
-	hostPort := network.MustParsePort("5432/tcp")
+	cmd := append(serverCmd(preload), "-c", hbaSetting)
+	if candidate {
+		// A candidate that fails is removed and never repaired, and one that
+		// works is stopped cleanly before it is saved, so protection against a
+		// power cut only costs time here: masking a million rows wrote 92 GB.
+		// A branch is started without these and keeps the server's defaults.
+		cmd = append(cmd, "-c", "fsync=off", "-c", "full_page_writes=off")
+	}
+
+	sqlPort := network.MustParsePort("5432/tcp")
 	// A create that was never sent cannot produce a container later, so an
 	// interrupt before the request goes out has nothing to wait for.
 	sent := ctx.Err() == nil
@@ -140,14 +170,14 @@ func (p *Provider) startWithRetry(
 			// with, so a local branch and a CI branch measure the same thing.
 			// A committed golden image keeps the entrypoint, so this holds
 			// for a candidate, a golden and a branch alike.
-			Cmd: serverCmd(preload),
+			Cmd: cmd,
 			Env: []string{
-				"POSTGRES_PASSWORD=" + managedPassword,
+				"POSTGRES_PASSWORD=" + password,
 				"POSTGRES_USER=antifailure",
 				"POSTGRES_DB=antifailure",
 				"PGDATA=" + dataDir,
 			},
-			ExposedPorts: network.PortSet{hostPort: struct{}{}},
+			ExposedPorts: network.PortSet{sqlPort: struct{}{}},
 			Healthcheck: &container.HealthConfig{
 				Test:     []string{"CMD-SHELL", "pg_isready -U antifailure -d antifailure"},
 				Interval: time.Second,
@@ -156,14 +186,8 @@ func (p *Provider) startWithRetry(
 			},
 		},
 		HostConfig: &container.HostConfig{
-			Binds: binds,
-			PortBindings: network.PortMap{hostPort: []network.PortBinding{{
-				// Loopback only. This is the security boundary that makes the
-				// fixed password acceptable: the database is unreachable from
-				// anywhere but this machine.
-				HostIP:   netip.MustParseAddr("127.0.0.1"),
-				HostPort: strconv.Itoa(port),
-			}}},
+			Binds:        binds,
+			PortBindings: dockerutil.LoopbackBinding(all, sqlPort, port),
 			// The container is removed when it stops, so a crashed run leaves
 			// no stopped container to accumulate.
 			AutoRemove:    false,
@@ -185,7 +209,17 @@ func (p *Provider) startWithRetry(
 			defer cancel()
 			p.removeAbandonedCreate(cleanupCtx, name)
 		}
+		if candidate && cerrdefs.IsConflict(err) && ctx.Err() == nil && attempt < dockerutil.PortRetries {
+			return p.startWithRetry(ctx, base, img, labels, preload, binds, attempt+1)
+		}
 		return started{}, fmt.Errorf("db.docker: create the container %s: %w", name, err)
+	}
+
+	if err := p.writeHBA(ctx, resp.ID, hbaClosed); err != nil {
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_ = p.remove(cleanupCtx, resp.ID)
+		return started{}, err
 	}
 
 	if _, err := p.cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
@@ -209,11 +243,11 @@ func (p *Provider) startWithRetry(
 		// bounded so that a machine with no free ports at all still reports
 		// that rather than looping.
 		if dockerutil.IsPortTaken(err) && attempt < dockerutil.PortRetries {
-			return p.startWithRetry(ctx, name, img, labels, preload, binds, attempt+1)
+			return p.startWithRetry(ctx, base, img, labels, preload, binds, attempt+1)
 		}
 		return started{}, fmt.Errorf("db.docker: start the container %s: %w", name, err)
 	}
-	return started{id: resp.ID, name: name, port: port}, nil
+	return started{id: resp.ID, name: name, port: port, password: password}, nil
 }
 
 func isNoSpace(err error) bool {
@@ -229,13 +263,9 @@ func (p *Provider) ensureImage(ctx context.Context, ref string) error {
 	if err := airgap.CheckImage(airgap.SiteImagePull, ref); err != nil {
 		return fmt.Errorf("db.docker: %s is not present locally and cannot be pulled: %w", ref, err)
 	}
-	rc, err := p.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
-	if err != nil {
+	if err := dockerutil.PullImage(ctx, p.cli, ref, nil); err != nil {
 		return fmt.Errorf("db.docker: pull %s: %w", ref, err)
 	}
-	// The stream has to be drained before the pull is finished, or the image
-	// is only partly present when the next call inspects it.
-	dockerutil.Discard(rc)
 	if _, err := p.cli.ImageInspect(ctx, ref); err != nil {
 		return fmt.Errorf("db.docker: %s is not present after pulling it: %w", ref, err)
 	}
@@ -407,6 +437,24 @@ var errRemoveStillThere = errors.New("container still exists")
 // the container is gone, so a caller never believes a container is removed
 // while it still exists.
 func (p *Provider) remove(ctx context.Context, ref string) error {
+	if p.owner != nil {
+		insp, err := p.cli.ContainerInspect(ctx, ref, client.ContainerInspectOptions{})
+		if cerrdefs.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("db.docker: look at %s before removing it: %w", ref, err)
+		}
+		if insp.Container.Config != nil && ofBranch(insp.Container.Config.Labels) {
+			if err := p.owner.Check(ctx, insp.Container.Config.Labels,
+				"container "+strings.TrimPrefix(insp.Container.Name, "/")); err != nil {
+				return err
+			}
+		}
+		// By the id that was looked at, because the name can move to another
+		// container before the removal.
+		ref = insp.Container.ID
+	}
 	_, err := p.cli.ContainerRemove(ctx, ref, client.ContainerRemoveOptions{
 		Force: true,
 		// The anonymous volume Postgres creates for its data directory goes
@@ -524,6 +572,9 @@ func (p *Provider) findBranch(ctx context.Context, envID string) (provider.Branc
 		if c.Labels[LabelEnv] != envID {
 			continue
 		}
+		if err := p.owner.Check(ctx, c.Labels, "the database of "+envID); err != nil {
+			return provider.Branch{}, false, err
+		}
 		if c.State != "running" {
 			// A stopped branch is not a usable one. Removing it lets the
 			// caller create a fresh container rather than hand an environment
@@ -576,10 +627,10 @@ func namedImage(image string) string {
 }
 
 // connString builds the connection string for a published port.
-func (p *Provider) connString(port int) secrets.Value {
+func (p *Provider) connString(port int, password string) secrets.Value {
 	return secrets.NewFrom(fmt.Sprintf(
 		"postgres://antifailure:%s@127.0.0.1:%d/antifailure?sslmode=disable",
-		managedPassword, port), "docker")
+		password, port), "docker")
 }
 
 // statisticsLibrary is the module every container this provider starts

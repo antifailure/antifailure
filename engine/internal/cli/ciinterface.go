@@ -44,7 +44,7 @@ func startInterface(
 			// In a goroutine a panic would end the process with three
 			// environments up.
 			if v := recover(); v != nil {
-				i.err = fmt.Errorf("the inspection panicked: %v", v)
+				i.err = fmt.Errorf("the screen check crashed: %v", v)
 			}
 		}()
 		_ = record(func() error {
@@ -80,7 +80,7 @@ type interfaceResult struct {
 	decisions []local.Decision
 	// leftover is what that environment did not remove. The run answers for it
 	// under the cleanup policy, as it does for its own.
-	leftover []string
+	leftover []env.Leftover
 	// unread is why the second environment's network log is missing.
 	unread error
 }
@@ -91,24 +91,24 @@ type interfaceResult struct {
 func (i *earlyInterface) result(ctx context.Context, o interfaceInspector, runner string) interfaceResult {
 	inPlace := func(notes ...string) interfaceResult {
 		rep, findings, err := o.InspectInterface(ctx, env.TestOptions{RunnerPath: runner})
-		return interfaceResult{report: rep, findings: findings, err: err, notes: notes}
+		return interfaceResult{report: rep, findings: findings, err: err, notes: notes, leftover: rep.Remains()}
 	}
 	if i == nil {
 		return inPlace()
 	}
 	i.wait()
 	var notes []string
-	var leftover []string
+	var leftover []env.Leftover
 	if i.twin != nil && len(i.twin.Leftover) > 0 {
 		leftover = i.twin.Leftover
-		notes = append(notes, "the environment the interface was inspected in was not wholly removed; "+
+		notes = append(notes, "the app copy used to check the screens was not fully removed. "+
 			"run this where it ran: "+i.twin.Finish)
 	}
 	if i.err != nil {
 		r := inPlace(append(notes,
-			"the interface was inspected after the other checks, because it could not have an environment of its own: "+
+			"the screens were checked after the other checks, because they could not have an app copy of their own: "+
 				i.err.Error())...)
-		r.leftover = leftover
+		r.leftover = append(leftover, r.leftover...)
 		return r
 	}
 	if i.twin == nil {
@@ -116,21 +116,29 @@ func (i *earlyInterface) result(ctx context.Context, o interfaceInspector, runne
 	}
 	return interfaceResult{
 		report: i.twin.Report, findings: i.twin.Findings, err: i.twin.Err, notes: notes,
-		leftover: leftover, decisions: i.twin.Decisions, unread: i.twin.DecisionsErr,
+		leftover: append(leftover, i.twin.Report.Remains()...), decisions: i.twin.Decisions, unread: i.twin.DecisionsErr,
 	}
 }
 
 // addLeftover puts another environment's leftovers in the run's own cleanup.
 // What a provider answered is in them, so they are redacted like the rest.
-func addLeftover(e *Env, run *report.Run, leftover []string) {
+func addLeftover(e *Env, run *report.Run, leftover []env.Leftover) {
+	addLeftoverOf(e, run, "interface environment", leftover)
+}
+
+func addLeftoverOf(e *Env, run *report.Run, kind string, leftover []env.Leftover) {
 	if len(leftover) == 0 {
 		return
 	}
 	if run.Cleanup == nil {
 		run.Cleanup = &report.Cleanup{}
 	}
-	for _, line := range leftover {
-		run.Cleanup.Pending = append(run.Cleanup.Pending, e.Redactor.String(line))
+	for _, left := range leftover {
+		run.Cleanup.Pending = append(run.Cleanup.Pending, e.Redactor.String(left.Line))
+		run.Cleanup.Kinds = append(run.Cleanup.Kinds, kind)
+		if left.Unproven {
+			run.Cleanup.Unproven++
+		}
 	}
 }
 
@@ -141,12 +149,27 @@ func (r interfaceResult) apply(e *Env, run *report.Run, ui *schema.UI) []report.
 		run.Notes = append(run.Notes, e.Redactor.String(n))
 	}
 	if r.err != nil {
-		run.Notes = append(run.Notes, "the interface was not inspected: "+e.Redactor.String(r.err.Error()))
-	} else if r.report != nil {
+		run.Notes = append(run.Notes, uiinspect.NotInspected(r.report)+e.Redactor.String(r.err.Error()))
+	}
+	// With several web services one can fail and the others still have an answer.
+	if r.report != nil {
+		if r.report.VisitorOnly {
+			run.VisitorsOnly()
+		}
 		run.InterfaceInspected = r.report.Verdict == "pass" || r.report.Verdict == "fail"
-		run.Notes = append(run.Notes, report.AsText(e.Redactor.String(uiinspect.Summary(r.report, ui))))
+		for _, s := range uiinspect.Summaries(r.report, ui) {
+			run.Notes = append(run.Notes, report.AsText(e.Redactor.String(s)))
+		}
 		for _, u := range uiinspect.Unfinished(r.report) {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{Check: e.Redactor.String(u)})
+		}
+		for _, u := range uiinspect.NotAsked(r.report) {
+			u.Reason = e.Redactor.String(u.Reason)
+			run.Unfinished = append(run.Unfinished, u)
+		}
+		// A note of its own, because a long note loses its end in the comment.
+		for _, n := range r.report.NotOpened {
+			run.Notes = append(run.Notes, e.Redactor.String(n))
 		}
 	}
 	return r.findings

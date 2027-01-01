@@ -13,7 +13,6 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
-	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/sqlload"
 	"github.com/antifailure/antifailure/engine/internal/workload"
@@ -60,6 +59,7 @@ type LoadCompareJSON struct {
 	// is in the document rather than only in the terminal.
 	BaselineTornDown bool     `json:"baseline_torn_down"`
 	BaselineBranch   string   `json:"baseline_branch,omitempty"`
+	BaselineLeft     []string `json:"baseline_left,omitempty"`
 	Notes            []string `json:"notes"`
 	// Rounds is every round's p95 per route on both sides, which is what each
 	// route's change and interval were computed from. Published so that the
@@ -145,31 +145,30 @@ func newLoadCompareCommand(e *Env) *cobra.Command {
 		Use:   "compare",
 		Short: "Compare your change's speed with the base branch",
 		Long: strings.TrimSpace(`
-Starts a second environment from your base branch, sends both the same requests
-and reports what got slower. Both start from the same masked data. Use this to
-learn whether your change made a route slower. 'af load run' compares with
-production instead.
+Starts a second app copy from your base branch, sends both the same requests and
+reports what got slower. Both start from the same database copy with personal
+details replaced. Use this to learn whether your change made a route slower.
+'af load run' compares with production instead.
 
 Each side gets a short warm-up that is not counted, then the two take turns in
-rounds. Each route's result comes with a margin of error at 90 percent
-confidence across all routes. If your limit falls inside that margin, the result
-is "too close to say". More rounds or a longer --duration makes the margin
-smaller.
+rounds. Each route's result comes with a margin of error at 90 percent confidence
+across all routes. If your limit falls inside that margin, the result is "too
+close to say". More rounds or a longer --duration makes the margin smaller.
 
-A difference fails the command only when load.comparison.thresholds sets a
-limit for it. It then exits 8. It exits 3 when none of your limits could be
-measured.
+A difference fails the command only when load.comparison.thresholds sets a limit
+for it. It then exits 8. It exits 3 when none of your limits could be measured.
 
-With --sql it compares transactions sent straight to each database. This needs
-a load.sql block. It reports p50, p95 and p99 for each transaction and
-statement, and committed transactions a second.
+With --sql it compares transactions sent straight to each database. This needs a
+load.sql block. It reports p50, p95 and p99 for each transaction and statement,
+and committed transactions a second.
 
 With --image and --baseline-image it compares two database images under the same
-app. Each defaults to database.image. Both use one masked copy, so an image that
-cannot open data written by the other is reported as a finding.
+app. Each defaults to database.image. Both use one safe database copy, so an
+image that cannot open data written by the other is reported as a finding.
 
-The base environment is deleted at the end unless you add --keep. Your own
-environment keeps running.`),
+The base app copy is deleted at the end unless you add --keep. Your own app copy
+keeps running.
+`),
 		Example: strings.TrimSpace(`
 af load compare
 af load compare --baseline origin/main --duration 60s
@@ -192,13 +191,13 @@ af load compare --seed 7 --keep`),
 			cfg := loadComparisonConfig(m)
 			if cfg == nil {
 				return aferrors.Coded(aferrors.AFLOD010,
-					"detail", "this manifest declares no load.comparison block, so there is "+
-						"nothing saying which revision to compare against; add one with "+
+					"detail", "antifailure.yaml has no load.comparison block, so nothing "+
+						"says which version to compare with. Add the block with "+
 						"enabled: true")
 			}
 			if cfg.Enabled != nil && !*cfg.Enabled {
 				e.Out.Status(e.Out.S(StyleDim, SymbolSkip),
-					"the manifest turns the base branch comparison off",
+					"antifailure.yaml turns the base branch comparison off",
 					"set load.comparison.enabled to true to run it")
 				return nil
 			}
@@ -251,15 +250,16 @@ af load compare --seed 7 --keep`),
 				// send somebody who meant to compare two database builds to the
 				// wrong flag.
 				e.Out.Status(e.Out.S(StyleDim, SymbolSkip),
-					"there are not two builds to compare",
+					"there are not two versions to compare",
 					"this branch is the same commit as its base, and both sides would run "+
 						"the same database image")
 				return nil
 			}
 			if res != nil && !res.BaselineTornDown && !keep && res.BaselineBranch != "" {
 				defer func() {
-					e.Out.Printf("  the base environment may still be up. Remove it with: "+
+					e.Out.Printf("  the base app copy may still be up. Remove it with: "+
 						"af down --branch %q\n", res.BaselineBranch)
+					printLeftover(e, res.Leftover)
 				}()
 			}
 			if err != nil {
@@ -304,31 +304,18 @@ af load compare --seed 7 --keep`),
 					})
 				rounds = sqlRoundP95s(res)
 			} else {
-				baseline = workload.ProjectLoad(res.Baseline, workload.ProjectLoadOptions{
-					Branch: res.BaselineBranch, Command: "af load run",
-					ManifestDigest: digest, P95Increase: p95Increase, ErrorRate: errorRate,
-				})
-				candidate = workload.ProjectLoad(res.Candidate, workload.ProjectLoadOptions{
+				baseline, candidate = workload.LoadSides(res, workload.ProjectLoadOptions{
 					EnvID: o.EnvID(), Branch: o.Branch(),
 					Command: "af load run", ManifestDigest: digest,
 					P95Increase: p95Increase, ErrorRate: errorRate,
 				})
-				rounds = roundP95s(res)
+				rounds = workload.LoadRounds(res)
 			}
-			comparison, err := workload.Compare(baseline, candidate)
+			thresholds := workload.ThresholdsOf(cfg)
+			comparison, judged, err := workload.JudgeSides(baseline, candidate, rounds, res.Notes, thresholds)
 			if err != nil {
 				return err
 			}
-			// Round against round wherever there are rounds to pair. The
-			// pooled comparison above is kept only for the run wide measures
-			// and for a single pass, whose notes say what it cannot see.
-			if len(rounds) >= 2 {
-				workload.ResolveByRounds(comparison, rounds)
-			}
-			comparison.Notes = append(comparison.Notes, res.Notes...)
-
-			thresholds := comparisonThresholds(cfg)
-			judged := workload.Judge(comparison, thresholds)
 			verdict := workload.ComparisonOutcome(judged)
 
 			if e.Out.Format == FormatJSON {
@@ -401,7 +388,7 @@ af load compare --seed 7 --keep`),
 	cmd.Flags().DurationVar(&thinkTime, "think-time", 0,
 		"How long a client waits between transactions, overriding load.sql.think_time. Needs --sql")
 	cmd.Flags().BoolVar(&keep, "keep", false,
-		"Keep the base environment running, so you can look into a difference")
+		"Keep the base app copy running, so you can look into a difference")
 	// --report rather than --output, for the reason af oracle and af ci both
 	// give: --output and -o are the root's own "text or json" flag, a local
 	// flag silently wins, and the result was a command writing its report to a
@@ -437,25 +424,25 @@ func checkSQLCompareFlags(flags *pflag.FlagSet, sql bool, m *schema.Manifest) er
 		for _, name := range sqlKnobs {
 			if flags.Changed(name) {
 				return aferrors.Coded(aferrors.AFLOD010,
-					"detail", "--"+name+" configures the SQL workload and this comparison is "+
-						"sending the HTTP mix, so it would be read and used for nothing; add "+
-						"--sql, or drop it")
+					"detail", "--"+name+" sets up the SQL workload, but this comparison "+
+						"sends HTTP requests, so it would have no effect. Add "+
+						"--sql, or remove the flag")
 			}
 		}
 		return nil
 	}
 	if flags.Changed("scale") {
 		return aferrors.Coded(aferrors.AFLOD017,
-			"detail", "--scale is a fraction of production's arrival rate and the SQL workload "+
-				"has none: its clients run transactions back to back with think time between "+
+			"detail", "--scale is a fraction of production's request rate, and the SQL workload "+
+				"has no rate. Its clients run transactions one after another, with a wait between "+
 				"them. Use --concurrency to change how many clients run, or --think-time to "+
 				"change the wait between transactions")
 	}
 	if m == nil || m.Load == nil || m.Load.SQL == nil {
 		return aferrors.Coded(aferrors.AFLOD017,
-			"detail", "--sql compares the workload under load.sql and this manifest declares "+
-				"no load.sql block, so there is no workload to run on either side; declare one, "+
-				"or drop --sql to compare the HTTP mix")
+			"detail", "--sql compares the workload under load.sql, but antifailure.yaml has "+
+				"no load.sql block, so there is no workload to run on either side. Add one, "+
+				"or remove --sql to compare HTTP requests")
 	}
 	return nil
 }
@@ -484,7 +471,7 @@ func changedDuration(flags *pflag.FlagSet, name string, v time.Duration) time.Du
 
 // sqlRoundP95s pairs the two sides' rounds as each UNIT's p95 in that round.
 //
-// The same pairing roundP95s does for routes, over the two units a SQL
+// The same pairing workload.LoadRounds does for routes, over the two units a SQL
 // workload has: the transaction, keyed by its name alone, and the statement,
 // keyed by its transaction and its label. The keys are built with
 // workload.UnitKey rather than by hand, because the row this feeds is found by
@@ -526,6 +513,14 @@ func sqlRoundP95s(res *env.LoadCompareResult) []workload.RoundP95 {
 	return out
 }
 
+// printLeftover names what the second app copy of a comparison left behind.
+func printLeftover(e *Env, left []env.Leftover) {
+	clean := cleanerFor(e)
+	for _, l := range left {
+		e.Out.Printf("    %s\n", e.Out.Wrap(clean(l.Line), 4))
+	}
+}
+
 // loadCompareDoc is the machine readable document, built in one place.
 //
 // One constructor rather than two identical literals, which is what it was:
@@ -536,8 +531,13 @@ func loadCompareDoc(
 	res *env.LoadCompareResult, comparison *workload.Comparison,
 	judged []workload.ComparisonVerdict, verdict string, rounds []workload.RoundP95,
 ) LoadCompareJSON {
+	var left []string
+	for _, l := range res.Leftover {
+		left = append(left, l.Line)
+	}
 	return LoadCompareJSON{
-		Comparison: comparison, Judged: judged, Verdict: verdict,
+		BaselineLeft: left,
+		Comparison:   comparison, Judged: judged, Verdict: verdict,
 		Baseline: loadCompareSideJSON{
 			Rev: res.Rev, How: res.How, Image: res.BaselineImage},
 		Candidate: loadCompareSideJSON{
@@ -584,36 +584,6 @@ func sqlCompareSideDoc(r *sqlload.Result) loadCompareSQLSideJSON {
 	return out
 }
 
-// roundP95s pairs the two sides' rounds, round k with round k, as each route's
-// p95 in that round. A route a round did not send, or sent only failures to,
-// is absent from that round rather than recorded as zero, because a zero
-// would enter the log ratio as an infinitely fast round.
-func roundP95s(res *env.LoadCompareResult) []workload.RoundP95 {
-	n := len(res.BaselineRounds)
-	if len(res.CandidateRounds) < n {
-		n = len(res.CandidateRounds)
-	}
-	perRoute := func(r *load.Result) map[string]float64 {
-		out := map[string]float64{}
-		if r == nil {
-			return out
-		}
-		for _, rr := range r.Routes {
-			if rr.Latency.P95Ms > 0 {
-				out[rr.Route] = rr.Latency.P95Ms
-			}
-		}
-		return out
-	}
-	out := make([]workload.RoundP95, 0, n)
-	for k := 0; k < n; k++ {
-		out = append(out, workload.RoundP95{
-			Base: perRoute(res.BaselineRounds[k]), Candidate: perRoute(res.CandidateRounds[k]),
-		})
-	}
-	return out
-}
-
 // noWarmup is whether the person asked for no warm-up.
 //
 // Typed and zero is "none"; not typed is "the default". The two cannot share a
@@ -632,20 +602,6 @@ func loadComparisonConfig(m *schema.Manifest) *schema.LoadComparison {
 		return nil
 	}
 	return m.Load.Comparison
-}
-
-// comparisonThresholds carries the manifest's declared base branch limits into
-// the shape the judge evaluates. An absent thresholds block is no declared
-// limit rather than a zero limit.
-func comparisonThresholds(cfg *schema.LoadComparison) workload.ComparisonThresholds {
-	if cfg == nil || cfg.Thresholds == nil {
-		return workload.ComparisonThresholds{}
-	}
-	return workload.ComparisonThresholds{
-		P95Increase:       cfg.Thresholds.P95Increase,
-		ThroughputDrop:    cfg.Thresholds.ThroughputDrop,
-		ErrorRateIncrease: cfg.Thresholds.ErrorRateIncrease,
-	}
 }
 
 // loadCompareExit decides the exit code.
@@ -678,7 +634,7 @@ func loadCompareExit(
 			"detail", strings.Join(names, ", ")))
 	case workload.VerdictUnverified:
 		return silent(aferrors.Coded(aferrors.AFLOD024,
-			"detail", "every declared base branch threshold went unmeasured, so this "+
+			"detail", "none of the base branch limits could be measured, so this "+
 				"comparison judged nothing"))
 	}
 	return nil
@@ -762,19 +718,19 @@ func comparisonAxisLines(res *env.LoadCompareResult) []string {
 	var out []string
 	switch res.Axis {
 	case env.AxisImage:
-		out = append(out, "the axis that differed is the database build, "+
+		out = append(out, "only the database image was different: "+
 			env.ImageWords(res.BaselineImage)+" against "+env.ImageWords(res.CandidateImage)+
-			", on one application revision")
+			", with the same app version")
 	case env.AxisBoth:
-		out = append(out, "BOTH axes differed, the revision and the database build, "+
+		out = append(out, "BOTH the app version and the database image were different: "+
 			env.ImageWords(res.BaselineImage)+" against "+env.ImageWords(res.CandidateImage))
 	default:
-		out = append(out, "the axis that differed is the revision, and both sides ran "+
-			"the database build "+env.ImageWords(res.CandidateImage))
+		out = append(out, "only the app version was different. Both sides ran "+
+			"the database image "+env.ImageWords(res.CandidateImage))
 	}
 	if res.GoldenImage != res.BaselineImage || res.GoldenImage != res.CandidateImage {
-		out = append(out, "the golden was made on "+env.ImageWords(res.GoldenImage)+
-			", so a side on another build opened a data directory it did not write")
+		out = append(out, "the database copy was made on "+env.ImageWords(res.GoldenImage)+
+			", so a side on another image opened data files it did not write")
 	}
 	return out
 }
@@ -794,7 +750,7 @@ func renderComparisonTail(
 	breaches := workload.ComparisonBreaches(judged)
 	if len(breaches) > 0 {
 		e.Out.Println("")
-		e.Out.Println("What crossed a declared threshold:")
+		e.Out.Println("What went over a limit you set:")
 		for _, b := range breaches {
 			e.Out.Printf("  %s\n", e.Out.Wrap(b.Detail, 2))
 		}
@@ -810,8 +766,8 @@ func renderComparisonTail(
 	}
 	if unverified > 0 {
 		e.Out.Println("")
-		e.Out.Printf("  %d declared %s could not be measured on both sides.\n",
-			unverified, plural2(unverified, "threshold", "thresholds"))
+		e.Out.Printf("  %d set %s could not be measured on both sides.\n",
+			unverified, plural2(unverified, "limit", "limits"))
 	}
 	// The blind rows get their reasons in full, because "could not resolve"
 	// as a count is the kind of line a reader skims past on the way to the
@@ -825,7 +781,7 @@ func renderComparisonTail(
 	}
 	if len(blind) > 0 {
 		e.Out.Println("")
-		e.Out.Println("What this run could not resolve:")
+		e.Out.Println("What this run could not tell:")
 		for _, b := range blind {
 			e.Out.Printf("  %s\n", e.Out.Wrap(b.Scope+": "+b.Detail, 2))
 		}

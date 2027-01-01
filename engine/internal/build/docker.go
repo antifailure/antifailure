@@ -12,6 +12,8 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -63,6 +65,21 @@ type Request struct {
 	EnvID string
 	// Progress receives build output a line at a time, already redacted.
 	Progress func(line string)
+	// Notice receives what the builder decided, such as a fall back to another
+	// builder. It is separate from Progress because the terminal hides build
+	// output unless verbose was asked for, and a fall back that only verbose
+	// shows is a silent one. Nil sends it to Progress.
+	Notice func(line string)
+}
+
+// notice says what the builder decided to whoever is listening.
+func (r Request) notice(line string) {
+	switch {
+	case r.Notice != nil:
+		r.Notice(line)
+	case r.Progress != nil:
+		r.Progress(line)
+	}
 }
 
 // Result is what a build produced.
@@ -97,9 +114,13 @@ type DockerBuilder struct {
 	noCache bool
 	// buildKit is whether the daemon was asked for the modern builder.
 	buildKit bool
+	// whyOldBuilder is why it was not.
+	whyOldBuilder string
 	// cache is the Buildx cache and builder from the environment. The zero
 	// value leaves every build as it was before caches existed.
 	cache cacheConfig
+	// buildxWaits replaces the package's buildxWaits in a test.
+	buildxWaits []time.Duration
 }
 
 // DockerOptions configure the builder.
@@ -133,20 +154,20 @@ func NewDockerBuilder(opts DockerOptions) (*DockerBuilder, error) {
 		return nil, err
 	}
 	b := &DockerBuilder{cli: cli, clock: opts.Clock, redactor: opts.Redactor, noCache: opts.NoCache, cache: cache}
-	// The 2 second bound in wantsBuildKit limits how long an interrupt during
-	// construction waits for the daemon to answer.
-	b.buildKit = wantsBuildKit(context.Background(), cli, opts.Getenv)
+	// buildKitPingWaits limits how long an interrupt during construction waits
+	// for the daemon to answer.
+	b.whyOldBuilder = whyOldBuilder(context.Background(), cli, opts.Getenv)
+	b.buildKit = b.whyOldBuilder == ""
 	return b, nil
 }
 
-// buildKitPingTimeout bounds the one question asked at construction.
-//
-// A daemon that cannot answer which builder it has in two seconds is a daemon
-// that is about to fail the build for its own reasons, and waiting longer here
-// only moves where that shows up.
-const buildKitPingTimeout = 2 * time.Second
+// buildKitPingWaits bounds the question asked at construction, for each time it
+// is asked. A daemon on a busy machine can need longer than the first one, and
+// it still has the modern builder.
+var buildKitPingWaits = []time.Duration{2 * time.Second, 10 * time.Second}
 
-// wantsBuildKit decides which builder to ask the daemon for.
+// whyOldBuilder decides which builder to ask the daemon for. It returns why that
+// has to be the old one, or nothing when it is the modern one.
 //
 // Asked once, at construction, rather than per build, because the answer is a
 // property of the daemon and a build should not pay for a round trip to learn
@@ -156,27 +177,43 @@ const buildKitPingTimeout = 2 * time.Second
 // user already knows, and because a new builder needs one. Anything else,
 // including the variable being unset, means "whatever the daemon says it has",
 // which is what the docker CLI does.
-func wantsBuildKit(ctx context.Context, cli *client.Client, getenv func(string) string) bool {
+func whyOldBuilder(ctx context.Context, cli *client.Client, getenv func(string) string) string {
 	if v := getenv("DOCKER_BUILDKIT"); v == "0" || strings.EqualFold(v, "false") {
-		return false
+		return "DOCKER_BUILDKIT turns BuildKit off"
 	}
-	ctx, cancel := context.WithTimeout(ctx, buildKitPingTimeout)
-	defer cancel()
-	ping, err := cli.Ping(ctx, client.PingOptions{})
+	var ping client.PingResult
+	var err error
+	for _, wait := range buildKitPingWaits {
+		asked, cancel := context.WithTimeout(ctx, wait)
+		ping, err = cli.Ping(asked, client.PingOptions{})
+		silent := asked.Err() != nil
+		cancel()
+		if err == nil || !silent || ctx.Err() != nil {
+			break
+		}
+	}
 	if err != nil {
 		// The legacy builder is the safe answer when the daemon will not say.
 		// It is slower and it is present on every daemon that has ever
 		// existed, and a build that runs slowly is better than one that does
 		// not run.
-		return false
+		return "Docker did not say whether it has BuildKit"
 	}
-	return ping.BuilderVersion == dockerbuild.BuilderBuildKit
+	if ping.BuilderVersion != dockerbuild.BuilderBuildKit {
+		return "Docker does not offer BuildKit"
+	}
+	return ""
 }
 
-// UsesBuildKit reports which builder this one talks to. The lifecycle prints
-// it, because a silent fall back to the slow builder is a regression nobody
-// would notice.
-func (b *DockerBuilder) UsesBuildKit() bool { return b.buildKit }
+// OldBuilderNotice says that builds use the old builder, and why. It is empty when
+// they use BuildKit. The lifecycle prints it, because a silent fall back to the slow
+// builder is a regression nobody would notice.
+func (b *DockerBuilder) OldBuilderNotice() string {
+	if b.whyOldBuilder == "" {
+		return ""
+	}
+	return "this build uses Docker's old builder and will be slow, because " + b.whyOldBuilder
+}
 
 // Close releases the daemon connection.
 func (b *DockerBuilder) Close() error { return b.cli.Close() }
@@ -238,7 +275,7 @@ func sanitizeTag(s string) string {
 // Build produces an image for one service.
 func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) {
 	if req.Context == nil {
-		return Result{}, aferrors.Coded(aferrors.AFBLD010, "service", req.Service)
+		return Result{}, aferrors.Coded(aferrors.AFBLD010, "service", req.Service, "path", "its folder")
 	}
 	ref := ImageRef(req)
 	res := Result{Service: req.Service, ImageRef: ref}
@@ -282,10 +319,12 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 	// goes there before the daemon API. If Buildx cannot be used the build
 	// still runs on the daemon, without the cache, and the operator is told.
 	directTried := false
+	var dockerPath string
+	var missing error
 	if usesBuildxDirectly(b.cache) {
 		directTried = true
-		dockerPath, available := b.buildxAvailable(ctx)
-		if available {
+		dockerPath, missing = b.buildxAvailable(ctx)
+		if missing == nil {
 			if done, buildxErr := b.buildWithBuildx(ctx, req, opts, extra, ref, &res, started, dockerPath); done {
 				return res, buildxErr
 			}
@@ -293,8 +332,10 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		if ctx.Err() != nil {
 			return res, b.startFailure(ctx.Err(), req)
 		}
-		if req.Progress != nil {
-			req.Progress(cacheNotUsedNotice)
+		if errors.Is(missing, errBuildxSilent) {
+			req.notice(cacheNotUsedNotice + ", because Docker did not answer in time when asked for Buildx")
+		} else {
+			req.notice(cacheNotUsedNotice)
 		}
 	}
 
@@ -305,12 +346,10 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		// builder already sent. If Buildx is unavailable or its setup fails,
 		// the slower legacy builder remains the safety net. A build that already
 		// tried Buildx above is not sent to it again.
-		var dockerPath string
-		available := false
 		if !directTried {
-			dockerPath, available = b.buildxAvailable(ctx)
+			dockerPath, missing = b.buildxAvailable(ctx)
 		}
-		if available {
+		if !directTried && missing == nil {
 			if req.Progress != nil {
 				req.Progress("BuildKit needs a session; building with Docker Buildx")
 			}
@@ -321,8 +360,10 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		if ctx.Err() != nil {
 			return res, b.startFailure(ctx.Err(), req)
 		}
-		if req.Progress != nil {
-			req.Progress(sessionFallbackNotice)
+		if errors.Is(missing, errBuildxSilent) {
+			req.notice(buildxSilentNotice)
+		} else {
+			req.notice(sessionFallbackNotice)
 		}
 		log, buildErr, err = b.attempt(ctx, req, opts, extra, false)
 	}
@@ -332,8 +373,11 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 
 	res.Log = log
 	res.Duration = b.clock.Since(started)
+	if buildErr != nil && ctx.Err() != nil {
+		return res, stopped(ctx.Err(), req, res.Duration, log)
+	}
 	if buildErr != nil {
-		return res, buildFailure(buildErr, req, res.Duration.Round(time.Second).String())
+		return res, buildFailure(buildErr, req, res.Duration.Round(time.Second).String(), log...)
 	}
 	return res, nil
 }
@@ -346,6 +390,11 @@ func (b *DockerBuilder) buildWithBuildx(
 	extra map[string]string, ref string, res *Result, started time.Time, dockerPath string,
 ) (bool, error) {
 	log, buildErr, err := b.attemptBuildx(ctx, dockerPath, req, opts, extra, ref)
+	if ctx.Err() != nil && lastStep(log) != "" {
+		res.Log = log
+		res.Duration = b.clock.Since(started)
+		return true, stopped(ctx.Err(), req, res.Duration, log)
+	}
 	if err != nil {
 		// A CLI infrastructure failure must not break a build the daemon's
 		// legacy builder could still complete.
@@ -354,7 +403,7 @@ func (b *DockerBuilder) buildWithBuildx(
 	res.Log = log
 	res.Duration = b.clock.Since(started)
 	if buildErr != nil {
-		return true, buildFailure(buildErr, req, res.Duration.Round(time.Second).String())
+		return true, buildFailure(buildErr, req, res.Duration.Round(time.Second).String(), log...)
 	}
 	if _, inspectErr := b.cli.ImageInspect(ctx, ref); inspectErr == nil {
 		return true, nil
@@ -387,6 +436,51 @@ func (b *DockerBuilder) startFailure(err error, req Request) error {
 	return aferrors.Wrap(cause, code, "service", req.Service, "detail", detail)
 }
 
+// stopped reports a build that was cancelled, or ran out of time, after it had begun. A
+// build that is slow says nothing wrong in its log, so the step it was in is the answer to
+// what took so long.
+func stopped(err error, req Request, after time.Duration, log []string) error {
+	step := lastStep(log)
+	if step == "" {
+		step = "before its first step"
+	} else {
+		step = "in this step: " + step
+	}
+	e := aferrors.Wrap(err, aferrors.AFBLD007, "service", req.Service,
+		"duration", after.Round(time.Second).String(), "detail", step)
+	e.Entry.Message = "The build for {service} was stopped after {duration}, {detail}"
+	e.Entry.NextStep = "Run 'af up' again if you stopped it. If it ran out of time, look at what that step downloads or builds."
+	return e
+}
+
+// buildStep is the first line of a step: "#5 [build 1/5] FROM golang:1.23" from BuildKit,
+// or "Step 1/5 : FROM golang:1.23" from Docker's old builder.
+var buildStep = regexp.MustCompile(`^(?:(#\d+) \[|Step \d+/\d+ : )`)
+
+// lastStep is the step a build was in when its log ended, and how far that step had come
+// if it said so. Steps run beside each other, so the last line can belong to an earlier one.
+func lastStep(log []string) string {
+	last := ""
+	for i := len(log) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(log[i])
+		m := buildStep.FindStringSubmatch(line)
+		if number, _, _ := strings.Cut(line, " "); last == "" && strings.HasPrefix(number, "#") {
+			last = line
+		}
+		if m == nil {
+			continue
+		}
+		number, said, _ := strings.Cut(last, " ")
+		switch {
+		case m[1] == "" || last == line:
+			return line
+		case number == m[1]:
+			return line + " (" + said + ")"
+		}
+	}
+	return last
+}
+
 // sanitizedBuildCause keeps cancellation identity without making the
 // original text reachable through the error chain. It deliberately does not
 // implement Unwrap. Verbose and JSON output both render Error, which returns
@@ -414,7 +508,103 @@ func (e sanitizedBuildCause) Is(target error) bool {
 // manifest. DockerfilePath is relative to the context, so a separator in it is
 // exactly the condition: the Dockerfile is not at the root of what it is
 // being built from.
-func buildFailure(err error, req Request, duration string) error {
+func buildFailure(err error, req Request, duration string, log ...string) error {
+	failure := classifyBuildFailure(err, req, duration)
+	reason := strings.TrimSpace(err.Error())
+	for _, line := range log {
+		if diagnostic.MatchString(line) && !dockerInstruction.MatchString(line) && !strings.Contains(strings.ToLower(line), "warning:") {
+			reason = strings.TrimSpace(line)
+			break
+		}
+	}
+	if exit127.MatchString(err.Error()) || exit127.MatchString(reason) {
+		if program := dockerutil.MissingProgram(strings.Join(log, "\n")); program != "" {
+			reason = "The shell could not find " + program + ". It exited with code 127."
+		}
+	}
+	if reason != "" {
+		failure.Entry.Message = "The build for {service} failed after {duration}. {reason}"
+		failure.Fields["reason"] = reason
+		switch {
+		case strings.Contains(reason, "VCS status") || strings.Contains(reason, "not a git repository"):
+			failure.Entry.NextStep = "Check that the build context contains the Git metadata the build reads."
+		case strings.Contains(reason, "exec format error"):
+			failure.Entry.NextStep = "Choose a base image built for the Docker host's CPU architecture."
+		case strings.Contains(reason, "EBADENGINE"):
+			failure.Entry.NextStep = "Use a Node version supported by the package named in this error."
+		case strings.Contains(reason, "ERR_PNPM_TARBALL_HTTP_STATUS"):
+			failure.Entry.NextStep = "Check that the package registry serves the version pinned in the lockfile."
+		case failure.Code() == aferrors.AFBLD001:
+			failure.Entry.NextStep = "Fix the failing build step shown above and run af up again."
+		}
+	}
+	if req.Context != nil {
+		detail := strings.Join(log, "\n") + "\n" + err.Error() + "\n" + reason
+		if hint := missingInput(req.Context, detail); hint != "" {
+			failure.Entry.NextStep = hint
+		} else if name := absentCopySource(req, detail); name != "" {
+			failure.Fields["reason"] = fmt.Sprintf("The Dockerfile copies `%s`, which is not in the repository. Something else has to build it first.", name)
+			failure.Entry.NextStep = "Run the project's build step before af up, or choose a Dockerfile that builds from source."
+		}
+	}
+	return failure
+}
+
+var exit127 = regexp.MustCompile(`(?i)\b(?:exit(?: code| status)?|code):? 127\b`)
+var missingCopy = regexp.MustCompile(`can't copy ['"]([\w.-]+)['"]: doesn't exist`)
+var missingOutput = regexp.MustCompile(`["']/(build|dist)/?["']: not found`)
+var missingEmbed = regexp.MustCompile(`([\w.-]+)/[\w.-]+\.go:\d+:\d+: pattern (build|dist)/\*: no matching files found`)
+var beforeDocker = regexp.MustCompile(`^((?:npm|pnpm|yarn|bun) run (build[\w:-]*)) && docker (?:buildx )?build `)
+
+func missingInput(c *Context, log string) string {
+	if match := missingCopy.FindStringSubmatch(log); match != nil && !c.Has(match[1]) && c.Has(".dockerignore") {
+		if info, err := os.Stat(filepath.Join(c.Root, match[1])); err == nil && info.Mode().IsRegular() {
+			return match[1] + " is on disk but was left out of the build. Check .dockerignore."
+		}
+	}
+	var dir, output string
+	if match := missingEmbed.FindStringSubmatch(log); match != nil {
+		dir, output = match[1], match[2]
+	} else if match := missingOutput.FindStringSubmatch(log); match != nil {
+		output = match[1]
+	} else if strings.Contains(log, "tar: dist: Cannot stat: No such file or directory") {
+		output = "dist"
+	} else {
+		return ""
+	}
+	file := at(dir, "package.json")
+	raw, _ := c.Read(file)
+	var pkg struct{ Scripts map[string]string }
+	if json.Unmarshal(raw, &pkg) != nil {
+		return ""
+	}
+	var step string
+	for _, script := range pkg.Scripts {
+		if match := beforeDocker.FindStringSubmatch(script); match != nil && pkg.Scripts[match[2]] != "" {
+			if step != "" && step != match[1] {
+				return ""
+			}
+			step = match[1]
+		}
+	}
+	if step != "" {
+		return fmt.Sprintf("Docker needs %s. %s runs '%s' before Docker. Run that step first.", at(dir, output), file, step)
+	}
+	if pkg.Scripts["build"] != "" {
+		for _, mgr := range nodeManagers {
+			if c.Has(at(dir, mgr.lockfile)) {
+				return fmt.Sprintf("The build needs %s. %s lists '%s run build'. Check that it makes this folder before you run af up.",
+					at(dir, output), file, mgr.name)
+			}
+		}
+	}
+	return ""
+}
+
+var diagnostic = regexp.MustCompile(`(?i)(?:^|\s)(?:error:|error obtaining VCS status|fatal:|E: |npm (?:err!|error)|ERR_PNPM_|failed to |cannot find|unable to locate|exec format error)|: (?:not found|no such file|permission denied|exec format error)`)
+var dockerInstruction = regexp.MustCompile(`(?i)(?:^|\] )(?:RUN|COPY|ADD|ENV|ARG)\s`)
+
+func classifyBuildFailure(err error, req Request, duration string) *aferrors.Error {
 	dir := path.Dir(req.DockerfilePath)
 	if req.Dockerfile != "" || dir == "." || dir == "/" || dir == "" {
 		return aferrors.Wrap(err, aferrors.AFBLD001,
@@ -441,6 +631,8 @@ func (b *DockerBuilder) attempt(
 	opts.Version = dockerbuild.BuilderV1
 	if buildKit {
 		opts.Version = dockerbuild.BuilderBuildKit
+	} else {
+		opts.BuildArgs = b.platformArgs(ctx, opts.BuildArgs)
 	}
 
 	resp, err := b.cli.ImageBuild(ctx, req.Context.tarWith(extra), opts)
@@ -460,8 +652,39 @@ func (b *DockerBuilder) attempt(
 	return log, buildErr, nil
 }
 
-const sessionFallbackNotice = "this daemon will not run BuildKit for a client with no session, " +
-	"so the build is being repeated on the legacy builder"
+const buildxSilentNotice = "Docker did not answer in time when asked for Buildx, so this build uses " +
+	"Docker's old builder. It is slower and cannot run some Dockerfiles. The machine may be too busy: run it again when it has less to do"
+
+const sessionFallbackNotice = "Docker Buildx is not installed or did not work, so this build uses " +
+	"Docker's old builder. It is slower and cannot run some Dockerfiles. Install the Docker Buildx plugin to fix it"
+
+// platformArgs adds the platform arguments that BuildKit sets by itself and the
+// old builder leaves empty.
+//
+// A Dockerfile that downloads supercronic-linux-$TARGETARCH asked for
+// supercronic-linux- on a machine with no Buildx, and failed on an address with
+// a missing part. An argument the project set wins. A daemon that will not say
+// what it runs on leaves the arguments as they were.
+func (b *DockerBuilder) platformArgs(ctx context.Context, set map[string]*string) map[string]*string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	v, err := b.cli.ServerVersion(ctx, client.ServerVersionOptions{})
+	if err != nil || v.Os == "" || v.Arch == "" {
+		return set
+	}
+	out := map[string]*string{}
+	for _, side := range []string{"TARGET", "BUILD"} {
+		for name, value := range map[string]string{
+			"OS": v.Os, "ARCH": v.Arch, "PLATFORM": v.Os + "/" + v.Arch,
+		} {
+			out[side+name] = &value
+		}
+	}
+	for name, value := range set {
+		out[name] = value
+	}
+	return out
+}
 
 // needsSession reports whether a build failed because BuildKit wanted a
 // session that this client never opened.
@@ -474,7 +697,7 @@ const sessionFallbackNotice = "this daemon will not run BuildKit for a client wi
 // to Docker, including a Kubernetes client that would then have to be kept in
 // step with the one the cluster runtime already pins.
 //
-// This is why the negotiation in wantsBuildKit is not enough on its own. The
+// This is why the negotiation in whyOldBuilder is not enough on its own. The
 // daemon's ping advertises BuildKit as the default builder, which is true and
 // is what the CLI uses, and the CLI opens a session. So the ping is an honest
 // answer to a question this client is asking slightly wrong, and there is no
@@ -577,6 +800,12 @@ func (b *DockerBuilder) stream(r io.Reader, progress func(string)) ([]string, er
 // blocks that terminate it and writing the new entries in their place. Copying
 // every entry through a fresh writer would be correct and would also copy a
 // gigabyte of context to add four hundred bytes.
+//
+// So only the new entries are built, and the stored archive is read where it
+// lies, followed by them. It used to be written into a new buffer first, which
+// was the copy this is here to avoid, and the buffer then grew to take the
+// entries: a 32 MiB context allocated 100 MiB to gain one Dockerfile, on every
+// attempt the builder made.
 func (c *Context) tarWith(extra map[string]string) io.Reader {
 	if len(extra) == 0 {
 		return c.Tar()
@@ -587,7 +816,6 @@ func (c *Context) tarWith(extra map[string]string) io.Reader {
 		body = body[:len(body)-terminator]
 	}
 	var buf bytes.Buffer
-	buf.Write(body)
 	tw := tar.NewWriter(&buf)
 	for _, name := range sortedKeys(extra) {
 		content := extra[name]
@@ -608,9 +836,50 @@ func (c *Context) tarWith(extra map[string]string) io.Reader {
 	if err := tw.Close(); err != nil {
 		return failingReader{err}
 	}
-	return bytes.NewReader(buf.Bytes())
+	return io.MultiReader(bytes.NewReader(body), &buf)
 }
 
 type failingReader struct{ err error }
 
 func (f failingReader) Read([]byte) (int, error) { return 0, f.err }
+
+var missingLocalPath = regexp.MustCompile(`["']/([\w.-]+(?:/[\w.-]+)*)["']: not found`)
+var copyInstruction = regexp.MustCompile(`(?im)^\s*COPY[ \t]+([^\r\n]+)`)
+
+// A missing file inside a previous stage or a RUN is not a missing
+// checkout artifact. Require the reported path in a local COPY as well.
+func absentCopySource(req Request, log string) string {
+	match := missingLocalPath.FindStringSubmatch(log)
+	if match == nil {
+		match = missingCopy.FindStringSubmatch(log)
+	}
+	if match == nil || path.Clean(match[1]) != match[1] || strings.HasPrefix(match[1], ".") || req.Context.Has(match[1]) {
+		return ""
+	}
+	name := match[1]
+	root, err := os.OpenRoot(req.Context.Root)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = root.Close() }()
+	if _, err := root.Lstat(name); !os.IsNotExist(err) {
+		return ""
+	}
+	body := req.Dockerfile
+	if body == "" {
+		raw, _ := req.Context.Read(orDefault(req.DockerfilePath, "Dockerfile"))
+		body = string(raw)
+	}
+	for _, m := range copyInstruction.FindAllStringSubmatch(body, -1) {
+		args := strings.Fields(m[1])
+		if strings.Contains(strings.ToLower(m[1]), "--from=") || len(args) < 2 {
+			continue
+		}
+		for _, src := range args[:len(args)-1] {
+			if strings.TrimPrefix(src, "./") == name {
+				return name
+			}
+		}
+	}
+	return ""
+}

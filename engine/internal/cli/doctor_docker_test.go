@@ -67,7 +67,7 @@ func TestCheckDocker_AnUnreadableAPIVersionIsNotReportedAsFine(t *testing.T) {
 		dockerOnPath("", errors.New("docker version: exit status 1")))
 	require.Equal(t, CheckWarn, r.Status,
 		"a check that could not look must say so rather than pass")
-	require.Contains(t, r.Detail, "not checked")
+	require.Contains(t, r.Detail, "did not check")
 	require.Contains(t, r.Remediation, dockerclient.MinAPIVersion)
 }
 
@@ -91,7 +91,7 @@ func TestStart_AnUnreadableAPIVersionDoesNotBlockADaemonThatAnswered(t *testing.
 	p.Prober = dockerOnPath("", errors.New("docker version: exit status 1"))
 	s := dockerState(context.Background(), nil, p)
 	require.Equal(t, StageDone, s.state)
-	require.Contains(t, s.detail, "not checked", "the note survives into the rung")
+	require.Contains(t, s.detail, "did not check", "the note survives into the rung")
 }
 
 // The endpoint the engine dials.

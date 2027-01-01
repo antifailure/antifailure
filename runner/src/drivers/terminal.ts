@@ -29,8 +29,11 @@
 
 import { spawn } from 'node:child_process';
 import { closeSync, constants, openSync } from 'node:fs';
-import { failureSentence, firstShown, judgeAll, meetsAll, notFound, observed, undecidedAdvice } from '../workflow.ts';
+import {
+  failureSentence, firstShown, judge, judgeAll, listExpectations, meetsAll, notFound, observed, undecidedAdvice,
+} from '../workflow.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
+import { plain } from '../finish.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { openScreen, type Screen } from './screen.ts';
 import { childEnvironment } from './childenv.ts';
@@ -83,6 +86,9 @@ export interface TerminalJob {
    *  puts the running environment's address here, so a command line tool under
    *  test talks to the rehearsal environment rather than to nothing. */
   readonly env?: Readonly<Record<string, string>>;
+  /** hide takes the secrets out of a text before a part of it is quoted. After
+   *  the cut it is too late: nobody finds half a secret. */
+  readonly hide?: (text: string) => string;
 }
 
 const DEFAULT_MAX_MS = 30_000;
@@ -234,8 +240,8 @@ async function runOneTerminal(
 
   const cwd = workflow.cwd ?? job.cwd;
   const outcome = workflow.screen
-    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record)
-    : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record);
+    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, job.hide)
+    : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record, job.hide);
 
   const attempt: Attempt = {
     cause: outcome.cause,
@@ -285,8 +291,8 @@ function reproduction(
     'Bring the environment up with af up, then follow these:',
     `1. ${how}`,
     ...typed,
-    `Expected: ${workflow.expect.join(' ')}`,
-    ...(workflow.never?.length ? [`Must never show: ${workflow.never.join(' ')}`] : []),
+    `Expected: ${listExpectations(workflow.expect)}`,
+    ...(workflow.never?.length ? [`Must never show: ${listExpectations(workflow.never)}`] : []),
     `Got: ${outcome.detail}`,
   ];
 }
@@ -327,6 +333,7 @@ function driveThroughAPipe(
   sink: LiveSink,
   desc: { id: string; workflow: string; surface: 'terminal' },
   record: (text: string, action?: string) => void,
+  hide: (text: string) => string = plain,
 ): Promise<Outcome> {
   return new Promise<Outcome>((resolve) => {
     let child;
@@ -376,9 +383,8 @@ function driveThroughAPipe(
     };
     // Each finished output line is a step, which is what makes the terminal
     // cast live: a watcher sees the program's output as it prints.
-    const onChunk = (chunk: Buffer) => {
+    const onChunk = (text: string) => {
       if (settled) return;
-      const text = chunk.toString('utf8');
       if (output.length + text.length > MAX_OUTPUT_CHARS) {
         // Stopped the way the time budget stops it, and judged the same way:
         // a forbidden string already printed is a fact, and anything else is
@@ -402,8 +408,9 @@ function driveThroughAPipe(
       carry = lines.pop() ?? '';
       for (const each of lines) outputLine(each);
     };
-    child.stdout?.on('data', onChunk);
-    child.stderr?.on('data', onChunk);
+    // A piece can end inside a letter of several bytes, on either stream.
+    child.stdout?.setEncoding('utf8').on('data', onChunk);
+    child.stderr?.setEncoding('utf8').on('data', onChunk);
 
     const timer = setTimeout(() => {
       stopGroup(child);
@@ -478,11 +485,11 @@ function driveThroughAPipe(
           output,
         });
       } else if (verdict === 'unmet') {
-        settle({ cause: 'expectation-not-met', detail: unmetDetail(workflow.expect, output, 'output', output), output });
+        settle({ cause: 'expectation-not-met', detail: unmetDetail(workflow.expect, output, 'output', output, hide), output });
       } else {
         settle({
           cause: 'page-unreadable',
-          detail: undecidedAdvice(workflow.expect, output, 'terminal') ?? 'Nothing in the output confirmed or contradicted what was expected.',
+          detail: undecidedAdvice(workflow.expect, output, 'terminal') ?? 'Nothing in the output confirmed or contradicted what was expected. Put the exact output in quotes.',
           output,
         });
       }
@@ -531,6 +538,7 @@ async function driveOnAScreen(
   sink: LiveSink,
   desc: { id: string; workflow: string; surface: 'terminal' },
   record: (text: string, action?: string) => void,
+  hide: (text: string) => string = plain,
 ): Promise<Outcome> {
   const budgetMs = workflow.maxMs ?? DEFAULT_MAX_MS;
   const deadline = Date.now() + budgetMs;
@@ -1013,13 +1021,13 @@ async function driveOnAScreen(
       // repeats every frame drawn on the way there, and not the final grid,
       // which a program that restored the terminal on its way out left blank.
       detail: unmetDetail(workflow.expect, transcript, 'screen',
-        [...shown, everything].reverse().find((s) => s.trim() !== '') ?? ''),
+        [...shown, everything].reverse().find((s) => s.trim() !== '') ?? '', hide),
       output: transcript,
     };
   }
   return {
     cause: 'page-unreadable',
-    detail: undecidedAdvice(workflow.expect, transcript, 'terminal') ?? 'Nothing on the screen confirmed or contradicted what was expected.',
+    detail: undecidedAdvice(workflow.expect, transcript, 'terminal') ?? 'Nothing on the screen confirmed or contradicted what was expected. Put the exact output in quotes.',
     output: transcript,
   };
 }
@@ -1157,13 +1165,17 @@ function terminalSpeaksFirst(): boolean {
  * otherwise the detail names what was missing and ends with the last thing the
  * program showed, because a terminal's final screen is where its answer is. */
 function unmetDetail(
-  expect: readonly string[], judged: string, where: 'output' | 'screen', last: string,
+  expect: readonly string[], judged: string, where: 'output' | 'screen', last: string, hide: (text: string) => string,
 ): string {
-  const said = failureSentence(judged);
-  const missing = notFound(expect, judged);
+  // What is missing is decided on what the program really printed, and every
+  // quote is taken from the text without its secrets.
+  const shown = hide(judged);
+  const said = failureSentence(shown);
+  const unmet = expect.filter((e) => judge(e, judged) === 'unmet');
+  const missing = notFound(unmet.length > 0 ? unmet : expect, shown);
   return said
     ? `The ${where} showed a failure rather than what was expected. It says: "${said}" ${missing}`
-    : `${missing} ${observed(last, 'end')}`;
+    : `${missing} ${observed(hide(last), 'end')}`;
 }
 
 /** asText turns what a program wrote to a terminal into the text it put on
@@ -1315,6 +1327,8 @@ function holdTheTail(child: unknown): { close(): void } {
  *  Windows test job is what notices if the shape moves, because a test file
  *  whose pseudo terminals leak never exits. */
 interface WindowsAgent {
+  _innerPid?: number;
+  readonly _exitCode?: number;
   readonly _inSocket?: { destroy(): void };
   readonly _outSocket?: { destroy(): void };
 }
@@ -1332,14 +1346,31 @@ interface WindowsAgent {
  *  terminal workflows therefore never exited and was killed at its timeout,
  *  having passed every test, and a run of many terminal workflows held one
  *  console host per workflow until the runner itself exited. Killing tells
- *  ConPTY to close the console, which is safe after an exit on Windows because
- *  it names the console rather than a pid, and closing the pipes after it lets
- *  go of what node-pty keeps. The pause between them gives the close a moment
- *  to reach ConPTY over the pipe it is about to lose. */
-async function release(child: { kill(): void }, exited: boolean): Promise<void> {
-  if (process.platform !== 'win32') {
+ *  ConPTY to close the console, and closing the pipes after it lets go of what
+ *  node-pty keeps. The pause between them gives the close a moment to reach
+ *  ConPTY over the pipe it is about to lose.
+ *
+ *  node-pty's kill also looks up the program's pid and ends every process in the
+ *  console that pid is in. Windows soon gives the pid of a finished program to
+ *  another: 104 of 600 new processes had one that was free for under 5 s. When
+ *  that is one in the runner's own console, the runner ends its neighbours and
+ *  then itself, as two test files at once showed on 2026-12-27. So node-pty is
+ *  given no pid. A running program still owns its pid, and is ended by it
+ *  here, because one that ignores the closing console would live 5 s more. */
+export async function release(child: { kill(): void }, exited: boolean, platform: string = process.platform): Promise<void> {
+  if (platform !== 'win32') {
     if (!exited) child.kill();
     return;
+  }
+  // An exit that has happened and is not yet told is told first.
+  await new Promise((told) => { setImmediate(told); });
+  const agent = (child as unknown as { _agent?: WindowsAgent })._agent;
+  if (agent) {
+    const pid = agent._innerPid ?? 0;
+    agent._innerPid = 0;
+    if (!exited && agent._exitCode === undefined && pid > 0) {
+      try { process.kill(pid); } catch { /* It has just gone by itself. */ }
+    }
   }
   try {
     child.kill();
@@ -1347,7 +1378,6 @@ async function release(child: { kill(): void }, exited: boolean): Promise<void> 
     // Already closed, which is the state this is trying to reach.
   }
   await sleep(300);
-  const agent = (child as unknown as { _agent?: WindowsAgent })._agent;
   agent?._inSocket?.destroy();
   agent?._outSocket?.destroy();
 }

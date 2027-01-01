@@ -5,7 +5,8 @@ import { mutate, query, useApi } from "@/lib/api";
 import { manageableLogin, memberKey, memberLabel } from "@/lib/member-identity";
 import { withoutRemoved, type Removed } from "@/lib/members-view";
 import { useSessionContext } from "@/components/session";
-import { may } from "@/lib/roles";
+import { PlanLimit } from "@/components/PlanLimit";
+import { may, rolesToGive } from "@/lib/roles";
 import {
   Badge,
   Button,
@@ -36,6 +37,9 @@ interface Member {
   source: string;
   created_at: string;
   user_id: string;
+  /** The directory asked to remove them while they were the only owner. Only
+   *  told to people who manage members. */
+  removal_refused?: boolean;
 }
 
 interface Invitation {
@@ -63,7 +67,6 @@ interface SentInvitation {
   note: string | null;
 }
 
-const ROLES = ["owner", "admin", "member", "viewer"] as const;
 
 function saidWrong(err: unknown): string {
   return err instanceof Error ? err.message : "That did not work.";
@@ -121,9 +124,9 @@ function SentCard({ sent, onDone }: { sent: SentInvitation; onDone: () => void }
  * Inviting
  * ---------------------------------------------------------------------- */
 
-function Invite({ csrf, onSent }: { csrf: string; onSent: () => void }) {
+function Invite({ csrf, myRole, onSent }: { csrf: string; myRole: string; onSent: () => void }) {
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<(typeof ROLES)[number]>("member");
+  const [role, setRole] = useState("member");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<SentInvitation | null>(null);
@@ -164,7 +167,7 @@ function Invite({ csrf, onSent }: { csrf: string; onSent: () => void }) {
       }}
     >
       <div className="w-full max-w-[300px]">
-        <Field label="Email address" error={error}>
+        <Field label="Email address">
           <input
             type="email"
             value={email}
@@ -179,10 +182,10 @@ function Invite({ csrf, onSent }: { csrf: string; onSent: () => void }) {
         <Field label="Role">
           <select
             value={role}
-            onChange={(e) => setRole(e.target.value as (typeof ROLES)[number])}
+            onChange={(e) => setRole(e.target.value)}
             className={`${selectClass} mt-1.5 h-9 w-full`}
           >
-            {ROLES.map((r) => (
+            {rolesToGive(myRole).map((r) => (
               <option key={r} value={r}>
                 {r}
               </option>
@@ -193,6 +196,12 @@ function Invite({ csrf, onSent }: { csrf: string; onSent: () => void }) {
       <Button type="submit" variant="primary" disabled={email.trim().length < 3} busy={busy}>
         Send invitation
       </Button>
+      {error ? (
+        <div className="w-full">
+          <p role="alert" className="max-w-[74ch] text-[12px] leading-5 text-fail">{error}</p>
+          <PlanLimit message={error} />
+        </div>
+      ) : null}
     </form>
   );
 }
@@ -201,7 +210,7 @@ function Invite({ csrf, onSent }: { csrf: string; onSent: () => void }) {
  * Pending invitations
  * ---------------------------------------------------------------------- */
 
-function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) {
+function Invitations({ csrf, myRole, mayManage }: { csrf: string; myRole: string; mayManage: boolean }) {
   const state = useApi<Invitation[]>(() => query("invitations.list"), []);
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
@@ -217,7 +226,7 @@ function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) 
     >
       {mayManage ? (
         <div className="space-y-4 border-b border-rule px-4 py-4">
-          <Invite csrf={csrf} onSent={state.reload} />
+          <Invite csrf={csrf} myRole={myRole} onSent={state.reload} />
         </div>
       ) : null}
 
@@ -243,7 +252,7 @@ function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) 
                       <Th>Role</Th>
                       <Th>Invited by</Th>
                       <Th>Expires</Th>
-                      <Th>
+                      <Th action>
                         <span className="sr-only">Actions</span>
                       </Th>
                     </tr>
@@ -271,10 +280,10 @@ function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) 
                                 something that is still going to happen. */}
                             {isOpen ? <When value={row.expiresAt} /> : <span className="text-dim">--</span>}
                           </Td>
-                          <Td label="Actions">
+                          <Td label="Actions" action>
                             {mayManage && isOpen ? (
-                              <span className="flex flex-wrap gap-2">
-                                <Button
+                              <span className="flex flex-wrap gap-2 sm:justify-end">
+                                {rolesToGive(myRole).includes(row.role) ? <Button
                                   busy={busy === `resend-${row.id}`}
                                   onClick={async () => {
                                     setBusy(`resend-${row.id}`);
@@ -296,7 +305,7 @@ function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) 
                                   }}
                                 >
                                   Send again
-                                </Button>
+                                </Button> : null}
                                 <Button variant="danger" onClick={() => setRevoking(row)}>
                                   Withdraw
                                 </Button>
@@ -372,12 +381,14 @@ function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) 
 function RolePicker({
   member,
   login,
+  myRole,
   csrf,
   onChanged,
 }: {
   member: Member;
   /** The login members.setRole names the member by. */
   login: string;
+  myRole: string;
   csrf: string;
   onChanged: () => void;
 }) {
@@ -413,7 +424,7 @@ function RolePicker({
         }}
         className={selectClass}
       >
-        {ROLES.map((r) => (
+        {rolesToGive(myRole).map((r) => (
           <option key={r} value={r}>
             {r}
           </option>
@@ -521,7 +532,11 @@ function Members() {
   const session = useSessionContext();
   const state = useApi<Member[]>(() => allMembers(), []);
   const csrf = session.data?.csrfToken ?? "";
-  const mayManage = may(session.data?.role, "members.manage");
+  const myRole = session.data?.role ?? "";
+  const mayManage = may(myRole, "members.manage");
+  // Nobody can manage a person whose role can do more than their own.
+  const manageable = (m: Member) =>
+    mayManage && manageableLogin(m) !== null && rolesToGive(myRole).includes(m.role);
   const reloadMembership = useCallback(() => {
     state.reload();
     session.reload();
@@ -537,7 +552,7 @@ function Members() {
       title="Members"
       lede={
         mayManage
-          ? "Who is in this organization and what each of them can do. Changing a role takes effect on their next request."
+          ? `Who is in this organization and what each of them can do. Changing a role takes effect on their next request.${myRole === "owner" ? "" : " Only an owner can change an owner."}`
           : "Who is in this organization and what each of them can do. Changing a role needs owner or admin."
       }
     >
@@ -564,7 +579,7 @@ function Members() {
                         <Th>Source</Th>
                         <Th>Joined</Th>
                         {mayManage ? (
-                          <Th>
+                          <Th action>
                             <span className="sr-only">Remove</span>
                           </Th>
                         ) : null}
@@ -596,6 +611,13 @@ function Members() {
                                     {m.name}
                                   </span>
                                 ) : null}
+                                {m.removal_refused ? (
+                                  <span className="mt-1 block max-w-[46ch] whitespace-normal text-[12px] leading-[1.45] text-warn">
+                                    {live.filter((o) => o.role === "owner").length > 1
+                                      ? "Your directory removed this person while they were the only owner, so they still have access. Remove them there again."
+                                      : "Your directory removed this person. They still have access because they are the only owner. Make somebody else an owner, then remove them there again."}
+                                  </span>
+                                ) : null}
                               </span>
                             </span>
                           </Td>
@@ -603,13 +625,14 @@ function Members() {
                             {/* A member with no GitHub login is one the identity
                                 provider manages, and the server's role and
                                 removal calls cannot name them. */}
-                            {mayManage && manageableLogin(m) !== null ? (
+                            {manageable(m) ? (
                               <RolePicker
                                 // Keyed by the role the server reports, so a role
                                 // Sync from GitHub changed is the one on screen.
                                 key={m.role}
                                 member={m}
                                 login={manageableLogin(m) ?? ""}
+                                myRole={myRole}
                                 csrf={csrf}
                                 onChanged={reloadMembership}
                               />
@@ -622,8 +645,8 @@ function Members() {
                             <When value={m.created_at} />
                           </Td>
                           {mayManage ? (
-                            <Td label={manageableLogin(m) !== null ? "Remove" : undefined}>
-                              {manageableLogin(m) !== null ? (
+                            <Td label={manageable(m) ? "Remove" : undefined} action>
+                              {manageable(m) ? (
                                 <Button variant="danger" onClick={() => setRemoving(m)}>
                                   Remove
                                 </Button>
@@ -640,7 +663,7 @@ function Members() {
           </Loaded>
         </Card>
 
-        <Invitations csrf={csrf} mayManage={mayManage} />
+        <Invitations csrf={csrf} myRole={myRole} mayManage={mayManage} />
       </div>
 
       <Confirm

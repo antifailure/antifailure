@@ -28,7 +28,6 @@ import (
 // internal/journal opens with "records every external resource before it is
 // created, so that a crash at any instant leaves the system recoverable" and
 // calls the compensating deletion "the rule the whole product rests on".
-// STATUS.md lists it proven at 95 percent with crash injection at every step.
 //
 // It was written and never read. Journal.Replay had zero callers in the engine,
 // journal.NewRegistry had zero, so there was no deleter registry for a replay
@@ -37,9 +36,9 @@ import (
 //
 // It was invisible because teardown works: `af down` sweeps the daemon for the
 // environment's labels and removes what it finds. That is why the fault below
-// is injected the way it is. The resources are created WITHOUT the labels, so
-// the sweep cannot see them and only the journal can. A test that created them
-// with labels would have passed against the broken engine, reported a
+// is injected the way it is. The resources are volumes, which the sweep does not
+// take, so only the journal can find them. A test that created what the sweep
+// takes would have passed against the broken engine, reported a
 // reconciliation that did not exist, and been worse than no test at all. That
 // draft was written first.
 //
@@ -185,12 +184,6 @@ func journalRecords(t *testing.T, stateDir, envID string) []journal.Record {
 	return recs
 }
 
-func networkExists(t *testing.T, cli *client.Client, name string) bool {
-	t.Helper()
-	_, err := cli.NetworkInspect(t.Context(), name, client.NetworkInspectOptions{})
-	return err == nil
-}
-
 func volumeExists(t *testing.T, cli *client.Client, name string) bool {
 	t.Helper()
 	_, err := cli.VolumeInspect(t.Context(), name, client.VolumeInspectOptions{})
@@ -202,26 +195,19 @@ func TestAKilledEngineIsReconciledFromTheJournal(t *testing.T) {
 	cli := requireDocker(t)
 	o, envID, stateDir := newEnvironment(t, "chaos/killed-engine")
 
-	// Owned by Antifailure and invisible to the sweep. See ownedByUs: the
-	// sweep needs the environment label as well as the managed one, so these
-	// carry only the managed one. The journal is the only thing that can find
-	// them, which is what this scenario is about.
-	netName := "af-chaos-net-" + envID
+	// Owned by this checkout and invisible to the sweep, which takes containers
+	// and networks. The journal is the only thing that can find a volume, which
+	// is what this scenario is about.
 	volName := "af-chaos-vol-" + envID
 	t.Cleanup(func() {
-		_, _ = cli.NetworkRemove(context.Background(), netName, client.NetworkRemoveOptions{})
 		_, _ = cli.VolumeRemove(context.Background(), volName, client.VolumeRemoveOptions{Force: true})
 	})
 
-	_, err := cli.NetworkCreate(t.Context(), netName, client.NetworkCreateOptions{Labels: ownedByUs(envID)})
+	_, err := cli.VolumeCreate(t.Context(), client.VolumeCreateOptions{Name: volName, Labels: ownedByUs(o)})
 	require.NoError(t, err)
-	_, err = cli.VolumeCreate(t.Context(), client.VolumeCreateOptions{Name: volName, Labels: ownedByUs(envID)})
-	require.NoError(t, err)
-	require.True(t, networkExists(t, cli, netName))
 	require.True(t, volumeExists(t, cli, volName))
 
 	journalAs(t, stateDir, envID,
-		journal.Record{Provider: "local", Kind: journal.KindNetwork, IdemKey: netName},
 		journal.Record{Provider: "local", Kind: journal.KindVolume, IdemKey: volName},
 	)
 
@@ -230,8 +216,6 @@ func TestAKilledEngineIsReconciledFromTheJournal(t *testing.T) {
 	td, err := o.Down(ctx)
 	require.NoError(t, err)
 
-	require.Falsef(t, networkExists(t, cli, netName),
-		"the network is still there, so nothing replayed the journal. %s", pendingSummary(td))
 	require.Falsef(t, volumeExists(t, cli, volName),
 		"the volume is still there, so nothing replayed the journal. %s", pendingSummary(td))
 
@@ -274,13 +258,15 @@ func TestReconcilingTwiceIsNotAnError(t *testing.T) {
 	cli := requireDocker(t)
 	o, envID, stateDir := newEnvironment(t, "chaos/twice")
 
-	netName := "af-chaos-twice-" + envID
-	t.Cleanup(func() { _, _ = cli.NetworkRemove(context.Background(), netName, client.NetworkRemoveOptions{}) })
-	_, err := cli.NetworkCreate(t.Context(), netName, client.NetworkCreateOptions{Labels: ownedByUs(envID)})
+	volName := "af-chaos-twice-" + envID
+	t.Cleanup(func() {
+		_, _ = cli.VolumeRemove(context.Background(), volName, client.VolumeRemoveOptions{Force: true})
+	})
+	_, err := cli.VolumeCreate(t.Context(), client.VolumeCreateOptions{Name: volName, Labels: ownedByUs(o)})
 	require.NoError(t, err)
 
 	journalAs(t, stateDir, envID,
-		journal.Record{Provider: "local", Kind: journal.KindNetwork, IdemKey: netName})
+		journal.Record{Provider: "local", Kind: journal.KindVolume, IdemKey: volName})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -288,7 +274,7 @@ func TestReconcilingTwiceIsNotAnError(t *testing.T) {
 	first, err := o.Down(ctx)
 	require.NoError(t, err)
 	require.Empty(t, first.Pending, pendingSummary(first))
-	require.False(t, networkExists(t, cli, netName))
+	require.False(t, volumeExists(t, cli, volName))
 
 	second, err := o.Down(ctx)
 	require.NoError(t, err)
@@ -348,25 +334,14 @@ func pendingSummary(td *env.Teardown) string {
 	return b.String()
 }
 
-// ownedByUs is the label set the engine puts on everything it creates, WITHOUT
-// the environment label the teardown sweep filters on.
+// ownedByUs is the label set the engine puts on a volume of this checkout's
+// environment.
 //
-// The distinction is the whole point of these fixtures and it took a CI failure
-// to get right. These resources have to be invisible to the label sweep, or the
-// sweep passes the test and says nothing about whether the journal did
-// anything. The first version achieved that by creating them with NO labels at
-// all, which also made them, correctly, not Antifailure's: the compensating
-// delete now refuses a resource it does not own, and refused these.
-//
-// dockerutil.EnvFilter requires BOTH the managed label and the environment
-// label, so carrying only the first is invisible to the sweep and still owned.
-// It is also the more honest fixture. The real engine passes its labels to
-// NetworkCreate and VolumeCreate in the same call that makes the resource, so
-// there is no instant in which a crash could leave an unlabelled resource
-// behind. A test that simulated a crash by producing one was simulating a state
-// the engine cannot reach.
-func ownedByUs(envID string) map[string]string {
-	labels := dockerutil.Managed(dockerutil.KindNetwork, envID, time.Now())
-	delete(labels, dockerutil.LabelEnv)
-	return labels
+// The label sweep of a teardown takes containers and networks, so a volume is
+// what only the journal can find. These fixtures used to be networks without the
+// environment label. The engine has never made one: it passes every label in the
+// call that makes the resource. The replay refuses such a network now, because
+// nothing on it says that it is this environment's.
+func ownedByUs(o *env.Orchestrator) map[string]string {
+	return o.Owner().Mark(dockerutil.Managed(dockerutil.KindVolume, o.EnvID(), time.Now()))
 }

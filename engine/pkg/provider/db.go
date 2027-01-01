@@ -10,7 +10,11 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/pkg/secret"
@@ -49,6 +53,15 @@ type GoldenVersion struct {
 	// an unverified version; that rule is the product's central promise and it
 	// is enforced here rather than in a checklist.
 	Verified bool
+	// SealUnknown means the provider cannot authenticate an existing seal.
+	// Retention must not treat this as proof the copy was never scanned.
+	SealUnknown bool
+	// RefreshReason explains why the provider needs a fresh masked copy.
+	RefreshReason string
+	// FromOlderAF means that an earlier version of af made this copy for the same
+	// project, and that it may hold what that version did not replace. The engine sets
+	// it when it lists copies, and never branches one. A provider leaves it alone.
+	FromOlderAF bool
 	// Attestation is the signed statement of what was scanned and found.
 	Attestation string
 	// ProviderRef is the provider's own identifier for the version, opaque to
@@ -66,6 +79,42 @@ type Branch struct {
 	ProviderRef string
 	// CreatedAt is when it was created.
 	CreatedAt time.Time
+	// New reports that this call created it, and did not find it there. Set it also
+	// beside an error, when the database exists. af down and af up --fresh delete a
+	// database only when this said so, and when Inventory lists it with the same
+	// CreatedAt, unless the provider keeps the owner itself.
+	New bool
+}
+
+// createWindow is how long after its record a branch may appear and still be the one
+// that record was written for. A create waits minutes, not hours.
+const createWindow = 15 * time.Minute
+
+// FromRecord reports whether a branch created at created can be the one a checkout
+// began when it wrote its record at recorded. Two runs of one pull request share an
+// environment identifier, so a branch that was there before the record, or that came
+// long after it, is another run's. A time that is not known proves nothing.
+func FromRecord(created, recorded time.Time) bool {
+	if created.IsZero() || recorded.IsZero() {
+		return false
+	}
+	// Two seconds for clocks that differ, and for a service that keeps whole seconds.
+	return !created.Before(recorded.Add(-2*time.Second)) && created.Before(recorded.Add(createWindow))
+}
+
+// NotAskedError wraps a failure of Branch from before the service was asked to make
+// anything, so that nobody later looks for a branch that was never requested.
+type NotAskedError struct{ Err error }
+
+func (e *NotAskedError) Error() string { return e.Err.Error() }
+func (e *NotAskedError) Unwrap() error { return e.Err }
+
+// LeftAloneError says that branches carrying the environment's identifier were found
+// and not removed, because nothing shows that this checkout made them.
+type LeftAloneError struct{ Names []string }
+
+func (e *LeftAloneError) Error() string {
+	return "left alone, because another run may be using it: " + strings.Join(e.Names, ", ")
 }
 
 // ConnMode selects which connection string to hand out.
@@ -122,6 +171,11 @@ type Caps struct {
 	// itself. The engine still runs its own verification scan afterwards,
 	// because a provider's masking is a claim and verification is a check.
 	ProviderMasking bool
+	// SharedAddress reports that the provider answers for many databases at
+	// one network address and picks one from what the client says, as Neon does
+	// from the server name in TLS. An environment's traffic then goes through
+	// only when it names the environment's own branch.
+	SharedAddress bool
 	// PooledEndpoints reports whether ConnPooled is available.
 	PooledEndpoints bool
 	// Subsetting reports whether the provider can start a refresh from an
@@ -202,6 +256,12 @@ type GoldenSpec struct {
 	// tables never calls it, and a caller that never receives one exempts no
 	// table.
 	Baseline func(fingerprints map[string]string)
+	// MayWrite, when set, says whether the database at this address may be
+	// written to at all. The answer is no when it may be production itself, and
+	// then the error holds ErrKeepDatabase. A provider asks through AskToWrite
+	// as soon as it knows the address of a candidate, before anything connects
+	// to it to change it.
+	MayWrite func(ctx context.Context, candidateURL secret.Value) error
 	// Mask applies the masking rules to a candidate, and is called by the
 	// provider once the candidate holds data.
 	//
@@ -214,6 +274,20 @@ type GoldenSpec struct {
 	// must call it and must not publish a version if it returns an error.
 	Verify func(ctx context.Context, candidateURL secret.Value) (string, error)
 }
+
+// AskToWrite asks MayWrite, and a spec without one has no objection.
+func (s GoldenSpec) AskToWrite(ctx context.Context, candidateURL secret.Value) error {
+	if s.MayWrite == nil {
+		return nil
+	}
+	return s.MayWrite(ctx, candidateURL)
+}
+
+// ErrKeepDatabase is in the error of MayWrite, Load, Mask or Verify when the
+// database that the provider made for a refresh may be production itself. A
+// provider removes what a failed refresh leaves behind, and it must not remove
+// this one.
+var ErrKeepDatabase = errors.New("provider: this database may be production itself, so it must not be removed")
 
 // Resource is one thing a provider created, as the leak detector sees it.
 type Resource struct {
@@ -255,6 +329,10 @@ type Database interface {
 	Capabilities() Caps
 
 	// RefreshGolden builds a new masked, verified golden version.
+	//
+	// It must ask spec.AskToWrite before it changes anything through the address
+	// of the new database, and it must not remove a database whose refresh ended
+	// with ErrKeepDatabase.
 	//
 	// It must call spec.Mask and then spec.Verify, and must not return a
 	// version whose Verified field is false. A provider that publishes an
@@ -351,7 +429,13 @@ type Config struct {
 // database, seeds it and masks it, so consecutive ones are milliseconds apart
 // at the very least, and two of THOSE not colliding is the guarantee this
 // needs.
+//
+// A copy made by a seed command has a label in place of a hash. A database
+// server and the MCP server both refuse some of its characters in a name.
 func NewGoldenVersionID(at time.Time, hash string) string {
+	if strings.Trim(hash, "0123456789abcdef") != "" {
+		hash = fmt.Sprintf("%x", sha256.Sum256([]byte(hash)))
+	}
 	if len(hash) > 8 {
 		hash = hash[:8]
 	}
@@ -361,6 +445,12 @@ func NewGoldenVersionID(at time.Time, hash string) string {
 	at = at.UTC()
 	return fmt.Sprintf("gv_%s%06d_%s", at.Format("20060102150405"), at.Nanosecond()/1000, hash)
 }
+
+var versionName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+// ValidVersion reports whether a golden version read from a database service
+// may be shown. Anyone with access to the service can edit it there.
+func ValidVersion(version string) bool { return versionName.MatchString(version) }
 
 // OwnerRecord identifies the owner of a branch.
 // It carries only hashes and opaque identifiers, never a path, user name, or raw host name.
@@ -418,6 +508,32 @@ type BranchInspector interface {
 	// Existing returns the branch for envID, its parsed owner, and whether an
 	// owner was present. It returns (zero, false, nil) when no branch exists.
 	Existing(ctx context.Context, envID string) (ExistingBranch, bool, error)
+}
+
+// BranchFinder is what a provider offers that can look for one database by its reference
+// alone. A listing goes by names, and a database that somebody renamed is still there.
+type BranchFinder interface {
+	// BranchByRef looks for the database that has b.ProviderRef. id is the ID of an earlier
+	// answer about it, or empty. There is false only when the account answered and has no
+	// such database. Whatever cannot be told is an error, and ErrUnsupported says that this
+	// provider has no way to look.
+	BranchByRef(ctx context.Context, b Branch, id string) (BranchState, error)
+}
+
+// BranchState is one database as its provider has it now.
+type BranchState struct {
+	There bool
+	// Name is what it is called now, where its databases have names of their own.
+	Name string
+	// Renamed says that this is not the name that Branch gave it for b.EnvID.
+	Renamed bool
+	// Main says that it is the main database of its project.
+	Main bool
+	// ID tells it from another one that gets the same reference later. It is empty for a
+	// provider that never uses a reference twice, or cannot tell.
+	ID string
+	// Account says in a few words where the provider looked, without a password.
+	Account string
 }
 
 // expectedOwnerKey is the unexported context key for the expected owner hash.

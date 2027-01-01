@@ -18,12 +18,14 @@ import (
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
+	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/proxyimage"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -53,6 +55,8 @@ type sidecarConfig struct {
 	Internal    []string          `json:"internal"`
 	EnvID       string            `json:"env_id"`
 	MockPacks   []string          `json:"mock_packs,omitempty"`
+	CodeNames   []string          `json:"code_names,omitempty"`
+	CodeValues  []string          `json:"code_values,omitempty"`
 	Credentials map[string]string `json:"credentials,omitempty"`
 	// Emulators mirrors the sidecar's own map of the same name. An emulate
 	// rule names an emulator and the sidecar looks the address up here, so a
@@ -114,6 +118,9 @@ func (r *Runtime) startProxy(
 		return "", err
 	}
 	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		if err := r.checkExisting(ctx, existing.Container); err != nil {
+			return "", err
+		}
 		if existing.Container.Config == nil || !dockerutil.IsOurs(existing.Container.Config.Labels) || existing.Container.Config.Labels[dockerutil.LabelEnv] != envID {
 			return "", aferrors.Coded(aferrors.AFRUN040, "detail", "the existing proxy does not belong to this environment")
 		}
@@ -184,9 +191,42 @@ func (r *Runtime) startProxy(
 		rules = len(egress.Rules)
 	}
 	progress(fmt.Sprintf(
-		"egress proxy ready with %d %s, everything else takes the default",
+		"gateway ready with %d %s, everything else takes the default",
 		rules, plural(rules, "rule", "rules")))
 	return selfIP, nil
+}
+
+// Authority reads back the certificate authority a running environment was given, and
+// nil when it has none. The sidecar's own file is the one place that holds the key.
+func (r *Runtime) Authority(ctx context.Context, envID string) (*envcert.Authority, error) {
+	found, err := r.cli.ContainerInspect(ctx, proxyName(envID), client.ContainerInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c := found.Container
+	if c.Config == nil || !dockerutil.IsOurs(c.Config.Labels) || c.Config.Labels[dockerutil.LabelEnv] != envID {
+		return nil, nil
+	}
+	file, err := r.cli.CopyFromContainer(ctx, c.ID, client.CopyFromContainerOptions{SourcePath: configPath})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Content.Close() }()
+	files := tar.NewReader(file.Content)
+	if _, err := files.Next(); err != nil {
+		return nil, err
+	}
+	var cfg sidecarConfig
+	if err := json.NewDecoder(files).Decode(&cfg); err != nil {
+		return nil, err
+	}
+	if cfg.CACert == "" {
+		return nil, nil
+	}
+	return &envcert.Authority{CertPEM: cfg.CACert, KeyPEM: secrets.New(cfg.CAKey)}, nil
 }
 
 func plural(n int, one, many string) string {
@@ -323,12 +363,10 @@ func (r *Runtime) ensureProxyImage(ctx context.Context, progress func(string)) e
 	return job.obtain(ctx)
 }
 
-// copyInto writes a file into a container that is not running yet.
+// copyInto writes a file into a sidecar.
 //
-// Used for the policy, so that one sidecar image serves every environment on
-// the machine and editing a rule rebuilds nothing. The container has to exist
-// and must not have started, which is why the create and start are separated
-// around this call.
+// The proxy gets its policy before it starts. The forwarder can get a
+// new port while it runs.
 func (r *Runtime) copyInto(ctx context.Context, id, path string, mode int64, body []byte) error {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
@@ -352,7 +390,7 @@ func (r *Runtime) copyInto(ctx context.Context, id, path string, mode int64, bod
 	})
 	if err != nil {
 		return aferrors.Wrap(err, aferrors.AFRUN040,
-			"detail", "writing the policy into the proxy: "+err.Error())
+			"detail", "writing "+path+" into the proxy: "+err.Error())
 	}
 	return nil
 }
@@ -364,6 +402,7 @@ func (r *Runtime) copyInto(ctx context.Context, id, path string, mode int64, bod
 // blocked" and not "did anything reach Stripe", and the second question is the
 // one somebody asks after an incident.
 type Decision struct {
+	Peer     string    `json:"peer,omitempty"`
 	Event    string    `json:"event"`
 	At       time.Time `json:"-"`
 	AtRaw    string    `json:"at"`
@@ -438,6 +477,12 @@ type Decision struct {
 	// live credential tripwire, and a refusal is auditable only if the
 	// requests that were ACCEPTED say which key they carried.
 	KeyID string `json:"key_id"`
+	// Browser marks a request of the test browser's rather than a service's. A
+	// check that judges the application by what it asked for has to leave these out.
+	Browser bool `json:"browser"`
+	// Credential is set for the browser under a sandbox rule: yes when the page
+	// carried a credential of its own, no, or unknown when the sidecar could not see.
+	Credential string `json:"credential"`
 }
 
 // Decisions reads the sidecar's decision log for an environment. A negative
@@ -447,11 +492,23 @@ type Decision struct {
 // needs a volume, a volume needs cleaning up, and a volume is one more thing
 // that can outlive the environment.
 func (r *Runtime) Decisions(ctx context.Context, envID string, limit int) ([]Decision, error) {
+	return r.decisions(ctx, envID, limit, nil)
+}
+
+// OwnDecisions is Decisions for a reader that sends them somewhere. It refuses
+// the log of another checkout's sidecar, which has the same name as this one's
+// when the two checkouts share a project and a branch.
+func (r *Runtime) OwnDecisions(ctx context.Context, envID string, limit int) ([]Decision, error) {
+	return r.decisions(ctx, envID, limit, r.owner)
+}
+
+func (r *Runtime) decisions(ctx context.Context, envID string, limit int, owner *dockerutil.Owner) ([]Decision, error) {
 	if limit == 0 {
 		limit = 200
 	}
 	id := proxyName(envID)
-	if _, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{}); err != nil {
+	insp, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
 		if cerrdefs.IsNotFound(err) {
 			if limit < 0 {
 				return nil, fmt.Errorf("egress sidecar is absent, so its decisions cannot be verified")
@@ -463,29 +520,115 @@ func (r *Runtime) Decisions(ctx context.Context, envID string, limit int) ([]Dec
 		}
 		return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
 	}
+	if owner != nil {
+		var labels map[string]string
+		if insp.Container.Config != nil {
+			labels = insp.Container.Config.Labels
+		}
+		if err := owner.Check(ctx, labels, "container "+id); err != nil {
+			return nil, err
+		}
+		// By its id from here on, so that it is the container that was checked.
+		id = insp.Container.ID
+	}
 
 	tail := "all"
 	if limit > 0 {
 		tail = strconv.Itoa(limit + 50)
 	}
+	const tooLong = "egress decision log exceeds the 64 MiB inspection limit"
+	read := r.sidecarLog
+	if limit < 0 {
+		read = r.wholeSidecarLog
+	}
+	body, err := read(ctx, id, tail, 64<<20, tooLong)
+	if err != nil {
+		return nil, err
+	}
+	return parseDecisions([]byte(body), limit)
+}
+
+// wholeSidecarLog is sidecarLog for a reader that judges by the whole log. It waits for
+// what the sidecar has written and Docker has not stored yet.
+func (r *Runtime) wholeSidecarLog(ctx context.Context, id, tail string, maxLog int64, tooLong string) (string, error) {
+	insp, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return "", aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+	}
+	read := func() (string, error) { return r.sidecarLog(ctx, id, tail, maxLog, tooLong) }
+	// A sidecar that has ended has nothing more on its way.
+	if state := insp.Container.State; state == nil || !state.Running {
+		return read()
+	}
+	status, _, err := r.sidecarStatus(ctx, id)
+	if err != nil {
+		return "", aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+	}
+	if status.Failed {
+		return "", fmt.Errorf("the network proxy could not write down everything this app copy tried to reach")
+	}
+	return writtenLog(ctx, r.clock, status.Sequence, read)
+}
+
+func (r *Runtime) sidecarLog(ctx context.Context, id, tail string, maxLog int64, tooLong string) (string, error) {
 	rc, err := r.cli.ContainerLogs(ctx, id, client.ContainerLogsOptions{
 		ShowStdout: true, ShowStderr: true, Tail: tail,
 	})
 	if err != nil {
-		return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+		return "", aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
 	}
 	defer func() { _ = rc.Close() }()
-
-	const maxLog = 64 << 20
 	body, err := io.ReadAll(io.LimitReader(rc, maxLog+1))
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+		return "", aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
 	}
-	if len(body) > maxLog {
-		return nil, fmt.Errorf("egress decision log exceeds the 64 MiB inspection limit")
+	if int64(len(body)) > maxLog {
+		return "", errors.New(tooLong)
 	}
+	return stripDockerLogFraming(string(body)), nil
+}
 
-	return parseDecisions(body, limit)
+// writtenLogPatience is how long writtenLog waits for a line that was written.
+const writtenLogPatience = 10 * time.Second
+
+// writtenLog reads a sidecar's log until it holds the line with the number written, the
+// last one the sidecar had printed when it was asked. Docker stores a line a moment after
+// it was printed, so the last thing an app tried could be missing without a word.
+func writtenLog(ctx context.Context, clk clock.Clock, written uint64, read func() (string, error)) (string, error) {
+	deadline := clk.Now().Add(writtenLogPatience)
+	for {
+		body, err := read()
+		if err != nil {
+			return "", err
+		}
+		last := lastWritten(body)
+		if last >= written {
+			return body, nil
+		}
+		if !clk.Now().Before(deadline) {
+			return "", fmt.Errorf("the network proxy of this app copy wrote %d lines and its log ends at line %d, so what the app tried to reach is not complete", written, last)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-clk.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// lastWritten is the number of the last whole line the sidecar numbered.
+func lastWritten(body string) uint64 {
+	for body != "" {
+		start := strings.LastIndexByte(strings.TrimRight(body, "\r\n"), '\n') + 1
+		var line struct {
+			Seq uint64 `json:"seq"`
+		}
+		if json.Unmarshal([]byte(body[start:]), &line) == nil && line.Seq > 0 {
+			return line.Seq
+		}
+		body = body[:start]
+	}
+	return 0
 }
 
 // parseDecisions reads a decision log the sidecar was found and read for. Its
@@ -562,9 +705,13 @@ func (m Message) Link() string {
 	return m.Links[0]
 }
 
-// Messages reads what the sidecar captured for an environment.
+// Messages reads what the sidecar captured for an environment. As in Decisions, a
+// negative limit asks for every message, and one that cannot be read is an error.
 func (r *Runtime) Messages(ctx context.Context, envID string, limit int) ([]Message, error) {
-	if limit <= 0 {
+	if limit < 0 {
+		return r.allMessages(ctx, envID)
+	}
+	if limit == 0 {
 		limit = 100
 	}
 	lines, _, err := r.sidecarLines(ctx, envID, strconv.Itoa(limit*4), messageLogLimit)
@@ -572,6 +719,35 @@ func (r *Runtime) Messages(ctx context.Context, envID string, limit int) ([]Mess
 		return nil, err
 	}
 	return parseMessages(lines, limit), nil
+}
+
+func (r *Runtime) allMessages(ctx context.Context, envID string) ([]Message, error) {
+	id := proxyName(envID)
+	if _, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{}); cerrdefs.IsNotFound(err) {
+		return nil, nil
+	}
+	body, err := r.wholeSidecarLog(ctx, id, "all", 64<<20, "the log of captured messages exceeds the 64 MiB inspection limit")
+	if err != nil {
+		return nil, err
+	}
+	out := []Message{}
+	for _, line := range sidecarLinesFrom([]byte(body)) {
+		var kind struct {
+			Event string `json:"event"`
+		}
+		if err := json.Unmarshal([]byte(line), &kind); err != nil {
+			return nil, fmt.Errorf("the log of captured messages contains incomplete JSON: %w", err)
+		}
+		if kind.Event != "message" {
+			continue
+		}
+		var m Message
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			return nil, fmt.Errorf("a captured message cannot be read: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, nil
 }
 
 // messageLogLimit bounds how much sidecar log one message read takes.
@@ -599,57 +775,117 @@ type Recording struct {
 	BodyOmitted bool   `json:"body_omitted"`
 }
 
+// recordingPatience is how long Recordings waits for the next recording that has
+// started. The sidecar cleans one at a time and gives each ten seconds.
+const recordingPatience = 30 * time.Second
+
 // Recordings reads the responses the sidecar kept for an environment, one per
 // host, method, path and status. It answers an empty, non-nil list when the
 // sidecar ran and kept none, and nil when there was no sidecar to read.
+//
+// An answer reaches the application before its copy is cleaned, so a recording
+// can still be on its way when the log is read. This waits for it.
 func (r *Runtime) Recordings(ctx context.Context, envID string) ([]Recording, error) {
-	lines, overflow, err := r.sidecarLines(ctx, envID, "all", recordingLogLimit)
-	if err != nil {
-		return nil, err
+	return allRecordings(ctx, r.clock, func() ([]string, error) {
+		lines, overflow, err := r.sidecarLines(ctx, envID, "all", recordingLogLimit)
+		if err == nil && overflow {
+			// A cut log ends in a half line, which would read as corruption, so the
+			// reason is said here rather than left to the parser.
+			err = fmt.Errorf("egress recording log exceeds the %d MiB inspection limit", recordingLogLimit>>20)
+		}
+		return lines, err
+	})
+}
+
+// allRecordings reads the log until every recording that started is in it. The
+// patience starts again with each one that arrives.
+func allRecordings(ctx context.Context, clk clock.Clock, read func() ([]string, error)) ([]Recording, error) {
+	last, deadline := -1, time.Time{}
+	for {
+		lines, err := read()
+		if err != nil {
+			return nil, err
+		}
+		recs, missing, err := parseRecordings(lines)
+		if err != nil || missing == 0 {
+			return recs, err
+		}
+		if now := clk.Now(); len(recs) != last {
+			last, deadline = len(recs), now.Add(recordingPatience)
+		} else if !now.Before(deadline) {
+			return nil, unfinishedRecordings(missing)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-clk.After(100 * time.Millisecond):
+		}
 	}
-	if overflow {
-		// A cut log ends in a half line, which would read as corruption, so the
-		// reason is said here rather than left to the parser.
-		return nil, fmt.Errorf("egress recording log exceeds the %d MiB inspection limit", recordingLogLimit>>20)
+}
+
+// unfinishedRecordings is the refusal to hand over a list that lacks something.
+func unfinishedRecordings(missing int) error {
+	what := "1 recorded response was"
+	if missing != 1 {
+		what = fmt.Sprintf("%d recorded responses were", missing)
 	}
-	return parseRecordings(lines)
+	return fmt.Errorf("%s never finished in the network proxy of this app copy, so the list is not complete; "+
+		"send the request again after af down and af up", what)
 }
 
 // ParseRecordings reads recording lines from a sidecar log, the same way
 // Recordings does, for a caller that already holds the log.
 func ParseRecordings(body []byte) ([]Recording, error) {
-	return parseRecordings(sidecarLinesFrom(body))
+	recs, missing, err := parseRecordings(sidecarLinesFrom(body))
+	if err == nil && missing > 0 {
+		return nil, unfinishedRecordings(missing)
+	}
+	return recs, err
 }
 
 // parseRecordings keeps the recording events and ignores every other kind of
 // line. A malformed line is an error rather than a skipped one, for the reason
 // parseDecisions gives: a recording that was silently lost is a fixture that
-// quietly answers less than the service did.
-func parseRecordings(lines []string) ([]Recording, error) {
+// quietly answers less than the service did. missing counts the recordings that
+// were announced and are not there; an older sidecar announces none.
+func parseRecordings(lines []string) (recs []Recording, missing int, err error) {
 	if lines == nil {
-		return nil, nil
+		return nil, 0, nil
 	}
 	out := []Recording{}
+	// Counted per number, because a sidecar that was restarted begins again at one
+	// in the same log.
+	pending := map[uint64]int{}
 	for _, line := range lines {
 		// The event is read first, so that a decision or a message that shares
 		// a field name with a recording with another type is never decoded as
 		// one.
 		var kind struct {
-			Event string `json:"event"`
+			Event  string `json:"event"`
+			Number uint64 `json:"number"`
 		}
 		if err := json.Unmarshal([]byte(line), &kind); err != nil {
-			return nil, fmt.Errorf("sidecar recording log contains incomplete JSON: %w", err)
+			return nil, 0, fmt.Errorf("sidecar recording log contains incomplete JSON: %w", err)
+		}
+		if kind.Event == "recording_started" {
+			pending[kind.Number]++
+			missing++
+			continue
 		}
 		if kind.Event != "recording" {
 			continue
 		}
 		var rec Recording
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			return nil, fmt.Errorf("sidecar recording log contains incomplete JSON: %w", err)
+			return nil, 0, fmt.Errorf("sidecar recording log contains incomplete JSON: %w", err)
+		}
+		if pending[kind.Number] > 0 {
+			pending[kind.Number]--
+			missing--
 		}
 		out = append(out, rec)
 	}
-	return out, nil
+	return out, missing, nil
 }
 
 // parseMessages keeps the two answers apart that its readers depend on: nil
@@ -951,6 +1187,7 @@ func proxyConfig(
 		cfg.CACert, cfg.CAKey = ca.CertPEM, ca.KeyPEM.Reveal()
 	}
 	cfg.MockPacks = spec.MockPacks
+	cfg.CodeNames, cfg.CodeValues = spec.CodeNames, spec.CodeValues
 	if len(spec.SandboxCredentials) > 0 {
 		cfg.Credentials = make(map[string]string, len(spec.SandboxCredentials))
 		for name, value := range spec.SandboxCredentials {

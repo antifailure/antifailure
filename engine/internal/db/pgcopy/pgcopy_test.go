@@ -3,6 +3,7 @@ package pgcopy
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +89,7 @@ func TestAPlainCopyStillSendsExactlyTheFlagsItAlwaysDid(t *testing.T) {
 		"--format=custom",
 		"--no-owner", "--no-privileges", "--no-acl",
 		"--quote-all-identifiers",
+		"--no-subscriptions",
 	}, dumpArgs(CopyOptions{}))
 }
 
@@ -126,7 +128,15 @@ func TestARestoreAlwaysExitsOnError(t *testing.T) {
 	// lands the rows and silently omits the constraint. This flag is the only
 	// thing standing between that and a published golden whose referential
 	// integrity is not there.
-	require.Contains(t, restoreArgs(), "--exit-on-error")
+	//
+	// The server cannot be asked here. One that is known to be too old for a setting
+	// pg_restore sends goes without the flag: see restoreErrors.
+	ctx, _, target := noDatabase(t)
+	fakeTools(t, "", "#!/bin/sh\necho 'pg_restore (PostgreSQL) 17.12'\n")
+	path, major, err := toolFor("pg_restore", 17)
+	require.NoError(t, err)
+	require.Equal(t, 17, major)
+	require.Contains(t, restoreCommand(ctx, path, target).Args, "--exit-on-error")
 }
 
 // The rest of this file needs a real Postgres, because what is being checked is
@@ -172,7 +182,15 @@ func TestCopyingPlatformTablesASourceDoesNotHaveIsNotAnError(t *testing.T) {
 	// production database is. A Supabase provider whose refresh only works when
 	// production is also Supabase would fail on the first run for anybody
 	// moving onto the platform.
-	conn := testDatabaseURL(t)
+	//
+	// A database of its own, because "does not have" is the whole premise. The
+	// shared one has an auth.users in it whenever another suite's Supabase
+	// fixture got there first, and copying that table onto itself is a
+	// duplicate key. The name is a new one on every run, so that a run cut
+	// short before its cleanup, or another checkout testing against the same
+	// server, does not find it taken.
+	conn := scratchDatabase(t, testDatabaseURL(t),
+		"pgcopy_no_platform_tables_"+strconv.FormatInt(time.Now().UnixNano(), 10))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 

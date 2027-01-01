@@ -66,6 +66,10 @@ import {
   VERDICT_VALUES,
   type IncomingEvent,
 } from './ingest.ts'
+import { anotherRepository } from './runwriter.ts'
+import {
+  baseFor, checkRunRowFor, comparisonOf, decodeChecks, decodeLooked, projectOf,
+} from './checkhistory.ts'
 import { GitHubError, type GitHubClient } from './auth/github.ts'
 import { claimRun, heartbeat, resolveOverdueRuns } from './workloads/store.ts'
 import {
@@ -85,6 +89,7 @@ import {
   EmailSignInError,
   type EmailSignInConfig,
 } from './auth/email.ts'
+import { openOrganization, organizationsFor } from './auth/organization.ts'
 import {
   CSRF_HEADER,
   SESSION_COOKIE,
@@ -198,6 +203,7 @@ import { trimTrailingSlashes } from './trailingslash.ts'
 import {
   HOSTED_ACCESS_MESSAGE,
   hasHostedAccess,
+  refusedFor,
   type HostedRequiredPlan,
 } from './hosted.ts'
 
@@ -217,6 +223,8 @@ export interface ServerOptions {
   clock?: Clock
   /** Set false only for local HTTP development. The cookie is Secure otherwise. */
   secureCookies?: boolean
+  /** How many times the declared limits a test environment allows. See rateLimitFactorFrom. */
+  rateLimitFactor?: number
   /** How many proxies every request passes through before it reaches this
    *  process, and so how many X-Forwarded-For entries were written by something
    *  trusted, counted from the end. One is the ingress alone. See
@@ -764,7 +772,8 @@ export function createServer(options: ServerOptions) {
     const signature = `${limit.key}:${limit.rate}:${limit.burst}`
     let limiter = buckets.get(signature)
     if (!limiter) {
-      limiter = new RateLimiter(clock, { rate: limit.rate, burst: limit.burst })
+      const times = options.rateLimitFactor ?? 1
+      limiter = new RateLimiter(clock, { rate: limit.rate * times, burst: limit.burst * times })
       buckets.set(signature, limiter)
     }
     return limiter
@@ -1122,10 +1131,12 @@ export function createServer(options: ServerOptions) {
   // Routes another edition registered
   //
   // Mounted here, after the rate limiter and the headers and before anything
-  // that authenticates, because an extension route is by definition one that
-  // has its own idea of who the caller is: a single sign-on assertion arrives
-  // with no cookie, and a provisioning request arrives with a bearer token this
-  // server knows nothing about.
+  // that authenticates, because some of them have their own idea of who the
+  // caller is: a single sign-on assertion arrives with no cookie, and a
+  // provisioning request arrives with a bearer token this server knows nothing
+  // about. Those name no permission. A route that names one is for somebody
+  // signed in, and the session, the permission and the hosted plan are checked
+  // here, so a page added later cannot forget one of them.
   //
   // What they do NOT get is a way around the two middlewares above. The limiter
   // has already run and found their declared limit through limitFor, and the
@@ -1133,7 +1144,28 @@ export function createServer(options: ServerOptions) {
   // these. An extension that wanted to serve HTML would find the content
   // security policy in its way, which is correct: nothing here renders.
   for (const route of extensionRoutes()) {
-    app.on(route.method, route.path, (c) => route.handler(c))
+    if (route.permission === null) {
+      app.on(route.method, route.path, (c) => route.handler(c))
+      continue
+    }
+    const { permission, handler } = route
+    app.on(route.method, route.path, async (c) => {
+      c.header('Cache-Control', 'private, no-store')
+      const refuse = (status: 401 | 402 | 403, error: string) => c.json({ error, detail: error }, status)
+      const cookie = c.req.header('cookie')
+      const session = await sessionFrom(cookie)
+      if (!session) return refuse(401, 'Sign in first.')
+      const { sessionId, userId, label, orgId, role, plan } = session
+      if (!orgId || !role) return refuse(403, 'Choose an organization first.')
+      if (c.req.method !== 'GET' &&
+          !csrfMatches(readCookie(cookie, SESSION_COOKIE) ?? '', c.req.header(CSRF_HEADER))) {
+        return refuse(403, `This request needs the ${CSRF_HEADER} header from GET /auth/session.`)
+      }
+      const refused = await refusedFor({ orgId, userId, role, permission }, plan, hostedRequiredPlan)
+      if (refused === 'plan') return refuse(402, HOSTED_ACCESS_MESSAGE)
+      if (refused) return refuse(403, `This needs the ${permission} permission, which your role does not have.`)
+      return handler(c, { sessionId, userId, label, orgId, role, plan })
+    })
   }
 
   // -------------------------------------------------------------------------
@@ -1182,7 +1214,7 @@ export function createServer(options: ServerOptions) {
       error: refusal.message,
       title: 'You have not been invited yet',
       body: [
-        'This control plane is invitation only, and the GitHub account you just signed in ' +
+        'This installation is invitation only, and the GitHub account you just signed in ' +
           'with is not on the list of accounts it admits.',
         refusal.authorizationRevoked
           ? 'Nothing was created here, and the authorization you granted on GitHub a moment ' +
@@ -1255,7 +1287,7 @@ export function createServer(options: ServerOptions) {
         error:
           'This installation is not open for sign-ups. Ask an owner to add your GitHub ' +
           'account to the allowlist.',
-        title: 'This control plane is not open for sign-ups',
+        title: 'This installation is not open for sign-ups',
         body: [
           'Sign-in is closed on this installation. No GitHub account can sign in while it ' +
             'stays that way, so you have not been sent to GitHub and nothing has been asked ' +
@@ -1272,7 +1304,12 @@ export function createServer(options: ServerOptions) {
       options.github,
       c.req.query('redirect_to'),
     )
-    return c.redirect(url, 302)
+    // GitHub signs in whoever its own cookie names. Somebody who came here to
+    // use another account gets GitHub's picker instead of the same one again.
+    if (c.req.query('account') !== 'choose') return c.redirect(url, 302)
+    const picker = new URL(url)
+    picker.searchParams.set('prompt', 'select_account')
+    return c.redirect(picker.toString(), 302)
   })
 
   app.get('/auth/github/callback', async (c) => {
@@ -1313,6 +1350,7 @@ export function createServer(options: ServerOptions) {
       const issued = await issueSession(options.pool, clock, {
         userId: result.userId,
         orgId: decision.orgId,
+        method: 'github',
         ip: clientAddress(c.req.header('x-forwarded-for'), trustedProxyHops),
         userAgent: c.req.header('user-agent') ?? undefined,
         replacing: existing ?? undefined,
@@ -1517,6 +1555,27 @@ export function createServer(options: ServerOptions) {
   // that fails on press.
   const signInMethods = ['github', ...(options.emailSignIn ? ['email'] : [])]
 
+  app.post('/auth/organization', async (c) => {
+    c.header('cache-control', 'no-store')
+    const token = readCookie(c.req.header('cookie'), SESSION_COOKIE)
+    if (!token) return c.json({ error: 'Sign in first.' }, 401)
+    const session = await resolveSession(options.pool, clock, token)
+    if (!session) return c.json({ error: 'Sign in first.' }, 401)
+    if (!csrfMatches(token, c.req.header(CSRF_HEADER))) {
+      return refuseCrossSite(c, {
+        gate: 'customer-csrf',
+        why: tokenWhy(c.req.header(CSRF_HEADER)),
+        message: `This request needs the ${CSRF_HEADER} header from GET /auth/session.`,
+      })
+    }
+    const body = await c.req.json<{ orgId?: unknown }>().catch(() => null)
+    const result = await openOrganization(options.pool, clock, session, body?.orgId)
+    if ('error' in result) return c.json({ error: result.error }, result.status)
+    const { issued } = result
+    c.header('set-cookie', sessionCookie(issued.token, issued.expiresAt, secure))
+    return c.json({ orgId: result.orgId, csrfToken: issued.csrfToken })
+  })
+
   app.get('/auth/session', async (c) => {
     // Identity, membership, role and revocation are all read live here. A
     // cached response can restore a permission that was removed or hide one
@@ -1543,6 +1602,7 @@ export function createServer(options: ServerOptions) {
       label: session.label,
       orgId: session.orgId,
       orgSlug: session.orgSlug,
+      organizations: await organizationsFor(options.pool, session),
       role: session.role,
       plan: session.plan,
       // Whether THIS organization is the one operating this installation.
@@ -1664,6 +1724,7 @@ export function createServer(options: ServerOptions) {
         const issued = await issueSession(options.pool, clock, {
           userId: result.userId,
           orgId: decision.orgId,
+          method: 'email_link',
           ip: clientAddress(c.req.header('x-forwarded-for'), trustedProxyHops),
           userAgent: c.req.header('user-agent') ?? undefined,
           replacing: existing ?? undefined,
@@ -1935,7 +1996,7 @@ export function createServer(options: ServerOptions) {
     } catch {
       return c.json({ error: 'The body is not JSON.' }, 400)
     }
-    const token = String(body.token ?? '')
+    const token = typeof body?.token === 'string' ? body.token : ''
     if (!token) return c.json({ error: 'That link is missing its token.' }, 400)
 
     try {
@@ -1943,7 +2004,15 @@ export function createServer(options: ServerOptions) {
         token,
         userId: session.userId,
       })
-      return c.json(accepted)
+      // Joining stands even when this sign-in cannot open the organization.
+      c.header('cache-control', 'no-store')
+      const result = await openOrganization(options.pool, clock, session, accepted.orgId)
+      if ('error' in result) {
+        return c.json({ ...accepted, opened: false, message: result.error })
+      }
+      const { issued } = result
+      c.header('set-cookie', sessionCookie(issued.token, issued.expiresAt, secure))
+      return c.json({ ...accepted, opened: true, csrfToken: issued.csrfToken })
     } catch (err) {
       if (err instanceof InvitationError) return c.json({ error: err.message }, 400)
       throw err
@@ -2010,6 +2079,7 @@ export function createServer(options: ServerOptions) {
     hostedRequiredPlan,
     ...options.artifactLimits,
     orgQuotaBytes: artifactQuotaBytes,
+    consoleBase: options.appBaseUrl ?? null,
   })
 
   app.options('/v1/leads', (c) => {
@@ -2696,9 +2766,9 @@ export function createServer(options: ServerOptions) {
   // have trusted it.
   //
   // It answers 2xx for anything it has decided about, including deliveries it
-  // does not act on. GitHub retries a 5xx, so answering 500 to an event this
-  // control plane will never handle produces a retry storm against an endpoint
-  // that will refuse it identically every time.
+  // does not act on. A 500 says that this control plane failed, and
+  // whoever reads GitHub's log and asks for the event again would get the same
+  // refusal every time.
 
   app.post('/webhooks/github', async (c) => {
     const secret = options.githubWebhookSecret ?? null
@@ -2768,11 +2838,11 @@ export function createServer(options: ServerOptions) {
       // empty one is refused rather than silently matching nothing. A payload
       // that names no account at all is not one the lifecycle can act on, so it
       // falls through to the installation handler, which answers rather than
-      // throwing. Without this a malformed payload would be a 500, and a 500 is
-      // a delivery GitHub retries into the same 500 forever.
+      // throwing. Without this a malformed payload would be a 500, and the same
+      // 500 however often it is sent again.
       const outcome =
         lifecycle && login
-          ? await handleLifecycleDelivery(lifecycle, login, event, payload)
+          ? await handleLifecycleDelivery(lifecycle, login, event, payload, claim.late)
           : {
               handled: false,
               detail: lifecycle ? 'the payload names no account' : 'no GitHub App is configured',
@@ -2796,6 +2866,8 @@ export function createServer(options: ServerOptions) {
             github: options.github,
             analytics,
             forgetTokens: options.forgetInstallationToken,
+            late: claim.late,
+            api: options.githubApi,
           })
 
       const detail = outcome.handled ? outcome.detail : (installation?.detail ?? outcome.detail)
@@ -2815,14 +2887,15 @@ export function createServer(options: ServerOptions) {
         200,
       )
     } catch (err) {
-      // A real failure on our side. 500 is right here and the retry is wanted:
-      // a database that was briefly unreachable should not lose an
-      // installation event, because nothing else will ever tell us about it.
+      // A real failure on our side. GitHub writes a 500 into its delivery log and
+      // does not send the event again by itself. github/redeliver.ts reads that
+      // log and asks for it, so a database that was briefly unreachable does not
+      // lose an installation nothing else would report.
       //
       // The claim goes back first. A claim that survived a failure would be
       // read as "handled" by the retry, so one transient error would turn into
       // a delivery refused forever while looking successful.
-      await releaseDelivery(options.pool, {
+      await releaseDelivery(options.pool, clock, {
         deliveryId, login, heldSince: claim.heldSince,
       }).catch(() => {})
       // Thrown on, to app.onError, which every other failure on this server
@@ -2962,7 +3035,7 @@ export function createServer(options: ServerOptions) {
 
     const owner = identity.repository.split('/')[0] ?? ''
     const issued = await issueWorkflowEngineToken(lifecycle, owner, {
-      repository: identity.repository,
+      ...identity,
       workflowRunId: identity.runId,
     })
     if ('refused' in issued) {
@@ -3197,6 +3270,58 @@ export function createServer(options: ServerOptions) {
     return c.json(rows[0])
   })
 
+  // Which problems of a run the base branch already has. The engine asks before
+  // it writes the report, with the same list it is about to record, so the
+  // report and the console are answered by the same function. It writes nothing.
+  app.post('/v1/checks/compare', async (c) => {
+    const engine = await engineFrom(c.req.header('authorization'))
+    if (!engine) return c.json({ error: 'This token is not valid.' }, 401)
+    if (!hasHostedAccess(engine.plan, hostedRequiredPlan)) {
+      return c.json({ error: HOSTED_ACCESS_MESSAGE }, 402)
+    }
+    let body: Record<string, unknown>
+    try {
+      body = ((await c.req.json()) ?? {}) as Record<string, unknown>
+    } catch {
+      return c.json({ error: 'The body is not JSON.' }, 400)
+    }
+    const { repository, branch } = body
+    if (typeof repository !== 'string' || typeof branch !== 'string' || branch === '') {
+      return c.json({ error: 'The body needs a repository and a branch.' }, 400)
+    }
+    // The answer is made of another run's checks, so a job is told about its own
+    // repository only, as it may only report on that one.
+    if (anotherRepository(engine, repository)) {
+      return c.json({ error: `This token was given to a job in ${engine.workflow!.repository}, and it can ask about that repository only.` }, 403)
+    }
+    const { checks, dropped } = decodeChecks(body.checks)
+    const answer = await options.pool.withTenant({ orgId: engine.orgId }, async (db) => {
+      const [repo] = await db.execute<{ id: string }>(rawSql`
+        SELECT id FROM repositories WHERE org_id = ${engine.orgId} AND full_name = ${repository}`)
+      if (!repo) return null
+      const pullRequest = Number.isInteger(body.pull_request) ? (body.pull_request as number) : null
+      const base = await baseFor(db, repo.id, {
+        id: typeof body.run_id === 'string' ? checkRunRowFor(engine.orgId, repo.id, body.run_id) : null,
+        project: projectOf(body),
+        branch,
+        baseBranch: typeof body.base_branch === 'string' && body.base_branch !== '' ? body.base_branch : null,
+        pullRequest,
+        before: clock.now().toISOString(),
+      })
+      return comparisonOf({
+        id: '', branch, commit: null, pullRequest, trigger: null, ofBranch: false, ofPullRequest: false,
+        state: body.state === 'complete' ? 'complete' : 'incomplete',
+        reason: null, truncated: body.truncated === true || dropped > 0,
+        looked: new Set(decodeLooked(body.looked)),
+        startedAt: clock.now().toISOString(), finishedAt: null, listed: null,
+        checks: new Map(checks.map((check) => [check.key, check])),
+      }, base)
+    })
+    // The same answer for a repository nobody has reported yet and for one that
+    // belongs to somebody else.
+    return c.json(answer ?? { base: null, relations: {}, fixed: [], quiet: [], decided: {} })
+  })
+
   // -------------------------------------------------------------------------
   // The site beacon
   //
@@ -3413,7 +3538,7 @@ export function createServer(options: ServerOptions) {
     if (!engine) return c.json({ error: 'This token is not valid.' }, 401)
     const runId = c.req.param('runId')
     const beat = await options.pool.withTenant({ orgId: engine.orgId }, (db) =>
-      heartbeat(db, { runId, holder: engine.tokenId, now: clock.now() }),
+      heartbeat(db, { runId, holder: engine.tokenId, engine, now: clock.now() }),
     )
     if (!beat.held) {
       // Named rather than answered with a bare 404. An engine that has lost its
@@ -3718,6 +3843,7 @@ export function createServer(options: ServerOptions) {
           // misconfigured.
           mailer: options.emailSignIn?.mailer ?? null,
           productName: options.emailSignIn?.productName ?? 'Antifailure',
+          keyring: options.keyring ?? null,
           analytics,
           analyticsOperatorOrgSlug: options.analyticsOperatorOrgSlug ?? null,
           hostedRequiredPlan,
@@ -3956,6 +4082,7 @@ export {
   type SignInPolicy,
   type Extension,
   type ExtensionRoute,
+  type RouteCaller,
   type ExtensionMethod,
 } from './extensions.ts'
 
@@ -3967,7 +4094,9 @@ export {
   IDLE_TIMEOUT_MS,
   ABSOLUTE_LIFETIME_MS,
   hashToken,
+  insertSession,
   issueSession,
+  newToken,
   resolveSession,
   revokeSession,
   sessionCookie,

@@ -203,7 +203,8 @@ func Capture(ctx context.Context, conn Conn, opts DatabaseOptions) (*Snapshot, e
 // Child partitions are left out because selecting from the partitioned parent
 // already returns their rows, and listing both would report every partitioned
 // row twice. Views are left out because they are derived: a view that differs
-// does so because its tables differ, and the tables are already here.
+// does so because its tables differ, and the tables are already here. The receipt
+// of a copy's own login is left out because it differs in every copy by design.
 func listTables(ctx context.Context, tx pgx.Tx) ([]Table, error) {
 	const q = `
 SELECT n.nspname, c.relname, c.reltuples::bigint
@@ -214,6 +215,7 @@ WHERE c.relkind IN ('r', 'p')
   AND n.nspname NOT IN ('pg_catalog', 'information_schema')
   AND n.nspname NOT LIKE 'pg\_toast%'
   AND n.nspname NOT LIKE 'pg\_temp%'
+  AND NOT (n.nspname = '_antifailure' AND c.relname = 'copy_login')
 ORDER BY n.nspname, c.relname`
 	rows, err := tx.Query(ctx, q)
 	if err != nil {
@@ -493,8 +495,8 @@ func compareSnapshots(
 			continue
 		}
 
-		if diff := columnDifference(b.Columns, c.Columns); diff != "" {
-			f := newFinding(KindColumns, Major, name, "")
+		if diff, severity := columnDifference(b.Columns, c.Columns); diff != "" {
+			f := newFinding(KindColumns, severity, name, "")
 			f.Baseline, f.Candidate = joinColumns(b.Columns), joinColumns(c.Columns)
 			f.Detail = diff
 			findings = append(findings, f)
@@ -532,13 +534,16 @@ func joinColumns(cols []Column) string {
 	return strings.Join(parts, ", ")
 }
 
-// columnDifference describes how two column lists differ, or returns empty.
+// columnDifference describes how two column lists differ, or returns empty, and
+// says how much it matters. A dropped or retyped column is major. A table that
+// only gained columns is minor, as a new table, a new row and a new field are:
+// everything the old version could read is still there.
 //
 // Compared on name and type together, so a column retyped in place is a
 // difference. A reordering is not: the order of columns in a table is not
 // something an application can observe, and reporting it would fire on every
 // migration that drops and re-adds a column.
-func columnDifference(base, cand []Column) string {
+func columnDifference(base, cand []Column) (string, Severity) {
 	index := func(cols []Column) map[string]string {
 		out := map[string]string{}
 		for _, c := range cols {
@@ -575,9 +580,13 @@ func columnDifference(base, cand []Column) string {
 		parts = append(parts, "retypes "+strings.Join(retyped, ", "))
 	}
 	if len(parts) == 0 {
-		return ""
+		return "", Minor
 	}
-	return "the candidate " + strings.Join(parts, " and ")
+	severity := Major
+	if len(removed)+len(retyped) == 0 {
+		severity = Minor
+	}
+	return "the candidate " + strings.Join(parts, " and "), severity
 }
 
 // compareRows diffs one table's contents.

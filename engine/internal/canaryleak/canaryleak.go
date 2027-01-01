@@ -106,14 +106,14 @@ func (family) Keys() []security.KeySpec {
 		{
 			Key:     KeySecret,
 			Default: report.LevelFail,
-			Title:   "A secret reached a response the run rendered against the twin.",
+			Title:   "A secret showed up in a response from the app copy.",
 			Docs:    "concepts/security",
 			Exit:    security.ExitFor(KeySecret),
 		},
 		{
 			Key:     KeyPII,
 			Default: report.LevelWarn,
-			Title:   "Personal data reached a response the run rendered against the twin.",
+			Title:   "Personal data showed up in a response from the app copy.",
 			Docs:    "concepts/security",
 			Exit:    security.ExitFor(KeyPII),
 		},
@@ -287,7 +287,7 @@ func streamOf(what string, i int, text string, by []security.Reader) stream {
 
 func titleFor(key report.PolicyKey) string {
 	if key == KeySecret {
-		return "A secret reached a response the run rendered against the twin."
+		return "A secret showed up in a response from the app copy."
 	}
-	return "Personal data reached a response the run rendered against the twin."
+	return "Personal data showed up in a response from the app copy."
 }

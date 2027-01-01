@@ -274,36 +274,31 @@ export const ADMIN_PERMISSION_DESCRIPTIONS: Record<AdminPermission, string> = {
     'Produce a file describing what is held about a named person. A document about an ' +
     'individual that leaves the system.',
   'admin.infra.read':
-    'See system health, every environment running on this installation, the teardown ledger, ' +
-    'and the egress rules across every organization.',
+    'See system health, every app copy running on this installation, the cleanup requests, ' + 'and the outside call rules across every organization.',
   'admin.infra.teardown':
-    'Ask for environments to be torn down. This records a request; the runtime confirms it.',
+    'Ask for app copies to be deleted. This records a request, and the machine that runs the copy confirms it.',
   'admin.emergency.read':
     'See whether maintenance mode, new sign-ups, or new runs are paused, and why.',
   'admin.emergency.engage':
     'Pause or resume the whole installation: maintenance mode, new sign-ups, and new runs.',
   'admin.repos.read':
-    'See every repository connected to this installation, its pull requests, and the check ' +
-    'generations behind them.',
+    'See every repository connected to this installation, its pull requests, and the ' + 'checks behind them.',
   'admin.keys.read':
     'See every credential that can act as a customer: its name, its prefix, what created it and ' +
     'when it was last used. Never its value, which is stored only as a hash.',
   'admin.keys.revoke':
-    'Stop a credential working, and revoke a GitHub OIDC repository binding along with every ' +
-    'token it has minted.',
+    'Stop a credential working, and stop a repository from signing in through GitHub, along with every ' + 'token it was given.',
   'admin.webhooks.read':
     'See the GitHub App installations and the deliveries that arrived from GitHub and Stripe, ' +
     'including the ones that were never handled.',
   'admin.mcp.read':
     'See hosted MCP clients, credential status, organizations, approving users and last authentication times.',
   'admin.product.read':
-    'See every production twin on the installation, the agent runs, load runs and pull request ' +
-    'checks against them, and the branches holding them open.',
+    'See every app copy on the installation, the agent runs, load runs and pull request ' + 'checks against them, and the branches they belong to.',
   'admin.product.data.read':
-    'See a customer\'s golden data versions and the masking rules applied to them, including ' +
-    'which columns a scan flagged and nobody has confirmed.',
+    'See a customer\'s database copies, whether each passed its scan for personal data, and the ' + 'masking rules the customer keeps on this site.',
   'admin.logs.read':
-    'See failing runs grouped by failure code across every organization, which workflows are ' +
+    'See failing runs grouped by failure code across every organization, which tasks are ' +
     'failing, and the event stream by type, timing and shape. Event payloads are never returned.',
   'admin.email.read':
     'See whether this installation can send email at all, and every sign-in link it has issued ' +
@@ -325,7 +320,7 @@ export const ADMIN_PERMISSION_DESCRIPTIONS: Record<AdminPermission, string> = {
     'incident.',
   'admin.tenants.read': 'See every organization, its plan, its usage and its members.',
   'admin.tenants.suspend':
-    'Stop an organization creating new work, and let it start again. Running environments are untouched.',
+    'Stop an organization creating new work, and let it start again. Running app copies are untouched.',
   'admin.tenants.plan': "Change an organization's plan, which is what its quotas are derived from.",
   'admin.users.read': 'See any account on the platform and which organizations it belongs to.',
   'admin.users.write': 'Suspend and restore an account.',

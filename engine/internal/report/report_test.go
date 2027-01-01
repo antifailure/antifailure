@@ -57,7 +57,7 @@ func TestMarkdown_FailuresComeFirst(t *testing.T) {
 
 	require.Less(t, strings.Index(body, "`broken`"), strings.Index(body, "`blocked-one`"))
 	require.Less(t, strings.Index(body, "`blocked-one`"), strings.Index(body, "`passing`"))
-	require.Contains(t, body, "1 workflow failed.")
+	require.Contains(t, body, "1 task failed.")
 }
 
 func TestMarkdown_ABlockedRunSaysItDoesNotCount(t *testing.T) {
@@ -80,7 +80,7 @@ func TestMarkdown_AFailuresStepsAreAboveTheFoldAndAPassHasNone(t *testing.T) {
 
 	above, _, folded := strings.Cut(body, "<details>")
 	require.True(t, folded)
-	require.Contains(t, above, "**Workflow `broken` failed.**")
+	require.Contains(t, above, "**Task `broken` failed.**")
 	require.Contains(t, above, "1. open /\n2. press Buy\n")
 	require.Contains(t, above, "/tmp/broken.trace.zip")
 	require.NotContains(t, body, "do a thing", "a passing workflow needs no reproduction steps")
@@ -149,7 +149,7 @@ func TestMarkdown_ReportsUnverifiedMasking(t *testing.T) {
 		Clean: false, Findings: []string{"public.customers.email holds email."},
 	}
 	body := r.Markdown()
-	require.Contains(t, body, "**Masking did not verify.**")
+	require.Contains(t, body, "**The app copy's database did not pass the scan.**")
 	require.Contains(t, body, "customers.email")
 }
 
@@ -202,7 +202,7 @@ func TestMarkdown_ReportsVerifiedMasking(t *testing.T) {
 	r := run(report.Workflow{Name: "sign in", Verdict: "pass"})
 	r.Verification = &report.Verification{Clean: true, Columns: 84, RowsSampled: 2620}
 	md := r.Markdown()
-	require.Contains(t, md, "Masking verified")
+	require.Contains(t, md, "The app copy's database passed the scan")
 	require.Contains(t, md, "84 columns")
 	require.Contains(t, md, "2620 rows")
 }
@@ -262,17 +262,17 @@ func TestACleanRunOfWorkflowsWithBrokenDataDoesNotReadAsAPass(t *testing.T) {
 
 	require.Equal(t, "fail", run.Verdict(),
 		"a violated invariant fails the run even when every workflow passed")
-	require.Equal(t, "Every workflow passed and 1 invariant did not hold.", run.Headline())
+	require.Equal(t, "Every task passed and 1 data rule did not hold.", run.Headline())
 
 	md := run.Markdown()
-	require.Contains(t, md, "**Invariant `no-orphan-orders` does not hold.**")
+	require.Contains(t, md, "**Data rule `no-orphan-orders` does not hold.**")
 	require.Contains(t, md, "Every order belongs to a user that exists.")
 	// The rows are the diagnosis, so they are in the comment rather than
 	// behind an instruction to go and run the query.
 	require.Contains(t, md, "| order_id | user_id |")
 	require.Contains(t, md, "| 900 | 4242 |")
 	require.Contains(t, md, "| 901 | 4243 |")
-	require.NotContains(t, md, "All 2 workflows passed")
+	require.NotContains(t, md, "All 2 tasks passed")
 }
 
 func TestAnInvariantThatHeldCostsTheReaderOneLine(t *testing.T) {
@@ -281,8 +281,8 @@ func TestAnInvariantThatHeldCostsTheReaderOneLine(t *testing.T) {
 		Invariants: []report.Invariant{{Name: "no-orphan-orders", Held: true}},
 	}
 	require.Equal(t, "pass", run.Verdict())
-	require.Equal(t, "All 1 workflows passed, and 1 invariant held.", run.Headline())
-	require.Contains(t, run.Markdown(), "Invariants: 1 invariant held.")
+	require.Equal(t, "All 1 tasks passed, and 1 data rule held.", run.Headline())
+	require.Contains(t, run.Markdown(), "Data rules: 1 data rule held.")
 }
 
 // An invariant that could not be asked is ours, not the change's, and the
@@ -291,7 +291,7 @@ func TestAnInvariantThatCouldNotBeCheckedIsNotHeldAgainstTheChange(t *testing.T)
 	run := report.Run{
 		Workflows: []report.Workflow{{Name: "checkout", Verdict: "pass"}},
 		Invariants: []report.Invariant{
-			{Name: "no-orphan-orders", Error: "AF-AGT-010 Invariant no-orphan-orders did not finish within 30s."},
+			{Name: "no-orphan-orders", Error: "AF-AGT-010 Data rule no-orphan-orders did not finish within 30s."},
 		},
 	}
 	require.Equal(t, "blocked", run.Verdict(), "an invariant that could not be checked blocks the run; it never reads as a pass")
@@ -327,7 +327,7 @@ func TestMarkdown_ADraftedManifestIsSaidRightUnderTheHeadline(t *testing.T) {
 	require.Contains(t, body, report.DraftedSentence)
 	headline := strings.Index(body, "### Antifailure:")
 	sentence := strings.Index(body, report.DraftedSentence)
-	table := strings.Index(body, "| Workflow |")
+	table := strings.Index(body, "| Task |")
 	require.Less(t, headline, sentence)
 	require.Less(t, sentence, table, "the sentence has to come before the table, not after it")
 	require.Contains(t, report.DraftedSentence, "`af init`", "the one command that changes it")
@@ -342,7 +342,7 @@ func TestHeadline_ADraftedRunThatVerifiedNothingSaysSo(t *testing.T) {
 	t.Parallel()
 	r := run(report.Workflow{Name: "sign-up", Verdict: "unverified"})
 	r.Drafted = true
-	require.Equal(t, "Nothing was verified. The workflows were drafted, not written for this application.", r.Headline())
+	require.Equal(t, "Nothing was verified. The tasks were drafted, not written for this app.", r.Headline())
 
 	blocked := run(report.Workflow{Name: "sign-up", Verdict: "blocked"})
 	blocked.Drafted = true
@@ -350,7 +350,7 @@ func TestHeadline_ADraftedRunThatVerifiedNothingSaysSo(t *testing.T) {
 
 	passed := run(report.Workflow{Name: "sign-up", Verdict: "pass"})
 	passed.Drafted = true
-	require.Equal(t, "All 1 workflows passed.", passed.Headline(),
+	require.Equal(t, "All 1 tasks passed.", passed.Headline(),
 		"a verdict is a verdict whichever manifest asked for it")
 
 	require.Equal(t, "Nothing ran.", (&report.Run{Drafted: true}).Headline(),
@@ -367,7 +367,7 @@ func TestMarkdown_AnEmptySourceIsSaidBeforeTheWorkflowTable(t *testing.T) {
 	body := r.Markdown()
 
 	require.Contains(t, body, report.EmptySourceSentence)
-	require.Less(t, strings.Index(body, report.EmptySourceSentence), strings.Index(body, "| Workflow |"))
+	require.Less(t, strings.Index(body, report.EmptySourceSentence), strings.Index(body, "| Task |"))
 	require.Contains(t, report.EmptySourceSentence, "source_url_env: PRODUCTION_DATABASE_URL")
 	require.NotContains(t, run().Markdown(), "empty database")
 }

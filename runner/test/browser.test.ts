@@ -85,7 +85,7 @@ const signUp: Workflow = {
 
 const nobody: Persona[] = [{ name: 'visitor', email: 'visitor@example.test', login: 'none' }];
 
-test('it drives a real sign up form and passes', { timeout: 120_000 }, async () => {
+test('it drives a real sign up form but shared words alone do not prove success', { timeout: 120_000 }, async () => {
   const { server, url } = application();
   const baseURL = await url;
   const artifacts = mkdtempSync(join(tmpdir(), 'af-runner-'));
@@ -95,11 +95,12 @@ test('it drives a real sign up form and passes', { timeout: 120_000 }, async () 
     });
     assert.equal(results.length, 1);
     const [result] = results;
-    assert.equal(result!.outcome.verdict, 'pass', JSON.stringify(result!.outcome, null, 2));
+    assert.equal(result!.outcome.verdict, 'unverified', result!.outcome.detail);
+    assert.match(result!.outcome.detail, /add a model key, or put the exact words of the page in quotes/);
     // It found the fields by their labels and pressed the button by its name.
     assert.ok(result!.steps.some((s) => /Fill.*[Ee]mail/.test(s)), result!.steps.join(' | '));
     assert.ok(result!.steps.some((s) => /Press.*[Cc]reate account/.test(s)));
-    // Evidence is captured on a pass too, because the run that failed is the
+    // Evidence is captured on an unverified run too. A failure can be the
     // one that is hardest to reproduce and nobody knows in advance.
     assert.ok(result!.evidence.screenshot, 'a screenshot is captured');
     assert.ok(result!.evidence.trace, 'a trace is captured');
@@ -718,7 +719,7 @@ test('it completes a form with a radio, a required acknowledgment and an unfamil
     }
   });
 
-test('a form that cannot reach its server FAILS, and the report quotes what the page said',
+test('a form that cannot reach its server FAILS, and the report does not copy the page',
   { timeout: 120_000 }, async () => {
     // The whole point of this one is the verdict. Before the failure signals
     // learned this sentence it came back UNVERIFIED, which exits zero, so a
@@ -737,8 +738,8 @@ test('a form that cannot reach its server FAILS, and the report quotes what the 
         `the verdict is ${result.outcome.verdict}, not fail`);
       problem(found, result.outcome.cause === 'expectation-not-met',
         `the cause is ${result.outcome.cause}, not expectation-not-met`);
-      problem(found, /Could not reach the server/.test(result.outcome.detail),
-        'the report does not quote the sentence the page showed');
+      problem(found, result.outcome.detail.includes('The page shows an error') && !/Could not reach the server/.test(result.outcome.detail),
+        'report must name the error without quoting the page');
       problem(found, exitCodeFor([result.outcome]) === 8,
         `the run exits ${exitCodeFor([result.outcome])}, not 8`);
       problem(found, received.length === 0, 'a refused server still recorded something');
@@ -1032,7 +1033,7 @@ test('a workflow inside its declared time budget passes as it always did', { tim
   try {
     const [result] = await run({
       baseURL, artifacts: mkdtempSync(join(tmpdir(), 'af-budget-')), attempts: 1,
-      workflows: [{ ...signUp, name: 'quick-welcome', maxMs: 20_000 }],
+      workflows: [{ ...signUp, name: 'quick-welcome', expect: ['Your account is created and you are signed in.'], maxMs: 20_000 }],
       personas: nobody,
     });
     assert.equal(result!.outcome.verdict, 'pass', JSON.stringify(result!.outcome, null, 2));
@@ -1117,7 +1118,9 @@ test('a declared step budget of 60 is not silently capped at the runner\'s 40', 
 test('a workflow that uses every step and shows everything it expected passes', { timeout: 120_000 }, async () => {
   // The page says the account exists on every visit, so when the steps run out
   // the workflow did reach what it was asked to reach, and it passed.
-  const { result, taken } = await runSteps('The account is created and the session is signed in.', 2);
+  const shared = await runSteps('The account is created and the session is signed in.', 2);
+  assert.equal(shared.result.outcome.cause, 'budget-exhausted');
+  const { result, taken } = await runSteps('Your account is created and you are signed in.', 2);
   assert.ok(taken <= 2, result.steps.join(' | '));
   assert.equal(result.outcome.verdict, 'pass', JSON.stringify(result.outcome, null, 2));
 });
@@ -1175,7 +1178,12 @@ function windowsBrowsersBelow(pid: number): number[] {
 }
 
 /** browsersLeftBelow is browsersBelow once the browsers below pid have had
- *  five seconds to go, measured on the clock.
+ *  thirty seconds to go, measured on the clock.
+ *
+ *  Five were too few. On 2026-12-29 a busy Windows machine took longer to end
+ *  closed browsers (run 52579251884): all five processes that one test called
+ *  a leak were gone when the next test looked. A browser that nobody closes is
+ *  still there after thirty.
  *
  *  It was fifty polls a tenth of a second apart, which is five seconds only
  *  where a poll costs nothing. On Windows each poll starts PowerShell to read
@@ -1183,7 +1191,7 @@ function windowsBrowsersBelow(pid: number): number[] {
  *  so the same loop gave a browser twenty five seconds or more, longer still
  *  on a loaded runner, and a leak could spend a test's whole timeout here and
  *  be reported as "timed out" instead of by the assertion that names it. */
-async function browsersLeftBelow(pid: number, withinMs = 5_000): Promise<number[]> {
+async function browsersLeftBelow(pid: number, withinMs = 30_000): Promise<number[]> {
   const until = Date.now() + withinMs;
   let left = browsersBelow(pid);
   while (left.length > 0 && Date.now() < until) {

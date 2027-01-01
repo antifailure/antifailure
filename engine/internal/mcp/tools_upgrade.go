@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"strconv"
 )
 
 // upgrade installs the latest verified community release of the CLI and its
@@ -122,7 +123,7 @@ func newUpgradeTool(p *Project, run upgradeRunner) *Tool {
 				// failure and no next step.
 				return nil, &Fault{
 					Code:    FaultSafetyUnavailable,
-					Detail:  "The upgrade did not run and left every file unchanged. " + safeText(err.Error(), 400),
+					Detail:  "The upgrade did not run and left every file unchanged. The updater said: " + strconv.Quote(safeText(err.Error(), 400)),
 					wrapped: err,
 				}
 			}
@@ -139,6 +140,7 @@ func newUpgradeTool(p *Project, run upgradeRunner) *Tool {
 // second sets restart_required, because only the second put new code on disk
 // that this running server is not yet using.
 func upgradeProjection(checkedOnly bool, o UpgradeOutcome) any {
+	o.Current, o.Latest, o.Path = aName(o.Current), aName(o.Latest), safeText(o.Path, 400)
 	doc := map[string]any{
 		"kind":             "upgrade",
 		"current_version":  o.Current,

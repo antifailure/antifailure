@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/antifailure/antifailure/ee/engine/db/managed/tagged"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
@@ -54,7 +55,7 @@ func (p *Provider) Branch(ctx context.Context, version string, envID string) (pr
 		if err := p.finishBranch(ctx, existing); err != nil {
 			return provider.Branch{EnvID: envID, From: version, ProviderRef: name}, err
 		}
-		return provider.Branch{EnvID: envID, From: version, ProviderRef: name}, nil
+		return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: createdAt(existing)}, nil
 	} else if !notFound(err) {
 		return provider.Branch{}, err
 	}
@@ -102,6 +103,7 @@ func (p *Provider) Branch(ctx context.Context, version string, envID string) (pr
 	if err != nil {
 		return provider.Branch{}, err
 	}
+	made := provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: p.now().UTC(), New: true}
 	op, err := p.api.restore(ctx, goldenName, name, golden.Location, golden.SKU, golden.Properties.Network, at, map[string]string{
 		tagKey:       tagValue,
 		envTagKey:    envID,
@@ -112,9 +114,15 @@ func (p *Provider) Branch(ctx context.Context, version string, envID string) (pr
 		// Set explicitly, because the restore carries the golden's own kind
 		// onto the branch.
 		kindTagKey: kindBranch,
+		// Azure's own list does not say when a server was made, and af down
+		// removes only the one that this call made.
+		branchedTagKey: made.CreatedAt.Format(time.RFC3339Nano),
 	})
 	if err != nil && op == nil {
-		return provider.Branch{EnvID: envID, From: version, ProviderRef: name}, fmt.Errorf(
+		// Another run can have made it in this moment. The tag says whose it is.
+		found, getErr := p.api.getServer(context.WithoutCancel(ctx), name)
+		made.New = getErr == nil && createdAt(found).Equal(made.CreatedAt)
+		return made, fmt.Errorf(
 			"azurepg: restoring golden %q into %q: %w", goldenName, name, err)
 	}
 
@@ -130,29 +138,24 @@ func (p *Provider) Branch(ctx context.Context, version string, envID string) (pr
 		}
 	}()
 	if err != nil {
-		return provider.Branch{}, fmt.Errorf("azurepg: accepted restore response could not be read: %w", err)
+		return made, fmt.Errorf("azurepg: accepted restore response could not be read: %w", err)
 	}
 	if err := p.api.wait(ctx, op, p.opts.PollInterval); err != nil {
-		return provider.Branch{}, err
+		return made, err
 	}
 
 	// The post restore work Azure does not do: reset the inherited
 	// administrator password and create the firewall rule. See prepare.
 	restored, err := p.api.getServer(ctx, name)
 	if err != nil {
-		return provider.Branch{}, err
+		return made, err
 	}
 	if err := p.finishBranch(ctx, restored); err != nil {
-		return provider.Branch{}, err
+		return made, err
 	}
 
 	created = true
-	return provider.Branch{
-		EnvID:       envID,
-		From:        version,
-		ProviderRef: name,
-		CreatedAt:   p.now().UTC(),
-	}, nil
+	return made, nil
 }
 
 // waitForRestorePoint returns the point in time a restore of srv may ask for.
@@ -254,7 +257,7 @@ func (p *Provider) finishBranch(ctx context.Context, srv *server) error {
 	if srv.Tags[preparedTagKey] == p.preparationReceipt(srv) {
 		return nil
 	}
-	if _, err := p.prepare(ctx, srv.Name); err != nil {
+	if _, err := p.prepare(ctx, srv.Name, nil); err != nil {
 		return err
 	}
 	tags := make(map[string]string, len(srv.Tags)+1)
@@ -349,6 +352,17 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provi
 		p.branchPassword(name), database), nil
 }
 
+// BranchByRef implements provider.BranchFinder.
+func (p *Provider) BranchByRef(ctx context.Context, b provider.Branch, _ string) (provider.BranchState, error) {
+	return tagged.BranchByRef(ctx, b, "the resource group "+p.opts.ResourceGroup, func(ctx context.Context, name string) (bool, error) {
+		_, err := p.api.getServer(ctx, name)
+		if notFound(err) {
+			return false, nil
+		}
+		return err == nil, err
+	}, p.Inventory)
+}
+
 // Inventory lists everything this provider currently holds.
 //
 // Goldens AND branches: a golden left behind by a killed refresh is a billed
@@ -370,10 +384,11 @@ func (p *Provider) Inventory(ctx context.Context) ([]provider.Resource, error) {
 			kind = "golden"
 		}
 		out = append(out, provider.Resource{
-			Kind:   kind,
-			ID:     s.Name,
-			EnvID:  s.Tags[envTagKey],
-			Labels: s.Tags,
+			Kind:      kind,
+			ID:        s.Name,
+			EnvID:     s.Tags[envTagKey],
+			CreatedAt: createdAt(s),
+			Labels:    s.Tags,
 		})
 	}
 	return out, nil

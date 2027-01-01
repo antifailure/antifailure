@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -104,20 +105,18 @@ func (s *SeedAdapter) Provision(
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 
-	cmd, err := hostshell.Command(ctx, s.command)
+	vars := append(append([]string{}, s.environ...), s.environment(p, want)...)
+	cmd, err := hostshell.CommandIn(ctx, s.command, s.dir, vars)
 	if err != nil {
 		return nil, fmt.Errorf("the seed command for persona %q cannot run: %w", p.Name, err)
 	}
-	cmd.Dir = s.dir
-	cmd.Env = append(append([]string{}, s.environ...), s.environment(p, want)...)
 
 	// The timeout has to bound the whole tree the command starts, not just
 	// the shell. See seed_unix.go: killing the shell alone leaves a forked
 	// grandchild holding the pipe this is reading, and Wait then blocks until
 	// that grandchild finishes, which is exactly the hang the timeout exists
 	// to prevent.
-	isolateProcessGroup(cmd)
-	cmd.Cancel = func() error { return killProcessGroup(cmd) }
+	KillWithChildren(cmd)
 	// The backstop for the case the group kill cannot cover: a grandchild
 	// that escaped into its own session still holds the pipe, and without a
 	// delay Wait would keep waiting on it. After this, the pipes are closed
@@ -153,6 +152,15 @@ func (s *SeedAdapter) Provision(
 		account.Subject = strings.TrimSpace(lines[len(lines)-1])
 	}
 	return account, nil
+}
+
+// KillWithChildren makes a cancel end a command together with all that it started. What
+// it returns does the same at once.
+func KillWithChildren(cmd *exec.Cmd) (kill func() error) {
+	isolateProcessGroup(cmd)
+	kill = func() error { return killProcessGroup(cmd) }
+	cmd.Cancel = kill
+	return kill
 }
 
 // environment is what the seed command is told.

@@ -2,9 +2,10 @@ package check
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/antifailure/antifailure/engine/internal/redact"
 )
 
 // The bounds on what a check keeps. The capture holds the first 2 MiB and the
@@ -24,12 +25,6 @@ const (
 	// excerpt, but if the bytes at the seam hold one, the excerpt is withheld.
 	joinBytes = 256
 )
-
-// privateKeyBlock matches a PEM private key, including the lines between its
-// header and footer. A block cut off before its footer is matched to the end of
-// the text, so a truncated key is still removed.
-var privateKeyBlock = regexp.MustCompile(
-	`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)`)
 
 // Output is a bounded writer for a check's combined stdout and stderr. Its zero
 // value is ready to use, and it is safe for the concurrent writes os/exec makes
@@ -120,7 +115,7 @@ func excerptOf(text string) string {
 // runs before the injected redactor, because a key's body is many lines long and
 // no registered secret is likely to match the whole of it.
 func scrubPrivateKeys(s string) string {
-	return privateKeyBlock.ReplaceAllString(s, "[redacted private key]")
+	return redact.PrivateKeys(s)
 }
 
 // OutputTailLines is how many lines of a failing check's output a person sees

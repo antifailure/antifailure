@@ -50,13 +50,13 @@ func TestSummariseEgress_NamesEveryHostThatLeakedOnce(t *testing.T) {
 func TestSummariseEgress_LeavesTheCountsAtZeroWithoutSandboxRules(t *testing.T) {
 	t.Parallel()
 	got := summariseEgress([]local.Decision{
-		{Host: "api.example.com", Mode: "allow", Rule: "api.example.com", Allowed: true},
-		{Host: "nobody.example", Mode: "block"},
+		{Host: "api.acme.corp", Mode: "allow", Rule: "api.acme.corp", Allowed: true},
+		{Host: "nobody.corp", Mode: "block"},
 	})
 
 	require.Zero(t, got.Sandbox)
 	require.Zero(t, got.Unsubstituted)
 	require.Empty(t, got.UnsubstitutedHosts)
-	require.Equal(t, []string{"nobody.example"}, got.Surprises,
+	require.Equal(t, []string{"nobody.corp"}, got.Surprises,
 		"the surprise detection this sits beside still works")
 }

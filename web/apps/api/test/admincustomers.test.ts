@@ -495,6 +495,14 @@ describe('support notes and impersonation', { skip: hasDb ? false : 'no Postgres
     // impersonated session was indistinguishable from an ordinary one to every
     // check in the product. This is the read that makes the guarantee true.
     assert.ok(resolved.impersonation, 'the minted session looks like an ordinary sign-in')
+    const change = await h.fetch('/auth/organization', {
+      method: 'POST',
+      headers: { cookie: `af_session=${token}`, 'x-antifailure-csrf': resolved.csrfToken, 'content-type': 'application/json' },
+      body: JSON.stringify({ orgId: acme.orgId }),
+    })
+    assert.equal(change.status, 403)
+    assert.match(await change.text(), /impersonation/)
+    assert.equal(change.headers.get('set-cookie'), null)
     assert.equal(resolved.impersonation.operator, who.email)
     assert.match(resolved.impersonation.reason, /Ticket 4821/)
 

@@ -26,6 +26,7 @@ var clearPaths = []string{
 	"rehearsalBranch",        // insights.go: before the migrations are rehearsed
 	"VerifyGolden",           // golden.go: before the branch is read
 	"publishGolden",          // goldenstore.go: before the dump is taken
+	"scratchCopy",            // seedeffect.go: before the copy is read
 }
 
 // branchMakers are the functions that call s.dbProv.Branch. Each one must
@@ -37,6 +38,7 @@ var branchMakers = []string{
 	"rehearsalBranch",
 	"VerifyGolden",
 	"publishGolden",
+	"scratchCopy",
 }
 
 // branchCallerChain is the call chain from a maker that does not clear itself
@@ -195,14 +197,19 @@ func TestClearMailWiring_EveryBranchMakerIsKnownAndClears(t *testing.T) {
 	fset, files := parsePackage(t)
 	// Branch is reached through one choke point, guardedBranch, which decides
 	// whether a found branch may be reset before it calls the provider. No
-	// other function may call s.dbProv.Branch, and the makers are the callers
-	// of that choke point.
+	// other function may call s.dbProv.Branch. The makers are branchFrom, which
+	// calls that choke point, and the callers of scratchBranch, which calls it
+	// for a copy that one command makes and removes.
 	if got := sortedKeys(funcsCalling(fset, files, "Branch", "dbProv")); !sameSet(got, []string{"guardedBranch"}) {
 		t.Fatalf("s.dbProv.Branch is called from %v; it must be called only by guardedBranch", got)
 	}
-	makers := funcsCalling(fset, files, "guardedBranch", "")
+	if got := sortedKeys(funcsCalling(fset, files, "guardedBranch", "")); !sameSet(got, []string{"branchFrom", "scratchBranch"}) {
+		t.Fatalf("guardedBranch is called from %v; it must be called only by branchFrom and scratchBranch", got)
+	}
+	makers := funcsCalling(fset, files, "scratchBranch", "")
+	makers["branchFrom"] = nil
 	if !sameSet(sortedKeys(makers), branchMakers) {
-		t.Fatalf("guardedBranch is called from %v; the known makers are %v", sortedKeys(makers), branchMakers)
+		t.Fatalf("a branch is made by %v; the known makers are %v", sortedKeys(makers), branchMakers)
 	}
 	clears := funcsCalling(fset, files, "clearMailOnBranch", "")
 	for _, m := range branchMakers {
@@ -233,8 +240,11 @@ func TestClearMailWiring_BranchFromIsReachedOnlyThroughTheClearingChain(t *testi
 func TestClearMailWiring_PrepareDatabasesClearsAfterDatabaseAndBeforeDatastores(t *testing.T) {
 	_, files := parsePackage(t)
 	runs := callsIn(files, "prepareDatabases", "Run", "rec")
-	if len(runs) != 3 {
-		t.Fatalf("prepareDatabases must run three phases with rec.Run, found %d", len(runs))
+	later := callsIn(files, "prepareStores", "Run", "rec")
+	stores := callsIn(files, "prepareDatabases", "prepareStores", "")
+	if len(runs) != 1 || len(later) != 2 || len(stores) != 2 {
+		t.Fatalf("prepareDatabases must run one phase and call prepareStores with its two once with and once without a database, found %d, %d and %d",
+			len(runs), len(later), len(stores))
 	}
 	phase := func(c *ast.CallExpr) string {
 		lit, ok := c.Args[0].(*ast.BasicLit)
@@ -243,9 +253,9 @@ func TestClearMailWiring_PrepareDatabasesClearsAfterDatabaseAndBeforeDatastores(
 		}
 		return strings.Trim(lit.Value, `"`)
 	}
-	if phase(runs[0]) != "database" || phase(runs[1]) != "datastores" || phase(runs[2]) != "platform-env" {
+	if phase(runs[0]) != "database" || phase(later[0]) != "datastores" || phase(later[1]) != "platform-env" {
 		t.Fatalf("prepareDatabases phases are %q, %q, %q; expected database, datastores, platform-env",
-			phase(runs[0]), phase(runs[1]), phase(runs[2]))
+			phase(runs[0]), phase(later[0]), phase(later[1]))
 	}
 
 	clears := callsIn(files, "prepareDatabases", "clearMailOnBranch", "")
@@ -256,7 +266,7 @@ func TestClearMailWiring_PrepareDatabasesClearsAfterDatabaseAndBeforeDatastores(
 	if clearCall.Pos() < runs[0].End() {
 		t.Error("prepareDatabases: clearMailOnBranch starts before the database phase has finished")
 	}
-	if clearCall.End() > runs[1].Pos() {
+	if clearCall.End() > stores[1].Pos() {
 		t.Error("prepareDatabases: clearMailOnBranch must finish before the datastores phase starts")
 	}
 }
@@ -281,13 +291,13 @@ func TestClearMailWiring_PrepareRunsTheClearBeforeTheSerialBuild(t *testing.T) {
 func TestClearMailWiring_UpRemovesOnARefusalAndClearsNothingItself(t *testing.T) {
 	fset, files := parsePackage(t)
 	clears := funcsCalling(fset, files, "clearMailOnBranch", "")
-	if _, ok := clears["Up"]; ok {
+	if _, ok := clears["up"]; ok {
 		t.Fatal("Up calls clearMailOnBranch itself; the clear belongs in prepareDatabases")
 	}
 
-	prepares := callsIn(files, "Up", "prepare", "")
-	removals := callsIn(files, "Up", "removeAfterMailRefusal", "")
-	starts := callsIn(files, "Up", "Up", "runtime")
+	prepares := callsIn(files, "up", "prepare", "")
+	removals := callsIn(files, "up", "removeAfterMailRefusal", "")
+	starts := callsIn(files, "up", "Up", "runtime")
 	if len(prepares) != 1 {
 		t.Fatalf("Up must call prepare exactly once, found %d", len(prepares))
 	}

@@ -54,6 +54,21 @@ export interface AgentDescriptor {
  *  with a verdict; `error` is the runner's own failure, not the app's. */
 export type AgentState = 'pending' | 'connecting' | 'live' | 'ended' | 'error';
 
+/** How much unsent output a live sink may hold before it starts dropping.
+ *
+ * A socket's write never refuses: whatever the reader has not taken yet is
+ * kept in this process's memory, all of it, for as long as the reader takes.
+ * A frame is a JPEG of a whole window, around a hundred kilobytes, sampled
+ * every 800 ms per agent, so a watcher that stopped reading made the runner
+ * hold every frame of the rest of the run. Past FRAME_BACKLOG_BYTES a frame
+ * is dropped instead: a frame is ephemeral, and the next one replaces it.
+ * Past EVENT_BACKLOG_BYTES a step is dropped too, because a terminal program
+ * printing in a loop streams a step per line. Lifecycle events, `hello`,
+ * `agent` and `done`, are a few hundred bytes each and are always kept, so a
+ * watcher that catches up still learns every agent's state and the result. */
+export const FRAME_BACKLOG_BYTES = 4 * 1024 * 1024;
+export const EVENT_BACKLOG_BYTES = 32 * 1024 * 1024;
+
 /** The current protocol version. Bumped when the wire shape changes so a
  *  watcher can refuse a stream it cannot read rather than mis-render it. */
 export const PROTOCOL = 1;
@@ -187,10 +202,12 @@ export function socketSink(path: string): LiveSink {
   let connected = false;
   let broken = false;
   const pending: string[] = [];
+  let pendingBytes = 0;
 
   const drop = () => {
     broken = true;
     pending.length = 0;
+    pendingBytes = 0;
     if (socket) {
       socket.removeAllListeners();
       socket.destroy();
@@ -203,6 +220,7 @@ export function socketSink(path: string): LiveSink {
     if (socket && pending.length) {
       socket.write(pending.join(''));
       pending.length = 0;
+      pendingBytes = 0;
     }
   });
   // A refused or reset connection is expected: the watcher may never have been
@@ -211,11 +229,16 @@ export function socketSink(path: string): LiveSink {
 
   const send = (event: LiveEvent) => {
     if (broken) return;
+    // What is already waiting to go out, written or not yet connected. Past
+    // the bound for its kind, an event is dropped rather than held: a
+    // watcher that cannot keep up loses frames, then steps, never the run.
+    const backlog = connected && socket ? socket.writableLength : pendingBytes;
+    if (event.t === 'frame' && backlog > FRAME_BACKLOG_BYTES) return;
+    if (event.t === 'step' && backlog > EVENT_BACKLOG_BYTES) return;
     const line = encode(event);
     if (connected && socket) {
-      // A backed-up socket returns false; we do not block the run on it, we
-      // just keep writing and let the kernel buffer. A watcher that cannot
-      // keep up loses frames, never the run.
+      // A backed-up socket returns false and is not waited on: the run is
+      // never blocked by its watcher. What it holds instead is bounded above.
       try {
         socket.write(line);
       } catch {
@@ -223,6 +246,7 @@ export function socketSink(path: string): LiveSink {
       }
     } else {
       pending.push(line);
+      pendingBytes += line.length;
     }
   };
 

@@ -100,7 +100,16 @@ type Column struct {
 	// Link, when set, replaces the identity for key derivation. Two columns
 	// with the same Link mask identically, which is what keeps an undeclared
 	// relationship joinable after masking.
-	Link string
+	Link       string
+	codePrefix string
+	// A late plus tag or IPv6 address must still fit after masking.
+	shortForm bool
+
+	// keepKeys leaves every key inside JSON as it is, and keys counts the replaced ones.
+	keepKeys bool
+	keys     *replacedKeys
+	// json means that every value of the column is JSON, also a bare null or true.
+	json bool
 }
 
 // String renders the identity used for derivation.

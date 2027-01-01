@@ -1,5 +1,6 @@
 "use client";
 
+import { scanStatus } from "@/lib/masking";
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -40,7 +41,7 @@ export default function ProductTwinsPage() {
   return (
     <Suspense
       fallback={
-        <Page title="Production Twins">
+        <Page title="App copies">
           <TableSkeleton rows={6} cols={7} />
         </Page>
       }
@@ -77,7 +78,7 @@ function TwinsView() {
             <span className="font-mono text-[12px]">{orgSlug ?? orgId.slice(0, 8)}</span>.
           </p>
           <LinkButton href="/admin/product/twins" variant="secondary">
-            Show every twin
+            Show every app copy
           </LinkButton>
         </div>
       ) : null}
@@ -86,8 +87,8 @@ function TwinsView() {
           search={{
             value: search,
             onChange: setSearch,
-            label: "Search twins by environment, repository or branch",
-            placeholder: "Environment, repository or branch",
+            label: "Search app copies by name, repository or branch",
+            placeholder: "Name, repository or branch",
           }}
           filters={[
             {
@@ -97,7 +98,7 @@ function TwinsView() {
               options: [
                 { value: "live", label: "Running now" },
                 { value: "overdue", label: "Past their expiry" },
-                { value: "all", label: "Every twin ever" },
+                { value: "all", label: "Every app copy ever" },
               ],
             },
           ]}
@@ -113,7 +114,7 @@ function TwinsView() {
               footer={
                 <More
                   shown={rows.length}
-                  noun={{ one: "twin", many: "twins" }}
+                  noun={{ one: "app copy", many: "app copies" }}
                   hasMore={state.hasMore}
                   busy={state.busy}
                   error={state.moreError}
@@ -149,32 +150,32 @@ function TwinsEmpty({
   if (search) {
     return (
       <EmptyList
-        title="No twin matches that"
+        title="No app copy matches that"
         action={<Button onClick={onClear}>Clear the search</Button>}
       >
-        Nothing matches that environment id, repository or branch. The search uses the filter
-        above, so deleted twins do not appear when it is set to running.
+        Nothing matches that name, repository or branch. The search uses the filter
+        above, so deleted app copies do not appear when it is set to running.
       </EmptyList>
     );
   }
   if (scope === "overdue") {
     return (
       <EmptyList title="Nothing is past its expiry">
-        Every running twin is within its lifetime, so nothing needs cleaning up.
+        Every running app copy is within its lifetime, so nothing needs cleaning up.
       </EmptyList>
     );
   }
   if (scope === "live") {
     return (
-      <EmptyList title="No twin is running">
-        A twin starts when a pull request opens, or when somebody runs af up. Switch the filter
-        to every twin to see earlier ones.
+      <EmptyList title="No app copy is running">
+        An app copy starts when a pull request opens, or when somebody runs af up. Switch the filter
+        to every app copy to see earlier ones.
       </EmptyList>
     );
   }
   return (
-    <EmptyList title="No twin has ever run here">
-      The first pull request on a connected repository creates a twin, and it appears here.
+    <EmptyList title="No app copy has ever run here">
+      The first pull request on a connected repository creates an app copy, and it appears here.
     </EmptyList>
   );
 }
@@ -182,7 +183,7 @@ function TwinsEmpty({
 const COLUMNS = [
   {
     key: "twin",
-    header: "Twin",
+    header: "App copy",
     cell: (t: Twin) => (
       <span className="block min-w-0">
         {/* break-words rather than truncate. An environment id is what an
@@ -202,7 +203,7 @@ const COLUMNS = [
       // into a search box is the step this removes.
       <NavLink
         href={`/admin/customers/users/organization?org=${encodeURIComponent(t.orgSlug)}`}
-        className="inline-flex min-h-11 items-center underline decoration-transparent underline-offset-4 hover:decoration-[rgba(16,16,16,0.35)] sm:min-h-0"
+        className="-my-3 inline-flex min-h-11 items-center underline decoration-transparent underline-offset-4 hover:decoration-[rgba(16,16,16,0.35)] sm:my-0 sm:min-h-0"
       >
         <span className="truncate font-mono text-[12px]">{t.orgSlug}</span>
       </NavLink>
@@ -236,21 +237,18 @@ const COLUMNS = [
   },
   {
     key: "golden",
-    header: "Masked copy",
-    cell: (t: Twin) =>
-      t.goldenVersion === null ? (
+    header: "Database copy",
+    cell: (t: Twin) => {
+      const scan = scanStatus(t.goldenVerified);
+      return t.goldenVersion === null ? (
         <span className="text-dim">None named</span>
       ) : (
         <span className="flex flex-wrap items-center gap-1.5">
           <span className="break-words font-mono text-[12px]">{t.goldenVersion}</span>
-          {t.goldenVerified === true ? <Badge tone="pass">verified</Badge> : null}
-          {t.goldenVerified === false ? <Badge tone="warn">unverified</Badge> : null}
-          {/* Null is a third answer: the twin names a version this control
-              plane has no row for. Saying "unverified" there would be a
-              guess about somebody's data. */}
-          {t.goldenVerified === null ? <Badge tone="neutral">no record</Badge> : null}
+          <Badge tone={scan.tone}>{scan.label}</Badge>
         </span>
-      ),
+      );
+    },
   },
   {
     key: "runs",

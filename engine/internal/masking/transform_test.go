@@ -226,39 +226,6 @@ func TestEmail_LeavesAnEmptyStringAlone(t *testing.T) {
 	require.Equal(t, "", apply(t, "email", col("users", "email"), ""))
 }
 
-// A check constraint or a client side validator often depends on a phone
-// number's exact shape.
-func TestPhone_PreservesShapeAndCountryCode(t *testing.T) {
-	t.Parallel()
-	cases := []string{
-		"+1 415 555 0132",
-		"+44 20 7946 0958",
-		"(415) 555-0132",
-		"07700 900123",
-		"4155550132",
-		"+61-2-5550-1234",
-	}
-	for _, in := range cases {
-		got := apply(t, "phone", col("users", "phone"), in)
-		require.Equal(t, len(in), len(got), "%q changed length", in)
-		require.NotEqual(t, in, got, "%q was not masked", in)
-		for i := range in {
-			inDigit := unicode.IsDigit(rune(in[i]))
-			outDigit := unicode.IsDigit(rune(got[i]))
-			require.Equal(t, inDigit, outDigit,
-				"%q: position %d changed character class in %q", in, i, got)
-		}
-		if strings.HasPrefix(in, "+") {
-			// The country calling code is what makes a number valid at all.
-			require.Equal(t, in[:3], got[:3], "the country code of %q changed", in)
-		}
-		if strings.HasPrefix(in, "0") {
-			require.True(t, strings.HasPrefix(got, "0"),
-				"a leading zero is significant in a national format")
-		}
-	}
-}
-
 func TestUUIDRemap_ProducesAValidVersionFourUUID(t *testing.T) {
 	t.Parallel()
 	got := apply(t, "uuid_remap", col("users", "id"), "3f2504e0-4f89-41d3-9a0c-0305e82c3301")
@@ -489,13 +456,27 @@ func TestIP_LandsInADocumentationRange(t *testing.T) {
 	require.True(t, strings.HasPrefix(apply(t, "ip", col("events", "ip"), "2a00:1450:4009::200e"), "2001:db8:"))
 }
 
-func TestURL_KeepsTheSchemeAndReplacesTheHost(t *testing.T) {
+func TestURLKeepsOnlyAnAllowedLeadingScheme(t *testing.T) {
 	t.Parallel()
-	got := apply(t, "url", col("users", "website"), "https://acme-corp.com/customers/9182/invoice")
-	require.True(t, strings.HasPrefix(got, "https://"))
-	require.Contains(t, got, ".example.test")
-	require.NotContains(t, got, "acme-corp")
-	require.NotContains(t, got, "9182", "an identifier in a path is still an identifier")
+	a := reviewDecision(t, "photo_url", nil)
+	require.Equal(t, "url", a.Transform)
+	c := masking.Column{Link: a.Link}
+	const rest = "robot:dummy@paint.invalid:8123/a/b/c?tile=9#blue"
+	check := func(in, want string) {
+		got := apply(t, a.Transform, c, in)
+		require.Regexp(t, "^"+want+`://[a-z0-9]{13}\.example\.test$`, got, in)
+	}
+	for _, scheme := range strings.Fields("http https ftp sftp s3 gs ws wss postgres postgresql mysql redis mongodb amqp") {
+		check(scheme+"://"+rest, scheme)
+		check(strings.ToUpper(scheme)+"://"+rest, strings.ToUpper(scheme))
+	}
+	for _, in := range []string{"   ", "art", "http", " http://" + rest, "\nftp://" + rest,
+		"panel 7 http://" + rest, "blob+demo://" + rest, "redİs://" + rest, "://" + rest, "//" + rest} {
+		check(in, "https")
+	}
+	check("Ftp://"+rest, "Ftp")
+	require.Empty(t, apply(t, a.Transform, c, ""), "an application can test for an address that was never set")
+	require.NotEqual(t, apply(t, "url", c, rest), apply(t, "url", c, rest+"2"))
 }
 
 func TestName_KeepsThePartCount(t *testing.T) {

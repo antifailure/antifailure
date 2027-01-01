@@ -110,10 +110,10 @@ Antifailure tells them apart by what made them:
 If you change any of these, older copies no longer match and you need a refresh:
 
 ```
-AF-DB-012 No masked copy here was made for this project. 3 were made for
+AF-DB-012 No safe database copy here was made for this project. 3 were made for
 something else.
   Next: Run 'af golden refresh' to make one from the source in
-  antifailure.yaml. A masked copy only matches if the project, source
+  antifailure.yaml. A safe database copy only matches if the project, source
   database, masking rules, subset and Postgres version are all the same.
 ```
 
@@ -159,7 +159,7 @@ machine that pulled it, and gets a new version name there.
 A copy made for another project is refused before it is restored:
 
 ```
-AF-DB-015 The published masked copy gv_20260901033741_74234e98 in the local
+AF-DB-015 The published safe database copy gv_20260901033741_74234e98 in the local
 store at /srv/goldens belongs to a different project.
   Next: Run 'af golden pull <version>' with a version this project published.
   Or run 'af golden refresh' on a machine that can reach the source database.
@@ -180,14 +180,17 @@ The failure is printed.
 `af golden gc` lists the versions past `retain`, and `--yes` removes them. Use
 `--keep` to change the count for one run. It only looks at this project's copies.
 A copy that was never scanned is always listed and does not count toward `retain`.
+The same goes for a copy that an earlier version of af made, once there is one that
+this version can use. Each database under `datastores` is counted apart, and its
+copies are listed with its name in front, such as `events.gv_20260830044013125431_74234e98`.
 
 It always keeps the newest scanned copy. A version that an environment still uses
 is refused:
 
 ```
-AF-DB-005 The masked copy gv_20260826120000_a1b2c3d4 cannot be deleted,
-because 2 environments still use it.
-  Next: Run 'af down' on those environments first, or keep this version.
+AF-DB-005 The safe database copy gv_20260826120000_a1b2c3d4 cannot be deleted,
+because 2 app copies still use it.
+  Next: Run 'af down' on those app copies first, or keep this version.
 ```
 
 To remove every copy, including the newest:

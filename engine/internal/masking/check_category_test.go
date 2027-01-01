@@ -9,7 +9,7 @@ import (
 )
 
 func TestAssign_AnUnmatchedNullableColumnUnderAnEnumeratedCheckIsKept(t *testing.T) {
-	// 1. Table WITHOUT the check: category gets nullify + Unmatched true
+	// 1. Table WITHOUT the check: category gets a keyed replacement + Unmatched true
 	tableWithoutCheck := masking.Table{
 		Schema: "public", Name: "items", PrimaryKey: []string{"id"},
 		Columns: []masking.ColumnInfo{
@@ -24,22 +24,23 @@ func TestAssign_AnUnmatchedNullableColumnUnderAnEnumeratedCheckIsKept(t *testing
 	rules, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
 
-	assignments := rules.Assign([]masking.Table{tableWithoutCheck})
+	assignments := rules.Probing(variedSample()).Assign([]masking.Table{tableWithoutCheck})
 	byCol := map[string]masking.Assignment{}
 	for _, a := range assignments {
 		byCol[a.Column.Name] = a
 	}
 
-	t.Run("category without check -> nullify Unmatched", func(t *testing.T) {
+	t.Run("category without check is masked and unmatched", func(t *testing.T) {
 		a := byCol["category"]
-		require.Equal(t, "nullify", a.Transform)
+		require.Equal(t, "string_remap:shape", a.Transform)
 		require.True(t, a.Unmatched)
 		require.Empty(t, a.Problem)
 	})
 
-	t.Run("tier without check (unique) -> hash_hex Unmatched", func(t *testing.T) {
+	t.Run("tier without check (unique) -> string_remap Unmatched", func(t *testing.T) {
+		// hash_hex keeps the length, and two short values collided in it.
 		a := byCol["tier"]
-		require.Equal(t, "hash_hex", a.Transform)
+		require.Equal(t, "string_remap:shape", a.Transform)
 		require.True(t, a.Unmatched)
 		require.Empty(t, a.Problem)
 	})

@@ -39,7 +39,7 @@ func TestParse_RefusesADerivedStoreWithNoRebuild(t *testing.T) {
 	body := withRunner + "    stance: derived\n    from: primary\n"
 	msg := messages(problems(t, mustFail(t, body)))
 	require.Contains(t, msg, `The datastore "events" is derived and nothing says how to rebuild it.`)
-	require.Contains(t, msg, "It runs once the branch is ready, inside the environment")
+	require.Contains(t, msg, "It runs once the branch is ready, inside the app copy")
 }
 
 func TestParse_RefusesARebuildOnAStanceThatIsNotDerived(t *testing.T) {
@@ -156,7 +156,7 @@ datastores:
 `
 	msg := messages(problems(t, mustFail(t, body)))
 	require.Contains(t, msg,
-		`The datastore "cache" declares the stance empty and nothing in this manifest runs it.`)
+		`The datastore "cache" declares the stance empty and nothing in antifailure.yaml runs it.`)
 	require.Contains(t, msg, "Declare a service called cache running the store's image")
 }
 

@@ -25,9 +25,9 @@ func newFidelityCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "fidelity",
-		Short: "Show how closely this environment matches production",
+		Short: "Show how closely this app copy matches production",
 		Long: strings.TrimSpace(`
-Lists each part of the environment and says whether it is the real thing, a
+Lists each part of the app copy and says whether it is the real thing, a
 stand-in, blocked or missing. The parts include your services, the data, the
 test users and the outside APIs.
 
@@ -46,7 +46,7 @@ could not be measured.`),
 			}
 			if m.Fidelity != nil && m.Fidelity.Enabled != nil && !*m.Fidelity.Enabled {
 				e.Out.Println(e.Out.Wrap(
-					"The inventory is turned off by fidelity.enabled in the manifest. "+
+					"The list is turned off by fidelity.enabled in antifailure.yaml. "+
 						"Nothing was measured, which is not the same as everything having passed.", 0))
 				return nil
 			}
@@ -74,7 +74,7 @@ could not be measured.`),
 				return requirementError(require)
 			}
 
-			e.Out.Section("Fidelity of " + inventory.EnvID)
+			e.Out.Section("How closely " + inventory.EnvID + " matches production")
 			e.Out.Raw(inventory.Explain())
 			if text := fidelity.ExplainRequirements(require); text != "" {
 				e.Out.Println("")
@@ -84,7 +84,7 @@ could not be measured.`),
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "",
-		"Git branch whose environment to check (default: the current branch)")
+		"Git branch whose app copy to check (default: the current branch)")
 	return cmd
 }
 

@@ -33,7 +33,7 @@ func TestTheSQLComparisonIsRefusedWithoutALoadSQLBlock(t *testing.T) {
 	var coded *aferrors.Error
 	require.ErrorAs(t, err, &coded)
 	require.Equal(t, aferrors.AFLOD017, coded.Code())
-	require.Contains(t, err.Error(), "declares no load.sql block")
+	require.Contains(t, err.Error(), "has no load.sql block")
 
 	require.NoError(t, checkSQLCompareFlags(cmd.Flags(), true, sqlManifest()))
 }
@@ -51,7 +51,7 @@ func TestASQLKnobWithoutTheSQLFlagIsRefusedRatherThanIgnored(t *testing.T) {
 		require.NoError(t, cmd.ParseFlags(knob))
 		err := checkSQLCompareFlags(cmd.Flags(), false, sqlManifest())
 		require.Error(t, err, "%v", knob)
-		require.Contains(t, err.Error(), "read and used for nothing", "%v", knob)
+		require.Contains(t, err.Error(), "no effect. Add", "%v", knob)
 		// And with --sql the same knob is accepted.
 		require.NoError(t, checkSQLCompareFlags(cmd.Flags(), true, sqlManifest()), "%v", knob)
 	}
@@ -70,7 +70,7 @@ func TestScaleIsRefusedWithTheSQLWorkload(t *testing.T) {
 	require.NoError(t, cmd.ParseFlags([]string{"--sql", "--scale", "0.5"}))
 	err := checkSQLCompareFlags(cmd.Flags(), true, sqlManifest())
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "arrival rate")
+	require.Contains(t, err.Error(), "request rate")
 	require.Contains(t, err.Error(), "--concurrency")
 }
 

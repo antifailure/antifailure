@@ -397,6 +397,58 @@ func TestAPrivateKeyInATestFileWarns(t *testing.T) {
 	require.Equal(t, report.LevelFail, got[2].Level)
 }
 
+// A key that was in the code of a test before the pull request warns. The same key in
+// a file the pull request touches, in source, in settings, or one that names its
+// account, stops it as before.
+func TestAKeyInATestTheChangeDoesNotTouchWarns(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	secret := tail(mixed, 36, 95)
+	key := "x = 'gh" + "p_" + secret + "'\n"
+	r.track("src/__tests__/old.spec.ts", key)
+	r.track("src/__tests__/changed.spec.ts", key)
+	r.track("src/old.ts", key)
+	r.track("deploy/test/values.yaml", key)
+	r.track("deploy/oidc/settings.yml", pem("", 61))
+	r.track("deploy/changed.pem", pem("", 62))
+	r.track("server/testdata/account.test.js", `x = {"client_email":"a@b.iam.gserviceaccount.com","private_key":"`+
+		strings.ReplaceAll(pem("", 53), "\n", `\n`)+`"}`)
+	require.Equal(t, change.SurfaceTest, change.SurfaceOf("deploy/test/values.yaml", nil), "otherwise it shows nothing")
+	asked, broken := 0, error(nil)
+	since := func(context.Context) (Touched, error) {
+		asked++
+		return func(path string) bool { return path == "src/__tests__/changed.spec.ts" || path == "deploy/changed.pem" }, broken
+	}
+	rules := func(since func(context.Context) (Touched, error), set map[report.PolicyKey]report.Level) map[string]string {
+		got := probe(t, New(r.dir, Options{Note: func(string) {}, SinceTarget: since}), set)
+		neverShown(t, got, secret)
+		out := map[string]string{}
+		for _, g := range got {
+			out[g.Where] = strings.TrimPrefix(g.Rule, "security.secret_exposure.") + " " + string(g.Level)
+		}
+		return out
+	}
+	want := map[string]string{
+		"src/__tests__/old.spec.ts:1":       "in_untouched_test warn",
+		"src/__tests__/changed.spec.ts:1":   "in_repository fail",
+		"src/old.ts:1":                      "in_repository fail",
+		"deploy/test/values.yaml:1":         "in_repository fail",
+		"server/testdata/account.test.js:1": "in_repository fail",
+		// Nothing in a private key says whether it is used.
+		"deploy/oidc/settings.yml:1": "private_key_untouched warn",
+		"deploy/changed.pem:1":       "in_repository fail",
+	}
+	require.Equal(t, want, rules(since, nil))
+	require.Equal(t, 1, asked, "the change is read once")
+	require.Empty(t, rules(since, map[report.PolicyKey]report.Level{KeyInRepository: report.LevelIgnore}), "this project asked to hear nothing of keys")
+
+	want["src/__tests__/old.spec.ts:1"] = "in_repository fail"
+	want["deploy/oidc/settings.yml:1"] = "in_repository fail"
+	require.Equal(t, want, rules(nil, nil))
+	broken = errors.New("no pull request")
+	require.Equal(t, want, rules(since, nil), "nobody can say that the change did not put it there")
+}
+
 func TestTheMarkerCoversOneKey(t *testing.T) {
 	t.Parallel()
 	key := func(seed int) string { return "'gh" + "p_" + tail(mixed, 36, seed) + "'" }

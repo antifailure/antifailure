@@ -172,7 +172,7 @@ func supabaseRepository(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-const scopeSentence = "Each environment's own Supabase project is allowed automatically and no other " +
+const scopeSentence = "Each app copy's own Supabase project is allowed automatically and no other " +
 	"Supabase project is reachable, so no rule for Supabase is written."
 
 // af init wrote `*.supabase.co allow` for any repository using the SDK. With

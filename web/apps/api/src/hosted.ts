@@ -5,10 +5,12 @@
 // which leaves authentication and billing reachable while every operational
 // capability is refused until Stripe grants that plan.
 
+import { permits, type PermissionRequest } from './permissions.ts'
+
 export type HostedRequiredPlan = 'enterprise'
 
 export const HOSTED_ACCESS_MESSAGE =
-  'This hosted control plane requires the enterprise plan. Open Plan to subscribe or manage billing.'
+  'This installation requires the enterprise plan. Open Plan to subscribe or manage billing.'
 
 export function hostedRequiredPlanFrom(value: string | undefined | null): HostedRequiredPlan | null {
   const plan = value?.trim().toLowerCase()
@@ -64,8 +66,8 @@ export function planSetRefusal(takesPayment: boolean): string {
   return takesPayment
     ? 'This installation derives paid plans from Stripe. Use checkout or the billing portal; ' +
         'the plan cannot be set directly.'
-    : 'This control plane does not grant plans by hand. Set AF_OPERATOR_SETS_PLAN=1 if you run ' +
-        'it yourself and decide the plan yourself; a plane that serves anybody else should take ' +
+    : 'This installation does not grant plans by hand. Set AF_OPERATOR_SETS_PLAN=1 if you run ' +
+        'it yourself and decide the plan yourself; an installation that serves anybody else should take ' +
         'payment instead.'
 }
 
@@ -120,6 +122,23 @@ export const HOSTED_GATE_EXEMPT: ReadonlySet<string> = new Set([
   'account.close',
   'sessions.manage',
 ])
+
+/**
+ * Why this person may not use this permission here, or null when they may.
+ *
+ * One answer for every tRPC procedure and every extension route. The exits stay
+ * reachable: HOSTED_GATE_EXEMPT carries the line that decides which side a
+ * permission falls on, and why shortening it is a legal problem.
+ */
+export async function refusedFor(
+  request: PermissionRequest,
+  plan: string | null | undefined,
+  required: HostedRequiredPlan | null,
+): Promise<'permission' | 'plan' | null> {
+  if (!await permits(request)) return 'permission'
+  if (!HOSTED_GATE_EXEMPT.has(request.permission) && !hasHostedAccess(plan, required)) return 'plan'
+  return null
+}
 
 /**
  * A permission being exempt is NOT the same as the exit being reachable, and

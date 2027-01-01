@@ -30,6 +30,14 @@ open "$(af status -o json | jq -r .url)"
 af down
 ```
 
+## Its own tests
+
+`npm test` runs what is in `test/`. `af init` writes it into the manifest as a
+check with an image, so `af ci` runs it in a container that has this project's
+packages and the copy of the database, and none of the run's credentials. On your
+own machine the test that needs a database is skipped unless `DATABASE_URL` is
+set.
+
 ## What to look at, and why
 
 **The build does not touch the database, and that is arranged rather than

@@ -19,12 +19,16 @@ package model
 // to make a call. It is a note to the person.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
+	"github.com/antifailure/antifailure/engine/internal/state"
 )
 
 // Record is what `af model test` last proved.
@@ -53,6 +57,9 @@ func recordPath(root string) string {
 // the key has not been verified, which is exactly what an unreadable record
 // means.
 func ReadRecord(root, fingerprint string) *Record {
+	if state.CheckOwn(context.Background(), filepath.Dir(recordPath(root))) != nil {
+		return nil
+	}
 	raw, err := os.ReadFile(recordPath(root))
 	if err != nil {
 		return nil
@@ -75,6 +82,9 @@ func ReadRecord(root, fingerprint string) *Record {
 // call into a reported failure.
 func WriteRecord(root string, cfg Config, at time.Time) error {
 	dir := filepath.Dir(recordPath(root))
+	if err := state.CheckOwn(context.Background(), dir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("creating %s: %w", dir, err)
 	}
@@ -92,14 +102,29 @@ func WriteRecord(root string, cfg Config, at time.Time) error {
 	// beside the encrypted store, it names an endpoint somebody chose, and a
 	// permission that has to be argued about every time somebody reads the
 	// directory listing is worse than one that is uniformly tight.
-	if err := os.WriteFile(recordPath(root), append(raw, '\n'), 0o600); err != nil {
+	//
+	// A new file that is renamed into place, so that a link which appears there
+	// after the check is replaced and not followed.
+	tmp, err := os.CreateTemp(dir, "model-verified.json.tmp-*") // mode 0600
+	if err != nil {
 		return err
 	}
-	return nil
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return privatefs.Replace(tmp.Name(), recordPath(root))
 }
 
 // ForgetRecord removes the verification note, if there is one.
 func ForgetRecord(root string) error {
+	if err := state.CheckOwn(context.Background(), filepath.Dir(recordPath(root))); err != nil {
+		return err
+	}
 	err := os.Remove(recordPath(root))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

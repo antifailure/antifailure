@@ -34,6 +34,7 @@ type writtenService struct {
 	Port       int
 	Path       string
 	Command    string
+	Args       []string
 	Strategy   schema.BuildStrategy
 	Dockerfile string
 	Image      string
@@ -60,7 +61,7 @@ func writtenServices(t *testing.T, dir string) []writtenService {
 	require.NoError(t, yaml.Unmarshal(body, &m))
 	out := make([]writtenService, 0, len(m.Services))
 	for _, s := range m.Services {
-		w := writtenService{Name: s.Name, Kind: s.Kind, Port: s.Port, Path: s.Path, Command: s.Command}
+		w := writtenService{Name: s.Name, Kind: s.Kind, Port: s.Port, Path: s.Path, Command: s.Command, Args: s.Args}
 		if s.Build != nil {
 			w.Strategy, w.Dockerfile, w.Image = s.Build.Strategy, s.Build.Dockerfile, s.Build.Image
 		}
@@ -73,7 +74,7 @@ func writtenServices(t *testing.T, dir string) []writtenService {
 // theApplication is the one service the package.json, the Dockerfile and a
 // compose `build: .` all describe.
 var theApplication = writtenService{
-	Name: "shopfront", Kind: schema.ServiceWeb, Port: 3000, Command: "node server.js",
+	Name: "shopfront", Kind: schema.ServiceWeb, Port: 3000,
 	Strategy: schema.BuildDockerfile, Dockerfile: "Dockerfile",
 }
 
@@ -109,7 +110,8 @@ func TestInitImageSibling_EveryShapeWritesTheServicesComposeDeclares(t *testing.
   tools:
     image: acme/rulestools:2.1
 `,
-			want: []writtenService{theApplication,
+			want: []writtenService{
+				{Name: "shopfront", Kind: schema.ServiceWeb, Port: 3000, Args: []string{"node", "server.js"}, Strategy: schema.BuildDockerfile, Dockerfile: "Dockerfile"},
 				{Name: "tools", Kind: schema.ServiceWorker, Strategy: schema.BuildImage, Image: "acme/rulestools:2.1"}},
 		},
 		{
@@ -167,7 +169,7 @@ func TestInitImageSibling_EveryShapeWritesTheServicesComposeDeclares(t *testing.
 			want: []writtenService{
 				{Name: "mail", Kind: schema.ServiceWeb, Port: 8025, Strategy: schema.BuildImage, Image: "axllent/mailpit:v1.20"},
 				theApplication,
-				{Name: "tools", Kind: schema.ServiceWorker, Command: "rules watch", Strategy: schema.BuildImage, Image: "acme/rulestools:2.1"},
+				{Name: "tools", Kind: schema.ServiceWorker, Args: []string{"rules", "watch"}, Strategy: schema.BuildImage, Image: "acme/rulestools:2.1"},
 			},
 		},
 	} {
@@ -201,4 +203,48 @@ func TestInitImageSibling_TheSummaryNamesTheImageAServiceRuns(t *testing.T) {
 	require.Equal(t, 0, got.code, got.stderr)
 	require.Contains(t, got.stdout, "image acme/rulestools:2.1",
 		"the summary row for an image service must name the image it runs")
+}
+
+func TestInitGoReader(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod": "module example.test/reader/v2\ngo 1.24\n",
+		"main.go": `package main
+import ("flag"; "net/http")
+func main() {
+	apply := flag.Bool("migrate", false, "update tables and exit")
+	flag.Parse()
+	if *apply { return }
+	http.ListenAndServe(":8080", nil)
+}`,
+		"internal/database/migrations.go":  "package database\nvar changes []func() error\n",
+		"internal/ui/templates/login.html": "<form action='/login'></form>",
+		"packaging/debian/Dockerfile":      "FROM debian\nCMD build-deb\n",
+		"packaging/rpm/Dockerfile":         "FROM fedora\nCMD build-rpm\n",
+		"packaging/docker/Dockerfile":      "FROM golang AS build\nCOPY . .\nRUN go build -o /reader .\nFROM scratch\nCOPY --from=build /reader /reader\nEXPOSE 8080\nENTRYPOINT [\"/reader\"]\n",
+		"compose.yaml":                     "services:\n  db: {image: postgres:17}\n",
+	} {
+		file := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
+		require.NoError(t, os.WriteFile(file, []byte(body), 0o600))
+	}
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	require.Zero(t, got.code, got.stderr)
+	require.Contains(t, got.stdout, "packaging/debian/Dockerfile, packaging/rpm/Dockerfile")
+	body, err := os.ReadFile(filepath.Join(dir, "antifailure.yaml"))
+	require.NoError(t, err)
+	var m schema.Manifest
+	require.NoError(t, yaml.Unmarshal(body, &m))
+	require.Len(t, m.Services, 1)
+	require.NotNil(t, m.Services[0].Build)
+	require.Equal(t, "packaging/docker/Dockerfile", m.Services[0].Build.Dockerfile)
+	require.Empty(t, m.Services[0].Build.Context)
+	require.Equal(t, "/reader -migrate", m.Services[0].Migrate)
+	require.Len(t, m.Workflows, 1)
+	w := m.Workflows[0]
+	require.Equal(t, "open-the-start-page", w.Name)
+	require.Equal(t, "/", w.StartPath)
+	require.Empty(t, w.Expect)
+	require.Equal(t, "visitor", w.Persona)
+	require.Contains(t, m.Personas, schema.Persona{Name: "visitor", Login: schema.LoginNone})
 }

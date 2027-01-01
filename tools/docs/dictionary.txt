@@ -8,6 +8,7 @@ amcheck
 antifailure
 autocapture
 autocaptured
+Autosana
 autovacuum
 Backblaze
 blockable
@@ -34,6 +35,7 @@ DMARC
 driveable
 dualstack
 eastus
+extn
 Firestore
 Fulcio
 geolocates
@@ -44,6 +46,7 @@ goleak
 goroutines
 gosec
 govulncheck
+Greptile
 hardlinks
 hypertable
 idor
@@ -56,7 +59,9 @@ lockfile
 lockfiles
 lookback
 lychee
+mabl
 millicores
+Momentic
 msys
 ndjson
 neon
@@ -80,6 +85,7 @@ schedulable
 SCIM
 semgrep
 SIEM
+Signadot
 signups
 Sigstore
 sixel

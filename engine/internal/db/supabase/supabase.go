@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -284,7 +285,7 @@ func (p *Provider) Close() error { return nil }
 // ---------------------------------------------------------------------------
 
 // RefreshGolden builds a new masked, verified golden version.
-func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (provider.GoldenVersion, error) {
+func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (_ provider.GoldenVersion, failed error) {
 	if !p.Capabilities().Supports(spec.Version) {
 		return provider.GoldenVersion{}, aferrors.Coded(aferrors.AFDB003,
 			"found", strconv.Itoa(spec.Version),
@@ -326,7 +327,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	// be a running project nobody is watching.
 	published := false
 	defer func() {
-		if !published {
+		if !published && !errors.Is(failed, provider.ErrKeepDatabase) {
 			_ = p.client.DeleteBranch(context.WithoutCancel(ctx), candidate.ID)
 		}
 	}()
@@ -338,6 +339,9 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		return provider.GoldenVersion{}, err
 	}
 	conn := p.directConn(ctx, detail)
+	if err := spec.AskToWrite(ctx, conn); err != nil {
+		return provider.GoldenVersion{}, err
+	}
 	if err := p.prepareBranch(ctx, candidate.ID, conn); err != nil {
 		return provider.GoldenVersion{}, err
 	}
@@ -610,7 +614,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	}
 
 	b := provider.Branch{
-		EnvID: envID, From: version, ProviderRef: created.ID, CreatedAt: created.CreatedAt,
+		EnvID: envID, From: version, ProviderRef: created.ID, CreatedAt: created.CreatedAt, New: true,
 	}
 	if err := p.fill(ctx, b, version, dump); err != nil {
 		// The branch exists and is empty. It is reported by Inventory and it
@@ -880,6 +884,24 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 func (p *Provider) BranchExists(ctx context.Context, b provider.Branch) (bool, error) {
 	_, ok, err := p.branchOf(ctx, b)
 	return ok, err
+}
+
+// BranchByRef implements provider.BranchFinder. What Supabase answers about one branch has
+// no name in it, so this does not say when the branch was renamed.
+func (p *Provider) BranchByRef(ctx context.Context, b provider.Branch, _ string) (provider.BranchState, error) {
+	state := provider.BranchState{Account: "the project " + p.client.ProjectRef}
+	_, err := p.client.GetDetail(ctx, b.ProviderRef)
+	if NotFound(err) {
+		// A project that this token does not reach gives the same answer.
+		all, err := p.client.ListBranches(ctx)
+		if err != nil {
+			return state, err
+		}
+		state.There = slices.ContainsFunc(all, func(x Branch) bool { return x.ID == b.ProviderRef })
+		return state, nil
+	}
+	state.There = err == nil
+	return state, err
 }
 
 // Existing implements provider.BranchInspector. It returns the environment

@@ -1,15 +1,19 @@
 package env
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/verify"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -98,7 +102,17 @@ type provenance struct {
 	Subset string
 	// Postgres is the major version the golden holds.
 	Postgres int
+	// OldSeed is a golden that the version before a change filled, for one run.
+	OldSeed bool
+	// Sessions is how the tables that hold sign ins were emptied: the version of that
+	// and what the manifest says about them. A golden made before it was done has no
+	// such line, and is not branched.
+	Sessions string
 }
+
+// sessionsRecipe goes up when a golden made by the version before holds sessions that
+// this one would have removed.
+const sessionsRecipe = "1"
 
 // provenanceScheme prefixes every digest.
 //
@@ -128,6 +142,13 @@ func (p provenance) digest() string {
 	write("rules", orNone(p.Rules))
 	write("subset", orNone(p.Subset))
 	write("postgres", strconv.Itoa(p.Postgres))
+	if p.OldSeed {
+		// Only then, so that every other golden keeps its identity.
+		write("seeded by", "the version before a change")
+	}
+	if p.Sessions != "" {
+		write("sessions", p.Sessions)
+	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return provenanceScheme + "-" + hex.EncodeToString(sum[:10])
 }
@@ -231,9 +252,148 @@ func (o *Orchestrator) provenanceOf() (provenance, error) {
 	if db := o.opts.Manifest.Database; db != nil {
 		p.Source = db.SourceURLEnv
 		p.Seed = db.Seed
+		p.OldSeed = db.Seed != "" && o.opts.SeedRoot != ""
 		p.Subset = subsetIdentity(db.Subset)
 	}
+	tables := o.sessionRules()
+	list := func(names []string) string {
+		names = slices.Clone(names)
+		slices.Sort(names)
+		return strings.Join(names, ",")
+	}
+	p.Sessions = sessionsRecipe + " adapter " + strings.Join(tables.Adapters, ",") + " empty " + list(tables.Named) + " keep " + list(tables.Kept)
 	return p, nil
+}
+
+// leftByDefaults is what a copy made under an earlier masking.DefaultsVersion still holds.
+var leftByDefaults = map[int]string{
+	1: "copied text as it was where no rule named the column and it could not be empty",
+	2: "could leave a name as it was in a column of phone numbers or codes",
+	3: "could empty or change the shape of text without a rule and give the wrong migration result",
+	4: "could reveal sensitive answers through their length or frequency",
+	5: "could erase order states and other words your app needs",
+	6: "could change a shared code prefix your app needs",
+	7: "could reveal the number of digits in a private measurement",
+	8: "could leave a private status such as a failed application readable",
+}
+
+// madeBefore is the recipe of a golden that an earlier version made: its version of the
+// built in decisions, and whether it removed the sessions of real people.
+type madeBefore struct {
+	defaults int
+	sessions bool
+}
+
+// left is what such a golden can still hold. Only the database's sessions are removed,
+// so a new copy of a datastore has as many as the old one.
+func (m madeBefore) left(store string) string {
+	said := leftByDefaults[m.defaults]
+	switch {
+	case m.sessions || (store != "" && said != ""):
+		return said
+	case store != "":
+		return "wrote down nothing about sessions"
+	case said == "":
+		return "did not remove the sessions of real people"
+	}
+	return said + ", and did not remove the sessions of real people"
+}
+
+// goldenFromOldDefaults says that a golden here was made for this project by a
+// version whose built in decisions let something stand. It is not branched, because
+// its recipe is another one, and a refusal that says only that no golden fits, or that
+// the source is not set, would not tell anybody why. store is the name of a datastore,
+// or empty for the primary database, and source is the variable that names production
+// when this machine does not hold it. Nil when there is no such golden.
+func (o *Orchestrator) goldenFromOldDefaults(goldens []provider.GoldenVersion, store, source string) error {
+	old := o.oldGoldenIdentities()
+	for _, g := range goldens {
+		made, ours := old[strings.TrimSuffix(g.Provenance, storeSuffix(store))]
+		if !ours || !strings.HasSuffix(g.Provenance, storeSuffix(store)) {
+			continue
+		}
+		said := aferrors.Coded(aferrors.AFMSK001, "version", g.ID)
+		said.Entry.Message = "The safe database copy " + g.ID + " was made by an earlier version of af, which " + made.left(store) +
+			". It is not used any more."
+		said.Entry.NextStep = o.howToRenew(store, source) + " Then delete the old one with 'af golden gc --yes'."
+		return said
+	}
+	return nil
+}
+
+// howToRenew says how this machine gets a new copy. source is the variable that names
+// production when this machine does not hold it. Only the database's copies are
+// published, so a datastore is always refreshed here.
+func (o *Orchestrator) howToRenew(store, source string) string {
+	if source == "" {
+		return "Run 'af golden refresh' to make a new one."
+	}
+	if published, err := o.goldenStore(); store == "" && err == nil && published != nil {
+		return "Run 'af golden refresh' with this version of af on the machine that publishes, then 'af golden pull' here."
+	}
+	return "Set " + source + " here, then run 'af golden refresh'."
+}
+
+// oldCopyInUse is said of a database that an app copy keeps. It is not refused, because
+// somebody may be working in it.
+const oldCopyInUse = "%s of this app copy was made from a copy by an earlier version of af and can hold real people's sessions and names. %s"
+
+// howToReplace says how an app copy gets off an old copy of the database. While there is
+// no new one, 'af down' would only take a working app copy away, so that comes first.
+func (o *Orchestrator) howToReplace(ctx context.Context, goldens []provider.GoldenVersion) string {
+	const swap = "Run 'af down', then 'af up'"
+	db := o.opts.Manifest.Database
+	want, err := o.GoldenIdentity()
+	if usable, _ := SelectGolden(goldens, want); err != nil || usable != nil || db == nil || db.SourceURLEnv == "" {
+		return swap + "."
+	}
+	missing := ""
+	if url, err := o.sourceURL(ctx); err == nil && url.IsZero() {
+		missing = db.SourceURLEnv
+	}
+	return o.howToRenew("", missing) + " When it is there: " + swap + "."
+}
+
+// storeSuffix is what a datastore's goldens carry behind the project's identity.
+func storeSuffix(store string) string {
+	if store == "" {
+		return ""
+	}
+	return ":" + store
+}
+
+// MarkOldGoldens marks the goldens an earlier version made for this project.
+func (o *Orchestrator) MarkOldGoldens(goldens []provider.GoldenVersion) {
+	old := o.oldGoldenIdentities()
+	for i := range goldens {
+		_, goldens[i].FromOlderAF = old[goldens[i].Provenance]
+	}
+}
+
+// oldGoldenIdentities is what this project's goldens recorded under each earlier
+// version of the built in decisions, and before the sessions of real people were
+// removed. It is empty when the rules cannot be read, which every caller refuses on its
+// own.
+func (o *Orchestrator) oldGoldenIdentities() map[string]madeBefore {
+	p, err := o.provenanceOf()
+	if err != nil {
+		return nil
+	}
+	declared, err := o.declaredRules()
+	if err != nil {
+		return nil
+	}
+	out := map[string]madeBefore{}
+	for v := 1; v <= masking.DefaultsVersion; v++ {
+		p.Rules = rulesHashOf(declared, v)
+		without := p
+		without.Sessions = ""
+		out[without.digest()] = madeBefore{defaults: v}
+		if v < masking.DefaultsVersion {
+			out[p.digest()] = madeBefore{defaults: v, sessions: true}
+		}
+	}
+	return out
 }
 
 // subsetIdentity describes the slice a manifest asks for, and is empty when it
@@ -295,5 +455,17 @@ func (o *Orchestrator) GoldenIdentity() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return p.digest(), nil
+}
+
+// oldSeedIdentity is what a golden records that af ci had the version before a
+// change fill. The run deletes it, so one that is there was left by a run that was
+// killed, or belongs to one that goes on. af golden gc removes the first kind.
+func (o *Orchestrator) oldSeedIdentity() (string, error) {
+	p, err := o.provenanceOf()
+	if err != nil {
+		return "", err
+	}
+	p.OldSeed = true
 	return p.digest(), nil
 }

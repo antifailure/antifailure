@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"maps"
 	"os"
@@ -14,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
-	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -66,10 +66,13 @@ func hostedRuns() map[string]report.Run {
 		"refused, only prose":                 {Skipped: "a fork", NothingToCheck: "why"},
 		"interface inspected":                 {InterfaceInspected: true},
 		"interface has a defect":              {InterfaceInspected: true, Findings: []report.Finding{{Rule: "ui.blank_page", Level: report.LevelFail}}},
-		"stopped":                             {Declared: 1, Stopped: "the migration failed"},
-		"stopped after the checks passed":     {Declared: 1, Stopped: "the migration failed", Checks: []report.Check{pass}},
-		"declared and never ran":              {Declared: 2, Checks: []report.Check{pass}},
-		"one of two never ran":                with(workflow(report.VerdictPass), func(r *report.Run) { r.Declared = 2 }),
+		"interface has a defect nobody compared": {InterfaceInspected: true,
+			Unfinished: []report.Unfinished{{Check: report.ComparisonNotMade, Reason: "the change touches the manifest"}},
+			Findings:   []report.Finding{{Rule: "ui.blank_page", Level: report.LevelFail, NotChecked: true}}},
+		"stopped":                         {Declared: 1, Stopped: "the migration failed"},
+		"stopped after the checks passed": {Declared: 1, Stopped: "the migration failed", Checks: []report.Check{pass}},
+		"declared and never ran":          {Declared: 2, Checks: []report.Check{pass}},
+		"one of two never ran":            with(workflow(report.VerdictPass), func(r *report.Run) { r.Declared = 2 }),
 		"flaky beside a pass": with(workflow(report.VerdictPass), func(r *report.Run) {
 			r.Declared, r.Workflows = 2, append(r.Workflows, report.Workflow{Name: "pay", Verdict: report.VerdictFlaky})
 		}),
@@ -217,15 +220,14 @@ func TestCI_AProjectWithOnlyChecks(t *testing.T) {
 
 // Every check is missing from the report then, so an entry has to say that they
 // were meant to run. The control plane counts entries, and never reads a note.
-func TestRunCIChecks_ChecksThatNeverBeganAreUnfinished(t *testing.T) {
-	m := &schema.Manifest{Name: "lib", Checks: []schema.Check{{Name: "unit", Command: "true"}}}
-	o, err := env.New(env.Options{Root: filepath.Join(t.TempDir(), "gone"), Manifest: m, Clock: clock.New()})
+func TestAfCI_ChecksThatNeverBeganAreUnfinished(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.m.Checks, f.checksErr = []schema.Check{{Name: "unit"}}, errors.New("checks: the repository root cannot be read")
+	out, err := afCI(t, t.Context(), f)
 	require.NoError(t, err)
-	run := workflow(report.VerdictPass)
-	e := &Env{Clock: clock.New(), Out: NewOutput(&strings.Builder{}, &strings.Builder{})}
-
-	require.Empty(t, runCIChecks(t.Context(), e, o, &run))
-	require.Len(t, run.Unfinished, 1)
-	require.Contains(t, run.Comment(), "The checks did not run: checks: the repository root cannot be read")
-	require.Equal(t, "could_not_tell", run.Conclude(report.Policy{}).Answer)
+	require.Empty(t, out.Run.Checks)
+	require.Contains(t, out.Run.Unfinished,
+		report.Unfinished{Check: "The checks did not run", Reason: "checks: the repository root cannot be read"})
+	require.Contains(t, out.Run.Comment(), "The checks did not run: checks: the repository root cannot be read")
+	require.Equal(t, "could_not_tell", out.Run.Conclusion.Answer)
 }

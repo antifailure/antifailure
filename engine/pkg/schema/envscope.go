@@ -1,6 +1,9 @@
 package schema
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // ScopedName is where a service's own value is stored: the service's name in
 // capitals with hyphens as underscores, two underscores, then the name. The
@@ -27,7 +30,7 @@ func ScopedName(service, name string) string {
 // when the variable is scoped to that service. Empty for a literal, which is
 // not looked up at all.
 func (e EnvVar) StoredName(service string) string {
-	if e.Value != "" {
+	if e.HasValue() || e.PublicURL {
 		return ""
 	}
 	name := e.Name
@@ -38,4 +41,53 @@ func (e EnvVar) StoredName(service string) string {
 		return ScopedName(service, name)
 	}
 	return name
+}
+
+// SetLiteral distinguishes an explicit empty setting from a secret lookup.
+// A shell running with set -u distinguishes the empty string from no variable.
+func (e *EnvVar) SetLiteral(value string) {
+	e.Value = value
+	e.emptyValue = value == ""
+}
+
+// HasValue includes an explicitly empty literal.
+func (e EnvVar) HasValue() bool { return e.Value != "" || e.emptyValue }
+
+type envFields EnvVar
+
+// MarshalYAML preserves value: "" when init writes its draft.
+func (e EnvVar) MarshalYAML() (any, error) {
+	if !e.emptyValue || e.Value != "" {
+		return envFields(e), nil
+	}
+	out := map[string]any{"name": e.Name, "value": ""}
+	if e.Required != nil {
+		out["required"] = *e.Required
+	}
+	return out, nil
+}
+
+// MarshalJSON keeps the same distinction in reports and manifest snapshots.
+func (e EnvVar) MarshalJSON() ([]byte, error) {
+	fields, err := e.MarshalYAML()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(fields)
+}
+
+// UnmarshalJSON restores explicit empty settings in a saved manifest.
+func (e *EnvVar) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		envFields
+		Value *string `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*e = EnvVar(raw.envFields)
+	if raw.Value != nil {
+		e.SetLiteral(*raw.Value)
+	}
+	return nil
 }

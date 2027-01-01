@@ -42,7 +42,7 @@ func trafficDimension(obs Observation) Dimension {
 	d := Dimension{Name: schema.FidelityTraffic}
 	l := obs.Manifest.Load
 	if l == nil || !l.Enabled {
-		d.NotApplicable = "the manifest does not ask for traffic, so there is none to reproduce"
+		d.NotApplicable = "antifailure.yaml does not ask for traffic, so there is none to reproduce"
 		return d
 	}
 	d.Components = append(d.Components, endpointMixComponent(obs), arrivalRateComponent(obs))
@@ -172,6 +172,6 @@ func arrivalRateComponent(obs Observation) Component {
 		return c
 	}
 	c.State = Substituted
-	c.Detail += ". Contention this environment never sees is contention production still has"
+	c.Detail += ". Contention this app copy never sees is contention production still has"
 	return c
 }

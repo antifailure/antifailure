@@ -144,6 +144,7 @@ type Input struct {
 	evidence        Evidence
 	baseline        *Baseline
 	dependencyFiles []DependencyFile
+	repoFile        RepoFile
 }
 
 // Environment is the sanitized twin a family drives.
@@ -291,9 +292,9 @@ func Default() *Registry {
 // reads it here rather than hard-coding a switch, so a new key inherits the
 // right exit from its shape the moment it is named.
 //
-// The deny-it set is small and explicit: the headers and supply_chain families
-// refuse a configuration or a dependency rather than exercising a hole, and two
-// otherwise prove-it families carry one deny-it key each. Everything else is a
+// The deny-it set is small and explicit: the headers, supply_chain and cloud_setup
+// families refuse a configuration or a dependency rather than exercising a hole, and
+// two otherwise prove-it families carry one deny-it key each. Everything else is a
 // verification failure, which is the safe default for a security namespace: a
 // finding whose family is not yet recognised is treated as having proven
 // something, not as a mere policy note.
@@ -304,7 +305,7 @@ func ExitFor(rule report.PolicyKey) int {
 	}
 	family, _, _ := strings.Cut(strings.TrimPrefix(key, prefix), ".")
 	switch {
-	case family == "headers", family == "supply_chain",
+	case family == "headers", family == "supply_chain", family == "cloud_setup",
 		key == "security.side_effect.external_call",
 		key == "security.db_security.broad_grant":
 		return report.ExitPolicyDenial

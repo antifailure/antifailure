@@ -14,7 +14,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/db/triggers"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 )
 
 // The executor reads a chunk, computes the masked values in Go, and writes
@@ -72,6 +74,8 @@ type Executor struct {
 	// parallel workers (execute_parallel.go) report from their own goroutines.
 	report   func(Progress)
 	reportMu sync.Mutex
+	// keys counts what was replaced of the keys inside JSON.
+	keys Keys
 	// parallel is the most workers a run may use, and connect opens each one its
 	// own connection. A run is parallel only when both are set and no checkpoints
 	// are kept (execute_parallel.go).
@@ -80,6 +84,8 @@ type Executor struct {
 	// fks are the foreign keys prepareForeignKeys read for this run, kept so the
 	// parallel planner does not read them a second time.
 	fks []foreignKey
+	// inherits are the tables that inherit from another one, for the same planner.
+	inherits []inheritance
 	// noReplica maps a table to the constraint that forbids running it under the
 	// replica role (its rewritten columns are referenced, or it cascades).
 	noReplica map[string]string
@@ -87,6 +93,10 @@ type Executor struct {
 	childSideRewrite map[string]bool
 	// allowDeferred is ExecutorOptions.AllowDeferredKeys.
 	allowDeferred bool
+	// cutOff is ExecutorOptions.CutOff.
+	cutOff []string
+	// emptied is ExecutorOptions.Emptied.
+	emptied bool
 	// deferredKeys are the foreign keys masked together with their tables, in one
 	// transaction (execute_deferred.go). deferredTables names those tables, which
 	// never take the replica role and are never checkpointed.
@@ -127,6 +137,12 @@ type ExecutorOptions struct {
 	// The executor closes every connection it opens. Without it, or with
 	// Checkpoints set, a run is serial whatever Parallel says.
 	Connect func(ctx context.Context) (*pgx.Conn, error)
+	// CutOff is what the function CutOff removed from this database before the run. A view may still
+	// show rows from there, so the run has to know. The result does not repeat it.
+	CutOff []string
+	// Emptied says that rows were removed from this database before the run. A materialized
+	// view can still hold them, so all are filled again.
+	Emptied bool
 }
 
 // NewExecutor returns an executor for a key.
@@ -141,7 +157,7 @@ func NewExecutor(opts ExecutorOptions) (*Executor, error) {
 		key: opts.Key, clock: opts.Clock,
 		checkpoints: opts.Checkpoints, report: opts.Progress,
 		allowDeferred: opts.AllowDeferredKeys,
-		parallel:      opts.Parallel, connect: opts.Connect,
+		parallel:      opts.Parallel, connect: opts.Connect, cutOff: opts.CutOff, emptied: opts.Emptied,
 	}, nil
 }
 
@@ -163,6 +179,8 @@ type Result struct {
 	// so beside its own success line, rather than leaving the fact in a plan
 	// nobody re-reads.
 	CopiedUnchanged []string
+	// Left is what was cleaned outside the tables.
+	Left Leftovers
 }
 
 // stageNamePattern is what a schema or table name must look like before it
@@ -211,6 +229,17 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 	}
 	started := e.clock.Now()
 	res := Result{CopiedUnchanged: plan.CopiedUnchangedNames()}
+	if err := refuseHiddenRows(ctx, conn, plan); err != nil {
+		return Result{Refused: true}, err
+	}
+	if err := refuseStoredStatistics(ctx, conn, plan, e.emptied); err != nil {
+		return Result{Refused: true}, interruption(ctx, err, "nothing yet", 0, false)
+	}
+	removed, err := CutOff(ctx, conn)
+	if err != nil {
+		return Result{Refused: true}, err
+	}
+	res.Left.Removed = removed
 	if err := e.prepareForeignKeys(ctx, conn, plan); err != nil {
 		return Result{Refused: true}, err
 	}
@@ -244,11 +273,15 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 			// store said. A table with no primary key is never checkpointed, and
 			// neither is one whose key is rewritten, which is read whole (readWhole).
 			return res, interruption(ctx, err, tp.Table.String(), res.Rows,
-				e.checkpoints != nil && len(tp.OrderBy) > 0 && !rewritesKey(tp))
+				e.checkpoints != nil && len(tp.OrderBy) > 0 && readWhole(tp).ChunkSize > 0)
 		}
 		res.Tables++
 	}
 	if err := e.checkForeignKeys(ctx, conn, plan); err != nil {
+		res.Duration = e.clock.Since(started)
+		return res, err
+	}
+	if err := e.clearLeftovers(ctx, conn, plan, &res); err != nil {
 		res.Duration = e.clock.Since(started)
 		return res, err
 	}
@@ -385,7 +418,8 @@ func rewritesKey(tp TablePlan) bool {
 // written, at the cost of holding the table's rewritten columns in memory,
 // which is what a table with no key at all already costs.
 func readWhole(tp TablePlan) TablePlan {
-	if rewritesKey(tp) {
+	// An indexed replacement may need a value held in a later chunk.
+	if rewritesKey(tp) || canStageShape(tp.Table) && tp.swapsTextKeys() {
 		tp.ChunkSize = 0
 	}
 	return tp
@@ -400,7 +434,7 @@ func (e *Executor) applyTable(ctx context.Context, conn *pgx.Conn, tp TablePlan)
 
 	var after []string
 	resumed := false
-	if e.checkpoints != nil {
+	if e.checkpoints != nil && (tp.ChunkSize > 0 || rewritesKey(tp)) {
 		saved, ok, err := e.checkpoints.Load(ctx, tp.Table.String())
 		if err != nil {
 			return 0, false, err
@@ -501,7 +535,7 @@ type chunkWrite struct {
 	last []string
 	// triggers are the table's UPDATE triggers as they were before the chunk
 	// suspended them. verifyTriggers checks them once the caller has committed.
-	triggers []userTrigger
+	triggers []triggers.Trigger
 }
 
 // applyChunkOn reads a chunk and rewrites it on a transaction the caller owns.
@@ -546,6 +580,14 @@ func (e *Executor) applyChunkOn(
 // readChunk reads the rows after an address on tx. Each row carries its address
 // first, then the values of the columns being rewritten.
 func readChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, after []string) ([]chunkRow, error) {
+	swaps := tp.swapsTextKeys()
+	if swaps && !canStageShape(tp.Table) {
+		return nil, fmt.Errorf("masking: plan %s again with string_remap. %s", tp.Table, chunkedWhy)
+	}
+	if swaps {
+		// Bound the query too. Closing a result can drain the rest of it.
+		tp.ChunkSize = maxShapeRows + 1
+	}
 	selectSQL, args := tp.selectChunk(after)
 	rows, err := tx.Query(ctx, selectSQL, args...)
 	if err != nil {
@@ -556,6 +598,10 @@ func readChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, after []string) ([]
 	width := tp.AddressWidth()
 	var batch []chunkRow
 	for rows.Next() {
+		// A stale estimate must not put an unbounded table in memory.
+		if swaps && len(batch) >= maxShapeRows {
+			return nil, fmt.Errorf("masking: %s has more than %d rows. Run ANALYZE on it and plan again, or use string_remap", tp.Table, maxShapeRows)
+		}
 		vals, scanErr := rows.Values()
 		if scanErr != nil {
 			return nil, fmt.Errorf("masking: reading %s: %w", tp.Table, scanErr)
@@ -579,9 +625,19 @@ func readChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, after []string) ([]
 	return batch, nil
 }
 
+// Replaced says which columns had keys inside JSON that were replaced.
+func (e *Executor) Replaced() []verify.ReplacedKeys { return e.keys.Replaced() }
+
 // writeChunk computes the masked values for a chunk and writes them on tx. It
 // returns the address of the last row written.
 func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batch []chunkRow) ([]string, error) {
+	for i, a := range tp.Columns {
+		if indexedShape(a) {
+			if err := e.stageShape(ctx, tx, tp, batch, i); err != nil {
+				return nil, err
+			}
+		}
+	}
 	stmt := tp.Compile()
 	var last []string
 
@@ -596,10 +652,11 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 			params = append(params, k)
 		}
 		for i, c := range tp.Columns {
-			col := Column{
-				Schema: tp.Table.Schema, Table: tp.Table.Name,
-				Name: c.Column.Name, Link: c.Link,
+			if indexedShape(c) {
+				params = append(params, r.values[i])
+				continue
 			}
+			col := e.keys.Column(tp.Table, c)
 			transform, ok := Lookup(c.Transform)
 			if !ok {
 				return nil, fmt.Errorf("masking: no transform called %s", c.Transform)
@@ -615,9 +672,21 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 	}
 	br := tx.SendBatch(ctx, pipeline)
 	for range batch {
-		if _, err := br.Exec(); err != nil {
+		tag, err := br.Exec()
+		if err != nil {
 			_ = br.Close()
 			return nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
+		}
+		// Each statement addresses one row that was read a moment ago on this
+		// transaction, and Postgres reports no error when it changes nothing: a row
+		// security policy, or a rule that acts instead of the update. The row still
+		// holds its real values, and counting it as masked is how that went unseen.
+		if tag.RowsAffected() == 0 {
+			_ = br.Close()
+			return nil, fmt.Errorf("masking: a row of %s was read and its update changed no row, so its real values would stay and the run stops. "+
+				"Two things do this. If a row security policy lets this role read a row it may not update, run masking as the table's owner, or "+
+				"as a role the policy does not apply to. If it has a rewrite rule "+
+				"for UPDATE that this role cannot switch off, drop that rule (DROP RULE)", tp.Table)
 		}
 	}
 	if err := br.Close(); err != nil {
@@ -724,10 +793,7 @@ func Preview(
 		var row []PreviewRow
 		for i, c := range tp.Columns {
 			before := toStringPtr(vals[tp.AddressWidth()+i])
-			col := Column{
-				Schema: tp.Table.Schema, Table: tp.Table.Name,
-				Name: c.Column.Name, Link: c.Link,
-			}
+			col := (*Keys)(nil).Column(tp.Table, c)
 			transform, ok := Lookup(c.Transform)
 			if !ok {
 				continue

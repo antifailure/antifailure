@@ -25,7 +25,7 @@ import (
 // Scenario 1: the control plane goes away mid run, and events are buffered and
 // sent when it returns.
 //
-// AF-CPL-003's next_step says exactly that, and STATUS.md repeats it. It was
+// AF-CPL-003's next_step says exactly that. It was
 // false twice over. Nothing in the engine had ever attached the control plane
 // sink to a bus, so no engine event had reached a control plane at all; and the
 // sink's buffer was in memory, so even attached it would have lost an outage's

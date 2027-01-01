@@ -100,7 +100,7 @@ func TestAStoreNothingAskedAboutIsNotReportedAsMissing(t *testing.T) {
 	for _, name := range []string{"cache", "bus"} {
 		c := componentState(t, fidelity.Build(obs), schema.FidelityDatastores, name)
 		require.Equalf(t, fidelity.Unmeasured, c.State, "%s", name)
-		require.Contains(t, c.Detail, "nothing here asked what this environment did about it")
+		require.Contains(t, c.Detail, "nothing here asked what this app copy did about it")
 	}
 }
 

@@ -271,7 +271,13 @@ func SchemaVersion() int { return migrations[len(migrations)-1].Version }
 // rebuilt rather than refused, because refusing to start leaves the user with
 // resources they cannot tear down. The rebuild is reported through the
 // function WithRebuildNotice put on ctx.
+//
+// A store that came with the repository is refused with AF-RUN-056, before
+// anything in it is read or changed.
 func Open(ctx context.Context, dir string) (*DB, error) {
+	if err := CheckOwn(ctx, dir); err != nil {
+		return nil, err
+	}
 	if err := privatefs.MkdirAll(dir); err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFRUN010, "path", dir, "needed", "the state directory")
 	}
@@ -574,6 +580,16 @@ func (d *DB) SetMeta(ctx context.Context, key, value string) error {
 		return fmt.Errorf("state: set meta %s: %w", key, err)
 	}
 	return nil
+}
+
+// SetMetaOnce stores value under a key that has none, and returns what is stored. Of
+// several callers at the same moment the first one's value is kept, and all of them get it.
+func (d *DB) SetMetaOnce(ctx context.Context, key, value string) (string, error) {
+	if _, err := d.db.ExecContext(ctx,
+		"INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", key, value); err != nil {
+		return "", fmt.Errorf("state: set meta %s: %w", key, err)
+	}
+	return d.Meta(ctx, key)
 }
 
 // Meta reads a value stored by SetMeta. A missing key returns the empty string

@@ -59,18 +59,19 @@ type VolumeTableJSON struct {
 func newVolumeCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "volume",
-		Short: "See how much of your production data an environment has",
+		Short: "See how much of your production data an app copy has",
 		Long: strings.TrimSpace(`
 A volume profile records the size of your production database: row counts, table
 and index sizes, partitions, and how many distinct values the join columns have.
-'af fidelity' uses it to tell you how much of that an environment holds.
+'af fidelity' uses it to tell you how much of that an app copy holds.
 
 It holds no data. The numbers come from Postgres statistics, so no row is read.
 You can run it against production and commit the result. Pull request checks need
 it committed.
 
 Set its path in database.volume.profile. Set the oldest age you accept in
-database.volume.max_age. An older profile is refused.`),
+database.volume.max_age. An older profile is refused.
+`),
 	}
 	cmd.AddCommand(newVolumeRecordCommand(env))
 	cmd.AddCommand(newVolumeShowCommand(env))
@@ -98,7 +99,7 @@ statistics and never a row. A read-only role on a replica is enough.`),
 				declared, ok := o.VolumeProfilePath()
 				if !ok {
 					return errors.New(
-						"the manifest declares no database.volume.profile, so there is nowhere " +
+						"antifailure.yaml sets no database.volume.profile, so there is nowhere " +
 							"to write this. Add the path, or pass --out")
 				}
 				path = declared

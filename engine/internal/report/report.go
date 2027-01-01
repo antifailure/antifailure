@@ -9,6 +9,7 @@
 package report
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -18,8 +19,12 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/migrationtext"
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
+	"github.com/antifailure/antifailure/engine/internal/verify"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // Run is everything one pull request check produced.
@@ -64,6 +69,9 @@ type Run struct {
 	// Each carries the level a policy gave it, so the verdict is decided here
 	// rather than in the command.
 	Findings []Finding
+	// PageChanges are what the pages say differently than before the change. They are
+	// questions, and only PageListEmpty and PageAlmostEmpty change the answer.
+	PageChanges []PageChange `json:"page_changes,omitempty"`
 	// Migration is what the rehearsal did, for the section that says it.
 	Migration    *Migration
 	Load         *Load
@@ -118,6 +126,11 @@ type Run struct {
 	// the order they started. The JSON report carries it; Comment and
 	// Markdown leave it out so the pull request comment does not change.
 	Phases []phasetime.Timing `json:"phases,omitempty"`
+	// Compared is what the control plane says about this run beside the branch it
+	// would merge into. Nil when nobody was asked, or nobody could say.
+	Compared *Comparison `json:"compared,omitempty"`
+	// Since is the sentence each problem gets from it. See history.go.
+	Since map[string]string `json:"since,omitempty"`
 	// DocsBase is where links point, so a self hosted instance can point at
 	// its own copy rather than at ours.
 	DocsBase string
@@ -132,11 +145,15 @@ type Run struct {
 	// workflow table, because a run against an empty database looks exactly
 	// like one against production to everything except the data.
 	EmptySource bool `json:"empty_source"`
+	// OldDatabase is set when the run was to start with a new database and went on with
+	// one that it found. It says so in a sentence, before every result.
+	OldDatabase string `json:"old_database,omitempty"`
 }
 
 // Exploration preserves the actual browser observations separately from
 // declared workflow assertions. Missing goals are incomplete, never clean.
 type Exploration struct {
+	VisitorOnly bool `json:"visitor_only,omitempty"`
 	Declared    []string
 	Results     []explore.Exploration
 	Unavailable string
@@ -185,6 +202,9 @@ type Workflow struct {
 	Detail string
 	Steps  []string
 	Trace  string
+	// Watch opens the workflow's recording, printed for a failed one only. Empty
+	// when no recording was stored.
+	Watch string `json:"watch,omitempty"`
 	// Visited and Requests are what the workflow's browser reached, carried into
 	// route coverage. Empty means the runner did not say, not that it reached
 	// nothing.
@@ -233,13 +253,19 @@ type Check struct {
 // blocked are: an invariant that could not be asked has not found anything,
 // and printing it as a violation would blame the change for our own gap.
 type Invariant struct {
-	Name        string
-	Description string
-	Held        bool
-	Columns     []string
-	Rows        [][]string
-	More        bool
-	Error       string
+	Name         string
+	Description  string
+	Held         bool
+	Columns      []string
+	Rows         [][]string
+	WithheldRows int `json:",omitempty"`
+	More         bool
+	Error        string
+	// OwnError is true when Error is a sentence of the engine and quotes nothing.
+	OwnError bool `json:",omitempty"`
+	// WatchError is what the database said when it stopped answering and the
+	// verdict comes from the answers before that.
+	WatchError string `json:",omitempty"`
 	// Attempts is how many checks a polled invariant needed. Zero or one means
 	// a single check, which is every invariant without a timeout.
 	Attempts int
@@ -251,7 +277,8 @@ type Invariant struct {
 	TimedOut bool
 	// Note says what a reader would otherwise miss about a violation: that the
 	// database stopped answering before the timeout, so the rows are the last
-	// ones that were seen.
+	// ones that were seen, or when the workflows were seen to break the rule. It
+	// is always in our words, so it may leave this machine.
 	Note string
 }
 
@@ -276,10 +303,14 @@ func (i Invariant) Violated() bool { return i.Error == "" && !i.Held }
 
 // Load is a traffic result.
 type Load struct {
+	TotalSent int `json:",omitempty"`
+	LeftOut   int `json:",omitempty"`
+
 	// Unavailable distinguishes an incomplete experiment from a healthy one.
 	Unavailable string
 	Source      string
 	Routes      []LoadRoute
+	Clients     int `json:",omitempty"`
 	Sent        int
 	Rate        float64
 	ErrorRate   float64
@@ -299,11 +330,28 @@ type Load struct {
 	DuringAgents bool `json:"during_agents,omitempty"`
 }
 
-// LoadRoute is the observed request count for one endpoint.
+// LoadRoute holds the measurements for one endpoint.
 type LoadRoute struct {
-	Route  string
-	Sent   int
-	Errors int
+	FailedPairs       int     `json:",omitempty"`
+	MiddleMs          float64 `json:",omitempty"`
+	SlowestMs         float64 `json:",omitempty"`
+	BeforeSlowestMs   float64 `json:",omitempty"`
+	BeforeErrors      int     `json:",omitempty"`
+	BeforeSent        int     `json:",omitempty"`
+	Stopped           string  `json:",omitempty"`
+	Unjudged          bool    `json:",omitempty"`
+	NotMeasured       string  `json:",omitempty"`
+	P95Ms             float64 `json:",omitempty"`
+	BeforeMs          float64 `json:",omitempty"`
+	Production        bool    `json:",omitempty"`
+	PairedBeforeP95Ms float64 `json:",omitempty"`
+	PairedAfterP95Ms  float64 `json:",omitempty"`
+	Slower            bool    `json:",omitempty"`
+	Route             string
+	Sent              int
+	Errors            int
+	// Compared is whether there was a baseline to hold its speed against.
+	Compared bool `json:"compared,omitempty"`
 }
 
 // Egress summarises outbound traffic.
@@ -315,6 +363,35 @@ type Egress struct {
 	// Surprises are refused hosts nothing in the manifest mentions, which is
 	// usually a dependency somebody added without noticing.
 	Surprises []string
+	// Unchanged is proven: nothing differs from the target branch, so whatever was
+	// refused is as old as that.
+	Unchanged bool `json:",omitempty"`
+	// SurprisesBefore are those of them that the target branch asked for as well,
+	// with the same manifest and the same data.
+	SurprisesBefore []string `json:",omitempty"`
+	// BrowserSurprises are the same for the browser that tests the application:
+	// hosts a page asked for and no rule mentions. No service asked for them.
+	BrowserSurprises []string
+	// MadeUp are refused hosts under a name that is reserved for tests and examples, so
+	// nobody has one. They are listed, and are no surprise.
+	MadeUp []string `json:"made_up,omitempty"`
+	// BrowserLocal are places on the machine the browser runs on that a page asked
+	// for and that are not the application, each a host and a port. No rule opens one.
+	BrowserLocal []string
+	// BrowserCredentials are the hosts a page sent a credential of its own to under a
+	// sandbox rule, and BrowserUnsubstituted is how many such calls there were. They
+	// are part of Unsubstituted. BrowserLive are the hosts such a call was kept from,
+	// because the credential was a live one. BrowserUnknown are the hosts where the
+	// connection could not be read.
+	BrowserCredentials   []string
+	BrowserUnsubstituted int
+	BrowserLive          []string
+	BrowserUnknown       []string
+	// BrowserInside are names only the services know that a page asked for.
+	BrowserInside []string
+	// BrowserUnwatched is why these counts do not cover everything that was driven: a
+	// runner that does not follow the rules, a phone, a desktop application.
+	BrowserUnwatched []string
 	// Sandbox is how many requests a sandbox rule decided.
 	Sandbox int
 	// Substituted is how many of those had their credential replaced on the
@@ -352,10 +429,22 @@ type Verification struct {
 	Columns     int
 	RowsSampled int64
 	Findings    []string
+	// Columns that are open, and those nobody could read, as schema.table.column.
+	// They name a problem in its history, where the sentence above has numbers.
+	Open   []string `json:"open,omitempty"`
+	Unread []string `json:"unread,omitempty"`
 	// Unavailable says why the branch could not be read back, when it could
 	// not. A verification that did not happen is not a verification that
 	// passed, and the report says which it was.
 	Unavailable string
+}
+
+// NothingToScan distinguishes an allowed empty copy from one we sampled.
+func (v Verification) NothingToScan() string {
+	if !v.Clean || v.Unavailable != "" {
+		return ""
+	}
+	return (verify.Report{Columns: v.Columns, RowsSampled: v.RowsSampled}).NothingToScan()
 }
 
 // Verdicts is every word a workflow result may carry, worst first.
@@ -398,13 +487,22 @@ func read(verdict string) string {
 // anything is in Findings, so a reader who only wants the answer does not have
 // to interpret a duration.
 type Migration struct {
+	// Interrupted says the test copy stopped before the migrations finished.
+	Interrupted bool `json:"interrupted,omitempty"`
+	// Skipped counts all files the migration check missed, including Edited.
+	Skipped int `json:",omitempty"`
+	// Edited counts migrations changed after the database recorded them.
+	Edited      int      `json:"edited,omitempty"`
+	RecordNotes []string `json:",omitempty"`
+	// RecordsCompared says that the rehearsal compared a table that held records.
+	RecordsCompared bool `json:",omitempty"`
 	// Tool is the migration tool that was recognised.
 	Tool string
-	// Pending is how many migrations had not been applied to the branch.
+	// Pending is the measured file count, or -1 when there was no file list.
 	Pending int
-	// TotalMS is how long they took against production's row counts.
+	// TotalMS is how long they took on the rehearsal copy.
 	TotalMS float64
-	// Slowest are the statements worth a line, slowest first.
+	// Slowest includes every statement with advice, slowest first.
 	Slowest []Statement
 	// Locks are the locks that stopped other work.
 	Locks []Lock
@@ -412,8 +510,25 @@ type Migration struct {
 	Notes []string
 }
 
+// PendingCount preserves a measured zero and omits an unknown count.
+func (m Migration) PendingCount() *int {
+	if m.Pending < 0 {
+		return nil
+	}
+	return &m.Pending
+}
+
+func (m Migration) MarshalJSON() ([]byte, error) {
+	type plain Migration
+	return json.Marshal(struct {
+		plain
+		Pending *int `json:",omitempty"`
+	}{plain(m), m.PendingCount()})
+}
+
 // Statement is one migration statement and what it cost.
 type Statement struct {
+	Advice  string `json:",omitempty"`
 	SQL     string
 	MS      float64
 	Rewrote []string
@@ -438,8 +553,19 @@ type Cleanup struct {
 	// Pending is what is still recorded, one line each. The journal remembers
 	// them, so af down can finish the job.
 	Pending []string
+	// Kinds is what sort of thing each of them is. The rest of the line names
+	// one environment, and the next run has another.
+	Kinds []string `json:"kinds,omitempty"`
+	// Unproven is how many of them stay only because nobody can tell who made them.
+	Unproven int `json:"unproven,omitempty"`
 	// Error is the teardown's own failure, when it had one.
 	Error string
+}
+
+// OnlyUnproven says that everything that is left may be somebody else's. That is said,
+// and does not count against the change.
+func (c Cleanup) OnlyUnproven() bool {
+	return c.Error == "" && c.Unproven > 0 && c.Unproven == len(c.Pending)
 }
 
 // The six verdicts. Verdict also refuses to hide an incomplete configured
@@ -451,8 +577,8 @@ const (
 	VerdictFail = "fail"
 	// VerdictFlaky is a workflow that passed only sometimes.
 	VerdictFlaky = "flaky"
-	// VerdictWarn is a real finding about the change that does not stop the
-	// merge. It is the level "pass, warning, or block" always described and
+	// VerdictWarn is a finding that is worth a look and does not stop the merge.
+	// The change is not always its cause. It is the level "pass, warning, or block" always described and
 	// the engine could not produce.
 	VerdictWarn = "warn"
 	// VerdictBlocked is the runner or the environment failing to evaluate
@@ -616,7 +742,7 @@ func (r Run) Headline() string {
 	// configuration, so it is said in its own words.
 	if r.Drafted && r.NothingVerified() && len(r.Workflows) > 0 &&
 		(verdict == VerdictBlocked || verdict == VerdictUnverified) {
-		return "Nothing was verified. The workflows were drafted, not written for this application."
+		return "Nothing was verified. The tasks were drafted, not written for this app."
 	}
 	switch verdict {
 	case VerdictPass:
@@ -629,30 +755,31 @@ func (r Run) Headline() string {
 			// Neither a workflow nor an invariant. Something the database or
 			// the network said, and naming it beats reporting a count.
 			if worst, ok := r.Worst(); ok {
-				if worst.FromPage {
-					return AsText(worst.Title)
+				if n := r.notCompared(); n > 0 && couldNotLook(worst) {
+					return plural(n, "problem was found, and nobody knows whether this change made it.",
+						"problems were found, and nobody knows whether this change made them.")
 				}
-				return worst.Title
+				return prose(worst.Title)
 			}
 		}
 		if counts[VerdictFail] == 0 {
-			return fmt.Sprintf("Every workflow passed and %s did not hold.",
-				plural(r.InvariantsViolated(), "invariant", "invariants"))
+			return fmt.Sprintf("Every task passed and %s did not hold.",
+				plural(r.InvariantsViolated(), "data rule", "data rules"))
 		}
 		if v := r.InvariantsViolated(); v > 0 {
 			return fmt.Sprintf("%s failed, and %s did not hold.",
-				plural(counts[VerdictFail], "workflow", "workflows"),
-				plural(v, "invariant", "invariants"))
+				plural(counts[VerdictFail], "task", "tasks"),
+				plural(v, "data rule", "data rules"))
 		}
-		return fmt.Sprintf("%s failed.", plural(counts[VerdictFail], "workflow", "workflows"))
+		return fmt.Sprintf("%s failed.", plural(counts[VerdictFail], "task", "tasks"))
 	case VerdictFlaky:
 		return fmt.Sprintf("%s passed only sometimes.",
-			plural(counts[VerdictFlaky], "workflow", "workflows"))
+			plural(counts[VerdictFlaky], "task", "tasks"))
 	case VerdictWarn:
 		// The count rather than the first title, because a warning headline
 		// naming one of four findings reads as though there were one.
 		if len(r.Workflows) == 0 && !r.checksStandIn() {
-			return fmt.Sprintf("No workflows ran, with %s.",
+			return fmt.Sprintf("No tasks ran, with %s.",
 				plural(warns, "warning", "warnings"))
 		}
 		return fmt.Sprintf("Nothing failed, with %s.",
@@ -675,13 +802,16 @@ func (r Run) Headline() string {
 			return r.invariantsBlockedHeadline(counts[VerdictPass])
 		}
 		if len(r.Workflows) == 0 {
+			if r.Migration != nil && r.Migration.TotalMS > 0 {
+				return "No tasks ran."
+			}
 			return "Nothing ran."
 		}
-		return fmt.Sprintf("%s could not be carried through. Nothing here counts against the change.",
-			plural(counts[VerdictBlocked], "workflow", "workflows"))
+		return fmt.Sprintf("%s could not finish. Nothing here counts against the change.",
+			plural(counts[VerdictBlocked], "task", "tasks"))
 	default:
 		return fmt.Sprintf("%s ran without proving anything either way.",
-			plural(counts[VerdictUnverified], "workflow", "workflows"))
+			plural(counts[VerdictUnverified], "task", "tasks"))
 	}
 }
 
@@ -692,14 +822,17 @@ func (r Run) Headline() string {
 // had.
 func (r Run) passHeadline() string {
 	if r.nothingNeeded() {
-		return r.NothingToCheck
+		return prose(r.NothingToCheck)
 	}
 	passed := r.checksWith(VerdictPass)
 	cached := r.cachedPasses()
 	var lead string
 	var rest []string
 	if len(r.Workflows) > 0 {
-		lead = fmt.Sprintf("All %d workflows passed", len(r.Workflows))
+		lead = fmt.Sprintf("All %d tasks passed", len(r.Workflows))
+		if len(r.Workflows) == 1 && r.Workflows[0].Cause == "opens-as-before" {
+			lead = "The start page opens as before"
+		}
 		if passed > 0 {
 			rest = append(rest, fmt.Sprintf("%s passed%s", plural(passed, "check", "checks"), cachedClause(cached)))
 		}
@@ -712,6 +845,8 @@ func (r Run) passHeadline() string {
 			// Every check failed and the policy ignores the rule, so the verdict is
 			// a pass and the headline must not claim the checks passed.
 			lead = fmt.Sprintf("%s failed, and policy.check_failed does not count them", plural(failed, "check", "checks"))
+		case passed == 0 && r.InterfaceInspected:
+			lead = "The interface was checked"
 		case passed == 1:
 			lead = "The check passed"
 		default:
@@ -722,7 +857,7 @@ func (r Run) passHeadline() string {
 	// blocked by Verdict, so this branch is not reached with one today, but the
 	// count is written to stay honest if that ever changes.
 	if n := r.invariantsHeld(); n > 0 {
-		rest = append(rest, fmt.Sprintf("%s held", plural(n, "invariant", "invariants")))
+		rest = append(rest, fmt.Sprintf("%s held", plural(n, "data rule", "data rules")))
 	}
 	switch len(rest) {
 	case 0:
@@ -820,11 +955,11 @@ func (r Run) invariantsHeld() int {
 func (r Run) invariantsBlockedHeadline(passed int) string {
 	n := r.invariantsErrored()
 	if passed > 0 && passed == len(r.Workflows) {
-		return fmt.Sprintf("All %d workflows passed, but %s could not be checked, so the data was not verified.",
-			passed, plural(n, "invariant", "invariants"))
+		return fmt.Sprintf("All %d tasks passed, but %s could not be checked, so the data was not verified.",
+			passed, plural(n, "data rule", "data rules"))
 	}
 	return fmt.Sprintf("%s could not be checked, so the data was not verified.",
-		plural(n, "invariant", "invariants"))
+		plural(n, "data rule", "data rules"))
 }
 
 // checksNote names how many checks an invariant that could not be run had
@@ -844,8 +979,8 @@ func polledHeldSentences(in []Invariant) string {
 	var b strings.Builder
 	for _, i := range in {
 		if i.Error == "" && i.Held && i.Polled() {
-			fmt.Fprintf(&b, "Invariant `%s` held after %d checks in %s.\n\n",
-				i.Name, i.Attempts, FormatWait(i.Waited))
+			fmt.Fprintf(&b, "Data rule %s held after %d checks in %s.\n\n",
+				codeSpan(i.Name), i.Attempts, FormatWait(i.Waited))
 		}
 	}
 	return b.String()
@@ -857,7 +992,11 @@ func evidenceTable(i Invariant) string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "| %s |\n", strings.Join(i.Columns, " | "))
+	columns := make([]string, len(i.Columns))
+	for j, name := range i.Columns {
+		columns[j] = cell(name)
+	}
+	fmt.Fprintf(&b, "| %s |\n", strings.Join(columns, " | "))
 	b.WriteString("| " + strings.Repeat("--- | ", len(i.Columns)) + "\n")
 	for _, row := range i.Rows {
 		cells := make([]string, len(row))
@@ -923,11 +1062,17 @@ func longestBacktickRun(s string) int {
 // side when s starts or ends with a backtick, because a bare run at the edge
 // would merge with the delimiter.
 func codeSpan(s string) string {
+	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.Map(visible, s))
 	delim := strings.Repeat("`", longestBacktickRun(s)+1)
 	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
 		return delim + " " + s + " " + delim
 	}
 	return delim + s + delim
+}
+
+// A table is split into cells before a code span is read.
+func tableSpan(s string) string {
+	return codeSpan(strings.ReplaceAll(s, "|", "\\|"))
 }
 
 // checkSymbol is the word beside a check. Cached is a word of its own for a
@@ -948,9 +1093,9 @@ func checkTiming(c Check) string {
 			return "reused"
 		}
 		if c.CachedSHA != "" {
-			return fmt.Sprintf("reused from %s at %s", c.CachedAgo, short(c.CachedSHA))
+			return fmt.Sprintf("reused from %s at %s", cell(c.CachedAgo), cell(short(c.CachedSHA)))
 		}
-		return "reused from " + c.CachedAgo
+		return "reused from " + cell(c.CachedAgo)
 	}
 	if c.DurationMs <= 0 {
 		return ""
@@ -995,7 +1140,7 @@ func rank(verdict string) int {
 	}
 }
 
-// flatten is oneLine's sibling for prose that is not in a table.
+// flatten is cell's sibling for prose that is not in a table.
 //
 // The cap is much higher because a finding's detail is a paragraph rather than
 // a cell, and truncating "so the window is the statement rather than the whole
@@ -1065,13 +1210,6 @@ func visible(r rune) rune {
 	return r
 }
 
-// oneLine keeps a table cell a table cell.
-func oneLine(s string) string {
-	s = strings.ReplaceAll(strings.TrimSpace(s), "\n", " ")
-	s = strings.ReplaceAll(s, "|", "\\|")
-	return clip(s, 120)
-}
-
 // proseCap is how much of one paragraph a comment carries.
 const proseCap = 500
 
@@ -1084,10 +1222,16 @@ func clip(s string, limit int) string {
 	return strings.ToValidUTF8(s[:limit-1], "") + "…"
 }
 
+var identifier = regexp.MustCompile(`[a-zA-Z0-9]+(\\_[a-zA-Z0-9]+)+`)
+
 // cell is a table cell holding words that may quote a page or a row. It is cut
 // before it is escaped, so the cut cannot land inside an escape.
 func cell(s string) string {
-	return AsText(clip(strings.Join(strings.Fields(s), " "), 120))
+	text := AsText(clip(strings.Join(strings.Fields(s), " "), 120))
+	// Markdown cannot start emphasis inside an identifier such as order_id.
+	return identifier.ReplaceAllStringFunc(text, func(word string) string {
+		return strings.ReplaceAll(word, `\_`, "_")
+	})
 }
 
 func short(commit string) string {
@@ -1099,15 +1243,15 @@ func short(commit string) string {
 
 // DraftedSentence is the block that opens a report run against a drafted
 // manifest.
-const DraftedSentence = "**No antifailure.yaml in this repository.** This run used a manifest " +
+const DraftedSentence = "**No antifailure.yaml in this repository.** This run used settings that " +
 	"Antifailure drafted from the repository. Run `af init` and commit the file to make it yours."
 
 // EmptySourceSentence is the block that precedes the workflow table when the
 // golden held no production data. The same words the engine prints during
 // `af up`, so a reader who saw it in a terminal recognises it here.
 const EmptySourceSentence = "**This ran on an empty database.** `database.source_url_env` names " +
-	"nothing, so the migrations built the schema and no production data was masked or " +
-	"branched. Set `database.source_url_env: PRODUCTION_DATABASE_URL` and add that secret " +
+	"nothing, so the migrations built the schema and no production data was copied. " +
+	"Set `database.source_url_env: PRODUCTION_DATABASE_URL` and add that secret " +
 	"to the repository."
 
 // Marker identifies this comment so an update replaces it.
@@ -1116,8 +1260,138 @@ const EmptySourceSentence = "**This ran on an empty database.** `database.source
 // into one with twelve comments, and the twelfth is the only one that is true.
 const Marker = "<!-- antifailure:report -->"
 
+// SharedSettings omits the statement and description from copies of the
+// manifest that a person may publish. Never change the queries in use.
+func SharedSettings(m *schema.Manifest) *schema.Manifest {
+	out := *m
+	out.Invariants = slices.Clone(m.Invariants)
+	for n := range out.Invariants {
+		i := &out.Invariants[n]
+		i.SQL = ""
+		if i.Description != "" {
+			i.Description = "hidden here"
+		}
+	}
+	return &out
+}
+
+const seeQuoted = "Run af ci locally on this commit to see what it wrote or answered."
+
+// SeeError and SeeRows stand where the words of the database and its rows were.
+const (
+	SeeError = migrationtext.SeeError
+	SeeRows  = "Run af ci locally on this commit to see the rows."
+)
+
+// RowCount is the sample size, including after sharing removed the rows.
+func RowCount(rows [][]string, withheld int) int { return max(len(rows), withheld) }
+
+var (
+	failedStatement = regexp.MustCompile(`(?s)^([^:"'\n]* statement \d+): (?:.*\(SQLSTATE ([0-9A-Z]{5})\)$)?`)
+	alreadyShared   = regexp.MustCompile(`^(?:[^:"'\n]* statement \d+ failed(?: with SQLSTATE [0-9A-Z]{5})?\. |The migration command exited \d+\. )?` +
+		regexp.QuoteMeta(SeeError) + `$`)
+	failedCommand = regexp.MustCompile(`^the migration command exited \d+`)
+)
+
+// NotApplied stands before the database error of a migration that failed under
+// the previous release.
+const NotApplied = "the migrations did not apply to this branch, so there is no " +
+	"migrated schema to run the previous release against: "
+
+// SharedMigrationError says where a migration stopped. The database's own words
+// can quote a value from a row. Keep only known sentences.
+func SharedMigrationError(s string) string {
+	if alreadyShared.MatchString(s) || safeStartMessage(s) {
+		return s
+	}
+	if m := failedStatement.FindStringSubmatch(s); m != nil {
+		if m[2] != "" && brokenConstraint.MatchString(strings.TrimPrefix(s, m[1]+": ")) {
+			return s
+		}
+		if m[2] != "" {
+			m[1] += " failed with SQLSTATE " + m[2]
+		} else {
+			m[1] += " failed"
+		}
+		return m[1] + ". " + SeeError
+	}
+	if m := failedCommand.FindString(s); m != "" {
+		return strings.ToUpper(m[:1]) + m[1:] + ". " + SeeError
+	}
+	return SeeError
+}
+
+// ForSharing keeps the verdict and the size of the sample.
+func (i Invariant) ForSharing() Invariant {
+	i.WithheldRows = RowCount(i.Rows, i.WithheldRows)
+	i.Description, i.Columns, i.Rows = "", nil, nil
+	i.WatchError = ""
+	if i.Error != "" && !i.OwnError {
+		i.Error = SeeError
+	}
+	return i
+}
+
+// ForSharing leaves the evidence in the local run. The control plane reads
+// a nonempty Error as an unanswered check and a false Held without an error
+// as a violation. Keep that distinction even for an older reader.
+func (r Run) ForSharing() Run {
+	r.Invariants = slices.Clone(r.Invariants)
+	blocked := false
+	for n := range r.Invariants {
+		r.Invariants[n] = r.Invariants[n].ForSharing()
+		blocked = blocked || r.Invariants[n].Error != "" && !r.Invariants[n].OwnError
+	}
+	if r.Chaos != nil {
+		c := *r.Chaos
+		c.Faults = slices.Clone(c.Faults)
+		for n := range c.Faults {
+			f := &c.Faults[n]
+			f.Invariants = slices.Clone(f.Invariants)
+			for j := range f.Invariants {
+				i := &f.Invariants[j]
+				i.WithheldRows = RowCount(i.Rows, i.WithheldRows)
+				i.Description, i.Columns, i.Rows = "", nil, nil
+				if i.BeforeError != "" {
+					i.BeforeError = SeeError
+				}
+				if i.AfterError != "" {
+					i.AfterError = SeeError
+				}
+			}
+		}
+		r.Chaos = &c
+	}
+	r.PageChanges = sharedPageChanges(r.PageChanges)
+	// A finding can repeat a database error outside the table.
+	r.Findings = slices.Clone(r.Findings)
+	for n := range r.Findings {
+		f := &r.Findings[n]
+		if public := urlshape.Public(f.Where); strings.HasPrefix(f.Where, "/") && public != f.Where {
+			f.Fix, f.Where = strings.ReplaceAll(f.Fix, f.Where, public), public
+		}
+		if f.Rule == "migration_failed" {
+			f.Detail = SharedMigrationError(f.Detail)
+		}
+		if before, said, ok := strings.Cut(f.Detail, NotApplied); ok && f.Rule == "rolling_compatibility_unverified" {
+			f.Detail = before + NotApplied + SharedMigrationError(said)
+		}
+		if f.Quoted != "" {
+			// Detail stays, because it is how a finding is recognized.
+			f.Quoted = seeQuoted
+		}
+		if f.Rule == pgcrash.RuleInvariantUnevaluated || (blocked && f.Rule == "unevaluated") {
+			f.Detail = SeeError
+			if f.Invariant != nil {
+				f.Detail = f.Invariant.Summary(f.Invariant.Name) + " " + SeeError
+			}
+		}
+	}
+	return r
+}
+
 // Comment returns the comment body, with the marker.
-func (r Run) Comment() string { return Marker + "\n" + r.Markdown() }
+func (r Run) Comment() string { return Marker + "\n" + r.ForSharing().Markdown() }
 
 // Chaos is what the fault injection run did, and what it proved about the
 // recovery that followed.
@@ -1248,9 +1522,10 @@ type ChaosInvariant struct {
 	// Columns, Rows and More are the violating rows from AFTER the recovery,
 	// bounded, so a reader sees which rows rather than only how many. More is
 	// true when there were others that were not kept.
-	Columns []string
-	Rows    [][]string
-	More    bool
+	Columns      []string
+	Rows         [][]string
+	WithheldRows int `json:",omitempty"`
+	More         bool
 }
 
 // BeforeSays and AfterSays are what each side came out as, in the words every
@@ -1267,7 +1542,7 @@ func (i ChaosInvariant) BeforeSays() string {
 // AfterSays is the same for the side read after the recovery, and it is the
 // side that carries the evidence rows.
 func (i ChaosInvariant) AfterSays() string {
-	return chaosInvariantSide(i.AfterHeld, i.AfterError, len(i.Rows), i.More)
+	return chaosInvariantSide(i.AfterHeld, i.AfterError, RowCount(i.Rows, i.WithheldRows), i.More)
 }
 
 // Attributable reports whether this invariant is one the fault can be blamed
@@ -1284,7 +1559,7 @@ func (i ChaosInvariant) Attributable() bool {
 func chaosInvariantSide(held bool, errText string, rows int, more bool) string {
 	switch {
 	case errText != "":
-		return "not asked: " + oneLine(errText)
+		return "not asked: " + cell(errText)
 	case held:
 		return "held"
 	case more:
@@ -1390,7 +1665,7 @@ func (r Run) chaosSection() string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("**What happened when this environment was broken on purpose**\n\n")
+	b.WriteString("**What happened when this app copy was broken on purpose**\n\n")
 	if c.Skipped != "" {
 		fmt.Fprintf(&b, "No fault was injected: %s\n\n", prose(c.Skipped))
 		return b.String()
@@ -1398,7 +1673,7 @@ func (r Run) chaosSection() string {
 	for _, f := range c.Faults {
 		target := f.Target
 		if target == "" {
-			target = "the environment"
+			target = "the app copy"
 		}
 		switch {
 		case f.Error != "" && f.Injected:
@@ -1408,20 +1683,20 @@ func (r Run) chaosSection() string {
 			// line. A database that does not come back after a crash arrives
 			// here, and the sentence below used to send the reader to look at
 			// a fault that had landed.
-			fmt.Fprintf(&b, "Fault `%s` went into %s and the run around it did not finish: %s\n\n",
-				f.Name, oneLine(target), prose(f.Error))
+			fmt.Fprintf(&b, "Fault %s went into %s and the run around it did not finish: %s\n\n",
+				codeSpan(f.Name), cell(target), prose(f.Error))
 			b.WriteString(chaosInvariantTable(f))
 			continue
 		case f.Error != "":
-			fmt.Fprintf(&b, "Fault `%s` could not be injected into %s: %s Nothing after it was measured.\n\n",
-				f.Name, oneLine(target), prose(f.Error))
+			fmt.Fprintf(&b, "Fault %s could not be injected into %s: %s Nothing after it was measured.\n\n",
+				codeSpan(f.Name), cell(target), prose(f.Error))
 			continue
 		case !f.Injected:
-			fmt.Fprintf(&b, "Fault `%s` did not run.\n\n", f.Name)
+			fmt.Fprintf(&b, "Fault %s did not run.\n\n", codeSpan(f.Name))
 			continue
 		}
-		fmt.Fprintf(&b, "Fault `%s` (%s) on %s: %s. It was %s.\n\n",
-			f.Name, oneLine(f.Kind), oneLine(target), strings.TrimSuffix(prose(f.Evidence), "."), f.InPlaceSays())
+		fmt.Fprintf(&b, "Fault %s (%s) on %s: %s. It was %s.\n\n",
+			codeSpan(f.Name), cell(f.Kind), cell(target), strings.TrimSuffix(prose(f.Evidence), "."), f.InPlaceSays())
 		rec := f.Recovery
 		if rec == nil {
 			b.WriteString(chaosInvariantTable(f))
@@ -1463,9 +1738,9 @@ func chaosInvariantTable(f ChaosFault) string {
 	var b strings.Builder
 	b.WriteString("| The project's own rules about its own data | Before the fault | After the recovery |\n| --- | --- | --- |\n")
 	for _, i := range f.Invariants {
-		name := fmt.Sprintf("`%s`", oneLine(i.Name))
+		name := tableSpan(clip(i.Name, 120))
 		if i.Attributable() {
-			name = fmt.Sprintf("**`%s`**", oneLine(i.Name))
+			name = "**" + name + "**"
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", name, i.BeforeSays(), i.AfterSays())
 	}
@@ -1509,7 +1784,7 @@ func replayCell(rec *ChaosRecovery) string {
 	if !rec.Replayed {
 		return "no replay is recorded in the log"
 	}
-	return fmt.Sprintf("yes, from %s to %s", oneLine(rec.RedoStart), oneLine(rec.RedoEnd))
+	return fmt.Sprintf("yes, from %s to %s", cell(rec.RedoStart), cell(rec.RedoEnd))
 }
 
 // agreeCell says whether the two independent counts matched, and whether
@@ -1528,7 +1803,7 @@ func agreeCell(rec *ChaosRecovery) string {
 		return fmt.Sprintf("**no: the heap counted %d and the index counted %d**", rec.HeapRows, rec.IndexRows)
 	case !rec.AmcheckPassed():
 		return fmt.Sprintf("**not verified: both scans counted %d rows, and amcheck said: %s**",
-			rec.HeapRows, oneLine(rec.Amcheck))
+			rec.HeapRows, cell(rec.Amcheck))
 	}
 	return fmt.Sprintf("yes, %d rows both ways, and amcheck found every row in the index", rec.HeapRows)
 }
@@ -1538,7 +1813,7 @@ func orUnknown(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return "unread"
 	}
-	return oneLine(s)
+	return cell(s)
 }
 
 // millis renders a duration a reader can compare, from the milliseconds the

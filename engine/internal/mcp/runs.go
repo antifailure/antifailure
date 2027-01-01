@@ -118,6 +118,8 @@ type Run struct {
 	// ErrorCode and ErrorDetail describe why a failed run failed.
 	ErrorCode   string
 	ErrorDetail string
+	// ErrorRetryable says that asking again can work.
+	ErrorRetryable bool
 	// CancelRequested is set by cancel_rehearsal_run and read by the running
 	// experiment. Durable rather than a channel, because the process that
 	// serves the cancel may not be the process that started the run.
@@ -285,8 +287,8 @@ func (s *Store) Submit(
 				if existing.InputsSHA != sum {
 					return fieldFault(FaultIdempotencyConflict, "idempotency_key",
 						"This key was already used for a call to %s with different arguments. "+
-							"Use a new key for a different experiment, or repeat the original "+
-							"arguments to poll the existing run.", tool)
+							"Use a new key for a new run, or repeat the original "+
+							"arguments to get the run that exists.", tool)
 				}
 				run, created = existing, false
 				return nil
@@ -420,19 +422,39 @@ WHERE id = ?`,
 // The verdict is written as INCONCLUSIVE rather than left empty, so that a
 // caller reading only the verdict field of a failed run cannot mistake an
 // absent word for a passing one.
+//
+// The detail kept is the one the caller would have read had the tool answered
+// in place: the fault's sentence finished with the cause, through the same
+// withCause a refusal goes through. A run keeps only the code and the detail,
+// so a detail stored without it lost the cause for good. The first two
+// rehearsals of 0052 in this repository were INCONCLUSIVE that way, saying a
+// rehearsal needs a golden and a database provider, while the cause, AF-DB-014
+// with its one line fix to run af up, was on standard error where no caller
+// could read it. Only a catalogued cause is written in, in the catalog's own
+// words; a raw one still goes no further than the server log.
 func (s *Store) Fail(ctx context.Context, id string, f *Fault) error {
+	detail := f.document().Detail
+	// In the column of the result, which a failed run does not have. A column of its own
+	// would make every older af refuse this folder.
+	result := ""
+	if f.Retryable {
+		result = failedRetryable
+	}
 	now := s.clock.Now().UnixMilli()
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 UPDATE mcp_runs SET status = ?, phase = ?, verdict = ?, error_code = ?,
-                    error_detail = ?, updated_at = ?
+                    error_detail = ?, result = ?, updated_at = ?
 WHERE id = ? AND status NOT IN (?, ?)`,
 			string(StatusFailed), phaseComplete, string(VerdictInconclusive),
-			string(f.Code), f.Detail, now,
+			string(f.Code), detail, result, now,
 			id, string(StatusFinished), string(StatusCancelled))
 		return err
 	})
 }
+
+// failedRetryable is the result column of a failed run that can be asked again.
+const failedRetryable = `{"retryable":true}`
 
 // RequestCancel marks a run for cancellation and reports its state.
 //
@@ -585,8 +607,8 @@ WHERE id = ? AND status IN (?, ?)`,
 // stopped" about a server that did not stop cannot tell a crash from a second
 // window, and the one remedy it names, resubmitting, is the one thing that
 // makes a second window worse.
-const interruptedDetail = "The server stopped while this run was in progress, so the experiment " +
-	"did not finish and proves nothing about the change. Submit it again."
+const interruptedDetail = "The server stopped while this run was in progress, so the run did " +
+	"not finish and proves nothing about the change. Start it again."
 
 // phase names are stable strings a caller may branch on.
 const (
@@ -624,6 +646,9 @@ func scanOne(row *sql.Row) (Run, bool, error) {
 	r.Status, r.Phase = Status(status), phase
 	r.Verdict, r.NativeVerdict = Verdict(verdict), native
 	r.ErrorCode, r.ErrorDetail = code, detail
+	if r.Status == StatusFailed {
+		r.ErrorRetryable, result = result == failedRetryable, ""
+	}
 	if result != "" {
 		r.Result = []byte(result)
 	}

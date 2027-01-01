@@ -23,8 +23,8 @@
 import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
-import { router, orgProcedure, audit, type OrgContext } from '../trpc.ts'
-import { ROLES, ROLE_PERMISSIONS, permits } from '../permissions.ts'
+import { router, orgProcedure, audit, withinOwnRole, type OrgContext } from '../trpc.ts'
+import { ROLES, ROLE_PERMISSIONS, permits, type Role } from '../permissions.ts'
 import { hasHostedAccess } from '../hosted.ts'
 import { MailError } from '../auth/mail.ts'
 import { StripeError } from '../billing/stripe.ts'
@@ -276,7 +276,7 @@ export const organizationSettings = {
           email,
           pushedToStripe: false,
           note: customerId
-            ? 'This control plane is not configured to talk to Stripe, so nothing was sent there.'
+            ? 'This installation is not configured to talk to Stripe, so nothing was sent there.'
             : 'This organization has no Stripe customer yet, so there is nothing to update there. ' +
               'The address will be used the first time one is created.',
         }
@@ -373,6 +373,8 @@ export const invitationsRouter = router({
       }
 
       const created = await c.pool.withTenant(c.tenant, async (db) => {
+        await withinOwnRole(db, c, { gives: input.role })
+
         // A person who is already here does not need inviting, and an
         // invitation that could never be accepted for a reason the sender
         // cannot see is worse than a refusal that names it.
@@ -476,7 +478,7 @@ export const invitationsRouter = router({
       const expiresAt = new Date(c.clock.now().getTime() + INVITATION_TTL_MS)
 
       const invitation = await c.pool.withTenant(c.tenant, async (db) => {
-        const rows = await db.execute<{ email: string; role: string }>(sql`
+        const rows = await db.execute<{ email: string; role: Role }>(sql`
           UPDATE invitations
           SET token_hash = ${hashInvitationToken(token)}, expires_at = ${expiresAt.toISOString()}
           WHERE id = ${input.id}::uuid AND accepted_at IS NULL AND revoked_at IS NULL
@@ -487,6 +489,8 @@ export const invitationsRouter = router({
             message: 'That invitation has already been used or withdrawn. Send a new one.',
           })
         }
+        // The answer carries a working link, so sending it again is handing out the role.
+        await withinOwnRole(db, c, { gives: rows[0]!.role })
         await audit(db, c, {
           action: 'member.invitation_resent',
           targetType: 'invitation',
@@ -553,7 +557,7 @@ async function trySend(
   if (!c.mailer) {
     return {
       emailed: false,
-      note: 'This control plane cannot send email, so copy the link and send it yourself.',
+      note: 'This installation cannot send email, so copy the link and send it yourself.',
     }
   }
   const message = invitationMessage({
@@ -657,12 +661,23 @@ export const sessionsRouter = router({
    * The single-session control is for a laptop somebody left on a train. This
    * one is for somebody who has left, and it is what an administrator reaches
    * for when they are about to change or remove a role.
+   *
+   * A session that stands in another organization belongs to that one, so it
+   * stays. The time on the membership is what stops it from opening this
+   * organization again. The membership is written first: it is the lock that
+   * openOrganization takes, so a switch at the same moment is either refused
+   * or already visible to the second statement.
    */
   revokeForPerson: orgProcedure('sessions.manage')
     .input(z.object({ githubLogin: z.string().min(1).max(120) }))
     .mutation(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
+        await db.execute(sql`
+          UPDATE members m SET sessions_revoked_at = ${c.clock.now().toISOString()}
+          FROM users u
+          WHERE u.id = m.user_id AND u.github_login = ${input.githubLogin}
+            AND m.org_id = ${c.actor.orgId}::uuid`)
         const rows = await db.execute<{ id: string }>(sql`
           UPDATE sessions s SET revoked_at = ${c.clock.now().toISOString()}
           FROM users u
@@ -1007,6 +1022,7 @@ export const accountRouter = router({
             'your name, your email address, your GitHub identity and your avatar',
             'your membership of this organization',
             'every session you had signed in with',
+            'any link between your account and a company directory',
           ],
           kept: [
             'the audit log entries recording what you did, under the name you had at the time, ' +

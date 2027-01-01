@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -465,15 +466,21 @@ func TestRefresh_RefusesAnUnreadSecretNoRuleCovered(t *testing.T) {
 		return gv, masked, report, err
 	}
 
-	before, err := p.ListGoldens(ctx)
-	require.NoError(t, err)
+	// Only this test's own: another package can publish a golden on this server at
+	// any moment.
+	published := func() int {
+		all, err := p.ListGoldens(ctx)
+		require.NoError(t, err)
+		return len(slices.DeleteFunc(all, func(g provider.GoldenVersion) bool { return g.Provenance != "project:vault" }))
+	}
+	before := published()
 	unruled, err := masking.NewRuleSet([]masking.Rule{
 		{Column: "id", Transform: "preserve", Why: "A row number."},
 	})
 	require.NoError(t, err)
 	_, masked, report, err := refresh(unruled)
-	require.Len(t, masked.CopiedUnchanged, 2,
-		"precondition: both columns must be ones no rule covered, or this proves nothing")
+	require.Len(t, masked.CopiedUnchanged, 1,
+		"precondition: the spatial column must be one no rule covered, or this proves nothing")
 	require.ErrorContains(t, err, "vault.private_spot still holds "+verify.DetectorUnreadSensitive,
 		"an unmasked secret the scanner could not read was published")
 	var refused []string
@@ -481,11 +488,9 @@ func TestRefresh_RefusesAnUnreadSecretNoRuleCovered(t *testing.T) {
 		require.Equal(t, verify.DetectorUnreadSensitive, f.Detector)
 		refused = append(refused, f.Column)
 	}
-	require.Equal(t, []string{"private_spot", "signing_key"}, refused,
-		"the binary key and the spatial column must both be refused, each through its own path")
-	after, err := p.ListGoldens(ctx)
-	require.NoError(t, err)
-	require.Len(t, after, len(before), "a refused refresh published a golden")
+	require.Equal(t, []string{"private_spot"}, refused,
+		"the spatial column must be refused; the binary key is hashed now, so the scan has nothing of it to refuse")
+	require.Equal(t, before, published(), "a refused refresh published a golden")
 
 	// The control: the same data, with a person having decided both columns
 	// ship as they are. Ruled, unread is a note, and the golden publishes. If
@@ -501,6 +506,7 @@ func TestRefresh_RefusesAnUnreadSecretNoRuleCovered(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, gv.Verified)
 	require.Empty(t, masked.CopiedUnchanged)
+	require.Equal(t, before+1, published())
 	require.Len(t, report.Unread, 2, "both columns are still unread, and now ruled")
 }
 

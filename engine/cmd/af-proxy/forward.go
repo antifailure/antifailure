@@ -18,13 +18,10 @@ package main
 // service starts. So the forwarder is this binary with two flags, and the
 // first af up reaches no package mirror at all.
 //
-// WHAT IT DOES NOT DO, on purpose. It applies no policy and reads no
-// configuration: it sits on the edge network publishing a service the host
-// already asked to reach, which is inbound traffic, and the egress policy is
-// about the other direction. It dials exactly one address, the one it was
-// started with, and it dials it per connection, so a name that resolves to
-// several instances spreads connections across them the way socat's fork did,
-// and a service that restarted on a new address is found again.
+// The forwarder takes traffic from the host. It looks up the service
+// on each call, so it can find a new address after a restart and spread
+// requests across several instances. The egress policy is for calls in
+// the other direction.
 
 import (
 	"context"
@@ -33,6 +30,10 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/netip"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -46,6 +47,15 @@ var forwardDialTimeout = 10 * time.Second
 // forwarder accepts connections and relays each one to target.
 type forwarder struct {
 	target string
+	// timeout bounds one lookup and dial together.
+	timeout time.Duration
+	// within is the environment's own network. When it is set, the target's
+	// name is looked up as an absolute name and only an address inside it is
+	// dialed. A zero prefix dials the target as given.
+	within netip.Prefix
+	// lookup resolves the target's host. A field so a test can stand in for
+	// a resolver that answers from outside the environment.
+	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	// dial is how the target is reached. A field so a test can observe that
 	// every connection dials afresh rather than reusing one resolution.
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
@@ -55,22 +65,38 @@ type forwarder struct {
 // newForwarder is the forwarder forwardMode runs, with the bounded dialer.
 func newForwarder(target string, logf func(format string, args ...any)) *forwarder {
 	d := &net.Dialer{Timeout: forwardDialTimeout}
-	return &forwarder{target: target, dial: d.DialContext, logf: logf}
+	return &forwarder{target: target, timeout: forwardDialTimeout, dial: d.DialContext, logf: logf, lookup: lookupHost}
 }
 
-// forwardMode runs the forwarder until its listener fails.
-func forwardMode(listen, target string) error {
+// lookupHost resolves a host through the container's resolver.
+func lookupHost(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+// forwardMode runs the forwarder until its listener fails. within, when it is
+// not empty, is the environment's network: the only range the target is
+// dialed in.
+func forwardMode(listen, target, within string) error {
 	if listen == "" || target == "" {
 		return errors.New("-forward-listen and -forward-to are both required, and neither may be empty")
 	}
 	if _, _, err := net.SplitHostPort(target); err != nil {
 		return fmt.Errorf("-forward-to %q is not a host and port: %w", target, err)
 	}
+	var prefix netip.Prefix
+	if within != "" {
+		p, err := netip.ParsePrefix(within)
+		if err != nil {
+			return fmt.Errorf("-forward-within %q is not an address range: %w", within, err)
+		}
+		prefix = p.Masked()
+	}
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return err
 	}
 	f := newForwarder(target, log.Printf)
+	f.within = prefix
 	log.Printf("af-proxy forward: listening on %s, forwarding to %s", ln.Addr(), target)
 	return f.serve(ln)
 }
@@ -105,7 +131,7 @@ func (f *forwarder) serve(ln net.Listener) error {
 // handle relays one accepted connection to the target.
 func (f *forwarder) handle(client net.Conn) {
 	defer func() { _ = client.Close() }()
-	upstream, err := f.dial(context.Background(), "tcp", f.target)
+	upstream, err := f.dialTarget()
 	if err != nil {
 		// Logged, and the client's connection closed with nothing sent. That
 		// is what socat did, and it is what a client reads as the service not
@@ -115,6 +141,63 @@ func (f *forwarder) handle(client net.Conn) {
 	}
 	defer func() { _ = upstream.Close() }()
 	relay(client, upstream)
+}
+
+// dialTarget connects to the target for one accepted connection.
+//
+// Without a network to stay inside, the target is dialed as given. With one,
+// the name is looked up as an absolute name and only an address inside the
+// environment's network is dialed. The forwarder is bound before its service
+// is created, so for the whole of a build, a dependency wait and a migration
+// the name is one the environment does not know yet. A plain lookup would then
+// go on to the host's resolvers with the host's search domains, and a machine
+// of the same name on the host's network would be handed a request meant for
+// the environment. Refusing instead closes the connection, which a client
+// reads as a service that is not up yet, which is what it is.
+func (f *forwarder) dialTarget() (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), f.timeout)
+	defer cancel()
+	if !f.within.IsValid() {
+		return f.dial(ctx, "tcp", f.target)
+	}
+	host, port, err := net.SplitHostPort(f.target)
+	if err != nil {
+		return nil, err
+	}
+	// The engine can correct the port without giving up the host socket.
+	// Only the number can change. The name and subnet stay fixed.
+	if b, err := os.ReadFile("/af-forward-port"); err == nil {
+		if n, err := strconv.ParseUint(string(b), 10, 16); err == nil && n > 0 {
+			port = string(b)
+		}
+	}
+	var addrs []netip.Addr
+	if a, perr := netip.ParseAddr(host); perr == nil {
+		addrs = []netip.Addr{a}
+	} else {
+		if !strings.HasSuffix(host, ".") {
+			host += "."
+		}
+		if addrs, err = f.lookup(ctx, host); err != nil {
+			return nil, err
+		}
+	}
+	var last error
+	for _, a := range addrs {
+		a = a.Unmap()
+		if !f.within.Contains(a) {
+			continue
+		}
+		c, derr := f.dial(ctx, "tcp", net.JoinHostPort(a.String(), port))
+		if derr == nil {
+			return c, nil
+		}
+		last = derr
+	}
+	if last != nil {
+		return nil, last
+	}
+	return nil, fmt.Errorf("no address on the environment's network %s yet", f.within)
 }
 
 // relay copies in both directions until both have ended.

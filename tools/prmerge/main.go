@@ -13,7 +13,7 @@
 //
 //   - a required context that is not the literal word `success` on the pull
 //     request's exact head sha, including one that never reported;
-//   - a required list that has drifted from the eleven this file names;
+//   - a required list that has drifted from the twelve this file names;
 //   - an unmergeable `mergeStateStatus`, read instead of `mergeable`, which
 //     only answers whether the branch conflicts;
 //   - an empty check list, which usually means the pull request conflicts and
@@ -23,7 +23,9 @@
 //     trailer in a commit;
 //   - a subject or body carrying an em dash, an en dash or a double hyphen,
 //     which this repository bans in commit messages and which prosecheck
-//     cannot see, because a commit message is not a tracked file.
+//     cannot see, because a commit message is not a tracked file;
+//   - an empty body when the pull request has a text, because the public
+//     changelog is made from the commit and would show only the headline.
 //
 // WHAT IT NEVER DOES. It never passes `--delete-branch`. That flag deletes the
 // branch even when the merge is REFUSED, and deleting the branch closes the
@@ -38,6 +40,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -52,7 +55,7 @@ import (
 	"time"
 )
 
-// required is the eleven contexts main's protection blocks a merge on.
+// required is the twelve contexts main's protection blocks a merge on.
 //
 // Named here AND compared against the live list on every run. Named so a
 // refusal can say which context is missing rather than print whatever the API
@@ -60,10 +63,11 @@ import (
 // a tenth context added to protection and not added here would otherwise be a
 // gate this command merges straight past, which is a check that cannot say no.
 //
-// `Antifailure` and `dogfood, against the control plane` are deliberately NOT
-// here. Neither is required by protection, and three agents in one session read
-// a red mark on one of them as a block and lost hours to it. A red
-// non required context is reported by this command and does not stop it.
+// `Antifailure` and `dogfood / dogfood, our own test suites` are deliberately
+// NOT here. Neither is required by protection, and three agents in one session
+// read a red mark on a check that was not required as a block and lost hours to
+// it. A red non required context is reported by this command and does not stop
+// it.
 var required = []string{
 	"engine",
 	"control plane",
@@ -83,6 +87,11 @@ var required = []string{
 	// windows-tests.yml, from #634. Every terminal workflow there runs under
 	// ConPTY, and nothing else in CI runs one.
 	"runner on Windows",
+	// The product's own run on the change. A job of a called workflow reports
+	// under the name of its caller as well, so this is the whole name. A merge
+	// before it ended also turned it red, because the control plane takes no
+	// report about a pull request that is closed.
+	"dogfood / dogfood, against the control plane",
 }
 
 // willMerge are the `mergeStateStatus` values this command will merge on, with
@@ -98,8 +107,8 @@ var willMerge = map[string]string{
 	"HAS_HOOKS": "satisfied, with a repository pre-receive hook still to run",
 	// UNSTABLE means a check protection does not require is red or still
 	// running. That is the ordinary state of a pull request here, because
-	// `Antifailure` and Dogfood are not required contexts, and refusing it
-	// would refuse nearly every pull request this repository opens. The eleven
+	// `Antifailure` is not a required context, and refusing it would refuse
+	// nearly every pull request this repository opens. The twelve
 	// required contexts are checked one by one above, so this state is not
 	// being trusted for anything protection would have blocked.
 	"UNSTABLE": "a check protection does not require is red or still running, which does not block a merge",
@@ -300,7 +309,7 @@ const pullFields = "number,title,state,isDraft,closed,mergedAt,mergeStateStatus,
 // check is one reported context on a commit, whether it arrived as a check run
 // or as a commit status.
 //
-// Both shapes are read. The eleven required contexts are all check runs today,
+// Both shapes are read. The twelve required contexts are all check runs today,
 // and a required context that was a commit status would be invisible to a
 // command that read only check runs: it would report as never having run, and
 // this command would refuse a pull request that was in fact green. Refusing
@@ -333,11 +342,43 @@ func pullArgs(repo string, number int) []string {
 }
 
 func checkRunArgs(repo, sha string) []string {
-	return []string{"api", fmt.Sprintf("repos/%s/commits/%s/check-runs?per_page=100", repo, sha)}
+	return []string{"api", "--paginate", fmt.Sprintf("repos/%s/commits/%s/check-runs?per_page=100", repo, sha)}
 }
 
 func statusArgs(repo, sha string) []string {
-	return []string{"api", fmt.Sprintf("repos/%s/commits/%s/status?per_page=100", repo, sha)}
+	return []string{"api", "--paginate", fmt.Sprintf("repos/%s/commits/%s/status?per_page=100", repo, sha)}
+}
+
+// everyPage is the list under key from all pages of an answer. gh prints the pages one
+// after the other, each an object of its own with the count of the whole list. Fewer than
+// that count is refused: a check that was not read may be the red one.
+func everyPage[T any](raw []byte, key string) ([]T, error) {
+	var all []T
+	total := 0
+	for d := json.NewDecoder(bytes.NewReader(raw)); ; {
+		var page map[string]json.RawMessage
+		if err := d.Decode(&page); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return nil, err
+		}
+		var some []T
+		if list, ok := page[key]; ok {
+			if err := json.Unmarshal(list, &some); err != nil {
+				return nil, err
+			}
+		}
+		if count, ok := page["total_count"]; ok {
+			if err := json.Unmarshal(count, &total); err != nil {
+				return nil, err
+			}
+		}
+		all = append(all, some...)
+	}
+	if len(all) < total {
+		return nil, fmt.Errorf("GitHub counts %d and only %d were read, so ask again", total, len(all))
+	}
+	return all, nil
 }
 
 func protectionArgs(repo, branch string) []string {
@@ -391,20 +432,19 @@ func (h hub) checks(sha string) ([]check, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the check runs on %s: %w", sha, err)
 	}
-	var runs struct {
-		CheckRuns []struct {
-			ID         int64     `json:"id"`
-			Name       string    `json:"name"`
-			Status     string    `json:"status"`
-			Conclusion string    `json:"conclusion"`
-			StartedAt  time.Time `json:"started_at"`
-		} `json:"check_runs"`
+	type run struct {
+		ID         int64     `json:"id"`
+		Name       string    `json:"name"`
+		Status     string    `json:"status"`
+		Conclusion string    `json:"conclusion"`
+		StartedAt  time.Time `json:"started_at"`
 	}
-	if err := json.Unmarshal(out, &runs); err != nil {
+	runs, err := everyPage[run](out, "check_runs")
+	if err != nil {
 		return nil, fmt.Errorf("reading the check runs on %s: %w", sha, err)
 	}
 	var all []check
-	for _, r := range runs.CheckRuns {
+	for _, r := range runs {
 		all = append(all, check{Name: r.Name, Status: r.Status, Conclusion: r.Conclusion, At: r.StartedAt, ID: r.ID})
 	}
 
@@ -412,18 +452,17 @@ func (h hub) checks(sha string) ([]check, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the commit statuses on %s: %w", sha, err)
 	}
-	var statuses struct {
-		Statuses []struct {
-			ID        int64     `json:"id"`
-			Context   string    `json:"context"`
-			State     string    `json:"state"`
-			CreatedAt time.Time `json:"created_at"`
-		} `json:"statuses"`
+	type status struct {
+		ID        int64     `json:"id"`
+		Context   string    `json:"context"`
+		State     string    `json:"state"`
+		CreatedAt time.Time `json:"created_at"`
 	}
-	if err := json.Unmarshal(out, &statuses); err != nil {
+	statuses, err := everyPage[status](out, "statuses")
+	if err != nil {
 		return nil, fmt.Errorf("reading the commit statuses on %s: %w", sha, err)
 	}
-	for _, s := range statuses.Statuses {
+	for _, s := range statuses {
 		// A status has one field where a check run has two. `pending` is the
 		// only one of its states that means no verdict yet, so it becomes a
 		// status rather than a conclusion, and every other value becomes a
@@ -435,6 +474,15 @@ func (h hub) checks(sha string) ([]check, error) {
 		all = append(all, c)
 	}
 	return all, nil
+}
+
+// description is the text of a pull request.
+func (h hub) description(number int) (string, error) {
+	out, err := h.gh("pr", "view", fmt.Sprint(number), "--repo", h.repo, "--json", "body", "--jq", ".body")
+	if err != nil {
+		return "", fmt.Errorf("reading the description of pull request %d: %w", number, err)
+	}
+	return string(out), nil
 }
 
 // commitMessage is the full message of a commit on the remote.
@@ -505,6 +553,28 @@ func bodyFor(given string) (string, error) {
 		return "", errors.New(strings.Join(problems, "\n  "))
 	}
 	return given, nil
+}
+
+// comment is an HTML comment, which nobody who reads the description sees.
+var comment = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+// saysSomething reports whether a description holds anything a reader would see.
+func saysSomething(description string) bool {
+	return strings.TrimSpace(comment.ReplaceAllString(description, "")) != ""
+}
+
+// unusedText is the refusal of an empty body when the pull request has a text.
+//
+// The public changelog is made from commit messages, so a merge without a body
+// publishes a headline that explains nothing, and a commit on main cannot be
+// completed afterwards. Five merges in a row went out like that while the text stood
+// in the pull request. The text is not taken over without asking, because then
+// nobody would have chosen it as the commit message.
+func unusedText(number int) string {
+	return fmt.Sprintf("the body is empty and the pull request has a text. The public changelog is "+
+		"made from the commit, so it would show only the headline. Read the text, and pass it on:\n"+
+		"    gh pr view %[1]d --json body --jq .body > /tmp/merge-%[1]d.md\n"+
+		"    just merge %[1]d -body-file /tmp/merge-%[1]d.md", number)
 }
 
 // prose refuses the characters this repository bans in a commit message.
@@ -588,7 +658,7 @@ func listDrift(live []string) []string {
 	return problems
 }
 
-// contexts is the verdict on the eleven, and the whole reason for reading a
+// contexts is the verdict on the twelve, and the whole reason for reading a
 // commit's checks one by one rather than trusting a rollup.
 //
 // Only the literal word `success` passes. `skipped` and `cancelled` are the two
@@ -631,7 +701,7 @@ func contexts(sha string, all []check, out io.Writer) []string {
 // unrequired reports the contexts that are red and do not block anything.
 //
 // Printed rather than counted, because the opposite mistake is expensive here:
-// `Antifailure` and `dogfood, against the control plane` are not required, and
+// `Antifailure` and `dogfood / dogfood, our own test suites` are not required, and
 // three agents in one session read a red mark on one of them as a block and
 // lost hours to it.
 func unrequired(all []check) []string {
@@ -751,7 +821,7 @@ func fieldDrift(asked, read []string) []string {
 // bytes were not an object at all.
 func keysOf(raw []byte) (map[string]bool, error) {
 	var object map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &object); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&object); err != nil {
 		return nil, fmt.Errorf("the response was not a JSON object: %w", err)
 	}
 	keys := map[string]bool{}
@@ -853,13 +923,13 @@ func checkAttribution(r runner, h hub, rang string, number int, out io.Writer) e
 	}
 
 	if number > 0 {
-		raw, err := h.gh("pr", "view", fmt.Sprint(number), "--repo", h.repo, "--json", "body", "--jq", ".body")
+		text, err := h.description(number)
 		if err != nil {
-			return fmt.Errorf("reading the description of pull request %d: %w", number, err)
+			return err
 		}
 		before := len(problems)
 		examined++
-		problems = append(problems, attributionIn(fmt.Sprintf("description of pull request %d", number), string(raw))...)
+		problems = append(problems, attributionIn(fmt.Sprintf("description of pull request %d", number), text)...)
 		if len(problems) == before {
 			_, _ = fmt.Fprintf(out, "ok  %-44s\n", fmt.Sprintf("description of pull request %d attributes nothing", number))
 		}
@@ -917,19 +987,17 @@ func checkFields(h hub, number int, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("reading the check runs on %s: %w", p.HeadRefOid, err)
 	}
-	var runs struct {
-		CheckRuns []map[string]json.RawMessage `json:"check_runs"`
-	}
-	if err := json.Unmarshal(raw, &runs); err != nil {
+	runs, err := everyPage[map[string]json.RawMessage](raw, "check_runs")
+	if err != nil {
 		return fmt.Errorf("reading the check runs on %s: %w", p.HeadRefOid, err)
 	}
 	switch {
-	case len(runs.CheckRuns) == 0:
+	case len(runs) == 0:
 		unchecked = append(unchecked, fmt.Sprintf(
 			"the shape of a check run, because %s carries none", p.HeadRefOid))
 	default:
 		absent := map[string]bool{}
-		for _, r := range runs.CheckRuns {
+		for _, r := range runs {
 			for _, f := range []string{"id", "name", "status", "conclusion", "started_at"} {
 				if _, ok := r[f]; !ok {
 					absent[f] = true
@@ -940,7 +1008,7 @@ func checkFields(h hub, number int, out io.Writer) error {
 			problems = append(problems, fmt.Sprintf(
 				"a check run carries none of %v, and this command reads them", sortedKeys(absent)))
 		} else {
-			_, _ = fmt.Fprintf(out, "ok  %-44s %d runs\n", "a check run carries the five fields read", len(runs.CheckRuns))
+			_, _ = fmt.Fprintf(out, "ok  %-44s %d runs\n", "a check run carries the five fields read", len(runs))
 		}
 	}
 
@@ -948,23 +1016,21 @@ func checkFields(h hub, number int, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("reading the commit statuses on %s: %w", p.HeadRefOid, err)
 	}
-	var statuses struct {
-		Statuses []map[string]json.RawMessage `json:"statuses"`
-	}
-	if err := json.Unmarshal(raw, &statuses); err != nil {
+	statuses, err := everyPage[map[string]json.RawMessage](raw, "statuses")
+	if err != nil {
 		return fmt.Errorf("reading the commit statuses on %s: %w", p.HeadRefOid, err)
 	}
 	if keys, err := keysOf(raw); err == nil && !keys["statuses"] {
 		problems = append(problems, "the commit status response carries no `statuses` key, and "+
 			"this command reads one. A required context reported as a status would be invisible")
-	} else if len(statuses.Statuses) == 0 {
+	} else if len(statuses) == 0 {
 		unchecked = append(unchecked, fmt.Sprintf(
 			"the shape of a commit status, because %s carries none. Every required context "+
 				"on this repository is a check run", p.HeadRefOid))
 		_, _ = fmt.Fprintf(out, "ok  %-44s\n", "the commit status response has its list")
 	} else {
 		absent := map[string]bool{}
-		for _, st := range statuses.Statuses {
+		for _, st := range statuses {
 			for _, f := range []string{"id", "context", "state", "created_at"} {
 				if _, ok := st[f]; !ok {
 					absent[f] = true
@@ -975,7 +1041,7 @@ func checkFields(h hub, number int, out io.Writer) error {
 			problems = append(problems, fmt.Sprintf(
 				"a commit status carries none of %v, and this command reads them", sortedKeys(absent)))
 		} else {
-			_, _ = fmt.Fprintf(out, "ok  %-44s %d statuses\n", "a commit status carries the four fields read", len(statuses.Statuses))
+			_, _ = fmt.Fprintf(out, "ok  %-44s %d statuses\n", "a commit status carries the four fields read", len(statuses))
 		}
 	}
 
@@ -1175,6 +1241,15 @@ func merge(h hub, number int, given string, dry bool, attempts int, interval tim
 	}
 	problems = append(problems, prose("subject", subject)...)
 	problems = append(problems, prose("body", body)...)
+	if strings.TrimSpace(given) == "" {
+		text, err := h.description(number)
+		if err != nil {
+			return err
+		}
+		if saysSomething(text) {
+			problems = append(problems, unusedText(number))
+		}
+	}
 
 	args := mergeArgs(h.repo, number, p.HeadRefOid, subject, body)
 

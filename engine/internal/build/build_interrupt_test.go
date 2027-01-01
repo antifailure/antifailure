@@ -92,7 +92,7 @@ func TestAttemptBuildx_DoesNotWaitForAGrandchildThatHoldsThePipe(t *testing.T) {
 	}
 
 	// We need a fake daemon that answers GET /_ping and /info quickly because
-	// wantsBuildKit pings the daemon. The attemptBuildx itself will call the
+	// whyOldBuilder pings the daemon. The attemptBuildx itself will call the
 	// docker CLI script we provide, not the fake daemon directly for the build.
 	// But buildxAvailable (called before attemptBuildx) will check the daemon.
 	fakes.NewFakeDocker(t, map[string]http.HandlerFunc{

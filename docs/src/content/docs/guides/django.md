@@ -107,8 +107,24 @@ runs.
 
 ## Run your own tests
 
-Tests that need the database run inside the service, where `DATABASE_URL` is
-already the environment's copy and nothing else can be reached:
+`af init` writes your pytest suite into the manifest as a check with an image:
+
+```yaml
+checks:
+  - name: pytest
+    command: pytest
+    image: python:3.13
+```
+
+It runs in a container of its own. The packages from your lockfile or
+requirements files are installed first, and `DATABASE_URL` is the environment's
+copy. No credential of the run can be read from there. If the install fails, the
+report says that the check could not run, never that a test failed.
+
+Django makes its own empty test database on the same server and removes it
+afterwards.
+
+You can also run a command inside the service itself:
 
 ```yaml
 checks:
@@ -119,21 +135,10 @@ checks:
 ```
 
 The command has to exist in the service's image. `manage.py test` comes with
-Django, so it needs nothing more. Django makes its own empty test database on
-the same server and removes it afterwards.
+Django, so it needs nothing more.
 
-A check without `service` runs on the machine that runs Antifailure, and is not
-given a database address. Use it for tests that need no database, and read
-[what a check can reach](/docs/reference/manifest#what-a-check-can-reach) first:
-
-```yaml
-checks:
-  - name: pytest
-    command: pytest
-```
-
-In CI, Antifailure installs the packages from your lockfile or requirements
-files first, into a virtual environment outside your checkout. An install that
-fails is reported as a check that could not run, never as a failed test.
+A check with neither runs on the machine that runs Antifailure. Read
+[what a check can reach](/docs/reference/manifest#what-a-check-can-reach) before
+you write one.
 
 Related: [building services](/docs/guides/build), [masking](/docs/concepts/masking).

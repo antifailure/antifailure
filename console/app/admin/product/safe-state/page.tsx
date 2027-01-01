@@ -1,5 +1,6 @@
 "use client";
 
+import { scanStatus } from "@/lib/masking";
 import { useState } from "react";
 import {
   Badge,
@@ -72,7 +73,7 @@ function MaskingRules() {
   return (
     <Card
       title="Masking rules"
-      note="Until a rule is confirmed, its column is copied without masking."
+      note="What is replaced when a customer's data is copied. A rule takes effect once it is approved."
     >
       <FilterBar
         search={{
@@ -87,8 +88,8 @@ function MaskingRules() {
             value: scope,
             onChange: (next) => setScope(next as MaskingScope),
             options: [
-              { value: "unconfirmed", label: "Suggested, not confirmed" },
-              { value: "confirmed", label: "In effect" },
+              { value: "unconfirmed", label: "Suggested, not approved" },
+              { value: "confirmed", label: "In use" },
               { value: "all", label: "Every rule" },
             ],
           },
@@ -109,19 +110,16 @@ function MaskingRules() {
                   Nothing matches that search with the filter above.
                 </EmptyList>
               ) : scope === "unconfirmed" ? (
-                <EmptyList title="Every suggested rule has been confirmed">
-                  No suggested rule is waiting for approval, so every column a scan flagged has
-                  been reviewed.
+                <EmptyList title="No rule is waiting for approval">
+                  No suggested rule is waiting, so every column a scan flagged has been reviewed.
                 </EmptyList>
               ) : scope === "confirmed" ? (
-                <EmptyList title="No rule is in effect">
-                  No masking rule is confirmed. Any masked copies listed below were made without
-                  one, so no column in them is masked.
+                <EmptyList title="No rule is in use">
+                  No masking rule is approved yet.
                 </EmptyList>
               ) : (
                 <EmptyList title="No masking rule exists">
-                  Rules appear here when the first scan of a repository suggests them. Nothing
-                  has been scanned yet, or no scan found anything to mask.
+                  Rules appear here when the first scan of a repository suggests them.
                 </EmptyList>
               )
             }
@@ -161,7 +159,7 @@ const MASKING_COLUMNS: Column<MaskingRule>[] = [
     cell: (r) => (
       <NavLink
         href={`/admin/customers/users/organization?org=${encodeURIComponent(r.orgSlug)}`}
-        className="inline-flex min-h-11 items-center truncate font-mono text-[12px] underline decoration-transparent underline-offset-4 hover:decoration-[rgba(16,16,16,0.35)] sm:min-h-0"
+        className="-my-3 inline-flex min-h-11 items-center truncate font-mono text-[12px] underline decoration-transparent underline-offset-4 hover:decoration-[rgba(16,16,16,0.35)] sm:my-0 sm:min-h-0"
       >
         {r.orgSlug}
       </NavLink>
@@ -187,11 +185,10 @@ const MASKING_COLUMNS: Column<MaskingRule>[] = [
     header: "Standing",
     cell: (r) =>
       r.confirmed ? (
-        <Badge tone="pass">in effect</Badge>
+        <Badge tone="pass">in use</Badge>
       ) : (
         <span className="flex flex-wrap items-center gap-1.5">
-          <Badge tone="warn">not confirmed</Badge>
-          <span className="text-[12px] text-muted">the column is not masked</span>
+          <Badge tone="warn">not approved</Badge>
         </span>
       ),
   },
@@ -207,7 +204,7 @@ const MASKING_COLUMNS: Column<MaskingRule>[] = [
   },
   {
     key: "created",
-    header: "Proposed",
+    header: "Suggested",
     cell: (r) => <When value={r.createdAt} />,
   },
 ];
@@ -225,14 +222,14 @@ function GoldenVersions() {
 
   return (
     <Card
-      title="Masked copies"
-      note="The database copies a twin can start from, and whether each has a verified scan report."
+      title="Database copies"
+      note="The provider can approve a copy for use even when there is nothing to scan."
     >
       <FilterBar
         search={{
           value: search,
           onChange: setSearch,
-          label: "Search masked copies by repository or version",
+          label: "Search database copies by repository or version",
           placeholder: "Repository or version",
         }}
         filters={[
@@ -241,8 +238,8 @@ function GoldenVersions() {
             value: scope,
             onChange: (next) => setScope(next as GoldenScope),
             options: [
-              { value: "unverified", label: "Never verified" },
-              { value: "verified", label: "Verified" },
+              { value: "unverified", label: "Not approved" },
+              { value: "verified", label: "Approved" },
               { value: "all", label: "Every version" },
             ],
           },
@@ -263,17 +260,16 @@ function GoldenVersions() {
                   Nothing matches that search with the filter above.
                 </EmptyList>
               ) : scope === "unverified" ? (
-                <EmptyList title="Every masked copy was verified">
-                  Every masked copy has a verified scan report.
+                <EmptyList title="No unapproved copies">
+                  No database copy matches this filter.
                 </EmptyList>
               ) : scope === "verified" ? (
-                <EmptyList title="No version has been verified">
-                  No masked copy has a verified scan report. Twins made from these copies use
-                  data that was not verified.
+                <EmptyList title="No approved copies">
+                  No database copy matches this filter.
                 </EmptyList>
               ) : (
-                <EmptyList title="Nothing has been scanned">
-                  The first masked copy a repository makes appears here.
+                <EmptyList title="No database copies yet">
+                  The first database copy a repository makes appears here.
                 </EmptyList>
               )
             }
@@ -313,7 +309,7 @@ const GOLDEN_COLUMNS: Column<GoldenVersion>[] = [
     cell: (g) => (
       <NavLink
         href={`/admin/customers/users/organization?org=${encodeURIComponent(g.orgSlug)}`}
-        className="inline-flex min-h-11 items-center truncate font-mono text-[12px] underline decoration-transparent underline-offset-4 hover:decoration-[rgba(16,16,16,0.35)] sm:min-h-0"
+        className="-my-3 inline-flex min-h-11 items-center truncate font-mono text-[12px] underline decoration-transparent underline-offset-4 hover:decoration-[rgba(16,16,16,0.35)] sm:my-0 sm:min-h-0"
       >
         {g.orgSlug}
       </NavLink>
@@ -321,12 +317,15 @@ const GOLDEN_COLUMNS: Column<GoldenVersion>[] = [
   },
   {
     key: "verified",
-    header: "Scan report",
-    cell: (g) => (g.verified ? <Badge tone="pass">verified</Badge> : <Badge tone="warn">none</Badge>),
+    header: "Use in app copies",
+    cell: (g) => {
+      const scan = scanStatus(g.verified);
+      return <Badge tone={scan.tone}>{scan.label}</Badge>;
+    },
   },
   {
     key: "twins",
-    header: "Live twins",
+    header: "Live app copies",
     numeric: true,
     cell: (g) => (
       // The number that turns an unverified version from history into a
@@ -352,7 +351,7 @@ const GOLDEN_COLUMNS: Column<GoldenVersion>[] = [
   },
   {
     key: "created",
-    header: "Scanned",
+    header: "Built",
     cell: (g) => <When value={g.createdAt} />,
   },
 ];
@@ -375,7 +374,7 @@ function NotWired() {
     <Card title="What this page cannot tell you">
       <div className="space-y-3 px-4 py-4 text-[13px] leading-6 text-muted">
         <p>
-          This page knows only the masked copies and the masking rules. Nothing else about a
+          This page knows only the database copies and the masking rules. Nothing else about a
           customer's data is stored here, so three questions have no answer.
         </p>
         <ul className="space-y-2">
@@ -383,9 +382,9 @@ function NotWired() {
             <span className="font-medium text-ink">Which database was cloned.</span> The customer&apos;s database connection is never sent here. The af command reads it where the customer runs it.
           </li>
           <li>
-            <span className="font-medium text-ink">When a twin was restored, and to what.</span>{" "}
-            Restores are not recorded. A twin shows which masked copy it was made from, and the
-            closest time is when the twin was created.
+            <span className="font-medium text-ink">When an app copy was restored, and to what.</span>{" "}
+            Restores are not recorded. An app copy shows which database copy it was made from, and the
+            closest time is when the app copy was created.
           </li>
           <li>
             <span className="font-medium text-ink">How old the copy is.</span> The time shown is when the copy was recorded. The source data was read earlier, by

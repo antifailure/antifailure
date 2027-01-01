@@ -502,7 +502,8 @@ func TestInit_WritesAValidManifestAndIgnoresTheStateDirectory(t *testing.T) {
 
 	readme, err := os.ReadFile(filepath.Join(dir, ".antifailure", "README.md"))
 	require.NoError(t, err)
-	require.Contains(t, string(readme), "never holds a secret")
+	require.Contains(t, string(readme), "The file generated.env holds keys")
+	require.Contains(t, string(readme), "never holds customer data")
 }
 
 func TestInit_RefusesToOverwriteAnExistingManifest(t *testing.T) {

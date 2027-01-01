@@ -1,5 +1,6 @@
 "use client";
 
+import { wordFor } from "@/lib/tone";
 import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -24,8 +25,9 @@ import {
   type Fact,
 } from "@/components/admin/primitives";
 import { bytes } from "@/lib/format";
-import { duration } from "@/lib/loadshapes";
-import { metricsFor, toneForStanding } from "@/lib/productshapes";
+import { RunOutcome } from "@/components/load/primitives";
+import { duration, KIND_FACTS, kindOf, runStateOf, verdictOf } from "@/lib/loadshapes";
+import { metricsFor, stateBeside, toneForStanding, type RunStanding } from "@/lib/productshapes";
 import {
   useRun,
   type AgentRunDetail,
@@ -134,18 +136,15 @@ function OrgLink({ slug }: { slug: string }) {
  * The standing, with the family's own state word beside it only when the two
  * differ.
  *
- * The pairing is the point of this component: a load run whose state is
- * `succeeded` and whose standing is `failed` ran to completion and found a
- * failure, and seeing both together is what stops somebody reading the green
- * word and closing the tab. When they agree there is nothing to reconcile, and
- * "FAILED state failed" said the same thing twice in two type sizes.
+ * When they agree there is nothing to reconcile, and "FAILED failed" or
+ * "PASSED complete" said the same thing twice in two type sizes.
  */
-function Standing({ standing, state }: { standing: string; state: string }) {
-  const word = state.replace(/_/g, " ");
+function Standing({ standing, state }: { standing: RunStanding; state: string }) {
+  const word = stateBeside(standing, state, wordFor(state));
   return (
     <span className="flex flex-wrap items-center gap-2">
-      <Badge tone={toneForStanding(standing as never)}>{standing}</Badge>
-      {word === standing ? null : (
+      <Badge tone={toneForStanding(standing)}>{standing}</Badge>
+      {word === null ? null : (
         <span className="text-[12.5px] text-muted">the run&rsquo;s own state is {word}</span>
       )}
     </span>
@@ -167,7 +166,7 @@ function AgentRun({ run }: { run: AgentRunDetail }) {
       value: run.pullRequest === null ? null : `Number ${run.pullRequest}`,
     },
     {
-      label: "Twin",
+      label: "App copy",
       value: (
         <Link
           href={`/admin/product/twins/detail?id=${encodeURIComponent(run.environmentId)}`}
@@ -198,7 +197,7 @@ function AgentRun({ run }: { run: AgentRunDetail }) {
           variant="secondary"
           href={`/admin/product/twins/detail?id=${encodeURIComponent(run.environmentId)}`}
         >
-          Open the twin
+          Open the app copy
         </LinkButton>
       }
     >
@@ -213,7 +212,7 @@ function AgentRun({ run }: { run: AgentRunDetail }) {
           <div role="status" className="rounded-lg border border-rule bg-[rgba(138,90,0,0.12)] px-4 py-3">
             <p className="text-[12.5px] leading-5 text-ink">
               This run finished, but nothing was checked. It is not a pass or a failure. Usually
-              the test user could not be created, or the environment could not be reached. Every
+              the test user could not be created, or the app copy could not be reached. Every
               result was blocked or unverified.
             </p>
           </div>
@@ -237,14 +236,14 @@ function AgentRun({ run }: { run: AgentRunDetail }) {
             keyOf={(v) => v.id}
             empty={
               <EmptyList title="This run reported no result">
-                Usually this run could not reach the environment, so nothing was checked.
+                Usually this run could not reach the app copy, so nothing was checked.
               </EmptyList>
             }
           />
         </Card>
 
         <Card
-          title="Artifacts"
+          title="Recordings"
           note="Files from this run. You cannot download them from this portal."
         >
           <DataTable
@@ -267,7 +266,7 @@ function AgentRun({ run }: { run: AgentRunDetail }) {
 const VERDICT_COLUMNS = [
   {
     key: "workflow",
-    header: "Workflow",
+    header: "Task",
     cell: (v: AgentVerdict) => (
       <span className="block min-w-0">
         <span className="block truncate font-medium text-ink">{v.workflow}</span>
@@ -306,7 +305,7 @@ const VERDICT_COLUMNS = [
   },
   {
     key: "reproduction",
-    header: "Reproduction",
+    header: "How to see it yourself",
     cell: (v: AgentVerdict) =>
       v.reproduction === null || v.reproduction === undefined ? (
         // Never assembled from the form. A command a console builds drifts from
@@ -322,7 +321,7 @@ const VERDICT_COLUMNS = [
 const ARTIFACT_COLUMNS = [
   {
     key: "kind",
-    header: "Artifact",
+    header: "File",
     cell: (a: RunArtifact) => (
       <span className="block min-w-0">
         <span className="block truncate font-medium text-ink">{a.kind}</span>
@@ -379,14 +378,15 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
   );
   const refused = (result?.refused_routes as string[] | undefined) ?? [];
 
+  const kind = kindOf(run.workloadKind);
   const facts: Fact[] = [
     { label: "Organization", value: <OrgLink slug={run.orgSlug} /> },
-    { label: "Workload", value: `${run.workload} (${run.workloadKind.replace(/_/g, " ")})` },
+    { label: "Saved test", value: `${run.workload} (${kind ? KIND_FACTS[kind].noun : run.workloadKind})` },
     { label: "Version", value: run.workloadVersion },
     { label: "Repository", value: run.repository, mono: true },
     { label: "Git ref", value: run.gitRef, mono: true },
     {
-      label: "Twin",
+      label: "App copy",
       value: run.environmentId ? (
         <Link
           href={`/admin/product/twins/detail?id=${encodeURIComponent(run.environmentId)}`}
@@ -396,8 +396,10 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
         </Link>
       ) : null,
     },
-    { label: "Outcome", value: <Standing standing={run.standing} state={run.state} /> },
-    { label: "Result", value: run.verdict ? <StatusChip value={run.verdict} /> : null },
+    {
+      label: "Result",
+      value: <RunOutcome verdict={verdictOf(run.verdict)} state={runStateOf(run.state)} />,
+    },
     {
       label: "Failure code",
       value: run.failureCode ? (
@@ -458,7 +460,7 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
             variant="secondary"
             href={`/admin/product/twins/detail?id=${encodeURIComponent(run.environmentId)}`}
           >
-            Open the twin
+            Open the app copy
           </LinkButton>
         ) : undefined
       }
@@ -469,7 +471,7 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
         </Card>
 
         <Card
-          title="Reproducing it"
+          title="Run it again yourself"
           note="The exact command that ran, as the runner reported it."
         >
           <div className="px-4 py-4">
@@ -581,7 +583,7 @@ function CheckRun({ run }: { run: CheckRunDetail }) {
     { label: "Outcome", value: <Standing standing={run.standing} state={run.state} /> },
     { label: "Detail", value: run.detail },
     {
-      label: "Twin",
+      label: "App copy",
       value: run.envId ? <span className="font-mono text-[12px]">{run.envId}</span> : null,
     },
     { label: "Reported by", value: run.reportedBy },
@@ -598,7 +600,7 @@ function CheckRun({ run }: { run: CheckRunDetail }) {
       ),
     },
     {
-      label: "Workflow run",
+      label: "GitHub workflow run",
       value: run.workflowRunId ? (
         <span className="font-mono text-[12px]">{run.workflowRunId}</span>
       ) : null,

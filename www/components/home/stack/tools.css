@@ -1,10 +1,8 @@
 /* All those tools, or just one. --w says how far the tools have gone: 0 is all of them, 1 is Antifailure. */
 .hm .tools-one h2 { max-width: 13em; }
 .hm .tools-one h2 span { white-space: nowrap; box-shadow: inset 0 -0.16em var(--pg-mark); }
-.hm .tools-one > p { max-width: 36em; margin-top: 24px; color: var(--pg-ink-2); font-size: clamp(18px, 1.5vw, 23px); line-height: 1.42; }
 .tl-wall button { font: inherit; color: inherit; cursor: pointer; }
 .tl-mark { display: inline-block; flex: none; width: 20px; height: 20px; background: currentcolor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
-.tl-wall { margin-top: clamp(36px, 4vw, 64px); }
 .tl-switch { display: flex; align-items: flex-end; }
 .tl-switch button { min-height: 44px; padding: 0 18px; border: 1px solid var(--pg-ink); border-bottom: 0; background: none; font-size: 16px; }
 .tl-switch p { margin-left: auto; padding-bottom: 10px; color: var(--pg-ink-2); font-size: 17px; }
@@ -23,8 +21,12 @@
 @media (min-width: 861px) {
   .tl-wall ul { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
+@media (max-width: 860px) {
+  .tl-wall li { min-height: 52px; }
+}
 @media (max-width: 480px) {
-  .tl-wall li { gap: 5px; padding: 2px; letter-spacing: -0.05em; }
+  .tl-wall li { gap: 5px; min-height: 48px; padding: 2px; letter-spacing: -0.05em; }
+  .tl-logo { font-size: 13vw; }
 }
 @media (max-width: 374px) {
   .tl-wall .tl-mark { display: none; }

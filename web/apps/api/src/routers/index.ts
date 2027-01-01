@@ -8,8 +8,11 @@ import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
 import { verifyAuditChain, type Db } from '@antifailure/db'
+import {
+  baseFor, comparisonOf, describeRun, findCheckRun, historyOf, isBad, leftOutRuns, recentCheckRuns,
+} from '../checkhistory.ts'
 import { PolicyEngine, type Egress, type EgressRule, type Mode } from '@antifailure/policy'
-import { router, publicProcedure, orgProcedure, audit, registerRouter, type OrgContext, adopted } from '../trpc.ts'
+import { router, publicProcedure, orgProcedure, audit, withinOwnRole, registerRouter, type OrgContext, adopted } from '../trpc.ts'
 import {
   accountRouter,
   deletionRouter,
@@ -18,7 +21,7 @@ import {
   organizationSettings,
   sessionsRouter,
 } from './enterprise.ts'
-import { PERMISSIONS, PERMISSION_DESCRIPTIONS, ROLES, ROLE_PERMISSIONS, rolesWith } from '../permissions.ts'
+import { PERMISSIONS, PERMISSION_DESCRIPTIONS, ROLES, ROLE_PERMISSIONS, roleHas, rolesWith } from '../permissions.ts'
 import { DEFAULT_PLAN } from '../limits.ts'
 import { checkQuotaWithEntitlements, resolveEntitlements } from '../entitlements.ts'
 import { capsFor, costAttribution, environmentHoursSince } from '../costs.ts'
@@ -37,6 +40,7 @@ import {
 } from './dispatch.ts'
 import { runtimesRouter } from './runtimes.ts'
 import { workloadsRouter } from './workloads.ts'
+import { alertsRouter } from './alerts.ts'
 import { expireOverdueCommands } from '../workloads/commands.ts'
 import { billingRouter } from './billing.ts'
 import { subscriptionsRouter } from './subscriptions.ts'
@@ -304,14 +308,14 @@ const environmentsRouter = router({
           envId: input.envId,
           teardown: 'acknowledged' as const,
           dispatched: false,
-          detail: 'This environment was already torn down.',
+          detail: 'This app copy was already deleted.',
         }
       }
 
       // Outside the transaction. See the note on this procedure: GitHub is
       // somebody else's service and a row lock must not span a call to it.
       let dispatched = false
-      let detail = 'no runtime was reached yet; the sweeper will keep trying'
+      let detail = 'nothing could be reached yet, and Antifailure keeps trying'
       try {
         const installation = await installationFor(c)
         await dispatch(
@@ -355,8 +359,8 @@ const environmentsRouter = router({
         // things and this endpoint used to report the second while doing the
         // first. The second press gets the sentence about already having asked.
         pending: prepared.fresh
-          ? 'The environment disappears here when the runtime confirms it is gone.'
-          : 'A teardown was already asked for and has not been confirmed yet.',
+          ? 'The app copy leaves this list when the machine that ran it confirms it is gone.'
+          : 'Its deletion was already asked for and is not confirmed yet.',
       }
     }),
 })
@@ -413,6 +417,11 @@ const repositoriesRouter = router({
    * The same permission as list, because it is the same fact about the same
    * rows: which repositories this organization has, and whether each one can
    * run a check yet.
+   *
+   * The row says what the App did, and it is finished once the pull request is
+   * open. What people did with it since is read from the pull request itself.
+   * A report from any other pull request proves the workflow is there too, for
+   * a file somebody added by hand.
    */
   setup: orgProcedure('environments.view').query(async ({ ctx }) => {
     const c = ctx as OrgContext
@@ -429,7 +438,19 @@ const repositoriesRouter = router({
         requested_at: string
         finished_at: string | null
       }>(sql`
-        SELECT s.id, r.full_name AS repository, s.state, s.attempts, s.branch,
+        SELECT s.id, r.full_name AS repository,
+               CASE
+                 WHEN EXISTS (
+                   SELECT 1 FROM pull_requests p JOIN pr_generations g ON g.pull_request_id = p.id
+                   WHERE p.repository_id = s.repository_id AND g.reported_by IS NOT NULL
+                     AND p.number IS DISTINCT FROM s.pull_request_number) THEN 'present'
+                 WHEN s.state <> 'opened' THEN s.state
+                 ELSE coalesce((
+                   SELECT CASE p.state WHEN 'merged' THEN 'present' WHEN 'closed' THEN 'closed' END
+                   FROM pull_requests p
+                   WHERE p.repository_id = s.repository_id AND p.number = s.pull_request_number), 'opened')
+               END AS state,
+               s.attempts, s.branch,
                s.pull_request_number, s.pull_request_url, s.last_error,
                s.requested_at, s.finished_at
         FROM repository_setups s
@@ -595,26 +616,42 @@ const runsRouter = router({
    * rather than the newest. RLS on pr_generations scopes this to the tenant.
    */
   report: orgProcedure('environments.view')
-    .input(z.object({ pr: z.number().int().positive(), commit: z.string().optional() }))
+    .input(z.object({
+      pr: z.number().int().positive(),
+      commit: z.string().optional(),
+      /** owner/name. A pull request number is only unique inside one repository. */
+      repository: z.string().max(300).optional(),
+    }))
     .query(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
         const rows = await db.execute<{
+          several: boolean
           head_sha: string
           state: string
           finished_at: string | Date | null
           env_id: string | null
           verdict: unknown
         }>(sql`
-          SELECT g.head_sha, g.state::text AS state, g.finished_at, g.env_id, g.verdict
+          SELECT g.head_sha, g.state::text AS state, g.finished_at, g.env_id, g.verdict,
+            min(r.full_name) OVER () <> max(r.full_name) OVER () AS several
           FROM pr_generations g
           JOIN pull_requests p ON p.id = g.pull_request_id
+          JOIN repositories r ON r.id = p.repository_id
           WHERE p.number = ${input.pr}
+            AND (${input.repository ?? null}::text IS NULL OR lower(r.full_name) = lower(${input.repository ?? null}))
             AND (${input.commit ?? null}::text IS NULL OR g.head_sha = ${input.commit ?? null})
           ORDER BY g.queued_at DESC
           LIMIT 1`)
         const g = rows[0]
         if (!g) return null
+        // Guessing here showed the report of another repository.
+        if (g.several) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: `More than one repository has a pull request #${input.pr}. Name the repository, for example owner/name.`,
+          })
+        }
         const verdict = (g.verdict ?? {}) as Record<string, unknown>
         return {
           headSha: g.head_sha,
@@ -626,6 +663,118 @@ const runsRouter = router({
           url: typeof verdict.url === 'string' ? verdict.url : null,
           duration: typeof verdict.duration === 'string' ? verdict.duration : null,
           markdown: typeof verdict.markdown === 'string' ? verdict.markdown : null,
+        }
+      })
+    }),
+
+  /**
+   * The history of every check of one project of a repository: a strip of its last runs, and
+   * where a failure began.
+   *
+   * Without a project it is the one that ran last. Without a branch it is the default branch when that has ever been checked,
+   * and every branch together when it has not, because a project that only
+   * checks pull requests has no run of the branch they merge into.
+   */
+  checks: orgProcedure('environments.view')
+    .input(
+      z
+        .object({ repository: z.string().optional(), project: z.string().optional(), branch: z.string().optional() })
+        .default({}),
+    )
+    .query(async ({ ctx, input }) => {
+      const c = ctx as OrgContext
+      return c.pool.withTenant(c.tenant, async (db) => {
+        const repositories = await db.execute<{ id: string; full_name: string; default_branch: string }>(sql`
+          SELECT r.id, r.full_name, r.default_branch FROM repositories r
+          JOIN LATERAL (
+            SELECT started_at FROM check_runs c
+            WHERE c.org_id = r.org_id AND c.repository_id = r.id
+            ORDER BY c.started_at DESC LIMIT 1) last ON true
+          ORDER BY last.started_at DESC`)
+        const names = repositories.map((r) => r.full_name)
+        const repo = input.repository
+          ? repositories.find((r) => r.full_name === input.repository)
+          : repositories[0]
+        if (!repo) {
+          return { repositories: names, repository: null, projects: [], project: null, branches: [], branch: null, runs: [], checks: [], defaultBranch: null, leftOut: [] }
+        }
+        const projects = (await db.execute<{ project: string }>(sql`
+          SELECT project FROM check_runs
+          WHERE org_id = current_org() AND repository_id = ${repo.id}::uuid
+          GROUP BY project ORDER BY max(started_at) DESC LIMIT 50`)).map((p) => p.project)
+        // One that never ran here has nothing to show, so the answer names another.
+        const project = projects.find((p) => p === input.project) ?? projects[0] ?? ''
+        const branches = await db.execute<{ branch: string }>(sql`
+          SELECT branch FROM check_runs
+          WHERE org_id = current_org() AND repository_id = ${repo.id}::uuid AND project = ${project}
+            AND (branch <> ${repo.default_branch} OR (of_branch AND NOT other_commit))
+          GROUP BY branch
+          ORDER BY (branch = ${repo.default_branch}) DESC, max(started_at) DESC LIMIT 50`)
+        const known = branches.map((b) => b.branch)
+        // An empty branch is the reader asking for all of them.
+        const branch =
+          input.branch === '' ? null
+            : input.branch ?? (known.includes(repo.default_branch) ? repo.default_branch : null)
+        const runs = await recentCheckRuns(db, repo.id, project, branch, branch === repo.default_branch)
+        const now = c.clock.now()
+        return {
+          repositories: names,
+          repository: repo.full_name,
+          projects,
+          project,
+          branches: known,
+          branch,
+          defaultBranch: repo.default_branch,
+          // What the default branch is not shown with, so that a history that
+          // stays empty says why.
+          leftOut: branch === null || branch === repo.default_branch
+            ? await leftOutRuns(db, repo.id, project, repo.default_branch) : [],
+          // Newest first, and every run a check below can point at.
+          runs: runs.map((run) => describeRun(run, now)),
+          checks: historyOf(runs).map(({ check, ...h }) => ({
+            key: check.key, kind: check.kind, name: check.name, place: check.place, title: check.title,
+            ...h,
+          })),
+        }
+      })
+    }),
+
+  /**
+   * What one run changed: which of its problems are new, which the base branch
+   * already has, and which are gone.
+   *
+   * Null for a run whose engine is too old to report its checks, which is not
+   * the same as a run that changed nothing.
+   */
+  changes: orgProcedure('environments.view')
+    .input(
+      z.union([
+        z.object({ runId: uuid }),
+        // The environment is the one the report names.
+        z.object({ pr: z.number().int().positive(), commit: z.string().min(1), environment: z.string().min(1) }),
+      ]),
+    )
+    .query(async ({ ctx, input }) => {
+      const c = ctx as OrgContext
+      return c.pool.withTenant(c.tenant, async (db) => {
+        const run = await findCheckRun(db, input)
+        if (!run) return null
+        const now = c.clock.now()
+        const compared = comparisonOf(run, await baseFor(db, run.repositoryId, {
+          id: run.id, project: run.project, branch: run.branch, baseBranch: run.baseBranch, pullRequest: run.pullRequest,
+          before: run.finishedAt ?? now.toISOString(),
+        }))
+        return {
+          run: describeRun(run, now),
+          ...compared,
+          problems: [...run.checks.values()]
+            .filter((check) => isBad(check.result))
+            .map((check) => ({
+              key: check.key, kind: check.kind, name: check.name, place: check.place,
+              title: check.title, result: check.result,
+              relation: compared.relations[check.key as keyof typeof compared.relations] ?? 'unknown',
+            })),
+          unanswered: [...run.checks.values()].filter((check) => check.result === 'none').length,
         }
       })
     }),
@@ -1101,7 +1250,11 @@ const membersRouter = router({
       return c.pool.withTenant(c.tenant, async (db) => {
         const rows = await db.execute<MemberRow>(sql`
           SELECT u.github_login, u.name, u.avatar_url, m.role, m.source, m.created_at,
-                 m.created_at::text AS created_text, m.user_id
+                 m.created_at::text AS created_text, m.user_id,
+                 -- For the people who can act on it.
+                 (${roleHas(c.actor.role, 'members.manage')} AND EXISTS (
+                   SELECT 1 FROM scim_resources r
+                   WHERE r.user_id = m.user_id AND r.removal_refused_at IS NOT NULL)) AS removal_refused
           FROM members m JOIN users u ON u.id = m.user_id
           WHERE (${after?.createdAt ?? null}::text IS NULL
                  OR (m.created_at, m.user_id) > (${after?.createdAt ?? null}::timestamptz,
@@ -1231,6 +1384,8 @@ const membersRouter = router({
     .mutation(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
+        await withinOwnRole(db, c, { githubLogin: input.githubLogin, gives: input.role })
+
         // Refused before the write rather than repaired after it. An
         // organization with no owner cannot grant anyone the permission to
         // become one, so it is unrecoverable without a database console.
@@ -1288,6 +1443,7 @@ const membersRouter = router({
     .mutation(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
+        await withinOwnRole(db, c, { githubLogin: input.githubLogin })
         const found = await db.execute<{ user_id: string; role: string }>(sql`
           SELECT m.user_id, m.role::text AS role FROM members m JOIN users u ON u.id = m.user_id
           WHERE u.github_login = ${input.githubLogin}`)
@@ -1405,7 +1561,7 @@ const orgRouter = router({
           targetId: c.actor.orgId,
           detail: { reason: input.reason },
         })
-        return { suspended: true, running: 'environments already running are untouched' }
+        return { suspended: true, running: 'app copies already running are untouched' }
       })
     }),
 
@@ -1525,6 +1681,7 @@ export const appRouter = router({
   members: membersRouter,
   runtimes: runtimesRouter,
   workloads: workloadsRouter,
+  alerts: alertsRouter,
   billing: billingRouter,
   tokens: tokensRouter,
   org: orgRouter,
@@ -1592,6 +1749,8 @@ function asIso(v: Date | string): string {
 }
 
 type MemberRow = {
+  /** The directory asked to remove this person while they were the only owner. */
+  removal_refused: boolean
   github_login: string
   name: string | null
   avatar_url: string | null

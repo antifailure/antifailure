@@ -2,21 +2,27 @@ package k8s
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/hostshell"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -143,8 +149,16 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 		}
 	}
 
+	missing := map[string]bool{}
 	for _, s := range order {
-		running, err := r.startService(ctx, spec, s, namespace, proxyIP, journal, progress)
+		for _, dep := range s.DependsOn {
+			if missing[dep] {
+				s.SkipReason = "needs " + dep + ", which did not start"
+				break
+			}
+		}
+		running, err := r.startOrSkip(ctx, spec, s, namespace, proxyIP, journal, progress)
+		missing[s.Name] = running.State == provider.NotStarted
 		env.Services = append(env.Services, running)
 		if err != nil {
 			// Returned with what came up so far, not with nothing. What
@@ -218,13 +232,12 @@ func (r *Runtime) runStanceJob(
 	if err := journalIntent(kindDeployment, namespace+"/"+obj.Name); err != nil {
 		return err
 	}
-	if _, err := r.cli.BatchV1().Jobs(namespace).Create(ctx, obj, metav1.CreateOptions{}); err != nil &&
-		!apierrors.IsAlreadyExists(err) {
-		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	role := "the " + job.Store + " datastore's " + job.Stance + " stance"
+	if err := r.startOneShot(ctx, namespace, obj, role); err != nil {
+		return err
 	}
 	progress(fmt.Sprintf("%s: %s", job.Store, job.Line()))
 
-	role := "the " + job.Store + " datastore's " + job.Stance + " stance"
 	deadline := time.Now().Add(r.readyWait)
 	for {
 		got, err := r.cli.BatchV1().Jobs(namespace).Get(ctx, obj.Name, metav1.GetOptions{})
@@ -234,11 +247,10 @@ func (r *Runtime) runStanceJob(
 		if got.Status.Succeeded > 0 {
 			return nil
 		}
-		if got.Status.Failed > 0 {
-			return aferrors.Coded(aferrors.AFRUN005, "service", role,
-				"code", strconv.Itoa(r.jobExitCode(ctx, namespace, obj.Name)))
-		}
-		if time.Now().After(deadline) {
+		if got.Status.Failed > 0 || time.Now().After(deadline) {
+			if failure := r.jobFailure(ctx, namespace, obj.Name, role, got.Status.Failed > 0); failure != nil {
+				return failure
+			}
 			return aferrors.Coded(aferrors.AFRUN004, "service", role,
 				"timeout", r.readyWait.Round(time.Second).String(),
 				"health", "the stance job never finished")
@@ -287,6 +299,12 @@ func (r *Runtime) ensureNamespace(ctx context.Context, envID string) error {
 		// that leaves their cluster as it was.
 		if getErr == nil && existing.Labels[LabelManaged] != "true" {
 			return aferrors.Coded(aferrors.AFRUN045, "kind", "namespace", "name", ns.Name)
+		}
+		if getErr != nil {
+			return aferrors.Wrap(getErr, aferrors.AFRUN002, "endpoint", r.rest.Host)
+		}
+		if err := r.owner.Check(ctx, existing.Labels, "namespace "+ns.Name); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -393,6 +411,23 @@ func (r *Runtime) startProxy(
 	return created.Spec.ClusterIP, nil
 }
 
+// Authority reads back the certificate authority a running environment was given, and
+// nil when it has none.
+func (r *Runtime) Authority(ctx context.Context, envID string) (*envcert.Authority, error) {
+	secret, err := r.cli.CoreV1().Secrets(r.namespace(envID)).Get(ctx, ProxyName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	}
+	var cfg sidecarConfig
+	if !ownedConfiguration(secret.Labels, envID) || json.Unmarshal(secret.Data[configKey], &cfg) != nil || cfg.CACert == "" {
+		return nil, nil
+	}
+	return &envcert.Authority{CertPEM: cfg.CACert, KeyPEM: secrets.New(cfg.CAKey)}, nil
+}
+
 // createOrReplaceSecret writes a secret, replacing one left by an earlier run.
 //
 // Replaced rather than left alone, because the policy lives in it: an af up
@@ -417,6 +452,27 @@ func (r *Runtime) createOrReplaceSecret(ctx context.Context, namespace string, s
 	return nil
 }
 
+// A failed deployment would keep restarting its pods. Only remove a
+// deployment we own, even when its name matches a failed build.
+func (r *Runtime) startOrSkip(ctx context.Context, spec provider.EnvSpec, s provider.ServiceSpec, namespace, proxyIP string, journal func(string, string) error, progress func(string)) (provider.RunningService, error) {
+	if s.SkipReason == "" {
+		running, err := r.startService(ctx, spec, s, namespace, proxyIP, journal, progress)
+		if err == nil || !s.Optional || ctx.Err() != nil {
+			return running, err
+		}
+		s.SkipReason = err.Error()
+	}
+	deployments := r.cli.AppsV1().Deployments(namespace)
+	d, err := deployments.Get(ctx, s.Name, metav1.GetOptions{})
+	if err == nil && ownedConfiguration(d.Labels, spec.EnvID) && d.Labels[LabelService] == s.Name {
+		err = deployments.Delete(ctx, s.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &d.UID}})
+	}
+	if err != nil && !apierrors.IsNotFound(err) {
+		return provider.RunningService{}, err
+	}
+	return s.Skipped(s.SkipReason), nil
+}
+
 // startService runs a service's migration, then the service.
 func (r *Runtime) startService(
 	ctx context.Context,
@@ -428,8 +484,24 @@ func (r *Runtime) startService(
 ) (provider.RunningService, error) {
 	running := provider.RunningService{Name: s.Name, Kind: s.Kind}
 
+	if len(s.PublicURLNames) > 0 {
+		if r.domain == "" {
+			return running, aferrors.Coded(aferrors.AFRUN040, "detail", "Set an ingress domain to publish "+s.Name+".")
+		}
+		s.Env = maps.Clone(s.Env)
+		if s.Env == nil {
+			s.Env = map[string]secrets.Value{}
+		}
+		for _, key := range s.PublicURLNames {
+			s.Env[key] = secrets.New("http://" + r.hostFor(spec.EnvID, s.Name))
+		}
+	}
 	if s.Migrate != "" {
-		if err := r.runMigration(ctx, spec, s, namespace, resolverIP, progress); err != nil {
+		if err := spec.RunMigration(ctx, s, func(command string) error {
+			step := s
+			step.Migrate = command
+			return r.runMigration(ctx, spec, step, namespace, resolverIP, progress)
+		}); err != nil {
 			return running, err
 		}
 	}
@@ -470,6 +542,7 @@ func (r *Runtime) startService(
 	want := s.Instances()
 	running.Instances = want
 	if s.Port > 0 {
+		checking := time.Now()
 		if err := r.waitForPods(ctx, namespace, map[string]string{
 			LabelService: s.Name,
 		}, want, timeout, s.Name); err != nil {
@@ -480,6 +553,7 @@ func (r *Runtime) startService(
 				return running, aferrors.Coded(aferrors.AFRUN004, "service", s.Name, "timeout", timeout.Round(time.Second).String(), "health", err.Error())
 			}
 		}
+		running.HealthWait = time.Since(checking)
 		running.Ready = true
 		running.State = "running"
 		return running, nil
@@ -569,6 +643,9 @@ func (r *Runtime) waitForWorkerInstances(
 		completed := 0
 		var identities []string
 		for _, pod := range pods.Items {
+			if missing := podShellError(pod); missing != nil {
+				return missing
+			}
 			if code, ok := exitCodeOf(pod); ok && code != 0 {
 				return aferrors.Coded(aferrors.AFRUN005,
 					"service", s.Name, "code", strconv.Itoa(code))
@@ -634,9 +711,8 @@ func (r *Runtime) runMigration(
 	progress func(string),
 ) error {
 	job := r.migrationJob(spec, s, namespace, resolverIP)
-	_, err := r.cli.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
-	if err != nil && !apierrors.IsAlreadyExists(err) {
-		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	if err := r.startOneShot(ctx, namespace, job, s.Name); err != nil {
+		return err
 	}
 	progress(fmt.Sprintf("%s: running migration", s.Name))
 
@@ -649,12 +725,10 @@ func (r *Runtime) runMigration(
 		if got.Status.Succeeded > 0 {
 			return nil
 		}
-		if got.Status.Failed > 0 {
-			code := r.jobExitCode(ctx, namespace, job.Name)
-			return aferrors.Coded(aferrors.AFRUN005,
-				"service", s.Name, "code", strconv.Itoa(code))
-		}
-		if time.Now().After(deadline) {
+		if got.Status.Failed > 0 || time.Now().After(deadline) {
+			if failure := r.jobFailure(ctx, namespace, job.Name, s.Name, got.Status.Failed > 0); failure != nil {
+				return failure
+			}
 			return aferrors.Coded(aferrors.AFRUN004,
 				"service", s.Name, "timeout", r.readyWait.Round(time.Second).String(),
 				"health", "the migration never finished")
@@ -667,27 +741,148 @@ func (r *Runtime) runMigration(
 	}
 }
 
-// jobExitCode reads what a one shot Job's container exited with.
+// startOneShot creates a one shot Job that is this run's own, replacing one an
+// earlier run left under the same name.
 //
-// Named for the Job rather than for the migration since a migration stopped
-// being the only one. Nothing in it was ever migration specific: it finds the
-// pod by the label Kubernetes puts on every Job's pods and reads the
-// terminated state.
-func (r *Runtime) jobExitCode(ctx context.Context, namespace, job string) int {
+// A Job's name is the same on every af up, and a finished Job stays in the
+// namespace for as long as the namespace does. The create used to be allowed
+// to find one already there, and the wait that follows then read the earlier
+// run's result as this one's. A migration that had succeeded on the first af
+// up was reported as run by the second, with the second's image, and the
+// migration somebody had just added to it, never started. One that had failed
+// was reported as failing again however it had been fixed, until af down. The
+// Deployment beside it is replaced when its configuration changes; the Job
+// could only be reused.
+//
+// So a Job left under the name is deleted and this waits for it to be gone
+// before creating its own. In the foreground, which keeps the Job until its
+// pods have gone: a Job deleted the default way leaves its pods behind, still
+// carrying the job-name label that jobFailure finds a pod by.
+//
+// A Job this environment did not make is refused and left alone, for the
+// reason a namespace or a secret that is not ours is. Its status was read as
+// the migration's result before, the same as any other.
+func (r *Runtime) startOneShot(ctx context.Context, namespace string, job *batchv1.Job, role string) error {
+	jobs := r.cli.BatchV1().Jobs(namespace)
+	_, err := jobs.Create(ctx, job, metav1.CreateOptions{})
+	if err == nil {
+		return nil
+	}
+	if !apierrors.IsAlreadyExists(err) {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	}
+
+	existing, err := jobs.Get(ctx, job.Name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		// Gone between the two calls, which is what the delete is for.
+	case err != nil:
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	case !ownedConfiguration(existing.Labels, job.Labels[LabelEnv]):
+		return aferrors.Coded(aferrors.AFRUN045, "kind", "job", "name", namespace+"/"+job.Name)
+	default:
+		if err := r.awaitEarlierOneShot(ctx, namespace, existing, role); err != nil {
+			return err
+		}
+		foreground := metav1.DeletePropagationForeground
+		err := jobs.Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: &foreground})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+		}
+	}
+
+	deadline := time.Now().Add(r.readyWait)
+	for {
+		_, err := jobs.Create(ctx, job, metav1.CreateOptions{})
+		if err == nil {
+			return nil
+		}
+		if !apierrors.IsAlreadyExists(err) {
+			return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+		}
+		if time.Now().After(deadline) {
+			return aferrors.Coded(aferrors.AFRUN004, "service", role,
+				"timeout", r.readyWait.Round(time.Second).String(),
+				"health", "the job an earlier run left under the same name was still being removed")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// awaitEarlierOneShot waits for a Job an earlier run left under the name to
+// finish before it is replaced.
+//
+// One still running belongs to an af up that was interrupted or is still going,
+// and deleting it would stop its migration part way through. So it is left to
+// finish, within the same wait a run gives its own Job, and only then removed.
+// One that never finishes in that time is reported and left as it is.
+func (r *Runtime) awaitEarlierOneShot(ctx context.Context, namespace string, job *batchv1.Job, role string) error {
+	deadline := time.Now().Add(r.readyWait)
+	for job.Status.Succeeded == 0 && job.Status.Failed == 0 {
+		if time.Now().After(deadline) {
+			return aferrors.Coded(aferrors.AFRUN004, "service", role,
+				"timeout", r.readyWait.Round(time.Second).String(),
+				"health", "the job an earlier run left under the same name was still running")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+		got, err := r.cli.BatchV1().Jobs(namespace).Get(ctx, job.Name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+		}
+		job = got
+	}
+	return nil
+}
+
+// A missing executable can leave a Job waiting without an exit code.
+func (r *Runtime) jobFailure(ctx context.Context, namespace, job, role string, failed bool) error {
 	pods, err := r.cli.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: "job-name=" + job,
 	})
-	if err != nil {
-		return 1
-	}
-	for _, pod := range pods.Items {
-		for _, cs := range pod.Status.ContainerStatuses {
-			if cs.State.Terminated != nil {
-				return int(cs.State.Terminated.ExitCode)
+	code := 1
+	if err == nil {
+		for _, pod := range pods.Items {
+			if missing := podShellError(pod); missing != nil {
+				return missing
+			}
+			if exit, ok := exitCodeOf(pod); ok && exit != 0 {
+				code = exit
 			}
 		}
 	}
-	return 1
+	if !failed {
+		return nil
+	}
+	return aferrors.Coded(aferrors.AFRUN005, "service", role, "code", strconv.Itoa(code))
+}
+
+func podShellError(pod corev1.Pod) error {
+	for _, cs := range pod.Status.ContainerStatuses {
+		if w := cs.State.Waiting; w != nil {
+			if err := hostshell.ShellError(w.Message); err != nil {
+				return err
+			}
+		}
+		for _, end := range []*corev1.ContainerStateTerminated{cs.State.Terminated, cs.LastTerminationState.Terminated} {
+			if end != nil && (end.Reason == "StartError" || end.Reason == "ContainerCannotRun") {
+				if err := hostshell.ShellError(end.Message); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // confirmStarted reports a service that has already exited rather than
@@ -725,6 +920,9 @@ func (r *Runtime) waitForPods(
 		}
 		ready, total := 0, len(pods.Items)
 		for _, pod := range pods.Items {
+			if missing := podShellError(pod); missing != nil {
+				return missing
+			}
 			if code, ok := exitCodeOf(pod); ok && code != 0 {
 				return aferrors.Coded(aferrors.AFRUN005, "service", what, "code", strconv.Itoa(code))
 			}
@@ -921,6 +1119,22 @@ func startOrder(services []provider.ServiceSpec) ([]provider.ServiceSpec, error)
 	return out, nil
 }
 
+// CheckOwner refuses an environment whose namespace another checkout made.
+func (r *Runtime) CheckOwner(ctx context.Context, envID string) error {
+	namespace := r.namespace(envID)
+	existing, err := r.cli.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	}
+	if existing.Labels[LabelManaged] != "true" {
+		return aferrors.Coded(aferrors.AFRUN045, "kind", "namespace", "name", namespace)
+	}
+	return r.owner.Check(ctx, existing.Labels, "the environment "+envID)
+}
+
 // Down removes everything belonging to an environment.
 //
 // Deleting the namespace is the whole teardown, which is the one genuine
@@ -966,6 +1180,12 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 	if existing.Labels[LabelManaged] != "true" {
 		return td, aferrors.Coded(aferrors.AFRUN045, "kind", "namespace", "name", namespace)
 	}
+	if err := r.owner.Check(ctx, existing.Labels, "namespace "+namespace); err != nil {
+		td.Pending = append(td.Pending, provider.PendingResource{
+			Kind: "namespace", ID: namespace, Reason: err.Error(),
+		})
+		return td, nil
+	}
 
 	// Counted before the delete, because afterwards there is nothing to count
 	// and a teardown that always reported zero would be indistinguishable
@@ -973,7 +1193,11 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 	td.Removed = r.countResources(ctx, namespace) + 1
 
 	if existing.Status.Phase != corev1.NamespaceTerminating {
-		if err := r.cli.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{}); err != nil &&
+		if err := r.cli.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{
+			// Only the namespace whose labels were read, never another one that
+			// took its name since.
+			Preconditions: &metav1.Preconditions{UID: &existing.UID},
+		}); err != nil &&
 			!apierrors.IsNotFound(err) {
 			return td, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
 		}
@@ -1152,6 +1376,7 @@ func (r *Runtime) Inventory(ctx context.Context) ([]provider.Resource, error) {
 				// Carried through so the reaper reads one shape of resource
 				// rather than talking to each runtime's own client.
 				"expires": ns.Labels[dockerutil.LabelExpires],
+				"owner":   ns.Labels[dockerutil.LabelOwner],
 			},
 		})
 		deployments, err := r.cli.AppsV1().Deployments(ns.Name).List(ctx, metav1.ListOptions{})

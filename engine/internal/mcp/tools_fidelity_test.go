@@ -128,7 +128,7 @@ func TestFidelity_AProjectThatRequiresNothingIsToldItsPassCouldNotHaveFailed(t *
 	inv := inventoryWith(schema.FidelityServices, fidelity.Absent, fidelity.Substituted)
 
 	res := callFidelity(t, p, inv, true, nil, nil)
-	require.Contains(t, res.Summary, "requires no dimension")
+	require.Contains(t, res.Summary, "lists no area that must match production")
 }
 
 func TestFidelity_TheScorePercentIsAbsentWhenNothingCouldBeCounted(t *testing.T) {
@@ -150,7 +150,7 @@ func TestFidelity_TheScoreCarriesItsOwnDefinition(t *testing.T) {
 
 	res := callFidelity(t, p, inv, true, nil, nil)
 	require.NotNil(t, res.Score)
-	require.Contains(t, res.Score.Definition, "denominator",
+	require.Contains(t, res.Score.Definition, "divided by the number of parts that could be measured",
 		"a percentage with no definition is the shape of an invented statistic")
 }
 

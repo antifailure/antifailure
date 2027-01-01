@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { mutate, query, useApi, usePages } from "@/lib/api";
+import { auditReason } from "@/lib/audit-reason";
 import { debounce } from "@/lib/debounce";
 import { useSessionContext } from "@/components/session";
 import { More } from "@/components/pagination";
@@ -216,7 +217,7 @@ function Audit() {
                 <Table>
                   <thead>
                     <tr>
-                      <Th numeric>Seq</Th>
+                      <Th numeric>No.</Th>
                       <Th>Action</Th>
                       <Th>Actor</Th>
                       <Th>Target</Th>
@@ -227,8 +228,13 @@ function Audit() {
                   <tbody>
                     {rows.map((e) => (
                       <Row key={e.seq}>
-                        <Td label="Seq" numeric mono>{e.seq}</Td>
-                        <Td mono>{e.action}</Td>
+                        <Td label="No." numeric mono>{e.seq}</Td>
+                        <Td mono className="max-sm:order-first">
+                          {e.action}
+                          {auditReason(e.detail) ? (
+                            <span className="block font-sans text-[12.5px] text-muted">{auditReason(e.detail)}</span>
+                          ) : null}
+                        </Td>
                         <Td label="Actor">{e.actor_label}</Td>
                         <Td label="Target" className="max-w-[28ch] truncate">
                           {e.target_type}

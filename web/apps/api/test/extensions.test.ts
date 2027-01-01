@@ -63,6 +63,7 @@ describe('the route extension point', () => {
           method: 'GET',
           path: '/ext/hello/:name',
           limit,
+          permission: null,
           handler: (c) => c.json({ hello: c.req.param('name') }),
         },
       ],
@@ -81,7 +82,7 @@ describe('the route extension point', () => {
   it('the limiter finds the route without it being in the catalog', () => {
     registerExtension({
       name: 'test-sso',
-      routes: [{ method: 'POST', path: '/ext/acs/:handle', limit, handler: (c) => c.json({}) }],
+      routes: [{ method: 'POST', path: '/ext/acs/:handle', limit, permission: null, handler: (c) => c.json({}) }],
     })
     // Straight at limitFor, with a concrete path rather than the pattern,
     // because that is what a request carries.
@@ -101,7 +102,7 @@ describe('the route extension point', () => {
   it('enforces the declared numbers rather than a default', async () => {
     registerExtension({
       name: 'test-sso',
-      routes: [{ method: 'GET', path: '/ext/burst', limit, handler: (c) => c.json({ ok: true }) }],
+      routes: [{ method: 'GET', path: '/ext/burst', limit, permission: null, handler: (c) => c.json({ ok: true }) }],
     })
     const app = serve()
 
@@ -123,7 +124,7 @@ describe('the route extension point', () => {
         () =>
           registerExtension({
             name: `shadow-${path}`,
-            routes: [{ method: 'GET', path, limit, handler: (c) => c.json({}) }],
+            routes: [{ method: 'GET', path, limit, permission: null, handler: (c) => c.json({}) }],
           }),
         ExtensionRefused,
         `${path} was accepted, which would let an extension receive session cookies`,
@@ -145,6 +146,7 @@ describe('the route extension point', () => {
         route: { method: 'GET', path: '/ext/c', limit: { ...limit, rate: 0 } },
       },
       { why: 'relative path', route: { method: 'GET', path: 'ext/d', limit } },
+      { why: 'no permission', route: { method: 'GET', path: '/ext/e', limit, permission: undefined } },
     ]
     for (const { why, route } of cases) {
       assert.throws(
@@ -152,7 +154,7 @@ describe('the route extension point', () => {
           registerExtension({
             name: `bad-${why}`,
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            routes: [{ ...route, handler: (c: never) => c } as never],
+            routes: [{ permission: null, ...route, handler: (c: never) => c } as never],
           }),
         ExtensionRefused,
         `a route with ${why} was accepted`,
@@ -161,7 +163,7 @@ describe('the route extension point', () => {
   })
 
   it('refuses a second extension with the same name, or the same path', () => {
-    const routes = [{ method: 'GET' as const, path: '/ext/one', limit, handler: (c: never) => c }]
+    const routes = [{ method: 'GET' as const, path: '/ext/one', limit, permission: null, handler: (c: never) => c }]
     registerExtension({ name: 'first', routes: routes as never })
     assert.throws(() => registerExtension({ name: 'first', routes: [] }), ExtensionRefused)
     assert.throws(
@@ -177,8 +179,8 @@ describe('the route extension point', () => {
         registerExtension({
           name: 'partial',
           routes: [
-            { method: 'GET', path: '/ext/fine', limit, handler: (c) => c.json({}) },
-            { method: 'GET', path: '/auth/steal', limit, handler: (c) => c.json({}) },
+            { method: 'GET', path: '/ext/fine', limit, permission: null, handler: (c) => c.json({}) },
+            { method: 'GET', path: '/auth/steal', limit, permission: null, handler: (c) => c.json({}) },
           ],
         }),
       ExtensionRefused,

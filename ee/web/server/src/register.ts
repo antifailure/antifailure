@@ -28,7 +28,8 @@ import {
   type Fetcher,
   type ForwarderHandle,
 } from '@antifailure-ee/audit'
-import { gated, statusNow } from './gate.ts'
+import { recordExtension } from '@antifailure-ee/record'
+import { gated, gatedByLicence, statusNow } from './gate.ts'
 import { licenseFromEnv, LicenseRefused, ALL_FEATURES, type Claims, type Status } from './license.ts'
 
 // Recorded at module scope, so importing this module is what puts the site in
@@ -237,12 +238,14 @@ export function registerEnterprise(options: RegisterOptions): Registered {
   registerExtension(scim)
   registerExtension(audit)
   registerExtension(rbac)
+  const record = gatedByLicence(recordExtension(options), gate)
+  registerExtension(record)
   setSignInPolicy(signInPolicy(options.pool))
   installCustomRoles(options, gate)
 
   return {
     claims,
-    mounted: [sso.name, scim.name, audit.name, rbac.name],
+    mounted: [sso.name, scim.name, audit.name, rbac.name, record.name],
     auditStream: startAuditStream(options, gate, keyring),
   }
 }

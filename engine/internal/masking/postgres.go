@@ -29,6 +29,15 @@ func (postgresDialect) QuoteIdent(name string) string { return quoteIdent(name) 
 
 func (postgresDialect) Qualify(t Table) string { return t.Qualified() }
 
+// alone is the word that keeps a statement on a table's own rows when other
+// tables inherit from it (Table.Inherited).
+func alone(t Table) string {
+	if t.Inherited {
+		return "ONLY "
+	}
+	return ""
+}
+
 // Placeholder is Postgres's own positional parameter.
 func (postgresDialect) Placeholder(n int) string { return fmt.Sprintf("$%d", n) }
 
@@ -92,9 +101,15 @@ func (postgresDialect) Unaddressable(t Table) string {
 // A table with no primary key is addressed by ctid, the physical row
 // identifier, which is only meaningful inside the transaction that read it.
 // That is why such a table cannot be resumed.
+//
+// A ctid names a row only inside one table, and a partitioned table or an
+// inheritance parent is read and rewritten through the parent: two partitions
+// each hold a row at (0,1). So the address is the table the row lives in and
+// the ctid there, as one value, "tableoid/ctid", which is what keeps one
+// statement to one row.
 func (postgresDialect) RowKey(tp TablePlan) []string {
 	if len(tp.OrderBy) == 0 {
-		return []string{"ctid::text"}
+		return []string{"tableoid::text || '/' || ctid::text"}
 	}
 	out := make([]string, len(tp.OrderBy))
 	for i, k := range tp.OrderBy {
@@ -158,8 +173,10 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 		// flattened to a string no parser could read back.
 		// A uuid column arrives as pgx's [16]byte, which a transform would see
 		// as "[115 2 ...]" and uuid_remap would refuse (fourth proof, P4-7), so
-		// it is read as text for the same reason.
-		if c.Column.Type == "ARRAY" || strings.EqualFold(c.Column.Type, "uuid") {
+		// it is read as text for the same reason. json and jsonb arrive as a Go map.
+		// Shape probes read ::text too. Strip CHAR padding on both paths
+		// so the writer does not mistake padding for customer whitespace.
+		if c.Transform == shapeRemap || c.Column.Type == "ARRAY" || strings.EqualFold(c.Column.Type, "uuid") || holdsJSON(c.Column) {
 			cols = append(cols, quoteIdent(c.Column.Name)+"::text AS "+quoteIdent(c.Column.Name))
 		} else {
 			cols = append(cols, quoteIdent(c.Column.Name))
@@ -167,7 +184,7 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "SELECT %s FROM %s", strings.Join(cols, ", "), d.Qualify(tp.Table))
+	fmt.Fprintf(&b, "SELECT %s FROM %s%s", strings.Join(cols, ", "), alone(tp.Table), d.Qualify(tp.Table))
 	if len(tp.OrderBy) == 0 {
 		// No key, so no order a resume could rely on. The plan masks such a
 		// table in one statement, and a preview only needs some rows.
@@ -204,7 +221,7 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 }
 
 // Update rewrites the planned columns of one row, addressed by its whole
-// primary key, or by ctid when it has none.
+// primary key, or by the table it lives in and its ctid when it has none.
 //
 // The address is the first parameters, one per key column, and the masked
 // values follow in the plan's column order. ctid is compared as a tid, which is
@@ -236,13 +253,16 @@ func (d postgresDialect) Update(tp TablePlan) Statement {
 		sets = append(sets, fmt.Sprintf("%s = %s", quoteIdent(c.Column.Name), placeholder))
 	}
 
-	where := "ctid = " + d.Placeholder(1) + "::tid"
+	// Both halves of the address are compared as what they are, so the row is
+	// still found by a TID scan.
+	where := "tableoid = split_part(" + d.Placeholder(1) + ", '/', 1)::oid AND ctid = split_part(" +
+		d.Placeholder(1) + ", '/', 2)::tid"
 	if len(tp.OrderBy) > 0 {
 		where = d.keyColumns(tp) + " = " + d.keyParameters(tp, 1)
 	}
 	return Statement{
-		SQL: fmt.Sprintf("UPDATE %s SET %s WHERE %s",
-			d.Qualify(tp.Table), strings.Join(sets, ", "), where),
+		SQL: fmt.Sprintf("UPDATE %s%s SET %s WHERE %s",
+			alone(tp.Table), d.Qualify(tp.Table), strings.Join(sets, ", "), where),
 		Table: tp.Table.String(), Columns: names,
 		Keyed: len(tp.OrderBy) > 0,
 	}

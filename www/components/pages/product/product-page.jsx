@@ -27,7 +27,7 @@ const Hero = () => (
         <Fit
           first
           title="It starts on GitHub."
-          text="Open a pull request and the tests start by themselves. There is nothing to remember."
+          text="Share a code change there and the tests start by themselves. There is nothing to remember."
           shot="github"
           alt="A line of code changes. A second line leaves it and passes through a gate before it joins again."
         />
@@ -135,9 +135,9 @@ const Answer = () => (
   >
     <Board>
       <div className="three">
-        <Cell good mode="Passed" title="Ship it." text="Your checks passed. You can see everything that was tried." />
-        <Cell mode="Failed" title="Fix it first." text="Something broke. You see what, and the steps to make it happen again." />
-        <Cell mode="Not sure" title="Look again." text="A check could not finish. You see why, so you can run it again." />
+        <Cell tone="with" mode="Passed" title="Ship it." text="Your checks passed. You can see everything that was tried." />
+        <Cell tone="stop" mode="Failed" title="Fix it first." text="Something broke. You see what, and the steps to make it happen again." />
+        <Cell tone="open" mode="Not sure" title="Look again." text="A check could not finish. You see why, so you can run it again." />
       </div>
     </Board>
   </Section>

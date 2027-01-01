@@ -67,6 +67,21 @@ func TestParse_MinimalManifestValidates(t *testing.T) {
 	require.Len(t, m.Services, 1)
 }
 
+func TestOnlyAWrittenUIDurationIsALimit(t *testing.T) {
+	m := mustParse(t, minimal)
+	require.Empty(t, m.UI.Duration)
+	require.Contains(t, manifest.Explain(m, 100), "3m, up to 12m to finish page checks")
+	body, err := yaml.Marshal(m.UI)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "duration")
+
+	m = mustParse(t, minimal+"ui: {duration: 3m}\n")
+	require.Equal(t, "3m", m.UI.Duration)
+	require.Contains(t, strings.Join(strings.Fields(manifest.Explain(m, 100)), " "), "Interface limit 3m")
+	_, err = parse(t, minimal+"ui: {duration: 0s}\n")
+	require.Contains(t, messages(problems(t, err)), "ui.duration")
+}
+
 // The single most important validation rule. A typo that is silently ignored
 // produces an environment that is subtly not what the user asked for, and they
 // find out in production.
@@ -512,7 +527,7 @@ workflows:
     description: Create an account and confirm the welcome email arrives.
     persona: ghost
 `
-	require.Contains(t, messages(problems(t, mustFail(t, body))), "not a declared persona")
+	require.Contains(t, messages(problems(t, mustFail(t, body))), "not a declared test user")
 }
 
 func TestParse_RejectsAWorkflowWithNoPersonaAtAll(t *testing.T) {
@@ -522,7 +537,7 @@ workflows:
   - name: sign-up
     description: Create an account and confirm the welcome email arrives.
 `
-	require.Contains(t, messages(problems(t, mustFail(t, body))), "names no persona")
+	require.Contains(t, messages(problems(t, mustFail(t, body))), "names no test user")
 }
 
 func TestParse_RejectsATooShortWorkflowDescription(t *testing.T) {
@@ -894,7 +909,7 @@ chaos:
 		// The diversity block, when enabled, is part of what the environment
 		// will be, so the page that explains the effective configuration says
 		// how many personality varied agents run and which personalities.
-		"Diversity", "3 per workflow", "aggressive_diversity mix", "high variance",
+		"Diversity", "3 per task", "aggressive_diversity mix", "high variance",
 		"skeptic, explorer",
 		// The chaos block, when enabled, is the one part of the effective
 		// configuration that says something will be BROKEN, so a reader has
@@ -1191,7 +1206,7 @@ workflows:
     description: Sign in to the portal, then to the console, and open the plan page.
     personas: [operator, onwer]
 `)))
-	require.Contains(t, msg, `signs in as "onwer", which is not a declared persona`)
+	require.Contains(t, msg, `signs in as "onwer", which is not a declared test user`)
 }
 
 func TestParse_RejectsAWorkflowSigningInAsThePersonaTwice(t *testing.T) {
@@ -1299,4 +1314,69 @@ func TestDatabaseMigrations_Validated(t *testing.T) {
 	_, err := parse(t, "version: 1\nname: shop\nservices:\n  - name: web\n    port: 3000\n"+
 		"database:\n  migration:\n    dir: db/migrations\n")
 	require.Contains(t, messages(problems(t, err)), "migrations")
+}
+
+func TestServiceArgs(t *testing.T) {
+	body := minimal + "    args: [serve, 'a b', '$PORT', '']\n"
+	m := mustParse(t, body)
+	require.Equal(t, []string{"serve", "a b", "$PORT", ""}, m.Services[0].Args)
+	require.Contains(t, manifest.Explain(m, 100), `args ["serve" "a b" "$PORT" ""]`)
+	_, err := parse(t, body+"    command: start\n")
+	require.ErrorContains(t, err, "Use either args or command")
+	cron := mustParse(t, "version: 1\nname: shop\nservices:\n  - name: clean\n    kind: cron\n    schedule: '0 0 * * *'\n    args: [clean]\n")
+	require.False(t, cron.Services[0].IsHTTPCron())
+}
+
+func TestOptionalServiceRules(t *testing.T) {
+	const side = "  - name: helper\n    kind: worker\n    command: run\n    optional: true\n"
+	m := mustParse(t, minimal+side)
+	require.False(t, m.Services[0].Optional)
+	require.True(t, m.Services[1].Optional)
+	require.Contains(t, manifest.Explain(m, 90), "optional: keep going")
+	_, err := parse(t, minimal+"    optional: true\n")
+	require.Contains(t, messages(problems(t, err)), `main web service "web"`)
+	_, err = parse(t, minimal+"    depends_on: [helper]\n"+side)
+	require.Contains(t, messages(problems(t, err)), `"web" needs "helper"`)
+}
+
+func TestServiceWithoutDatabase(t *testing.T) {
+	require.True(t, (&schema.Manifest{}).HasPostgres())
+	for _, block := range []string{"", "database: {}\n", "database: {provider: none}\n"} {
+		m := mustParse(t, minimal+block)
+		postgres := !strings.Contains(block, "none")
+		require.Equal(t, postgres, m.HasPostgres(), block)
+		require.Equal(t, postgres, strings.Contains(manifest.Summary(m), "docker database"))
+		require.Equal(t, !postgres, strings.Contains(manifest.Explain(m, 0), "No Postgres copy."))
+		if postgres {
+			require.Equal(t, schema.DBDocker, m.Database.Provider)
+			require.Len(t, m.Datastores, 1)
+			require.Equal(t, schema.PrimaryDatastore, m.Datastores[0].Name)
+		} else {
+			require.Equal(t, &schema.Database{Provider: schema.DBNone}, m.Database)
+			require.Empty(t, m.Datastores)
+		}
+	}
+}
+
+func TestNoPostgresConflicts(t *testing.T) {
+	const none = "database:\n  provider: none\n"
+	for _, c := range []struct{ field, body string }{
+		{"services[0].create_if_empty", minimal + "    create_if_empty: bin/create\n    migrate: bin/migrate\n" + none},
+		{"database.seed", minimal + none + "  seed: bin/seed\n"},
+		{"database.source_url_env", minimal + none + "  source_url_env: SOURCE_URL\n"},
+		{"invariants", minimal + none + "invariants:\n  - {name: paid, sql: 'SELECT id FROM orders'}\n"},
+		{"datastores[0].name", minimal + none + "datastores:\n  - {name: primary, engine: postgres, stance: golden}\n"},
+		{"datastores[0].from", withStore + "    provider: external\n    stance: derived\n    from: primary\n    rebuild: {service: web, command: bin/reindex}\n" + none},
+	} {
+		t.Run(c.field, func(t *testing.T) {
+			ps := problems(t, mustFail(t, c.body))
+			require.Len(t, ps, 1)
+			require.Equal(t, c.field, ps[0].Path)
+			require.Contains(t, ps[0].Message, "database.provider is none")
+			require.Empty(t, ps[0].Hint)
+		})
+	}
+	m := mustParse(t, withStore+"    stance: golden\n"+none)
+	require.Len(t, m.Datastores, 1)
+	require.Equal(t, "events", m.Datastores[0].Name)
 }

@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -118,7 +119,7 @@ func startForwarder(t *testing.T, target string,
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	logs := &logLines{}
-	f := &forwarder{target: target, dial: dial, logf: logs.logf}
+	f := &forwarder{target: target, timeout: forwardDialTimeout, dial: dial, logf: logs.logf}
 	done := make(chan error, 1)
 	go func() { done <- f.serve(ln) }()
 	t.Cleanup(func() {
@@ -374,17 +375,21 @@ func TestForward_AClientThatResetsReleasesItsConnectionToTheService(t *testing.T
 }
 
 func TestForwardMode_RefusesAnIncompleteCommandLine(t *testing.T) {
-	err := forwardMode("", "web:8000")
+	err := forwardMode("", "web:8000", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "-forward-listen and -forward-to are both required")
 
-	err = forwardMode("127.0.0.1:0", "")
+	err = forwardMode("127.0.0.1:0", "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "-forward-listen and -forward-to are both required")
 
-	err = forwardMode("127.0.0.1:0", "web")
+	err = forwardMode("127.0.0.1:0", "web", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "is not a host and port")
+
+	err = forwardMode("127.0.0.1:0", "web:8000", "web")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "is not an address range")
 }
 
 // flakyListener fails its first accept with an error that is not a closed
@@ -406,7 +411,7 @@ func (l *flakyListener) Accept() (net.Conn, error) {
 
 func TestForward_AnAcceptErrorIsRetriedRatherThanEndingTheForwarder(t *testing.T) {
 	logs := &logLines{}
-	f := &forwarder{target: "web:8000", logf: logs.logf}
+	f := &forwarder{target: "web:8000", timeout: forwardDialTimeout, logf: logs.logf}
 	ln := &flakyListener{}
 	require.NoError(t, f.serve(ln), "an accept error that clears on its own ended the forwarder")
 	require.EqualValues(t, 2, ln.calls.Load(), "the forwarder did not accept again after the error")
@@ -470,4 +475,84 @@ func TestForward_TheCommandLineRunsTheForwarderWithoutReadingConfiguration(t *te
 	require.Equal(t, "through the real command line", string(got))
 	require.NotContains(t, output.String(), "configuration-must-not-be-read",
 		"forward mode read the proxy's configuration, so a forwarder with no policy file would not start")
+}
+
+// withinForwarder runs a forwarder to api:8000 that may dial only inside
+// 10.89.0.0/24, with the resolver and the dialer stood in for. Every dial is
+// written down and none of them reaches anything.
+func withinForwarder(t *testing.T, lookup func(context.Context, string) ([]netip.Addr, error),
+) (addr string, asked, dialed func() []string, logs *logLines) {
+	t.Helper()
+	var mu sync.Mutex
+	var names, addresses []string
+	read := func(of *[]string) func() []string {
+		return func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string{}, *of...)
+		}
+	}
+	asked, dialed = read(&names), read(&addresses)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	logs = &logLines{}
+	f := newForwarder("api:8000", logs.logf)
+	f.within = netip.MustParsePrefix("10.89.0.0/24")
+	f.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		mu.Lock()
+		names = append(names, host)
+		mu.Unlock()
+		return lookup(ctx, host)
+	}
+	f.dial = func(_ context.Context, _, address string) (net.Conn, error) {
+		mu.Lock()
+		addresses = append(addresses, address)
+		mu.Unlock()
+		return nil, errors.New("refused by the test")
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.serve(ln) }()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-done
+	})
+	return ln.Addr().String(), asked, dialed, logs
+}
+
+// Before its service exists the forwarder is already bound, and the service's
+// name is unknown to the environment. A resolver that then answers from
+// somewhere else, a host's search domain holding a machine of the same name,
+// must not be dialed: the connection is closed as a service that is not up
+// yet, and nothing outside the environment is reached.
+func TestForward_BeforeItsServiceExistsAnAddressFromOutsideTheEnvironmentIsNeverDialed(t *testing.T) {
+	addr, asked, dialed, logs := withinForwarder(t, func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("203.0.113.7")}, nil
+	})
+	c := dialForwarder(t, addr)
+	got, _ := io.ReadAll(c)
+	require.Empty(t, got)
+	require.Empty(t, dialed(), "the forwarder dialed an address outside the environment's network")
+	require.Equal(t, []string{"api."}, asked(),
+		"the name was not looked up as an absolute name, so the host's search domains apply to it")
+	require.Contains(t, logs.text(), "no address on the environment's network")
+}
+
+func TestForward_BeforeItsServiceExistsAnUnknownNameClosesTheConnection(t *testing.T) {
+	addr, _, dialed, logs := withinForwarder(t, func(context.Context, string) ([]netip.Addr, error) {
+		return nil, &net.DNSError{Err: "no such host", Name: "api.", IsNotFound: true}
+	})
+	c := dialForwarder(t, addr)
+	got, _ := io.ReadAll(c)
+	require.Empty(t, got)
+	require.Empty(t, dialed(), "a name nobody answers for was dialed anyway")
+	require.Contains(t, logs.text(), "api:8000")
+}
+
+func TestForward_OnceItsServiceHasAnAddressOnlyThatAddressIsDialed(t *testing.T) {
+	addr, _, dialed, _ := withinForwarder(t, func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("10.89.0.5")}, nil
+	})
+	c := dialForwarder(t, addr)
+	_, _ = io.ReadAll(c)
+	require.Equal(t, []string{"10.89.0.5:8000"}, dialed())
 }

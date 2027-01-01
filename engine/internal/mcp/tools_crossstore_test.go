@@ -128,7 +128,7 @@ func TestMaskCrossStore_NoReaderIsAFault(t *testing.T) {
 	t.Parallel()
 	_, fault := callMask(t, maskingReaders{}, args("question", "cross_store"))
 	require.NotNil(t, fault)
-	require.Contains(t, fault.Detail, "not the same as the stores agreeing")
+	require.Contains(t, fault.Detail, "does not mean that they agree")
 }
 
 // The question is reachable at all, which is the whole lane in one assertion:

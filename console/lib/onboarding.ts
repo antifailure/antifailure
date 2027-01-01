@@ -23,6 +23,8 @@
 
 import { PATHS, isPath, type Choice, type Path } from "./start.ts";
 import type { RepositorySetup } from "./setup.ts";
+import { planPriceNote } from "./subscription.ts";
+import type { PlanPrices } from "./subscription.ts";
 
 /* -------------------------------------------------------------------------
  * Step one: where
@@ -56,14 +58,13 @@ export function isTier(value: unknown): value is TierName {
  * The limits a plan enforces, as the control plane enforces them.
  *
  * A COPY of PLAN_QUOTAS in web/apps/api/src/limits.ts, PLAN_COST_CAPS in
- * costs.ts and the seats and retentionDays entries of ENTITLEMENTS in
+ * costs.ts and the seats and change_record entries of ENTITLEMENTS in
  * entitlements.ts, for the same reason roles.ts copies ROLE_PERMISSIONS: the
  * console is a separate build with its own lockfile. The test beside this file
  * reads those three sources and fails when any number here drifts, so the tier
  * step cannot quietly show a limit the control plane no longer applies.
  *
- * No price. The pricing page's bands are marked illustrative and Stripe holds
- * the real one, so the number a person sees is the one on the checkout page.
+ * Prices come from Stripe when the owner opens this step.
  */
 export interface Tier {
   name: TierName;
@@ -77,25 +78,28 @@ export interface Tier {
     goldens: number;
     artifactGigabytes: number;
     seats: number;
-    retentionDays: number;
+    /** Every plan records each change. This is which of them a person can open. */
+    changeRecords: "Newest" | "All";
     perRunHours: number;
   };
 }
+
+export const CHECKOUT_TAG = "Bought after setup";
 
 export const TIERS: readonly Tier[] = [
   {
     name: "free",
     label: "Free",
     tag: "No card",
-    detail: "Every organization starts here. No card, and the limits apply from the first environment.",
-    limits: { environments: 3, goldens: 2, artifactGigabytes: 1, seats: 5, retentionDays: 30, perRunHours: 24 },
+    detail: "Every organization starts here. No card, and the limits apply from the first app copy.",
+    limits: { environments: 3, goldens: 2, artifactGigabytes: 1, seats: 5, changeRecords: "Newest", perRunHours: 24 },
   },
   {
     name: "team",
     label: "Team",
-    tag: "Bought after setup",
-    detail: "A flat fee per organization, not per person. Bought here through Stripe, after setup.",
-    limits: { environments: 25, goldens: 10, artifactGigabytes: 50, seats: 50, retentionDays: 90, perRunHours: 168 },
+    tag: CHECKOUT_TAG,
+    detail: "One price for the whole organization, up to 50 members.",
+    limits: { environments: 25, goldens: 10, artifactGigabytes: 50, seats: 50, changeRecords: "All", perRunHours: 168 },
   },
   {
     name: "enterprise",
@@ -107,7 +111,7 @@ export const TIERS: readonly Tier[] = [
       goldens: 100,
       artifactGigabytes: 1000,
       seats: 1000,
-      retentionDays: 365,
+      changeRecords: "All",
       perRunHours: 720,
     },
   },
@@ -120,11 +124,11 @@ export function tierFor(name: TierName): Tier {
 /** A limit as a person reads it, with its unit. The same words as the Plan
  *  page's limits table, so the two screens describe one thing one way. */
 export const LIMIT_LABELS: readonly { key: keyof Tier["limits"]; label: string; unit: string }[] = [
-  { key: "environments", label: "Live environments", unit: "" },
-  { key: "goldens", label: "Masked copies", unit: "" },
-  { key: "artifactGigabytes", label: "Artifact storage", unit: "GB" },
+  { key: "environments", label: "Live app copies", unit: "" },
+  { key: "goldens", label: "Database copies", unit: "" },
+  { key: "artifactGigabytes", label: "Space for recordings", unit: "GB" },
   { key: "seats", label: "Seats", unit: "" },
-  { key: "retentionDays", label: "History kept", unit: "days" },
+  { key: "changeRecords", label: "Change records", unit: "" },
   { key: "perRunHours", label: "Longest single run", unit: "hours" },
 ];
 
@@ -135,14 +139,13 @@ export function formatLimit(tier: Tier, key: keyof Tier["limits"]): string {
 }
 
 /**
- * What subscriptions.current says about this control plane, reduced to the
- * three facts the tier step needs. `plans` are the paid plans it can sell,
- * meaning a Stripe price exists; `arrangedPlans` are the paid plans it knows
- * and does not sell, which is Enterprise on the hosted plane.
+ * What subscriptions.current says about this control plane.
+ * Only entries in `plans` can open checkout. A quote may be missing for any of them.
  */
 export interface BillingFacts {
   configured: boolean;
   plans: readonly string[];
+  prices?: PlanPrices;
   arrangedPlans: readonly string[];
 }
 
@@ -236,7 +239,7 @@ export function tierAvailability(
       if (facts.plans.includes(tier)) {
         return {
           selectable: true,
-          note: "The price and the card are on Stripe's checkout page, which opens after setup. Nothing is charged before then.",
+          note: `${planPriceNote(facts.prices?.[tier])} Nothing is charged until you finish checkout after setup.`,
           ends: "checkout",
         };
       }
@@ -299,7 +302,7 @@ export function connectionSummary(repositories: number, rows: readonly Repositor
   if (opened > 0) parts.push(`pull request open on ${opened}`);
   if (present > 0) parts.push(`workflow merged on ${present}`);
   if (opening > 0) parts.push(`opening a pull request on ${opening}`);
-  if (stuck > 0) parts.push(`${stuck} need${stuck === 1 ? "s" : ""} attention on the environments page`);
+  if (stuck > 0) parts.push(`${stuck} need${stuck === 1 ? "s" : ""} attention on the App copies page`);
   return parts.join(", ");
 }
 
@@ -331,21 +334,21 @@ export interface Benefit {
 export const BENEFITS: readonly Benefit[] = [
   {
     key: "outlives",
-    title: "Environments that stay up",
+    title: "App copies that stay up",
     detail:
-      "An environment stays up after the CI job that built it ends, so a reviewer can open it.",
+      "An app copy stays up after the CI job that built it ends, so a reviewer can open it.",
   },
   {
     key: "history",
     title: "History, a queue and limits",
     detail:
-      "Every environment and run is listed here, queued, and counted against your plan.",
+      "Every app copy and run is listed here, queued, and counted against your plan.",
   },
   {
     key: "degrades",
     title: "Nothing breaks without it",
     detail:
-      "If this site cannot be reached, environments keep running, and cleanup uses a local log. Events are saved and sent later.",
+      "If this site cannot be reached, app copies keep running, and cleanup uses a local log. Results are saved and sent later.",
   },
   {
     key: "audit",
@@ -408,7 +411,7 @@ export const COVER: Record<Step, CoverCopy> = {
   },
   benefits: {
     headline: "Antifailure runs without an account. Reporting here adds more.",
-    line: "Environments that stay up, a history, and an audit log nobody can edit.",
+    line: "App copies that stay up, a history, and an audit log nobody can edit.",
   },
 };
 
@@ -476,6 +479,15 @@ export function writeSetup(setup: Setup): string {
 export function toggleUse(uses: readonly Path[], path: Path): Path[] {
   const next = uses.includes(path) ? uses.filter((p) => p !== path) : [...uses, path];
   return PATHS.filter((p) => next.includes(p));
+}
+
+/**
+ * GitHub returns here with an installation_id. The person has just connected a
+ * repository, so they continue at the setup step that lists it.
+ */
+export function returnedFromInstall(search: string, setup: Setup): Setup | null {
+  if (!new URLSearchParams(search).get("installation_id")) return null;
+  return setup.uses.includes("ci") ? setup : { ...setup, uses: toggleUse(setup.uses, "ci") };
 }
 
 /** Marking one setup card done, or not done again. */

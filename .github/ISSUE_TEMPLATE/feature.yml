@@ -24,5 +24,5 @@ body:
     attributes:
       label: Scope
       options:
-        - label: I have checked the roadmap in docs/plan/STATUS.md and the open issues.
+        - label: I have checked the documentation and the open issues.
           required: true

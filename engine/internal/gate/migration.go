@@ -12,6 +12,8 @@ package gate
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
@@ -23,8 +25,19 @@ import (
 // caller that renders a finding needs to recognise them, and because the
 // command line aliases these rather than keeping a second spelling.
 const (
-	RuleMigrationFailed  = "migration_failed"
-	RuleMigrationLock    = "migration_lock"
+	RuleMigrationFailed = "migration_failed"
+	RuleRecordLoss      = "migration_record_loss"
+	RuleRecordRemoval   = "migration_record_removal"
+	// RuleRecordNotChecked is records that should have been counted and were not.
+	RuleRecordNotChecked = "migration_record_not_checked"
+	RuleRecordRewrite    = "migration_record_rewrite"
+	// RuleMigrationNotChecked is a migration with a statement that Antifailure does
+	// not run. It has a name of its own so that a refusal never reads as a failure.
+	RuleMigrationNotChecked = "migration_not_checked"
+	RuleMigrationLock       = "migration_lock"
+	// RuleLockNotChecked is nobody having looked at the locks for so long that one
+	// over the limit can have gone unseen. It is no lock that was seen.
+	RuleLockNotChecked   = "migration_lock_not_checked"
 	RuleMigrationRewrite = "migration_rewrite"
 	RuleMigrationLint    = "migration_lint"
 	RulePlanRegression   = "plan_regression"
@@ -45,27 +58,109 @@ const (
 // counts. Somebody who reads only the first finding has read the most
 // important one.
 func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *report.Migration) {
+	full = full.Measured()
 	var out []report.Finding
-	m := &report.Migration{Notes: append([]string(nil), full.Missing...)}
+	m := &report.Migration{Pending: -1, Notes: append([]string(nil), full.Missing...)}
 	for _, off := range full.Off {
 		m.Notes = append(m.Notes, "turned off in the manifest: "+off)
 	}
 
+	blocked := slices.DeleteFunc(slices.Clone(full.Blocked), func(why string) bool { return why == insights.NoMigrations })
+	if full.Rehearsal == nil && len(blocked) > 0 && p.Unevaluated != report.LevelIgnore {
+		m.Notes = slices.DeleteFunc(m.Notes, func(note string) bool { return slices.Contains(blocked, note) })
+		out = append(out, report.Finding{
+			Rule: RuleMigrationNotChecked, Level: p.Unevaluated, NotChecked: true,
+			Title: strings.Join(blocked, " "),
+		})
+	}
+
 	if r := full.Rehearsal; r != nil {
 		m.Tool = string(r.Tool)
-		m.Pending = len(r.Pending)
+		m.RecordNotes, m.RecordsCompared = r.RecordNotes, r.RecordsCompared > 0
+		if !r.External {
+			m.Pending = len(r.Pending)
+		}
 		m.TotalMS = r.TotalMS
 
-		if r.Failed {
+		if r.Interrupted != "" {
+			m.Interrupted = true
+		} else if r.Declined {
+			out = append(out, report.Finding{
+				Rule: RuleMigrationNotChecked, Level: p.Unevaluated, NotChecked: true,
+				Title:  "Nobody could check the migrations, because one of their statements was not run.",
+				Detail: r.Error,
+				Fix: "This says nothing against the migration. Move the statement out of your migrations, " +
+					"or look at them yourself before you merge.",
+			})
+		} else if r.Broke() {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationFailed, Level: p.MigrationFailed,
-				Title:  "The migrations did not apply to a branch with production's shape in it.",
+				Title:  "The migrations failed on the test copy.",
 				Detail: r.Error,
-				Fix: "A migration that fails on a branch of the golden is one that would have " +
-					"failed in production. The rehearsal names the statement.",
+				Fix:    "Check the failing statement and try the migration again.",
 			})
+			if r.OwnTimeout == "statement_timeout" || r.OwnTimeout == "lock_timeout" {
+				out[len(out)-1].Title = "The migration hit the " + r.OwnTimeout + " it set."
+				out[len(out)-1].Fix = "Reduce the work in this statement or revise the limit in the migration."
+			}
 		}
 
+		if r.Tool == insights.ToolCommand {
+			if !slices.Contains(m.Notes, insights.NoMigrationFiles) {
+				m.Notes = append(m.Notes, insights.NoMigrationFiles)
+			}
+		} else if r.External {
+			m.Notes = append(m.Notes, "The number of pending files was unknown.")
+		}
+		for _, c := range r.Records {
+			f := report.Finding{Where: c.Table, Title: c.Detail, FromPage: true, Level: report.LevelWarn}
+			if c.Table != "" {
+				f.Count = 1
+			}
+			switch c.Kind {
+			case insights.RecordRemoval:
+				f.Rule, f.Fix = RuleRecordRemoval, "Confirm the removal is intended."
+			case insights.RecordRewrite:
+				f.Rule, f.Ask, f.Fix = RuleRecordRewrite, true, "Look at the statement that writes this column, and at the records it picks."
+			case insights.RecordMoving:
+				f.Rule, f.Fix = RuleRecordLoss, "Check whether your change removes these records, or a cleanup that runs by itself."
+			case insights.RecordLoss:
+				f.Rule, f.Level, f.Fix = RuleRecordLoss, p.MigrationFailed, "Keep the original records until you have verified the replacement."
+			}
+			if c.Fix != "" {
+				f.Fix, f.FixLine = c.Fix, c.FixLine
+			}
+			out = append(out, f)
+		}
+		if len(r.RecordsUnread) > 0 && p.Unevaluated != report.LevelIgnore {
+			// The finding says it, and the notes are normal limits.
+			m.RecordNotes = slices.DeleteFunc(slices.Clone(m.RecordNotes), func(n string) bool {
+				return slices.Contains(r.RecordsUnread, n)
+			})
+			out = append(out, report.Finding{
+				Rule: RuleRecordNotChecked, Level: p.Unevaluated, NotChecked: true, FromPage: true,
+				Title:  "Nobody could check whether the migrations lost records.",
+				Detail: strings.Join(r.RecordsUnread, " "),
+				Fix: "Where a line above names a setting, that is the way out. Otherwise run the check again. If " +
+					"this comes back, look for a migration that leaves another database session open. If a " +
+					"table was removed on purpose, say so in the migration.",
+			})
+		}
+		if why := locksUnread(r, p); why != "" && p.Unevaluated != report.LevelIgnore {
+			// The finding says it, and the note calls it a normal limit.
+			m.Notes = slices.DeleteFunc(m.Notes, func(n string) bool {
+				return strings.HasPrefix(n, insights.LocksUnread)
+			})
+			out = append(out, report.Finding{
+				Rule: RuleLockNotChecked, Level: p.Unevaluated, NotChecked: true, FromPage: true,
+				Title:  "Nobody could check how long the migrations held their locks.",
+				Detail: why,
+				Fix: "Run the check again. If this comes back, look for a migration that ends other " +
+					"database sessions, or give the database more CPU time.",
+			})
+		}
+		waits, lint := waitFindings(r.Waits, r.Lint, p)
+		out = append(out, waits...)
 		for _, l := range r.Locks {
 			level := p.LockLevel(l.HeldMS)
 			if level == report.LevelIgnore && !l.Blocking {
@@ -74,46 +169,41 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			m.Locks = append(m.Locks, report.Lock{
 				Table: l.Table, Mode: l.Mode, HeldMS: l.HeldMS, Blocking: l.Blocking,
 			})
-			if level == report.LevelIgnore {
-				continue
+			if level == report.LevelIgnore || r.Waits != nil {
+				continue // the waits say more
 			}
 			detail := fmt.Sprintf(
-				"Sampled every %s, so it was held at least that long and probably longer.",
+				"The time covers every lock on the table together, so the strongest may have been held "+
+					"for less. Sampled every %s, so the time can be too short.",
 				insights.LockSampleInterval)
 			if l.Blocking {
 				detail = "Another session was seen waiting on it. " + detail
 			}
 			out = append(out, report.Finding{
 				Rule: RuleMigrationLock, Level: level, Where: l.Table,
-				Title: fmt.Sprintf("A migration held %s on %s for at least %s.",
-					l.Mode, l.Table, msWord(l.HeldMS)),
+				// The time is of every lock on the table. A table that was written
+				// for two seconds and altered for two milliseconds has the mode of
+				// the second and the time of the first.
+				Title: fmt.Sprintf("A migration held locks on %s for at least %s, the strongest was %s.",
+					l.Table, msWord(l.HeldMS), l.Mode),
 				Detail: detail,
 				Fix: "Split the statement, or take the lock in a transaction that does nothing " +
 					"else, so the window is the statement rather than the migration.",
 			})
 		}
 
-		for _, st := range r.Slowest(5) {
-			if st.MS < 1 && len(st.Rewrote) == 0 {
-				continue
-			}
-			m.Slowest = append(m.Slowest, report.Statement{
-				SQL: st.SQL, MS: st.MS, Rewrote: st.Rewrote,
-			})
-		}
-		if rewrote := r.Rewrote(); len(rewrote) > 0 {
+		lint, rewrote := measured(r, lint, p, m)
+		if len(rewrote) > 0 {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationRewrite, Level: p.MigrationRewrite,
-				Where: strings.Join(rewrote, ", "),
-				Title: fmt.Sprintf("Postgres rewrote %s.", plural(len(rewrote), "table", "tables")),
-				Detail: "A rewrite copies every row under a lock nothing can read through, " +
-					"reported by the database rather than guessed from the statement.",
-				Fix: "On a table this size, do the change in steps that do not rewrite: add, " +
-					"backfill, then swap.",
+				Where:  strings.Join(rewrote, ", "),
+				Title:  fmt.Sprintf("Postgres rewrote %s.", plural(len(rewrote), "table", "tables")),
+				Detail: "Postgres copied every row while holding a lock that blocks reads and writes.",
+				Fix:    "For a type change, add a new column. Fill it in batches, then switch columns.",
 			})
 		}
 
-		for _, l := range r.Lint {
+		for _, l := range lint {
 			// The finding carries the lint rule's own name, not migration_lint,
 			// because "migration_lint" in a comment tells nobody what to change.
 			// Availability rules route to the migration_lint policy key, which
@@ -171,7 +261,59 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 				"times means nothing without knowing it ran 4 times before.",
 		})
 	}
+	m.Skipped = len(full.Skipped)
+	for _, gap := range full.Skipped {
+		fix := "Check this file with the migration tool for its database before merging."
+		if gap.Reason == insights.AlreadyApplied {
+			m.Edited++
+			fix = "Write a new migration instead of changing an old one."
+		}
+		out = append(out, report.Finding{Rule: RuleMigrationNotChecked, Level: report.LevelWarn, NotChecked: true, Count: 1,
+			Title: "A migration was not checked.", Where: migrationPath(gap.Path), Detail: string(gap.Reason),
+			Fix: fix})
+	}
+	// Last so a measured failure still decides the exit.
+	if m.Interrupted {
+		r := full.Rehearsal
+		level := p.Unevaluated
+		if (r.Interrupted == insights.UnconfirmedResource || r.RecordsSkipped) && p.MigrationFailed == report.LevelFail {
+			level = report.LevelFail
+		}
+		gap := InterruptedFinding(r.Interrupted, level)
+		gap.Title, gap.Fix = r.InterruptionAdvice()
+		out = append(out, gap)
+	}
 	return out, m
+}
+
+// InterruptedFinding also translates an older saved failure with a known cause.
+func InterruptedFinding(stop insights.Interruption, level report.Level) report.Finding {
+	cause, fix := stop.Advice()
+	if level != report.LevelFail {
+		level = report.LevelWarn
+	}
+	return report.Finding{Rule: RuleMigrationNotChecked, NotChecked: true, Level: level, Title: cause, Fix: fix}
+}
+
+// locksUnread says why a lock over the project's limit can have gone unseen, and
+// nothing when it cannot. The limit is inclusive for a lock, so it is here too.
+func locksUnread(r *insights.Rehearsal, p report.Policy) string {
+	why := ""
+	if r.LocksUnreadWhy != "" {
+		why = " The first look that failed said: " + sentence(strings.TrimSuffix(r.LocksUnreadWhy, "."))
+	}
+	// Every run has an interval between two looks, so a limit as short as that would
+	// fail them all, and running the check again would not help.
+	wide := r.LocksUnreadMS > float64(insights.WideGap.Milliseconds())
+	switch {
+	case wide && p.LockFailMS > 0 && r.LocksUnreadMS >= p.LockFailMS:
+		return fmt.Sprintf("pg_locks was not read for %s, and the limit for a lock is %s, so a lock "+
+			"over the limit can have gone unseen.", msWord(r.LocksUnreadMS), msWord(p.LockFailMS)) + why
+	case r.LocksCutOff:
+		return fmt.Sprintf("The connection that reads pg_locks was lost before the migrations ended, "+
+			"and for up to %s nobody saw their locks.", msWord(r.LocksUnreadMS)) + why
+	}
+	return ""
 }
 
 // rollingFindings is what running the previous release on the migrated database
@@ -186,6 +328,9 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 		return nil, nil
 	}
 	gap := func(why string) []report.Finding {
+		if r.Trigger != "" {
+			why = "The rehearsal recorded " + r.Trigger + ". " + sentence(strings.TrimSuffix(why, "."))
+		}
 		return []report.Finding{{
 			Rule: RuleRollingUnverified, Level: report.LevelWarn, NotChecked: true, FromPage: true,
 			Title:  "Nobody could check whether the previous release still works on the migrated database.",
@@ -201,7 +346,7 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 		detail := make([]string, 0, len(broken)+1)
 		for i, b := range broken {
 			if i == rollingShown {
-				detail = append(detail, plural(len(broken)-i, "more workflow fails", "more workflows fail")+" too.")
+				detail = append(detail, plural(len(broken)-i, "more task fails", "more tasks fail")+" too.")
 				break
 			}
 			detail = append(detail, strings.TrimSuffix(b, ".")+".")
@@ -214,6 +359,9 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 				}
 				detail = append(detail, sentence(c.Breaks()))
 			}
+		}
+		if r.Trigger != "" {
+			detail = append(detail, "The command ran "+r.Trigger+".")
 		}
 		return []report.Finding{{
 			Rule: RuleRollingBreak, Level: p.RollingCompatibility, Count: len(broken), FromPage: true,
@@ -232,7 +380,10 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 		return gap(r.Reason), nil
 
 	case insights.RollingOff:
-		if full.Rehearsal == nil || len(full.Rehearsal.Pending) == 0 || rollingTurnedOff(full) {
+		if full.Rehearsal == nil || rollingTurnedOff(full) {
+			return nil, nil
+		}
+		if full.Rehearsal.Tool != insights.ToolCommand && len(full.Rehearsal.Pending) == 0 {
 			return nil, nil
 		}
 		return nil, []string{RollingNotNeeded + r.Reason}
@@ -241,12 +392,24 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 		alone, both, rest := r.Unanswered()
 		switch {
 		case len(alone) > 0:
-			return gap("on the migrated database these workflows failed: " + strings.Join(alone, ", ") +
+			return gap("on the migrated database these tasks failed: " + strings.Join(alone, ", ") +
 				". Nobody could see whether they pass without the migrations. " +
 				strings.Join(r.Missing, " ")), nil
 		case r.Verdict == insights.RollingUnverified:
-			return gap("no workflow says anything about the migrations, because the previous " +
+			return gap("no task says anything about the migrations, because the previous " +
 				"release does not pass these without them either: " + strings.Join(both, ", ")), nil
+		case r.VisitorOnly || r.Trigger != "":
+			note := RollingChecked
+			if r.VisitorOnly {
+				note = insights.RollingVisitors
+			}
+			if r.Trigger != "" {
+				note += " The command ran " + r.Trigger + "."
+			}
+			if len(both)+len(rest) > 0 {
+				note += " These tasks gave no answer: " + strings.Join(append(both, rest...), ", ")
+			}
+			return nil, []string{note}
 		case len(both)+len(rest) > 0:
 			return nil, []string{RollingPartly + strings.Join(append(both, rest...), ", ")}
 		}
@@ -258,9 +421,10 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 // rollingShown is how many workflows and schema changes the finding names.
 const rollingShown = 3
 
-// How the two notes about a normal limit open. report.expectedNotes knows them,
+// How the notes about a normal limit open. report.expectedNotes knows them,
 // and the MCP server keeps this part and holds back the rest.
 const (
+	RollingChecked   = "The previous release passed the rolling deploy check."
 	RollingNotNeeded = "the previous release was not run on the migrated database: "
 	RollingPartly    = "the previous release works on the migrated database, and these workflows gave no answer there: "
 )
@@ -302,6 +466,9 @@ func regressionTitle(d insights.Diff) string {
 	if n := len(d.Slower); n > 0 {
 		parts = append(parts, plural(n, "statement is slower", "statements are slower"))
 	}
+	if n := len(d.Heavier); n > 0 {
+		parts = append(parts, plural(n, "statement reads much more each time", "statements read much more each time"))
+	}
 	if n := len(d.Busier); n > 0 {
 		parts = append(parts, plural(n, "statement runs more often", "statements run more often"))
 	}
@@ -315,6 +482,10 @@ func regressionDetail(d insights.Diff) string {
 	var b strings.Builder
 	for _, c := range d.Slower {
 		fmt.Fprintf(&b, "%.1f times slower, %.2fms then and %.2fms now: %s ", c.Factor, c.Before, c.After, c.Text)
+	}
+	for _, c := range d.Heavier {
+		fmt.Fprintf(&b, "This query now reads about %.0f times as much of the database as before, %.0f blocks then and %.0f now: %s ",
+			c.Factor, c.Before, c.After, c.Text)
 	}
 	for _, c := range d.Busier {
 		fmt.Fprintf(&b, "%.0f times more often, %.0f then and %.0f now: %s ", c.Factor, c.Before, c.After, c.Text)
@@ -363,4 +534,10 @@ func sentence(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:] + "."
+}
+
+// Quote control characters even in terminal output. Markdown adds its own code span.
+func migrationPath(p string) string {
+	quoted := strconv.Quote(p)
+	return quoted[1 : len(quoted)-1]
 }

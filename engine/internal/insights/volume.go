@@ -46,6 +46,56 @@ type Extrapolation struct {
 	Sentence string `json:"sentence"`
 }
 
+// sourceRows checks the snapshot even for locks too short to extrapolate.
+// The sampler has no schema names. Two tables with one name prove nothing.
+func (target *Target) sourceRows(r *Rehearsal, profile *volume.Profile) map[string]int64 {
+	if !target.FullSource || len(target.Set.shipped) != 0 || r.values == nil {
+		return nil
+	}
+	before := r.values.was
+	if before == nil || before.busy {
+		return nil
+	}
+	locked := make(map[string]bool)
+	for _, l := range r.Locks {
+		locked[l.Table] = true
+	}
+	rows := make(map[string]int64)
+	seen := make(map[string]bool)
+	for _, t := range before.tables {
+		if !locked[t.name] {
+			continue
+		}
+		if seen[t.name] {
+			delete(rows, t.name)
+			continue
+		}
+		seen[t.name] = true
+		if !t.counted || t.count <= 0 || t.partition {
+			continue
+		}
+		if profile != nil {
+			table, why := profile.FindRelname(t.name)
+			if why != "" || table.Name != t.schema+"."+t.name || table.Rows <= 0 || table.Rows > t.count {
+				continue
+			}
+		}
+		rows[t.name] = t.count
+	}
+	// One count before all the files cannot describe a table that a file
+	// emptied or replaced. Include cascades, even if it was filled again.
+	for _, st := range r.Statements {
+		words := tokens(st.raw)
+		if words.start("TRUNCATE") || words.start("DROP", "TABLE") || words.start("DELETE") ||
+			words.start("MERGE") || words.start("WITH") && words.has("DELETE") {
+			for _, name := range st.FileTables {
+				delete(rows, name)
+			}
+		}
+	}
+	return rows
+}
+
 // Extrapolate states what the rehearsal's lock timings would be at
 // production's row counts.
 //
@@ -69,15 +119,24 @@ func Extrapolate(r *Rehearsal, profile *volume.Profile, reason string) {
 	}
 	r.ProfileCollectedAt = profile.CollectedAt
 	for _, l := range r.Locks {
+		if r.Waits != nil {
+			// The transaction can be much longer than its lock stopped anybody.
+			l.HeldMS = 0
+			for _, w := range r.Waits {
+				if w.Table == l.Table && w.Stops != StopsRows {
+					l.HeldMS = max(l.HeldMS, w.HeldMS)
+				}
+			}
+		}
 		if l.HeldMS <= 0 {
 			continue
 		}
 		table, why := profile.FindRelname(l.Table)
 		if why != "" {
 			r.Missing = append(r.Missing,
-				fmt.Sprintf("the %s held on %s for %s could not be put against production's "+
+				fmt.Sprintf("the locks held on %s for %s could not be put against production's "+
 					"row count, because %s, so it is a lower bound and not a prediction",
-					l.Mode, l.Table, duration(l.HeldMS), why))
+					l.Table, duration(l.HeldMS), why))
 			continue
 		}
 		branch := r.BranchRows[l.Table]
@@ -91,26 +150,26 @@ func Extrapolate(r *Rehearsal, profile *volume.Profile, reason string) {
 			// dividing by an empty table would produce an infinity somebody
 			// would screenshot.
 			e.Sentence = fmt.Sprintf(
-				"This rehearsal held %s on %s for %s, and this branch holds no rows in it, so "+
+				"This migration test held locks on %s for %s, the strongest was %s, and this branch holds no rows in it, so "+
 					"there is no rate to extrapolate from. Production holds %s.",
-				l.Mode, l.Table, duration(l.HeldMS), volume.Rows(table.Rows))
+				l.Table, duration(l.HeldMS), l.Mode, volume.Rows(table.Rows))
 		case table.Rows <= branch:
 			e.Factor = 1
 			e.AtThisRateMS = l.HeldMS
 			e.Sentence = fmt.Sprintf(
-				"This rehearsal held %s on %s for %s over %s. Production holds %s, which is no "+
+				"This migration test held locks on %s for %s over %s, the strongest was %s. Production holds %s, which is no "+
 					"more than this branch, so this timing is a measurement rather than a lower bound.",
-				l.Mode, l.Table, duration(l.HeldMS), volume.Rows(branch), volume.Rows(table.Rows))
+				l.Table, duration(l.HeldMS), volume.Rows(branch), l.Mode, volume.Rows(table.Rows))
 		default:
 			e.Factor = float64(table.Rows) / float64(branch)
 			e.AtThisRateMS = l.HeldMS * e.Factor
 			e.Sentence = fmt.Sprintf(
-				"This rehearsal held %s on %s for %s over %s. Production holds %s in that table, "+
-					"%s times as many. At this rate the lock would be held for roughly %s. That is "+
+				"This migration test held locks on %s for %s over %s, the strongest was %s. Production holds %s in that table, "+
+					"%s times as many. At this rate the locks would be held for roughly %s. That is "+
 					"an extrapolation from one measurement rather than a second measurement, and it "+
 					"assumes the cost grows with the row count, which a table rewrite does and an "+
 					"index build on an already sorted column does not.",
-				l.Mode, l.Table, duration(l.HeldMS), volume.Rows(branch),
+				l.Table, duration(l.HeldMS), volume.Rows(branch), l.Mode,
 				volume.Rows(table.Rows), times(e.Factor), longDuration(e.AtThisRateMS))
 		}
 		r.Extrapolations = append(r.Extrapolations, e)

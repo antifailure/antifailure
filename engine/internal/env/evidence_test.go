@@ -95,8 +95,8 @@ func TestCollectEvidence_SendsOnlyRegularFilesInsideTheArtifactsDirectory(t *tes
 	}
 	require.Equal(t, []string{
 		"Checkout video video/webm",
-		"Checkout trace application/zip",
 		"Checkout screenshot image/png",
+		"Checkout trace application/zip",
 	}, sent)
 
 	joined := strings.Join(notes, "\n")
@@ -121,6 +121,7 @@ func TestCollectEvidence_SendsOnlyRegularFilesInsideTheArtifactsDirectory(t *tes
 // uploads. Each upload is answered by the next scripted reply, and 201 once
 // the script runs out.
 type fakeControlPlane struct {
+	watch   string
 	mu      sync.Mutex
 	script  []func(w http.ResponseWriter)
 	uploads []uploadSeen
@@ -129,8 +130,8 @@ type fakeControlPlane struct {
 }
 
 type uploadSeen struct {
-	path, kind, workflow, digest string
-	body                         []byte
+	path, kind, workflow, digest, verdict string
+	body                                  []byte
 }
 
 func newFakeControlPlane(t *testing.T) *fakeControlPlane {
@@ -160,20 +161,23 @@ func newFakeControlPlane(t *testing.T) *fakeControlPlane {
 			f.uploads = append(f.uploads, uploadSeen{
 				path: r.URL.Path, kind: r.Header.Get("x-artifact-kind"),
 				workflow: r.Header.Get("x-artifact-workflow"), digest: r.Header.Get("x-artifact-sha256"),
-				body: body,
+				verdict: r.Header.Get("x-artifact-verdict"), body: body,
 			})
 			if len(f.script) > 0 {
+				// A nil reply is a place where the file is stored.
 				next := f.script[0]
 				f.script = f.script[1:]
-				next(w)
-				return
+				if next != nil {
+					next(w)
+					return
+				}
 			}
 			sum := sha256.Sum256(body)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": "0b8f4a7e-9d2c-4b1a-8e3f-" + hex.EncodeToString(sum[:6]), "kind": r.Header.Get("x-artifact-kind"),
 				"size_bytes": len(body), "sha256": hex.EncodeToString(sum[:]),
-				"expires_at": "2026-11-23T00:00:00Z", "created": true,
+				"expires_at": "2026-11-23T00:00:00Z", "created": true, "watch": f.watch,
 			})
 			return
 		}

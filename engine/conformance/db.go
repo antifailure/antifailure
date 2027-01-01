@@ -28,7 +28,7 @@
 // removed.
 //
 // This paragraph used to say the database half was not done, which was true
-// for long enough that STATUS.md carried it. What made it worth closing is
+// for a long time. What made it worth closing is
 // what the closing found: two behaviours were asserting something other than
 // what they claimed, and neither could have been noticed by a run that stayed
 // green.
@@ -520,9 +520,14 @@ func randomRulesHash(t *testing.T) string {
 
 // spec builds a refresh specification whose callbacks record what happened.
 func (h *harness) spec() provider.GoldenSpec {
+	// A provider on an existing server can only copy its own major.
+	version := 17
+	if versions := h.p.Capabilities().SupportedVersions; len(versions) == 1 {
+		version = versions[0]
+	}
 	return provider.GoldenSpec{
 		SourceURL: secrets.New("postgres://conformance@source/db"),
-		Version:   17,
+		Version:   version,
 		RulesHash: h.rulesHash(),
 		// Distinct per refresh for the same reason the rules hash is: this
 		// suite runs against shared daemons and shared accounts, so a fixed
@@ -587,9 +592,44 @@ func (h *harness) refresh(ctx context.Context) provider.GoldenVersion {
 	return gv
 }
 
+// branches are those on the server, and others the ones that this suite did not make.
+func (h *harness) branches(ctx context.Context) (all, others []string) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	items, err := h.p.Inventory(ctx)
+	if err != nil {
+		return nil, nil
+	}
+	for _, r := range items {
+		if r.EnvID == "" {
+			continue
+		}
+		all = append(all, r.ID)
+		if !h.created.matches(r.ID) && !h.created.matches(r.EnvID) {
+			others = append(others, r.ID)
+		}
+	}
+	return all, others
+}
+
 func (h *harness) branch(ctx context.Context, version, env string) provider.Branch {
 	h.t.Helper()
 	b, err := h.p.Branch(ctx, version, env)
+	// The limit covers the whole server, where other packages have branches too. As long
+	// as one of them is there, the refusal is right, and the behavior's own time limit
+	// ends the wait. A provider that refuses with nobody there refuses too early.
+	alone := time.Now()
+	for errors.Is(err, aferrors.Coded(aferrors.AFDB006)) && ctx.Err() == nil && time.Since(alone) < 20*time.Second {
+		if _, others := h.branches(ctx); len(others) > 0 {
+			alone = time.Now()
+		}
+		time.Sleep(250 * time.Millisecond)
+		b, err = h.p.Branch(ctx, version, env)
+	}
+	if errors.Is(err, aferrors.Coded(aferrors.AFDB006)) {
+		all, others := h.branches(context.WithoutCancel(ctx))
+		h.t.Fatalf("Branch(%s, %s): %v There are %v, of which %v are not from this suite", version, env, err, all, others)
+	}
 	if err != nil {
 		h.t.Fatalf("Branch(%s, %s): %v", version, env, err)
 	}
@@ -780,6 +820,43 @@ func (h *harness) branchIsIdempotent(ctx context.Context) {
 		h.t.Fatalf("branching twice for one environment produced two resources, %q and %q; "+
 			"a retry after a timeout would orphan one", first.ProviderRef, second.ProviderRef)
 	}
+	saysWhatItMade(ctx, h.t, h.p, first)
+	if second.New {
+		h.t.Fatalf("the second Branch says that it made %q, which was there already; "+
+			"af would then delete a database that another checkout made", second.ProviderRef)
+	}
+}
+
+// saysWhatItMade holds a provider to what af down asks before it deletes a database: that
+// Branch said it made this one, and that the list has the time it was made. One that
+// keeps the owner on the database is asked for that instead of the time.
+func saysWhatItMade(ctx context.Context, t *testing.T, p interface {
+	Inventory(context.Context) ([]provider.Resource, error)
+}, made provider.Branch) {
+	t.Helper()
+	if !made.New {
+		t.Fatalf("Branch made %q and does not say so in New, so af down would leave it running", made.ProviderRef)
+	}
+	switch p.(type) {
+	case provider.BranchInspector,
+		interface {
+			CheckOwner(context.Context, string) error
+		},
+		interface {
+			CheckBranch(context.Context, string) (bool, error)
+		}:
+		return
+	}
+	held, err := p.Inventory(ctx)
+	if err != nil {
+		t.Fatalf("Inventory: %v", err)
+	}
+	for _, r := range held {
+		if r.ID == made.ProviderRef && (made.CreatedAt.IsZero() || r.CreatedAt.Sub(made.CreatedAt).Abs() >= time.Second) {
+			t.Fatalf("Branch says that it made %q at %s and Inventory says %s, so af down could not tell "+
+				"that it is the same one and would leave it running", r.ID, made.CreatedAt, r.CreatedAt)
+		}
+	}
 }
 
 func (h *harness) branchRefusesUnverified(ctx context.Context) {
@@ -893,6 +970,7 @@ func (h *harness) destroyRemovesTheBranch(ctx context.Context) {
 	if err != nil {
 		h.t.Fatalf("Branch: %v", err)
 	}
+	h.findsByReference(ctx, b)
 	if err := h.p.Destroy(ctx, b); err != nil {
 		h.t.Fatalf("Destroy: %v", err)
 	}
@@ -905,6 +983,26 @@ func (h *harness) destroyRemovesTheBranch(ctx context.Context) {
 			h.t.Fatalf("the destroyed branch %s still appears in the inventory, "+
 				"so the leak detector would report it forever", r.ID)
 		}
+	}
+}
+
+// findsByReference holds a provider that can look for one database to what every removal
+// relies on: it knows the one it just made, and does not know one that it never made.
+func (h *harness) findsByReference(ctx context.Context, b provider.Branch) {
+	finder, ok := h.p.(provider.BranchFinder)
+	if !ok {
+		return
+	}
+	got, err := finder.BranchByRef(ctx, b, "")
+	if errors.Is(err, provider.ErrUnsupported) {
+		return
+	}
+	if err != nil || !got.There || got.Renamed || got.Main {
+		h.t.Fatalf("BranchByRef(%s) = %+v, %v for the branch that was just made, so nothing could remove it", b.ProviderRef, got, err)
+	}
+	none := provider.Branch{EnvID: b.EnvID + "none", ProviderRef: "none" + b.ProviderRef}
+	if got, err = finder.BranchByRef(ctx, none, ""); err != nil || got.There {
+		h.t.Fatalf("BranchByRef(%s) = %+v, %v for a branch that nobody made, so what is gone would count as there", none.ProviderRef, got, err)
 	}
 }
 

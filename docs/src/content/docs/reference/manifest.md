@@ -52,10 +52,13 @@ what it deliberately does not cover.
 | `name` | string | Required. |
 | `kind` | string | `web`, `worker`, or `cron`. A `web` service gets a URL. |
 | `path` | string | Directory, for a monorepo. |
-| `command` | string | How to start it. |
+| `command` | string | Run this line with `/bin/sh -c` in place of the image's start command. |
+| `args` | list | Keep the image's entrypoint and replace its default arguments. For example, `args: [start-single-node]`. Each item is one word. There is no shell, so `$PORT` stays as written. Use either `args` or `command`. |
 | `port` | int | What it listens on. `PORT` is set for you. |
-| `health_path` | string | Readiness check, default `/`. On a `kind: cron` service with no `command` it is the route the schedule calls. |
+| `health_path` | string | Readiness check, default `/`. On a `kind: cron` service with no `command` or `args` it is the route the schedule calls. |
+| `optional` | boolean | Default `false`. With `true`, `af up` tries to start the service and keeps going if it fails. `af status` gives the reason. Checks list what did not start. The first web service must start. A required service also needs the services it names in `depends_on` or uses as hosts in its environment settings. |
 | `health_timeout` | duration | Default `180s`. |
+| `create_if_empty` | string | Creates tables before `migrate` on a database with no user tables. Requires `migrate` and a database. |
 | `migrate` | string | Runs to completion before the service starts, with an elevated connection. See below. |
 | `schedule` | cron | For `kind: cron`. |
 | `method` | string | For a `kind: cron` service that calls a path: `GET`, the default, or `POST`. See [scheduled routes](/docs/guides/webhooks#scheduled-routes). |
@@ -64,6 +67,35 @@ what it deliberately does not cover.
 | `env` | list | Variables this service needs, by name. |
 | `resources` | block | `cpu` and `memory`, the size one instance is given. Each is the request and the limit on both runtimes. See below. |
 | `build` | block | See below. |
+
+`af init` marks a port it guessed with a comment. On Docker, if the service
+doesn't answer, `af up` checks which ports it listens on. If it finds one
+clear choice on all addresses, it tries that port for this run. It keeps
+the same URL and leaves `PORT` alone. To keep the change, edit `port` and
+remove the comment. If the service listens only on `localhost`, set it to
+listen on `0.0.0.0`. A port without that comment is yours. If the service
+listens somewhere else, `af up` stops and names the port it found.
+
+### Create tables on the first start
+
+Some projects need a starting schema before their first migration can alter a table.
+When the project gives one clear command, `af init` can write both steps.
+
+```yaml
+services:
+  - name: web
+    kind: web
+    port: 8000
+    create_if_empty: python manage.py database create_tables
+    migrate: python manage.py db upgrade
+```
+
+Before each migration, Antifailure checks the Postgres catalog on the app copy.
+One user table in any schema, even a table with no rows, skips creation.
+If the check fails or another copy of the setup command holds the lock,
+the service stops. Both commands run in the service image with the migration
+connection. A failed create step stops the migration. Keep the create command
+out of the normal startup script so it runs only through this check.
 
 ### What a service is given
 
@@ -104,7 +136,7 @@ accounts, or does anything else that would be dangerous against production, can
 refuse to run when it is absent.
 
 ```
-AF-RUN-042 Service web depends on cache, which the manifest does not declare.
+AF-RUN-042 Service web depends on cache, but antifailure.yaml has no service with that name.
 AF-RUN-041 The services depend on each other in a cycle: web -> worker -> web
 ```
 
@@ -229,6 +261,8 @@ report exactly what a correct one reports.
 
 ```yaml
     env:
+      - name: ROOT_URL
+        public_url: true
       - name: STRIPE_SECRET_KEY
         sandbox: true
       - name: LOG_LEVEL
@@ -239,7 +273,22 @@ report exactly what a correct one reports.
         scope: service
 ```
 
-A name, never a secret. `sandbox: true` marks a variable that must hold a
+Choose one of `value`, `from` or `public_url: true`. With none of these,
+the engine looks up a secret by the variable's own name. An explicit
+`value: ""` sets the variable to an empty string and skips the secret lookup.
+
+Use `public_url: true` for a web service that needs its own address at startup.
+After the runtime publishes the service, `ROOT_URL` in this example gets the
+address a person opens, such as `http://127.0.0.1:42103`, without a trailing
+slash. On Kubernetes this requires an ingress domain. Each service gets its
+own address. This setting cannot be scoped or used for a sandbox credential.
+
+`af init` recognizes local and example addresses in Compose and example
+environment files. It leaves real public hosts alone. When a published image
+matches the project and port, the build keeps its Compose dependencies and
+plain settings. Check the service and port if setup reports a mismatch.
+
+`sandbox: true` marks a variable that must hold a
 sandbox credential and never a live one, which is checked before anything
 starts. `from` is the name the value is stored under when that differs from the
 name the service reads: the value above is looked up as `PROD_DATABASE_URL` and
@@ -310,6 +359,7 @@ manifest with only checks brings no environment up.
 | `args` | list | Its arguments, one per entry, passed as written. |
 | `cwd` | string | Where it runs, relative to the manifest, without a `..` segment. |
 | `service` | string | A web or worker service whose container runs the command. Local Docker runtime only. |
+| `image` | string | A container image, such as `python:3.13`, that the command runs in. Not together with `service` or `env`. See below. |
 | `timeout` | string | Above zero and at most `2h`. Default `10m`. A check that runs past it is `fail`. |
 | `expect_exit` | integer | The status that counts as a pass. Default `0`. |
 | `inputs` | list | Globs, relative to the manifest, of the files the result depends on. Declaring them makes the result cacheable. A glob that matches nothing blocks the check. |
@@ -327,8 +377,27 @@ none of the engine's credentials, and a check that names a credential in `env`
 is blocked. That is not a sandbox. These programs run as the same user as the
 engine, on the same machine, so on Linux they can read the engine's own
 environment through `/proc`, and on any system they can read the user's files.
-A check that sets `service` runs inside that service's container instead. A
-pull request from an untrusted fork must not run host checks or terminal
+A check that sets `service` runs inside that service's container instead.
+
+A check that sets `image` runs in its own container. It gets a copy of the files
+git tracks. Outside CI it also gets new files that git does not ignore. The
+copy leaves out `.git`, `.antifailure`, `.env` files and local credentials such
+as `.npmrc`. Keep secrets out of source files and the image itself.
+
+Package setup can reach the public npm, Yarn, Python and Go registries. For
+example, a check with `command: go` and `image: golang:1.25` downloads the
+modules in a project with a `go.sum` file unless it uses vendored packages.
+Tests then run under your egress rules. They have no Docker socket and get
+`DATABASE_URL` from the local copy of the database. The check runs afresh even
+when its `inputs` match a previous run.
+
+This needs a running local Docker environment with an isolated bridge and a
+service that uses the local database address Antifailure supplied. If only a
+remote branch or a service override is available, the check is blocked.
+`af init` writes `image` for web projects with a Node lockfile or declared pytest
+dependencies.
+
+A pull request from an untrusted fork must not run host checks or terminal
 workflows while secrets are present: `fork_policy: label`, the default, holds
 every fork pull request until a maintainer reads it and adds the label, and the
 policy is read from the base branch, not from the pull request.
@@ -362,7 +431,7 @@ report carries instead of video.
 
 | Key | Notes |
 | --- | --- |
-| `provider` | `docker` (default), `neon`, `supabase`, `dblab`, `pgurl`, `xata`, `aurora`, `cloudsql`, `azurepg`, or `rds`. The last four require the enterprise cloud provider entitlement; a community build names them and refuses them. For `xata`, `project` is `<organization>/<project>`. |
+| `provider` | `docker` (default), `neon`, `supabase`, `dblab`, `pgurl`, `xata`, `aurora`, `cloudsql`, `azurepg`, `rds`, or `none`. `aurora`, `cloudsql`, `azurepg` and `rds` require the enterprise cloud provider entitlement; a community build names them and refuses them. `none` is for an app without a Postgres database, such as one that keeps its data in SQLite: no database is started, and the database checks don't run. For `xata`, `project` is `<organization>/<project>`. |
 | `version` | Postgres major, 14 through 18, default 17. Match it to production: a golden on a different major is an environment running a Postgres your application does not. |
 | `url_env` | The variable services receive the connection string in. |
 | `source_url_env` | Names the variable holding production's read only URL. |
@@ -678,10 +747,13 @@ refused at the line rather than treated as the weakest one.
 | `coverage` | `level: warn`, no `min_ratio` | How the route coverage report counts against the check. It only ever raises a finding when `min_ratio` is set and the share of routes the run exercised is below it. Without `min_ratio` the report is shown and nothing fails. |
 | `check_failed` | `fail` | A check exited with a status other than its `expect_exit`. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. |
 | `unevaluated` | `fail` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
-| `review` | `warn` | The static code reviewer flagged a correctness defect in the change's added lines. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
+| `must_happen` | `warn` | An invariant with `must_happen` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
+| `invariant_healed` | `warn` | An invariant was broken for a while during the workflows and held again after them. One with `always` fails instead, whatever this says. |
+| `review` | `warn` | The static code reviewer flagged a correctness defect in the lines the change adds and removes. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
 | `chaos_failure` | `fail` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own `invariants` held before the fault and does not hold after the recovery. |
 | `chaos_unverified` | `warn` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, `amcheck` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
 | `ui` | `fail` | A defect in the interface on a page the change reaches. One on a page it does not reach is a warning at most, and so is anything smaller than a defect. |
+| `service_crash` | `fail` | A service ended by itself, ran out of memory or logged a crash while the environment was in use. One the base branch has as well is a warning at most. See [Crashes](/docs/concepts/crashes). |
 
 See [verdicts](/docs/concepts/verdicts) for what each level does to the run
 and to the exit code.
@@ -978,11 +1050,11 @@ without being classified, so this list cannot go quietly out of date.
 ## When the manifest is wrong
 
 ```
-AF-MAN-001 No antifailure.yaml was found in /path or any parent directory.
+AF-MAN-001 No antifailure.yaml was found in /path or any parent folder.
 AF-MAN-002 The manifest at ./antifailure.yaml is not valid: services[0].port
 must be between 1 and 65535
-AF-MAN-003 The manifest declares schema version 2, which this build does not
-understand.
+AF-MAN-003 The antifailure.yaml at ./antifailure.yaml uses schema version 2,
+which this version of Antifailure does not understand.
 AF-MAN-005 The manifest is larger than the 1.0 MiB limit.
 AF-MAN-006 The path ../secrets in the manifest resolves outside the repository.
 ```

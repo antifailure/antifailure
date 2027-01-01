@@ -76,8 +76,10 @@ type setupDeps struct {
 	maskPlan func(ctx context.Context) ([]maskingUndecided, error)
 	golden   func(ctx context.Context) (*goldenSummary, error)
 	up       func(ctx context.Context) (*upSummary, error)
-	test     func(ctx context.Context) (*env.TestReport, error)
-	down     func(ctx context.Context) error
+	// status is what af status answers about the branch being set up.
+	status func(ctx context.Context) (*env.Result, error)
+	test   func(ctx context.Context) (*env.TestReport, error)
+	down   func(ctx context.Context) error
 	// prompt reads one visible line; promptHidden reads one line without echo.
 	prompt       func(label string) (string, error)
 	promptHidden func(label string) (string, error)
@@ -99,10 +101,19 @@ type goldenSummary struct {
 
 // upSummary is what an up reports.
 type upSummary struct {
+	Untested []string
 	EnvID    string
 	URL      string
 	Services int
 	Personas int
+}
+
+func summarizeUp(res *env.Result, m *schema.Manifest) *upSummary {
+	missing := env.UntestedServices(res.Services)
+	return &upSummary{
+		Untested: append(untestedProviders(m), missing...), EnvID: res.EnvID, URL: res.URL,
+		Services: len(res.Services) - len(missing), Personas: res.Personas,
+	}
 }
 
 // setupBrowserError is the runner install's refusal when chromium is installed
@@ -157,7 +168,10 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 		},
 		randomSecret: secrets.RandomSecret,
 		writeGenerated: func(root, name, value string) error {
-			return secrets.WriteGenerated(root, name, value)
+			if e.Redactor != nil {
+				e.Redactor.Register(value)
+			}
+			return warnOfLeftLock(e, secrets.WriteGenerated(root, name, value))
 		},
 		maskInit: func(ctx context.Context) (*maskingWritten, error) {
 			return writeMaskingRules(ctx, e, branch, false)
@@ -193,7 +207,7 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 			return &goldenSummary{Version: res.Version, Rows: int(res.Rows), Tables: res.Tables, Duration: res.Duration}, nil
 		},
 		up: func(ctx context.Context) (*upSummary, error) {
-			o, err := orch()
+			o, m, err := orchestratorWithManifest(e, branch)
 			if err != nil {
 				return nil, err
 			}
@@ -201,7 +215,14 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 			if err != nil {
 				return nil, err
 			}
-			return &upSummary{EnvID: res.EnvID, URL: res.URL, Services: len(res.Services), Personas: res.Personas}, nil
+			return summarizeUp(res, m), nil
+		},
+		status: func(ctx context.Context) (*env.Result, error) {
+			o, err := orch()
+			if err != nil {
+				return nil, err
+			}
+			return o.Status(ctx)
 		},
 		test: func(ctx context.Context) (*env.TestReport, error) {
 			o, err := orch()
@@ -349,7 +370,7 @@ func (r *setupRun) manifest(ctx context.Context) (setupOutcome, error) {
 		return setupOutcome{
 			state:  stepNeeds,
 			detail: s.detail,
-			needs:  []string{"the manifest: " + s.detail + ". Fix it with af explain, then run af setup again"},
+			needs:  []string{"antifailure.yaml: " + s.detail + ". Run af explain to see what to fix, then run af setup again"},
 		}, nil
 	}
 	d := setupDraft{
@@ -392,19 +413,22 @@ func draftFacts(out *initOutcome) []string {
 	}
 	blocked := 0
 	if out.Res != nil && out.Res.Draft != nil {
+		if !out.Res.Draft.HasPostgres() {
+			lines = append(lines, sqliteNote)
+		}
 		for _, rule := range out.Res.Draft.Egress.Rules {
 			if rule.Mode == schema.ModeBlock {
 				blocked++
 			}
 		}
 	}
-	lines = append(lines, fmt.Sprintf("egress: %s, %d blocked",
+	lines = append(lines, fmt.Sprintf("outside calls: %s, %d blocked",
 		plural(out.Report.EgressRules, "rule", "rules"), blocked))
 	counts := map[string]int{}
 	for _, d := range out.Report.Env {
 		counts[d.Class]++
 	}
-	lines = append(lines, fmt.Sprintf("variables: %d made for you, %d supplied by the environment, %d left unset",
+	lines = append(lines, fmt.Sprintf("variables: %d made for you, %d supplied by the app copy, %d left unset",
 		counts[detect.EnvClassGenerated], counts[detect.EnvClassProvided],
 		counts[detect.EnvClassUnset]+counts[detect.EnvClassUnknown]))
 	return lines
@@ -415,13 +439,13 @@ func draftFacts(out *initOutcome) []string {
 func (r *setupRun) database(ctx context.Context) (setupOutcome, error) {
 	m := r.loadManifest()
 	if m == nil {
-		return setupOutcome{}, errors.New("setup: antifailure.yaml could not be read after the manifest step")
+		return setupOutcome{}, errors.New("setup: antifailure.yaml could not be read after it was written")
 	}
-	if m.Database == nil {
-		return setupOutcome{state: stepDone, detail: "no database block, so no source is needed"}, nil
+	if !m.HasPostgres() {
+		return setupOutcome{state: stepSkipped, detail: "no Postgres database to copy"}, nil
 	}
 	if name := m.Database.SourceURLEnv; name != "" {
-		return r.sourceValue(ctx, name, stepDone, "source "+name+" is named in the manifest")
+		return r.sourceValue(ctx, name, stepDone, "source "+name+" is named in antifailure.yaml")
 	}
 	copyIt, err := r.askSourceCopy()
 	if err != nil {
@@ -430,7 +454,7 @@ func (r *setupRun) database(ctx context.Context) (setupOutcome, error) {
 	if !copyIt {
 		return setupOutcome{
 			state:  stepSkipped,
-			detail: "database.source = no, so environments start from the schema alone",
+			detail: "database.source = no, so app copies start from the schema alone",
 		}, nil
 	}
 	name, err := r.askSourceVariable()
@@ -455,7 +479,7 @@ func (r *setupRun) askSourceCopy() (bool, error) {
 	if !r.deps.interactive {
 		return false, nil
 	}
-	ans, err := r.deps.prompt("Copy a masked copy of your real database into every environment? [no]")
+	ans, err := r.deps.prompt("Copy your real database, with personal details replaced, into every app copy? [no]")
 	if err != nil {
 		return false, err
 	}
@@ -517,7 +541,7 @@ func (r *setupRun) sourceValue(ctx context.Context, name, state, detail string) 
 		return setupOutcome{state: stepNeeds, detail: detail, needs: []string{need}}, nil
 	}
 	r.overlay[name] = strings.TrimSpace(value)
-	return setupOutcome{state: state, detail: detail + "; the value was given at the prompt and is kept in memory only"}, nil
+	return setupOutcome{state: state, detail: detail + ". You typed the value, and it is kept in memory only"}, nil
 }
 
 // values makes every value the application needs that can be made, and asks
@@ -558,7 +582,8 @@ func (r *setupRun) values(ctx context.Context) (setupOutcome, error) {
 			notes = append(notes, m.Name+" made for you")
 			made++
 		case kindDatabase:
-			need, err := r.askHidden(m.Name, "the database provider's API key", providerKeyDocs(m.Name), "")
+			docs := aferrors.Lookup(aferrors.AFSEC001).DocsURL()
+			need, err := r.askHidden(m.Name, "the database provider's API key", docs, "")
 			if err != nil {
 				return setupOutcome{}, err
 			}
@@ -646,17 +671,11 @@ func sandboxProblem(name, value string) string {
 	return ""
 }
 
-// providerKeyDocs is where a provider's key is made, from the catalog entry the
-// AF-SEC-001 error carries.
-func providerKeyDocs(name string) string {
-	return aferrors.Coded(aferrors.AFSEC001, "names", name).DocsURL()
-}
-
 // masking writes masking.yaml when it is not there, then answers every column
 // the plan refuses. Nothing is decided for a column by default.
 func (r *setupRun) masking(ctx context.Context) (setupOutcome, error) {
 	m := r.loadManifest()
-	if m == nil || m.Database == nil || m.Database.SourceURLEnv == "" {
+	if !m.HasPostgres() || m.Database.SourceURLEnv == "" {
 		return setupOutcome{state: stepSkipped, detail: "no source is named, so there is no schema to write rules from"}, nil
 	}
 	out := setupOutcome{state: stepOK}
@@ -814,8 +833,11 @@ func mergeUndecided(open, more []maskingUndecided) []maskingUndecided {
 // source means there is nothing to copy, so af up builds the first golden itself.
 func (r *setupRun) golden(ctx context.Context) (setupOutcome, error) {
 	m := r.loadManifest()
-	if m == nil || m.Database == nil || m.Database.SourceURLEnv == "" {
-		return setupOutcome{state: stepSkipped, detail: "no source is named, so af up makes the first golden from the schema"}, nil
+	if m != nil && !m.HasPostgres() {
+		return setupOutcome{state: stepSkipped, detail: "no database to copy"}, nil
+	}
+	if m == nil || m.Database.SourceURLEnv == "" {
+		return setupOutcome{state: stepSkipped, detail: "no source is named, so af up makes the first database copy from the schema"}, nil
 	}
 	if s := r.stage("a golden"); s.state == StageDone {
 		return setupOutcome{state: stepDone, detail: s.detail}, nil
@@ -829,10 +851,20 @@ func (r *setupRun) golden(ctx context.Context) (setupOutcome, error) {
 		g.Version, g.Rows, g.Tables, g.Duration.Round(time.Second))}, nil
 }
 
-// environment brings the environment up unless it is already running.
+// environment brings the environment up unless every service already runs.
+//
+// It asks what af status asks, about the branch being set up. The observation
+// made before the first step is about the checked out branch and is minutes old
+// by now. When there is no answer it brings the environment up, which is safe to
+// repeat.
 func (r *setupRun) environment(ctx context.Context) (setupOutcome, error) {
-	if s := r.stage("an environment"); s.state == StageDone {
-		return setupOutcome{state: stepDone, detail: s.detail}, nil
+	if m := r.loadManifest(); m != nil {
+		if res, err := r.deps.status(ctx); err == nil {
+			if detail, up := servicesUp(m, res); up {
+				r.alreadyUp = detail
+				return setupOutcome{state: stepDone, detail: detail}, nil
+			}
+		}
 	}
 	up, err := r.deps.up(ctx)
 	if err != nil {
@@ -866,7 +898,7 @@ func (r *setupRun) workflows(ctx context.Context) (setupOutcome, error) {
 		return setupOutcome{state: stepFailed, detail: counts}, nil
 	case report.NothingVerified():
 		r.exit = aferrors.ExitCodeOf(nothingVerified(report))
-		return setupOutcome{state: stepFailed, detail: counts + "; nothing was verified"}, nil
+		return setupOutcome{state: stepFailed, detail: counts + ". Nothing was verified"}, nil
 	}
 	return setupOutcome{state: stepOK, detail: counts}, nil
 }
@@ -983,7 +1015,7 @@ func validEnvName(name string) bool {
 // the new bytes replace the old atomically; a file that does not parse is left
 // alone.
 func setManifestScalar(path string, keys []string, value string) error {
-	body, err := os.ReadFile(path) //nolint:gosec // the manifest is the repository this run was pointed at
+	body, err := readPlain(filepath.Dir(path), path)
 	if err != nil {
 		return fmt.Errorf("setup: read %s: %w", path, err)
 	}
@@ -1036,7 +1068,7 @@ func setManifestScalar(path string, keys []string, value string) error {
 	if err != nil {
 		return fmt.Errorf("setup: stat %s: %w", path, err)
 	}
-	return writeAtomic(path, []byte(buf.String()), info.Mode().Perm())
+	return writePlain(root, path, []byte(buf.String()), info.Mode().Perm(), 0o755)
 }
 
 // mappingChild returns the value node under key in a mapping node, or nil.

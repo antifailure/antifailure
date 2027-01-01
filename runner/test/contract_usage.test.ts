@@ -111,27 +111,30 @@ class FakePage implements Page {
 // neither visited nor requests, which the golden pins.
 class FakeSession {
   readonly #text: string;
+  #opened = false;
   readonly #url: string;
   readonly #requests: { method: string; path: string }[];
   // The requests appear when the page loads, as they do in a real session, so
   // nothing the workflow did before it navigated is mistaken for its own.
   #navigated = false;
   constructor(text: string, workflow: string) {
-    this.#text = text;
+    this.#text = text === 'Already there.' ? text : workflow === 'sign in' ? 'Welcome home' : 'Recording replayed';
     this.#url = workflow === 'replay the cassette' ? '' : 'http://127.0.0.1:1/';
     this.#requests = workflow === 'sign in'
       ? [{ method: 'GET', path: '/dashboard' }, { method: 'POST', path: '/api/orders' }]
       : [];
   }
   page(): Page {
-    return new FakePage(this.#url, () => {
+    const page = new FakePage(this.#url, () => {
       this.#navigated = true;
     });
+    page.click = async () => { this.#opened = true; };
+    return page;
   }
   async snapshot(): Promise<Snapshot> {
     return {
-      url: this.#url, title: 'The page', fields: [], controls: [],
-      submits: [], unnamed: 0, text: this.#text,
+      url: this.#url, title: 'The page', fields: [], controls: ['Next'],
+      submits: [], unnamed: 0, text: this.#opened || this.#text === 'Already there.' ? this.#text : 'Sign in to continue.',
     };
   }
   reached(): { method: string; path: string }[] {
@@ -162,12 +165,19 @@ test('run() reports per workflow usage across attempts, and none when there are 
       // and is retried. The call still happened and its usage is charged.
       { text: '{"action":"stuck","why":"nothing on this page moves the workflow forward"}',
         usage: { inputTokens: 100, outputTokens: 50 }, from: 'provider' },
-      // Attempt two: done, so the workflow passes after one retry.
-      { text: '{"action":"done","why":"signed in"}', usage: { inputTokens: 100, outputTokens: 50 }, from: 'provider' },
+      // It is then asked what the page it stopped on shows, and cannot tell.
+      { text: '{"answers":[{"n":1,"answer":"cannot tell"}]}', usage: { inputTokens: 100, outputTokens: 50 }, from: 'provider' },
+      // Attempt two: click, and the page shows it, so the workflow passes after
+      // one retry.
+      { text: '{"action":"click","target":"Next","why":"signed in"}', usage: { inputTokens: 100, outputTokens: 50 }, from: 'provider' },
+      { text: '{"answers":[{"n":1,"answer":"met","quotes":["Welcome home"]}]}', usage: { inputTokens: 100, outputTokens: 50 }, from: 'provider' },
+      { text: 'VERDICT: true', usage: { inputTokens: 100, outputTokens: 50 }, from: 'provider' },
       // A cassette answer: it cost what an old recording said it cost, which
       // is nothing, and it is still a call. usage is absent on purpose: an
       // unreported call.
-      { text: '{"action":"done","why":"replayed"}', from: 'cassette' },
+      { text: '{"action":"click","target":"Next","why":"replayed"}', from: 'cassette' },
+      { text: '{"answers":[{"n":1,"answer":"met","quotes":["Recording replayed"]}]}', from: 'cassette' },
+      { text: 'VERDICT: true', from: 'cassette' },
     ];
     const complete = async (): Promise<string | Completion> => {
       calls += 1;
@@ -178,8 +188,8 @@ test('run() reports per workflow usage across attempts, and none when there are 
       baseURL: 'http://127.0.0.1:1',
       artifacts,
       workflows: [
-        { name: 'sign in', description: 'Sign in and see the welcome.', expect: ['Welcome.'] },
-        { name: 'replay the cassette', description: 'Replay recorded answers.', expect: ['Replayed.'] },
+        { name: 'sign in', description: 'Sign in and see the welcome.', expect: ['Welcome home'] },
+        { name: 'replay the cassette', description: 'Replay recorded answers.', expect: ['Recording replayed.'] },
       ],
       personas: [],
       model: { provider: 'anthropic', apiKey: 'not-a-real-key', model: 'test' },
@@ -196,7 +206,7 @@ test('run() reports per workflow usage across attempts, and none when there are 
       baseURL: 'http://127.0.0.1:1',
       artifacts,
       workflows: [
-        { name: 'quiet', description: 'No model at all.', expect: ['Already there.'] },
+        { name: 'quiet', description: 'No model at all.', expect: ['"Already there."'] },
       ],
       personas: [],
       attempts: 2,
@@ -229,11 +239,11 @@ test('run() reports per workflow usage across attempts, and none when there are 
     assert.equal(results.length, 2);
     assert.equal(results[0]!.workflow, 'sign in');
     assert.deepEqual(results[0]!.usage, {
-      inputTokens: 200, outputTokens: 100, calls: 2, unreportedCalls: 0, source: 'provider',
+      inputTokens: 500, outputTokens: 250, calls: 5, unreportedCalls: 0, source: 'provider',
     });
     assert.equal(results[1]!.workflow, 'replay the cassette');
     assert.deepEqual(results[1]!.usage, {
-      inputTokens: 0, outputTokens: 0, calls: 1, unreportedCalls: 1, source: 'cassette',
+      inputTokens: 0, outputTokens: 0, calls: 3, unreportedCalls: 3, source: 'cassette',
     });
     assert.equal(quietResults.length, 1);
     assert.equal(quietResults[0]!.workflow, 'quiet');
@@ -241,7 +251,7 @@ test('run() reports per workflow usage across attempts, and none when there are 
     assert.equal(Object.hasOwn(quietResults[0]!, 'usage'), false, 'no model calls means no usage field');
     assert.ok(totalUsage);
     assert.deepEqual(totalUsage, {
-      inputTokens: 200, outputTokens: 100, calls: 3, unreportedCalls: 1, source: 'mixed',
+      inputTokens: 500, outputTokens: 250, calls: 8, unreportedCalls: 3, source: 'mixed',
     });
 
     // The contract with the golden: same keys, same value types, on both

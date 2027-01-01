@@ -123,7 +123,13 @@ type lexer struct {
 	i    int
 	line int
 	col  int
+	// deep is how many brackets and interpolations are open.
+	deep int
 }
+
+// maxDepth is how deeply anything may be nested. Reading follows the nesting, and a
+// stack that runs full ends the whole run without a word about why.
+const maxDepth = 200
 
 func newLexer(file string, src []byte) *lexer {
 	return &lexer{src: string(src), file: file, line: 1, col: 1}
@@ -324,6 +330,14 @@ func (l *lexer) lexPunct() (token, *lexError) {
 	rest := l.src[l.i:]
 	for _, p := range punctuation {
 		if strings.HasPrefix(rest, p) {
+			switch p {
+			case "{", "[", "(":
+				if l.deep++; l.deep > maxDepth {
+					return token{}, lexErrf(start, "more than %d brackets are open inside each other", maxDepth)
+				}
+			case "}", "]", ")":
+				l.deep = max(l.deep-1, 0)
+			}
 			l.advance(len(p))
 			return token{kind: tokPunct, text: p, pos: start}, nil
 		}
@@ -491,6 +505,11 @@ func (l *lexer) lexDirective() (strPart, *lexError) {
 // interpBody lexes up to the brace that closes an interpolation, tracking the
 // braces an object constructor opens inside it.
 func (l *lexer) interpBody(start Position) ([]token, *lexError) {
+	outer := l.deep
+	defer func() { l.deep = outer }()
+	if l.deep++; l.deep > maxDepth {
+		return nil, lexErrf(start, "more than %d interpolations are open inside each other", maxDepth)
+	}
 	var out []token
 	depth := 0
 	for {
@@ -516,6 +535,7 @@ func (l *lexer) interpBody(start Position) ([]token, *lexError) {
 		if depth > 0 {
 			brace := l.pos()
 			l.advance(1)
+			l.deep--
 			out = append(out, token{kind: tokPunct, text: "}", pos: brace})
 			depth--
 			continue

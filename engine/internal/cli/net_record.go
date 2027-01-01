@@ -34,17 +34,18 @@ func newNetRecordCommand(env *Env) *cobra.Command {
 		Use:   "record",
 		Short: "Turn a real API's recorded responses into a mock",
 		Long: strings.TrimSpace(`
-Set record: true on a network rule, and the environment saves the responses that
-API sends. This command turns them into a fixture pack, a file of saved
-responses. The next run can then answer from the file and not call the API.
+Set record: true on a network rule, and the app copy saves the responses that API
+sends. This command turns them into a fixture pack, a file of saved responses.
+The next run can then answer from the file and not call the API.
 
 It writes fixtures/<host>.json, or the path you give with --out. It also merges
-the responses into .antifailure/recordings/<host>.jsonl. An existing pack is
-kept unless you add --force.
+the responses into .antifailure/recordings/<host>.jsonl. An existing pack is kept
+unless you add --force.
 
-Only the method, path, status, media type and response body are kept.
-Credentials and personal data are removed from the body before it is saved. Query
-strings, request headers and request bodies are never recorded.`),
+Only the method, path, status, media type and response body are kept. Credentials
+and personal data are removed from the body before it is saved. Query strings,
+request headers and request bodies are never recorded.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			name := strings.ToLower(strings.TrimSpace(host))
@@ -75,7 +76,7 @@ strings, request headers and request bodies are never recorded.`),
 			if errors.Is(err, recordpack.ErrNoRecordings) {
 				return fmt.Errorf("no responses were recorded for %s. Check three things: the rule for the host "+
 					"has record: true and mode allow or sandbox; the application made a request to that host "+
-					"while the environment was running; and the environment is up, with af up", name)
+					"while the app copy was running. The app copy must be up, so run af up", name)
 			}
 			if err != nil {
 				return err
@@ -125,7 +126,7 @@ strings, request headers and request bodies are never recorded.`),
 	}
 	cmd.Flags().StringVar(&host, "host", "", "Host whose recorded responses to use")
 	cmd.Flags().StringVar(&out, "out", "", "Where to write the pack, relative to the repository root (default fixtures/<host>.json)")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	cmd.Flags().BoolVar(&force, "force", false, "Replace an existing pack")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what the pack would contain without writing anything")
 	return cmd

@@ -67,7 +67,12 @@ func (d *draft) notes() []string {
 // more command. A pull request check has nobody at the keyboard, and a refusal
 // costs the check.
 func draftManifest(ctx context.Context, e *Env, root string) (*draft, error) {
-	res, err := detect.Run(ctx, os.DirFS(root), root, detect.Options{Clock: e.Clock})
+	checkout, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = checkout.Close() }()
+	res, err := detect.Run(ctx, checkout.FS(), root, detect.Options{Clock: e.Clock})
 	if err != nil {
 		return nil, err
 	}
@@ -100,13 +105,19 @@ func draftManifest(ctx context.Context, e *Env, root string) (*draft, error) {
 			}
 			dropped[name] = true
 			d.Dropped = append(d.Dropped, fmt.Sprintf(
-				"the service %s was left out of the drafted manifest, because %s "+
+				"the service %s was left out of the drafted antifailure.yaml, because %s "+
 					"Answer it in antifailure.yaml with af init.",
 				name, strings.ToLower(q.Prompt[:1])+q.Prompt[1:]))
 		}
 	}
 	if len(dropped) > 0 {
 		dropServices(res.Draft, dropped)
+		if res.Draft.OpenedService() == "" {
+			res.Draft.Workflows = nil
+			res.Draft.Personas = draftAccounts(res.Draft.Personas)
+			delete(d.Assumed, "workflows")
+			d.Assumed["personas"] = assumedByConstruction(res.Draft)["personas"]
+		}
 	}
 	if len(res.Draft.Services) == 0 && len(res.Draft.Checks) == 0 {
 		return nil, aferrors.Coded(aferrors.AFDET001, "path", root)
@@ -114,11 +125,13 @@ func draftManifest(ctx context.Context, e *Env, root string) (*draft, error) {
 	sort.Strings(d.Dropped)
 
 	// A migrate command the image cannot run is dropped, as af init drops it.
-	d.Dropped = append(d.Dropped, dropUnrunnableMigrations(os.DirFS(root), res.Draft)...)
+	d.Dropped = append(d.Dropped, dropUnrunnableMigrations(checkout.FS(), res.Draft)...)
+	d.Dropped = append(d.Dropped, res.Unapplied...)
 
 	// Normalised and validated exactly the way af init does before it writes,
 	// so a draft that would have been refused as a file is refused here too
 	// rather than reaching an orchestrator.
+	optionalTests(res)
 	body, err := renderManifest(res.Draft)
 	if err != nil {
 		return nil, err

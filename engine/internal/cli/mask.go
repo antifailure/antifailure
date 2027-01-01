@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 )
@@ -41,6 +43,9 @@ type MaskPlanJSON struct {
 	// list to the end and counting the ones that did not say emptied.
 	CopiedUnchanged int              `json:"copied_unchanged"`
 	Problems        []AssignmentJSON `json:"problems"`
+	// Definitions names the parts of the schema, such as a default or a function,
+	// that hold what looks like real data. Masking leaves them as they are.
+	Definitions []string `json:"definitions,omitempty"`
 }
 
 // AssignmentJSON is one column's decision.
@@ -81,6 +86,14 @@ type VerifyJSON struct {
 	// its own so a script can read it without counting a list.
 	Unruled      []string `json:"unruled,omitempty"`
 	UnruledCount int      `json:"unruled_count"`
+	// Definitions names what holds real looking data in the schema itself, and
+	// NotLooked the places the scan did not look at.
+	Definitions []string `json:"definitions,omitempty"`
+	NotLooked   []string `json:"not_looked_at,omitempty"`
+	// ReplacedKeys names the columns with JSON that the app may not be able to read.
+	ReplacedKeys []verify.ReplacedKeys `json:"replaced_keys,omitempty"`
+	// Kept names the columns that hold real values and are not plainly harmless.
+	Kept []verify.KeptColumn `json:"kept,omitempty"`
 }
 
 // UnreadJSON is one column the scanner could not read.
@@ -99,11 +112,14 @@ func verifyJSON(report verify.Report) VerifyJSON {
 		Clean: report.Clean(), Tables: report.Tables, Columns: report.Columns,
 		RowsSampled: report.RowsSampled, SampleSize: report.SampleSize,
 		Skipped: report.Skipped, Unruled: report.Unruled, UnruledCount: len(report.Unruled),
+		Definitions: report.Definitions, NotLooked: report.NotLooked,
+		ReplacedKeys: report.ReplacedKeys,
+		Kept:         report.Kept,
 	}
 	for _, f := range report.Findings {
 		doc.Findings = append(doc.Findings, FindingJSON{
 			Table: f.Schema + "." + f.Table, Column: f.Column,
-			Detector: f.Detector, Example: f.Example, Rows: f.Rows,
+			Detector: f.Detector, Example: f.Example, Rows: f.Rows, Keep: f.Keep,
 		})
 	}
 	for _, u := range report.Unread {
@@ -144,6 +160,17 @@ func verifyFailure(report verify.Report) error {
 	return nil
 }
 
+// printScan is shared by both verify commands, refresh and pull.
+func printScan(env *Env, rep verify.Report, label string) {
+	if why := rep.NothingToScan(); why != "" {
+		env.Out.Println("  " + why)
+	} else {
+		env.Out.Status(SymbolOK, label, fmt.Sprintf("%d columns across %d tables, %d rows sampled",
+			rep.Columns, rep.Tables, rep.RowsSampled))
+	}
+	printVerifyCoverage(env, rep)
+}
+
 // printVerifyCoverage says what the scan did not read and what masking left
 // alone, after the verdict line of every command that verifies.
 //
@@ -157,11 +184,34 @@ func printVerifyCoverage(env *Env, report verify.Report) {
 	for _, u := range report.Unread {
 		ruled := "no rule, copied unchanged"
 		if u.Ruled {
-			ruled = "masked by its rule"
+			ruled = "replaced by its rule"
 		}
 		env.Out.Printf("  %s %s (%s)\n", env.Out.S(StyleWarn, SymbolWarn), u, ruled)
 	}
 	env.Out.Printf("  %d columns copied unchanged with no rule.\n", len(report.Unruled))
+	for _, r := range report.ReplacedKeys {
+		env.Out.Printf("  %s %s\n      %s\n", env.Out.S(StyleWarn, SymbolWarn), env.Out.Wrap(r.Explain(), 4), r.Keep)
+	}
+	for _, k := range report.Kept {
+		env.Out.Printf("  %s %s\n", env.Out.S(StyleWarn, SymbolWarn), k)
+	}
+	printDefinitions(env, report.Definitions)
+	for _, place := range report.NotLooked {
+		// What no scan ever looks at is in the documentation and in the signed
+		// report. Here it would be the same three lines on every run.
+		if slices.Contains(verify.NeverLooked, place) {
+			continue
+		}
+		env.Out.Printf("  Not looked at: %s.\n", place)
+	}
+}
+
+// printDefinitions names what stands in the schema itself, which masking leaves
+// as it is.
+func printDefinitions(env *Env, definitions []string) {
+	for _, d := range definitions {
+		env.Out.Printf("  %s %s. Masking does not change the schema.\n", env.Out.S(StyleWarn, SymbolWarn), d)
+	}
 }
 
 // printVerifyRefusal shows every reason a scan will not let a golden through.
@@ -189,12 +239,12 @@ func printVerifyRefusal(env *Env, report verify.Report) {
 // rule makes an unreadable column readable, and a reader who follows it writes
 // a rule, refreshes, and is refused again for the same reason.
 func refusalAdvice(report verify.Report) string {
-	const preamble = "The golden was not published, so nothing can branch from it. "
+	const preamble = "The database copy was not published, so no app copy can use it. "
 	if len(report.Findings) > 0 {
 		return preamble + "Add a rule for each column above and refresh again."
 	}
-	return preamble + "A column the scan could not read is not a column that passed, so " +
-		"grant the verifier access to each column above, or remove it, and refresh again."
+	return preamble + "A column the scan could not read has not passed. " +
+		"Give the scan access to each column above, or remove the column, and refresh again."
 }
 
 // FindingJSON is one value that still looks real.
@@ -204,12 +254,13 @@ type FindingJSON struct {
 	Detector string `json:"detector"`
 	Example  string `json:"example"`
 	Rows     int    `json:"rows"`
+	Keep     string `json:"keep,omitempty"`
 }
 
 func newMaskCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mask",
-		Short: "Replace personal data in the environment with fake values",
+		Short: "Replace personal data in the app copy with fake values",
 		Long: strings.TrimSpace(`
 Masking replaces personal data, such as names and email addresses, with fake
 values. It reads your current database schema each time, so it sees columns you
@@ -265,14 +316,17 @@ func newMaskInitCommand(env *Env) *cobra.Command {
 		Short: "Write masking.yaml with a rule for every column that needs one",
 		Long: strings.TrimSpace(`
 Reads your database schema and writes masking.yaml, with one rule per column. It
-uses this environment's database when one is running, and your source database
+uses this app copy's database when one is running, and your source database
 otherwise.
 
-A column it recognizes, such as an email address, gets a matching rule. A column
-it does not recognize gets a rule that empties it, until you choose something
-else. Numbers, times and identifiers get no rule and are copied unchanged.
+A column it recognizes, such as an email address, gets a matching rule.
+Other Postgres text can be scrambled in place if a sample looks like codes
+and passes the privacy checks. Length, punctuation and equal rows stay
+visible. Use nullify to empty a nullable column.
+Numbers, times and UUIDs usually keep their values.
 
-It does not replace an existing masking.yaml unless you add --force.`),
+It does not replace an existing masking.yaml unless you add --force.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			written, err := writeMaskingRules(cmd.Context(), env, branch, force)
@@ -291,7 +345,7 @@ It does not replace an existing masking.yaml unless you add --force.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	cmd.Flags().BoolVar(&force, "force", false, "Replace an existing masking file. Your edits to it are lost")
 	return cmd
 }
@@ -306,6 +360,17 @@ func writeMaskingRules(ctx context.Context, env *Env, branch string, force bool)
 	if _, statErr := os.Stat(path); statErr == nil && !force {
 		return nil, aferrors.Coded(aferrors.AFMSK012, "path", path)
 	}
+	manifestPath, err := manifest.Find(env.WorkDir)
+	if err != nil {
+		return nil, err
+	}
+	root := repoRoot(manifestPath)
+	// Before the database is opened, so that a refusal costs nothing.
+	if rel, relErr := filepath.Rel(root, path); relErr == nil {
+		if err := refuseUnplain(root, filepath.ToSlash(rel)); err != nil {
+			return nil, err
+		}
+	}
 	res, err := o.MaskDraft(ctx)
 	if err != nil {
 		return nil, err
@@ -316,11 +381,8 @@ func writeMaskingRules(ctx context.Context, env *Env, branch string, force bool)
 		columns += len(t.Columns)
 	}
 	body := masking.RulesFile(rules, res.Source, len(res.Tables), columns)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("mask init: create %s: %w", filepath.Dir(path), err)
-	}
-	if err := writeAtomic(path, []byte(body), 0o644); err != nil {
-		return nil, err
+	if err := writePlain(root, path, []byte(body), 0o644, 0o755); err != nil {
+		return nil, fmt.Errorf("mask init: %w", err)
 	}
 	undecidedOut := undecidedEntries(res.Assignments, res.Refused)
 	return &maskingWritten{
@@ -429,10 +491,10 @@ func newMaskPlanCommand(env *Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return renderMaskPlan(env, res.Plan, res.RulesHash, res.Source)
+			return renderMaskPlan(env, res.Plan, res.RulesHash, res.Source, res.Definitions...)
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	return cmd
 }
 
@@ -441,13 +503,14 @@ func newMaskPlanCommand(env *Env) *cobra.Command {
 // Apart from the command so it can be tested on a plan built by hand: the command
 // itself needs a database to read a schema from, and what it prints is decided
 // entirely here.
-func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string) error {
+func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string, definitions ...string) error {
 	if env.Out.Format == FormatJSON {
 		doc := MaskPlanJSON{
 			RulesHash: rulesHash, Runnable: plan.Runnable(), Source: source,
 			Tables: len(plan.Tables), Columns: plan.Columns(), Rows: plan.Rows(),
 			Reviewed: len(plan.Reviewed()), TablesNotWritten: len(plan.Unwritten),
 			CopiedUnchanged: len(plan.CopiedUnchanged()),
+			Definitions:     definitions,
 		}
 		for _, t := range plan.Tables {
 			for _, a := range t.Columns {
@@ -481,8 +544,8 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string) error
 	// Reviewed columns are decisions and are listed below, and nothing
 	// is written to them, so they are counted apart from the rewrites.
 	if reviewed := len(plan.Reviewed()); reviewed > 0 {
-		env.Out.Printf("  %d columns reviewed and found safe, which are not written; "+
-			"%d tables have nothing else and get no statement.\n",
+		env.Out.Printf("  %d columns were reviewed and found safe, so nothing is written to them. "+
+			"%d tables have only such columns and are not changed.\n",
 			reviewed, len(plan.Unwritten))
 	}
 	// The count that matters, at the top, beside the count that
@@ -490,8 +553,10 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string) error
 	// unclassified list at the very end and counting the rows that
 	// did not say emptied, which on this repository was 145 lines
 	// after several hundred lines of assignments.
-	env.Out.Printf("  %d columns have no rule, and %d of those are copied unchanged.\n\n",
+	env.Out.Printf("  %d columns have no rule, and %d of those are copied unchanged.\n",
 		len(plan.Unclassified), len(plan.CopiedUnchanged()))
+	printDefinitions(env, definitions)
+	env.Out.Println("")
 	env.Out.Raw(plan.Explain())
 
 	if len(plan.Unclassified) > 0 {
@@ -504,13 +569,16 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string) error
 		// their own schema could not tell which had happened to which
 		// column, which is the one thing the list is for.
 		env.Out.Println(env.Out.Wrap(
-			"Nothing decided what happens to these. Each one says what the default did "+
-				"with it. Add a rule for each, or decide that what happened is fine.", 0))
+			"No rule says what happens to these. Each one shows what the default did "+
+				"with it. Add a rule for each, or decide that the default is fine.", 0))
 		env.Out.Println("")
 		for _, a := range plan.Unclassified {
 			did := "COPIED UNCHANGED"
 			if a.Transform != "" {
 				did = "emptied by default (" + a.Transform + ")"
+				if a.Transform != "nullify" && !strings.HasPrefix(a.Transform, "empty_") {
+					did = "replaced by default (" + a.Transform + ")"
+				}
 			}
 			env.Out.Printf("  %s.%s  (%s)  %s\n",
 				a.Table, a.Column.Name, a.Column.Type, did)
@@ -526,7 +594,7 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string) error
 		env.Out.Println("")
 		env.Out.Println(env.Out.Wrap(
 			"This plan will not be run. A masking run that fails partway leaves a table "+
-				"neither real nor safe, with nothing to say which rows are which.", 0))
+				"neither real nor safe, and you cannot tell which rows are which.", 0))
 		return aferrors.Coded(aferrors.AFMSK010,
 			"detail", masking.DescribeProblems(plan.Problems))
 	}
@@ -537,11 +605,13 @@ func newMaskApplyCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "apply",
-		Short: "Mask the data in this environment's database",
+		Short: "Mask the data in this app copy's database",
 		Long: strings.TrimSpace(`
-Overwrites the data in this environment's database with masked values. This
-cannot be undone. It only changes the environment's copy, so it is a good place
-to try your rules. Use 'af mask preview' to see the result without writing.`),
+Overwrites an unmasked branch with fake values. This cannot be undone.
+A branch made from a masked copy is refused. Masking twice can bring back
+original values. Use 'af mask plan' and 'af mask preview' to try rules.
+Run 'af golden refresh' to use them on a fresh copy.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -569,7 +639,7 @@ to try your rules. Use 'af mask preview' to see the result without writing.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to mask (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to mask (default: the current branch)")
 	return cmd
 }
 
@@ -607,23 +677,20 @@ copied unchanged because no rule covered them.`),
 			}
 
 			if report.Clean() {
-				env.Out.Status(env.Out.S(StyleGood, SymbolOK), "clean",
-					fmt.Sprintf("%d columns across %d tables, %d rows sampled",
-						report.Columns, report.Tables, report.RowsSampled))
-				printVerifyCoverage(env, report)
+				printScan(env, report, "clean")
 				return nil
 			}
 
-			env.Out.Section("What this branch cannot be trusted about")
+			env.Out.Section("What the scan found")
 			printVerifyRefusal(env, report)
 			env.Out.Println("")
 			env.Out.Println(env.Out.Wrap(
-				"A golden in this state cannot be branched. Add a rule for each column above "+
-					"with 'af mask plan' to see what is covered.", 0))
+				"A database copy like this cannot be used for app copies. Add a rule for each column above, "+
+					"then run 'af mask plan' to see what is covered.", 0))
 			return verifyFailure(report)
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to check (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to check (default: the current branch)")
 	return cmd
 }
 
@@ -664,6 +731,6 @@ Reads a few rows, masks them in memory and prints them. It writes nothing.`),
 	}
 	cmd.Flags().StringVar(&table, "table", "", "Table to preview (default: the first one being masked)")
 	cmd.Flags().IntVar(&rows, "rows", 3, "How many rows to show")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	return cmd
 }

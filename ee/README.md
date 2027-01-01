@@ -24,22 +24,18 @@ top of the four built-in ones; the approvals this line named with them are a
 section of the policy file that nothing enforces, and a file carrying one is
 refused rather than stored.
 
-Billing and support tooling were on that list until 2026-09-11 and neither is
-here. `ee/engine/license/license.go` records billing as a name with nothing
-behind it: the billing code in this repository bills a customer for
-Antifailure, and it is MIT. Operator support access is community code in
-`web/apps/api/src/admin/customers.ts`, available on every plan on purpose.
+Billing and operator support access are not here. Both are MIT and live in
+`web/apps/api`. `ee/engine/license/license.go` still names billing as a feature,
+with nothing behind it.
 
 ### What "SIEM streaming with a tamper evident hash chain" means, exactly
 
-It is two mechanisms and they are now joined to each other. They were not, for
-as long as both existed, and the conjunction was false in the way that is
-hardest to notice, because each half could be pointed at when questioned.
+It is two mechanisms, joined to each other.
 
 **The engine's half.** `ee/engine/auditsink`, registered in
 `ee/engine/cmd/af/main.go`, asks the licence per call and forwards the five
-actions `docs/enterprise/audit-stream.md` lists to syslog, a webhook or an
-object store. Its webhook carries an HMAC over the exact bytes posted, so one
+actions `docs/src/content/docs/enterprise/audit-stream.md` lists to syslog, a
+webhook or an object store. Its webhook carries an HMAC over the exact bytes posted, so one
 delivery is tamper evident. Nothing in it chains entries to each other, because
 the engine runs on a machine with no database.
 
@@ -50,29 +46,13 @@ are forwarded only when they also produce an organization entry. `ee/web/audit`
 carries it to a sink: a bounded queue, four destinations, and a batch manifest
 signed over the chain head so an archived batch can be checked without asking
 this control plane anything. `ee/web/server/src/register.ts` starts the poll
-loop, which is what was missing.
-
-**What was wrong and how long it lasted.** `ee/web/audit` was complete, tested
-and imported by nothing. It was not a declared dependency of any package in this
-workspace, so it could not be imported without a package.json change, while
-`npm --prefix ee/web test` ran its suite green on every pull request because
-that command runs every workspace. Tested, green and unreachable is the most
-convincing disguise dead code can wear, and the summary line above it sold the
-conjunction the whole time.
-
-Two things the wiring found that the sentence above could not have:
-`web/apps/api/src/entitlements.ts` had no `audit_stream` entry at all, so
-`licensed(pool, orgId, 'audit_stream', now)` answered false for every
-organization on every plan and the gate could never have been passed; and the
-audit log is a cross tenant read by nature, which needed a policy and a pool
-scope of its own rather than a reuse of the sweeper's. Migration 0043 carries
-that argument.
+loop.
 
 ## How the boundary is enforced
 
-It is not a convention. It is checked four ways on every pull request, and
-each of them names the file that does the checking so you can read it rather
-than take this paragraph's word for it.
+It is not a convention. It is checked four ways, and each of them names the
+file that does the checking so you can read it rather than take this paragraph's
+word for it.
 
 1. **Separate modules, so a stray import does not compile.** `ee/engine` is
    its own Go module and is deliberately kept out of the root `go.work`, so
@@ -87,11 +67,12 @@ than take this paragraph's word for it.
    `engine` or `tools` names `antifailure/antifailure/ee`, and `just edition`
    fails if anything under `web/apps` or `web/packages` names
    `antifailure-ee` or `ee/web`.
-3. **Deleting `ee` and building what is left.** The same job runs `rm -rf ee`,
-   then `go build ./...` and the engine's unit suites from the tree that
-   remains. That is the community build passing green with the enterprise code
-   gone, which is the claim the paragraph below used to make about a mirror.
-4. **Symbol inspection of the artifact that ships.** The job builds
+3. **Deleting `ee` and building what is left.** `tools/editioncheck`, which
+   `.github/workflows/nightly.yml` runs, builds the engine and runs its suites
+   from a tree without `ee`. That is the community build passing green with the enterprise code
+   gone, so no separate mirror repository is needed to prove it.
+4. **Symbol inspection of the artifact that ships.** The `edition boundary` job
+   builds
    `cmd/af` and fails if `strings` finds any `antifailure/.../ee/` package
    path in the binary. The repository root `.dockerignore` excludes `ee` from
    the build context, so the published **community** control plane image is
@@ -99,29 +80,10 @@ than take this paragraph's word for it.
    `control-plane-image.yml` asserts that the image it produced holds no `ee`
    tree at all.
 
-   That sentence used to have no qualifier, because there was one image. There
-   are now two, and the enterprise one obviously must see `ee`. It does not get
-   there by weakening the line above: `deploy/docker/control-plane-enterprise.Dockerfile`
+   The enterprise image must see `ee`, and it does not get there by weakening
+   the line above: `deploy/docker/control-plane-enterprise.Dockerfile`
    carries its own ignore file beside it, which BuildKit reads in place of the
-   root one for that Dockerfile alone. The qualifier is written down rather
-   than left implied for the reason the paragraph further down gives: a claim
-   that was true when it was written and is no longer true in a new context
-   reads exactly like one that still holds.
-
-WHAT THIS SECTION USED TO SAY, and why it is written down rather than quietly
-replaced. It claimed `depguard` in Go and an import restriction in Biome; this
-repository has neither, and `.golangci.yml` enables ten linters, none of them
-`depguard`. It claimed enterprise Go packages compile only with an `ee` build
-tag; there is no `//go:build ee` anywhere in the tree, and `ee/engine/go.mod`
-opens by saying it is deliberately *not* a build tag. It claimed CI publishes a
-generated mirror repository named antifailure-foss; no workflow generates,
-pushes to, or builds from any mirror.
-
-Three of the four stated mechanisms were fiction. The boundary itself was
-real the whole time, which is exactly what makes this worth recording: an
-accurate claim resting on an invented mechanism reads identically to a true
-one until somebody goes looking, and the person who goes looking is usually
-the customer.
+   root one for that Dockerfile alone.
 
 Enterprise features attach through extension points that the community code
 declares as interfaces with no-op defaults: authentication providers, route
@@ -228,7 +190,7 @@ under a key derived from that organization's credential, because a manifest
 signed under the operator's key is one the customer cannot verify. A customer
 supplied endpoint is untrusted input and is held to a stricter rule than the
 operator's: HTTPS with no loopback exception, no URL credentials, and no literal
-address that is not public. See `docs/enterprise/audit-stream.md`.
+address that is not public. See `docs/src/content/docs/enterprise/audit-stream.md`.
 
 The object store sink in `ee/web/audit/src/sinks.ts` **cannot be configured from
 the environment**, because it takes a `put` callback and this side of the

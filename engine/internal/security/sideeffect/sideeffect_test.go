@@ -155,6 +155,7 @@ func TestFamily_ReadsBaselineMarksItABaselineConsumer(t *testing.T) {
 func TestProbe_ReadsInputAndReturnsFindings(t *testing.T) {
 	in := security.Input{Policy: policy(report.LevelFail, report.LevelFail)}.
 		WithRunArtifacts(security.RunArtifacts{
+			Messages: []local.Message{},
 			Decisions: []local.Decision{
 				{Host: "api.stripe.com", Method: "POST", Path: "/v1/payment_intents"},
 				{Host: "api.stripe.com", Method: "POST", Path: "/v1/payment_intents"},
@@ -183,7 +184,7 @@ func TestProbe_MissingBaselineStillFiresDestructiveButNotIncrease(t *testing.T) 
 	// Candidate decisions are attached (so the probe is not blocked) but no base
 	// twin was built (Baseline nil, ok=false).
 	in := security.Input{Policy: policy(report.LevelFail, report.LevelFail)}.
-		WithRunArtifacts(security.RunArtifacts{Decisions: []local.Decision{
+		WithRunArtifacts(security.RunArtifacts{Messages: []local.Message{}, Decisions: []local.Decision{
 			{Host: "ec2.us-east-1.amazonaws.com", Method: "DELETE", Path: "/instances/i-1"},
 			{Host: "api.stripe.com", Method: "POST", Path: "/v1/payment_intents"},
 		}})
@@ -248,11 +249,28 @@ func TestProbe_OneExtraEmailIsReported(t *testing.T) {
 	}
 	found := func(change, base int) []report.Finding {
 		fs, err := New().Probe(context.Background(), security.Input{Policy: policy(report.LevelFail, report.LevelFail)}.
-			WithRunArtifacts(security.RunArtifacts{Messages: mail(change), Baseline: &security.Baseline{Messages: mail(base)}}))
+			WithRunArtifacts(security.RunArtifacts{Decisions: []local.Decision{}, Messages: mail(change), Baseline: &security.Baseline{Messages: mail(base)}}))
 		require.NoError(t, err)
 		return fs
 	}
 	require.Empty(t, found(26, 26))
 	require.Len(t, found(27, 26), 1)
 	require.Equal(t, 1, found(27, 26)[0].Count)
+}
+
+func TestClassify_LeavesOutWhatThePageAskedFor(t *testing.T) {
+	charge := local.Decision{Host: "api.stripe.com", Method: "POST", Path: "/v1/charges"}
+	require.Equal(t, 1, Classify([]local.Decision{charge}, nil)[ClassPayment])
+	charge.Browser = true
+	require.Zero(t, Classify([]local.Decision{charge}, nil)[ClassPayment])
+}
+
+func TestProbe_HalfReadKeepsWhatItFoundAndSaysSo(t *testing.T) {
+	deleted := []local.Decision{{Host: "ec2.us-east-1.amazonaws.com", Method: "DELETE", Path: "/instances/i-1"}}
+	found, err := New().Probe(context.Background(), security.Input{Policy: policy(report.LevelFail, report.LevelFail)}.WithRunArtifacts(security.RunArtifacts{Decisions: deleted}))
+	require.ErrorContains(t, err, "messages this run sent could not be read")
+	require.Len(t, found, 1)
+
+	_, err = New().Probe(context.Background(), security.Input{}.WithRunArtifacts(security.RunArtifacts{Messages: []local.Message{}}))
+	require.ErrorContains(t, err, "calls this run made could not be read")
 }

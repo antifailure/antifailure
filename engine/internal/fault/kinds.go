@@ -3,6 +3,7 @@ package fault
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +23,28 @@ import (
 // wrote it, because somebody will find this file in a data directory while
 // looking for something else.
 const fillFileName = ".antifailure-fault-fill"
+
+// fillDirTimeout is how long making the fill's directory may take.
+const fillDirTimeout = 10 * time.Second
+
+// fillPiece is how many MiB are written before the writer looks whether its file
+// is still there. It is also the most that is written after an undo.
+const fillPiece = 16
+
+// fillScript writes blocks MiB into target, through one descriptor, and stops
+// early once target has been removed.
+func fillScript(target string, blocks int64) string {
+	q := shellQuote(target)
+	return fmt.Sprintf(`exec 3>%s || exit 1
+left=%d
+while [ "$left" -gt 0 ] && [ -e %s ]; do
+  n=%d; [ "$left" -lt "$n" ] && n=$left
+  dd if=/dev/zero bs=1048576 count="$n" 2>/dev/null >&3 || break
+  left=$((left - n))
+done
+exec 3>&-
+sync`, q, blocks, q, fillPiece)
+}
 
 // processKill sends a signal to one process inside the container, chosen by a
 // substring of its command line.
@@ -67,43 +90,83 @@ func (i *Injector) processKill(ctx context.Context, c Container, f Fault) (strin
 // starts the container again.
 func (i *Injector) containerKill(ctx context.Context, c Container, f Fault) (string, func(context.Context) error, error) {
 	sig := signalOf(f)
+	ports := i.loopbackPorts(ctx, c)
 	if _, err := i.cli.ContainerKill(ctx, c.ID, client.ContainerKillOptions{Signal: sig}); err != nil {
 		return "", nil, codedExec(f, c, err.Error())
 	}
+	undo := i.startUndo(ctx, c, ports)
 	evidence := fmt.Sprintf("sent SIG%s to the main process of %s", strings.ToUpper(sig), name(c))
 	if state, err := i.inspect(ctx, c.ID); err == nil && state.State != nil {
 		evidence += fmt.Sprintf("; the container is %s with exit code %d",
 			state.State.Status, state.State.ExitCode)
 	}
-	return evidence, i.startUndo(c), nil
+	return evidence, undo, nil
 }
 
 // containerStop asks the container to stop, which is SIGTERM followed by
 // SIGKILL after a grace period. The undo starts it again.
 func (i *Injector) containerStop(ctx context.Context, c Container, f Fault) (string, func(context.Context) error, error) {
+	ports := i.loopbackPorts(ctx, c)
 	if _, err := i.cli.ContainerStop(ctx, c.ID, client.ContainerStopOptions{}); err != nil {
 		return "", nil, codedExec(f, c, err.Error())
 	}
+	undo := i.startUndo(ctx, c, ports)
 	evidence := fmt.Sprintf("stopped %s, which is SIGTERM and then SIGKILL", name(c))
 	if state, err := i.inspect(ctx, c.ID); err == nil && state.State != nil {
 		evidence += fmt.Sprintf("; the container is %s with exit code %d",
 			state.State.Status, state.State.ExitCode)
 	}
-	return evidence, i.startUndo(c), nil
+	return evidence, undo, nil
 }
 
 // startUndo starts a container again, and treats one that is already running
-// as done.
-func (i *Injector) startUndo(c Container) func(context.Context) error {
+// as done. Until then its ports are held, so that nobody else takes them.
+func (i *Injector) startUndo(ctx context.Context, c Container, ports []netip.AddrPort) func(context.Context) error {
+	release := dockerutil.HoldPorts(ctx, ports...)
 	return func(ctx context.Context) error {
+		// First, on every way out of here. Docker needs the ports itself.
+		release()
 		if i.running(ctx, c.ID) {
-			return nil
+			return i.startAgain(ctx, c, dockerutil.BackOnNetworks)
 		}
-		if _, err := i.cli.ContainerStart(ctx, c.ID, client.ContainerStartOptions{}); err != nil {
+		if err := i.startAgain(ctx, c, dockerutil.StartAgain); err != nil {
 			return fmt.Errorf("fault: starting %s again: %w", name(c), err)
 		}
 		return nil
 	}
+}
+
+// startAgain makes one try, and remembers the networks for the next one if it fails. A
+// container that runs already can be the work of a try that did not put it back on them.
+func (i *Injector) startAgain(ctx context.Context, c Container,
+	try func(context.Context, dockerutil.ContainerStarter, string, dockerutil.Networks) error,
+) error {
+	had, _ := i.networks.LoadOrStore(c.ID, dockerutil.Networks{})
+	if err := try(ctx, i.cli, c.ID, had.(dockerutil.Networks)); err != nil {
+		return err
+	}
+	i.networks.Delete(c.ID)
+	return nil
+}
+
+// loopbackPorts are the ports a container needs when it starts again. It is asked
+// before the stop, because on a busy machine the answer takes seconds. Docker
+// starts a container with a restart policy by itself, so those are left alone.
+func (i *Injector) loopbackPorts(ctx context.Context, c Container) (ports []netip.AddrPort) {
+	state, err := i.inspect(ctx, c.ID)
+	if err != nil || state.HostConfig == nil ||
+		!state.HostConfig.RestartPolicy.IsNone() && state.HostConfig.RestartPolicy.Name != "" {
+		return nil
+	}
+	for _, bindings := range state.HostConfig.PortBindings {
+		for _, b := range bindings {
+			port, err := strconv.ParseUint(b.HostPort, 10, 16)
+			if err == nil && port > 0 && b.HostIP.IsLoopback() {
+				ports = append(ports, netip.AddrPortFrom(b.HostIP, uint16(port)))
+			}
+		}
+	}
+	return ports
 }
 
 // containerPause freezes every process in the container. The undo thaws it.
@@ -427,21 +490,41 @@ func (i *Injector) diskFill(ctx context.Context, c Container, f Fault) (string, 
 			"fault", f.Name, "target", name(c), "process", "",
 			"detail", fmt.Sprintf("the filesystem already has %d bytes free, which is under the %d of headroom asked for", free, f.HeadroomBytes))
 	}
-	target := dir + "/" + fillFileName
+	// The file has a directory of its own, and that is what makes the undo hold
+	// against a fill that is still running. Nothing outside a container can end
+	// a command inside it, so after a cancel the writer is still there when the
+	// undo runs. Removing a bare file would leave it writing into space nobody
+	// can see any more, or creating the file after it had been removed. Without
+	// the directory it can create nothing, and it looks for its file between
+	// pieces and stops when it is gone.
+	own := dir + "/" + fillFileName
+	target := own + "/fill"
 	// The undo is registered by returning it, and the file is written after,
 	// so a fill that is interrupted halfway still has something to remove.
+	//
+	// Tried more than once, because the writer can put its file into the
+	// directory between the moment it was emptied and the moment it is removed.
 	undo := func(ctx context.Context) error {
-		if _, err := i.sh(ctx, c.ID, "rm -f "+shellQuote(target)); err != nil {
+		q := shellQuote(own)
+		if _, err := i.sh(ctx, c.ID, "for try in 1 2 3 4 5; do rm -rf "+q+" 2>/dev/null; [ -e "+q+" ] || exit 0; done; rm -rf "+q); err != nil {
 			return fmt.Errorf("fault: removing the fill file from %s in %s: %w", dir, name(c), err)
 		}
 		return nil
+	}
+	// Waited for even when the run is cancelled meanwhile, so that it cannot
+	// arrive after the undo. It is one mkdir.
+	making, made := context.WithTimeout(context.WithoutCancel(ctx), fillDirTimeout)
+	_, err = i.sh(making, c.ID, "mkdir -p "+shellQuote(own))
+	made()
+	if err != nil {
+		_ = undo(context.WithoutCancel(ctx))
+		return "", nil, codedExec(f, c, err.Error())
 	}
 	blocks := want / (1 << 20)
 	if blocks < 1 {
 		blocks = 1
 	}
-	if _, err := i.sh(ctx, c.ID, fmt.Sprintf("dd if=/dev/zero of=%s bs=1048576 count=%d 2>/dev/null; sync",
-		shellQuote(target), blocks)); err != nil {
+	if _, err := i.sh(ctx, c.ID, fillScript(target, blocks)); err != nil {
 		// The fill failed partway, which is the state the undo was written
 		// for, so it runs before the refusal is returned.
 		_ = undo(context.WithoutCancel(ctx))

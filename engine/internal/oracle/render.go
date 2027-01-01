@@ -30,7 +30,7 @@ func (r Result) Summary(limit int) string {
 	fmt.Fprintf(&b, "Baseline %s (%s), candidate %s.",
 		short(r.BaselineRef), r.BaselineHow, short(r.CandidateRef))
 	if r.Golden != "" {
-		fmt.Fprintf(&b, " Both branched golden `%s`.", r.Golden)
+		fmt.Fprintf(&b, " Both branched database copy `%s`.", r.Golden)
 	}
 	b.WriteString("\n\n")
 
@@ -56,11 +56,11 @@ func (r Result) Summary(limit int) string {
 // Markdown is the full report.
 func (r Result) Markdown() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "### Differential oracle: %s\n\n", r.Headline())
+	fmt.Fprintf(&b, "### Comparing two versions: %s\n\n", r.Headline())
 	fmt.Fprintf(&b, "Baseline `%s` (%s) against candidate `%s`.",
 		short(r.BaselineRef), r.BaselineHow, short(r.CandidateRef))
 	if r.Golden != "" {
-		fmt.Fprintf(&b, " Both sides branched golden `%s`, so they started from the same rows.",
+		fmt.Fprintf(&b, " Both sides branched database copy `%s`, so they started from the same rows.",
 			r.Golden)
 	}
 	b.WriteString("\n\n")

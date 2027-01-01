@@ -17,11 +17,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,18 +32,21 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/build"
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/codewords"
 	dblabdb "github.com/antifailure/antifailure/engine/internal/db/dblab"
 	dockerdb "github.com/antifailure/antifailure/engine/internal/db/docker"
 	neondb "github.com/antifailure/antifailure/engine/internal/db/neon"
 	pgurldb "github.com/antifailure/antifailure/engine/internal/db/pgurl"
 	supabasedb "github.com/antifailure/antifailure/engine/internal/db/supabase"
 	xatadb "github.com/antifailure/antifailure/engine/internal/db/xata"
+	"github.com/antifailure/antifailure/engine/internal/detect"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/golden"
 	"github.com/antifailure/antifailure/engine/internal/hostshell"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/internal/lock"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -52,12 +57,14 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/k8s"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/scheduler"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/internal/telemetry"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/internal/webhook"
 	"github.com/antifailure/antifailure/engine/pkg/edition"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
@@ -95,6 +102,11 @@ const storeDestroyWait = 60 * time.Second
 
 // Options configure an orchestrator.
 type Options struct {
+	// VerifyOpeningPage makes af up wait for the page before reporting success.
+	VerifyOpeningPage bool
+	// goOn is set by MarkFreshDatabase, see keepUnproven. The second app copies of a run
+	// are made from the same options, so they share it.
+	goOn *notNew
 	// Root is the repository root, where the manifest and .antifailure live.
 	Root string
 	// Manifest is the loaded, validated manifest.
@@ -130,6 +142,9 @@ type Options struct {
 	// teardown cannot read, and an environment nobody can tear down is the leak
 	// this product exists to prevent.
 	BuildRoot string
+	// SeedRoot is the tree database.seed runs in, when that is not Root. The golden
+	// made there is of no use to anybody else, so it is always a new one.
+	SeedRoot string
 	// PinGolden forces the database branch to come from this golden version
 	// instead of the newest verified one, and suppresses the scheduled refresh.
 	//
@@ -159,6 +174,9 @@ type Options struct {
 	// the environment is already up. Set by af ci, af test --ci and af up
 	// --fresh. See guardedBranch.
 	FreshDatabase bool
+	// TakeOver makes Down remove an environment that no checkout on this machine
+	// can be found for. Set by af down --take-over.
+	TakeOver bool
 	// LockWait is how long a session waits for another process to release
 	// the branch lock before refusing with AF-RUN-003.
 	//
@@ -211,6 +229,18 @@ type Options struct {
 
 // Orchestrator runs the lifecycle for one environment.
 type Orchestrator struct {
+	// learned says the declared secrets were looked up once. See learnSecrets.
+	learned sync.Once
+	// short are secrets the redactor refuses, and unhidden is what was said
+	// about those that nothing can recognise.
+	short, unhidden []string
+	// unreadSecrets are the declared names whose value could not be read, so
+	// nothing can recognise it in what a service wrote.
+	unreadSecrets []string
+	learning      sync.Mutex
+	// shown holds what shareLog printed.
+	shown sync.Map
+
 	opts     Options
 	envID    string
 	progress func(string)
@@ -219,7 +249,14 @@ type Orchestrator struct {
 	// readDecisions reads the egress log. Nil in production, where Decisions is
 	// used; the tests set it to feed markSynthesized a log or a read failure.
 	readDecisions func(ctx context.Context, limit int) ([]local.Decision, error)
-	sinks         []events.Sink
+
+	// connectInvariants opens a connection for the manifest's invariants. Nil in
+	// production, where it is the environment's own database.
+	connectInvariants invariant.Connector
+
+	sinks []events.Sink
+	// goldenSessions is what maskDatabase emptied, for verifyDatabase to sign.
+	goldenSessions *personas.EmptiedSessions
 	// ephemeralTTL, when positive, is the lifetime this orchestrator stamps on
 	// the environment it creates INSTEAD of the manifest's runtime.ttl. It is
 	// set by MarkEphemeral for a throwaway run, af ci above all: a run bounded
@@ -231,9 +268,41 @@ type Orchestrator struct {
 	// is what af up, the oracle's baseline and every long-lived environment
 	// want.
 	ephemeralTTL time.Duration
+	// beforeMigrations reads the pinned copy before any service can change it.
+	beforeMigrations func(context.Context, *session)
+	// filled is the golden that this run made from SeedRoot, for the one who deletes it.
+	filled string
+	// seededAt is when the seed command of this run ended, and seedTook how long it ran.
+	seededAt time.Time
+	seedTook time.Duration
+	// replacedKeys is what masking says about JSON, for the report of the copy. It is not
+	// in the session, because seeds that run beside each other share one.
+	replacedKeys []verify.ReplacedKeys
+	// seedPath holds the stand ins of an old seed, before the programs on PATH.
+	seedPath string
+	// seedLimit is how long a seed may run that is only compared. An old one that waits
+	// for a container waits for ever, because it reaches none.
+	seedLimit time.Duration
+	// personaTree is where the persona command runs when that is not Root: the version
+	// before the change, for a copy that must hold nothing of the change.
+	personaTree string
+	// seeds is what seedEffect found, which takes long and does not change. The second
+	// environment of this run shares it.
+	seeds *seedAnswer
 	// noCache is set by MarkNoCache for a run that must execute every check again
 	// rather than answer from an earlier run. See RunChecks.
 	noCache bool
+	// people are the accounts made last, for a pass that must not make them again: the
+	// page check still uses the sessions of the workflows.
+	people *personas.Result
+	// A rolling copy can have a temporary name when another checkout owns the usual one.
+	// This only points to it. scratchBranch wrote it into the journal before it was made,
+	// so af down removes it after a killed run, and both removals ask guardedDestroy.
+	rollingBranch *provider.Branch
+	// seen is shared with the copies made for a comparison and for the page checks.
+	seen *seenAddresses
+	// browser is what this run learned about the browsers and devices it drove.
+	browser browserWatch
 	// buildWith replaces the container builder, and is set only by tests. See
 	// runBuild.
 	buildWith func(context.Context, build.Request) (build.Result, error)
@@ -250,6 +319,9 @@ type Orchestrator struct {
 	// predictStores replaces goldenDatastoreNames for the overlapped build, and
 	// is set only by tests. See predictedStores.
 	predictStores func(*schema.Manifest) []string
+	// applied is the rule each column was masked with, for the report of the copy.
+	// Not in the session, because seeds that run beside each other share one.
+	applied string
 }
 
 // MarkEphemeral bounds the lifetime of the environment this orchestrator
@@ -314,7 +386,7 @@ func New(opts Options) (*Orchestrator, error) {
 		defer lineMu.Unlock()
 		unlocked(line)
 	}
-	return &Orchestrator{opts: opts, envID: EnvID(opts.Manifest.Name, opts.Branch), progress: progress}, nil
+	return &Orchestrator{opts: opts, envID: EnvID(opts.Manifest.Name, opts.Branch), progress: progress, seeds: &seedAnswer{}, seen: &seenAddresses{}}, nil
 }
 
 // EnvID returns the identifier for a project and branch.
@@ -402,7 +474,14 @@ func (o *Orchestrator) AddSink(s events.Sink) {
 // a failure inside open returns before there is a bus, and the alternative to
 // tolerating them here is a nil check repeated at every call site plus a panic
 // the first time one is forgotten.
+//
+// Nothing goes out while nobody can say whose environment this is. Another
+// checkout can have one under the same id, and the control plane would take what
+// is said here for that one: failed, or gone.
 func (o *Orchestrator) emit(s *session, level events.Level, t events.Type, msg string, f ...events.Field) {
+	if s != nil && s.unsure != nil {
+		return
+	}
 	o.emitFor(s, o.envID, level, t, msg, f...)
 }
 
@@ -462,15 +541,30 @@ func (o *Orchestrator) phaseEmitter(s *session, command string) func(phasetime.E
 
 // Result is what Up produced.
 type Result struct {
-	EnvID string
+	// RefusedHosts lists hosts the gateway blocked during this start.
+	// A nil slice means the log could not be read.
+	RefusedHosts []string
+	EnvID        string
+	// Made says that this call made a part of the environment, or began to, also
+	// when it failed later. Without it there is nothing new of this call to remove.
+	// A golden or an image does not count: they outlive every environment, and Down
+	// leaves them.
+	Made bool
 	// URL is where the first web service can be reached, if there is one.
 	URL string
 	// Services is what came up.
 	Services []provider.RunningService
 	// Golden is the database version the branch came from.
 	Golden string
+	// NewDatabase means this start got a fresh branch of Golden.
+	NewDatabase bool
 	// Built counts images built, and Cached counts those already present.
 	Built, Cached int
+	// Images is what each service was made from, by service. Up fills it in.
+	Images map[string]string
+	// Replaced are the services that ran when a run that brings a copy up to date
+	// got the lock, and run in another container now.
+	Replaced []string
 	// Duration is how long the whole thing took.
 	Duration time.Duration
 	// Proxied reports whether the egress sidecar is deciding outbound traffic.
@@ -488,6 +582,9 @@ type Result struct {
 	// succeeds, but "ok" must not be the only thing it says when nobody can
 	// sign in.
 	Degraded []string
+	// OpenDatabases are the entries of Degraded that say that other containers
+	// can open a database. Nothing that was measured is wrong because of them.
+	OpenDatabases []string
 	// EmptySource reports that the golden this environment branched holds no
 	// production data, because database.source_url_env names nothing and no
 	// seed command was run. The report says so at the top, because an
@@ -498,6 +595,8 @@ type Result struct {
 	// which is exactly what af down removes. Status fills it in; it is how a
 	// failed run's database branch is visible when no service is running.
 	Standing int
+	// Sessions says which tables that hold sign ins were emptied, and which not.
+	Sessions *SessionsReport
 	// Phases is where the time went, one entry per named phase of af up.
 	// It is filled on both success and failure, so a run that did not finish
 	// still says how far it got. Empty when no phase was timed.
@@ -515,9 +614,25 @@ type session struct {
 	// stores are the datastores other than the primary database, opened
 	// lazily by the commands that need one. A nil slice means they have not
 	// been opened; an empty one means the manifest declares none.
-	stores  []*datastoreHandle
+	stores []*datastoreHandle
+	// goldens is what database listed before it chose one.
+	goldens []provider.GoldenVersion
 	runtime provider.Runtime
 	builder *build.DockerBuilder
+	// keep is a run that brings a copy that is up to date and touches nothing else:
+	// its database stays, and production is not read. See BringUpToDate.
+	keep bool
+	// refused is why the project's own store was not used, and temporary the
+	// empty one a removal used in its place.
+	refused   error
+	temporary string
+	// unsure is why nobody could say whose environment this is.
+	unsure error
+	// began says that this start asked for its database and was not refused. The
+	// answer can get lost, and an older open record says nothing about this start.
+	began bool
+	// oldGolden is why a refresh that was due did not give a new masked copy.
+	oldGolden string
 }
 
 func (s *session) close() {
@@ -553,11 +668,16 @@ func (s *session) close() {
 	if s.lock != nil {
 		_ = s.lock.Release()
 	}
+	if s.temporary != "" {
+		_ = os.RemoveAll(s.temporary)
+	}
 }
 
-// open acquires the lock and every provider, in the order that lets a failure
-// leave the least behind.
+// open is for commands that require the primary database.
 func (o *Orchestrator) open(ctx context.Context, command string) (*session, error) {
+	if !o.opts.Manifest.HasPostgres() {
+		return nil, fmt.Errorf("%s needs Postgres, but database.provider is none", command)
+	}
 	return o.openLocking(ctx, command, o.envID)
 }
 
@@ -586,6 +706,19 @@ func (o *Orchestrator) openLocking(ctx context.Context, command, lockName string
 
 	s := &session{}
 	stateDir := filepath.Join(o.opts.Root, StateDir)
+	// Before the lock, which is a file in the same directory.
+	if err := state.CheckOwn(ctx, stateDir); err != nil {
+		if command != removalCommand {
+			return nil, err
+		}
+		// What is up still has to come down. Its containers carry this
+		// environment's label, so they are found without the store.
+		s.refused = err
+		if s.temporary, err = os.MkdirTemp("", "af-down-"); err != nil {
+			return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+		}
+		stateDir = s.temporary
+	}
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
 	}
@@ -641,11 +774,14 @@ func (o *Orchestrator) openLocking(ctx context.Context, command, lockName string
 	}
 	s.journal = journal.New(s.db, o.opts.Clock, s.bus)
 
-	if s.dbProv, err = o.newDatabaseProvider(ctx); err != nil {
-		s.close()
-		return nil, err
+	// A service-only run must not look up or destroy a branch by its environment name.
+	if m := o.opts.Manifest; m == nil || m.HasPostgres() {
+		if s.dbProv, err = o.newDatabaseProvider(ctx); err != nil {
+			s.close()
+			return nil, err
+		}
+		o.attachDatabaseProgress(s)
 	}
-	o.attachDatabaseProgress(s)
 	if s.runtime, err = o.newRuntime(ctx); err != nil {
 		s.close()
 		return nil, err
@@ -677,6 +813,19 @@ func (o *Orchestrator) openLocking(ctx context.Context, command, lockName string
 // cannot write. Anything that can, MaskApply, DestroyGolden, MaskPreview
 // through the masking key it may mint, stays on open.
 func (o *Orchestrator) openReading(ctx context.Context) (*session, error) {
+	s, err := o.openState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.dbProv, err = o.newDatabaseProvider(ctx); err != nil {
+		s.close()
+		return nil, err
+	}
+	o.attachDatabaseProgress(s)
+	return s, nil
+}
+
+func (o *Orchestrator) openState(ctx context.Context) (*session, error) {
 	if err := o.extensions().Validate(reservedProviderNames()); err != nil {
 		return nil, aferrors.Coded(aferrors.AFEXT001, "detail", err.Error())
 	}
@@ -689,11 +838,6 @@ func (o *Orchestrator) openReading(ctx context.Context) (*session, error) {
 	if s.db, err = state.Open(ctx, stateDir); err != nil {
 		return nil, err
 	}
-	if s.dbProv, err = o.newDatabaseProvider(ctx); err != nil {
-		s.close()
-		return nil, err
-	}
-	o.attachDatabaseProgress(s)
 	return s, nil
 }
 
@@ -928,17 +1072,7 @@ func (o *Orchestrator) mockPacks() ([]string, error) {
 // gets no key, because handing a credential to a container that has no use for
 // it is a credential in one more place for no reason.
 func (o *Orchestrator) modelEnv(ctx context.Context) []string {
-	if o.opts.Manifest.Egress == nil {
-		return nil
-	}
-	wanted := false
-	for _, r := range o.opts.Manifest.Egress.Rules {
-		if r.Mode == schema.ModeSynth {
-			wanted = true
-			break
-		}
-	}
-	if !wanted && o.opts.Manifest.Egress.Default != schema.ModeSynth {
+	if !o.makesUpAnswers() {
 		return nil
 	}
 
@@ -958,6 +1092,57 @@ func (o *Orchestrator) modelEnv(ctx context.Context) []string {
 	// credential in one more place for no reason.
 	o.opts.Redactor.Register(cfg.Key.Reveal())
 	return cfg.Environment()
+}
+
+// makesUpAnswers says that a rule, or the default, has a model answer.
+func (o *Orchestrator) makesUpAnswers() bool {
+	e := o.opts.Manifest.Egress
+	return e != nil && (e.Default == schema.ModeSynth ||
+		slices.ContainsFunc(e.Rules, func(r schema.EgressRule) bool { return r.Mode == schema.ModeSynth }))
+}
+
+// codeWords is what lets the sidecar tell the name of a field from a customer's.
+// Read only for an environment that has a model answer, from the project's own
+// tree. A secret, or somebody the environment signs in, is on neither list even
+// when the code has the same word, at any length: a password can be a word too.
+func (o *Orchestrator) codeWords(resolved *secrets.Resolved) codewords.List {
+	if !o.makesUpAnswers() {
+		return codewords.List{}
+	}
+	known := o.opts.Redactor.Registered()
+	if resolved != nil {
+		for _, v := range resolved.Values() {
+			known = append(known, v.Reveal())
+		}
+	}
+	deriver := personas.NewDeriver(o.envID, o.personaPolicy())
+	for _, p := range o.opts.Manifest.Personas {
+		mailbox, _, _ := strings.Cut(p.Email, "@")
+		known = append(known, p.Email, mailbox, p.Phone, deriver.For(p).Password.Reveal())
+		known = append(known, formsOf(p.Name)...)
+		known = append(known, formsOf(p.Tenant)...)
+		for _, v := range p.Attributes {
+			known = append(known, v)
+		}
+	}
+	return codewords.Gather(o.opts.Root, slices.DeleteFunc(known, func(v string) bool { return v == "" }))
+}
+
+// currentAuthority is the certificate authority of the environment that is up, and nil
+// when there is none to keep. A new one on every af up replaced every service, and the
+// sidecar with the record of what the environment had called.
+func (o *Orchestrator) currentAuthority(ctx context.Context, s *session) *envcert.Authority {
+	rt, ok := s.runtime.(interface {
+		Authority(context.Context, string) (*envcert.Authority, error)
+	})
+	if !ok {
+		return nil
+	}
+	ca, err := rt.Authority(ctx, o.envID)
+	if err != nil || !ca.Current(o.envID, o.opts.Clock.Now()) {
+		return nil
+	}
+	return ca
 }
 
 // needsInspection reports whether any rule requires reading inside TLS.
@@ -1259,7 +1444,7 @@ func (o *Orchestrator) openRuntime(
 	case schema.RuntimeLocal:
 		return local.New(local.Options{
 			Clock: o.opts.Clock, Redactor: o.opts.Redactor, TTL: o.ttl(),
-			Getenv: o.opts.Getenv,
+			Getenv: o.opts.Getenv, Owner: o.Owner(),
 		})
 	case schema.RuntimeKubernetes:
 		return o.newKubernetesRuntime(cfg)
@@ -1414,6 +1599,7 @@ func (o *Orchestrator) newKubernetesRuntime(cfg *schema.Runtime) (provider.Runti
 		ResolveProxyImage: o.resolveProxyImage,
 	}
 	opts.TTL = o.ttl()
+	opts.Owner = o.Owner()
 	if cfg != nil {
 		opts.Context = cfg.KubeconfigContext
 		opts.NamespacePrefix = cfg.NamespacePrefix
@@ -1452,6 +1638,26 @@ func (o *Orchestrator) resolveProxyImage(ctx context.Context) (string, error) {
 	return builder.EnsureProxyImage(ctx, o.progress)
 }
 
+// dockerDatabases returns an explicit nil on failure, for the reason
+// newDatabaseProvider gives.
+func (o *Orchestrator) dockerDatabases() (provider.Database, error) {
+	m := o.opts.Manifest
+	p, err := dockerdb.New(dockerdb.Options{
+		Version: databaseVersion(m), Clock: o.opts.Clock, Getenv: o.opts.Getenv,
+		Image:            databaseImage(m),
+		BranchImage:      o.opts.BranchImage,
+		Extensions:       databaseExtensions(m),
+		PreloadLibraries: databasePreloadLibraries(m),
+		StorageBytes:     databaseStorageBytes(m),
+		Project:          dockerutil.ProjectScope(o.opts.Root),
+		Owner:            o.Owner(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 // newDatabaseProvider builds the provider the manifest asked for.
 //
 // The manifest names a provider and the engine builds it here. Without this
@@ -1461,6 +1667,9 @@ func (o *Orchestrator) resolveProxyImage(ctx context.Context) (string, error) {
 // data in it.
 func (o *Orchestrator) newDatabaseProvider(ctx context.Context) (provider.Database, error) {
 	m := o.opts.Manifest
+	if m != nil && !m.HasPostgres() {
+		return nil, errors.New("this operation needs Postgres, but database.provider is none")
+	}
 	kind := schema.DBDocker
 	if m != nil && m.Database != nil && m.Database.Provider != "" {
 		kind = m.Database.Provider
@@ -1483,19 +1692,7 @@ func (o *Orchestrator) newDatabaseProvider(ctx context.Context) (provider.Databa
 	// DOCKER_HOST at a socket that is not there found it.
 	switch kind {
 	case schema.DBDocker:
-		p, err := dockerdb.New(dockerdb.Options{
-			Version: databaseVersion(m), Clock: o.opts.Clock, Getenv: o.opts.Getenv,
-			Image:            databaseImage(m),
-			BranchImage:      o.opts.BranchImage,
-			Extensions:       databaseExtensions(m),
-			PreloadLibraries: databasePreloadLibraries(m),
-			StorageBytes:     databaseStorageBytes(m),
-			Project:          dockerutil.ProjectScope(o.opts.Root),
-		})
-		if err != nil {
-			return nil, err
-		}
-		return p, nil
+		return o.dockerDatabases()
 
 	case schema.DBNeon:
 		db := m.Database
@@ -1650,10 +1847,12 @@ func (o *Orchestrator) newDatabaseProvider(ctx context.Context) (provider.Databa
 				"sources", strings.Join(o.secretChain().Considered(ctx), ", "))
 		}
 		p, err := pgurldb.New(ctx, pgurldb.Options{
+			Register:    o.opts.Redactor.Register,
 			AdminURL:    adminURL,
 			Variable:    name,
 			Clock:       o.opts.Clock,
 			MaxBranches: m.Database.MaxBranches,
+			Owner:       o.Owner(),
 		})
 		if err != nil {
 			return nil, err
@@ -1964,16 +2163,59 @@ func (o *Orchestrator) checkPolicy(ctx context.Context) error {
 // with empty fields would send it down a branch it currently skips, and
 // deciding what it should do there is a real change rather than a mechanical
 // one. Whoever takes it should start with that caller.
-func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
+func (o *Orchestrator) Up(ctx context.Context) (*Result, error) { return o.up(ctx, false, nil) }
+
+// up is Up. With onlyIfUp it starts nothing: a branch with no copy up is ErrNotUp.
+// That is asked under the lock, so an af down that ran a moment ago is seen.
+//
+// first runs under the lock before anything else, and its error ends the call.
+func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error) (result *Result, rerr error) {
 	started := o.opts.Clock.Now()
-	s, err := o.open(ctx, "af up")
+	s, err := o.openLocking(ctx, "af up", o.envID)
 	if err != nil {
 		return nil, err
 	}
 	defer s.close()
+	if first != nil {
+		if err := first(); err != nil {
+			return nil, err
+		}
+	}
+	locked := o.opts.Clock.Now()
+	var before []provider.RunningService
+	if onlyIfUp {
+		s.keep = true
+		now, err := s.runtime.Status(ctx, o.envID)
+		if err != nil {
+			return nil, err
+		}
+		if !CopyIsUp(&Result{URL: o.openedURL(now), Services: now.Services}) {
+			return nil, ErrNotUp
+		}
+		before = now.Services
+	}
 	ctx = s.tel.StartCommand(ctx, "af up")
 
 	result = &Result{EnvID: o.envID}
+	defer func() {
+		if result != nil {
+			result.Made = s.began || o.madeSince(ctx, s, locked)
+		}
+	}()
+
+	// Before the first event, and before the cleanup log has a line about it:
+	// another checkout's environment under the same id is not this one's to use,
+	// to replace, or to report as failed. A question without an answer stops the
+	// run further down, after the refusals that need no runtime.
+	var refusal error
+	refusal, s.unsure = o.whose(ctx, s, o.envID)
+	if refusal == nil && s.unsure == nil {
+		refusal = o.foreignBranch(ctx)
+	}
+	if refusal != nil {
+		o.auditNotStarted(ctx, refusal)
+		return result, refusal
+	}
 
 	// Said on every af up, before anything is created. An exact Supabase host
 	// allowed beside a database that is not a Supabase branch sends the
@@ -2015,7 +2257,7 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 			// The error code travels with the event so that the control plane
 			// and the pull request comment can say why without parsing a
 			// sentence written for a terminal.
-			o.eventErr(s, events.EnvFailed, rerr.Error(),
+			o.eventErr(s, events.EnvFailed, redact.Log(o.hide(rerr.Error())),
 				append(o.identity(),
 					startedField(started), events.F("code", string(codeOf(rerr))))...)
 			return
@@ -2046,11 +2288,16 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		if err := o.checkMigrateTools(); err != nil {
 			return err
 		}
-		return nil
+		return o.recordEnvOwner(ctx)
 	}); err != nil {
 		return result, err
 	}
 	defer func() {
+		if s.unsure != nil {
+			// Nothing was made, so there is nothing to count.
+			o.auditNotStarted(ctx, rerr)
+			return
+		}
 		// Reported whether the environment came up or not, because a failed
 		// creation still consumed capacity and a meter that only counts
 		// successes undercounts exactly the runs that cost the most.
@@ -2092,6 +2339,10 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		resolved, serr = o.resolveSecrets(ctx)
 		return serr
 	})
+	if err == nil && s.unsure != nil {
+		// Everything below may replace what is there, so it needs the answer.
+		err = s.unsure
+	}
 	if err != nil {
 		return result, err
 	}
@@ -2102,8 +2353,13 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	p, err := o.prepare(ctx, s, rec)
 	if p != nil {
 		result.Golden = p.golden
+		result.NewDatabase = p.branch.New && p.branch.From == p.golden && p.golden != ""
 		result.EmptySource = p.emptySource
+		// Before the error is looked at: the database is there either way.
+		o.recordBranchWarning(ctx, s, result, p.branch)
 	}
+	o.recordStoreWarnings(s, result)
+	o.recordOldGolden(s, result)
 	if err != nil {
 		// The mail clear is the one failure prepare can return that removes the
 		// environment itself. It is refused inside the database phase, before any
@@ -2113,12 +2369,17 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		if errors.As(err, &refusal) {
 			return result, o.removeAfterMailRefusal(ctx, s, refusal.err)
 		}
+		// One about a new masked copy says nothing against the app copy that is up.
+		if codeOf(err) == aferrors.AFDB053 && !errors.Is(err, provider.ErrKeepDatabase) {
+			return result, o.removeAfter(ctx, s, err, sessionsStay)
+		}
 		return result, err
 	}
 	branch, dbURL, migrateURL := p.branch, p.dbURL, p.migrateURL
 	storeVars, providedStores, platform := p.storeVars, p.providedStores, p.platform
 	specs := p.specs
 	result.Built, result.Cached = p.built, p.cached
+	result.Images = imagesOf(specs)
 
 	// The production mail provider was cleared from the branch inside
 	// prepareDatabases, straight after the branch was returned: before the
@@ -2167,11 +2428,15 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	insideURL, insideMigrateURL := dbURL, migrateURL
 	var databaseRoutes []provider.DatabaseRoute
 	err = rec.Run("network", func() error {
+		if !o.opts.Manifest.HasPostgres() {
+			return nil
+		}
 		attachable, isLocalBranch := s.dbProv.(local.Attachable)
 		switch {
 		case !isLocalBranch:
 			var nerr error
-			insideURL, insideMigrateURL, databaseRoutes, nerr = relayDatabaseURLs(dbURL, migrateURL, o.opts.Manifest.Egress)
+			insideURL, insideMigrateURL, databaseRoutes, nerr = relayDatabaseURLs(
+				dbURL, migrateURL, o.opts.Manifest.Egress, s.dbProv.Capabilities().SharedAddress)
 			return nerr
 		case !s.runtime.Capabilities().AttachesLocalDatabase:
 			// A database that is a container on this machine and a runtime that
@@ -2280,6 +2545,7 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 				o.progress(line)
 			},
 		}
+		spec.OnEmptyDatabase = emptyDatabaseCheck(migrateURL)
 		spec.SandboxCredentials = resolved.Sidecar
 		spec.ModelEnv = o.modelEnv(ctx)
 
@@ -2303,6 +2569,8 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 			return serr
 		}
 		spec.MockPacks = packs
+		words := o.codeWords(resolved)
+		spec.CodeNames, spec.CodeValues = words.Names, words.Values
 
 		// Every service receives every datastore's address, under the variable
 		// named after the store. A service that declared the variable itself keeps
@@ -2353,13 +2621,16 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 			return serr
 		}
 		if needsInspection(o.opts.Manifest.Egress) {
-			ca, caErr := envcert.Generate(o.envID, o.opts.Clock.Now())
-			if caErr != nil {
-				return caErr
+			ca := o.currentAuthority(ctx, s)
+			if ca == nil {
+				var caErr error
+				if ca, caErr = envcert.Generate(o.envID, o.opts.Clock.Now()); caErr != nil {
+					return caErr
+				}
+				o.progress("issued a certificate for this app copy so the proxy can read inside TLS where the policy needs it")
 			}
 			spec.CACertPEM, spec.CAKeyPEM = ca.CertPEM, ca.KeyPEM
 			o.opts.Redactor.Register(ca.KeyPEM.Reveal())
-			o.progress("issued an environment certificate so the proxy can read inside TLS where the policy needs it")
 		}
 		if serr := installDatabaseTrust(&spec, trust); serr != nil {
 			return serr
@@ -2369,7 +2640,7 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		}
 		o.opts.Redactor.Register(spec.DatabaseURL.Reveal())
 		o.opts.Redactor.Register(spec.MigrationDatabaseURL.Reveal())
-		return nil
+		return requireResolvedServices(spec.Services)
 	})
 	if err != nil {
 		return result, err
@@ -2381,12 +2652,23 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 			events.F("state", "starting"))
 	}
 
+	if o.beforeMigrations != nil && result.NewDatabase {
+		o.beforeMigrations(ctx, s)
+	}
 	var env provider.Env
 	err = rec.Run("start", func() error {
 		var serr error
-		env, serr = s.runtime.Up(ctx, spec)
+		env, serr = o.shareStart(s.runtime.Up(ctx, spec))
 		return serr
 	})
+	missed := map[string]string{}
+	for i, svc := range env.Services {
+		if svc.State == provider.NotStarted {
+			reason, _, _ := strings.Cut(strings.TrimSpace(svc.Detail), "\n")
+			missed[svc.Name] = strings.Join(strings.Fields(reason), " ")
+			env.Services[i].Detail = missed[svc.Name]
+		}
+	}
 	result.Services = env.Services
 	// Emitted before the error is returned, not after. A run that failed with
 	// three of five services up is exactly when somebody needs to see which
@@ -2394,7 +2676,9 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// starting forever.
 	for _, svc := range env.Services {
 		t, level := events.ServiceReady, events.LevelInfo
-		if !svc.Ready {
+		if svc.State == provider.NotStarted {
+			t, level = events.ServiceExited, events.LevelWarn
+		} else if !svc.Ready {
 			t, level = events.ServiceExited, events.LevelError
 		}
 		// Empty fields are left off rather than sent empty. A real run showed
@@ -2405,8 +2689,37 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 			nonEmpty("service", svc.Name, "kind", svc.Kind,
 				"url", svc.URL, "state", svc.State, "detail", svc.Detail)...)
 	}
+	// Also when the run was cancelled: a migration can have run and a service can be up.
+	late, cancelLate := context.WithTimeout(context.WithoutCancel(ctx), lateLimit)
+	defer cancelLate()
 	if err != nil {
+		if _, serr := o.emptySessions(late, s, branch, &p.emptied); serr != nil {
+			return result, o.removeAfter(ctx, s, o.afterFailedStart(serr, err), sessionsStay)
+		}
 		return result, err
+	}
+
+	// Again now that the migrations have run, because one of them can have moved the
+	// sessions to a table of another name. Before the personas, whose own sessions
+	// have to stay.
+	migrated, err := o.emptySessions(late, s, branch, &p.emptied)
+	if err != nil {
+		return result, o.removeAfter(ctx, s, err, sessionsStay)
+	}
+	result.Sessions = o.sessionsReport(ctx, s, p.golden, p.emptied, migrated)
+	result.Sessions.Stores = o.storeSessions(ctx, p.storeVars)
+	for _, line := range result.Sessions.Lines() {
+		o.progress(line)
+	}
+
+	if slices.ContainsFunc(spec.Services, func(s provider.ServiceSpec) bool { return s.Optional }) {
+		data, err := json.Marshal(missed)
+		if err != nil {
+			return result, err
+		}
+		if err := s.db.SetMeta(ctx, "not-started/"+o.envID, string(data)); err != nil {
+			return result, err
+		}
 	}
 
 	// The branch's sign in site address is set once the services are up and
@@ -2419,7 +2732,7 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	err = rec.Run("personas", func() error {
 		pctx := phasetime.WithStages(ctx, rec, "personas")
 		if aerr := phasetime.Stage(pctx, "auth-site", func() error {
-			return o.applyAuthSite(ctx, s, result, env.URL())
+			return o.applyAuthSite(ctx, s, result, o.openedURL(env))
 		}); aerr != nil {
 			return aerr
 		}
@@ -2433,17 +2746,21 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		//
 		// A failure here does not fail af up. The environment is running and can
 		// be browsed; what is missing is the accounts, and that is worth saying
-		// loudly rather than tearing down everything that did work. af test, where
-		// a missing persona genuinely blocks the agents, still treats it as fatal.
+		// loudly rather than tearing down everything that did work. Sessions of
+		// real people that stayed are no such failure: they end the run.
 		var provisioned *personas.Result
 		perr := phasetime.Stage(pctx, "provision", func() error {
 			var err error
 			provisioned, err = o.provisionPersonas(ctx, s)
 			return err
 		})
-		if perr != nil {
+		if codeOf(perr) == aferrors.AFDB053 {
+			return o.removeAfter(ctx, s, perr, sessionsStay)
+		} else if perr != nil {
 			o.recordPersonaFailure(s, result, perr)
 			return nil
+		} else if provisioned.VisitorOnly() {
+			result.Degraded = append(result.Degraded, report.NoUsersTable)
 		} else if provisioned != nil {
 			result.Personas = len(provisioned.Accounts)
 		}
@@ -2453,9 +2770,17 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		return result, err
 	}
 
-	result.URL = env.URL()
+	if o.opts.VerifyOpeningPage {
+		if err := o.checkOpeningPage(ctx, result, s.runtime, local.WaitForOpeningPage); err != nil {
+			return result, err
+		}
+		result.RefusedHosts = o.startRefusals(ctx, s.runtime, started)
+	}
+	result.URL = o.openedURL(env)
 	result.Proxied = env.ProxyReady
 	result.Duration = o.opts.Clock.Since(started)
+	result.Replaced = ReplacedServices(before, result.Services)
+	o.rememberUp(result, resolved)
 	return result, nil
 }
 
@@ -2469,6 +2794,7 @@ type prepared struct {
 	dbURL          secrets.Value
 	migrateURL     secrets.Value
 	emptySource    bool
+	emptied        personas.EmptiedSessions
 	storeVars      map[string]secrets.Value
 	providedStores []string
 	platform       *provider.ServiceEnv
@@ -2524,6 +2850,15 @@ func (o *Orchestrator) prepare(ctx context.Context, s *session, rec *phasetime.R
 func (o *Orchestrator) prepareDatabases(
 	ctx context.Context, s *session, rec *phasetime.Recorder, p *prepared,
 ) error {
+	if !o.opts.Manifest.HasPostgres() {
+		// A fresh run still needs the ownership checks for independent stores.
+		if o.wantsFresh(s) && len(goldenDatastoreNames(o.opts.Manifest)) > 0 {
+			if err := o.mayReplace(ctx, s); err != nil {
+				return err
+			}
+		}
+		return o.prepareStores(ctx, s, rec, p)
+	}
 	o.noteStep("database")
 	err := rec.Run("database", func() error {
 		var dberr error
@@ -2539,10 +2874,20 @@ func (o *Orchestrator) prepareDatabases(
 	// exists and before anything else touches it. Not conditional on the site
 	// address, so an empty one cannot skip it. The branch is the one database
 	// returned, not a second lookup.
-	if merr := o.clearMailOnBranch(ctx, s, p.branch); merr != nil {
+	if merr := o.clearMailOnBranch(ctx, s, p.branch); codeOf(merr) == aferrors.AFDB053 {
+		return merr // the database may be production, and that is not about mail
+	} else if merr != nil {
 		return &mailClearRefusal{err: merr}
 	}
+	// Nobody real may be signed in to the copy, whatever the personas are. Here,
+	// because nothing can reach the branch yet and nothing of ours is in it.
+	if p.emptied, err = o.emptySessions(ctx, s, p.branch, nil); err != nil {
+		return err
+	}
+	return o.prepareStores(ctx, s, rec, p)
+}
 
+func (o *Orchestrator) prepareStores(ctx context.Context, s *session, rec *phasetime.Recorder, p *prepared) error {
 	// The second store, and every one after it, before the services are built.
 	//
 	// Before rather than after, because a store the environment PROVIDES is
@@ -2551,7 +2896,7 @@ func (o *Orchestrator) prepareDatabases(
 	// starting both would put two ClickHouses on one network under one name,
 	// with Docker answering half the application's queries with the empty one.
 	o.noteStep("datastores")
-	err = rec.Run("datastores", func() error {
+	err := rec.Run("datastores", func() error {
 		var derr error
 		p.storeVars, p.providedStores, derr = o.datastores(ctx, s)
 		return derr
@@ -2697,12 +3042,57 @@ func sameNames(a, b []string) bool {
 	return true
 }
 
+// recordBranchWarning says what is wrong with a database that works, in the
+// same three places as recordPersonaFailure.
+func (o *Orchestrator) recordBranchWarning(ctx context.Context, s *session, result *Result, b provider.Branch) {
+	p, ok := s.dbProv.(interface {
+		BranchWarning(context.Context, provider.Branch) (said string, open bool)
+	})
+	if !ok || b.ProviderRef == "" {
+		return
+	}
+	msg, open := p.BranchWarning(ctx, b)
+	o.recordWarning(s, result, msg, open)
+}
+
+// recordStoreWarnings does the same for the servers of the other stores. Two
+// stores can be on one server, which is then named once.
+func (o *Orchestrator) recordStoreWarnings(s *session, result *Result) {
+	for _, h := range s.stores {
+		if !slices.Contains(result.OpenDatabases, h.warning) {
+			o.recordWarning(s, result, h.warning, true)
+		}
+	}
+}
+
+// recordOldGolden puts a refresh that did not finish beside the other warnings. Its line
+// was printed when it happened.
+func (o *Orchestrator) recordOldGolden(s *session, result *Result) {
+	if s.oldGolden != "" {
+		o.emit(s, events.LevelWarn, events.Warning, s.oldGolden)
+		result.Degraded = append(result.Degraded, s.oldGolden)
+	}
+}
+
+func (o *Orchestrator) recordWarning(s *session, result *Result, msg string, open bool) {
+	msg = o.opts.Redactor.String(msg)
+	if msg == "" {
+		return
+	}
+	if open {
+		result.OpenDatabases = append(result.OpenDatabases, msg)
+	}
+	o.progress(msg)
+	o.emit(s, events.LevelWarn, events.Warning, msg)
+	result.Degraded = append(result.Degraded, msg)
+}
+
 // recordPersonaFailure says, three ways, that the accounts could not be made:
 // a progress line, a warning event, and the result's Degraded list that every
 // front end prints. A progress line alone scrolled past under the build output
 // and the run ended "ok" with nobody able to sign in.
 func (o *Orchestrator) recordPersonaFailure(s *session, result *Result, perr error) {
-	msg := "the personas could not be created, so signing in will not work: " +
+	msg := "the test users could not be created, so signing in will not work: " +
 		o.opts.Redactor.String(perr.Error())
 	o.progress(msg)
 	o.emit(s, events.LevelWarn, events.Warning, msg)
@@ -2820,6 +3210,8 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 	if err != nil {
 		return "", zero, secrets.Value{}, secrets.Value{}, false, err
 	}
+	o.MarkOldGoldens(goldens)
+	s.goldens = goldens
 
 	// Whose golden it is, not merely that something produced it.
 	//
@@ -2843,6 +3235,19 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 		return "", zero, secrets.Value{}, secrets.Value{}, false, provErr
 	}
 	want := prov.digest()
+	if s.keep {
+		// The database is there and stays, so which golden is newest and whether one
+		// is due says nothing about it.
+		version, _, err := o.branchGolden(ctx, s)
+		if err != nil {
+			return "", zero, secrets.Value{}, secrets.Value{}, false, err
+		}
+		return withEmpty(prov.empty())(o.branchFrom(ctx, s, version, "which this app copy has already"))
+	}
+	if o.opts.SeedRoot != "" {
+		// One that is there was filled by the old version of another change.
+		goldens = nil
+	}
 	version, refused := pickGolden(goldens, want)
 	// A configured source and nothing to branch is a refusal rather than an
 	// empty database.
@@ -2866,6 +3271,13 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 		// 'af golden refresh' to be told so by the second command instead of
 		// the first.
 		source, sourceErr := o.sourceURL(ctx)
+		if sourceErr == nil && source.IsZero() {
+			// A machine that only pulls copies never has the source, and setting it is
+			// not what its user has to do.
+			if old := o.goldenFromOldDefaults(goldens, "", o.opts.Manifest.Database.SourceURLEnv); old != nil {
+				return "", zero, secrets.Value{}, secrets.Value{}, false, old
+			}
+		}
 		if sourceErr != nil {
 			return "", zero, secrets.Value{}, secrets.Value{}, false, sourceErr
 		}
@@ -2873,6 +3285,14 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 			return "", zero, secrets.Value{}, secrets.Value{}, false,
 				aferrors.Coded(aferrors.AFDB016,
 					"variable", o.opts.Manifest.Database.SourceURLEnv)
+		}
+		for _, g := range goldens {
+			if g.RefreshReason != "" && g.Provenance == want {
+				return "", zero, secrets.Value{}, secrets.Value{}, false, pgurldb.RefreshRequired(g.ID, g.RefreshReason)
+			}
+		}
+		if old := o.goldenFromOldDefaults(goldens, "", ""); old != nil {
+			return "", zero, secrets.Value{}, secrets.Value{}, false, old
 		}
 		return "", zero, secrets.Value{}, secrets.Value{}, false,
 			aferrors.Coded(aferrors.AFDB012, "count", fmt.Sprint(refused))
@@ -2897,6 +3317,12 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 				version = g.ID
 				break
 			}
+			if g.ID == pinned && g.FromOlderAF {
+				old := aferrors.Coded(aferrors.AFORC009, "version", pinned)
+				old.Entry.Message = "The database copy " + pinned + " that this comparison needs was made by an earlier version of af and is not used any more."
+				old.Entry.NextStep = o.howToReplace(ctx, goldens) + " Then run the comparison again."
+				return "", zero, secrets.Value{}, secrets.Value{}, false, old
+			}
 		}
 		if version == "" {
 			return "", zero, secrets.Value{}, secrets.Value{}, false, aferrors.Coded(
@@ -2907,7 +3333,7 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 		// without an event, so the one run most likely to be a compliance
 		// rehearsal, where the version is pinned precisely so two environments
 		// share it, was the run the control plane heard nothing about.
-		o.announceGolden(s, goldens, version, "golden "+version+" is pinned")
+		o.announceGolden(s, goldens, version, "database copy "+version+" is pinned")
 		o.noteEmptySource(prov)
 		return withEmpty(prov.empty())(o.branchFrom(ctx, s, version,
 			"pinned by the caller, "+prov.describe()))
@@ -2931,12 +3357,17 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 			o.progress("refreshing the golden first: " + why)
 			res, refreshErr := o.refreshWithin(ctx, s)
 			switch {
+			case errors.Is(refreshErr, provider.ErrKeepDatabase):
+				// The new copy may be production itself. Nobody may go on as if
+				// that were a refresh that did not work today.
+				return "", zero, secrets.Value{}, secrets.Value{}, false, refreshErr
 			case refreshErr != nil:
 				// Not fatal. An environment branched from yesterday's golden
 				// is worth more than no environment at all, and the reason it
 				// could not be refreshed is said rather than swallowed.
-				o.progress("the refresh did not finish, so this environment " +
-					"branches the golden that is already there: " + refreshErr.Error())
+				s.oldGolden = o.opts.Redactor.String("the refresh did not finish, so this app copy " +
+					"uses the database copy that is already there: " + refreshErr.Error())
+				o.progress(s.oldGolden)
 			case res.Version != "":
 				version = res.Version
 			}
@@ -2944,12 +3375,12 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 	}
 
 	if version == "" {
-		o.progress("no golden yet, creating one")
+		o.progress("no database copy yet, creating one")
 		// Said here, where the golden is made, and not only in the report.
 		// An empty golden and a masked copy of production produce the same
 		// progress lines, the same events and the same green environment,
 		// and the difference is every row.
-		o.event(s, events.GoldenRefreshing, "no golden yet, creating one",
+		o.event(s, events.GoldenRefreshing, "no database copy yet, creating one",
 			events.F("phase", "refreshing"), events.F("empty_source", prov.empty()))
 		seed := ""
 		if o.opts.Manifest.Database != nil {
@@ -2968,19 +3399,22 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 			return "", zero, secrets.Value{}, secrets.Value{}, false, rulesErr
 		}
 
-		gv, refreshErr := s.dbProv.RefreshGolden(ctx,
+		gv, refreshErr := o.makeGolden(ctx, s,
 			o.seedGoldenSpec(s, seed, key, rules, hash, want))
 		if refreshErr != nil {
 			return "", zero, secrets.Value{}, secrets.Value{}, false, refreshErr
 		}
 		version = gv.ID
-		o.event(s, events.GoldenReady, "golden "+version+" is ready", o.goldenFields(gv)...)
+		if o.opts.SeedRoot != "" {
+			o.filled = version
+		}
+		o.event(s, events.GoldenReady, "database copy "+version+" is ready", o.goldenFields(gv)...)
 	} else {
 		// Reported even though nothing was done, because the display cannot
 		// tell a verified golden from an unverified one by its absence, and
 		// calling a verified golden unverified on every ordinary run is worse
 		// than one extra event.
-		o.announceGolden(s, goldens, version, "golden "+version+" is verified")
+		o.announceGolden(s, goldens, version, "database copy "+version+" is ready")
 	}
 	o.noteEmptySource(prov)
 	return withEmpty(prov.empty())(o.branchFrom(ctx, s, version, prov.describe()))
@@ -2990,8 +3424,8 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 // was built from nothing. One sentence, the same in both places, so a reader
 // who saw it in a terminal recognises it on a pull request.
 const EmptySourceSentence = "This ran on an empty database. database.source_url_env names " +
-	"nothing, so the migrations built the schema and no production data was masked or " +
-	"branched. Set database.source_url_env: PRODUCTION_DATABASE_URL and add that secret " +
+	"nothing, so the migrations built the schema and no production data was copied. " +
+	"Set database.source_url_env: PRODUCTION_DATABASE_URL and add that secret " +
 	"to the repository."
 
 // noteEmptySource prints the sentence once per run, before the branch is
@@ -3040,14 +3474,31 @@ func (o *Orchestrator) branchFrom(
 	// and would have been a leak per environment on Neon the moment something
 	// did.
 	var rec journal.Record
+	begunHere := false // the record is this call's own, and not one an earlier run left open
+	began := s.began
 	before := func(c context.Context) error {
-		var e error
+		earlier, e := o.mayHaveMadeBranch(c, s, o.envID)
+		begunHere = e == nil && !earlier
 		rec, e = s.journal.Intent(
 			c, o.envID, s.dbProv.Name(), journal.KindDatabaseBranch, o.envID, nil)
+		s.began = began || e == nil
 		return e
 	}
 	branch, kept, err := o.guardedBranch(ctx, s, version, o.envID, true, before)
+	if pin := o.opts.PinGolden; err == nil && pin != "" && branch.From != pin {
+		// Never replaced here. Another machine may be using it. A record from an
+		// earlier run stays, because af down removes this checkout's copy by it.
+		if rec.ID != 0 && begunHere {
+			journalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = s.journal.Compensated(journalCtx, rec.ID)
+			cancel()
+		}
+		return "", zero, secrets.Value{}, secrets.Value{}, fmt.Errorf("the existing database is from %q, but this run requires %q. Run af down before retrying", branch.From, pin)
+	}
 	if err != nil {
+		if branch.ProviderRef == "" && refusedBeforeMaking(err) {
+			s.began = began
+		}
 		if rec.ID != 0 && branch.ProviderRef != "" {
 			journalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			commitErr := s.journal.Commit(journalCtx, rec.ID, branch.ProviderRef)
@@ -3055,7 +3506,7 @@ func (o *Orchestrator) branchFrom(
 			if commitErr != nil {
 				return "", zero, secrets.Value{}, secrets.Value{}, fmt.Errorf("branch failed (%w) and its partial resource could not be journalled: %w", err, commitErr)
 			}
-		} else if rec.ID != 0 && branch.ProviderRef == "" && codeOf(err) == aferrors.AFDB051 {
+		} else if rec.ID != 0 && begunHere && branch.ProviderRef == "" && refusedBeforeMaking(err) {
 			// Refused: the intent was recorded but nothing was created, so no later
 			// replay may try to delete the branch by name. Its error is ignored; the
 			// refusal is what the caller sees.
@@ -3068,9 +3519,26 @@ func (o *Orchestrator) branchFrom(
 	// The provider's own reference for the branch, which for a hosted provider
 	// is not derivable from the environment identifier. Without it a
 	// compensating delete has nothing to address.
-	if !kept {
-		if err := s.journal.Commit(ctx, rec.ID, branch.ProviderRef); err != nil {
+	// What was said of the views of the database before this one is not true of it. Not every
+	// provider says that it found one, so only its own word that it made this one counts.
+	if branch.New {
+		if err := o.noteViewsLeft(ctx, s, o.envID, false); err != nil {
 			return "", zero, secrets.Value{}, secrets.Value{}, err
+		}
+	}
+	if !kept {
+		if err := s.journal.Commit(context.WithoutCancel(ctx), rec.ID, branch.ProviderRef); err != nil {
+			return "", zero, secrets.Value{}, secrets.Value{}, err
+		}
+	}
+	if branch.From != "" && branch.From != version {
+		o.progress("The database of this environment is still the copy of " + branch.From + ", so this run tests that one. For " +
+			version + " run af down first.")
+		version = branch.From
+	}
+	for _, g := range s.goldens {
+		if g.ID == version && g.FromOlderAF {
+			o.progress(fmt.Sprintf(oldCopyInUse, "The database", o.howToReplace(ctx, s.goldens)))
 		}
 	}
 	direct, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
@@ -3082,7 +3550,7 @@ func (o *Orchestrator) branchFrom(
 	// appears rather than wherever somebody remembered to.
 	o.opts.Redactor.Register(direct.Reveal())
 
-	o.event(s, events.DBBranched, "branched from "+version,
+	o.event(s, events.DBBranched, "made from database copy "+version,
 		events.F("phase", "branched"), events.F("version", version))
 
 	pooled := direct
@@ -3117,6 +3585,49 @@ func (o *Orchestrator) say(lines ...string) {
 	}
 }
 
+// notStartedWhy says why af up starts nothing for a service. Empty means that it
+// starts one.
+type notStartedWhy string
+
+const (
+	// scheduledRoute is a platform cron. It is a route of a web service and has no
+	// process of its own. It used to be built and started as a second copy of that
+	// service which nothing ever called, so the environment reported the scheduled
+	// part of the pipeline ready while it was untested.
+	scheduledRoute notStartedWhy = "a scheduled route"
+	// providedStore is a service the environment provides as a datastore. That is
+	// how the store used to be declared, before a datastore could be, and the two
+	// mean the same thing: an image of ClickHouse with nothing in it, versus a
+	// masked copy of production's events. Building it as well would spend a pull and
+	// a container to start the empty one beside the full one, under the same name.
+	providedStore notStartedWhy = "a datastore"
+)
+
+// notStarted is the one place that decides which services af up leaves out.
+// provided holds the names of the datastores the environment provides.
+func notStarted(svc schema.Service, provided []string) notStartedWhy {
+	switch {
+	case svc.IsHTTPCron():
+		return scheduledRoute
+	case slices.Contains(provided, svc.Name):
+		return providedStore
+	}
+	return ""
+}
+
+// StartedServices lists the services af up starts a container for, so that nobody
+// waits for one that is never made.
+func StartedServices(m *schema.Manifest) []schema.Service {
+	provided := goldenDatastoreNames(m)
+	var out []schema.Service
+	for _, svc := range m.Services {
+		if notStarted(svc, provided) == "" {
+			out = append(out, svc)
+		}
+	}
+	return out
+}
+
 // buildServices builds an image for every service in the manifest.
 //
 // The skip decisions come first, one service at a time in manifest order, so
@@ -3139,32 +3650,16 @@ func (o *Orchestrator) buildServices(
 		return nil, 0, 0, err
 	}
 
-	// A service the environment provides as a datastore is not built and not
-	// started, and the line says so on every run. It is how the store used to
-	// be declared, before a datastore could be, and the two mean the same
-	// thing: an image of ClickHouse with nothing in it, versus a masked copy
-	// of production's events. Building it as well would spend a pull and a
-	// container to start the empty one beside the full one, under the same
-	// name.
-	byDatastore := map[string]bool{}
-	for _, name := range provided {
-		byDatastore[name] = true
-	}
-
 	var todo []schema.Service
 	for _, svc := range o.opts.Manifest.Services {
-		if svc.IsHTTPCron() {
-			// A platform cron is a route of a web service and has no process of
-			// its own. It used to be built and started as a second copy of that
-			// service which nothing ever called, so the environment reported
-			// the scheduled part of the pipeline ready while it was untested.
+		switch notStarted(svc, provided) {
+		case scheduledRoute:
 			o.progress(fmt.Sprintf("%s is a scheduled route, not a process, so nothing is started for it: "+
 				"fire it with af cron run %s", svc.Name, svc.Name))
 			continue
-		}
-		if byDatastore[svc.Name] {
+		case providedStore:
 			o.progress(fmt.Sprintf(
-				"the environment provides %s as a datastore, holding a masked copy of "+
+				"the app copy provides %s as a datastore, holding a masked copy of "+
 					"production, so the service declaring it is not started and %s still "+
 					"resolves to the store", svc.Name, svc.Name))
 			continue
@@ -3220,7 +3715,9 @@ func (o *Orchestrator) buildServices(
 				// not recorded and does not cancel anything again.
 				if runCtx.Err() == nil || !isContextStop(err) {
 					failures[i] = err
-					cancel()
+					if !svc.Optional {
+						cancel()
+					}
 				}
 				return
 			}
@@ -3233,6 +3730,13 @@ func (o *Orchestrator) buildServices(
 	built, cached := 0, 0
 	allDone := true
 	for i, svc := range todo {
+		if svc.Optional && failures[i] != nil {
+			spec := serviceSpec(svc, "")
+			spec.SkipReason = buildReason(failures[i])
+			specs = append(specs, spec)
+			failures[i] = nil
+			continue
+		}
 		if !results[i].done {
 			allDone = false
 			continue
@@ -3244,6 +3748,7 @@ func (o *Orchestrator) buildServices(
 		}
 		spec := serviceSpec(svc, results[i].image)
 		spec.Migrate = svc.Migrate
+		spec.CreateIfEmpty = svc.CreateIfEmpty
 		specs = append(specs, spec)
 	}
 	for _, err := range failures {
@@ -3257,6 +3762,25 @@ func (o *Orchestrator) buildServices(
 		return nil, built, cached, ctx.Err()
 	}
 	return specs, built, cached, nil
+}
+
+// The build message already includes the failed step. The wrapped
+// error repeats it, sometimes with the full build log.
+func buildReason(err error) string {
+	var coded *aferrors.Error
+	if aferrors.As(err, &coded) {
+		if reason := coded.Fields["reason"]; reason != "" {
+			// Docker puts a long cache key before a missing file.
+			if strings.Contains(reason, "failed to calculate checksum") && strings.HasSuffix(reason, ": not found") {
+				if i := strings.LastIndex(reason, `: "`); i >= 0 {
+					return "missing file " + strings.TrimSuffix(reason[i+2:], ": not found")
+				}
+			}
+			return reason
+		}
+		return coded.Message()
+	}
+	return err.Error()
 }
 
 // isContextStop reports whether err is the error a build returns when its
@@ -3286,15 +3810,23 @@ func isContextStop(err error) bool {
 // do. Its caller sets it; this one does not.
 func serviceSpec(svc schema.Service, image string) provider.ServiceSpec {
 	spec := provider.ServiceSpec{
-		Name:       svc.Name,
-		Image:      image,
-		Kind:       string(orDefault(string(svc.Kind), "worker")),
-		Command:    svc.Command,
-		Port:       svc.Port,
-		HealthPath: svc.HealthPath,
-		DependsOn:  svc.DependsOn,
-		Env:        serviceEnv(svc),
-		Replicas:   svc.Replicas,
+		Name:        svc.Name,
+		Image:       image,
+		Kind:        string(orDefault(string(svc.Kind), "worker")),
+		Command:     svc.Command,
+		Args:        svc.Args,
+		Port:        svc.Port,
+		PortGuessed: svc.PortGuessed,
+		HealthPath:  svc.HealthPath,
+		DependsOn:   svc.DependsOn,
+		Optional:    svc.Optional,
+		Env:         serviceEnv(svc),
+		Replicas:    svc.Replicas,
+	}
+	for _, v := range svc.Env {
+		if v.PublicURL {
+			spec.PublicURLNames = append(spec.PublicURLNames, v.Name)
+		}
 	}
 	// The size, resolved here so that neither runtime parses a manifest
 	// string for itself. A quantity that will not parse is refused at
@@ -3362,7 +3894,9 @@ func resolveInto(service string, env map[string]secrets.Value, resolved *secrets
 func serviceEnv(svc schema.Service) map[string]secrets.Value {
 	out := map[string]secrets.Value{}
 	for _, e := range svc.Env {
-		out[e.Name] = secrets.New(e.Value)
+		if !e.PublicURL {
+			out[e.Name] = secrets.New(e.Value)
+		}
 	}
 	return out
 }
@@ -3430,7 +3964,7 @@ func (o *Orchestrator) buildOneFrom(
 
 	if svc.Build != nil && svc.Build.Strategy == schema.BuildImage {
 		if svc.Build.Image == "" {
-			err := aferrors.Coded(aferrors.AFBLD010, "service", svc.Name)
+			err := noWayToBuild(svc.Name, dir)
 			o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
 			return "", false, err
 		}
@@ -3469,7 +4003,12 @@ func (o *Orchestrator) buildOneFrom(
 	// leaves out. The same three questions the switch below asks of the
 	// context, asked of the disk with the same ignore file, so the two cannot
 	// disagree about a Dockerfile the ignore file excludes.
-	if generatesDockerfile(contextRoot, svc, dir, ig, inContext) {
+	program, inputs := detect.GoProgramDockerfile(contextRoot, svc, ig)
+	if inputs != ig {
+		o.say(svc.Name + ": the release needs a compiled program. Including source files excluded by * in .dockerignore.")
+		ig = inputs
+	}
+	if program != "" || generatesDockerfile(contextRoot, svc, dir, ig, inContext) {
 		withDefaults, igErr := ig.With(build.GeneratedBuildExcludes...)
 		if igErr != nil {
 			return "", false, igErr
@@ -3528,12 +4067,17 @@ func (o *Orchestrator) buildOneFrom(
 			o.say(svc.Name + ": " + line)
 		}
 	}
+	req.Notice = func(line string) { o.say(svc.Name + ": " + line) }
 	if svc.Build != nil {
 		req.Target = svc.Build.Target
 		req.Args = svc.Build.Args
 	}
 
 	switch {
+	case program != "":
+		req.Dockerfile, req.DockerfilePath = program, "Dockerfile"
+		o.say(svc.Name + ": building the Go program the Dockerfile copies")
+		explained = true
 	case svc.Build != nil && svc.Build.Dockerfile != "":
 		named := strings.TrimPrefix(filepath.ToSlash(svc.Build.Dockerfile), "./")
 		translated, inside := inContext(named)
@@ -3544,21 +4088,14 @@ func (o *Orchestrator) buildOneFrom(
 			return "", false, err
 		}
 		req.DockerfilePath = translated
-		// Named, on disk, and not in the context. The manifest validator
-		// checks the file exists and it does; the build sends a filtered copy
-		// of the tree to the daemon and names the Dockerfile inside it, so a
-		// path the ignore file excludes is simply absent. The daemon then says
-		// "cannot locate specified Dockerfile" about a file anybody can see,
-		// and the next hour is spent looking at the wrong thing.
-		//
-		// `docker build -f` does not have this problem, which is what makes it
-		// so confusing: the same Dockerfile builds by hand and not here,
-		// because -f reads from the host and never consults .dockerignore.
 		if !bctx.Has(req.DockerfilePath) {
-			err := aferrors.Coded(aferrors.AFBLD011,
-				"service", svc.Name, "dockerfile", req.DockerfilePath)
-			o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
-			return "", false, err
+			req.Dockerfile = ignoredDockerfile(contextRoot, req.DockerfilePath, ig)
+			if req.Dockerfile == "" {
+				err := aferrors.Coded(aferrors.AFBLD011,
+					"service", svc.Name, "dockerfile", req.DockerfilePath)
+				o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
+				return "", false, err
+			}
 		}
 	case bctx.Has(serviceDir(inContext, dir, "Dockerfile")):
 		req.DockerfilePath = serviceDir(inContext, dir, "Dockerfile")
@@ -3571,7 +4108,7 @@ func (o *Orchestrator) buildOneFrom(
 		}
 		bp, ok := build.DetectBuildpack(bctx, detectIn, svc.Command, svc.Port)
 		if !ok {
-			err := aferrors.Coded(aferrors.AFBLD010, "service", svc.Name)
+			err := noWayToBuild(svc.Name, dir)
 			o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
 			return "", false, err
 		}
@@ -3593,8 +4130,8 @@ func (o *Orchestrator) buildOneFrom(
 	if missing := platformBuild(&req, platform, svc, files, buildDir, generated); len(missing) > 0 {
 		o.say(fmt.Sprintf(
 			"%s: its Dockerfile declares no ARG for %s, so the image is built without this "+
-				"environment's own value and a browser bundle built there keeps whatever the "+
-				"build finds; add an ARG and an ENV line for each before the build step",
+				"app copy's own value and a browser bundle built there keeps whatever the "+
+				"build finds. Add an ARG and an ENV line for each before the build step",
 			svc.Name, strings.Join(missing, ", ")))
 	}
 
@@ -3608,8 +4145,8 @@ func (o *Orchestrator) buildOneFrom(
 	// before it does any work. Falling back to it silently would be a
 	// regression that looks exactly like a slow machine, and Docker is
 	// removing it, so the day it disappears the message is already there.
-	if s.builder != nil && !s.builder.UsesBuildKit() {
-		o.say(svc.Name + ": the daemon has no BuildKit, so this build uses the legacy builder and will be slow")
+	if s.builder != nil && s.builder.OldBuilderNotice() != "" {
+		o.say(svc.Name + ": " + s.builder.OldBuilderNotice())
 		o.event(s, events.Warning, svc.Name+": building with the legacy builder",
 			events.F("service", svc.Name), events.F("builder", "legacy"))
 	}
@@ -3618,7 +4155,7 @@ func (o *Orchestrator) buildOneFrom(
 		// The build output is the only thing that explains a failed build, so
 		// it is printed here whether or not verbose was asked for. Withholding
 		// it would leave somebody with a code and no reason.
-		if !o.opts.Verbose {
+		if !o.opts.Verbose && !svc.Optional {
 			o.say(res.Log...)
 		}
 		o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
@@ -3677,6 +4214,40 @@ type Teardown struct {
 	EnvID   string
 	Removed int
 	Pending []provider.PendingResource
+	// held is this environment's own database, when it can still hold real sessions.
+	held *HeldDatabaseError
+}
+
+// removalCommand is the one command that goes on without a store it refused.
+const removalCommand = "af down"
+
+// sayWhatTheStoreWasNotAskedFor reports a removal that ran without the cleanup
+// log. What is on the local Docker is found by its label, so with a local
+// database nothing is left and af down exits 0. A database at a hosted provider
+// may only be named in the log, and only the log says who made a branch at a
+// registered datastore provider. With one of those nobody can say that all is gone, and af down exits
+// 10.
+func (o *Orchestrator) sayWhatTheStoreWasNotAskedFor(s *session, td *Teardown) {
+	if s.refused == nil {
+		return
+	}
+	o.progress(s.refused.Error())
+	var coded *aferrors.Error
+	if errors.As(s.refused, &coded) {
+		o.progress(coded.NextStep())
+	}
+	if s.dbProv != nil && s.dbProv.Name() != "docker" {
+		td.Pending = append(td.Pending, provider.PendingResource{Kind: "database", ID: td.EnvID,
+			Reason: "the cleanup log was not used, so look at your database provider for a branch of this environment"})
+	}
+	// A registered provider's branch does not say who made it, so without the log
+	// it stays.
+	for _, ds := range datastoreDeclarations(o.opts.Manifest) {
+		if _, registered := o.extensions().DatastoreProviderNamed(ds.Provider); registered && isGoldenStore(ds) {
+			td.Pending = append(td.Pending, provider.PendingResource{Kind: "datastore/" + ds.Name, ID: td.EnvID,
+				Reason: "the cleanup log was not used, so look in this datastore for a branch of this environment"})
+		}
+	}
 }
 
 // Down removes the environment and everything it created.
@@ -3686,12 +4257,24 @@ type Teardown struct {
 // removed is returned, which is what makes the difference between exit 0 and
 // exit 10 meaningful.
 func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
-	s, err := o.open(ctx, "af down")
+	s, err := o.openLocking(ctx, removalCommand, o.envID)
 	if err != nil {
 		return nil, err
 	}
 	defer s.close()
 	ctx = s.tel.StartCommand(ctx, "af down")
+	if o.opts.TakeOver {
+		ctx = dockerutil.TakeOver(ctx)
+	}
+	// Before the events, which would tell the control plane that the other
+	// checkout's environment is gone, with its egress log as this one's. Without
+	// an answer no event goes out either. See emit.
+	var refusal error
+	if refusal, s.unsure = o.whose(ctx, s, o.envID); refusal != nil {
+		td := leftAlone(o.envID, refusal)
+		o.sayWhatTheStoreWasNotAskedFor(s, td)
+		return td, nil
+	}
 
 	o.event(s, events.EnvDestroying, "removing "+o.envID)
 
@@ -3701,7 +4284,13 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 	// control plane cannot tell a resend from a second report, and the
 	// console's network page counts rows. Sending them from two places would
 	// double every number on it.
-	o.ReportDecisions(ctx, s)
+	//
+	// Not without an answer about the owner, because it may be another checkout's
+	// log. Nothing is lost: teardown leaves the sidecar then, and the next af down
+	// that gets an answer reports it.
+	if s.unsure == nil {
+		o.ReportDecisions(ctx, s)
+	}
 
 	// Build the finish command: "af down" plus --branch if the branch is not empty.
 	branch := o.Branch()
@@ -3710,6 +4299,7 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 		finish += " --branch " + shellQuote(branch)
 	}
 	td := o.teardown(ctx, s, o.envID, finish)
+	o.sayWhatTheStoreWasNotAskedFor(s, td)
 
 	// Ordering, and it is load bearing rather than stylistic: the replay inside
 	// teardown can append to td.Pending, and the event below reports
@@ -3724,11 +4314,13 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 		append(o.identity(),
 			events.F("removed", td.Removed), events.F("pending", len(td.Pending)))...)
 
-	o.observe(ctx, extension.LifecycleEvent{
-		Repository: o.opts.Manifest.Name,
-		EnvID:      o.envID,
-		Kind:       "environment.torn_down",
-	})
+	if s.unsure == nil {
+		o.observe(ctx, extension.LifecycleEvent{
+			Repository: o.opts.Manifest.Name,
+			EnvID:      o.envID,
+			Kind:       "environment.torn_down",
+		})
+	}
 	// After the teardown rather than before it, and its failures are swallowed
 	// by o.audit rather than returned. Both halves of that are the contract the
 	// AuditSink interface states: a sink observes and cannot alter, and a
@@ -3739,8 +4331,20 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 	detail := o.auditDetail()
 	detail["removed"] = td.Removed
 	detail["pending"] = len(td.Pending)
+	// Another action when nobody could say whose environment it is, because a
+	// receiver counts and searches by the action and not by the outcome.
+	action := "environment.torn_down"
+	detail["outcome"] = "removed"
+	switch {
+	case s.unsure != nil:
+		action = "environment.teardown_unconfirmed"
+		detail["outcome"] = "not confirmed"
+		detail["code"] = string(codeOf(s.unsure))
+	case len(td.Pending) > 0:
+		detail["outcome"] = "incomplete"
+	}
 	o.audit(ctx, extension.AuditEntry{
-		Action:     "environment.torn_down",
+		Action:     action,
 		TargetType: "environment",
 		TargetID:   o.envID,
 		Detail:     detail,
@@ -3783,10 +4387,10 @@ func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string, f
 	td := &Teardown{EnvID: envID}
 
 	// a. Provider side first: database branch (paid, remote, billed by the hour).
-	if err := o.destroyDatabase(ctx, s, envID); err != nil {
-		td.Pending = append(td.Pending, provider.PendingResource{
-			Kind: "database", ID: envID, Reason: err.Error(),
-		})
+	if err := o.destroyDatabase(ctx, s, envID); errors.Is(err, errNoBranchMadeHere) {
+		o.progress("no database was made here for this app copy, so none was removed")
+	} else if err != nil {
+		o.keptDatabase(ctx, s, envID, td, err)
 	} else {
 		td.Removed++
 		o.progress("removed the database branch")
@@ -3794,10 +4398,17 @@ func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string, f
 
 	// b. Datastores, each bounded by storeDestroyWait so a local Docker-backed
 	// store cannot hold the rest forever.
-	o.datastoreTeardown(ctx, s, envID, td)
+	o.datastoreTeardown(ctx, s, envID, td, finish)
 
 	// c. Runtime sweep: bounded probe then label sweep.
-	rt, err := s.runtime.Down(ctx, envID)
+	//
+	// Not when it could not say whose environment this is. It may answer again by
+	// now, and would take the egress log away before anybody reported it.
+	var rt provider.Teardown
+	err := s.unsure
+	if err == nil {
+		rt, err = s.runtime.Down(ctx, envID)
+	}
 	td.Removed += rt.Removed
 	td.Pending = append(td.Pending, rt.Pending...)
 	dockerDown := err != nil
@@ -3818,7 +4429,36 @@ func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string, f
 	// entirely and drop the runtime's own container/network/volume Skipped
 	// records from the pending list because the single runtime sentence covers them.
 	o.reconcile(ctx, s, envID, td, dockerDown, finish)
+
+	// The words are those of providers and drivers, which can hold an address with its
+	// password.
+	if len(td.Pending) > 0 && o.opts.Redactor != nil {
+		o.learnSecrets(context.WithoutCancel(ctx), nil)
+		for i := range td.Pending {
+			td.Pending[i].Reason = o.hide(td.Pending[i].Reason)
+		}
+	}
 	return td
+}
+
+// keptDatabase says why a database was not removed. One on an own server that this
+// checkout cannot prove it made stays for good, so its record is closed: the replay would
+// only be refused again, and name it twice.
+func (o *Orchestrator) keptDatabase(ctx context.Context, s *session, envID string, td *Teardown, err error) {
+	kept := provider.PendingResource{Kind: "database", ID: envID, Reason: err.Error(), Unproven: unproven(err)}
+	if _, ok := s.dbProv.(branchOwner); ok && asRefusal(err) != nil {
+		o.closeBranchRecords(ctx, s, envID)
+		kept.Reason = reasonOf(err)
+	}
+	var held *HeldDatabaseError
+	if errors.As(err, &held) {
+		// What may be somebody else's does not count against the change. This does.
+		kept.Reason, kept.Sessions, kept.Unproven = held.Error(), true, false
+		if envID == td.EnvID {
+			td.held = held
+		}
+	}
+	td.Pending = append(td.Pending, kept)
 }
 
 // observe reports a lifecycle event to whatever is registered.
@@ -3837,6 +4477,36 @@ func (o *Orchestrator) observe(ctx context.Context, event extension.LifecycleEve
 	}
 }
 
+// A removed container cannot tell status why it failed. Read the last
+// start for this branch, but never let it override a live service.
+func (o *Orchestrator) restoreSkipped(ctx context.Context, env *provider.Env) error {
+	if o.opts.Manifest == nil || !slices.ContainsFunc(o.opts.Manifest.Services, func(s schema.Service) bool { return s.Optional }) {
+		return nil
+	}
+	db, err := state.Open(ctx, filepath.Join(o.opts.Root, StateDir))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	data, err := db.Meta(ctx, "not-started/"+o.envID)
+	if err != nil || data == "" {
+		return err
+	}
+	var missed map[string]string
+	if err := json.Unmarshal([]byte(data), &missed); err != nil {
+		return err
+	}
+	for _, s := range env.Services {
+		delete(missed, s.Name)
+	}
+	for _, s := range o.opts.Manifest.Services {
+		if reason, ok := missed[s.Name]; ok && s.Optional {
+			env.Services = append(env.Services, provider.RunningService{Name: s.Name, Kind: string(s.Kind), State: provider.NotStarted, Detail: reason})
+		}
+	}
+	return nil
+}
+
 // Status reports what is currently running.
 func (o *Orchestrator) Status(ctx context.Context) (*Result, error) {
 	rt, err := o.newRuntime(ctx)
@@ -3853,14 +4523,16 @@ func (o *Orchestrator) Status(ctx context.Context) (*Result, error) {
 		return nil, err
 	}
 	// Status sorts by name, which is a reasonable default for a runtime that
-	// has no manifest and the wrong one for a caller that does. `api` sorts
-	// before `app`, so the environment's URL became the API's, and `af test`
-	// drove the API with a browser: six workflows blocked on a login form that
-	// was never going to be there. The manifest is where the author says which
-	// service the product is.
+	// has no manifest and the wrong one for a caller that does: the manifest is
+	// where the author says which service the product is.
+	if env.ProxyReady || len(env.Services) > 0 {
+		if err := o.restoreSkipped(ctx, &env); err != nil {
+			return nil, err
+		}
+	}
 	o.orderByManifest(env.Services)
 	res := &Result{
-		EnvID: o.envID, URL: env.URL(), Services: env.Services,
+		EnvID: o.envID, URL: o.openedURL(env), Services: env.Services,
 		Proxied: env.ProxyReady,
 	}
 	// Best effort, and never a reason to fail the answer above: a journal
@@ -3872,10 +4544,17 @@ func (o *Orchestrator) Status(ctx context.Context) (*Result, error) {
 	return res, nil
 }
 
+// openedURL is the address of the service a run opens, the same one whose pages
+// coverage lists.
+func (o *Orchestrator) openedURL(env provider.Env) string {
+	_, url := openedService(o.opts.Manifest, env.Services)
+	return url
+}
+
 // orderByManifest puts running services into the order they were declared in.
 //
-// Every reader of this list wants that order: the status table, the pull
-// request comment, and the address a person is told to open. Neither the
+// Every reader of this list wants that order, the status table and the pull
+// request comment among them. The address to open does not depend on it. Neither the
 // dependency sort that starts them nor an alphabetical one says anything about
 // which service somebody came to look at.
 func (o *Orchestrator) orderByManifest(running []provider.RunningService) {
@@ -3903,24 +4582,51 @@ func (o *Orchestrator) orderByManifest(running []provider.RunningService) {
 
 // Decisions returns what the environment's egress proxy has decided.
 func (o *Orchestrator) Decisions(ctx context.Context, limit int) ([]local.Decision, error) {
-	rt, err := o.sidecarRuntime(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer rt.close()
-	// No lock, for the same reason Status takes none: the moment somebody most
-	// wants to know what the environment reached is while it is doing it.
-	return rt.Decisions(ctx, o.envID, limit)
+	return evenLate(ctx, func(ctx context.Context) ([]local.Decision, error) {
+		rt, err := o.sidecarRuntime(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer rt.close()
+		// No lock, for the same reason Status takes none: the moment somebody most
+		// wants to know what the environment reached is while it is doing it.
+		return rt.Decisions(ctx, o.envID, limit)
+	})
 }
 
-// Messages returns what the environment captured instead of sending.
-func (o *Orchestrator) Messages(ctx context.Context, limit int) ([]local.Message, error) {
-	rt, err := o.sidecarRuntime(ctx)
-	if err != nil {
-		return nil, err
+// lateRead is how long evidence may take to read once a run's own time is up.
+const lateRead = 30 * time.Second
+
+// evenLate reads evidence, and reads it once more when the run's time limit was
+// what stopped the reading. A run that is out of time still has to say what
+// happened in it, and its environment is up until that is written. A run that
+// somebody stopped is not read again.
+func evenLate[T any](ctx context.Context, read func(context.Context) (T, error)) (T, error) {
+	got, err := read(ctx)
+	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return got, err
 	}
-	defer rt.close()
-	return rt.Messages(ctx, o.envID, limit)
+	late, cancel := context.WithTimeout(context.WithoutCancel(ctx), lateRead)
+	defer cancel()
+	return read(late)
+}
+
+// Messages returns what the environment captured instead of sending. Only a check, which
+// asks for all of them with a negative limit, reads once more when the run's time is up.
+// Somebody who waits for a mail has a time limit of their own.
+func (o *Orchestrator) Messages(ctx context.Context, limit int) ([]local.Message, error) {
+	read := func(ctx context.Context) ([]local.Message, error) {
+		rt, err := o.sidecarRuntime(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer rt.close()
+		return rt.Messages(ctx, o.envID, limit)
+	}
+	if limit < 0 {
+		return evenLate(ctx, read)
+	}
+	return read(ctx)
 }
 
 // Recordings returns the responses the egress sidecar kept for rules that ask
@@ -4018,7 +4724,7 @@ func (o *Orchestrator) unreadableService(service string) error {
 				"declared", names)
 		}
 	}
-	if m.Database != nil && databaseNames[strings.ToLower(service)] {
+	if m.HasPostgres() && databaseNames[strings.ToLower(service)] {
 		return aferrors.Coded(aferrors.AFRUN051, "service", service,
 			"what", "the manifest's database block", "declared", names)
 	}
@@ -4037,6 +4743,7 @@ func (o *Orchestrator) unreadableService(service string) error {
 // runtime regardless and quietly report on the wrong machine's containers.
 type sidecarObserver interface {
 	Decisions(ctx context.Context, envID string, limit int) ([]local.Decision, error)
+	OwnDecisions(ctx context.Context, envID string, limit int) ([]local.Decision, error)
 	Messages(ctx context.Context, envID string, limit int) ([]local.Message, error)
 	Recordings(ctx context.Context, envID string) ([]local.Recording, error)
 	WaitForMessage(ctx context.Context, envID string, match func(local.Message) bool,
@@ -4092,6 +4799,14 @@ func generatesDockerfile(
 		return false
 	}
 	return dir != "" || !present("Dockerfile")
+}
+
+// noWayToBuild is AF-BLD-010 with the folder a Dockerfile would go in.
+func noWayToBuild(service, dir string) error {
+	if dir == "" || dir == "." {
+		dir = "the repository root"
+	}
+	return aferrors.Coded(aferrors.AFBLD010, "service", service, "path", dir)
 }
 
 func serviceDir(inContext func(string) (string, bool), dir, name string) string {
@@ -4240,17 +4955,34 @@ func (o *Orchestrator) runSeed(
 	if strings.TrimSpace(seed) == "" {
 		return nil
 	}
-	o.progress("seeding the golden with the manifest's command")
-	o.event(s, events.MaskProgress, "seeding the golden", events.F("phase", "seed"))
+	o.progress("seeding the database copy with the command in antifailure.yaml")
+	o.event(s, events.MaskProgress, "seeding the database copy", events.F("phase", "seed"))
 
-	cmd, err := hostshell.Command(ctx, seed)
+	if o.seedLimit > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, o.seedLimit)
+		defer stop()
+	}
+	dir := orDefault(o.opts.SeedRoot, o.opts.Root)
+	vars := append(o.seedEnviron(os.Environ()), "DATABASE_URL="+candidate.Reveal())
+	cmd, err := hostshell.CommandIn(ctx, seed, dir, vars)
 	if err != nil {
 		return aferrors.Coded(aferrors.AFDB013, "command", seed, "detail", err.Error())
 	}
-	cmd.Dir = o.opts.Root
-	cmd.Env = append(os.Environ(), "DATABASE_URL="+candidate.Reveal())
-	out, err := cmd.CombinedOutput()
-	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+	if o.seedLimit > 0 {
+		kill := personas.KillWithChildren(cmd)
+		defer func() { _ = kill() }()
+	}
+	began := o.opts.Clock.Now()
+	out, err := seedOutput(ctx, cmd)
+	o.seededAt, o.seedTook = o.opts.Clock.Now(), o.opts.Clock.Since(began)
+	// Cut before a line is taken, because a value can hold a line break.
+	said := o.hide(redact.PlainText(string(out)))
+	shared := redact.Log(said)
+	if InCI(o.getenv) {
+		said = shared
+	}
+	for _, line := range strings.Split(strings.TrimRight(said, "\n"), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -4258,9 +4990,12 @@ func (o *Orchestrator) runSeed(
 		// strings and the golden's own URL is in its environment.
 		o.progress("  " + o.opts.Redactor.String(line))
 	}
+	if err != nil && o.seedLimit > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return whyNot(fmt.Sprintf("the command did not end within %s", o.seedLimit.Round(time.Second)))
+	}
 	if err != nil {
 		return aferrors.Coded(aferrors.AFDB013,
-			"command", seed, "detail", o.opts.Redactor.String(strings.TrimSpace(lastLine(string(out)))))
+			"command", seed, "detail", o.opts.Redactor.String(strings.TrimSpace(lastLine(shared))))
 	}
 	return nil
 }
@@ -4283,15 +5018,155 @@ type branchChecker interface {
 	BranchExists(ctx context.Context, b provider.Branch) (bool, error)
 }
 
+// refusedBeforeMaking reports whether err says that a branch was refused before the
+// provider was asked to make one: it belongs to another checkout, the masked copy is
+// gone or unverified, the limit is reached, or the branches could not be listed. Any other failure may have left one.
+func refusedBeforeMaking(err error) bool {
+	var notAsked *provider.NotAskedError
+	if errors.As(err, &notAsked) {
+		return true
+	}
+	switch codeOf(err) {
+	case aferrors.AFDB051, aferrors.AFDB004, aferrors.AFDB006, aferrors.AFMSK001:
+		return true
+	}
+	return false
+}
+
+// errNoBranchMadeHere is destroyDatabase leaving the account alone: this checkout
+// never began a database for the environment, so there is nothing of its to remove.
+var errNoBranchMadeHere = errors.New("this checkout made no database for this environment")
+
+// accountSearcher is what a database provider offers when Destroy, given no
+// reference, looks through the whole account for the environment's branch and
+// deletes what it finds.
+type accountSearcher interface {
+	DestroySearchesAccount() bool
+}
+
+// openBranchRecord finds the oldest record in this checkout's journal of a branch of
+// envID that is not known to be gone: one it made, or one it began to make and
+// never heard back about. A journal that cannot be read answers neither, so the
+// caller says so instead of deleting on a guess.
+func (o *Orchestrator) openBranchRecord(ctx context.Context, s *session, envID string) (journal.Record, bool, error) {
+	j := s.journal
+	if j == nil && s.db != nil {
+		j = journal.New(s.db, o.opts.Clock, nil)
+	}
+	if j == nil {
+		return journal.Record{}, false, nil
+	}
+	records, err := j.All(ctx, envID)
+	if err != nil {
+		return journal.Record{}, false, fmt.Errorf("what this checkout made could not be read, so no database branch was looked for: %w", err)
+	}
+	for _, rec := range records {
+		if rec.Kind == journal.KindDatabaseBranch && rec.State != journal.StateCompensated &&
+			(s.dbProv == nil || rec.Provider == s.dbProv.Name()) {
+			return rec, true, nil
+		}
+	}
+	return journal.Record{}, false, nil
+}
+
+// mayHaveMadeBranch reports whether openBranchRecord finds one.
+func (o *Orchestrator) mayHaveMadeBranch(ctx context.Context, s *session, envID string) (bool, error) {
+	_, open, err := o.openBranchRecord(ctx, s, envID)
+	return open, err
+}
+
+// notProvenError is why a database was left that this checkout may have made.
+type notProvenError string
+
+func (e notProvenError) Error() string { return string(e) }
+
+func mayBeOurs(names []string) error {
+	return notProvenError("af may have made the database " + strings.Join(names, ", ") + ", but it could not make sure, so it was not deleted. " +
+		"Look for that name where your databases are hosted. If nobody uses it, delete it there and run 'af down' again.")
+}
+
+// unproven reports whether err leaves something only because nobody can say that this
+// checkout made it.
+func unproven(err error) bool {
+	var not notProvenError
+	return errors.As(err, &not) || asRefusal(err) != nil
+}
+
+// leftAlone answers a removal that found branches and did not take them. When the log
+// says that this checkout only found them, or has no record of one, there is nothing of
+// its to remove, and they are only named. Otherwise one may be its own, which is an error
+// until it is gone.
+func (o *Orchestrator) leftAlone(ctx context.Context, s *session, envID string, err error) error {
+	var left *provider.LeftAloneError
+	if !errors.As(err, &left) {
+		return err
+	}
+	rec, open, err := o.openBranchRecord(ctx, s, envID)
+	if err != nil {
+		return err
+	}
+	if open && !rec.Found() {
+		return mayBeOurs(left.Names)
+	}
+	o.progress("The database branch " + strings.Join(left.Names, ", ") + " has this app copy's name and was not made by this checkout, " +
+		"so it was left alone. If nobody uses it, delete it where your databases are hosted.")
+	return errNoBranchMadeHere
+}
+
+// findEarlierDatabase is for a manifest that says database.provider is none. The
+// environment can still hold a database from before somebody wrote that, and a
+// hosted one keeps costing money.
+func (o *Orchestrator) findEarlierDatabase(ctx context.Context, s *session, envID string) error {
+	rec, open, err := o.openBranchRecord(ctx, s, envID)
+	if err != nil {
+		return err
+	}
+	if !open || rec.Found() {
+		return errNoBranchMadeHere
+	}
+	if rec.Provider != string(schema.DBDocker) {
+		return fmt.Errorf("this app copy still has a database at %s from before database.provider was none. "+
+			"Put the old database settings back, run 'af down', and then change them again", rec.Provider)
+	}
+	s.dbProv, err = o.dockerDatabases()
+	return err
+}
+
 // destroyDatabase removes an environment's database branch by the provider's
 // own reference, from the journal, and checks afterwards where the provider can
 // that the branch is no longer listed. Destroy answers nil for "deleted" and
 // for "never found", and af down printed "removed the database branch" for both,
 // which hid a paid branch that survived (P4-11): a branch that is still listed
 // after Destroy is an error, not a removal.
+//
+// One that can still hold real people's sessions is an error as long as it is there.
 func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID string) error {
+	return o.stillHeld(ctx, s, envID, o.destroyOwnDatabase(ctx, s, envID))
+}
+
+func (o *Orchestrator) destroyOwnDatabase(ctx context.Context, s *session, envID string) error {
+	if s.dbProv == nil {
+		if err := o.findEarlierDatabase(ctx, s, envID); err != nil {
+			return err
+		}
+	}
 	b := o.branchFor(ctx, s, envID)
-	return o.guardedDestroy(ctx, s, envID, b.ProviderRef, func(c context.Context) error {
+	// An environment's identifier is made from the project and the git branch, so
+	// a second run of one pull request has the same one. A run that stopped before
+	// it made a database would otherwise find the live database of the first run by
+	// that identifier, and delete it.
+	if as, ok := s.dbProv.(accountSearcher); ok && as.DestroySearchesAccount() &&
+		b.ProviderRef == "" {
+		rec, mine, err := o.openBranchRecord(ctx, s, envID)
+		if err != nil {
+			return err
+		}
+		if !mine {
+			return errNoBranchMadeHere
+		}
+		b.CreatedAt = rec.CreatedAt
+	}
+	err := o.guardedDestroy(ctx, s, envID, b.ProviderRef, func(c context.Context) error {
 		if err := s.dbProv.Destroy(c, b); err != nil {
 			return err
 		}
@@ -4306,4 +5181,5 @@ func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID st
 		}
 		return nil
 	})
+	return o.leftAlone(ctx, s, envID, err)
 }

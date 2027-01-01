@@ -290,12 +290,31 @@ func TestADiscoveryCompilesIntoAWorkflowTheManifestAccepts(t *testing.T) {
 func TestAnExplorationThatMissedTheGoalSaysSoInTheNotes(t *testing.T) {
 	e := discovery()
 	e.Reached = false
+	e.Findings = append(e.Findings, finding(explore.KindGoalUnreached, "medium", 3))
 	w, notes := explore.Compile(e, "owner")
 	assert.Contains(t, strings.Join(notes, "\n"), "never reached the goal")
+	assert.NotContains(t, strings.Join(notes, "\n"), "was not judged")
 	// The description must not claim it arrived. A compiled workflow that lies
 	// about its own provenance is worse than none.
 	assert.NotContains(t, w.Description, "got there by")
 	assert.Contains(t, w.Description, "which walked")
+}
+
+func TestAGoalNobodyJudgedIsNotCalledMissedInTheNotes(t *testing.T) {
+	// The runner reports goal_unreached only when something proves it. Without
+	// that finding, a note saying the goal was never reached is a claim nobody
+	// checked.
+	e := discovery()
+	e.Reached = false
+	w, notes := explore.Compile(e, "owner")
+	joined := strings.Join(notes, "\n")
+	assert.Contains(t, joined, "was not judged")
+	assert.NotContains(t, joined, "never reached the goal")
+	assert.Contains(t, w.Description, "which walked")
+
+	e.Reached = true
+	_, notes = explore.Compile(e, "owner")
+	assert.NotContains(t, strings.Join(notes, "\n"), "was not judged")
 }
 
 // yamlManifest wraps a compiled workflow in the smallest manifest that parses.

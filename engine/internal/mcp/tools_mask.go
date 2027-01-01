@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -67,38 +68,40 @@ const (
 func newInspectMaskingTool(p *Project, readers maskingReaders) *Tool {
 	return &Tool{
 		Name:  "inspect_data_masking",
-		Title: "Check how this data is masked",
+		Title: "Check how personal details are replaced",
 		// Read only in the strongest sense available: the plan reads a
 		// catalog, the sample transforms rows in memory, and the scan reads a
 		// sample back. None of the three writes anything.
 		ReadOnly: true,
-		Description: "Check how personal data is masked, without changing any data. Set " +
-			"question to one of four. plan lists what masking would do to each " +
-			"column, and which columns no rule covers. Those columns would be copied " +
-			"unmasked, so look at them first. sample masks a few rows in memory to " +
-			"show whether the rules work. verify scans the data for anything that " +
-			"still looks real. cross_store checks that one person gets the same fake " +
-			"identity in every database you declare. It reads table definitions and " +
-			"NO ROWS, so it is safe to use on production. It reports INCONCLUSIVE " +
-			"when it cannot read two databases, or when they share no identifier. NO " +
-			"VALUE IS EVER RETURNED. You get the column, the rule, whether the value " +
-			"changed, its length before and after, and which kind of personal data " +
-			"was still found. To see values, a person can run af mask preview. To " +
-			"mask the data for real, which cannot be undone, use apply_data_masking.",
+		Description: "Check how masking replaces personal details, such as names and email " +
+			"addresses, with fake values. It changes no data. Set question to one of " +
+			"four. plan lists what masking would do to each column, and which columns no " +
+			"rule covers. Some of those would be copied unchanged, so look at them first. " +
+			"sample masks a few rows in memory to show whether the rules work. verify " +
+			"scans the data for anything that still looks real. cross_store checks that " +
+			"one person gets the same fake identity in every database you declare. It " +
+			"reads table definitions and NO ROWS, so it is safe to use on production. It " +
+			"reports INCONCLUSIVE when it cannot read two databases, or when they share " +
+			"no identifier. NO VALUE IS EVER RETURNED. You get the column, the rule, " +
+			"whether the value changed, its length before and after, and which kind of " +
+			"personal data was still found. To see values, a person can run af mask " +
+			"preview. Use af golden refresh to make a new copy. Only an unmasked " +
+			"branch can use apply_data_masking, which cannot be undone.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "question"},
 			Properties: map[string]*Schema{
 				"project_id": projectIDSchema(),
 				"question": {
-					Type: "string", MaxLength: 10, MinLength: 4,
+					Type: "string", MaxLength: 16, MinLength: 4,
 					Enum: []string{"plan", "sample", "verify", "cross_store"},
-					Description: "Required. plan: what masking would do to every column. It works without " +
-						"an environment. sample: whether the rules change real rows. It needs a " +
-						"running environment. verify: scan the data for anything that still looks " +
-						"real. Only this one can show that masking did not work. cross_store: " +
-						"whether one person gets the same fake identity in every database. It " +
-						"reads table definitions and no rows.",
+					Description: "Required. plan: what masking would do to every column. It " +
+						"works without an app copy. sample: whether the rules change real " +
+						"rows. It needs a running app copy. verify: scan the data for " +
+						"anything that still looks real. Only this one can show that " +
+						"masking did not work. cross_store: whether one person gets the " +
+						"same fake identity in every database. It reads table definitions " +
+						"and no rows.",
 				},
 				"table": {
 					Type: "string", MaxLength: 128, MinLength: 1,
@@ -224,10 +227,9 @@ func maskingPlan(ctx context.Context, readers maskingReaders) (any, *Fault) {
 	if err != nil {
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The masking plan could not be built, so this says nothing about what " +
-				"masking would do. A plan needs a schema to read, which is this " +
-				"environment's branch when one is up and the configured source database " +
-				"when one is not.",
+			Detail: "The masking plan could not be made, so this says nothing about what " +
+				"masking would do. A plan reads the tables of this app copy's database " +
+				"when one is up, and of your source database when none is.",
 			Retryable: true,
 			wrapped:   err,
 		}
@@ -272,7 +274,8 @@ func maskingPlan(ctx context.Context, readers maskingReaders) (any, *Fault) {
 		table, _ := safeIdentifier(tp.Table.String())
 		out.TablesNotWritten = append(out.TablesNotWritten, maskedTableDoc{
 			Table: table, Rows: tp.Rows(), Columns: []maskedColumnDoc{},
-			Skipped:  "every column a rule names here is preserved, so nothing is written and there is no statement",
+			Skipped: "every rule for this table keeps the column as it is, so nothing is " +
+				"written",
 			Reviewed: maskedColumnDocs(tp.Reviewed),
 		})
 	}
@@ -309,8 +312,8 @@ func maskingPlan(ctx context.Context, readers maskingReaders) (any, *Fault) {
 		},
 	}
 	out.Summary = maskingPlanSummary(out)
-	out.EvidenceNote = "Run af mask plan for the same plan without these bounds. No column " +
-		"value appears in either."
+	out.EvidenceNote = "Run af mask plan for the whole plan. Neither shows a value from a " +
+		"column."
 	return out, nil
 }
 
@@ -344,16 +347,14 @@ func maskingPlanSummary(doc *maskingPlanDoc) string {
 	if doc.UnclassifiedTotal > 0 {
 		// Two outcomes, said apart. This used to say every unclassified
 		// column was emptied by the fail closed default, and on this
-		// repository 145 of them were not: a NOT NULL text column, a bytea,
-		// an enum or an array has nothing the default can write, so it is
-		// copied as it is, and the sentence that said emptied was the reason
-		// nobody looked.
+		// repository 145 of them were not. What is still copied holds no text:
+		// a list of numbers, or a shape on a map.
 		emptied := doc.UnclassifiedTotal - doc.CopiedUnchangedTotal
 		fmt.Fprintf(&b,
-			"%d %s covered by no rule: %d emptied by the fail closed default rather "+
-				"than by a decision anybody made, and %d copied unchanged because the "+
-				"default could not empty %s. The copied ones hold exactly what production "+
-				"holds and are the list to answer first. ",
+			"%d %s covered by no rule. Nobody decided about them, so the default replaces or "+
+				"empties %d. %d would be copied unchanged, because the default has no "+
+				"replacement for %s. Those hold exactly what production holds, so write "+
+				"rules for them first. ",
 			doc.UnclassifiedTotal,
 			plural(doc.UnclassifiedTotal, "column is", "columns are"),
 			emptied, doc.CopiedUnchangedTotal,
@@ -361,12 +362,12 @@ func maskingPlanSummary(doc *maskingPlanDoc) string {
 	}
 	if !doc.Runnable {
 		fmt.Fprintf(&b,
-			"This plan will NOT run: %d %s cannot be masked as assigned, and a plan with "+
-				"any is refused rather than partly applied, because a half masked table is "+
-				"neither real nor safe. ", doc.ProblemsTotal,
+			"This plan will NOT run, because the rules for %d %s cannot work. The whole plan "+
+				"is refused, because a table that is only partly masked is not safe. ", doc.ProblemsTotal,
 			plural(doc.ProblemsTotal, "column", "columns"))
 	}
-	fmt.Fprintf(&b, "The schema was read from %s. No column value is reported here.",
+	fmt.Fprintf(&b, "The list of tables and columns was read from %s. No value from a column "+
+		"is shown here.",
 		orUnnamedSource(doc.Source))
 	return b.String()
 }
@@ -443,10 +444,9 @@ func maskingSample(ctx context.Context, readers maskingReaders, args map[string]
 	if err != nil {
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The rows could not be sampled, so this says nothing about whether the " +
-				"rules fire. Sampling reads this environment's branch, so it needs one to " +
-				"be running; bring one up with af up, or ask the plan question instead, " +
-				"which needs no environment.",
+			Detail: "The rows could not be read, so this says nothing about whether the rules " +
+				"work. This question needs a running app copy. Start one with af up, or " +
+				"ask the plan question, which needs none.",
 			Retryable: true,
 			wrapped:   err,
 		}
@@ -461,9 +461,9 @@ func maskingSample(ctx context.Context, readers maskingReaders, args map[string]
 		// plan that masks nothing. It is not evidence that the rules work, so
 		// it is INCONCLUSIVE rather than a pass.
 		out.Verdict = VerdictInconclusive
-		out.Summary = "No rows were sampled, so this says nothing about whether the rules " +
-			"fire. Either the table is empty, or no table is being masked at all; ask the " +
-			"plan question to see which."
+		out.Summary = "No rows were read, so this says nothing about whether the rules work. " +
+			"The table is empty, or no table has masking rules. Ask the plan question to " +
+			"see which."
 		return out, nil
 	}
 
@@ -531,36 +531,35 @@ func maskingSample(ctx context.Context, readers maskingReaders, args map[string]
 		out.Verdict = VerdictPass
 	}
 	out.Summary = maskingSampleSummary(out, unchanged, emptied)
-	out.EvidenceNote = "Run af mask preview to see the values themselves, which this result " +
-		"withholds because they are real until masking runs."
+	out.EvidenceNote = "Run af mask preview to see the values. This result leaves them out, " +
+		"because they are real until masking runs."
 	return out, nil
 }
 
 func maskingSampleSummary(doc *maskingSampleDoc, unchanged, emptied int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Transformed %d %s of %d %s in memory and wrote nothing. ",
+	fmt.Fprintf(&b, "Masked %d %s of %d %s in memory and wrote nothing. ",
 		len(doc.Columns), plural(len(doc.Columns), "column", "columns"),
 		doc.Rows, plural(doc.Rows, "row", "rows"))
 
 	switch {
 	case unchanged > 0:
 		fmt.Fprintf(&b,
-			"%d %s the same value after masking as before it, which means the rule named "+
-				"the column and then did nothing to it. That is the failure this question "+
-				"exists to find. ", unchanged,
+			"%d %s the same value after masking as before. So the rule for it did nothing, "+
+				"and real data would stay in the copy. ", unchanged,
 			plural(unchanged, "column kept", "columns kept"))
 	default:
-		b.WriteString("Every sampled column changed, so the rules fire on these rows. ")
+		b.WriteString("Every column changed in these rows, so the rules work on them. ")
 	}
 	if emptied > 0 {
 		fmt.Fprintf(&b,
-			"%d %s emptied a value that was there, which is either what the rule asks for "+
-				"or a transform failing on the column's type. ",
+			"%d %s emptied a value that was there. Either the rule asks for that, or the rule "+
+				"does not work on the column's type. ",
 			emptied, plural(emptied, "column", "columns"))
 	}
-	b.WriteString("This covers the rows sampled and not the table. No value, before or " +
-		"after, is reported: the before value is real data and the after value can be the " +
-		"same data when a rule did nothing.")
+	b.WriteString("This covers the rows that were read and not the whole table. No value is " +
+		"shown, before or after. The value before is real data, and the value after can " +
+		"be the same when a rule did nothing.")
 	return b.String()
 }
 
@@ -598,7 +597,14 @@ type maskingVerifyDoc struct {
 	// covered them. They hold exactly what production holds.
 	Unruled      []string `json:"unruled,omitempty"`
 	UnruledTotal int      `json:"unruled_total"`
-	Metrics      []Metric `json:"metrics,omitempty"`
+	// Definitions names the parts of the schema that hold what looks like real
+	// data, and NotLookedAt the places the scan did not look at.
+	Definitions []string `json:"definitions_with_real_looking_data,omitempty"`
+	NotLookedAt []string `json:"not_looked_at,omitempty"`
+	// Kept names the columns that hold real values and are not plainly harmless, with
+	// counts.
+	Kept    []string `json:"kept,omitempty"`
+	Metrics []Metric `json:"metrics,omitempty"`
 	// ExamplesWithheld is always true. The scanner no longer keeps any part of
 	// a value it recognised (it keeps the kind of pattern, as a sentence), and
 	// this result carries neither, so nothing here could be one.
@@ -614,6 +620,8 @@ type maskingFindingDoc struct {
 	Detector string `json:"detector"`
 	// Rows is how many of the sampled rows matched.
 	Rows int `json:"rows_matched"`
+	// Keep is for the person to decide on, and not for the agent.
+	Keep string `json:"first_rule_if_the_person_wants_to_keep_it,omitempty"`
 }
 
 func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fault) {
@@ -622,9 +630,8 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
 			Detail: "The data could not be read back, so nothing here says whether masking " +
-				"worked. That is not a clean result: a scan that could not run has found " +
-				"nothing because it looked at nothing. It reads this environment's branch, " +
-				"so it needs one to be running.",
+				"worked. That is not a clean result, because the scan looked at nothing. " +
+				"It needs a running app copy.",
 			Retryable: true,
 			wrapped:   err,
 		}
@@ -638,11 +645,32 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 		UnreadTotal: len(rep.Unread), UnruledTotal: len(rep.Unruled),
 		ExamplesWithheld: true,
 	}
+	for i, k := range rep.Kept {
+		if i >= maxMaskingFindings {
+			break
+		}
+		k.Schema, _ = safeIdentifier(k.Schema)
+		k.Table, _ = safeIdentifier(k.Table)
+		k.Column, _ = safeIdentifier(k.Column)
+		out.Kept = append(out.Kept, safeProse(k.String(), 900))
+	}
 	for i, u := range rep.Unread {
 		if i >= maxMaskingFindings {
 			break
 		}
 		out.Unread = append(out.Unread, safeProse(u.String(), 300))
+	}
+	for i, d := range rep.Definitions {
+		if i >= maxMaskingFindings {
+			break
+		}
+		out.Definitions = append(out.Definitions, safeProse(d, 300))
+	}
+	for i, n := range rep.NotLooked {
+		if i >= maxMaskingFindings {
+			break
+		}
+		out.NotLookedAt = append(out.NotLookedAt, safeProse(n, 300))
 	}
 	for i, u := range rep.Unruled {
 		if i >= maxMaskingFindings {
@@ -656,10 +684,13 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 			break
 		}
 		table, _ := safeIdentifier(f.Schema + "." + f.Table)
-		column, _ := safeIdentifier(f.Column)
+		column, named := safeIdentifier(f.Column)
+		if table == withheldName || !named {
+			f.Keep = ""
+		}
 		out.Findings = append(out.Findings, maskingFindingDoc{
 			Table: table, Column: column,
-			Detector: neutralize(f.Detector, 64), Rows: f.Rows,
+			Detector: neutralize(f.Detector, 64), Rows: f.Rows, Keep: f.Keep,
 			// f.Example is deliberately not carried. It is a fixed sentence
 			// naming the kind of pattern that matched; the table, column,
 			// detector and count already say that.
@@ -702,16 +733,21 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 		out.Verdict = VerdictPass
 	}
 	out.Summary = maskingVerifySummary(rep, out)
-	out.EvidenceNote = "Run af mask verify for the same scan with the kind of pattern " +
-		"each finding matched, which this result leaves to the detector name."
+	out.EvidenceNote = "Run af mask verify for the same scan with what each finding looked " +
+		"like. This result only has the name of the check that found it."
 	return out, nil
 }
 
 func maskingVerifySummary(rep verify.Report, doc *maskingVerifyDoc) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Read up to %d rows of each of %d %s across %d %s, %d rows in all. ",
-		rep.SampleSize, rep.Columns, plural(rep.Columns, "column", "columns"),
-		rep.Tables, plural(rep.Tables, "table", "tables"), rep.RowsSampled)
+	empty := rep.NothingToScan()
+	if empty != "" {
+		b.WriteString(empty + " ")
+	} else {
+		fmt.Fprintf(&b, "Read up to %d rows of each of %d %s across %d %s, %d rows in all. ",
+			rep.SampleSize, rep.Columns, plural(rep.Columns, "column", "columns"),
+			rep.Tables, plural(rep.Tables, "table", "tables"), rep.RowsSampled)
+	}
 
 	if len(rep.Findings) > 0 {
 		var where []string
@@ -727,25 +763,25 @@ func maskingVerifySummary(rep verify.Report, doc *maskingVerifyDoc) string {
 	}
 	if len(rep.Skipped) > 0 {
 		fmt.Fprintf(&b,
-			"%d %s not read at all, so %s neither passed nor failed. A column nobody "+
-				"could read is not a column that passed, which is why this is not clean. ",
+			"%d %s not read at all, so %s neither passed nor failed. A column that nobody "+
+				"could read did not pass, so this is not clean. ",
 			len(rep.Skipped), plural(len(rep.Skipped), "column was", "columns were"),
 			plural(len(rep.Skipped), "it", "they"))
 	}
-	if rep.Clean() {
-		b.WriteString("Nothing that still looks real, and nothing unreadable, in what was " +
-			"sampled. ")
+	if rep.Clean() && empty == "" {
+		b.WriteString("In the rows that were read, nothing still looks real, and every column " +
+			"could be read. ")
 	}
 	if len(rep.Unread) > 0 {
-		fmt.Fprintf(&b, "%d %s not readable by the scanner because of %s type, so clean "+
-			"says nothing about %s. ",
+		fmt.Fprintf(&b, "%d %s of a type that the scan cannot read, because of %s type, so "+
+			"clean says nothing about %s. ",
 			len(rep.Unread), plural(len(rep.Unread), "column is", "columns are"),
 			plural(len(rep.Unread), "its", "their"), plural(len(rep.Unread), "it", "them"))
 	}
 	fmt.Fprintf(&b, "%d %s copied unchanged with no masking rule. ",
 		len(rep.Unruled), plural(len(rep.Unruled), "column was", "columns were"))
-	b.WriteString("The values are not reported, and neither is any part of one: " +
-		"the scanner keeps only the kind of pattern that matched.")
+	b.WriteString("No value or part of one is shown here. The scan only keeps the kind of " +
+		"data it found.")
 	return b.String()
 }
 
@@ -767,20 +803,21 @@ const applyAcknowledgement = "yes, overwrite this environment's data irreversibl
 func newApplyMaskingTool(p *Project, eng *Engine, apply maskingApplier) *Tool {
 	return &Tool{
 		Name:  "apply_data_masking",
-		Title: "Mask this environment's data for good",
+		Title: "Replace personal details for good",
 		// Emphatically not read only. It rewrites every masked column of every
 		// masked table in place.
 		ReadOnly:    false,
 		Destructive: true,
-		Description: "IRREVERSIBLE. This OVERWRITES the data in this environment with masked " +
-			"values, and the original values are gone. It changes the environment's " +
-			"copy and never production. Anyone working in this environment loses its " +
-			"current data. THIS IS NOT A PREVIEW. To see what masking would do, call " +
-			"inspect_data_masking first, which changes nothing. If the plan has " +
+		Description: "IRREVERSIBLE. This OVERWRITES personal details in this app copy's " +
+			"database with fake values (masking), and the original values are gone. It " +
+			"changes the app copy and never production. Anyone working in this app copy " +
+			"loses its current data. THIS IS NOT A PREVIEW. To see what masking would do, " +
+			"call inspect_data_masking first, which changes nothing. A branch made from a masked copy is refused. " +
+			"Use af mask plan and af mask preview to try rules, then af golden refresh to use them. If the plan has " +
 			"unresolved problems, this call is refused and nothing is written. It " +
-			"rewrites every masked table, so it can take minutes and returns a run_id " +
-			"at once. Poll it with get_rehearsal_run. It returns counts only and " +
-			"never a value.",
+			"rewrites every masked table, so it can take minutes and returns a run_id at " +
+			"once. Poll it with get_rehearsal_run. It returns counts only and never a " +
+			"value.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "acknowledge_irreversible"},
@@ -791,10 +828,10 @@ func newApplyMaskingTool(p *Project, eng *Engine, apply maskingApplier) *Tool {
 					Type: "string", MaxLength: 64, MinLength: 8,
 					Enum: []string{applyAcknowledgement},
 					Description: "Required, and there is exactly one accepted value: " +
-						`"` + applyAcknowledgement + `". ` +
-						"It exists so that this tool cannot be reached by accident by a " +
-						"caller that meant to preview. Send it only when you have decided " +
-						"that this environment's current data is expendable.",
+						`"` + applyAcknowledgement + "\". It exists so that this tool cannot " +
+						"be reached by accident by a caller that meant to preview. " +
+						"Send it only when you are sure that nobody needs this app " +
+						"copy's current data.",
 				},
 			},
 		},
@@ -835,20 +872,27 @@ func runMaskApply(
 	if eng.Cancelled(ctx, runID) {
 		return "", nil, faultf(FaultRunNotCancellable, "This run was cancelled before it started.")
 	}
-	eng.Phase(ctx, runID, "rewriting this environment's data according to the plan")
+	eng.Phase(ctx, runID, "replacing this app copy's data as the plan says")
 
 	res, err := apply(ctx)
+	if errors.Is(err, env.ErrAlreadyMasked) {
+		return "", nil, &Fault{Code: FaultSafetyUnavailable, Detail: env.ErrAlreadyMasked.Error(), wrapped: err}
+	}
 	if err != nil {
 		// The executor commits chunks independently. A returned error can follow
 		// committed writes, so never promise that the branch is unchanged.
 		detail := ""
 		if res.Refused {
-			detail = "The masking plan was refused before any data was rewritten. Ask inspect_data_masking the plan question to see what could not be assigned."
+			detail = "The masking plan was refused before any data was changed. Ask " +
+				"inspect_data_masking the plan question to see which rules cannot work."
 		} else if res.Rows > 0 || res.Tables > 0 {
-			detail = fmt.Sprintf("Masking stopped after %d committed rows across %d completed tables. ", res.Rows, res.Tables)
-			detail += "This branch was partly rewritten. Run inspect_data_masking to verify it before using it or retrying."
+			detail = fmt.Sprintf("Masking stopped after %d saved rows and %d finished tables. ", res.Rows, res.Tables)
+			detail += "The app copy's database is only partly masked. Ask " +
+				"inspect_data_masking the verify question before you use it or try again."
 		} else {
-			detail = "Masking did not complete. No committed rows were reported, but the branch must be verified before it is used; execution may have been interrupted during a chunk."
+			detail = "Masking did not finish. It reported no saved rows, but it may have " +
+				"stopped in the middle of writing. Ask inspect_data_masking the verify " +
+				"question before you use this database."
 		}
 		return "", nil, &Fault{
 			Code:      FaultSafetyUnavailable,
@@ -866,9 +910,9 @@ func runMaskApply(
 		},
 		Evidence: []Evidence{{
 			URI: "af://mask/verify", Kind: "next_step",
-			Note: "Masking that is not checked is masking somebody believes in. Ask " +
-				"inspect_data_masking the verify question now, which reads the data back " +
-				"and reports anything that still looks real.",
+			Note: "Nothing has checked yet whether the masking worked. Ask " +
+				"inspect_data_masking the verify question now. It scans the data and " +
+				"reports anything that still looks real.",
 		}},
 		Detail: &maskApplyDoc{
 			Tables: res.Tables, Rows: res.Rows, Resumed: res.Resumed,
@@ -877,10 +921,10 @@ func runMaskApply(
 		Findings: boundFindings(nil),
 	}
 	body.Summary = fmt.Sprintf(
-		"Rewrote %d %s across %d %s in %dms. This is irreversible and the previous values "+
-			"are gone. It is not proof that the data is now safe: run the verify question "+
-			"of inspect_data_masking, which reads the data back and runs the same "+
-			"detectors that would find it if it leaked.%s",
+		"Replaced data in %d %s across %d %s in %dms. This cannot be undone and the values "+
+			"from before are gone. It does NOT prove that the data is safe now. Ask "+
+			"inspect_data_masking the verify question, which scans the data for anything "+
+			"that still looks real.%s",
 		res.Rows, plural(int(min64(res.Rows, 2)), "row", "rows"),
 		res.Tables, plural(res.Tables, "table", "tables"),
 		res.Duration.Milliseconds(), resumedNote(res.Resumed))
@@ -891,8 +935,8 @@ func resumedNote(resumed bool) string {
 	if !resumed {
 		return ""
 	}
-	return " This run resumed from a checkpoint an earlier attempt left, so these counts " +
-		"cover this attempt rather than the whole table."
+	return " This run went on where an earlier one stopped, so these counts cover this run " +
+		"and not the whole table."
 }
 
 // maskingReaders builds the three read only masking questions.
@@ -1011,17 +1055,18 @@ func maskingCrossStore(ctx context.Context, readers maskingReaders) (any, *Fault
 	if readers.CrossStore == nil {
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "This server was built without the cross store check, so nothing " +
-				"compared the stores. That is not the same as the stores agreeing.",
+			Detail: "This server was built without this check, so nothing compared the " +
+				"databases. That does not mean that they agree.",
 		}
 	}
 	res, err := readers.CrossStore(ctx)
 	if err != nil {
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The stores could not be compared, so this says nothing about whether " +
-				"one identity masks to one person across them. The check reads each " +
-				"store's catalog through the variable its source_url_env names.",
+			Detail: "The databases could not be compared, so this says nothing about whether " +
+				"one person gets the same fake identity in all of them. The check reads " +
+				"the table definitions of each database, at the address in the variable " +
+				"that its source_url_env names.",
 			Retryable: true,
 			wrapped:   err,
 		}

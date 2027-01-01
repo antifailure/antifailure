@@ -70,7 +70,7 @@ func parseURL(v secrets.Value) (*server, error) {
 	if err != nil || u.Scheme != "mysql" || u.Host == "" {
 		// The value is a credential, so it is not quoted back.
 		return nil, fmt.Errorf(
-			"datastore.mysql: the address is not a mysql://user:password@host:port/database URL")
+			"datastore.mysql: the address is not a mysql:// URL. After mysql:// it needs user:password@host:port/database")
 	}
 	s := &server{}
 	if u.User != nil {
@@ -337,6 +337,12 @@ func maskSettings(cfg *driver.Config) {
 // quoteIdent quotes an identifier with backticks, doubling any inside it.
 func quoteIdent(name string) string {
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+}
+
+// quoteString quotes a value for the statements about users, which take no
+// parameters.
+func quoteString(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, "'", "''").Replace(s) + "'"
 }
 
 // shortHash names a database this provider makes. Twelve hex characters, so a

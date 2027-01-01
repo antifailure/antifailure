@@ -81,13 +81,14 @@ const MAX_POLICY_BYTES = 1_000_000
 
 export function rbacExtension(options: RbacOptions): Extension {
   const routes: ExtensionRoute[] = [
-    { method: 'GET', path: '/roles/policy', limit: READ_LIMIT, handler: (c) => handle(c, options, exportPolicy) },
-    { method: 'POST', path: '/roles/policy/dry-run', limit: WRITE_LIMIT, handler: (c) => handle(c, options, previewPolicy) },
-    { method: 'PUT', path: '/roles/policy', limit: WRITE_LIMIT, handler: (c) => handle(c, options, applyPolicy) },
+    { method: 'GET', path: '/roles/policy', limit: READ_LIMIT, permission: null, handler: (c) => handle(c, options, exportPolicy) },
+    { method: 'POST', path: '/roles/policy/dry-run', limit: WRITE_LIMIT, permission: null, handler: (c) => handle(c, options, previewPolicy) },
+    { method: 'PUT', path: '/roles/policy', limit: WRITE_LIMIT, permission: null, handler: (c) => handle(c, options, applyPolicy) },
     {
       method: 'GET',
       path: '/roles/members/:userId/permissions',
       limit: READ_LIMIT,
+      permission: null,
       handler: (c) => handle(c, options, memberPermissions),
     },
   ]

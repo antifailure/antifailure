@@ -8,13 +8,17 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/antifailure/antifailure/engine/internal/personas"
 )
 
 // Verification reads back every column of every table and looks for anything
@@ -45,6 +49,10 @@ type Finding struct {
 	Example string `json:"example"`
 	// Rows is how many sampled rows matched.
 	Rows int `json:"rows"`
+	// Read is how many values were read, for a column that is judged as a whole.
+	Read int `json:"read,omitempty"`
+	// Keep is the rule that keeps exactly this column as it is.
+	Keep string `json:"keep,omitempty"`
 }
 
 // String renders a finding for a person.
@@ -56,6 +64,17 @@ func (f Finding) String() string {
 		return fmt.Sprintf("%s.%s.%s is not readable by the scanner (%s), has no masking "+
 			"rule, and its name says it holds a secret",
 			f.Schema, f.Table, f.Column, f.Example)
+	}
+	if f.Detector == DetectorWayOut {
+		return fmt.Sprintf("the %s %s, so the copy can reach another server", f.Table+" "+f.Column, f.Example)
+	}
+	if class := looksClass(f.Detector); class != "" {
+		said := fmt.Sprintf("%s.%s.%s still holds your real values, and %d of %d look like %s",
+			f.Schema, f.Table, f.Column, f.Rows, f.Read, class)
+		if f.Keep != "" {
+			said += ". If they are not your customers, add this as the first rule in your masking rules: " + f.Keep
+		}
+		return said
 	}
 	return fmt.Sprintf("%s.%s.%s holds data that %s (%d of the sampled rows)",
 		f.Schema, f.Table, f.Column, f.Example, f.Rows)
@@ -147,7 +166,53 @@ type Report struct {
 	// attestation, the golden listing and the JSON of every command that
 	// reads back a golden.
 	Unruled []string `json:"unruled,omitempty"`
+	// Definitions names the parts of the schema, such as a default or the text of a
+	// function, that hold what looks like somebody's data or a secret. Masking
+	// changes rows and not the application's code, so they are named and stay.
+	Definitions []string `json:"definitions,omitempty"`
+	// NotLooked says which places the scan does not look at, so that "verified" is
+	// never read as a claim about them: what no question to the database answers. A
+	// place it could be asked about, and that was not read, is in Skipped.
+	NotLooked []string `json:"not_looked_at,omitempty"`
+	// ReplacedKeys names the columns with JSON in which masking replaced keys.
+	ReplacedKeys []ReplacedKeys `json:"replaced_keys,omitempty"`
+	// Kept names the columns that hold what production holds and are not plainly
+	// harmless.
+	Kept []KeptColumn `json:"kept,omitempty"`
+	// Applied records the original decisions, before the scan reads the replacements.
+	// See PackApplied.
+	Applied string `json:"applied,omitempty"`
+	// Sessions says which tables that hold sign ins were emptied before this golden
+	// was published, and which were left. Nil for one made before that was done.
+	Sessions *personas.EmptiedSessions `json:"sessions,omitempty"`
 }
+
+// ReplacedKeys says how many different keys inside the JSON of a column were replaced,
+// because each could be the name of a person. It never holds one of them.
+type ReplacedKeys struct {
+	Column string `json:"column"`
+	Keys   int    `json:"keys"`
+	// More means that counting ended at Keys.
+	More bool `json:"more,omitempty"`
+	// Keep is what keeps the keys, for the rules file.
+	Keep string `json:"keep"`
+}
+
+// Explain says what it means for the app. What comes after it is Keep.
+func (r ReplacedKeys) Explain() string {
+	count, where := strconv.Itoa(r.Keys), "as the first rule in your masking rules"
+	if r.More {
+		count += " or more"
+	}
+	if strings.HasPrefix(r.Keep, "keep_keys") {
+		where = "to the masking rule of this column"
+	}
+	return fmt.Sprintf("%s holds JSON. Different keys in it that were replaced, because they could be names of people: %s. "+
+		"The app may not be able to read this column. If the keys are names of fields, add this %s "+
+		"and run 'af golden refresh'. The values stay masked:", r.Column, count, where)
+}
+
+func (r ReplacedKeys) String() string { return r.Explain() + " " + r.Keep }
 
 // CoverageRecorded reports whether this report was made by a scanner that
 // recorded what it could not read and what masking left alone.
@@ -178,6 +243,19 @@ func (r Report) CoverageRecorded() bool {
 // design of this package is that not knowing fails rather than passes.
 func (r Report) Clean() bool { return len(r.Findings) == 0 && len(r.Skipped) == 0 }
 
+// NothingToScan explains an empty sample. A refusal always takes precedence.
+func (r Report) NothingToScan() string {
+	switch {
+	case !r.Clean():
+		return ""
+	case r.Columns == 0:
+		return "Nothing to scan. The database copy has no text columns."
+	case r.RowsSampled == 0:
+		return "Nothing to scan. No rows were read from the text columns."
+	}
+	return ""
+}
+
 // DefaultSampleSize is how many rows per column are read.
 //
 // Large enough that a column of real data is found with near certainty, and
@@ -201,6 +279,11 @@ type Options struct {
 	// rule the column was rewritten, whatever the scanner can see of it, and
 	// without one it holds exactly what production held.
 	Unruled []string
+	// Masked is what masking did, and may be nil.
+	Masked *Masked
+	// TableTime is how long the kept columns of one table are read. Zero uses the
+	// default.
+	TableTime time.Duration
 }
 
 // Scan reads back a Postgres database and reports what still looks real.
@@ -210,12 +293,17 @@ type Options struct {
 // generic path the second engine uses is deliberate: a boundary that the
 // tested path routes around is a boundary that rots.
 func Scan(ctx context.Context, conn *pgx.Conn, opts Options) (Report, error) {
-	return ScanSource(ctx, PostgresSource(conn), opts)
+	report, err := ScanSource(ctx, PostgresSource(conn), opts)
+	if err != nil {
+		return report, err
+	}
+	err = scanOutside(ctx, conn, &report)
+	return report, err
 }
 
 // PostgresSource reads a Postgres through a pgx connection.
 func PostgresSource(conn *pgx.Conn) Source {
-	return NewSource(Postgres, func(ctx context.Context, sql string, yield func(Row) error) error {
+	return &postgresSource{conn: conn, Source: NewSource(Postgres, func(ctx context.Context, sql string, yield func(Row) error) error {
 		rows, err := conn.Query(ctx, sql)
 		if err != nil {
 			return err
@@ -235,7 +323,84 @@ func PostgresSource(conn *pgx.Conn) Source {
 			}
 		}
 		return rows.Err()
-	})
+	})}
+}
+
+// postgresSource is the Postgres statements, and the one thing about reading a
+// Postgres that no statement says: whether the role was shown the whole table.
+//
+// A row security policy filters what a role reads and raises nothing when it
+// does. A superuser, a role with BYPASSRLS and a table's owner are exempt, but a
+// table that says FORCE ROW LEVEL SECURITY holds its owner to its policies too,
+// and a policy written for the application is usually keyed on a setting only
+// the application makes, so a scan as that role can be shown no rows at all.
+//
+// Such a table is not sampled. It is refused column by column, as a column the
+// scan could not read, which is what it is. That lands it in the report's
+// skipped list, and a report with anything in that list is not clean.
+type postgresSource struct {
+	Source
+	conn *pgx.Conn
+	// filtered holds the tables a policy applies to for the connected role,
+	// each as its schema and its name with a zero byte between, which neither
+	// can contain. Nil until it has been read.
+	filtered map[string]bool
+}
+
+// Columns lists the columns and reads which tables a policy filters, so that
+// the answer is in hand before the first column is sampled.
+func (s *postgresSource) Columns(ctx context.Context) ([]Column, error) {
+	columns, err := s.Source.Columns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.readFiltered(ctx); err != nil {
+		return nil, err
+	}
+	return columns, nil
+}
+
+// Sample reads a column, unless a policy decides which of its rows this role
+// may see.
+func (s *postgresSource) Sample(ctx context.Context, c Column, limit int, yield func(Row) error) error {
+	if s.filtered == nil {
+		if err := s.readFiltered(ctx); err != nil {
+			return err
+		}
+	}
+	if s.filtered[c.Schema+"\x00"+c.Table] {
+		return errors.New("row security applies to the role this scan is connected as, so it would be shown only " +
+			"the rows a policy allows and the rest would pass unread; scan as a superuser or as a role with BYPASSRLS")
+	}
+	return s.Source.Sample(ctx, c, limit, yield)
+}
+
+// readFiltered asks the server which tables a policy applies to for this role.
+// row_security_active is the server's own answer, so the rule for who is exempt
+// is not repeated here.
+func (s *postgresSource) readFiltered(ctx context.Context) error {
+	rows, err := s.conn.Query(ctx, `
+SELECT n.nspname::text, c.relname::text
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relrowsecurity AND pg_catalog.row_security_active(c.oid)`)
+	if err != nil {
+		return fmt.Errorf("verify: reading which tables row security filters for this role: %w", err)
+	}
+	defer rows.Close()
+	filtered := map[string]bool{}
+	for rows.Next() {
+		var schema, table string
+		if err := rows.Scan(&schema, &table); err != nil {
+			return fmt.Errorf("verify: reading which tables row security filters for this role: %w", err)
+		}
+		filtered[schema+"\x00"+table] = true
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("verify: reading which tables row security filters for this role: %w", err)
+	}
+	s.filtered = filtered
+	return nil
 }
 
 // asBytes renders one scanned value as the bytes the detectors read.
@@ -265,6 +430,12 @@ func ScanSource(ctx context.Context, src Source, opts Options) (Report, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if opts.TableTime <= 0 {
+		opts.TableTime = DefaultTableTime
+	}
+	if opts.Masked == nil {
+		opts.Masked = &Masked{}
+	}
 	report := Report{
 		Scanner: "antifailure/verify/2", Engine: src.Engine(),
 		StartedAt:  opts.Now().UTC(),
@@ -283,8 +454,16 @@ func ScanSource(ctx context.Context, src Source, opts Options) (Report, error) {
 	sort.Strings(report.Unruled)
 
 	seenTables := map[string]bool{}
+	timeLeft := map[string]*time.Duration{}
 	for _, c := range columns {
 		seenTables[c.Schema+"."+c.Table] = true
+		// A column the caller's list does not name is taken as ruled, and the
+		// list names table columns only: it comes from a masking plan, and a
+		// plan reads tables, so no rule ever reaches a materialized view. An
+		// unreadable column of a view is therefore a note and not a finding.
+		// The finding asks for a rule, and one on a view would refuse the
+		// golden with no rule the reader could write to clear it. A view's
+		// readable columns are still read and judged like any table's.
 		ruled := !unruled[c.Schema+"."+c.Table+"."+c.Name]
 
 		if c.kind == kindUnread {
@@ -297,7 +476,33 @@ func ScanSource(ctx context.Context, src Source, opts Options) (Report, error) {
 		}
 		report.Columns++
 
-		rows, sampled, opaque, scanErr := scanColumn(ctx, src, c, opts.SampleSize)
+		ordinary := func(yield func(Row) error) error { return src.Sample(ctx, c, opts.SampleSize, yield) }
+		read := ordinary
+		var shape *Shape
+		var all bool
+		original, kept := opts.Masked.Kept[c.Schema+"."+c.Table+"."+c.Name]
+		if kept && c.Type == "bytea" {
+			shape = &Shape{cut: true} // Named, and nothing in it is judged.
+		} else if kept {
+			// It holds the original values, so all of them count and not only a sample.
+			left := timeLeft[c.Schema+"."+c.Table]
+			if left == nil {
+				limit := opts.TableTime
+				left = &limit
+				timeLeft[c.Schema+"."+c.Table] = left
+			}
+			shape = &Shape{}
+			read = func(yield func(Row) error) (err error) {
+				all, err = readKept(ctx, src, c, opts.SampleSize, left, yield)
+				return err
+			}
+		}
+		rows, sampled, opaque, scanErr := scanColumn(c, read, shape, opts.SampleSize)
+		if errors.Is(scanErr, errTimeUp) {
+			shape = &Shape{}
+			rows, sampled, opaque, scanErr = scanColumn(c, ordinary, shape, opts.SampleSize)
+			all = sampled < opts.SampleSize
+		}
 		if scanErr != nil {
 			// A column that could not be read is recorded rather than ignored.
 			// Ignoring it would let an unreadable column count as a clean one.
@@ -306,6 +511,9 @@ func ScanSource(ctx context.Context, src Source, opts Options) (Report, error) {
 			continue
 		}
 		report.RowsSampled += int64(sampled)
+		if kept {
+			rows = append(rows, report.judgeKept(c, shape, sampled, all, original)...)
+		}
 		report.Findings = append(report.Findings, rows...)
 		if opaque > 0 {
 			// A bytea column is read as UTF-8 where it decodes, and a value
@@ -455,15 +663,18 @@ func (r *Report) noteUnread(c Column, reason string, ruled bool) {
 // could not turn into text, which is only ever non zero for a column read as
 // bytes.
 //
+// Of a kept column every row is read, and only a hit in the first rows is a finding, as it is
+// for any other column. Later ones are counted for the list of kept columns: how far the
+// time reaches must not decide whether a copy is refused.
+//
 // The reading is here and the statement is in the dialect, which is the whole
 // division: what counts as a leak is the same question in every store, and
 // how to ask for the values is not.
-func scanColumn(
-	ctx context.Context, src Source, c Column, limit int,
-) ([]Finding, int, int, error) {
+func scanColumn(c Column, read func(func(Row) error) error, shape *Shape, first int) ([]Finding, int, int, error) {
 	counts := map[string]int{}
+	detectors := Detectors()
 	sampled, opaque := 0, 0
-	err := src.Sample(ctx, c, limit, func(row Row) error {
+	err := read(func(row Row) error {
 		if len(row) == 0 {
 			return nil
 		}
@@ -479,10 +690,21 @@ func scanColumn(
 		} else {
 			value = string(row[0])
 		}
-		for _, d := range Detectors() {
-			if d.Match(value) {
+		for _, d := range detectors {
+			switch {
+			case !d.Match(value):
+			case shape != nil && sampled > first:
+				if shape.later == nil {
+					shape.later = map[string]int{}
+				}
+				shape.later[d.Name]++
+			default:
 				counts[d.Name]++
 			}
+		}
+		if shape != nil && c.Type != "bytea" {
+			shape.cut = shape.cut || nestedType.MatchString(c.Type) && composite.MatchString(value)
+			shape.Add(value)
 		}
 		return nil
 	})
@@ -543,6 +765,8 @@ func patternClass(detector string) string {
 		return "looks like a phone number"
 	case "ip-address":
 		return "looks like an IP address"
+	case LooksPerson, LooksAddress:
+		return "looks like " + looksClass(detector)
 	default:
 		return "matches the " + detector + " detector"
 	}

@@ -30,9 +30,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/mockpack"
+	"github.com/antifailure/antifailure/engine/internal/modelcall"
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -61,6 +63,11 @@ type Config struct {
 	// MockPacks are extra packs supplied by the manifest, as raw JSON. The
 	// built in ones are compiled into the sidecar and always available.
 	MockPacks []string `json:"mock_packs,omitempty"`
+	// CodeNames and CodeValues are what the project's code writes itself. A name,
+	// and a value of a few fixed fields, goes to the model of a synth rule only
+	// when it is one of these.
+	CodeNames  []string `json:"code_names,omitempty"`
+	CodeValues []string `json:"code_values,omitempty"`
 	// Credentials maps a rule's credential name to the sandbox value the
 	// sidecar substitutes. Values never appear in a log line.
 	Credentials map[string]string `json:"credentials,omitempty"`
@@ -101,10 +108,41 @@ func main() {
 	gateControl := flag.String("gate-control", "", "actual sidecar IP and port for the network readiness control")
 	forwardListen := flag.String("forward-listen", "", "run as the ingress forwarder: accept on this address and relay to -forward-to, reading no configuration")
 	forwardTo := flag.String("forward-to", "", "the host and port every connection accepted on -forward-listen is relayed to")
+	forwardWithin := flag.String("forward-within", "", "the environment's network as an address range: -forward-to is looked up as an absolute name and dialed only at an address inside it")
 	dialTarget := flag.String("dial", "", "connect once to this host and port on the environment's own network, and report whether anything is listening")
 	dialTimeout := flag.Duration("dial-timeout", dialDefaultTimeout, "how long the -dial attempt waits")
 	evidenceStatus := flag.Bool("evidence-status", false, "read the running sidecar evidence watermark over its private control socket")
+	browser := flag.Bool("browser", false, "carry one connection of the test browser's, on standard input and output, to the running sidecar")
+	listeners := flag.Bool("listeners", false, "list TCP ports in this network")
 	flag.Parse()
+	if *listeners {
+		for {
+			var ports []string
+			for _, file := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+				data, err := os.ReadFile(file)
+				if file == "/proc/net/tcp6" && os.IsNotExist(err) {
+					continue
+				}
+				if err != nil {
+					log.Fatal(err)
+				}
+				for _, line := range strings.Split(string(data), "\n") {
+					fields := strings.Fields(line)
+					if len(fields) > 3 && fields[3] == "0A" {
+						ports = append(ports, fields[1])
+					}
+				}
+			}
+			fmt.Println(strings.Join(ports, " "))
+			time.Sleep(time.Second)
+		}
+	}
+	if *browser {
+		if err := browserMode(browserSocket, os.Stdin, os.Stdout); err != nil {
+			log.Fatalf("af-proxy browser: %v", err)
+		}
+		return
+	}
 	if *evidenceStatus {
 		if err := evidenceStatusMode(os.Stdout); err != nil {
 			log.Fatalf("af-proxy evidence unavailable: %v", err)
@@ -125,7 +163,7 @@ func main() {
 	// one given without the other is refused by name rather than falling
 	// through to start a proxy nobody asked for.
 	if *forwardListen != "" || *forwardTo != "" {
-		if err := forwardMode(*forwardListen, *forwardTo); err != nil {
+		if err := forwardMode(*forwardListen, *forwardTo, *forwardWithin); err != nil {
 			log.Fatalf("af-proxy forward: %v", err)
 		}
 		return
@@ -165,6 +203,7 @@ func main() {
 		// configuration file, so a key never passes through something the
 		// engine wrote to disk.
 		synth:       synthFromEnvironment(os.Getenv),
+		words:       modelcall.NewWords(cfg.CodeNames, cfg.CodeValues),
 		transport:   newForwardTransport(nil),
 		transportH2: newForwardTransport(h2ALPN()),
 		// Three transports rather than one, because the protocol the client
@@ -214,6 +253,14 @@ func main() {
 			log.Fatalf("af-proxy: %v", caErr)
 		}
 		p.ca = ca
+	}
+
+	// Without it the browser reaches nothing outside, which the engine reports, and
+	// the services are not affected.
+	if fromBrowser, bErr := p.serveBrowser(browserSocket); bErr != nil {
+		p.emit(record{Event: "browser_unavailable", Reason: bErr.Error()})
+	} else {
+		defer func() { _ = fromBrowser.Close() }()
 	}
 
 	self, err := addressInside(cfg.Subnet)
@@ -373,6 +420,8 @@ func (c *Config) engine() (*policy.Engine, error) {
 // answers "why was this blocked" and not "did anything reach Stripe", and the
 // second question is the one somebody asks after an incident.
 type record struct {
+	// Peer is the socket peer on a policy refusal, never a forwarded header.
+	Peer     string `json:"peer,omitempty"`
 	Event    string `json:"event"`
 	Env      string `json:"env,omitempty"`
 	At       string `json:"at,omitempty"`
@@ -447,9 +496,17 @@ type record struct {
 	// Recorded rather than assumed away, so a reader can tell the difference
 	// between a rule that matched and a rule that could only half apply.
 	HostOnly bool `json:"host_only,omitempty"`
+	// Browser marks a request of the test browser's. Everything else is a service's.
+	Browser bool `json:"browser,omitempty"`
+	// Credential says whether a page carried a credential of its own under a sandbox
+	// rule: yes, no, or unknown. Never which. See pagecredential.go.
+	Credential string `json:"credential,omitempty"`
 }
 
 type proxy struct {
+	// parent is set on the proxy the test browser meets, and owns the log and the
+	// count of work both share. See forBrowser.
+	parent *proxy
 	engine *policy.Engine
 	envID  string
 	out    *json.Encoder
@@ -494,7 +551,11 @@ type proxy struct {
 	databaseDial func(context.Context, string) (net.Conn, error)
 	// synth invents a response when a rule asks for one. Nil when no model
 	// key is available, in which case a synth rule refuses and says so.
-	synth            *synthConfig
+	synth *synthConfig
+	// words are Config.CodeNames and CodeValues, ready to be looked up in.
+	words modelcall.Words
+	// synthCalls counts the calls to the model in this environment.
+	synthCalls       atomic.Int64
 	seq              uint64
 	logFailed        bool
 	evidenceInstance string
@@ -509,7 +570,20 @@ type proxy struct {
 	mu sync.Mutex
 }
 
+func peerIP(address string) string {
+	addr, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return ""
+	}
+	return addr.Addr().Unmap().String()
+}
+
 func (p *proxy) emit(r record) {
+	if p.parent != nil {
+		r.Browser = true
+		p.parent.emit(r)
+		return
+	}
 	r.Env = p.envID
 	if r.At == "" {
 		r.At = time.Now().UTC().Format(time.RFC3339Nano)
@@ -529,6 +603,10 @@ func (p *proxy) emit(r record) {
 // interleave by line rather than by byte, and a reader can take the log apart
 // with nothing more than a JSON decoder per line.
 func (p *proxy) emitMessage(m message) {
+	if p.parent != nil {
+		p.parent.emitMessage(m)
+		return
+	}
 	m.Env = p.envID
 	if m.At == "" {
 		m.At = time.Now().UTC().Format(time.RFC3339Nano)
@@ -545,6 +623,9 @@ func (p *proxy) emitMessage(m message) {
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	done := p.beginEvidenceWork()
 	defer done()
+	if p.refusesInside(w, r) {
+		return
+	}
 	if r.Method == http.MethodConnect {
 		p.serveConnect(w, r)
 		return
@@ -600,8 +681,13 @@ func (p *proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 	// same way. The inspected tunnel is not marked, because the requests
 	// inside it are decided on their paths and carry their own records.
 	rec.HostOnly = !inspect
+	if !inspect && p.parent != nil && d.Mode == schema.ModeSandbox {
+		// Nobody reads inside this tunnel, so nobody knows what the page put in it.
+		rec.Credential = carriedUnknown
+	}
 
 	if !inspect && !d.Allowed() {
+		rec.Peer = peerIP(r.RemoteAddr)
 		rec.Status = http.StatusForbidden
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
@@ -808,6 +894,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		TLS: isTLS, Mode: string(d.Mode), Rule: d.RuleHost, Reason: d.Reason(), Allowed: d.Allowed(),
 		Via: "proxy",
 	}
+	p.notePageCredential(&rec, r, d)
 
 	// Before anything is forwarded and before the mode is acted on, in every
 	// mode, exactly as on the other two paths. A credential that can act on
@@ -826,6 +913,9 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "This request carries a live credential: " + livekey.Describe(found)
+		if rec.Credential != "" {
+			rec.Credential = carriedYes
+		}
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -841,9 +931,11 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !d.Allowed() {
+		rec.Peer = peerIP(r.RemoteAddr)
 		rec.Status = http.StatusForbidden
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
+		p.letPageRead(w.Header(), r)
 		writeRefusal(w, d, req)
 		return
 	}
@@ -883,6 +975,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	dropOurHeaders(resp.Header)
 	p.recordResponse(d, host, r.Method, r.URL.Path, resp)
 
 	for k, vs := range resp.Header {
@@ -1119,12 +1212,9 @@ func (p *proxy) evidenceSnapshot() evidenceStatus {
 	return evidenceStatus{Version: 1, Env: p.envID, Instance: p.evidenceInstance, Sequence: p.seq, Failed: p.logFailed, Active: p.activeEvidence, Work: p.evidenceWork}
 }
 
-func (p *proxy) startEvidenceControl(path string) (net.Listener, error) {
-	var instance [16]byte
-	if _, err := rand.Read(instance[:]); err != nil {
-		return nil, err
-	}
-	p.evidenceInstance = hex.EncodeToString(instance[:])
+// listenPrivate opens a socket only this container's own processes can use, in place
+// of one an earlier process of the same container left behind.
+func listenPrivate(path string) (net.Listener, error) {
 	if err := os.MkdirAll("/tmp", 0o700); err != nil {
 		return nil, err
 	}
@@ -1139,6 +1229,19 @@ func (p *proxy) startEvidenceControl(path string) (net.Listener, error) {
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		_ = listener.Close()
+		return nil, err
+	}
+	return listener, nil
+}
+
+func (p *proxy) startEvidenceControl(path string) (net.Listener, error) {
+	var instance [16]byte
+	if _, err := rand.Read(instance[:]); err != nil {
+		return nil, err
+	}
+	p.evidenceInstance = hex.EncodeToString(instance[:])
+	listener, err := listenPrivate(path)
+	if err != nil {
 		return nil, err
 	}
 	go func() {
@@ -1178,6 +1281,9 @@ func evidenceStatusMode(out io.Writer) error {
 // Work is registered before spawning a handler, so buffered accepted requests
 // cannot look like an idle writer merely because they have not emitted yet.
 func (p *proxy) beginEvidenceWork() func() {
+	if p.parent != nil {
+		return p.parent.beginEvidenceWork()
+	}
 	p.mu.Lock()
 	p.activeEvidence++
 	p.evidenceWork++

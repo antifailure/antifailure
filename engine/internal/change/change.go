@@ -31,6 +31,7 @@
 package change
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,8 +48,8 @@ const (
 	// MaxFiles is how many changed files are classified. Above it the profile
 	// is truncated, which selects every check.
 	MaxFiles = 2000
-	// MaxAddedLines is how many added lines are read per file for the content
-	// rules. A generated lockfile is fifty thousand lines and none of them
+	// MaxAddedLines is how many added lines of a file the content rules read.
+	// Whoever reads a file for itself gets all of them. A generated lockfile is fifty thousand lines and none of them
 	// need reading twice.
 	MaxAddedLines = 4000
 	// MaxHostsPerFile bounds how many distinct outbound hosts one file
@@ -84,8 +85,77 @@ type File struct {
 	// diff was produced without hunks, which the content rules treat as "not
 	// read" rather than as "nothing found".
 	AddedLines []AddedLine
-	// LinesTruncated reports that AddedLines was cut at MaxAddedLines.
+	// LinesTruncated reports that AddedLines is not all of them.
 	LinesTruncated bool
+	// RemovedLines are the lines the diff takes away, for a file that a check
+	// reads or read before. RemovedCut reports that not all of them are here.
+	RemovedLines []RemovedLine
+	RemovedCut   bool
+	// Gone says what became of a file whose contents no code review reads any
+	// more, though its contents are still there under another name.
+	Gone string
+	// TooLarge reports that the contents were too many to keep.
+	TooLarge bool
+	// Kind is what the file is, and empty when that is not known.
+	Kind Kind
+
+	// For is who reads a file like this one. NotRead is why nobody has read
+	// this one, in words, and empty when they have. Hides reports that somebody
+	// should have, so that the change cannot be called ready. All three come
+	// from assignReaders.
+	For     []Reader
+	NotRead string
+	Hides   bool
+
+	// LeftOut is source that no check reads, a test by its name. Accepted is a
+	// submodule, or a file that cannot be read, that the base's manifest takes as
+	// it comes. Aside is a file read
+	// for what it is, in a folder that no rule calls code.
+	LeftOut, Accepted, Aside bool
+	// MayWait reports a file whose folder or name says test or document. When the
+	// review has no room for one, the application's own code was still read. The
+	// build, the pipeline and a script without an ending are Aside and not this.
+	MayWait bool
+	// MayLack reports a file that the project accepts at this path when the review
+	// has no room for it. It is read like any other when there is room.
+	MayLack bool
+
+	// Script and WasScript report a first line that starts with #!, now and before
+	// the change.
+	Script, WasScript bool
+
+	// LinksTo is the file that a link leads to, when the checks read that file in
+	// its place. It is empty for a link that somebody has to look at.
+	LinksTo string
+
+	// Opaque reports that the path does not say what this is and the diff does not
+	// show it. A submodule is one: it can hold code of any kind, also under docs.
+	Opaque bool
+
+	// blob is git's name for the contents, oldBlob for those before the change,
+	// and unseen a file that git lists and the diff did not show.
+	blob, oldBlob string
+	unseen        bool
+	// wasKind is what the base has at this path, and empty when it has nothing.
+	// wasUnreadable reports that it is a file that nobody could read there either.
+	wasKind       Kind
+	wasUnreadable bool
+	// link is git's name for where a link leads.
+	link string
+	// edited reports a submodule with edits in it that are in no commit.
+	edited bool
+	// was are the readers of a renamed file under the name it had, and gone what
+	// the code review read there and reads nowhere now.
+	was  []Reader
+	gone *File
+	// wasBinary reports a removed line that is not text. In git's order the text
+	// of Windows is one as well.
+	wasBinary bool
+}
+
+// forRules are the added lines that the content rules read.
+func (f File) forRules() []AddedLine {
+	return f.AddedLines[:min(len(f.AddedLines), MaxAddedLines)]
 }
 
 // Surface is the category a path falls into. It is a fact about the file, not
@@ -312,7 +382,8 @@ type Profile struct {
 	OwnChecks []string `json:"own_checks,omitempty"`
 	// Blind is what this analysis cannot see, stated rather than implied.
 	Blind []string `json:"blind"`
-	// Truncated reports that the diff was larger than MaxFiles.
+	// Truncated reports that the diff had more than MaxFiles files, or one that
+	// was too large to read.
 	Truncated bool `json:"truncated"`
 	// Everything reports that the plan holds every check because
 	// classification was incomplete, rather than because the diff selected
@@ -326,6 +397,8 @@ type Profile struct {
 	// is correct: the personas are a fact about the manifest that produced the
 	// analysis, not about the analysis document.
 	mani *schema.Manifest
+	// readers are the checks this change has a file for.
+	readers []Reader
 }
 
 // Options are the inputs to one analysis.
@@ -358,6 +431,18 @@ func Analyze(opts Options) *Profile {
 		files = files[:MaxFiles]
 		p.Truncated = true
 	}
+	// Over all of them, since the checks are given all of them. Only what is
+	// classified and printed stops at MaxFiles.
+	for _, f := range WithRemoved(opts.Files) {
+		if f.Hides {
+			p.Truncated = true
+		}
+		for _, r := range f.For {
+			if !slices.Contains(p.readers, r) {
+				p.readers = append(p.readers, r)
+			}
+		}
+	}
 	p.Files = len(files)
 
 	// Sorted first so that the walk below, and therefore the facts and the
@@ -380,10 +465,12 @@ func Analyze(opts Options) *Profile {
 	// be reported as refused, not as allowed by the platform's wildcard.
 	engine, policyErr := policy.NewForManifest(opts.Manifest)
 
-	for _, f := range sorted {
+	// A rename is classified twice, as the deletion of the old path and as the new
+	// one. p.Files counts it once.
+	for _, f := range WithRemoved(sorted) {
 		facts := classify(f, opts.Manifest, engine)
 		p.Facts = append(p.Facts, facts...)
-		if !anyBase(facts) {
+		if f.Opaque || !anyBase(facts) {
 			p.Unclassified = append(p.Unclassified, f.Path)
 		}
 	}
@@ -399,11 +486,15 @@ func Analyze(opts Options) *Profile {
 	}
 	p.Blind = blindSpots(p, sorted, opts.Manifest)
 	if policyErr != nil {
-		p.Blind = append(p.Blind, "The egress policy in this manifest would not compile ("+
+		p.Blind = append(p.Blind, "the rules for outside calls in antifailure.yaml would not compile ("+
 			policyErr.Error()+"), so no outbound host in this diff was checked against it.")
 	}
 	return p
 }
+
+// Reads reports that the change has a file for r. A check is started by this and
+// not by the facts, which follow one rule per file.
+func (p *Profile) Reads(r Reader) bool { return p != nil && slices.Contains(p.readers, r) }
 
 // runEverything is the fail safe, and it is one function on purpose.
 //
@@ -619,7 +710,7 @@ var exercisesNothing = map[Surface]inert{
 	},
 	SurfaceTest: {
 		one: "file in your own test suite", many: "files in your own test suite",
-		why: "This product does not run your test suite; it runs the workflows the manifest declares.",
+		why: "This product does not run your test suite; it runs the tasks antifailure.yaml declares.",
 	},
 	SurfaceDocs: {
 		one: "file of prose", many: "files of prose",
@@ -682,7 +773,7 @@ func everythingReason(p *Profile) string {
 	case p.Files == 0:
 		return "the diff is empty, which is either a change with no files or the wrong base ref, and this cannot tell them apart"
 	case p.Truncated:
-		return "the diff is larger than the " + strconv.Itoa(MaxFiles) + " file limit, so part of it was never classified"
+		return "the diff has more than " + strconv.Itoa(MaxFiles) + " files or a file too large to read, so part of it was never classified"
 	default:
 		return "at least one path matched no rule, so classification is incomplete"
 	}
@@ -699,34 +790,37 @@ func available(c Check, m *schema.Manifest) (bool, string) {
 	if m == nil {
 		return false, "no manifest was loaded, so nothing about this check is configured"
 	}
+	if (c == CheckMigration || c == CheckMasking) && !m.HasPostgres() {
+		return false, "this app runs without a Postgres copy"
+	}
 	switch c {
 	case CheckEnvironment:
 		if len(m.Services) == 0 {
-			return false, "the manifest declares no services"
+			return false, "antifailure.yaml lists no services"
 		}
 		return true, ""
 	case CheckMigration:
 		cfg := insights.Configure(m.Insights)
 		if !cfg.Enabled {
-			return false, "insights are turned off in the manifest"
+			return false, "insights are turned off in antifailure.yaml"
 		}
 		if !cfg.MigrationRehearsal && !cfg.PlanDiff {
-			return false, "both the migration rehearsal and the plan diff are turned off in the manifest"
+			return false, "both the migration test and the plan diff are turned off in antifailure.yaml"
 		}
 		return true, ""
 	case CheckInvariants:
 		if len(m.Invariants) == 0 {
-			return false, "the manifest declares no invariants, so nothing is asked of the data after the workflows"
+			return false, "antifailure.yaml lists no data rules, so nothing is asked of the data after the tasks"
 		}
 		return true, ""
 	case CheckWorkflows:
 		if len(m.Workflows) == 0 {
-			return false, "the manifest declares no workflows, so nothing drives the application"
+			return false, "antifailure.yaml lists no tasks, so nothing drives the application"
 		}
 		return true, ""
 	case CheckLoad:
 		if m.Load == nil || !m.Load.Enabled {
-			return false, "load is off in the manifest, so af ci runs it only when it is handed --load"
+			return false, "load is off in antifailure.yaml, so af ci runs it only when it is handed --load"
 		}
 		return true, ""
 	case CheckEgress:
@@ -735,7 +829,7 @@ func available(c Check, m *schema.Manifest) (bool, string) {
 		return true, ""
 	case CheckMasking:
 		if m.Database == nil || m.Database.MaskingRules == "" {
-			return false, "the manifest names no masking rules file"
+			return false, "antifailure.yaml names no masking rules file"
 		}
 		return true, ""
 	}
@@ -775,7 +869,7 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 		if f.Binary {
 			binary++
 		}
-		if f.LinesTruncated {
+		if f.LinesTruncated || len(f.AddedLines) > MaxAddedLines {
 			cut++
 		}
 	}
@@ -787,7 +881,7 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 	if len(renames) > 0 {
 		out = append(out, plural(len(renames), "file was renamed", "files were renamed")+
 			", "+englishList(renames)+
-			". A path rule reads the new path, so a rename into or out of a category changes the classification without changing a line of code.")
+			". Each counts as a deletion of the old path and a new file at the new one, so a move out of a category still selects what that category needs.")
 	}
 	switch {
 	case binary == 1:
@@ -808,7 +902,7 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 	}
 
 	if counts[SurfaceSchema] > 0 {
-		out = append(out, "Columns this migration adds do not exist in the golden yet, so nothing has checked whether they will need a masking rule once they carry production data. The masking check reads the golden, not the diff.")
+		out = append(out, "Columns this migration adds do not exist in the database copy yet, so nothing has checked whether they will need a masking rule once they carry production data. The masking check reads the database copy, not the diff.")
 	}
 	// The limit that survives this change and has to be repeated on every run
 	// that touches infrastructure, because the checks above it now say yes and
@@ -817,10 +911,11 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 	// describes, and standing in for it is not the same as being it.
 	if n := counts[SurfaceInfrastructure]; n > 0 {
 		out = append(out, plural(n, "infrastructure file", "infrastructure files")+
-			" changed. Nothing in a run applies infrastructure as code: the environment is built from "+
-			"antifailure.yaml, so the checks above exercise the application in an environment that stands in "+
-			"for what this change describes, and not the change itself. What the added lines say about the "+
-			"database, the capacity and the network is read, and every conclusion drawn from one is above.")
+			" changed. Nothing in a run applies infrastructure as code: the app copy is built from "+
+			"antifailure.yaml, so the checks above exercise the application in an app copy that stands in "+
+			"for what this change describes, and not the change itself. Terraform, Kubernetes "+
+			"and kustomize files are read before and after the change and compared, and every conclusion drawn from "+
+			"that is above. Files in other formats are not compared. Nobody asked the cloud what it runs now.")
 	}
 
 	// The surfaces that exercise nothing, counted from the one table that
@@ -853,7 +948,7 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 	}
 	if shared > 0 {
 		out = append(out, plural(shared, "changed file is", "changed files are")+
-			" attributed to more than one service, because the manifest declares those services at the same path. Which one a line belongs to is not visible from a diff.")
+			" attributed to more than one service, because antifailure.yaml declares those services at the same path. Which one a line belongs to is not visible from a diff.")
 	}
 
 	// A worker is the sharpest of these. The site's own example diff touches a
@@ -870,7 +965,7 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 		}
 		sort.Strings(offline)
 		if len(offline) > 0 {
-			out = append(out, "The workflow agents drive a browser, and "+strings.Join(offline, ", ")+
+			out = append(out, "The test agents drive a browser, and "+strings.Join(offline, ", ")+
 				". A change to one is exercised only where the application's own interface reaches it, and this cannot tell whether it does.")
 		}
 	}

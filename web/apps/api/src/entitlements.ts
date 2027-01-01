@@ -107,15 +107,15 @@ function fromCaps(field: 'perRunHours' | 'perDayHours'): Record<string, number> 
 export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
   environments: {
     kind: 'number',
-    unit: 'environments',
-    description: 'Live environments this organization may hold at once.',
+    unit: 'app copies',
+    description: 'App copies this organization may have running at once.',
     byPlan: fromQuota('environments'),
     enforcedAt: 'routers/dispatch.ts:checkQuotaWithEntitlements',
   },
   goldens: {
     kind: 'number',
-    unit: 'goldens',
-    description: 'Golden snapshots this organization may keep.',
+    unit: 'database copies',
+    description: 'Database copies this organization may keep.',
     byPlan: fromQuota('goldens'),
     // Honest rather than aspirational. `checkQuota(plan, 'goldens', n)` is
     // called on the two REPORTING paths, billing.get and org.status, and on no
@@ -126,30 +126,30 @@ export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
     // next person believing otherwise.
     enforcedAt: null,
     notEnforcedBecause:
-      'Goldens arrive through event ingest after the work is done. Refusing one there would ' +
-      'discard a customer run rather than prevent it, so the quota is reported and not enforced.',
+      'A database copy is reported after it is made. Refusing one then would ' +
+      'throw away a finished run, so this limit is shown and not enforced.',
   },
   artifactGigabytes: {
     kind: 'number',
     unit: 'GB',
-    description: 'Artifact storage this organization may keep.',
+    description: 'Space for recordings this organization may use.',
     byPlan: fromQuota('artifactGigabytes'),
     enforcedAt: null,
     notEnforcedBecause:
-      'Artifact bytes are reported by the engine after an upload. There is no admission point ' +
-      'in the control plane to refuse at, so the quota is reported and not enforced.',
+      'The size of a recording is reported after it was uploaded, when there is nothing ' +
+      'left to refuse, so this limit is shown and not enforced.',
   },
   perRunHours: {
     kind: 'number',
-    unit: 'environment-hours',
-    description: 'The longest one run may hold an environment.',
+    unit: 'hours',
+    description: 'The longest one run may keep an app copy.',
     byPlan: fromCaps('perRunHours'),
     enforcedAt: 'routers/dispatch.ts:checkCostCapWithEntitlements',
   },
   perDayHours: {
     kind: 'number',
-    unit: 'environment-hours per day',
-    description: 'Environment-hours this organization may accrue in a rolling day.',
+    unit: 'hours per day',
+    description: 'Hours of app copy time this organization may use in 24 hours.',
     byPlan: fromCaps('perDayHours'),
     enforcedAt: 'routers/dispatch.ts:checkCostCapWithEntitlements',
   },
@@ -215,6 +215,15 @@ export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
   // of which the overrides table already carries. That is the shape of the
   // sales exception this file was written for, and it is also the shape of a
   // customer withdrawing consent, which is what support_access below is.
+  change_record: {
+    kind: 'boolean',
+    description: 'Keep, search and export the checks on every pull request.',
+    byPlan: { free: false, team: true, enterprise: true },
+    enforcedAt: null,
+    enforcedInTheEditionThatHasIt: true,
+    notEnforcedBecause:
+      'The enterprise routes check this before reading history or exporting a record.',
+  },
   sso: {
     kind: 'boolean',
     description: 'Sign in through a SAML or OIDC provider this organization runs.',
@@ -230,7 +239,7 @@ export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
   },
   scim: {
     kind: 'boolean',
-    description: 'Provision and deprovision members from a directory this organization runs.',
+    description: 'Add and remove members from a directory this organization runs.',
     byPlan: { free: false, team: false, enterprise: true },
     enforcedAt: null,
     enforcedInTheEditionThatHasIt: true,
@@ -328,16 +337,6 @@ export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
     // override. Moving them is one line if the commercial answer changes.
     byPlan: { free: true, team: true, enterprise: true },
     enforcedAt: 'admin/customers.ts:supportAccessVerdict',
-  },
-  retentionDays: {
-    kind: 'number',
-    unit: 'days',
-    description: 'How long events and audit entries are kept.',
-    byPlan: { free: 30, team: 90, enterprise: 365 },
-    enforcedAt: null,
-    notEnforcedBecause:
-      'Retention is applied by the partition sweeper, which runs outside a tenant and does not ' +
-      'read this yet.',
   },
 }
 
@@ -677,10 +676,10 @@ export function checkQuotaWithEntitlements(
     reason:
       resolved.override === null
         ? `This organization is holding ${current} of ${limit} ${noun} on the ` +
-          `${entitlements.plan} plan. Tear one down, or change the plan. Nothing that already ` +
+          `${entitlements.plan} plan. Delete one, or change the plan. Nothing that already ` +
           `exists was removed.`
         : `This organization is holding ${current} of ${limit} ${noun}, and ${limit} is what ` +
-          `${because(resolved, entitlements.plan)} allows. Tear one down, or change the plan. ` +
+          `${because(resolved, entitlements.plan)} allows. Delete one, or change the plan. ` +
           `Nothing that already exists was removed.`,
   }
 }
@@ -707,8 +706,8 @@ export function checkCostCapWithEntitlements(
       current: round(runHours),
       limit: perRun.value,
       reason:
-        `This run would hold an environment for ${hours(runHours)}, and ${because(perRun, entitlements.plan)} allows ` +
-        `${hours(perRun.value)} in one run. Lower runtime.ttl in the manifest, or ask an owner of ` +
+        `This run would keep an app copy for ${hours(runHours)}, and ${because(perRun, entitlements.plan)} allows ` +
+        `${hours(perRun.value)} in one run. Lower runtime.ttl in antifailure.yaml, or ask an owner of ` +
         `this organization to change the plan. Nothing was created and nothing was removed.`,
     }
   }

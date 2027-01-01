@@ -67,15 +67,15 @@ var commandExamples = map[string]string{
 		"af env list\n" +
 		"af env list -o json",
 	"af env prune": "" +
-		"# List environments older than a day. Removes nothing.\n" +
+		"# List app copies older than a day. Removes nothing.\n" +
 		"af env prune\n" +
 		"# Remove what was listed.\n" +
 		"af env prune --yes\n" +
-		"# List, then remove, every environment on this machine.\n" +
+		"# List, then remove, every app copy on this machine.\n" +
 		"af env prune --older-than 0s\n" +
 		"af env prune --older-than 0s --yes",
 	"af env reap": "" +
-		"# List environments past their lifetime, then remove them.\n" +
+		"# List app copies past their lifetime, then remove them.\n" +
 		"af env reap\n" +
 		"af env reap --yes",
 	"af env extend": "" +
@@ -89,7 +89,7 @@ var commandExamples = map[string]string{
 		"af explore\n" +
 		"# One goal, as the owner, from the billing page, on a phone, in eight steps.\n" +
 		"af explore --only upgrade-a-plan --persona owner --start /settings/billing --viewport phone --budget 8\n" +
-		"# Print a workflow that repeats the exploration.\n" +
+		"# Print a task (workflows in antifailure.yaml) that repeats the exploration.\n" +
 		"af explore --emit-workflow",
 	"af fidelity": "" +
 		"af fidelity\n" +
@@ -98,7 +98,7 @@ var commandExamples = map[string]string{
 	"af github init": "" +
 		"# Write .github/workflows/antifailure.yml and list the optional secrets.\n" +
 		"af github init\n" +
-		"# Replace a workflow file you edited with the template.\n" +
+		"# Replace an Actions file you edited with the template.\n" +
 		"af github init --force",
 	"af golden": "af golden list",
 	"af golden gc": "" +
@@ -133,7 +133,7 @@ var commandExamples = map[string]string{
 		"af init\n" +
 		"af init --non-interactive --answer database.present=yes",
 	"af insights": "" +
-		"# Test your migrations on a temporary copy of the masked data.\n" +
+		"# Test your migrations on a temporary database made from your safe copy.\n" +
 		"af insights\n" +
 		"# Save a report on the base branch, then compare with it on yours.\n" +
 		"af insights --save baseline.json\n" +
@@ -143,7 +143,7 @@ var commandExamples = map[string]string{
 		"# Cause the failures in antifailure.yaml and check the recovery.\n" +
 		"af chaos\n" +
 		"\n" +
-		"# Use another branch's environment.\n" +
+		"# Use another branch's app copy.\n" +
 		"af chaos --branch fix-the-outbox\n" +
 		"\n" +
 		"# Print the full result as JSON.\n" +
@@ -179,7 +179,7 @@ var commandExamples = map[string]string{
 		"af mask init\n" +
 		"af mask init --force",
 	"af mask apply": "" +
-		"# Overwrite this environment's data. This cannot be undone.\n" +
+		"# Mask an unmasked branch. This cannot be undone.\n" +
 		"af mask apply",
 	"af mask crossstore": "" +
 		"# Reads table definitions and no rows.\n" +

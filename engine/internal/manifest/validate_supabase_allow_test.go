@@ -17,7 +17,7 @@ import (
 
 const supabaseAllowCode = "egress_wildcard_platform_allow"
 
-const supabaseAllowMessage = `The rule for %q allows every Supabase project, and this environment's database is not a Supabase branch, so nothing confines it to one project: the application's own Supabase key, production's included, would be sent to the real service.`
+const supabaseAllowMessage = `The rule for %q allows every Supabase project, and this app copy's database is not a Supabase branch, so nothing confines it to one project: the application's own Supabase key, production's included, would be sent to the real service.`
 
 const supabaseAllowHint = "Emulate the storage routes instead (mode: emulate, emulator: supabase-storage, paths: [/storage/v1]) and leave the other Supabase hosts to the default block, or name the exact project host you mean to allow, such as abcdefghijklmnopqrst.supabase.co."
 

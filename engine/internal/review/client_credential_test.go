@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/model"
+	"github.com/antifailure/antifailure/engine/internal/modelcall"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
@@ -29,7 +30,7 @@ func TestProviderClient_AnUnreachableGatewayIsNamedWithoutTheTokenInItsAddress(t
 		BaseURL: "http://Tk6Tok1@" + host,
 	}
 
-	_, err := NewProviderClient(cfg).Complete(context.Background(), "system", "user")
+	_, err := NewProviderClient(cfg).Complete(context.Background(), modelcall.Compose("system", "user", nil))
 
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "Tk6Tok1")

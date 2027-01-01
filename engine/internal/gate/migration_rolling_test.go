@@ -1,6 +1,7 @@
 package gate_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -76,7 +77,7 @@ func TestRolling_ABreakWithNoErrorListsWhatTheMigrationChanged(t *testing.T) {
 	require.Equal(t, 5, findings[0].Count)
 	require.Contains(t, findings[0].Detail, "c fails against the migrated schema and passes without the migrations")
 	require.NotContains(t, findings[0].Detail, "d fails")
-	require.Contains(t, findings[0].Detail, "2 more workflows fail too.")
+	require.Contains(t, findings[0].Detail, "2 more tasks fail too.")
 	require.Contains(t, findings[0].Detail, "This migration renamed customers.name to full_name.")
 }
 
@@ -127,16 +128,16 @@ func TestRolling_AFailureNobodyCouldCompareIsAGapAndNotABreak(t *testing.T) {
 	t.Parallel()
 	alone := rolled([]insights.RunnerOutcome{workflow("browse", "fail")}, nil)
 	alone.Rolling.Missing = []string{"the control run could not be brought up"}
-	requireGap(t, alone, "these workflows failed: browse. Nobody could see")
+	requireGap(t, alone, "these tasks failed: browse. Nobody could see")
 	requireGap(t, alone, "the control run could not be brought up")
 
 	// A second workflow that passed does not hide it.
 	requireGap(t, rolled([]insights.RunnerOutcome{workflow("home", "pass"), workflow("browse", "fail")}, nil),
-		"these workflows failed: browse.")
+		"these tasks failed: browse.")
 
 	// Nor does a second run that never reached the page.
 	requireGap(t, rolled([]insights.RunnerOutcome{workflow("home", "pass"), workflow("browse", "fail")},
-		[]insights.RunnerOutcome{workflow("browse", "blocked")}), "these workflows failed: browse.")
+		[]insights.RunnerOutcome{workflow("browse", "blocked")}), "these tasks failed: browse.")
 }
 
 func TestRolling_AReleaseThatFailsWithoutTheMigrationTooIsNotTheMigration(t *testing.T) {
@@ -184,6 +185,24 @@ func TestRolling_APassSaysNothing(t *testing.T) {
 		[]insights.RunnerOutcome{workflow("old", "fail")}))
 	require.Len(t, notes, 1)
 	require.Contains(t, notes[0], ": old, pay")
+}
+
+func TestCommandWithoutSQLFilesIsANormalLimit(t *testing.T) {
+	full := insights.Full{
+		Rehearsal: &insights.Rehearsal{Tool: insights.ToolCommand, External: true, TotalMS: 150},
+		Missing:   []string{insights.NoMigrationFiles},
+		Rolling:   &insights.Rolling{Verdict: insights.RollingOff, Reason: "this change adds nothing that could break the previous release"},
+	}
+	notes := requireReady(t, full)
+	require.Equal(t, []string{insights.NoMigrationFiles, gate.RollingNotNeeded + full.Rolling.Reason}, notes)
+	_, migration := gate.MigrationFindings(full, report.Configure(nil))
+	body := report.Run{Migration: migration}.Markdown()
+	require.Contains(t, body, "No tasks ran.")
+	require.NotContains(t, body, "**Checked:** nothing.")
+	_, limits, _ := strings.Cut(body, "**Normal limits of this run**")
+	require.Contains(t, limits, insights.NoMigrationFiles)
+	full.Rolling = &insights.Rolling{Verdict: insights.RollingBlocked, Reason: "DROP TABLE feeds"}
+	requireGap(t, full, "DROP TABLE feeds")
 }
 
 func TestRolling_ACheckThatIsOffIsANormalLimit(t *testing.T) {
@@ -237,4 +256,22 @@ func TestRolling_WordsFromTheChangeAreNeverMarkup(t *testing.T) {
 			require.NotContains(t, body, live, name)
 		}
 	}
+}
+
+// A statement that Antifailure does not run says nothing against the migration, and
+// nothing for it either.
+func TestAMigrationThatWasNotRunIsNoFailureAndNoPass(t *testing.T) {
+	full := insights.Full{Rehearsal: &insights.Rehearsal{Failed: true, Declined: true, Error: "ALTER ROLE for the login of this copy can change more"},
+		Rolling: &insights.Rolling{Verdict: insights.RollingBlocked, Reason: "the migrations did not apply"}}
+	findings, _ := gate.MigrationFindings(full, report.Configure(nil))
+	require.Len(t, findings, 1)
+	require.Equal(t, gate.RuleMigrationNotChecked, findings[0].Rule)
+	require.True(t, findings[0].NotChecked)
+	require.NotContains(t, findings[0].Fix, "production")
+	require.Equal(t, report.LevelFail, findings[0].Level, "policy.unevaluated decides, as for every check that was meant to run")
+	accepted, _ := gate.MigrationFindings(full, report.Configure(&schema.Policy{Unevaluated: schema.PolicyWarn}))
+	require.Equal(t, report.LevelWarn, accepted[0].Level)
+	run := report.Run{Findings: findings, Workflows: []report.Workflow{{Name: "buy", Verdict: report.VerdictPass}}}
+	require.NotContains(t, run.Markdown(), "Ready to merge")
+	require.NotContains(t, run.Markdown(), "Not ready to merge")
 }

@@ -37,6 +37,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -106,6 +107,8 @@ type Runtime struct {
 	// each deployment would be four more places to forget it and no more
 	// coverage.
 	ttl time.Duration
+	// owner is the checkout this runtime works for.
+	owner *dockerutil.Owner
 	// ingressProbe replaces the published URL probe, and it exists because
 	// waitForIngress passing its own tests says nothing about whether
 	// anything calls it. A probe with no call site is a function that goes
@@ -154,6 +157,10 @@ type Options struct {
 	// by this runtime may live before the reaper removes it. Zero stamps no
 	// expiry, which is what a caller that only inventories a cluster gets.
 	TTL time.Duration
+	// Owner is the checkout this runtime works for. It is written on the
+	// namespace, and another checkout's namespace is neither used nor removed.
+	// Nil is for a caller that works on the whole cluster.
+	Owner *dockerutil.Owner
 	// ProxyImage is the sidecar image reference, when it is already known.
 	ProxyImage string
 	// ResolveProxyImage produces the sidecar image reference on demand, for
@@ -182,6 +189,10 @@ func New(opts Options) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The client's own limit is 5 requests a second, and every request over it waits.
+	// One look at the logs of ten services needs 30, so it took 4 seconds, in which
+	// a service can end and be started again. The server has a limit of its own.
+	cfg.QPS, cfg.Burst = 50, 100
 	cli, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", cfg.Host)
@@ -218,6 +229,7 @@ func New(opts Options) (*Runtime, error) {
 		resolveProxy: opts.ResolveProxyImage,
 		readyWait:    opts.ReadyTimeout,
 		ttl:          opts.TTL,
+		owner:        opts.Owner,
 	}, nil
 }
 

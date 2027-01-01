@@ -292,6 +292,30 @@ func TestAColumnAddedByAMigrationIsReported(t *testing.T) {
 	columns := findingsOfKind(res, oracle.KindColumns)
 	require.Len(t, columns, 1)
 	require.Equal(t, "the candidate adds currency", columns[0].Detail)
+	require.Equal(t, oracle.Minor, columns[0].Severity)
+}
+
+// Only a table that gained columns and lost nothing is minor. Something the old
+// version could read being gone stays major, also when a new column came with it.
+func TestALostOrRetypedColumnStaysMajor(t *testing.T) {
+	for name, change := range map[string]string{
+		"dropped": `ALTER TABLE orders DROP COLUMN total_cents`,
+		"retyped": `ALTER TABLE orders ALTER COLUMN total_cents TYPE text`,
+		"renamed": `ALTER TABLE orders RENAME COLUMN total_cents TO total`,
+		"both":    `ALTER TABLE orders ALTER COLUMN total_cents TYPE text, ADD COLUMN currency text`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, c := twoBranches(t, ordersSchema)
+			exec(t, c, change)
+			res := oracle.Compare(oracle.Input{
+				BaselineAfter:  capture(t, b, oracle.DatabaseOptions{}),
+				CandidateAfter: capture(t, c, oracle.DatabaseOptions{}),
+			})
+			columns := findingsOfKind(res, oracle.KindColumns)
+			require.Len(t, columns, 1)
+			require.Equal(t, oracle.Major, columns[0].Severity)
+		})
+	}
 }
 
 // The phase attribution is the reason two snapshots per side are taken. A row
@@ -615,4 +639,25 @@ func TestTwoRowsForOnePersonaAreNotPairedByGuesswork(t *testing.T) {
 		kinds[f.Kind]++
 	}
 	require.Equal(t, map[oracle.Kind]int{oracle.KindRowMissing: 2, oracle.KindRowExtra: 2}, kinds)
+}
+
+// Each copy holds the receipt of its own login, so two healthy copies always
+// differ there. A table of the project with that name is still compared.
+func TestTheReceiptOfACopysLoginIsNotADifference(t *testing.T) {
+	b, c := twoBranches(t, `
+CREATE SCHEMA _antifailure;
+CREATE TABLE _antifailure.copy_login (singleton boolean PRIMARY KEY, receipt bytea NOT NULL);
+CREATE TABLE copy_login (id int PRIMARY KEY);
+INSERT INTO copy_login VALUES (1);`)
+	for conn, receipt := range map[*pgx.Conn]string{b: "one", c: "two"} {
+		_, err := conn.Exec(t.Context(), `INSERT INTO _antifailure.copy_login VALUES (true, $1)`, []byte(receipt))
+		require.NoError(t, err)
+	}
+	exec(t, c, `INSERT INTO copy_login VALUES (2)`)
+	result := oracle.Compare(oracle.Input{
+		BaselineAfter:  capture(t, b, oracle.DatabaseOptions{}),
+		CandidateAfter: capture(t, c, oracle.DatabaseOptions{}),
+	})
+	require.Len(t, result.Findings, 1)
+	require.Equal(t, oracle.KindRowExtra, result.Findings[0].Kind)
 }

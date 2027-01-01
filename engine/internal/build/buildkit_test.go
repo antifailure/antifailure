@@ -144,9 +144,9 @@ func TestBuildKitLog_SurvivesACorruptedRealPayload(t *testing.T) {
 // DOCKER_BUILDKIT=0 is the escape hatch every Docker user already knows, so it
 // is the one this honours rather than inventing a second.
 func TestWantsBuildKit_HonoursTheVariableDockerAlreadyDefines(t *testing.T) {
-	for value, want := range map[string]bool{"0": false, "false": false, "FALSE": false} {
-		got := wantsBuildKit(t.Context(), nil, func(string) string { return value })
-		require.Equal(t, want, got, "DOCKER_BUILDKIT=%s", value)
+	for _, value := range []string{"0", "false", "FALSE"} {
+		got := whyOldBuilder(t.Context(), nil, func(string) string { return value })
+		require.Equal(t, "DOCKER_BUILDKIT turns BuildKit off", got, "DOCKER_BUILDKIT=%s", value)
 	}
 }
 
@@ -233,7 +233,7 @@ func TestStreamBuildKit_TheFinalImageDocumentIsNotAString(t *testing.T) {
 
 // The daemon says it prefers BuildKit and then refuses to run it.
 //
-// This is not a hypothetical. `wantsBuildKit` reads the daemon's ping, which
+// This is not a hypothetical. `whyOldBuilder` reads the daemon's ping, which
 // advertises BuildKit as the default builder, and that is a true answer: it is
 // what the Docker CLI uses. But the CLI opens a session first, and this client
 // does not, so a plain Linux dockerd answers the build with "no active

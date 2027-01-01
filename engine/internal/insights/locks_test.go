@@ -121,7 +121,7 @@ func TestRehearse_ATableRewriteDoesNotReportTheTablesToastRelation(t *testing.T)
 	t.Logf("the TOAST relation of orders on this branch is %s", toast)
 
 	// pg_sleep inside the same transaction holds every lock the rewrite took
-	// for long enough that the sampler, which asks every 250 milliseconds,
+	// for long enough that the sampler, which asks every 50 milliseconds,
 	// cannot miss the window.
 	r := rehearse(t, db, map[string]string{
 		"001_rewrite.sql": "ALTER TABLE orders ALTER COLUMN status TYPE varchar(64);\n" +

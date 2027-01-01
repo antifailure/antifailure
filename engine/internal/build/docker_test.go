@@ -402,6 +402,12 @@ func TestDockerBuilder_AnImmediateHTTPRefusalHasNoBuildLog(t *testing.T) {
 	const detail = "the requested target stage does not exist"
 	requests := make(chan string, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/version") {
+			// The old builder is told what the daemon runs on first.
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Os":"linux","Arch":"amd64"}`))
+			return
+		}
 		requests <- r.Method + " " + r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -544,8 +550,8 @@ func TestBuildpacks_GenerateSomethingThatActuallyBuilds(t *testing.T) {
 				Service: tc.name, Context: c, EnvID: "env-buildpack", Dockerfile: bp.Dockerfile,
 			})
 			if err != nil {
-				t.Fatalf("the generated Dockerfile does not build:\n%s\n\n%s",
-					bp.Dockerfile, strings.Join(res.Log, "\n"))
+				t.Fatalf("the generated Dockerfile does not build: %v\n%s\n\n%s",
+					err, bp.Dockerfile, strings.Join(res.Log, "\n"))
 			}
 			require.NotEmpty(t, res.ImageRef)
 		})
@@ -608,4 +614,47 @@ func TestBuild_RefusesARequestWithNoContext(t *testing.T) {
 	var coded *aferrors.Error
 	require.True(t, aferrors.As(err, &coded))
 	require.Equal(t, aferrors.AFBLD010, coded.Code())
+}
+
+func TestReaderBuild(t *testing.T) {
+	err := buildFailure(errors.New("exit code 255"), Request{Service: "web"}, "1s", "Installing libgpg-error (1.47)", "#4 exec /bin/sh: exec format error", "#4 ERROR: exit code 255")
+	require.Contains(t, coded(t, err).NextStep(), "CPU architecture")
+	require.Contains(t, coded(t, err).Message(), "exec format error")
+}
+
+func TestIgnoredBuildInput(t *testing.T) {
+	files := map[string]string{"AUTHORS": "A", ".dockerignore": "*\n!pyproject.toml", "pyproject.toml": ""}
+	req := Request{Context: build(t, tree(t, files), files[".dockerignore"])}
+	failure := func() string {
+		err := buildFailure(errors.New("exit 1"), req, "1s", "error: can't copy 'AUTHORS': doesn't exist or not a regular file")
+		return coded(t, err).NextStep()
+	}
+	require.Contains(t, failure(), "AUTHORS is on disk but was left out of the build. Check .dockerignore.")
+	delete(files, "AUTHORS")
+	req.Context = build(t, tree(t, files), files[".dockerignore"])
+	require.NotContains(t, failure(), ".dockerignore")
+}
+
+func TestMissingBuildStep(t *testing.T) {
+	files := map[string]string{
+		"package.json":      `{"scripts":{"build":"vite build"}}`,
+		"package-lock.json": "{}",
+		"ui/package.json":   `{"scripts":{"build":"react-scripts build"}}`,
+		"ui/yarn.lock":      "",
+	}
+	hint := func(line string) string {
+		req := Request{Context: build(t, tree(t, files), "")}
+		err := buildFailure(errors.New("exit 1"), req, "1s", "#5 ERROR: failed to build", line)
+		return coded(t, err).NextStep()
+	}
+	dist := `failed to calculate checksum: "/dist": not found`
+	require.Contains(t, hint(dist), "npm run build")
+	require.Contains(t, hint("ui/serve.go:15:12: pattern build/*: no matching files found"), "ui/package.json lists 'yarn run build'")
+	require.NotContains(t, hint(`"/other": not found`), "run build")
+	files["package.json"] = `{"scripts":{"build":"vite build","image":"npm run build && docker build ."}}`
+	require.Contains(t, hint("tar: dist: Cannot stat: No such file or directory"), "runs 'npm run build' before Docker")
+	files["package.json"] = `{"scripts":{"build-all":"go build","image":"npm run build-all && docker buildx build ."}}`
+	require.Contains(t, hint(`"/build": not found`), "npm run build-all")
+	delete(files, "package.json")
+	require.NotContains(t, hint(dist), "run build")
 }

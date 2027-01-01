@@ -50,7 +50,7 @@ shared log. The text output shows no values.`),
 		},
 	}
 	cmd.Flags().DurationVar(&timeout, "timeout", 90*time.Second, "How long to wait for the session")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to use (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to use (default: the current branch)")
 	return cmd
 }
 
@@ -68,14 +68,14 @@ func PrintSession(env *Env, name string, b personas.SessionBundle) error {
 // resolvePersona finds a persona by name in the manifest.
 func resolvePersona(ps []schema.Persona, name string) (schema.Persona, error) {
 	if name == "" {
-		return schema.Persona{}, fmt.Errorf("persona name is required")
+		return schema.Persona{}, fmt.Errorf("a test user name is required")
 	}
 	for _, p := range ps {
 		if p.Name == name {
 			return p, nil
 		}
 	}
-	return schema.Persona{}, fmt.Errorf("no persona named %s is declared", name)
+	return schema.Persona{}, fmt.Errorf("antifailure.yaml has no test user named %s", name)
 }
 
 // inboxWaitTarget resolves the target email for inbox wait from --to or --persona.

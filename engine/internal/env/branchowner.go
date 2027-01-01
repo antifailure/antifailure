@@ -19,6 +19,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/lock"
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
@@ -115,7 +116,7 @@ func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecisio
 		return ownerDecision{
 			Reset:      false,
 			Line:       "",
-			Err:        aferrors.Coded(aferrors.AFDB051, "checkout", "another job or run of this workflow, which is using this environment's database", "expiry", expiry),
+			Err:        aferrors.Coded(aferrors.AFDB051, "checkout", "another job or run of this workflow, which is using this app copy's database", "expiry", expiry),
 			Superseded: true,
 		}
 	}
@@ -208,7 +209,7 @@ func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecisio
 	if !existing.HasOwner {
 		// The journal record is the stronger signal, so it still wins.
 		if in.JournalHasCommittedBranch {
-			line := "A leftover database for this environment was found and reset."
+			line := "A leftover database for this app copy was found and reset."
 			return ownerDecision{Reset: true, Line: line, Err: nil}
 		}
 
@@ -226,7 +227,7 @@ func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecisio
 		// At or after the TTL plus the skew margin, reset: the same edge as for an
 		// owner record's expiry.
 		if !now.Before(ttlExpiry.Add(ownerExpirySkew)) {
-			line := "A leftover database for this environment was found and reset."
+			line := "A leftover database for this app copy was found and reset."
 			return ownerDecision{Reset: true, Line: line, Err: nil}
 		}
 
@@ -309,7 +310,7 @@ func recordOwner(ctx context.Context, path string, ownerHash string, e ownerRegi
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("branchowner: close temp registry: %w", err)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := privatefs.Replace(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("branchowner: rename registry: %w", err)
 	}

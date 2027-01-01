@@ -134,7 +134,7 @@ type origin struct {
 }
 
 func originOf(service string, v schema.EnvVar) origin {
-	if v.Value != "" {
+	if v.HasValue() {
 		return origin{literal: true, value: v.Value}
 	}
 	// From renames: the service wants DATABASE_URL and the value is stored
@@ -196,7 +196,7 @@ func Resolve(ctx context.Context, chain *Chain, req Request) (*Resolved, error) 
 	var order []string
 	for _, sv := range req.Services {
 		for _, v := range sv.Vars {
-			if v.Name == "" {
+			if v.Name == "" || v.PublicURL {
 				continue
 			}
 			from := originOf(sv.Service, v)

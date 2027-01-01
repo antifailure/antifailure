@@ -14,7 +14,7 @@
 //   install then sign in      the ordering that already worked
 //   sign in then install      the ordering that did not, and self-resolves now
 //   install, nobody signed in the installer has no account here yet
-//   install twice             GitHub redelivers, and retries are not a promotion
+//   install twice             a delivery can arrive twice, and a repeat is not a promotion
 //   install elsewhere         a session already in a tenant is not moved
 //
 // Plus the two ways an account could never be entered at all: a personal
@@ -25,7 +25,9 @@ import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
 import { handleDelivery } from '../src/github/webhook.ts'
+import { setSignInPolicy, type SignInAttempt } from '../src/extensions.ts'
 import { RealGitHubClient } from '../src/auth/github.ts'
+import { hashToken } from '../src/auth/session.ts'
 import { available, startApi, dropOrg, type ApiHarness } from './harness.ts'
 
 const SECRET = 'installorder-webhook-secret'
@@ -220,7 +222,7 @@ describe('signing in and installing, in both orders', {
   })
 
   it('the same installation delivered twice does not promote anybody a second time', async () => {
-    // GitHub redelivers, for hours, on any delivery that failed. A retry that
+    // A delivery that failed can be sent again days later. A repeat that
     // re-ran the first-member bootstrap would hand ownership out again, and a
     // second audit entry would say ownership was granted twice for one act.
     const orgLogin = accountLogin('twice')
@@ -296,6 +298,72 @@ describe('signing in and installing, in both orders', {
 
     const after = await sessionOf(cookie)
     assert.equal(after.orgId, inFirst.orgId, 'an installation elsewhere moved a working session')
+  })
+
+  it('installing again does not bring back a session from before an admin signed the person out', async () => {
+    const orgLogin = accountLogin('signedout')
+    const login = `ended-${randomUUID().slice(0, 6)}`
+    const id = freshId()
+    githubSaysAdmin(orgLogin, login, id)
+    const install = {
+      action: 'created',
+      installation: { id: freshId(), account: { login: orgLogin, type: 'Organization' } },
+      sender: { id, login },
+      repositories: [],
+    }
+    const before = await signIn(login, id)
+    await deliver(install)
+    assert.ok((await sessionOf(before)).orgId)
+    // Two sessions that stand in no organization, from before and after the sign-out.
+    const loose = () => h.admin`UPDATE sessions SET org_id = NULL
+      WHERE user_id = (SELECT id FROM users WHERE github_id = ${id})`
+    await h.admin`UPDATE members SET sessions_revoked_at = ${h.clock.now().toISOString()}
+      WHERE user_id = (SELECT id FROM users WHERE github_id = ${id})`
+    const later = await signIn(login, id)
+    await loose()
+    assert.equal((await deliver(install)).status, 200)
+    assert.equal((await sessionOf(before)).orgId, null)
+    assert.ok((await sessionOf(later)).orgId)
+  })
+
+  it('an installation puts a session into the organization only as far as its sign-in policy allows', async (t) => {
+    t.after(() => setSignInPolicy(null))
+    const cases: [string, (a: SignInAttempt) => { orgId: string | null }, (string | null)[]][] = [
+      ['allows both', (a) => ({ orgId: a.orgId }), ['github', 'email_link']],
+      ['allows one', (a) => ({ orgId: a.method === 'github' ? a.orgId : null }), ['github']],
+      ['company sign-in only', () => ({ orgId: null }), []],
+      ['another organization', () => ({ orgId: randomUUID() }), []],
+      ['cannot answer', () => { throw new Error('the policy could not be read') }, []],
+    ]
+    for (const [name, policy, expected] of cases) {
+      const orgLogin = accountLogin('policy')
+      const login = `pol-${randomUUID().slice(0, 6)}`
+      const id = freshId()
+      setSignInPolicy(null)
+      // One session for each way of signing in, and one from before the way was recorded.
+      for (const method of ['github', 'email_link', 'sso', 'recovery', null, 'impersonation']) {
+        const cookie = await signIn(login, id)
+        assert.equal((await sessionOf(cookie)).orgId, null)
+        await h.admin`UPDATE sessions SET sign_in_method = ${method}, user_agent = ${method ?? 'unknown'}
+          WHERE token_hash = ${hashToken(cookie.replace(/^.*?=/, '').replace(/;.*$/, ''))}`
+      }
+      githubSaysAdmin(orgLogin, login, id)
+      const asked: SignInAttempt[] = []
+      setSignInPolicy(async (a) => { asked.push(a); return policy(a) })
+      const res = await deliver({
+        action: 'created',
+        installation: { id: freshId(), account: { login: orgLogin, type: 'Organization' } },
+        sender: { id, login },
+        repositories: [],
+      })
+      assert.equal(res.status, 200, name)
+      assert.equal((await membership(login))?.role, 'owner', name)
+      const inside = await h.admin<{ user_agent: string }[]>`
+        SELECT s.user_agent FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE u.github_id = ${id} AND s.org_id IS NOT NULL`
+      assert.deepEqual(inside.map((x) => x.user_agent).sort(), [...expected].sort(), name)
+      assert.deepEqual(asked.map((a) => a.method).sort(), ['email_link', 'github'], name)
+    }
   })
 
   it('a personal account can be entered, and its holder owns it', async () => {

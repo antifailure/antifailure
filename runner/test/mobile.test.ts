@@ -197,15 +197,14 @@ for (const [platform, source, snap, replace] of [
     assert.ok(result.detail.startsWith('"An entry that was never written" was not found.'), result.detail);
     assert.ok(!/shows an error|showed a failure/i.test(result.detail),
       `the detail claims an error on a healthy screen: ${result.detail}`);
-    assert.ok(/No error was showing\. Instead it showed: "[^"]*Welcome back/.test(result.detail),
-      `the detail does not say what the screen showed: ${result.detail}`);
+    assert.doesNotMatch(result.detail, /Welcome back/);
   });
 
   test(`an ${platform} screen genuinely showing an error still says so`, () => {
     const result = finalJudgement(impossible, snap(replace(source)), STUCK_HERE, []);
     assert.equal(result.cause, 'expectation-not-met');
     assert.ok(result.detail.includes(
-      'The page shows an error rather than what was expected. It says: "Something went wrong"'), result.detail);
+      'The page shows an error rather than what was expected.'), result.detail);
   });
 }
 
@@ -647,7 +646,8 @@ test('a phone screen that loads without the expectation still fails, on the load
     const { verdict, cause, detail } = results[0]!.outcome;
     assert.equal(verdict, 'fail', detail);
     assert.equal(cause, 'expectation-not-met');
-    assert.ok(detail.includes('transfer.reversed'), `the loaded screen is not the one judged: ${detail}`);
+    assert.ok(server.sources() > 6);
+    assert.doesNotMatch(detail, /transfer.reversed/);
     assert.ok(!detail.includes('Reading the ledger'), `the loading screen was judged: ${detail}`);
     assert.match(detail, /had stopped changing, so it was judged finished\.$/);
   } finally {
@@ -655,11 +655,11 @@ test('a phone screen that loads without the expectation still fails, on the load
   }
 });
 
-test('a phone screen that never stops changing is judged on its last read, and says so', async () => {
-  // Every read a different tick. The stand in counts its reads, and the tick
-  // quoted in the verdict has to be the last one it served.
-  const { createServer } = await import('node:http');
+for (const last of ['transfer.posted', 'pending']) test(`a phone screen that never stops changing is judged on its last read, which shows ${last}`, async (t) => {
+  // The fourth read uses up the budget. It alone can satisfy the expectation.
   let n = 0;
+  t.mock.method(Date, 'now', () => n < 4 ? 0 : 300);
+  const { createServer } = await import('node:http');
   const server = createServer((req, res) => {
     const answer = (value: unknown) => res.writeHead(200, { 'content-type': 'application/json' })
       .end(JSON.stringify({ value }));
@@ -669,7 +669,7 @@ test('a phone screen that never stops changing is judged on its last read, and s
     // then moving forever.
     if (req.url === '/session/fixture/source') {
       n++;
-      return answer(n <= 2 ? PHONE_LOADING : iosScreen('Journal', `Tick ${n}`));
+      return answer(n <= 2 ? PHONE_LOADING : iosScreen('Journal', `Tick ${n}`, n === 4 ? last : 'pending'));
     }
     return answer(null);
   });
@@ -683,9 +683,10 @@ test('a phone screen that never stops changing is judged on its last read, and s
       workflows: [READ_ON_PHONE],
     });
     const { verdict, detail } = results[0]!.outcome;
-    assert.equal(verdict, 'fail', detail);
-    assert.match(detail, /The screen was still changing when it was judged/);
-    assert.ok(detail.includes(`Tick ${n}"`), `judged a read other than the last (${n}): ${detail}`);
+    assert.equal(verdict, last === 'pending' ? 'fail' : 'pass', detail);
+    if (last === 'pending') assert.match(detail, /The screen was still changing when it was judged/);
+    assert.equal(n, 4);
+    assert.doesNotMatch(detail, /Tick|pending/);
   } finally {
     server.close();
   }

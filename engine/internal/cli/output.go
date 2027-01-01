@@ -7,10 +7,12 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -273,9 +275,18 @@ func (o *Output) JSON(v any) error {
 	if o.Format != FormatJSON {
 		return nil
 	}
-	enc := json.NewEncoder(o.Out)
+	var doc bytes.Buffer
+	enc := json.NewEncoder(&doc)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
+	err := enc.Encode(v)
+	if err == nil {
+		// In the log of a CI job a build service obeys ##[error] and ##vso[...] in a
+		// value too. Written with an escape it is the same value and no command.
+		_, err = o.Out.Write(command.ReplaceAllFunc(doc.Bytes(), func(c []byte) []byte {
+			return append(slices.Clone(c[:len(c)-1]), `\u005b`...)
+		}))
+	}
+	if err != nil {
 		o.note(0, err)
 		return fmt.Errorf("cli: encode output: %w", err)
 	}
@@ -443,6 +454,16 @@ type Column struct {
 	// hash and can lose its tail, and several that are a date, a count or an
 	// identifier and cannot. Naming which is which is the whole difference.
 	Flex bool
+	// Wrap marks a column of prose that gives up width the way a Flex column
+	// does, but by carrying its cell onto further lines inside its own column
+	// rather than by losing the tail.
+	//
+	// Truncation is right for a hash or a command, whose head identifies it.
+	// It is wrong for a reason, whose point is usually in its second half: af
+	// init's Variables table said "Stripe credential: environm..." at eighty
+	// columns, and what the environment does with calls to Stripe was the
+	// part cut off.
+	Wrap bool
 }
 
 // Col is a plain left aligned column that keeps its natural width.
@@ -454,6 +475,10 @@ func Num(title string) Column { return Column{Title: title, Right: true} }
 // Flex is the column that absorbs a terminal too narrow for the table.
 func Flex(title string) Column { return Column{Title: title, Flex: true} }
 
+// Prose is a column of sentences, which absorbs a terminal too narrow for the
+// table by wrapping inside the column instead of being cut short.
+func Prose(title string) Column { return Column{Title: title, Wrap: true} }
+
 // tableGap is the space between two columns.
 const tableGap = 2
 
@@ -461,6 +486,12 @@ const tableGap = 2
 // gives up on fitting and stacks instead. Eight columns is about the point at
 // which a truncated value stops being a recognisable prefix of anything.
 const tableFloor = 8
+
+// proseFloor is the narrowest a Wrap column may become. Below about twenty
+// columns a sentence is a word or two a line and reads worse than the stacked
+// rendering, which gives it the whole width. A column is also never narrower
+// than its widest word, so that no word overhangs into the column beside it.
+const proseFloor = 20
 
 // Table renders aligned columns. Rows are rendered in the order given; the
 // caller sorts, because only the caller knows what order is meaningful.
@@ -479,7 +510,9 @@ const tableFloor = 8
 // of two rows and is unreadable at any width.
 //
 // Nothing is truncated silently. A shortened cell ends in an ellipsis, and
-// only a column declared Flex is ever shortened at all.
+// only a column declared Flex is ever shortened at all. A Wrap column is never
+// shortened: a cell too wide for it continues on the lines below, inside the
+// column, with the other columns blank beside it.
 func (o *Output) Table(cols []Column, rows [][]string) {
 	if o.Format == FormatJSON || o.Quiet || len(rows) == 0 || len(cols) == 0 {
 		return
@@ -490,31 +523,59 @@ func (o *Output) Table(cols []Column, rows [][]string) {
 		return
 	}
 
-	var head strings.Builder
-	head.WriteString(tableIndent)
+	titles := make([]string, len(cols))
 	for i, c := range cols {
-		head.WriteString(alignCell(truncateCell(c.Title, widths[i]), widths[i], c.Right))
-		if i < len(cols)-1 {
-			head.WriteString(strings.Repeat(" ", tableGap))
+		titles[i] = c.Title
+	}
+	for n, line := range tableLines(cols, widths, titles) {
+		if n == 0 {
+			line = o.S(StyleDim, line)
+		}
+		o.note(fmt.Fprintln(o.w(), line))
+	}
+	for _, r := range rows {
+		for _, line := range tableLines(cols, widths, r) {
+			o.note(fmt.Fprintln(o.w(), line))
 		}
 	}
-	o.note(fmt.Fprintln(o.w(), o.S(StyleDim, strings.TrimRight(head.String(), " "))))
+}
 
-	for _, r := range rows {
+// tableLines lays out one row as the lines it occupies: one, unless a Wrap
+// column's cell runs onto more.
+func tableLines(cols []Column, widths []int, r []string) []string {
+	parts := make([][]string, len(cols))
+	height := 1
+	for i, c := range cols {
+		cell := ""
+		if i < len(r) {
+			cell = r[i]
+		}
+		if c.Wrap && cells(cell) > widths[i] {
+			parts[i] = textwrap.Lines(cell, widths[i])
+		} else {
+			parts[i] = []string{truncateCell(cell, widths[i])}
+		}
+		if len(parts[i]) > height {
+			height = len(parts[i])
+		}
+	}
+	out := make([]string, height)
+	for n := range out {
 		var b strings.Builder
 		b.WriteString(tableIndent)
 		for i, c := range cols {
-			cell := ""
-			if i < len(r) {
-				cell = r[i]
+			part := ""
+			if n < len(parts[i]) {
+				part = parts[i][n]
 			}
-			b.WriteString(alignCell(truncateCell(cell, widths[i]), widths[i], c.Right))
+			b.WriteString(alignCell(part, widths[i], c.Right))
 			if i < len(cols)-1 {
 				b.WriteString(strings.Repeat(" ", tableGap))
 			}
 		}
-		o.note(fmt.Fprintln(o.w(), strings.TrimRight(b.String(), " ")))
+		out[n] = strings.TrimRight(b.String(), " ")
 	}
+	return out
 }
 
 // tableIndent puts a table under its heading like every other block, rather
@@ -539,14 +600,31 @@ func (o *Output) tableWidths(cols []Column, rows [][]string) []int {
 		}
 	}
 
+	floors := make([]int, len(cols))
+	for i, c := range cols {
+		switch {
+		case c.Wrap:
+			floors[i] = max(proseFloor, cells(c.Title))
+			for _, r := range rows {
+				if i < len(r) {
+					floors[i] = max(floors[i], textwrap.Longest(r[i]))
+				}
+			}
+		case c.Flex:
+			floors[i] = tableFloor
+		default:
+			floors[i] = widths[i]
+		}
+	}
+
 	avail := o.Width - len(tableIndent)
 	for total(widths) > avail {
 		// The widest flexible column gives up a column at a time, so that two
 		// flexible columns narrow towards each other rather than one being
 		// flattened while the other keeps its slack.
-		widest, at := tableFloor, -1
-		for i, c := range cols {
-			if c.Flex && widths[i] > widest {
+		widest, at := 0, -1
+		for i := range cols {
+			if widths[i] > floors[i] && widths[i] > widest {
 				widest, at = widths[i], i
 			}
 		}
@@ -704,10 +782,43 @@ type ErrorJSON struct {
 	Retryable bool   `json:"retryable"`
 	ExitCode  int    `json:"exit_code"`
 	Cause     string `json:"cause,omitempty"`
+	// Degraded is what else af up found wrong before it failed.
+	Degraded []string `json:"degraded,omitempty"`
 }
 
 // ErrorDocument converts an error into its JSON form.
 func ErrorDocument(err error) ErrorJSON {
+	doc := errorDocument(err)
+	var also *degradedError
+	if aferrors.As(err, &also) {
+		doc.Degraded = also.degraded
+	}
+	return doc
+}
+
+// printError prints why a command failed, in the form the command was asked for. A
+// database, a build or a container chose part of what an error says, so it is cleaned.
+func printError(e *Env, err error) {
+	if e.Out.Format == FormatJSON {
+		_ = e.Out.JSON(errorIn(e, err))
+		return
+	}
+	e.Out.Error(cleanError(err, reasonCleaner(e)))
+}
+
+// errorIn is ErrorDocument as it is printed. A command that prints a document of its
+// own and then ends silently puts it in there. It is cleaned as the reason of a
+// failure is, because a database can quote production data in its error.
+func errorIn(e *Env, err error) *ErrorJSON {
+	clean := reasonCleaner(e)
+	doc := ErrorDocument(cleanError(err, clean))
+	for i, d := range doc.Degraded {
+		doc.Degraded[i] = clean(d)
+	}
+	return &doc
+}
+
+func errorDocument(err error) ErrorJSON {
 	var coded *aferrors.Error
 	if !aferrors.As(err, &coded) {
 		return ErrorJSON{

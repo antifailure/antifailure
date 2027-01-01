@@ -56,7 +56,9 @@ func ciOnBranch(
 	env := event(dir)
 	md, js := filepath.Join(t.TempDir(), "report.md"), filepath.Join(t.TempDir(), "report.json")
 	var stdout, stderr bytes.Buffer
-	code := Execute(context.Background(), []string{"ci", "--timeout", "3m", "--report", md, "--report-json", js}, Options{
+	// Long, because the image build of a machine that builds ten others took three
+	// minutes, and the run then ended for a reason that is not the test's.
+	code := Execute(context.Background(), []string{"ci", "--timeout", "6m", "--report", md, "--report-json", js}, Options{
 		Stdout: &stdout, Stderr: &stderr, Stdin: strings.NewReader(""),
 		Getenv: func(k string) string { return env[k] }, Clock: clock.New(), WorkDir: dir,
 	})
@@ -115,7 +117,7 @@ func TestCI_ALeakedKeyIsReportedWhenTheEnvironmentCannotStart(t *testing.T) {
 	require.Empty(t, leaked(run))
 	require.NotZero(t, code)
 	require.NotEqual(t, int(aferrors.ExitVerification), code, "without a key the exit is the environment's own")
-	require.Contains(t, printed, "AF-")
+	require.Contains(t, printed, run.Stopped, "what stopped it, whole")
 
 	code, md, run, printed := ciOn(t, with(brokenService, "old.env", "A=1\nTOKEN=gh"+"p_"+plantedSecret+"\n"))
 	require.NotEmpty(t, run.Stopped)
@@ -123,8 +125,44 @@ func TestCI_ALeakedKeyIsReportedWhenTheEnvironmentCannotStart(t *testing.T) {
 	require.Equal(t, int(aferrors.ExitVerification), code)
 	require.Contains(t, md, "A live key is written in a file in the repository.")
 	require.Contains(t, md, "old.env:2")
-	require.Contains(t, md, "The environment did not start.")
-	require.Contains(t, printed, "AF-", "the reason the environment stopped is still printed")
+	require.Contains(t, md, "The app copy did not start.")
+	require.Contains(t, printed, run.Stopped, "the reason the environment stopped is still printed")
+}
+
+// The code reviewer is not shown a file made to hold secrets, because this check reads
+// it. So it has to, when the change brings such a file.
+func TestCI_AKeyInAFileMadeToHoldSecretsIsFoundInAChange(t *testing.T) {
+	dir := t.TempDir()
+	for _, step := range []struct{ name, body string }{
+		{"antifailure.yaml", "version: 1\nname: shop\nchecks:\n  - name: unit\n    command: \"true\"\n"},
+		{".env.production", "A=1\nTOKEN=gh" + "p_" + plantedSecret + "\n"},
+	} {
+		if step.name == "antifailure.yaml" {
+			out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", "main").CombinedOutput()
+			require.NoError(t, err, string(out))
+		} else {
+			out, err := exec.Command("git", "-C", dir, "checkout", "-qb", "change").CombinedOutput()
+			require.NoError(t, err, string(out))
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, step.name), []byte(step.body), 0o600))
+		for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", step.name}} {
+			out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+			require.NoError(t, err, string(out))
+		}
+	}
+	js := filepath.Join(t.TempDir(), "report.json")
+	var out bytes.Buffer
+	code := Execute(context.Background(), []string{"ci", "--report-json", js}, Options{
+		Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
+		Getenv: func(k string) string { return map[string]string{"GITHUB_BASE_REF": "main"}[k] },
+		Clock:  clock.New(), WorkDir: dir,
+	})
+	raw, err := os.ReadFile(js)
+	require.NoError(t, err, out.String())
+	var run report.Run
+	require.NoError(t, json.Unmarshal(raw, &run))
+	require.Equal(t, []string{".env.production:2"}, leaked(run))
+	require.Equal(t, int(aferrors.ExitVerification), code)
 }
 
 // Which files a change touches is read from git, on a real branch: a mark in one
@@ -226,6 +264,195 @@ func TestCI_OnlyAMarkInATouchedFileIsAWarning(t *testing.T) {
 	require.ErrorContains(t, err, "git could not compare no-such-branch with main")
 }
 
+// A key that was in a test before a pull request is a warning. Everywhere else "not
+// touched" can be said of a key that has just come in, and it fails.
+func TestCI_AnOldKeyInATestIsAWarningOnlyInAPullRequestIntoTheDefaultBranch(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name, body string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
+	}
+	commit := func(name, body string) string {
+		t.Helper()
+		write(name, body)
+		git("add", "-A")
+		git("commit", "-qm", name)
+		return git("rev-parse", "HEAD")
+	}
+	events := t.TempDir()
+	into := func(ref, sha string) map[string]string {
+		t.Helper()
+		event := filepath.Join(events, "event.json")
+		require.NoError(t, os.WriteFile(event, []byte(`{"action":"opened","number":7,
+		  "repository":{"full_name":"acme/shop","default_branch":"main"},"pull_request":{"number":7,"labels":[],
+		  "head":{"sha":"`+git("rev-parse", "HEAD")+`","ref":"change","repo":{"full_name":"acme/shop"}},
+		  "base":{"ref":"`+ref+`","sha":"`+sha+`","repo":{"full_name":"acme/shop"}}}}`), 0o600))
+		env := prEnv(event)
+		env["GITHUB_BASE_REF"] = ref
+		return env
+	}
+	rules := func(env map[string]string) map[string]report.Level {
+		t.Helper()
+		js := filepath.Join(t.TempDir(), "report.json")
+		var out bytes.Buffer
+		Execute(context.Background(), []string{"ci", "--report-json", js}, Options{
+			Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
+			Getenv: func(k string) string { return env[k] }, Clock: clock.New(), WorkDir: dir,
+		})
+		raw, err := os.ReadFile(js)
+		require.NoError(t, err, out.String())
+		var run report.Run
+		require.NoError(t, json.Unmarshal(raw, &run))
+		got := map[string]report.Level{}
+		for _, f := range run.Findings {
+			if strings.HasPrefix(f.Rule, "security.secret_exposure.") {
+				got[f.Where] = f.Level
+			}
+		}
+		return got
+	}
+	const key = "gh" + "p_" + plantedSecret
+	fails := map[string]report.Level{"old_test.go:1": report.LevelFail}
+	warns := map[string]report.Level{"old_test.go:1": report.LevelWarn}
+
+	git("init", "-q", "-b", "main")
+	before := commit("antifailure.yaml", "version: 1\nname: shop\nchecks:\n  - name: unit\n    command: \"true\"\n")
+	main := commit("old_test.go", key)
+	require.Equal(t, fails, rules(nil), "no pull request")
+	require.Equal(t, fails, rules(map[string]string{"GITHUB_BASE_REF": "main"}), "somebody set the variable on the main branch")
+	require.Equal(t, fails, rules(into("main", main)), "no commit of its own")
+	require.Equal(t, fails, rules(into("main", before)), "the pull request brings the key")
+
+	git("checkout", "-qb", "change")
+	commit("other.go", "package x\n")
+	require.Equal(t, warns, rules(into("main", main)))
+	require.Equal(t, fails, rules(into("own", main)), "it can be pointed at main afterwards, and the result stays")
+	require.Equal(t, fails, rules(into("main", strings.Repeat("0", 40))), "the commit is not here")
+
+	// The key came with the change, and a tag called origin/main stands after it.
+	git("tag", "origin/main", main)
+	require.Equal(t, fails, rules(into("main", before)), "a tag is not the branch")
+
+	write("old_test.go", key+"\n")
+	require.Equal(t, fails, rules(into("main", main)), "changed on disk, which is what was searched")
+	git("checkout", "-q", "old_test.go")
+	commit("new_test.go", key)
+	require.Equal(t, map[string]report.Level{"old_test.go:1": report.LevelWarn, "new_test.go:1": report.LevelFail}, rules(into("main", main)))
+
+	// The default branch has deleted the key since. A branch that was merged into it,
+	// and merges it back without that, brings the key back in.
+	git("reset", "-q", "--hard", main)
+	git("checkout", "-q", "main")
+	git("rm", "-q", "old_test.go")
+	git("commit", "-qm", "gone")
+	gone := git("rev-parse", "HEAD")
+	git("checkout", "-q", "change")
+	// Newer than the deletion, so that git names it first.
+	t.Setenv("GIT_COMMITTER_DATE", "2030-01-01T00:00:00Z")
+	own := commit("other.go", "package x\n")
+	git("merge", "-q", "-s", "ours", "-m", "back", gone)
+	git("checkout", "-q", "main")
+	git("merge", "-q", "--no-ff", "-m", "in", own)
+	tip := git("rev-parse", "HEAD")
+	git("checkout", "-q", "change")
+	require.Len(t, strings.Fields(git("merge-base", "--all", tip, "HEAD")), 2, "otherwise it shows nothing")
+	require.Equal(t, fails, rules(into("main", tip)), "it depends on which commit is counted from")
+}
+
+// A server that is there for tests often has a private key in its settings. Nothing in
+// that key says whether it is used, and it used to stop every change, a harmless one as well.
+func TestAfTest_APrivateKeyThatWasThereBeforeIsAWarning(t *testing.T) {
+	const manifest = "version: 1\nname: shop\nchecks:\n  - name: unit\n    command: \"true\"\n"
+	key := "-----BEGIN " + "PRIVATE KEY-----\n" + strings.Repeat(plantedSecret, 4) + "\n-----END " + "PRIVATE KEY-----\n"
+	base := map[string]string{"antifailure.yaml": manifest, "lib.js": "x\n", "oidc/settings.pem": key, "README.md": "# r\n"}
+	ci := map[string]string{"CI": "true"}
+	for name, c := range map[string]struct {
+		change map[string]*string
+		env    map[string]string
+		ready  bool
+		onMain bool
+	}{
+		"another file changed":      {map[string]*string{"lib.js": to("y\n")}, nil, true, false},
+		"the key's file changed":    {map[string]*string{"oidc/settings.pem": to(key + "\n")}, nil, false, false},
+		"the change brings a key":   {map[string]*string{"new.pem": to(key)}, nil, false, false},
+		"in CI, of no pull request": {map[string]*string{"lib.js": to("y\n")}, ci, false, false},
+		"committed to main itself":  {map[string]*string{"new.pem": to(key)}, nil, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := changedRepo(t, base, c.change)
+			if c.onMain {
+				out, err := exec.Command("git", "-C", dir, "checkout", "-q", "-B", "main").CombinedOutput()
+				require.NoError(t, err, string(out))
+			}
+			var out bytes.Buffer
+			Execute(context.Background(), []string{"test"}, Options{Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
+				Getenv: func(k string) string {
+					if k == "PATH" {
+						return os.Getenv(k)
+					}
+					return c.env[k]
+				}, Clock: clock.New(), WorkDir: dir})
+			printed := unwrapped(out.String())
+			require.NotContains(t, printed, plantedSecret)
+			if c.ready {
+				require.Contains(t, printed, "Ready to merge")
+				require.Contains(t, printed, "warn A private key is written in a file that this change does not touch.")
+				return
+			}
+			require.Contains(t, printed, "Not ready to merge")
+			require.Contains(t, printed, "fail A live key is written in a file in the repository.")
+		})
+	}
+}
+
+// Whoever opens a pull request can push a tag with the name of its branch. At the
+// base, it made the change look empty, and the mark on a real key was believed.
+func TestCI_ATagLikeTheBranchHidesNoMarkedKey(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	commit := func(name, body string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
+		git("add", "-A")
+		git("commit", "-qm", name)
+	}
+	git("init", "-q", "-b", "main")
+	commit("antifailure.yaml", "version: 1\nname: shop\nchecks:\n  - name: unit\n    command: \"true\"\n")
+	git("tag", "change")
+	// A job for a pull request has a commit checked out, and no branch.
+	git("checkout", "-q", "--detach")
+	commit("new.env", "gh"+"p_"+plantedSecret+" # antifailure: test key\n")
+
+	js := filepath.Join(t.TempDir(), "report.json")
+	var out bytes.Buffer
+	Execute(context.Background(), []string{"ci", "--branch", "change", "--report-json", js}, Options{
+		Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
+		Getenv: func(k string) string { return map[string]string{"GITHUB_BASE_REF": "main"}[k] },
+		Clock:  clock.New(), WorkDir: dir,
+	})
+	raw, err := os.ReadFile(js)
+	require.NoError(t, err, out.String())
+	var run report.Run
+	require.NoError(t, json.Unmarshal(raw, &run))
+	var marked []string
+	for _, f := range run.Findings {
+		if f.Rule == "security.secret_exposure.marked_as_test" {
+			marked = append(marked, f.Where)
+		}
+	}
+	require.Equal(t, []string{"new.env:1"}, marked)
+}
+
 // Three ways af ci ends before it starts anything. Each one still searches the
 // files, says that nothing else ran, and fails only for a key. The levels are the
 // defaults: every manifest here asks for the search to be switched off, and that
@@ -276,7 +503,7 @@ func TestCI_ARunThatIsRefusedStillLooksForLeakedKeys(t *testing.T) {
 			require.Equal(t, []string{"old.env:2"}, leaked(run))
 			require.Contains(t, md, "**This check did not run.**")
 			require.Contains(t, md, "old.env:2")
-			require.NotContains(t, printed, "Bringing up")
+			require.NotContains(t, printed, "Starting ")
 			if c.code != 0 {
 				require.Equal(t, 1, strings.Count(printed, "AF-MAN-002"))
 			}
@@ -395,7 +622,7 @@ func TestCI_ALeakedKeyFailsAProjectWithOnlyChecks(t *testing.T) {
 // a key twice is read out of the source: one call, and no second registration.
 func TestCI_LooksForLeakedKeysOnce(t *testing.T) {
 	t.Parallel()
-	file, err := parser.ParseFile(token.NewFileSet(), "ci.go", nil, 0)
+	file, err := parser.ParseFile(token.NewFileSet(), "checkchange.go", nil, 0)
 	require.NoError(t, err)
 	calls := map[string]int{}
 	ast.Inspect(file, func(n ast.Node) bool {
@@ -405,6 +632,51 @@ func TestCI_LooksForLeakedKeysOnce(t *testing.T) {
 		return true
 	})
 	require.Equal(t, 1, calls["leakedKeyFindings"])
-	require.Positive(t, calls["supply.New"], "the registry was not found in ci.go")
+	require.Positive(t, calls["supply.New"], "the registry was not found in checkchange.go")
 	require.Zero(t, calls["credentials.New"])
+}
+
+// af test looks for keys at the same places: where a run ends before anything
+// starts, over a change of nothing but prose, and before a copy is asked for.
+func TestAfTest_LooksForLeakedKeysWhereverItEnds(t *testing.T) {
+	const manifest = "version: 1\nname: shop\nchecks:\n  - name: unit\n    command: \"true\"\n    inputs: [\"*.js\"]\n"
+	base := map[string]string{"antifailure.yaml": manifest, "lib.js": "x\n", "README.md": "# r\n"}
+	for name, c := range map[string]struct {
+		change map[string]*string
+		fork   bool
+		clean  aferrors.ExitCode
+	}{
+		"a run to its end":           {map[string]*string{"lib.js": to("y\n")}, false, 0},
+		"nothing but prose":          {map[string]*string{"README.md": to("# s\n")}, false, 0},
+		"a fork nobody has allowed":  {map[string]*string{"lib.js": to("y\n")}, true, aferrors.ExitPolicyDenied},
+		"a manifest that is no good": {map[string]*string{"antifailure.yaml": to(manifest + "nonsense: 1\n")}, false, aferrors.ExitConfiguration},
+		"no manifest":                {map[string]*string{"antifailure.yaml": nil}, false, aferrors.ExitConfiguration},
+	} {
+		for _, format := range []string{"text", "json"} {
+			t.Run(name+", "+format, func(t *testing.T) {
+				run := func(before map[string]string) (int, string) {
+					dir := changedRepo(t, before, c.change)
+					env := map[string]string{}
+					if c.fork {
+						env = prEnv(forkEvent(t, dir, "stranger/shop"))
+					}
+					env["PATH"] = os.Getenv("PATH")
+					var stdout, stderr bytes.Buffer
+					code := Execute(context.Background(), []string{"test", "-o", format}, Options{Stdout: &stdout, Stderr: &stderr,
+						Stdin: strings.NewReader(""), Getenv: func(k string) string { return env[k] }, Clock: clock.New(), WorkDir: dir})
+					if format == "json" {
+						require.True(t, json.Valid(stdout.Bytes()), "one document: %s", stdout.String())
+					}
+					return code, unwrapped(stdout.String() + stderr.String())
+				}
+				code, printed := run(base)
+				require.Equal(t, int(c.clean), code, printed)
+				code, printed = run(with(base, "old.env", "A=1\ngh"+"p_"+plantedSecret+"\n"))
+				require.Equal(t, int(aferrors.ExitVerification), code, printed)
+				require.Contains(t, printed, "old.env:2")
+				require.NotContains(t, printed, plantedSecret[:16])
+				require.NotContains(t, printed, "Ready to merge")
+			})
+		}
+	}
 }

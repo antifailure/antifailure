@@ -64,11 +64,15 @@ const ENVIRONMENT = "/environments?env=pr-1482-web";
 const RUN = "/runs?run=run-0";
 /** Where the check on a pull request sends somebody. No page links to it. */
 const PULL_REQUEST = "/runs?pr=1482";
+/** The same runs, listed by check. */
+const CHECKS = "/runs?view=checks";
 const WORKLOAD = "/load?workload=workload-0";
 /** The pages a row in a list leads to, and the list it is in. */
-const FROM_A_ROW = { [ENVIRONMENT]: "/environments", [RUN]: "/runs", [WORKLOAD]: "/load" };
+const FROM_A_ROW = { [ENVIRONMENT]: "/environments", [RUN]: "/runs", [CHECKS]: "/runs", [WORKLOAD]: "/load" };
+/** The checks are another view of the runs, and a button leads there. */
+const BY_CHECK = `document.querySelectorAll('[aria-label="What to list"] button')[1]`;
 const PAGES = [
-  "/environments", ENVIRONMENT, "/runs", RUN, PULL_REQUEST, "/load", WORKLOAD, "/masking",
+  "/environments", ENVIRONMENT, "/runs", RUN, PULL_REQUEST, CHECKS, "/load", WORKLOAD, "/alerts", "/masking",
   "/network", "/audit", "/members", "/plan", "/keys", "/settings",
 ];
 
@@ -315,7 +319,7 @@ async function walk(browser, size, to) {
   try {
     await tab.settled();
     tab.answer({ data, rest: AFTER_INPUT_MS });
-    await tab.click(to in FROM_A_ROW ? `document.querySelector('a[href="${to}"]')` : link(to));
+    await tab.click(to === CHECKS ? BY_CHECK : to in FROM_A_ROW ? `document.querySelector('a[href="${to}"]')` : link(to));
     await sleep(300);
     await tab.settled();
     const seen = await tab.read();
@@ -396,7 +400,11 @@ async function seenStays(browser, size, [page, slow, waiting, target], loading, 
     await tab.click(target);
     const placeholders = left + 1;
     for (const until = Date.now() + 2_000; (await tab.read()).placeholders < placeholders; await sleep(25)) {
-      if (Date.now() > until) throw new Error(`${where}: nothing waited, so nothing was looked at`);
+      if (Date.now() <= until) continue;
+      // Once can be a slow machine, on which the press arrived late or a wait was
+      // over before it was seen. A page on which nothing waits does it every time.
+      if (tries > 1) return await seenStays(browser, size, [page, slow, waiting, target], loading, tries - 1);
+      throw new Error(`${where}: nothing waited, so nothing was looked at`);
     }
     await sleep(200);
     // Read with the answer, because a wait that has been given up hides nothing

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -51,11 +52,19 @@ type Lock struct {
 // exists, the stale file is reclaimed and Reclaimed reports it so that the
 // caller can emit an event rather than reclaim silently.
 func Acquire(path string, c clock.Clock, command string) (*Lock, error) {
+	l, _, err := acquire(context.Background(), path, c, command, settleWithin)
+	return l, err
+}
+
+// acquire is Acquire that looks for as long as within at a lock that is being let
+// go, or until ctx ends. With the refusal for a lock that somebody has it returns who
+// that was at this very look.
+func acquire(ctx context.Context, path string, c clock.Clock, command string, within time.Duration) (*Lock, Owner, error) {
 	if err := privatefs.MkdirAll(filepath.Dir(path)); err != nil {
-		return nil, fmt.Errorf("lock: create %s: %w", filepath.Dir(path), err)
+		return nil, Owner{}, fmt.Errorf("lock: create %s: %w", filepath.Dir(path), err)
 	}
 	host, _ := os.Hostname()
-	me := Owner{PID: os.Getpid(), Host: host, Command: command, AcquiredAt: c.Now().UTC()}
+	me := Owner{PID: os.Getpid(), Host: host, Command: command}
 
 	reclaimed := false
 	reclaims := 0
@@ -64,12 +73,13 @@ func Acquire(path string, c clock.Clock, command string) (*Lock, error) {
 		// Publishing a complete file under the lock's name is the atomic part.
 		// Two processes racing here, on the same machine or on a shared
 		// filesystem that honours it, cannot both win.
+		me.AcquiredAt = c.Now().UTC()
 		err := publish(path, me)
 		if err == nil {
-			return &Lock{path: path, owner: me, reclaimed: reclaimed}, nil
+			return &Lock{path: path, owner: me, reclaimed: reclaimed}, me, nil
 		}
 		if !os.IsExist(err) && !transient(err) {
-			return nil, fmt.Errorf("lock: acquire %s: %w", path, err)
+			return nil, Owner{}, fmt.Errorf("lock: acquire %s: %w", path, err)
 		}
 
 		holder, readErr := read(path)
@@ -83,41 +93,166 @@ func Acquire(path string, c clock.Clock, command string) (*Lock, error) {
 			// On Windows the same moment can also read as a refusal, while the
 			// holder's remove is still in progress; see transient.
 			if settling == nil {
-				settling = newSettle()
+				settling = settleFor(within)
 			}
-			if settling.wait() {
+			if settling.waitOr(ctx) {
 				continue
 			}
-			return nil, fmt.Errorf("lock: acquire %s: the lock was still being let go after %s and %d looks, the last failing with: %w",
-				path, settleWithin, settling.looks, errors.Join(err, readErr))
+			return nil, Owner{}, fmt.Errorf("lock: acquire %s: the lock was still being let go after %s and %d looks. "+
+				"Another af command is using it, or a program such as a virus scanner has the file open. "+
+				"Run the command again when that is done. The last look failed with: %w",
+				path, settling.waited(), settling.looks, errors.Join(err, readErr))
 		}
 		if readErr == nil && Alive(holder) {
-			return nil, heldBy(holder)
+			return nil, holder, heldBy(holder)
 		}
 		if reclaims == 2 {
 			// Two reclaim attempts both lost the race, which means another
 			// process is actively taking the lock. Reporting contention is the
 			// correct answer.
 			if readErr != nil {
-				return nil, fmt.Errorf("lock: acquire %s: %w", path, readErr)
+				return nil, Owner{}, fmt.Errorf("lock: acquire %s: %w", path, readErr)
 			}
-			return nil, heldBy(holder)
+			return nil, holder, heldBy(holder)
 		}
-		if readErr != nil {
-			// A truncated or unreadable lock file can only come from a crash,
-			// because publish never lets the name exist before its contents do.
-			// Refusing forever because of one would need a manual delete that
-			// no error message can make obvious, so it is treated as stale.
-			if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) && !transient(rmErr) {
-				return nil, fmt.Errorf("lock: reclaim an unreadable lock at %s: %w", path, rmErr)
+		if rmErr := reclaim(path); rmErr != nil {
+			if readErr != nil {
+				// A truncated or unreadable lock file can only come from a
+				// crash, because publish never lets the name exist before its
+				// contents do. Refusing forever because of one would need a
+				// manual delete that no error message can make obvious, so it
+				// is treated as stale.
+				return nil, Owner{}, fmt.Errorf("lock: reclaim an unreadable lock at %s: %w", path, rmErr)
 			}
-		} else if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) && !transient(rmErr) {
-			return nil, fmt.Errorf("lock: reclaim the stale lock at %s: %w", path, rmErr)
+			return nil, Owner{}, fmt.Errorf("lock: reclaim the stale lock at %s: %w", path, rmErr)
 		}
 		reclaimed = true
 		reclaims++
 	}
 }
+
+// reclaim removes the lock at path if nobody holds it, and leaves it where it
+// is if somebody does.
+//
+// Judging a lock stale and removing it are two steps, and the lock could
+// change hands between them. Two commands started together on a branch whose
+// last run had been killed both read the dead owner. The first removed the
+// file and published its own. The second then removed what it still took for
+// the dead owner's file, which by then was the first one's, and published
+// too: both held the branch, which is the one thing this package is for. An
+// expiry sweep and an af up meeting on a killed run's lock is the same race,
+// and it ends with the sweep removing a network the other is still placing
+// containers on.
+//
+// So the two steps are taken together. A file beside the lock is locked
+// through the operating system for as long as they take, and the lock is read
+// again once that is held, so a reclaim that had to wait for another finds
+// either no lock or the winner's and removes neither. Nothing else removes a
+// lock its owner is not alive to release, which is why what is read under the
+// guard is still what is there at the remove.
+//
+// The guard is not a second lock that can be left behind held: the operating
+// system lets go of it when the process holding it dies. The file itself
+// stays, empty, because removing it would bring back the same race one level
+// down, on the guard.
+func reclaim(path string) error {
+	release := holdReclaim(path + ".reclaim")
+	defer release()
+
+	holder, err := read(path)
+	if os.IsNotExist(err) || transient(err) || (err == nil && Alive(holder)) {
+		return nil
+	}
+	atReclaim(reclaimRemoving)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) && !transient(err) {
+		return err
+	}
+	return nil
+}
+
+// holdReclaim takes the guard reclaim works under and returns what lets it go.
+//
+// It asks rather than waits, inside settleWithin, because Acquire has always
+// answered at once and a guard that could be waited on for ever would be a
+// way for it to hang: a holder stopped by a debugger, or a network filesystem
+// whose lock service is not answering. A guard that cannot be had in that
+// time, or at all on a filesystem with no locks, leaves the reclaim to go
+// ahead without one, which is what every reclaim did before.
+//
+// Reclaims inside this process are kept apart by a mutex first, and the
+// operating system's lock is taken after it. Not every filesystem gives that
+// lock to the open file: Linux serves flock on NFS with a record lock, which
+// belongs to the process, so a second reclaim from the same process would get
+// it at once. The mutex keeps two goroutines apart wherever the state
+// directory is.
+func holdReclaim(guard string) func() {
+	waiting := newSettle()
+	mu := reclaimMutex(guard)
+	for !mu.TryLock() {
+		atReclaim(reclaimWaiting)
+		if !waiting.wait() {
+			return func() {}
+		}
+	}
+	f, err := os.OpenFile(guard, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the path is inside our own state directory
+	if err != nil {
+		mu.Unlock()
+		return func() {}
+	}
+	for {
+		held, err := osGuard(f)
+		if held {
+			return func() {
+				releaseGuard(f)
+				_ = f.Close()
+				mu.Unlock()
+			}
+		}
+		if err != nil {
+			_ = f.Close()
+			mu.Unlock()
+			return func() {}
+		}
+		atReclaim(reclaimWaiting)
+		if !waiting.wait() {
+			_ = f.Close()
+			mu.Unlock()
+			return func() {}
+		}
+	}
+}
+
+// reclaimMutexes holds one mutex for each guard a reclaim in this process has
+// used. There is one guard per branch, so the set stays as small as the number
+// of branches this process has worked on.
+var reclaimMutexes sync.Map
+
+func reclaimMutex(guard string) *sync.Mutex {
+	m, _ := reclaimMutexes.LoadOrStore(guard, new(sync.Mutex))
+	return m.(*sync.Mutex)
+}
+
+// osGuard is tryGuard, and a test replaces it with a lock that, as a record
+// lock does, gives way to every caller in this process.
+var osGuard = tryGuard
+
+// reclaimStage is a moment in a reclaim that its test has to be able to see.
+type reclaimStage int
+
+const (
+	// reclaimWaiting: another reclaim has the guard and this one is waiting
+	// for it.
+	reclaimWaiting reclaimStage = iota
+	// reclaimRemoving: the lock has been judged stale under the guard and is
+	// about to be removed.
+	reclaimRemoving
+)
+
+// atReclaim does nothing. The reclaim race is between one reclaim's last look
+// and its remove, and a second reclaim arriving in between; the test replaces
+// this to hold the first one there and to learn that the second is waiting,
+// so that the overlap is arranged on every run instead of being hoped for.
+var atReclaim = func(reclaimStage) {}
 
 // settleWithin is how long Acquire and Release keep looking at a lock that is
 // part way through being let go: released between an attempt and a look, or,
@@ -139,29 +274,59 @@ func Acquire(path string, c clock.Clock, command string) (*Lock, error) {
 // so the wait is never the long part of anybody's refusal. A name still
 // refusing after that is not a remove in progress, and is reported with what
 // the last look saw.
+//
+// It is the least that AcquireWithin gives, not the most. Many waiters can take
+// and release a lock in turn, and a slow machine then meets it between two holders
+// at every look: four looks in two seconds on a hosted Windows runner. That is a
+// lock somebody else has, so a caller with more time goes on looking.
 const settleWithin = 2 * time.Second
+
+// settleAtMost is the most that a caller with more time gives. Some wait for five
+// minutes, and a file that something keeps blocked has to be reported before that.
+const settleAtMost = 30 * time.Second
+
+// letGoWithin is how long a caller who has this much time left looks at a lock that
+// is being let go.
+func letGoWithin(left time.Duration) time.Duration {
+	return min(max(settleWithin, left), settleAtMost)
+}
 
 // settle paces the looks inside settleWithin: a millisecond first, because
 // the ordinary case is a remove that finishes in microseconds, doubling to
 // fifty, so a long hold costs a few dozen looks rather than thousands.
 type settle struct {
-	until time.Time
-	pause time.Duration
-	looks int
+	began  time.Time
+	within time.Duration
+	pause  time.Duration
+	looks  int
 }
 
-func newSettle() *settle {
-	return &settle{until: time.Now().Add(settleWithin), pause: time.Millisecond}
+func newSettle() *settle { return settleFor(settleWithin) }
+
+func settleFor(within time.Duration) *settle {
+	return &settle{began: time.Now(), within: within, pause: time.Millisecond}
+}
+
+// waited is how long it has looked, in a form for a person.
+func (s *settle) waited() time.Duration {
+	return min(time.Since(s.began), s.within).Round(100 * time.Millisecond)
 }
 
 // wait sleeps before the next look and reports whether there is time for one.
-func (s *settle) wait() bool {
+func (s *settle) wait() bool { return s.waitOr(context.Background()) }
+
+// waitOr is wait that also ends with ctx.
+func (s *settle) waitOr(ctx context.Context) bool {
 	s.looks++
-	left := time.Until(s.until)
+	left := s.within - time.Since(s.began)
 	if left <= 0 {
 		return false
 	}
-	time.Sleep(min(s.pause, left))
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(min(s.pause, left)):
+	}
 	s.pause = min(2*s.pause, 50*time.Millisecond)
 	return true
 }
@@ -176,7 +341,19 @@ func heldBy(holder Owner) error {
 	return aferrors.Coded(aferrors.AFRUN003,
 		"pid", fmt.Sprint(holder.PID),
 		"command", holder.Command,
+		"host", holder.Host,
 		"since", holder.AcquiredAt.Format(time.RFC3339))
+}
+
+// HeldHere reports whether err is the refusal for a lock that this very process holds.
+// The host counts too: in two containers that share a folder both can be process 1.
+func HeldHere(err error) bool {
+	var coded *aferrors.Error
+	if !IsHeld(err) || !errors.As(err, &coded) {
+		return false
+	}
+	host, _ := os.Hostname()
+	return coded.Fields["pid"] == fmt.Sprint(os.Getpid()) && coded.Fields["host"] == host
 }
 
 // AcquireWithin is Acquire with a bounded wait for a live holder to finish.
@@ -184,8 +361,9 @@ func heldBy(holder Owner) error {
 // A second MCP server asking a short question while the first is between
 // steps of a short operation should queue behind it rather than refuse, so
 // this retries a refusal caused by a live holder until wait has elapsed or
-// ctx ends. The last refusal is returned unchanged, so the caller still learns
-// who holds the lock. A wait of zero or less is exactly Acquire, which is
+// ctx ends. A lock that is being let go counts as one somebody has, for the same
+// time and settleAtMost at most. The last refusal is returned unchanged, so the caller still learns who
+// holds the lock. A wait of zero or less is exactly Acquire, which is
 // what every command line caller wants: a person at a terminal is told at
 // once and decides for themselves.
 func AcquireWithin(
@@ -193,9 +371,10 @@ func AcquireWithin(
 ) (*Lock, error) {
 	// A wait of zero puts the deadline in the past, which is what makes it
 	// exactly Acquire: the first refusal is returned without a pause.
-	deadline := time.Now().Add(wait)
+	began := time.Now()
+	deadline := began.Add(wait)
 	for {
-		l, err := Acquire(path, c, command)
+		l, _, err := acquire(ctx, path, c, command, letGoWithin(time.Until(deadline)))
 		if err == nil || !IsHeld(err) {
 			return l, err
 		}
@@ -203,10 +382,7 @@ func AcquireWithin(
 		if remaining <= 0 {
 			return nil, err
 		}
-		pause := acquirePoll
-		if pause > remaining {
-			pause = remaining
-		}
+		pause := min(pollAfter(time.Since(began)), remaining)
 		select {
 		case <-ctx.Done():
 			return nil, err
@@ -215,8 +391,63 @@ func AcquireWithin(
 	}
 }
 
-// acquirePoll is how often AcquireWithin retries.
-const acquirePoll = 250 * time.Millisecond
+// ErrStillPassedOn is in the refusal of AcquireInTurn when the lock went from one
+// holder to the next for the whole time.
+var ErrStillPassedOn = errors.New("other processes kept taking the lock")
+
+// AcquireInTurn is AcquireWithin for short work that many can ask for at once.
+//
+// The time each is for one holder and not for everybody who is ahead: it starts again
+// whenever the lock has changed hands. A lock that the same holder has for that long is
+// refused as AcquireWithin refuses it. A queue that goes on without end is refused after
+// atMost, with ErrStillPassedOn beside the refusal.
+//
+// Only what a look sees counts, and every look either takes a lock that nobody has or
+// names its holder, so a holder that is refused had the lock at the first look and at
+// the last.
+func AcquireInTurn(
+	ctx context.Context, path string, c clock.Clock, command string, each, atMost time.Duration,
+) (*Lock, error) {
+	began := c.Now()
+	var last Owner
+	var since time.Time
+	for {
+		within := letGoWithin(min(each, atMost-c.Since(began)))
+		l, holder, err := acquire(ctx, path, c, command, within)
+		if err == nil || !IsHeld(err) {
+			return l, err
+		}
+		now := c.Now()
+		if since.IsZero() || !holder.same(last) {
+			last, since = holder, now
+		}
+		waited := now.Sub(began)
+		left := each - now.Sub(since)
+		if left <= 0 {
+			return nil, err
+		}
+		if waited >= atMost {
+			return nil, fmt.Errorf("%w: %w", ErrStillPassedOn, err)
+		}
+		if c.Sleep(ctx, min(pollAfter(waited), left, atMost-waited)) != nil {
+			return nil, err
+		}
+	}
+}
+
+// same reports whether both are one holding of the lock. A process that has let go and
+// taken the lock again is not the same.
+func (o Owner) same(other Owner) bool {
+	return o.PID == other.PID && o.Host == other.Host && o.AcquiredAt.Equal(other.AcquiredAt)
+}
+
+// pollAfter is how long AcquireWithin and AcquireInTurn pause before they ask
+// again, a tenth of the time they have waited. Short work passes the lock on within milliseconds, and twenty
+// writers that each ask four times a second lose most of their time to the pauses.
+// Somebody who has waited for long asks four times a second.
+func pollAfter(waited time.Duration) time.Duration {
+	return max(5*time.Millisecond, min(waited/10, 250*time.Millisecond))
+}
 
 // IsHeld reports whether err is the refusal for a lock a live process holds.
 func IsHeld(err error) bool {
@@ -254,7 +485,7 @@ func publish(path string, me Owner) error {
 		return fmt.Errorf("lock: stage %s: %w", staging, stageError{err})
 	}
 	if err := writeOwner(f, staging, me); err != nil {
-		return err
+		return stageError{err}
 	}
 	defer func() { _ = os.Remove(staging) }()
 	linkErr := os.Link(staging, path)
@@ -322,6 +553,11 @@ func (l *Lock) Release() error {
 				// Another process is part way through removing or reclaiming
 				// it; look again rather than leave a file that may be ours.
 				continue
+			}
+			if transient(err) {
+				// It is still there, it can be this one, and then everybody waits for
+				// a process that has finished.
+				return fmt.Errorf("lock: release %s: %w", l.path, err)
 			}
 			// Gone, or unreadable, and an unreadable file is not ours to
 			// remove either: the next Acquire reclaims it.

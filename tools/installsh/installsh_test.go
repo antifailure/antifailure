@@ -4,8 +4,7 @@
 // test could have caught, because there was no test: it decided BIN_DIR was
 // missing from PATH, printed an export line, and then printed three bare `af`
 // commands to run next. Every one of them answered "command not found".
-// `docs/plan/STATUS.md` called install.sh proven with "the failure path is
-// tested", and nothing anywhere ran it.
+// The script was described as proven, and nothing anywhere ran it.
 //
 // It now puts af on the PATH itself, which raises the stakes on all of this: it
 // writes to a real file in somebody's home directory by default. So these run
@@ -1010,6 +1009,41 @@ func TestARealInstalledRunnerIsNotDeleted(t *testing.T) {
 	s.install()
 	if _, err := os.Stat(filepath.Join(installed, "node_modules")); err != nil {
 		t.Errorf("an installed runner with dependencies was deleted: %v", err)
+	}
+}
+
+// A new af leaves the copy that af runner install made as it was, and af test runs
+// that copy, so the installer says when the two differ.
+func TestAnOldInstalledRunnerIsNamedAtTheEnd(t *testing.T) {
+	const says = "still use the old runner"
+	s := newSession(t)
+	absent(t, s.install(), says)
+	copied := filepath.Join(s.home, ".antifailure", "runner")
+	shipped := filepath.Join(s.home, ".antifailure", "share", "antifailure", "runner")
+	if out, err := exec.Command("cp", "-R", shipped, copied).CombinedOutput(); err != nil {
+		t.Fatalf("cp: %v: %s", err, out)
+	}
+	if err := os.MkdirAll(filepath.Join(copied, "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	absent(t, s.install(), says)
+	for _, name := range []string{"src/main.ts", "package-lock.json"} {
+		path := filepath.Join(copied, filepath.FromSlash(name))
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := s.install()
+		contains(t, out, says)
+		if !strings.HasSuffix(strings.TrimSpace(out), "af runner install") {
+			t.Errorf("the step is not the last line:\n%s", out)
+		}
+		if err := os.WriteFile(path, before, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

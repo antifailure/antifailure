@@ -51,21 +51,24 @@ type InterfaceTwin struct {
 	DecisionsErr error
 	// Leftover is what teardown did not remove, one line each and empty when
 	// everything went. Finish is the command that removes it.
-	Leftover []string
+	Leftover []Leftover
 	Finish   string
 }
+
+// Leftover is one thing that a teardown did not remove.
+type Leftover = uiinspect.Leftover
 
 // leftBehind is what a teardown did not remove. A teardown can return no error
 // and still hold resources whose provider did not answer, and reading only the
 // error called those gone.
-func leftBehind(td *Teardown, err error) []string {
-	var left []string
+func leftBehind(td *Teardown, err error) []Leftover {
+	var left []Leftover
 	if err != nil {
-		left = append(left, err.Error())
+		left = append(left, Leftover{Line: err.Error()})
 	}
 	if td != nil {
 		for _, p := range td.Pending {
-			left = append(left, fmt.Sprintf("%s %s: %s", p.Kind, p.ID, p.Reason))
+			left = append(left, Leftover{Line: fmt.Sprintf("%s %s: %s", p.Kind, p.ID, p.Reason), Unproven: p.Unproven})
 		}
 	}
 	return left
@@ -92,25 +95,29 @@ func (o *Orchestrator) interfaceOrchestrator(golden string) (*Orchestrator, erro
 	opts.Branch = o.opts.Branch + interfaceSuffix
 	opts.PinGolden = golden
 	opts.Progress = func(line string) { o.progress("interface: " + line) }
-	// The image cache is read and never written. The candidate's build has just
-	// written it from these same files, the base twin may be writing it now, and
-	// a directory two builds export to at once keeps neither.
-	getenv := opts.Getenv
+	opts.Getenv = cacheReadOnly(opts.Getenv)
+	side, err := New(opts)
+	if err != nil {
+		return nil, err
+	}
+	side.change, side.seeds, side.seen = o.change, o.seeds, o.seen
+	return side, nil
+}
+
+// cacheReadOnly is this environment with an image cache that is read and never
+// written. The candidate's build has just written it from these same files, the
+// base twin may be writing it now, and a directory two builds export to at once
+// keeps neither.
+func cacheReadOnly(getenv func(string) string) func(string) string {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	opts.Getenv = func(key string) string {
+	return func(key string) string {
 		if key == build.EnvCacheTo {
 			return ""
 		}
 		return getenv(key)
 	}
-	side, err := New(opts)
-	if err != nil {
-		return nil, err
-	}
-	side.change = o.change
-	return side, nil
 }
 
 // InterfaceTwin brings the second environment up, inspects the interface in it
@@ -118,7 +125,7 @@ func (o *Orchestrator) interfaceOrchestrator(golden string) (*Orchestrator, erro
 // caller can still do it in the candidate's environment. It answers nil when
 // there is nothing to inspect, and then nothing is built.
 func (o *Orchestrator) InterfaceTwin(ctx context.Context, opts InterfaceTwinOptions) (twin *InterfaceTwin, rerr error) {
-	if opts.Golden == "" {
+	if opts.Golden == "" && o.opts.Manifest.HasPostgres() {
 		return nil, errors.New("the interface needs the candidate's golden to branch from, and none was given")
 	}
 	if inspect, _ := o.inspects(TestOptions{}); !inspect {
@@ -147,5 +154,7 @@ func (o *Orchestrator) InterfaceTwin(ctx context.Context, opts InterfaceTwinOpti
 	}
 	twin.Report, twin.Findings, twin.Err = side.InspectInterface(ctx, TestOptions{RunnerPath: opts.RunnerPath})
 	twin.Decisions, twin.DecisionsErr = side.Decisions(ctx, -1)
+	// The report is the candidate's, and this browser was driven for it.
+	o.browser.adopt(&side.browser)
 	return twin, nil
 }

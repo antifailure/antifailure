@@ -200,6 +200,11 @@ export const ROUTE_BOUNDARY: Record<string, RouteBoundary> = {
     grounds: 'console-transport',
     reason: 'Renders what an invitation link is offering, before the person accepts it.',
   },
+  'POST /auth/organization': {
+    audience: 'excluded',
+    grounds: 'console-transport',
+    reason: 'The console replaces its session cookie when a member chooses an organization.',
+  },
   'POST /auth/invitation/accept': {
     audience: 'excluded',
     grounds: 'console-transport',
@@ -349,6 +354,11 @@ export const ROUTE_BOUNDARY: Record<string, RouteBoundary> = {
     audience: 'excluded',
     grounds: 'engine-transport',
     reason: 'The engine reads back an environment it reported. Scoped to the token\'s organization by the same tenant transaction every other read uses.',
+  },
+  'POST /v1/checks/compare': {
+    audience: 'excluded',
+    grounds: 'engine-transport',
+    reason: 'af ci asks which of the problems it found the base branch already has, before it writes its report. The shape is the engine\'s and moves with it. The console shows the same answer.',
   },
   'POST /v1/environments/:envId/runs/:runId/artifacts': {
     audience: 'excluded',

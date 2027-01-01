@@ -6,6 +6,7 @@ import { read } from '../components/home/stack/sql-lint.js'
 import { rewrite } from '../components/home/stack/sql-rewrite.js'
 import { emptyWebsiteDocument, HOME_LEAD_SECTION } from '@antifailure/website'
 import { cmsStyles } from '../lib/cms/styles'
+import { HEADER_MENUS } from '../lib/nav'
 
 const here = (path: string) => new URL(`../${path}`, import.meta.url)
 const source = (path: string) => readFileSync(here(path), 'utf8')
@@ -145,9 +146,12 @@ describe('the home page', () => {
     const chat = source(`${STACK}AgentChat.tsx`)
     const talks = chat.slice(chat.indexOf('const TALKS'), chat.indexOf('/** One thing the agent did'))
     assert.equal([...talks.matchAll(/^    ask: "/gm)].length, 3)
-    const tools = [...chat.matchAll(/(?:tool="|, ")([a-z]+(?:_[a-z]+)+)"/g)].map((m) => m[1]!)
-    assert.equal(tools.length, 4)
-    const server = ['explore', 'lifecycle', 'load', 'migration'].map((part) => source(`../engine/internal/mcp/tools_${part}.go`)).join('')
+    const tools = [...chat.matchAll(/(?:copy: "|, ")([a-z]+(?:_[a-z]+)+)"/g)].map((m) => m[1]!)
+    assert.deepEqual(tools, ['check_change', 'check_change', 'check_change', 'check_change', 'start_environment', 'run_load_test'])
+    // an agent that is only asked a question reports and stops
+    assert.match(chat, /const FIX = "If\\u00a0not,\\u00a0fix\\u00a0it\."/)
+    assert.match(chat, /\{ask\} \{FIX\}/)
+    const server = ['check', 'lifecycle', 'load'].map((part) => source(`../engine/internal/mcp/tools_${part}.go`)).join('')
     for (const tool of tools) assert.match(server, new RegExp(`Name:\\s+"${tool}"`))
     assert.equal([...talks.matchAll(/(?:was|now): \{ code: "[^"]+", means: "[^"]+" \}/g)].length, 6)
   })
@@ -165,9 +169,29 @@ describe('the home page', () => {
     const filled = (path: string) =>
       [...source(path).matchAll(/<Go to=\{([^}]+)\}[^>]*>\s*([^<]+?)\s*<\/Go>/g)].map((m) => `${m[1]} ${m[2]}`)
     const demo = 'LINKS.requestDemo Book a demo'
-    assert.deepEqual(filled(`${STACK}sections.tsx`), [demo, demo, demo, demo], 'the first screen, the end of the film, the paid plan and the end of the home page')
+    assert.deepEqual(filled(`${STACK}sections.tsx`), [demo, demo, demo, demo], 'the first screen, the end of the film, Team and the end of the home page')
     for (const page of ['product/product-page.jsx', 'solutions/vertical.jsx', 'solutions/solutions-page.jsx'])
       assert.deepEqual(filled(`components/pages/${page}`), [demo], page)
+  })
+
+  it('keeps the quickstart on Free and sends both paid plans to the demo', () => {
+    const sections = source(`${STACK}sections.tsx`)
+    const cost = sections.slice(sections.indexOf('export function Cost()'), sections.indexOf('export function NextStep()'))
+    const plans = [...cost.matchAll(/<h3>([^<]+)<\/h3>([\s\S]*?)<Go (?:line )?to=\{LINKS\.(\w+)\}>\s*([^<]+?)\s*<\/Go>/g)]
+    assert.deepEqual(plans.map(([, name, , link, label]) => [name, link, label]), [
+      ['Free', 'quickstart', 'Start free'],
+      ['Team', 'requestDemo', 'Book a demo'],
+      ['Enterprise', 'requestDemo', 'Book a demo'],
+    ])
+    const team = plans[1]![2]!
+    const enterprise = plans[2]![2]!
+    assert.match(team, /We host the dashboard/)
+    assert.match(team, /Up to 50 members/)
+    assert.doesNotMatch(team, /recordings/)
+    assert.doesNotMatch(team, /Proof for your auditors/)
+    assert.match(enterprise, /Proof for your auditors/)
+    assert.doesNotMatch(enterprise, /\$|We host the dashboard/)
+    assert.doesNotMatch(cost, /signup/)
   })
 
   it('calls the demo by one name', () => {
@@ -176,6 +200,34 @@ describe('the home page', () => {
     )
     assert.ok(files.length > 100)
     assert.deepEqual(files.filter((file) => source(file).includes('Request a demo')), [])
+  })
+
+  it('leads from the header to a comparison that is written', () => {
+    // the docs are a build of their own, so a link into them is not checked by either build
+    const pages = '../docs/src/content/docs/compare'
+    const written = readdirSync(here(pages)).map((f) => f.replace('.md', '')).filter((f) => f !== 'index')
+    const sections = HEADER_MENUS.find(({ id }) => id === 'compare')?.sections ?? []
+    const items = sections.flatMap((section) => section.items)
+    assert.deepEqual(items.at(-1), { id: 'all', title: 'All comparisons', href: '/docs/compare', description: '' })
+    const tools = items.slice(0, -1)
+    // every written comparison is in the menu, once
+    assert.deepEqual(tools.map(({ href }) => href).sort(), written.map((name) => `/docs/compare/${name}`).sort())
+    for (const { id, title, icon, description } of tools) {
+      const name = title.match(/^Why not (.+)\?$/)?.[1] ?? title
+      const page = source(`${pages}/${id}.md`)
+      assert.match(page, new RegExp(`^title: Antifailure vs ${name}$`, 'm'))
+      assert.ok(existsSync(here(`public/home/tools/${icon}`)), `${name} has no logo at ${icon}`)
+      // who asks "why not" gets a reason at once, and a page that says why to choose Antifailure over that tool
+      if (name === title) continue
+      assert.match(description, /^[A-Z][^.]+\. (?:We|Many of our) [^.]+$/, title)
+      assert.match(page, new RegExp(`^## Why choose Antifailure over ${name}$`, 'm'))
+    }
+    assert.equal(tools.filter(({ description }) => description).length, 8)
+    const all = source(`${pages}/index.md`)
+    for (const name of written) assert.ok(all.includes(`(/docs/compare/${name})`), `${name} is missing from the list of all comparisons`)
+    // each has its two drawings, and they stand still so that the page is quick
+    for (const name of [...written, 'index'])
+      for (const side of ['them', 'us']) assert.doesNotMatch(source(`../docs/src/assets/compare/${name}-${side}.svg`), /<style|<animate|animation|<script/, `${name}-${side}`)
   })
 
   it('shows files that exist', () => {

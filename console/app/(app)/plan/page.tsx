@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { mutate, query, useApi } from "@/lib/api";
 import { when } from "@/lib/format";
-import { currentSubscription } from "@/lib/subscription";
+import { currentSubscription, planPriceNote } from "@/lib/subscription";
+import type { PlanPrices } from "@/lib/subscription";
 import { useSessionContext } from "@/components/session";
 import {
   Badge,
@@ -95,6 +96,7 @@ interface BillingState {
   /** Paid plans this control plane can actually sell, meaning a Stripe price is
    *  configured for them. A plan absent here must not get a checkout button. */
   plans: string[];
+  prices?: PlanPrices;
   /** Paid plans that exist and are agreed with a person rather than bought
    *  here. Optional, so a console built against an older control plane renders
    *  the plain "Not offered here" instead of undefined. */
@@ -131,6 +133,10 @@ const ENTITLING = ["active", "trialing", "past_due"];
  *  anything ordinary and short of anybody giving up on the page. */
 const CONFIRM_FOR_MS = 90_000;
 const CONFIRM_EVERY_MS = 2_000;
+
+function planLabel(plan: string): string {
+  return plan.charAt(0).toUpperCase() + plan.slice(1);
+}
 
 function money(amount: string | number, currency: string): string {
   return new Intl.NumberFormat(undefined, {
@@ -301,7 +307,7 @@ function Billing() {
               ) : null
             }
           >
-            <dl className="grid gap-x-8 gap-y-4 px-4 py-4 sm:grid-cols-2 lg:grid-cols-4">
+            <dl className="grid grid-cols-2 gap-x-8 gap-y-4 px-4 py-4 lg:grid-cols-4">
               <div>
                 <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Current plan</dt>
                 <dd className="mt-1 text-[13px] text-ink">
@@ -309,11 +315,11 @@ function Billing() {
                 </dd>
               </div>
               <div>
-                <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Environments</dt>
+                <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">App copies</dt>
                 <dd className="tnum mt-1 text-[13px] text-ink">{data.quota.holding.environments}</dd>
               </div>
               <div>
-                <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Masked copies</dt>
+                <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Database copies</dt>
                 <dd className="tnum mt-1 text-[13px] text-ink">{data.quota.holding.goldens}</dd>
               </div>
               <div>
@@ -331,14 +337,11 @@ function Billing() {
             </dl>
           </Card>
 
-
-          <Entitlements entitlements={data.quota.entitlements} plan={data.quota.plan} />
-
           {data.billing.configured ? (
             <Card
               title="Subscription"
               note={data.billing.hostedRequiredPlan
-                ? `This installation requires the ${data.billing.hostedRequiredPlan} plan.`
+                ? `This installation requires the ${planLabel(data.billing.hostedRequiredPlan)} plan.`
                 : "Choose your first plan here. Make later plan and payment changes in Stripe's portal."}
               actions={
                 <Button busy={busy === "reconcile"} onClick={reconcile}>
@@ -400,35 +403,36 @@ function Billing() {
                   </div>
                 </div>
               ) : (
-                <div className="px-4 py-4">
-                  {/* NO SEAT PICKER, and its absence is the point.
-                      A number input between 1 and 1000 sat here and was sent to
-                      Stripe as the line item quantity, so the price multiplied
-                      by it. It entitled nothing: how many members an
-                      organization may hold is a constant per plan, shown in the
-                      limits table on this same page. Somebody who typed 200
-                      here paid two hundred times over for the fifty seats the
-                      Team plan gives everybody. What is sold is one hosted
-                      control plane per organization at a flat fee, so there is
-                      no quantity to choose. */}
-                  <p className="text-[12px] leading-5 text-dim">
-                    {holdPurchases
-                      ? "These stay off until the plan you paid for is confirmed, so you cannot buy it twice."
-                      : "A plan is priced per organization, not per person. The limits above show what it allows, including how many members."}
-                  </p>
-                  <div className="mt-5 flex flex-wrap gap-2">
-                    {data.billing.plans.map((plan, index) => (
+                <div className="space-y-4 px-4 py-4">
+                  {/* No seat picker. Stripe would multiply the price by the
+                      number typed, and the member limit is fixed per plan, so
+                      it would charge more and give nothing. */}
+                  {holdPurchases ? (
+                    <p className="text-[13px] leading-5 text-muted">
+                      Checkout is disabled while we confirm your payment.
+                    </p>
+                  ) : null}
+                  {session.data?.orgSlug ? (
+                    <p className="text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">
+                      You are buying this for the organization{" "}
+                      <strong className="font-medium text-ink">{session.data.orgSlug}</strong>.
+                    </p>
+                  ) : null}
+                  {data.billing.plans.map((plan, index) => (
+                    <div key={plan} className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-4">
+                      <p className="tnum text-[14px] leading-5 text-ink">
+                        {planPriceNote(data.billing.prices?.[plan])}
+                      </p>
                       <Button
-                        key={plan}
                         variant={index === 0 ? "primary" : "secondary"}
                         busy={busy === `checkout-${plan}`}
                         disabled={holdPurchases}
                         onClick={() => checkout(plan)}
                       >
-                        {busy === `checkout-${plan}` ? "Opening checkout" : `Subscribe to ${plan}`}
+                        {busy === `checkout-${plan}` ? "Opening checkout" : `Subscribe to ${planLabel(plan)}`}
                       </Button>
-                    ))}
-                  </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </Card>
@@ -436,16 +440,16 @@ function Billing() {
 
           <Card
             title="What each plan allows"
-            note="If you are over a limit, the next environment is refused. Nothing that exists is removed."
+            note="If you are over a limit, the next app copy is refused. Nothing that exists is removed."
           >
             <TableWrap>
               <Table>
                 <thead>
                   <tr>
                     <Th>Plan</Th>
-                    <Th numeric>Environments</Th>
-                    <Th numeric>Masked copies</Th>
-                    <Th numeric>Artifacts</Th>
+                    <Th numeric>App copies</Th>
+                    <Th numeric>Database copies</Th>
+                    <Th numeric>Recordings</Th>
                     <Th>Room</Th>
                     <Th>Choose</Th>
                   </tr>
@@ -460,12 +464,12 @@ function Billing() {
                     .map((p) => (
                     <Row key={p.name}>
                       <Td>
-                        {p.name}
+                        {planLabel(p.name)}
                         {p.current ? <span className="ml-2 text-dim">current</span> : null}
                       </Td>
-                      <Td label="Environments" numeric>{p.quota.environments}</Td>
-                      <Td label="Masked copies" numeric>{p.quota.goldens}</Td>
-                      <Td label="Artifacts" numeric>{p.quota.artifactGigabytes} GiB</Td>
+                      <Td label="App copies" numeric>{p.quota.environments}</Td>
+                      <Td label="Database copies" numeric>{p.quota.goldens}</Td>
+                      <Td label="Recordings" numeric>{p.quota.artifactGigabytes} GiB</Td>
                       <Td label="Room">
                         {p.environments.allowed ? (
                           <Badge tone="pass">room for more</Badge>
@@ -488,7 +492,7 @@ function Billing() {
                           </span>
                         ) : data.quota.operatorSetsPlan ? (
                           <Button busy={busy === `choose-${p.name}`} onClick={() => choose(p.name)}>
-                            {busy === `choose-${p.name}` ? "Changing" : `Move to ${p.name}`}
+                            {busy === `choose-${p.name}` ? "Changing" : `Move to ${planLabel(p.name)}`}
                           </Button>
                         ) : (
                           <span className="text-dim">Ask the operator</span>
@@ -500,6 +504,8 @@ function Billing() {
               </Table>
             </TableWrap>
           </Card>
+
+          <Entitlements entitlements={data.quota.entitlements} plan={data.quota.plan} />
 
           {data.billing.configured ? (
             <Card title="Invoices" note="Newest first. Stripe hosts each invoice.">
@@ -573,7 +579,7 @@ function Billing() {
               , and is not renewed after that. Nothing is refunded and nothing is removed today.
             </p>
             <p>
-              When it ends, this organization drops to the free plan&rsquo;s limits. Anything over those limits stays, and the next environment is refused until there
+              When it ends, this organization drops to the free plan&rsquo;s limits. Anything over those limits stays, and the next app copy is refused until there
               is room.
             </p>
           </Confirm>
@@ -761,20 +767,21 @@ function Entitlements({ entitlements, plan }: { entitlements: Entitlement[]; pla
  *  it and a limit somebody is being refused by has to be nameable. */
 function label(key: string): string {
   const names: Record<string, string> = {
-    environments: "Live environments",
-    goldens: "Masked copies",
-    artifactGigabytes: "Artifact storage",
+    environments: "Live app copies",
+    goldens: "Database copies",
+    artifactGigabytes: "Space for recordings",
     perRunHours: "Longest single run",
-    perDayHours: "Environment time per day",
+    perDayHours: "App copy time per day",
     seats: "Seats",
     apiRateMultiplier: "API rate",
-    retentionDays: "History kept",
+    change_record: "Change records",
     // The capabilities, which are entitlements the same way a limit is and
     // read as raw keys without these. A table of named limits with "sso" in
     // it is the row a reader assumes is a rendering fault.
     sso: "Single sign-on",
-    scim: "Directory provisioning",
+    scim: "Members synced from your directory",
     rbac: "Custom roles",
+    audit_stream: "Audit log forwarding",
     support_access: "Operator support access",
   };
   return names[key] ?? key;

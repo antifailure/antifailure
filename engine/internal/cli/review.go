@@ -2,10 +2,13 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"sync"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/model"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/review"
 )
@@ -21,11 +24,18 @@ import (
 type reviewReader interface {
 	Change(ctx context.Context, opts env.ChangeOptions) (*change.Profile, error)
 	CodeFiles(ctx context.Context, opts env.ChangeOptions) ([]change.File, error)
+	// ChangedFiles are all files of the change, to learn which secrets to hide.
+	ChangedFiles(ctx context.Context, opts env.ChangeOptions) ([]change.File, error)
 	// FileContent returns the head side contents of a changed path, so the
 	// reviewer shows the model the whole file as context around the lines a
 	// change added. A path absent at head returns ok=false, never an error, so a
 	// file whose context cannot be fetched is reviewed on its added lines alone.
 	FileContent(ctx context.Context, head, path string) (string, bool, error)
+	// RepoReader reads whole files on both sides of the same diff.
+	RepoReader(ctx context.Context, opts env.ChangeOptions) (func(path string, base bool) (string, bool, error), error)
+	// RegisterSecrets makes the secrets that the manifest names known, so that none
+	// of them reaches the model with the code. It says which could not be looked up.
+	RegisterSecrets(ctx context.Context, known *redact.Redactor) []string
 }
 
 // reviewContext adapts the orchestrator's FileContent, which needs the head ref,
@@ -34,11 +44,28 @@ type reviewReader interface {
 // same side of the comparison the added lines came from.
 type reviewContext struct {
 	o    reviewReader
-	head string
+	opts env.ChangeOptions
+	// old reads a file on both sides of the change.
+	old func() (func(path string, base bool) (string, bool, error), error)
+}
+
+func newReviewContext(ctx context.Context, o reviewReader, opts env.ChangeOptions) reviewContext {
+	return reviewContext{o: o, opts: opts, old: sync.OnceValues(func() (func(string, bool) (string, bool, error), error) {
+		return o.RepoReader(ctx, opts)
+	})}
 }
 
 func (r reviewContext) FullFile(ctx context.Context, path string) (string, bool, error) {
-	return r.o.FileContent(ctx, r.head, path)
+	return r.o.FileContent(ctx, r.opts.Head, path)
+}
+
+// OldFile reads a file at the commit that the change starts from.
+func (r reviewContext) OldFile(_ context.Context, path string) (string, bool, error) {
+	read, err := r.old()
+	if err != nil {
+		return "", false, err
+	}
+	return read(path, true)
 }
 
 // reviewFindings runs the static, model-backed code reviewer against the change
@@ -71,9 +98,9 @@ func reviewFindings(
 	client review.Client,
 	gate report.Policy,
 	run *report.Run,
-	branch string,
+	head string,
 ) []report.Finding {
-	opts := env.ChangeOptions{Head: branch, Getenv: e.Getenv}
+	opts := env.ChangeOptions{Head: head, Getenv: e.Getenv}
 
 	profile, err := o.Change(ctx, opts)
 	if err != nil {
@@ -98,7 +125,7 @@ func reviewFindings(
 		// different facts and only one of them is a clean bill.
 		run.Notes = append(run.Notes,
 			"code review skipped: no model key configured. Set one with 'af model set' to review "+
-				"the change's added lines for correctness defects.")
+				"the lines the change adds and removes for correctness defects.")
 		return nil
 	}
 
@@ -109,18 +136,42 @@ func reviewFindings(
 		return nil
 	}
 
-	res, err := review.Review(ctx, client, reviewContext{o: o, head: branch},
-		files, gate.Review, review.DefaultCaps)
+	changed, err := o.ChangedFiles(ctx, opts)
+	if err != nil {
+		run.Notes = append(run.Notes, "the list of all changed files could not be read, so nobody knows which secrets "+
+			"to hide from the code reviewer's model, and no review ran")
+		return nil
+	}
+
+	unknown := o.RegisterSecrets(ctx, e.Redactor)
+	res, err := review.Review(ctx, client, newReviewContext(ctx, o, opts), e.Redactor,
+		files, changed, gate.Review, review.DefaultCaps)
 	// The reviewer's own notes ride along whether or not the call succeeded: a
 	// cap note is a fact about what was read, and it is true even when the model
 	// then failed to answer.
-	run.Notes = append(run.Notes, res.Notes...)
+	// They hold names of files, which anybody can choose.
+	for _, n := range append(res.Notes, unknown...) {
+		run.Notes = append(run.Notes, e.Redactor.String(n))
+	}
+	for _, failed := range res.Failed {
+		logReviewFailure(e, failed)
+	}
 	if err != nil {
-		run.Notes = append(run.Notes,
-			"the code reviewer could not complete, so it reached no verdict: "+err.Error())
+		// The note goes into the report and the pull request comment, so it
+		// carries a fixed sentence and the HTTP status, never the provider's
+		// words. The whole error, redacted, goes to stderr for whoever reads
+		// the job's log.
+		logReviewFailure(e, err)
+		run.Notes = append(run.Notes, review.FailureNote(err))
 		return nil
 	}
 	return res.Findings
+}
+
+func logReviewFailure(e *Env, err error) {
+	if e.Out != nil && e.Out.Err != nil {
+		_, _ = fmt.Fprintf(e.Out.Err, "af: code review: %s\n", redact.New().String(err.Error()))
+	}
 }
 
 // profileTouchesCode reports whether the classified change touched a code,
@@ -130,6 +181,9 @@ func reviewFindings(
 func profileTouchesCode(profile *change.Profile) bool {
 	if profile == nil {
 		return false
+	}
+	if profile.Reads(change.CodeReview) {
+		return true
 	}
 	for _, f := range profile.Facts {
 		switch f.Surface {
@@ -153,6 +207,9 @@ func reviewClient(ctx context.Context, e *Env) review.Client {
 	cfg, err := model.Resolve(ctx, modelChain(e))
 	if err != nil || cfg == nil {
 		return nil
+	}
+	if e.Redactor != nil {
+		e.Redactor.Register(cfg.Key.Reveal())
 	}
 	return review.NewProviderClient(*cfg)
 }

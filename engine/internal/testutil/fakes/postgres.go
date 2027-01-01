@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -398,7 +399,7 @@ BEGIN
     END LOOP;
 END $$;`
 
-func (d *PostgresDatabase) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (provider.GoldenVersion, error) {
+func (d *PostgresDatabase) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (_ provider.GoldenVersion, failed error) {
 	hash := spec.RulesHash
 	if hash == "" {
 		var b [4]byte
@@ -414,10 +415,18 @@ func (d *PostgresDatabase) RefreshGolden(ctx context.Context, spec provider.Gold
 	if err := d.createDatabase(ctx, db); err != nil {
 		return provider.GoldenVersion{}, fmt.Errorf("create the golden candidate: %w", err)
 	}
+	published := false
+	defer func() {
+		if !published && !errors.Is(failed, provider.ErrKeepDatabase) {
+			_ = d.dropDatabase(context.WithoutCancel(ctx), db)
+		}
+	}()
 	url := d.urlFor(db)
+	if err := spec.AskToWrite(ctx, secrets.New(url)); err != nil {
+		return provider.GoldenVersion{}, err
+	}
 	if d.opts.SeedSQL != "" {
 		if err := exec(ctx, url, d.opts.SeedSQL); err != nil {
-			_ = d.dropDatabase(context.WithoutCancel(ctx), db)
 			return provider.GoldenVersion{}, fmt.Errorf("seed the golden candidate: %w", err)
 		}
 	}
@@ -425,7 +434,6 @@ func (d *PostgresDatabase) RefreshGolden(ctx context.Context, spec provider.Gold
 	candidate := secrets.New(url)
 	if spec.Mask != nil {
 		if err := spec.Mask(ctx, candidate); err != nil {
-			_ = d.dropDatabase(context.WithoutCancel(ctx), db)
 			return provider.GoldenVersion{}, err
 		}
 	}
@@ -436,7 +444,6 @@ func (d *PostgresDatabase) RefreshGolden(ctx context.Context, spec provider.Gold
 		case err != nil && !d.opts.PublishUnverified:
 			// The guarantee: a failed scan publishes nothing, and leaves
 			// nothing behind for something else to find and branch.
-			_ = d.dropDatabase(context.WithoutCancel(ctx), db)
 			return provider.GoldenVersion{}, err
 		case err != nil:
 			verified = false
@@ -444,6 +451,7 @@ func (d *PostgresDatabase) RefreshGolden(ctx context.Context, spec provider.Gold
 			att = a
 		}
 	}
+	published = true
 
 	v := provider.GoldenVersion{
 		ID:          id,
@@ -595,6 +603,7 @@ func (d *PostgresDatabase) Branch(ctx context.Context, version, envID string) (p
 		d.state.firstOf[version] = target
 	}
 	d.state.mu.Unlock()
+	b.New = true
 	return b, nil
 }
 
@@ -660,9 +669,9 @@ func (d *PostgresDatabase) Inventory(ctx context.Context) ([]provider.Resource, 
 	}
 
 	d.state.mu.Lock()
-	envOf := make(map[string]string, len(d.state.branches))
-	for env, b := range d.state.branches {
-		envOf[b.ProviderRef] = env
+	envOf := make(map[string]provider.Branch, len(d.state.branches))
+	for _, b := range d.state.branches {
+		envOf[b.ProviderRef] = b
 	}
 	d.state.mu.Unlock()
 
@@ -681,7 +690,7 @@ func (d *PostgresDatabase) Inventory(ctx context.Context) ([]provider.Resource, 
 			// absence of a field.
 			kind = "pool"
 		}
-		out = append(out, provider.Resource{Kind: kind, ID: n, EnvID: envOf[n]})
+		out = append(out, provider.Resource{Kind: kind, ID: n, EnvID: envOf[n].EnvID, CreatedAt: envOf[n].CreatedAt})
 	}
 	return out, nil
 }

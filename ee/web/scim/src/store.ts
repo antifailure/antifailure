@@ -274,22 +274,15 @@ export async function createUser(
   const active = input.active ?? true
 
   return pool.withTenant({ orgId: caller.orgId }, async (db) => {
-    const clash = await db.execute<{ id: string }>(
-      sql`SELECT id FROM scim_resources WHERE user_name = ${userName}`,
-    )
-    if (clash.length > 0) {
-      // 409 and the exact scimType, because that is what tells a provider to
-      // reconcile with the existing resource rather than retry forever.
-      throw new ScimError(409, `A user with userName ${userName} already exists.`, 'uniqueness')
-    }
-
-    const userId = await upsertLocalUser(db, caller.orgId, userName, input, now)
+    await writeDirectory(db, caller.orgId)
+    const externalId = identifier(input.externalId)
+    const userId = await upsertLocalUser(db, caller.orgId, userName, { ...input, externalId }, now)
 
     const created = await db.execute<Record<string, unknown>>(sql`
       INSERT INTO scim_resources
-        (org_id, user_id, external_id, user_name, active, given_name, family_name, display_name,
+        (org_id, user_id, external_id, person_ref, user_name, active, given_name, family_name, display_name,
          created_at, updated_at)
-      VALUES (${caller.orgId}, ${userId}, ${input.externalId ?? null}, ${userName}, ${active},
+      VALUES (${caller.orgId}, ${userId}, ${externalId}, ${externalId}, ${userName}, ${active},
               ${input.givenName ?? null}, ${input.familyName ?? null}, ${input.displayName ?? null},
               ${now.toISOString()}, ${now.toISOString()})
       RETURNING ${USER_SELECT}`)
@@ -304,12 +297,12 @@ export async function createUser(
       await refuseWithoutASeat(db, caller.orgId, seats, userName)
       await grantMembership(db, caller.orgId, userId, defaultRole, now)
     } else {
-      await revokeAccess(db, caller.orgId, userId, now)
+      await revokePerson(db, caller.orgId, { id: resource.id, userId, name: userName }, now)
     }
 
     // The ordering this exists for. A group that named this person before they
     // existed now has a member to point at.
-    await resolvePending(db, caller.orgId, resource.id, userName, input.externalId ?? null)
+    await resolvePending(db, caller.orgId, resource.id, userName, externalId)
 
     await appendAudit(db, {
       orgId: caller.orgId,
@@ -318,12 +311,17 @@ export async function createUser(
       targetType: 'user',
       targetId: resource.id,
       origin: 'scim',
-      detail: { userName, active },
+      detail: { userName, active, domainVerified: await proves(db, caller.orgId, userName) },
       occurredAt: now,
     })
 
     return resource
   })
+}
+
+/** A provider that has no identifier for somebody can send an empty one. */
+function identifier(value: string | null | undefined): string | null {
+  return value != null && /\S/.test(value) ? value : null
 }
 
 /** Refuses a userName that is not an address, wherever one comes from. */
@@ -349,99 +347,163 @@ export async function updateUser(
 ): Promise<UserRecord> {
   if (!isUuid(id)) throw new ScimError(404, 'No such user.')
 
-  return pool.withTenant({ orgId: caller.orgId }, async (db) => {
-    const existing = await db.execute<Record<string, unknown>>(
-      sql`SELECT ${USER_SELECT}, user_id FROM scim_resources WHERE id = ${id}`,
-    )
+  return recordingRefusal(pool, caller, id, now, () => pool.withTenant({ orgId: caller.orgId }, async (db) => {
+    await writeDirectory(db, caller.orgId)
+    const existing = await db.execute<Record<string, unknown>>(sql`
+      SELECT ${USER_SELECT}, user_id, person_ref, shared_user_id, earlier_accounts
+      FROM scim_resources WHERE id = ${id}`)
     const before = existing[0]
     if (!before) throw new ScimError(404, 'No such user.')
 
+    const wasActive = before.active as boolean
+    const active = update.active ?? wasActive
+    const externalId = update.externalId === undefined
+      ? identifier(before.external_id as string | null) : identifier(update.externalId)
     const userName = update.userName?.trim().toLowerCase() ?? (before.user_name as string)
-    if (userName !== before.user_name) {
-      // The rule a create is held to, on the other way a userName arrives, so
-      // the account's address stays one a sign-in can be matched to.
-      requireAddress(userName)
-      const clash = await db.execute<{ id: string }>(
-        sql`SELECT id FROM scim_resources WHERE user_name = ${userName} AND id <> ${id}`,
-      )
-      if (clash.length > 0) {
-        throw new ScimError(409, `A user with userName ${userName} already exists.`, 'uniqueness')
-      }
+    const linked = (before.user_id as string | null) ?? null
+    // An entry of somebody who left can come back for somebody else: a provider
+    // looks an address up first and reuses the entry it finds. When it becomes
+    // active, its identifier has to be the one last known for this entry. Another
+    // one, a first one or none where one was known does not show that it is the
+    // same person, and they get an account of their own. Another one is enough
+    // while the entry is still inactive.
+    //
+    // An entry that never had one says nothing either way. It is a new account
+    // when that person can sign in, because the domain is verified, and when the
+    // earlier account also opens another organization. Without a verified domain a
+    // new account has no way in, so somebody who returns there keeps the old one.
+    const known = (before.person_ref as string | null) ?? null
+    const starts = active && !wasActive
+    const nameless = starts && linked !== null && externalId === null && known === null
+      && ((await proves(db, caller.orgId, userName)) || (await isElsewhere(db, caller.orgId, linked)))
+    const replaced = nameless || (!wasActive && externalId !== known && (active || externalId !== null))
+    const localUserId = replaced ? null : linked
+    // For the audit log. An administrator has to be able to see why somebody's
+    // role and history are on another account.
+    const earlierAccountLeft = !linked || !replaced ? null
+      : nameless ? 'the entry never had an externalId'
+      : externalId === null ? 'the entry came back without its externalId'
+      : known === null ? 'the entry had no externalId before' : 'the entry came back with another externalId'
+    // The person before them was deactivated. If their account got back in some
+    // other way, it goes now. So do the terminals and assistants it signed in,
+    // which would work again if the account ever became a member again.
+    if (linked && replaced) {
+      await revokePerson(db, caller.orgId, { id, userId: linked, name: null }, now)
+      await revokeTokens(db, caller.orgId, linked, now)
+    }
+    const earlier = [...(before.earlier_accounts as string[])]
+    // Whoever else signs in here with the address this person is leaving is the
+    // same person. Afterwards the address can belong to somebody new, so they are
+    // noted by id until this person is deactivated.
+    if (wasActive && userName !== before.user_name) {
+      const same = await freeMembersAt(db, caller.orgId, before.user_name as string, { id, userId: linked })
+      earlier.push(...same.map((member) => member.id))
     }
 
-    const active = update.active ?? (before.active as boolean)
+    // The rule a create is held to, on the other way a userName arrives, so the
+    // account's address stays one a sign-in can be matched to.
+    if (userName !== before.user_name) requireAddress(userName)
+    if (localUserId && (userName !== before.user_name || starts)) {
+      await refuseTakenName(db, caller.orgId, userName, { id, userId: localUserId })
+    }
+
     const updated = await db.execute<Record<string, unknown>>(sql`
       UPDATE scim_resources SET
+        user_id = ${localUserId},
         user_name = ${userName},
-        external_id = ${update.externalId === undefined ? (before.external_id ?? null) : update.externalId},
+        external_id = ${externalId},
+        person_ref = ${starts ? externalId : (externalId ?? known)},
+        earlier_accounts = ${sql.param([...new Set(earlier)])}::uuid[],
         active = ${active},
         given_name = ${update.givenName === undefined ? (before.given_name ?? null) : update.givenName},
         family_name = ${update.familyName === undefined ? (before.family_name ?? null) : update.familyName},
         display_name = ${update.displayName === undefined ? (before.display_name ?? null) : update.displayName},
+        removal_refused_at = CASE WHEN ${update.active === true} THEN NULL ELSE removal_refused_at END,
         version = version + 1,
         updated_at = ${now.toISOString()}
       WHERE id = ${id}
       RETURNING ${USER_SELECT}`)
 
-    const localUserId = (before.user_id as string | null) ?? null
+    // COALESCE below rather than an overwrite: a PATCH that says nothing about
+    // the name must not blank one. The directory owns this profile, and owning it
+    // does not mean clearing every field it did not mention.
+    const profile = {
+      displayName: update.displayName ?? (before.display_name as string | null),
+      givenName: update.givenName ?? (before.given_name as string | null),
+      familyName: update.familyName ?? (before.family_name as string | null),
+    }
+    let account: 'changed' | 'kept' | 'new' | 'none' = 'none'
+    let address: 'changed' | 'kept' | undefined
+
     if (localUserId) {
-      // Reactivation grants the membership FIRST. The policy that lets a
-      // directory write a profile is only true while the membership exists, so
-      // updating the profile of somebody who is currently deprovisioned would
-      // match no rows and report success. Deactivation is the mirror image and
-      // is handled below, after the profile is written.
-      if (active && !(before.active as boolean)) {
+      if (starts) {
         // Reactivation adds a member, so it is an addition the seat limit is
         // about. A directory that deactivates somebody and reactivates them
         // after the seats filled up must be refused here, or the limit is one
         // PATCH away from meaning nothing.
-        await refuseWithoutASeat(db, caller.orgId, seats, (before.user_name as string | null) ?? id)
+        await refuseWithoutASeat(db, caller.orgId, seats, userName)
         await grantMembership(db, caller.orgId, localUserId, defaultRole, now)
       }
-      // COALESCE rather than an overwrite: a PATCH that says nothing about the
-      // name must not blank one. The directory owns this profile, and owning it
-      // does not mean clearing every field it did not mention.
-      const nextName = displayNameFor({
-        displayName: update.displayName ?? (before.display_name as string | null),
-        givenName: update.givenName ?? (before.given_name as string | null),
-        familyName: update.familyName ?? (before.family_name as string | null),
-      })
-      await db.execute(sql`
-        UPDATE users SET email = ${userName},
-                         name = COALESCE(${nextName}, name),
+      // The account may belong to more than this organization. Which one made it,
+      // and that it is nowhere else, is decided here and again by the policy on
+      // users in migration 0058; the two domains here and again by its trigger.
+      const written = await db.execute<{ email: string }>(sql`
+        UPDATE users SET email = CASE
+                           WHEN organization_proves_address(${caller.orgId}::uuid, email)
+                            AND organization_proves_address(${caller.orgId}::uuid, ${userName})
+                           THEN ${userName} ELSE email END,
+                         name = COALESCE(${displayNameFor(profile)}, name),
                          updated_at = ${now.toISOString()}
-        WHERE id = ${localUserId}`)
+        WHERE id = ${localUserId} AND identity_source <> 'github'
+          AND provisioned_by = ${caller.orgId}::uuid
+          AND NOT account_is_elsewhere(id, ${caller.orgId}::uuid)
+        RETURNING email`)
+      account = written[0] ? 'changed' : 'kept'
+      if (userName !== before.user_name) address = written[0]?.email === userName ? 'changed' : 'kept'
+    } else if (active) {
+      // An entry with no account: the person before them had it, or it was closed.
+      const userId = await upsertLocalUser(db, caller.orgId, userName, { ...profile, userName, externalId }, now)
+      await db.execute(sql`UPDATE scim_resources SET user_id = ${userId} WHERE id = ${id}`)
+      if (!(await isMember(db, caller.orgId, userId))) await refuseWithoutASeat(db, caller.orgId, seats, userName)
+      await grantMembership(db, caller.orgId, userId, defaultRole, now)
+      account = 'new'
+    }
 
-      // The deprovisioning path, and the reason it is a delete and not a flag.
-      // Last, so that the profile write above still had a membership to be
-      // permitted by.
-      //
-      // Revoked whenever the directory says inactive, NOT only on the
-      // active-to-inactive transition. Guarding on the transition made a repeat
-      // deactivation a silent no-op, and access can be regained BETWEEN two
-      // deactivations by any path that grants a membership. Microsoft Entra
-      // will not rescue us from that: once it has soft-deleted somebody it
-      // answers the next deprovision with `RedundantSoftDelete` and skips
-      // entirely, so the one call that would have cleaned up never arrives.
-      // Revoking unconditionally is idempotent and costs one statement.
-      if (!active) {
-        await revokeAccess(db, caller.orgId, localUserId, now)
-      }
+    // The deprovisioning path, and the reason it is a delete and not a flag.
+    //
+    // Revoked whenever the directory says inactive, NOT only on the
+    // active-to-inactive transition. Guarding on the transition made a repeat
+    // deactivation a silent no-op, and access can be regained BETWEEN two
+    // deactivations by any path that grants a membership. Microsoft Entra
+    // will not rescue us from that: once it has soft-deleted somebody it
+    // answers the next deprovision with `RedundantSoftDelete` and skips
+    // entirely, so the one call that would have cleaned up never arrives.
+    // Revoking unconditionally is idempotent and costs one statement.
+    //
+    // Also for an entry without an account: somebody can be here under its
+    // address all the same.
+    if (!active) {
+      await revokePerson(db, caller.orgId, {
+        id, userId: localUserId, sharedId: before.shared_user_id as string | null, earlier, name: userName,
+      }, now)
+      await db.execute(sql`UPDATE scim_resources SET removal_refused_at = NULL WHERE id = ${id}`)
     }
 
     await appendAudit(db, {
       orgId: caller.orgId,
       actorLabel: 'scim',
-      action: active === (before.active as boolean) ? 'scim.user.updated' : active ? 'scim.user.activated' : 'scim.user.deactivated',
+      action: active === wasActive ? 'scim.user.updated' : active ? 'scim.user.activated' : 'scim.user.deactivated',
       targetType: 'user',
       targetId: id,
       origin: 'scim',
-      detail: { userName, active },
+      // Whether the account behind the entry followed. It is kept when it is not
+      // this directory's to change, and the answer to the directory does not say so.
+      detail: { userName, active, account, ...(address ? { address } : {}), ...(earlierAccountLeft ? { earlierAccountLeft } : {}) },
       occurredAt: now,
     })
 
     return toUser(updated[0]!)
-  })
+  }))
 }
 
 /**
@@ -460,14 +522,21 @@ export async function deleteUser(
 ): Promise<void> {
   if (!isUuid(id)) throw new ScimError(404, 'No such user.')
 
-  await pool.withTenant({ orgId: caller.orgId }, async (db) => {
-    const rows = await db.execute<{ user_id: string | null; user_name: string }>(
-      sql`SELECT user_id, user_name FROM scim_resources WHERE id = ${id}`,
-    )
+  await recordingRefusal(pool, caller, id, now, () => pool.withTenant({ orgId: caller.orgId }, async (db) => {
+    await writeDirectory(db, caller.orgId)
+    const rows = await db.execute<{
+      user_id: string | null; shared_user_id: string | null; earlier_accounts: string[]; user_name: string
+    }>(sql`
+      SELECT user_id, shared_user_id, earlier_accounts, user_name FROM scim_resources WHERE id = ${id}`)
     const found = rows[0]
     if (!found) throw new ScimError(404, 'No such user.')
 
-    if (found.user_id) await revokeAccess(db, caller.orgId, found.user_id, now)
+    await revokePerson(db, caller.orgId, {
+      id, userId: found.user_id, sharedId: found.shared_user_id, earlier: found.earlier_accounts, name: found.user_name,
+    }, now)
+
+    // The next entry for this address can be somebody else's.
+    if (found.user_id) await revokeTokens(db, caller.orgId, found.user_id, now)
 
     // The membership goes and the account row stays. Environments, runs and
     // audit entries reference a user, and deleting the row would either cascade
@@ -486,12 +555,109 @@ export async function deleteUser(
       detail: { userName: found.user_name },
       occurredAt: now,
     })
-  })
+  }))
+}
+
+/**
+ * Says that a removal was refused, where the company will see it.
+ *
+ * The refusal undoes the whole request, so what is written about it is written
+ * afterwards. A provider retries for days: the audit log gets the first refusal
+ * and the Members page shows it until it is settled.
+ */
+async function recordingRefusal<T>(
+  pool: Pool,
+  caller: Caller,
+  id: string,
+  now: Date,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run()
+  } catch (err) {
+    if (!(err instanceof OnlyOwner)) throw err
+    await pool.withTenant({ orgId: caller.orgId }, async (db) => {
+      const first = await db.execute<{ user_name: string }>(sql`
+        UPDATE scim_resources SET removal_refused_at = ${now.toISOString()}
+        WHERE id = ${id} AND removal_refused_at IS NULL RETURNING user_name`)
+      if (!first[0]) return
+      await appendAudit(db, {
+        orgId: caller.orgId,
+        actorLabel: 'scim',
+        action: 'scim.user.removal_refused',
+        targetType: 'user',
+        targetId: id,
+        origin: 'scim',
+        detail: { userName: first[0].user_name, reason: 'only owner' },
+        occurredAt: now,
+      })
+    })
+    throw err
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Access
 // ---------------------------------------------------------------------------
+
+/** One write to an organization's directory at a time. Two creates for one
+ *  address would otherwise each find nobody and make two accounts. */
+async function writeDirectory(db: Db, orgId: string): Promise<void> {
+  await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`directory:${orgId}`}))`)
+}
+
+/** Whether this organization has verified the domain of an address. */
+async function proves(db: Db, orgId: string, address: string): Promise<boolean> {
+  const rows = await db.execute<{ yes: boolean }>(
+    sql`SELECT organization_proves_address(${orgId}::uuid, ${address}) AS yes`)
+  return rows[0]?.yes === true
+}
+
+/** Whether an account is also in another organization or its directory. */
+async function isElsewhere(db: Db, orgId: string, userId: string): Promise<boolean> {
+  const rows = await db.execute<{ yes: boolean }>(
+    sql`SELECT account_is_elsewhere(${userId}::uuid, ${orgId}::uuid) AS yes`)
+  return rows[0]?.yes === true
+}
+
+async function isMember(db: Db, orgId: string, userId: string): Promise<boolean> {
+  const rows = await db.execute(sql`
+    SELECT 1 FROM members WHERE org_id = ${orgId} AND user_id = ${userId}`)
+  return rows.length > 0
+}
+
+/**
+ * The members signing in with an address that no entry points at, oldest first.
+ *
+ * An account that an entry points at is that person's, whatever its address says:
+ * it keeps the old one after a rename it could not follow. The same goes for an
+ * account noted on another entry. `known` is false for an account the directory
+ * has never stood for, and `ref` is the identifier it had when it did.
+ */
+async function freeMembersAt(db: Db, orgId: string, address: string, self: { id: string | null; userId: string | null }) {
+  const rows = await db.execute<{ id: string; known: boolean; ref: string | null }>(sql`
+    SELECT u.id, a.user_id IS NOT NULL AS known, a.person_ref AS ref
+    FROM members m JOIN users u ON u.id = m.user_id
+    LEFT JOIN scim_accounts a ON a.org_id = m.org_id AND a.user_id = m.user_id
+    WHERE m.org_id = ${orgId} AND u.email = ${address} AND u.id IS DISTINCT FROM ${self.userId}::uuid
+      AND NOT EXISTS (SELECT 1 FROM scim_resources r WHERE r.org_id = ${orgId}
+                      AND (r.user_id = u.id
+                           OR (r.id IS DISTINCT FROM ${self.id}::uuid AND u.id = ANY(r.earlier_accounts))))
+    ORDER BY u.created_at, u.id`)
+  return [...rows]
+}
+
+/** Refuses a userName that a member signs in with whom the directory has not named
+ *  yet. Two entries with one userName are refused by the key on the table. */
+async function refuseTakenName(
+  db: Db, orgId: string, userName: string, self: { id: string; userId: string },
+): Promise<void> {
+  // 409 and the exact scimType, because that is what tells a provider to
+  // reconcile with the existing resource rather than retry forever.
+  if ((await freeMembersAt(db, orgId, userName, self)).some((member) => !member.known)) {
+    throw new ScimError(409, `A user with userName ${userName} already exists.`, 'uniqueness')
+  }
+}
 
 async function upsertLocalUser(
   db: Db,
@@ -500,27 +666,23 @@ async function upsertLocalUser(
   input: UserInput,
   now: Date,
 ): Promise<string> {
-  const name =
-    input.displayName ?? [input.givenName, input.familyName].filter(Boolean).join(' ') ?? null
-
-  // Somebody already in this organization under that address is the same
-  // person. Matched inside the tenant only: an assertion or a provisioning
+  // Somebody already in this organization under that address is the same person,
+  // unless the directory has stood for the account before: then its identifier
+  // has to say so. Matched inside the tenant only: an assertion or a provisioning
   // call is not evidence about an account in another organization, and merging
   // on it would be an account takeover.
-  const existing = await db.execute<{ id: string }>(sql`
-    SELECT u.id FROM users u JOIN members m ON m.user_id = u.id
-    WHERE m.org_id = ${orgId} AND lower(u.email) = ${userName}`)
-  if (existing[0]) return existing[0].id
+  const ref = input.externalId ?? null
+  const existing = (await freeMembersAt(db, orgId, userName, { id: null, userId: null }))
+    .find((member) => !member.known || (ref !== null && member.ref === ref))
+  if (existing) return existing.id
 
   // Somebody this organization previously deprovisioned is ADOPTED rather than
   // duplicated. The lookup above joins through members, so a person whose
   // membership was deleted matches nothing, and creating a fresh row for them
-  // splits one human across two accounts. Measured against a real Entra tenant
-  // in the other direction: it is what let an offboard report success and
-  // revoke nothing. Migration 0014 carries the reasoning and the safety
-  // argument for the SECURITY DEFINER lookup.
+  // splits one human across two accounts. Only when the identifier shows that it
+  // is the same person. Migration 0058 says which accounts qualify.
   const orphan = await db.execute<{ id: string | null }>(
-    sql`SELECT adoptable_directory_user(${userName}) AS id`,
+    sql`SELECT adoptable_directory_user(${userName}, ${ref}) AS id`,
   )
   const adopted = orphan[0]?.id ?? null
   if (adopted) return adopted
@@ -539,7 +701,7 @@ async function upsertLocalUser(
   // not come from GitHub and there is no id to invent.
   await db.execute(sql`
     INSERT INTO users (id, email, name, identity_source, created_at, updated_at)
-    VALUES (${id}, ${userName}, ${name || null}, 'scim', ${now.toISOString()}, ${now.toISOString()})`)
+    VALUES (${id}, ${userName}, ${displayNameFor(input)}, 'scim', ${now.toISOString()}, ${now.toISOString()})`)
   return id
 }
 
@@ -603,6 +765,58 @@ async function grantMembership(
 }
 
 /**
+ * Takes access away from everybody one entry stands for.
+ *
+ * That is the account it points at, the accounts noted on it, and any other
+ * member signing in with its address. The first and the last differ after a
+ * rename the account could not follow, or when somebody also signed in with
+ * GitHub, and removing one of them would answer the directory with a success
+ * while the person is still here.
+ *
+ * An account another entry has, or has noted, is that entry's to remove. If this
+ * entry once shared it, nobody can say whose it is, so the directory gets an
+ * error for as long as the account is still a member.
+ */
+async function revokePerson(
+  db: Db,
+  orgId: string,
+  entry: { id: string; userId: string | null; name: string | null; sharedId?: string | null; earlier?: string[] },
+  now: Date,
+): Promise<void> {
+  const { id, userId, name, sharedId = null, earlier = [] } = entry
+  const [shared] = await db.execute<{ user_name: string }>(sql`
+    SELECT r.user_name FROM scim_resources r JOIN members m ON m.user_id = r.user_id AND m.org_id = r.org_id
+    WHERE r.org_id = ${orgId} AND r.user_id = ${sharedId}::uuid AND r.user_id IS DISTINCT FROM ${userId}::uuid`)
+  if (shared) {
+    throw new ScimError(403, `This entry shared an account with ${shared.user_name}, which still has access. ` +
+      `Deactivate ${shared.user_name} first, then this one. After that you can activate ${shared.user_name} again. ` +
+      `If ${shared.user_name} has no externalId, send one before you deactivate it, so that it keeps its account.`)
+  }
+  const others = await db.execute<{ id: string }>(sql`
+    SELECT u.id FROM members m JOIN users u ON u.id = m.user_id
+    WHERE m.org_id = ${orgId} AND u.id IS DISTINCT FROM ${userId}::uuid
+      AND (u.email = ${name} OR u.id = ${sharedId}::uuid OR u.id = ANY(${sql.param(earlier)}::uuid[]))
+      AND NOT EXISTS (SELECT 1 FROM scim_resources r WHERE r.org_id = ${orgId}
+                      AND (r.user_id = u.id OR (r.id <> ${id} AND u.id = ANY(r.earlier_accounts))))`)
+  // Noted for one moment, also on an entry that is about to be deleted: that is
+  // what records them as accounts this directory has stood for, so that their
+  // address does not open them for the next person who has it.
+  await db.execute(sql`
+    UPDATE scim_resources SET earlier_accounts = earlier_accounts || ${sql.param(others.map((o) => o.id))}::uuid[]
+    WHERE id = ${id}`)
+  for (const one of [...(userId ? [userId] : []), ...others.map((o) => o.id)]) {
+    await revokeAccess(db, orgId, one, now)
+  }
+  await db.execute(sql`UPDATE scim_resources SET earlier_accounts = '{}' WHERE id = ${id}`)
+}
+
+class OnlyOwner extends ScimError {
+  constructor() {
+    super(403, 'This is the only owner of the organization. Make somebody else an owner first, then remove them.')
+  }
+}
+
+/**
  * Takes access away, now.
  *
  * The membership is deleted rather than flagged, and the sessions go with it in
@@ -611,10 +825,25 @@ async function grantMembership(
  * five, which is the thing a customer buys SCIM to prevent.
  */
 async function revokeAccess(db: Db, orgId: string, userId: string, now: Date): Promise<void> {
+  // The rule the Members page has: somebody has to be left who can manage
+  // members and billing. Locked, so that two removals at once see each other.
+  const owners = await db.execute<{ user_id: string }>(sql`
+    SELECT user_id FROM members WHERE org_id = ${orgId} AND role = 'owner'
+    ORDER BY user_id FOR UPDATE`)
+  if (owners.length === 1 && owners[0]!.user_id === userId) {
+    throw new OnlyOwner()
+  }
   await db.execute(sql`DELETE FROM members WHERE org_id = ${orgId} AND user_id = ${userId}`)
   await db.execute(sql`
     UPDATE sessions SET revoked_at = ${now.toISOString()}
     WHERE user_id = ${userId} AND org_id = ${orgId} AND revoked_at IS NULL`)
+}
+
+/** Ends the terminals and assistants an account signed in to this organization. */
+async function revokeTokens(db: Db, orgId: string, userId: string, now: Date): Promise<void> {
+  await db.execute(sql`
+    UPDATE engine_tokens SET revoked_at = ${now.toISOString()}
+    WHERE org_id = ${orgId} AND user_id = ${userId} AND revoked_at IS NULL`)
 }
 
 /** Points every waiting group membership at a user who has now appeared. */

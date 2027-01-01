@@ -66,6 +66,7 @@ import {
   available,
   callProcedure,
   dropOrg,
+  seedOrg,
   signInAs,
   startApi,
   type ApiHarness,
@@ -108,6 +109,8 @@ interface IdentityClaims {
   expiresInSeconds?: number
   key?: KeyObject
   algorithm?: string
+  event?: string
+  ref?: string
 }
 
 function identityToken(claims: IdentityClaims, now: Date): string {
@@ -119,11 +122,12 @@ function identityToken(claims: IdentityClaims, now: Date): string {
     iat: seconds - 10,
     exp: seconds + (claims.expiresInSeconds ?? 600),
     repository: claims.repository,
+    repository_id: '7007',
     repository_owner: claims.repository.split('/')[0],
     run_id: String(claims.runId),
     run_attempt: String(claims.runAttempt ?? 1),
-    ref: 'refs/pull/1/merge',
-    event_name: 'pull_request',
+    ref: claims.ref ?? 'refs/pull/1/merge',
+    event_name: claims.event ?? 'pull_request',
     job_workflow_ref: `${claims.repository}/.github/workflows/antifailure.yml@refs/heads/main`,
     sha: 'e'.repeat(40),
   }
@@ -437,7 +441,7 @@ describe(
       // The Details link has to open something the runs page can select on.
       // It carried only the commit, which that page never reads, so every
       // click from GitHub landed on the generic list.
-      assert.equal(checkFor(head)?.detailsUrl, `http://app.test/runs?pr=11&commit=${head}`)
+      assert.equal(checkFor(head)?.detailsUrl, `http://app.test/runs?pr=11&commit=${head}&repository=${encodeURIComponent(repository)}`)
       assert.ok(commentFor(11), 'a pull request with a queued check has no comment')
       assert.match(commentFor(11)!.body, new RegExp(`sha=${head}`))
 
@@ -540,6 +544,26 @@ describe(
       assert.equal((await generation(head))?.state, 'passed')
     })
 
+    it('the saved verdict includes the data rule without its evidence', async () => {
+      const head = sha('record-facts')
+      await deliver('pull_request', pullRequestPayload('opened', 871, head))
+      await deliver('workflow_run', workflowRunPayload('in_progress', head, 50871))
+      const token = await callbackFor(head, 50871)
+      const res = await h.fetch('/v1/pr/report', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ head_sha: head, report: {
+          Invariants: [{ Name: 'Balance', Held: false, Columns: ['private-column'], Rows: [['private-row']] }],
+          conclusion: { answer: 'not_ready' },
+        } }),
+      })
+      assert.equal(res.status, 200)
+      const verdict = (await generation(head))?.verdict as { facts: { answer: string; broke: unknown[] } }
+      assert.equal(verdict.facts.answer, 'not_ready')
+      assert.deepEqual(verdict.facts.broke, [{ title: 'Balance', rule: 'invariant', level: 'fail', count: 1 }])
+      assert.doesNotMatch(JSON.stringify(verdict), /private-row|private-column/)
+    })
+
     // The report the console shows a person is this one, read back whole. The
     // callback stores it and nothing else does, so a run detail that only read
     // the runs and verdicts tables would show a pull request that reported
@@ -584,6 +608,40 @@ describe(
         await callProcedure(h, member, 'runs.report', 'query', { pr: 99999 }),
       )
       assert.equal(none, null)
+
+      // Another repository of the same organization can have a pull request 78 too.
+      const twin = `${org.slug}/twin`
+      const [other] = await h.admin<{ id: string }[]>`
+        INSERT INTO repositories (org_id, full_name) VALUES (${org.orgId}, ${twin}) RETURNING id`
+      const twinHead = sha('report-twin')
+      const [pull] = await h.admin<{ id: string }[]>`
+        INSERT INTO pull_requests (org_id, repository_id, number, head_sha, head_ref, base_ref, head_repository)
+        VALUES (${org.orgId}, ${other!.id}, 78, ${twinHead}, 'twin', 'main', ${twin}) RETURNING id`
+      await h.admin`
+        INSERT INTO pr_generations (org_id, pull_request_id, head_sha, state, queued_at, deadline_at)
+        VALUES (${org.orgId}, ${pull!.id}, ${twinHead}, 'passed', now() + interval '1 day', now())`
+      try {
+        const refused = await callProcedure(h, member, 'runs.report', 'query', { pr: 78 })
+        assert.equal(refused.status, 400)
+        assert.match(JSON.stringify(refused.body), /Name the repository/)
+        for (const [name, expected] of [[repository, head], [twin.toUpperCase(), twinHead]] as const) {
+          const named = await callProcedure(h, member, 'runs.report', 'query', { pr: 78, repository: name })
+          assert.equal(unwrap<{ headSha: string }>(named).headSha, expected)
+        }
+
+        // Another organization gets nothing, whatever it names.
+        const stranger = await seedOrg(h.admin, 'test-stranger')
+        try {
+          const outside = await signInAs(h, stranger, 'owner')
+          for (const input of [{ pr: 78 }, { pr: 78, repository }, { pr: 78, commit: head, repository }]) {
+            assert.equal(unwrap(await callProcedure(h, outside, 'runs.report', 'query', input)), null)
+          }
+        } finally {
+          await dropOrg(h.admin, stranger.orgId)
+        }
+      } finally {
+        await h.admin`DELETE FROM repositories WHERE id = ${other!.id}`
+      }
     })
 
     // Without a stored report the check stays unfinished on the pull request, and
@@ -650,7 +708,7 @@ describe(
         assert.equal(check?.conclusion, accepted ? 'success' : 'action_required')
         assert.equal(
           check?.output?.title,
-          accepted ? 'Passed, with something your policy accepts' : 'Blocked before anything could be checked',
+          accepted ? 'Passed, with something your policy accepts' : 'Nothing failed, but some checks have no answer',
         )
         assert.equal((check?.output?.summary ?? '').includes('1 not checked, accepted by policy.'), accepted)
       })
@@ -663,7 +721,7 @@ describe(
 
     for (const [name, verdicts, heading, title] of [
       ['workflow that comes and goes', ['pass', 'flaky'], 'Ready to merge', 'One workflow comes and goes'],
-      ['comment that could not tell', ['pass'], 'Could not tell if this is ready to merge', 'Nothing was verified'],
+      ['comment that could not tell', ['pass'], 'Could not tell if this is ready to merge', 'Nothing failed, but some checks have no answer'],
     ] as const) {
       it(`a ${name} is held on GitHub`, async () => {
         const head = sha(name)
@@ -734,12 +792,14 @@ describe(
     // -----------------------------------------------------------------------
 
     /** The credential the engine would hold, through the endpoint it calls. */
-    async function engineTokenFor(runId: number): Promise<Response> {
+    async function engineTokenFor(
+      runId: number, started: { event?: string; ref?: string } = {},
+    ): Promise<Response> {
       return h.fetch('/v1/engine/token', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          authorization: `Bearer ${identityToken({ repository, runId }, h.clock.now())}`,
+          authorization: `Bearer ${identityToken({ repository, runId, ...started }, h.clock.now())}`,
         },
         body: '{}',
       })
@@ -779,6 +839,36 @@ describe(
         SELECT id FROM events
         WHERE idempotency_key = ${'ev-minted-1'} AND org_id = ${org.orgId}`
       assert.ok(row, 'the event never reached the database')
+    })
+
+    it('a run says that it is of its branch only when GitHub signed that it is', async () => {
+      const signed = 'e'.repeat(40)
+      const push = { event: 'push', ref: 'refs/heads/main' }
+      for (const [n, [started, ofBranch, checkedOut]] of ([
+        [push, 'main', signed],
+        [{ event: 'pull_request', ref: 'refs/pull/7/merge' }, null, signed],
+        // Started for main, and it checked something else or does not say what.
+        [push, null, 'f'.repeat(40)],
+        [push, null, undefined],
+      ] as const).entries()) {
+        const res = await engineTokenFor(6010 + n, started)
+        const { token } = (await res.json()) as { token: string }
+        const envId = `env-of-branch-${n}`
+        const sent = await h.fetch('/v1/events', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            events: [{
+              id: envId, type: 'run.started', envId, sequence: 1, occurredAt: h.clock.now().toISOString(),
+              payload: { repository, branch: 'main', run_id: 'run_1', kind: 'workflows', checked_out: checkedOut },
+            }],
+          }),
+        })
+        assert.equal(sent.status, 202)
+        const [run] = await h.admin<{ of_branch: string | null }[]>`
+          SELECT r.of_branch FROM runs r JOIN environments e ON e.id = r.environment_id WHERE e.env_id = ${envId}`
+        assert.equal(run?.of_branch, ofBranch, `${started.event} ${checkedOut}`)
+      }
     })
 
     it('the credential expires, and the column that says so is enforced', async () => {

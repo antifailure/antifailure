@@ -34,7 +34,9 @@ func runWithVisited(base string, visited ...string) *report.Run {
 // nothing".
 func TestObservedRoutes_NilWhenNoExplorationSource(t *testing.T) {
 	require.Nil(t, observedRoutes(nil), "no run is no source")
-	require.Nil(t, observedRoutes(&report.Run{}), "no exploration is no source")
+	require.Nil(t, observedRoutes(&report.Run{}), "no exploration and no workflow is no source")
+	require.Nil(t, observedRoutes(&report.Run{Workflows: []report.Workflow{{Name: "sign-up", Verdict: report.VerdictBlocked}}}),
+		"a workflow that reached nothing is no source either")
 	require.Nil(t,
 		observedRoutes(&report.Run{Exploration: &report.Exploration{Unavailable: "the runner could not explore"}}),
 		"an exploration that could not complete is not a source that found nothing")
@@ -367,4 +369,34 @@ func TestObservedRoutes_AbsoluteInputReducedKeepsItsRoute(t *testing.T) {
 	require.Equal(t, want, got, "the route read from %q changed once it was reduced", raw)
 	require.Len(t, got, 1)
 	require.Equal(t, "/api/orders/{id}", got[0].Path)
+}
+
+// Most projects declare workflows and no exploration. The probe was handed nothing
+// for them, so every change of their code ended as "could not tell".
+func TestObservedRoutes_ReadsWhatTheWorkflowsReached(t *testing.T) {
+	workflows := []report.Workflow{
+		{Name: "blocked", Verdict: report.VerdictBlocked},
+		{Name: "search", Verdict: report.VerdictPass, Visited: []string{"http://twin/", "http://twin/orders?q=chair"},
+			Requests: []explore.Request{{Method: "POST", Path: "/api/orders/123?dry=1"}}},
+	}
+	want := []security.Route{
+		{Method: "GET", Path: "/orders", Params: []string{"q"}},
+		{Method: "POST", Path: "/api/orders/{id}", Params: []string{"dry"}},
+	}
+	require.Equal(t, want, observedRoutes(&report.Run{Workflows: workflows}), "no exploration is declared")
+	require.Equal(t, want, observedRoutes(&report.Run{Workflows: workflows,
+		Exploration: &report.Exploration{Unavailable: "the runner could not explore"}}), "the exploration never completed")
+
+	both := observedRoutes(&report.Run{Workflows: workflows, Exploration: &report.Exploration{Results: []explore.Exploration{
+		{Visited: []string{"http://twin/orders?page=2", "http://twin/help?topic=refunds"}},
+	}}})
+	require.Equal(t, []security.Route{
+		{Method: "GET", Path: "/help", Params: []string{"topic"}},
+		{Method: "GET", Path: "/orders", Params: []string{"page", "q"}},
+		want[1],
+	}, both, "an address that both reached is one route with the parameters of both")
+
+	quiet := observedRoutes(&report.Run{Workflows: []report.Workflow{{Name: "home", Visited: []string{"http://twin/"}}}})
+	require.NotNil(t, quiet, "the application was reached, so this is a quiet pass and not a check that could not run")
+	require.Empty(t, quiet)
 }

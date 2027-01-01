@@ -33,10 +33,11 @@
 
 import type { Context } from 'hono'
 import type { EndpointLimit } from './limits.ts'
+import { PERMISSIONS, type Permission, type Role } from './permissions.ts'
 
 export type ExtensionMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
-export interface ExtensionRoute {
+interface RouteShape {
   method: ExtensionMethod
   /**
    * The path pattern, in the router's own syntax: `:name` matches one segment.
@@ -48,8 +49,39 @@ export interface ExtensionRoute {
   path: string
   /** What bounds it. Required; see the note above about why. */
   limit: EndpointLimit
+}
+
+/** The signed-in person the server has already checked for a member route. */
+export interface RouteCaller {
+  sessionId: string
+  userId: string
+  label: string
+  orgId: string
+  role: Role
+  plan: string | null
+}
+
+/**
+ * A route for somebody signed in to an organization. The server checks the
+ * session, the permission and the hosted plan before the handler runs, so a
+ * handler can only be reached by a caller all three let through.
+ */
+export interface MemberRoute extends RouteShape {
+  permission: Permission
+  handler: (c: Context, caller: RouteCaller) => Response | Promise<Response>
+}
+
+/**
+ * A route that has its own idea of who the caller is, such as an identity
+ * provider's assertion or a provisioning token. Null is written out on each
+ * one, so that skipping the checks above is a choice somebody can see.
+ */
+export interface OwnCallerRoute extends RouteShape {
+  permission: null
   handler: (c: Context) => Response | Promise<Response>
 }
+
+export type ExtensionRoute = MemberRoute | OwnCallerRoute
 
 export interface Extension {
   /** Named so that a refusal can say which extension caused it. */
@@ -119,6 +151,13 @@ export function registerExtension(extension: Extension): void {
       )
     }
 
+    if (route.permission !== null && !PERMISSIONS.includes(route.permission)) {
+      throw new ExtensionRefused(
+        `${where} names no permission. Name the one a member needs, or null when the route ` +
+          `identifies its caller itself.`,
+      )
+    }
+
     const signature = `${route.method} ${route.path}`
     if (taken.has(signature)) {
       throw new ExtensionRefused(`${where} is already served by another extension.`)
@@ -170,7 +209,7 @@ export function clearExtensions(): void {
 
 export interface SignInAttempt {
   userId: string
-  /** The organization the sign-in would land in, when there is exactly one. */
+  /** The sole organization at sign-in or the one the person chose. */
   orgId: string | null
   /** How they authenticated. Both sign-ins this server completes itself ask
    *  the policy and name themselves here. A link sent by email is a second way
@@ -213,7 +252,10 @@ export function hasSignInPolicy(): boolean {
  * which tenant a session lands in rather than what it may do. Row-level
  * security still applies to every statement that session makes.
  */
-export async function decideSignIn(attempt: SignInAttempt): Promise<SignInDecision> {
+export async function decideSignIn(
+  attempt: SignInAttempt,
+  purpose: 'sign-in' | 'switch' = 'sign-in',
+): Promise<SignInDecision> {
   if (!signInPolicy) return { orgId: attempt.orgId }
   try {
     const decision = await signInPolicy(attempt)
@@ -221,7 +263,9 @@ export async function decideSignIn(attempt: SignInAttempt): Promise<SignInDecisi
       orgId: decision.orgId,
       note: decision.note && /^[A-Za-z0-9_-]{1,64}$/.test(decision.note) ? decision.note : null,
     }
-  } catch {
+  } catch (error) {
+    // A switch can leave the current session where it is.
+    if (purpose === 'switch') throw error
     return { orgId: attempt.orgId }
   }
 }

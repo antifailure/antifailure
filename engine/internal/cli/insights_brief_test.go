@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
@@ -87,4 +88,74 @@ func TestWrapWords(t *testing.T) {
 		require.LessOrEqual(t, cells(line), 24, "%q", line)
 	}
 	require.Equal(t, []string{"one"}, wrapWords("one", 2), "a word longer than the width is kept whole")
+}
+
+func TestLastRewrite(t *testing.T) {
+	var buf bytes.Buffer
+	o := NewOutput(&buf, &buf)
+	o.Width = 110
+	full := briefFixture()
+	full.Rehearsal.Failed = true
+	got := briefInsights(o, full)
+	require.Contains(t, got, "rewrote orders (6.0M rows)")
+	require.Contains(t, got, "27.8s")
+	require.Contains(t, got, "1 migration rehearsed in 27.9s")
+}
+
+func TestSeparateBrief(t *testing.T) {
+	var buf bytes.Buffer
+	full := insights.Full{Rehearsal: &insights.Rehearsal{Tool: insights.ToolRails, Statements: []insights.StatementTiming{{SQL: "CREATE TABLE settings (token text DEFAULT 'private-value')", MS: 5}}}}
+	full.Skipped = []insights.SkippedMigration{{Path: "billing/migrations/001.sql", Reason: insights.UncheckedFile}}
+	got := briefInsights(NewOutput(&buf, &buf), full)
+	require.NotContains(t, got, "private-value")
+	require.Contains(t, got, "billing/migrations/001.sql")
+	full.Rehearsal = nil
+	require.Contains(t, briefInsights(NewOutput(&buf, &buf), full), "billing/migrations/001.sql")
+}
+
+// A command such as rails db:migrate does not say how many files it had. What
+// it was slow at before it failed is still known, and it is often the reason.
+func TestInsights_AFailureShowsItsSlowStatementWithoutAFileCount(t *testing.T) {
+	full := insights.Full{Rehearsal: &insights.Rehearsal{Failed: true, External: true, Error: "it stopped",
+		Statements: []insights.StatementTiming{{SQL: "ALTER TABLE orders ADD slow_part int", MS: 900}}}}
+	for name, got := range map[string]string{"short": briefInsights(NewOutput(io.Discard, io.Discard), full), "long": full.Explain()} {
+		require.Contains(t, got, "ALTER TABLE orders ADD slow_part int", name)
+		require.Contains(t, got, "The number of pending files was unknown.", name)
+		require.NotContains(t, got, "0 migration", name)
+		require.NotContains(t, got, "0 pending", name)
+	}
+	full.Rehearsal.Failed = false
+	require.NotContains(t, briefInsights(NewOutput(io.Discard, io.Discard), full), "slow_part")
+	require.NotContains(t, full.Explain(), "slow_part")
+}
+
+func TestInsightsBrief_WithoutAdviceThereIsNoLineForIt(t *testing.T) {
+	t.Parallel()
+	full := briefFixture()
+	require.Contains(t, briefInsights(&Output{}, full), "  fix  ")
+	for i := range full.Rehearsal.Lint {
+		full.Rehearsal.Lint[i].Fix = ""
+	}
+	require.NotContains(t, briefInsights(&Output{}, full), "  fix  ")
+}
+
+func TestGoMigrationSummary(t *testing.T) {
+	full := insights.Full{
+		Rehearsal: &insights.Rehearsal{External: true, Tool: insights.ToolCommand, TotalMS: 250},
+		Missing:   []string{insights.NoMigrationFiles},
+	}
+	for _, text := range []string{briefInsights(NewOutput(io.Discard, io.Discard), full), full.Explain()} {
+		require.Contains(t, text, "migration command ran")
+		require.Contains(t, text, "SQL migration files")
+		require.NotContains(t, text, "could not be measured")
+		require.NotContains(t, text, "Not measured")
+		require.NotContains(t, text, "nothing pending")
+	}
+	line, err := insightsSummary(full)
+	require.NoError(t, err)
+	require.Empty(t, line)
+	full = insights.Full{Blocked: []string{"The migration checks did not run."}}
+	require.Contains(t, briefInsights(NewOutput(io.Discard, io.Discard), full), "did not run")
+	_, err = insightsSummary(full)
+	require.Error(t, err)
 }

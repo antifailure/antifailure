@@ -76,7 +76,7 @@ func migrationOwnerFixture(t *testing.T) string {
 // default with "pass --non-interactive".
 func TestMigrationOwner_UnattendedRunRefusesToGuess(t *testing.T) {
 	dir := migrationOwnerFixture(t)
-	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	got := runCLI(t, dir, nil, "init", "--non-interactive", "--answer", "migration."+filepath.Base(dir)+".service=")
 	require.NotZero(t, got.code)
 	require.Contains(t, got.stderr, "AF-DET-004")
 	require.Contains(t, got.stderr, "--answer migration."+filepath.Base(dir)+".service=")
@@ -177,7 +177,7 @@ func TestMigrationOwner_NonSupabaseMigrationStillAsks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	got := runCLI(t, dir, nil, "init", "--non-interactive", "--answer", "migration."+filepath.Base(dir)+".service=")
 	require.NotZero(t, got.code)
 	require.Contains(t, got.stderr, "AF-DET-004")
 	require.NotContains(t, got.stderr, "publish", "the cron is not offered as an owner")

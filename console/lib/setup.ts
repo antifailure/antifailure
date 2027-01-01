@@ -46,8 +46,18 @@ export function describeSetup(row: RepositorySetup): SetupLine {
         href: row.pull_request_url,
         detail: "Merge it and every pull request gets a check.",
       };
+    case "closed":
+      return {
+        label:
+          row.pull_request_number === null
+            ? "Pull request closed"
+            : `Pull request #${row.pull_request_number} closed`,
+        tone: "warn",
+        href: row.pull_request_url,
+        detail: "It was closed without a merge. Reopen and merge it to start the checks.",
+      };
     case "present":
-      return { label: "Workflow present", tone: "pass", href: null, detail: null };
+      return { label: "Set up", tone: "pass", href: null, detail: null };
     case "needs_permission":
       return {
         label: "Needs Contents: write on the App installation",
@@ -79,6 +89,17 @@ export function describeSetup(row: RepositorySetup): SetupLine {
  * the repository is connected and unchecked, which is the gap the card exists
  * to make visible.
  */
+/** The setup pull request that waits for a person to merge it, where there is one. */
+export function toMerge(rows: readonly RepositorySetup[], repository?: string): { number: number; url: string } | null {
+  for (const row of rows) {
+    if (row.state !== "opened" || row.pull_request_number === null || !row.pull_request_url) continue;
+    if (repository === undefined || row.repository === repository) {
+      return { number: row.pull_request_number, url: row.pull_request_url };
+    }
+  }
+  return null;
+}
+
 export function stillConnecting(rows: readonly RepositorySetup[]): boolean {
   return rows.some((row) => row.state !== "present");
 }

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
@@ -63,6 +65,8 @@ type Runtime struct {
 	readyTimeout time.Duration
 	// ttl is how long an environment this runtime creates may live.
 	ttl time.Duration
+	// owner is the checkout this runtime works for.
+	owner *dockerutil.Owner
 	// portsMu guards the map of published ports one Up shares among the
 	// services it starts at the same time. See publicPort.
 	portsMu sync.Mutex
@@ -89,6 +93,10 @@ type Options struct {
 	// what a caller inventorying a machine gets: nothing it creates has a
 	// lifetime, because it creates nothing.
 	TTL time.Duration
+	// Owner is the checkout this runtime works for. It is written on every
+	// resource, and nothing of another checkout is removed or used. Nil is for a
+	// caller that works on the whole machine.
+	Owner *dockerutil.Owner
 }
 
 // PublishedPortOffset separates the runtime's published ports from the database
@@ -136,9 +144,10 @@ func New(opts Options) (*Runtime, error) {
 	}
 	return &Runtime{
 		cli: cli, clock: opts.Clock, redactor: opts.Redactor, getenv: opts.Getenv,
-		ports:        dockerutil.NewPortAllocator(opts.PortFrom),
+		ports:        dockerutil.NewPortAllocator(opts.PortFrom, cli.ContainerList),
 		readyTimeout: opts.ReadyTimeout,
 		ttl:          opts.TTL,
+		owner:        opts.Owner,
 	}, nil
 }
 
@@ -155,10 +164,13 @@ func New(opts Options) (*Runtime, error) {
 // environment's lifetime may destroy.
 func (r *Runtime) managed(kind, envID string) map[string]string {
 	now := r.clock.Now()
-	if envID == "" || r.ttl <= 0 {
+	if envID == "" {
 		return dockerutil.Managed(kind, envID, now)
 	}
-	return dockerutil.ManagedUntil(kind, envID, now, now.Add(r.ttl))
+	if r.ttl <= 0 {
+		return r.owner.Mark(dockerutil.Managed(kind, envID, now))
+	}
+	return r.owner.Mark(dockerutil.ManagedUntil(kind, envID, now, now.Add(r.ttl)))
 }
 
 // Name identifies the runtime.
@@ -221,6 +233,25 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	if err := r.checkCapacity(ctx, spec); err != nil {
 		return provider.Env{}, err
 	}
+	// The daemon does not fetch an image when it creates a container. What a
+	// build made is here already. A ready made one, a mail catcher for example,
+	// has to be downloaded on a computer that has never run it.
+	spec.Services = slices.Clone(spec.Services)
+	for i, s := range spec.Services {
+		if s.SkipReason != "" {
+			continue
+		}
+		if err := r.ensureImageByRef(ctx, s.Image, s.Name, progress); err != nil {
+			if s.Optional && ctx.Err() == nil {
+				spec.Services[i].SkipReason = "could not get image " + s.Image
+				if cause := errors.Unwrap(err); cause != nil {
+					spec.Services[i].SkipReason += ": " + cause.Error()
+				}
+				continue
+			}
+			return provider.Env{}, err
+		}
+	}
 
 	nets, err := r.ensureNetworks(ctx, spec.EnvID, journal)
 	if err != nil {
@@ -278,60 +309,101 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	// case this closes, and seeding after it had started would be seeding
 	// after it had already failed.
 	r.seedCloudResources(ctx, spec, nets, journal, progress)
-	// Reserved before anything starts, because a service has to be told its
-	// own public address before it runs, and the ingress that publishes it is
-	// created after the service it forwards to.
-	if spec.PublicPorts == nil {
-		spec.PublicPorts = map[string]int{}
-	}
-	for _, s := range order {
-		if s.Kind != "web" || s.Port <= 0 {
-			continue
-		}
-		if _, taken := spec.PublicPorts[s.Name]; taken {
-			continue
-		}
-		// An ingress left by an earlier run already holds a port, and reusing
-		// it is what makes a second Up address the same environment rather
-		// than a new one.
-		if existing, err := r.cli.ContainerInspect(ctx, ingressName(spec.EnvID, s.Name), client.ContainerInspectOptions{}); err == nil {
-			if p, ok := publishedPort(existing.Container.NetworkSettings.Ports); ok {
-				spec.PublicPorts[s.Name] = p
-				continue
-			}
-		}
-		p, err := r.ports.Free()
-		if err != nil {
-			return env, err
-		}
-		spec.PublicPorts[s.Name] = p
+	if err := r.publishServices(ctx, &spec, order, nets, journal); err != nil {
+		return env, err
 	}
 	// Services start at the same time wherever their dependencies and the
 	// schema order allow it, which is what makes a stack come up in the time of
 	// its slowest service rather than the sum of all of them. The rules are in
 	// runScheduled.
 	items := make([]schedItem, len(order))
+	index := make(map[string]int, len(order))
 	for i, s := range order {
+		index[s.Name] = i
 		items[i] = schedItem{Name: s.Name, DependsOn: s.DependsOn, HasMigration: s.Migrate != ""}
 	}
 	// Each step writes only its own index, and runScheduled does not return
 	// until every step has finished, so reading the slots below needs no lock.
 	results := make([]provider.RunningService, len(order))
 	reported := make([]bool, len(order))
+	peers := make([][]startupPeer, len(order))
+	// The scheduler waits for each dependency before either callback.
+	// Its result is then final, even if it did not start.
+	skip := func(i int) bool {
+		svc := order[i]
+		if !svc.Optional {
+			return false
+		}
+		reason := svc.SkipReason
+		for _, name := range svc.DependsOn {
+			if results[index[name]].State == provider.NotStarted {
+				reason = "needs " + name + ", which did not start"
+				break
+			}
+		}
+		if reason != "" {
+			results[i], reported[i] = svc.Skipped(reason), true
+		}
+		return results[i].State == provider.NotStarted
+	}
+	finish := func(i int, err error) error {
+		if err != nil && order[i].Optional && ctx.Err() == nil {
+			reason := err.Error()
+			var coded *aferrors.Error
+			if aferrors.As(err, &coded) {
+				reason = coded.Message()
+				if coded.Fields["blocked_host"] != "" {
+					reason += " " + coded.NextStep()
+				}
+				if coded.Code() == aferrors.AFRUN040 {
+					reason = coded.Fields["detail"]
+				}
+			}
+			results[i], reported[i] = order[i].Skipped(reason), true
+			return nil
+		}
+		return err
+	}
 	_, startErr := runScheduled(ctx, items, schedFuncs{
 		Migrate: func(ctx context.Context, i int) error {
+			if skip(i) {
+				return nil
+			}
 			failed, err := r.migrateService(ctx, spec, order[i], nets, proxyIP, journal, progress)
 			if err != nil {
 				results[i], reported[i] = failed, true
 			}
-			return err
+			return finish(i, err)
 		},
 		Launch: func(ctx context.Context, i int) error {
-			running, err := r.launchService(ctx, spec, order[i], nets, proxyIP, journal, progress)
+			if skip(i) {
+				return nil
+			}
+			peers[i] = make([]startupPeer, order[i].Instances())
+			running, err := r.launchService(ctx, spec, order[i], nets, proxyIP, journal, progress, peers[i])
 			results[i], reported[i] = running, true
-			return err
+			return finish(i, err)
 		},
 	})
+	// A worker passes its initial check as soon as the process exists.
+	// It can still exit while the web service is starting.
+	if startErr == nil {
+		for i, svc := range order {
+			if !results[i].Ready || svc.Kind != "worker" {
+				continue
+			}
+			for _, peer := range peers[i] {
+				if _, err := r.confirmStillRunning(ctx, svc, peer.id); err != nil {
+					detail := r.lastLogLines(ctx, peer.id)
+					results[i].Ready, results[i].State, results[i].Detail = false, "exited", detail
+					if err := finish(i, r.explainStop(ctx, spec.EnvID, svc, peer, detail, err)); err != nil && startErr == nil {
+						startErr = err
+					}
+					break
+				}
+			}
+		}
+	}
 	// Assembled in the dependency order, as the serial start did, so the list
 	// says the same thing whichever way the services raced. A service that was
 	// never reached is not in it, because nothing was started for it.
@@ -339,6 +411,9 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 		if reported[i] {
 			env.Services = append(env.Services, results[i])
 		}
+	}
+	if err := r.removeSkipped(ctx, spec.EnvID, env.Services); err != nil && startErr == nil {
+		return env, err
 	}
 	if startErr != nil {
 		// Returned with what came up so far, not with nothing. The
@@ -372,6 +447,105 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	// pull request comment, and the address a person opens.
 	sortByManifestOrder(env.Services, spec.Services)
 	return env, nil
+}
+
+// StopServices removes the containers of an app copy's services and keeps its networks,
+// its gateway and its addresses, for a start that replaces the database under them.
+func (r *Runtime) StopServices(ctx context.Context, envID string) error {
+	list, err := r.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: dockerutil.EnvFilter(envID)})
+	if err != nil {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
+	}
+	for _, c := range list.Items {
+		if c.Labels[dockerutil.LabelKind] != dockerutil.KindService {
+			continue
+		}
+		if err := r.owner.Check(ctx, c.Labels, "container "+dockerutil.FirstName(c.Names)); err != nil {
+			return err
+		}
+		if err := dockerutil.RemoveContainer(ctx, r.cli, c.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeSkipped removes every copy and its port forwarder, including
+// any left by an earlier start of the same branch.
+func (r *Runtime) removeSkipped(ctx context.Context, id string, services []provider.RunningService) error {
+	missing := map[string]bool{}
+	for _, s := range services {
+		if s.State == provider.NotStarted {
+			missing[s.Name] = true
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	list, err := r.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: dockerutil.EnvFilter(id)})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, c := range list.Items {
+		kind := c.Labels[dockerutil.LabelKind]
+		name := c.Labels[dockerutil.LabelService]
+		forwarder := kind == dockerutil.KindSidecar && slices.Contains(c.Names, "/"+ingressName(id, name))
+		if missing[name] && (kind == dockerutil.KindService || forwarder) {
+			errs = append(errs, dockerutil.RemoveContainer(ctx, r.cli, c.ID))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// publishServices binds the host port of every web service, before any service
+// is created, and records each one where a service reads its own address from.
+//
+// Published before anything starts, and not only reserved. A service is told
+// its own public address when it is created, so the address has to be settled
+// before the first one is. Reserving a port settles nothing: the allocator can
+// say only that nothing was listening when it looked, and the daemon used to
+// bind the port after the service had been built and started, which is long
+// enough for an environment starting beside this one to reserve the same
+// number. The one that lost was moved to a fresh port and its containers kept
+// the address they had been told. Its application built sign in links from
+// that address, the links opened the other environment, and every workflow
+// that signs in came back unverified. Bound here, a lost port is retried while
+// nobody has been told anything.
+//
+// The forwarder dials the service afresh for every connection, so it does not
+// need the service to exist yet. Until the service listens, a connection to
+// the port is accepted and closed, which is what a client reads as the service
+// not being up, and it is not.
+func (r *Runtime) publishServices(
+	ctx context.Context,
+	spec *provider.EnvSpec,
+	order []provider.ServiceSpec,
+	nets networks,
+	journal func(string, string) error,
+) error {
+	if spec.PublicPorts == nil {
+		spec.PublicPorts = map[string]int{}
+	}
+	for i, s := range order {
+		if s.SkipReason != "" || s.Kind != "web" || s.Port <= 0 {
+			continue
+		}
+		// A forwarder left by an earlier run is found by startIngress and
+		// keeps its port, which is what makes a second Up address the same
+		// environment rather than a new one. Written back here because that
+		// path answers with the port and records nothing.
+		p, err := r.startIngress(ctx, *spec, s, nets, journal)
+		if err != nil {
+			if s.Optional && ctx.Err() == nil {
+				order[i].SkipReason = err.Error()
+				continue
+			}
+			return err
+		}
+		r.setPublicPort(*spec, s.Name, p)
+	}
+	return nil
 }
 
 // runStanceJobs brings every declared datastore to the state its stance asks
@@ -574,12 +748,27 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 		// network, and the network could then never be removed either, so
 		// "the state goes away with the environment" would have been false in
 		// exactly the way nobody checks.
-		case dockerutil.KindService, dockerutil.KindSidecar, dockerutil.KindEmulator:
+		//
+		// The network_delay helper is here because the environment created it
+		// and nothing else owns it either. The fault removes each helper it
+		// starts before moving on, and labels it as this environment's so that
+		// a run killed between the create and that remove leaves something
+		// this sweep finds. With its kind left out of this list the sweep found it
+		// and skipped it, and nothing else in the engine removes one, so it
+		// stayed on the daemon and af down did not name it among what it
+		// could not remove.
+		case dockerutil.KindService, dockerutil.KindSidecar, dockerutil.KindEmulator, dockerutil.KindNetem:
 		default:
 			// The database branch carries this environment's label because it
 			// belongs to this environment, but the database provider owns it.
 			// Removing it here would destroy a database behind the back of the
 			// component responsible for it.
+			continue
+		}
+		if err := r.owner.Check(ctx, c.Labels, "container "+dockerutil.FirstName(c.Names)); err != nil {
+			td.Pending = append(td.Pending, provider.PendingResource{
+				Kind: "container", ID: dockerutil.ShortID(c.ID), Reason: err.Error(),
+			})
 			continue
 		}
 		// Never stops at the first failure. A container that will not die must
@@ -598,6 +787,12 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 		return td, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
 	}
 	for _, n := range nets.Items {
+		if err := r.owner.Check(ctx, n.Labels, "network "+n.Name); err != nil {
+			td.Pending = append(td.Pending, provider.PendingResource{
+				Kind: "network", ID: n.Name, Reason: err.Error(),
+			})
+			continue
+		}
 		// Anything still attached that this teardown did not remove, such as
 		// the database branch, has to be detached or Docker refuses to remove
 		// the network and it is reported pending forever.
@@ -614,6 +809,52 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 		td.Removed++
 	}
 	return td, nil
+}
+
+// CheckOwner refuses an environment that holds a container or a network of
+// another checkout. An environment with nothing in it is refused to nobody.
+func (r *Runtime) CheckOwner(ctx context.Context, envID string) error {
+	if r.owner == nil {
+		return nil
+	}
+	// Bounded for the reason Down gives: a daemon that accepts and never answers.
+	if err := dockerutil.Alive(ctx, r.cli, runtimeProbeWait); err != nil {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
+	}
+	containers, err := r.cli.ContainerList(ctx, client.ContainerListOptions{
+		All: true, Filters: dockerutil.EnvFilter(envID),
+	})
+	if err != nil {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
+	}
+	for _, c := range containers.Items {
+		switch c.Labels[dockerutil.LabelKind] {
+		case dockerutil.KindService, dockerutil.KindSidecar, dockerutil.KindEmulator:
+			if err := r.owner.Check(ctx, c.Labels, "the environment "+envID); err != nil {
+				return err
+			}
+		}
+	}
+	nets, err := r.cli.NetworkList(ctx, client.NetworkListOptions{Filters: dockerutil.EnvFilter(envID)})
+	if err != nil {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
+	}
+	for _, n := range nets.Items {
+		if err := r.owner.Check(ctx, n.Labels, "the environment "+envID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkExisting refuses a container of another checkout under a name this
+// runtime is about to use.
+func (r *Runtime) checkExisting(ctx context.Context, existing container.InspectResponse) error {
+	var labels map[string]string
+	if existing.Config != nil {
+		labels = existing.Config.Labels
+	}
+	return r.owner.Check(ctx, labels, "container "+strings.TrimPrefix(existing.Name, "/"))
 }
 
 // Status reports what is running for an environment.
@@ -732,6 +973,22 @@ func (r *Runtime) Status(ctx context.Context, envID string) (provider.Env, error
 	return env, nil
 }
 
+// Now is the time on the clock of the machine that runs the containers. The proxy
+// writes it on each call, and a container carries it as the time it was made. Docker
+// Desktop runs them in a virtual machine and DOCKER_HOST can name another computer, so
+// that clock can differ from the one here by any amount.
+func (r *Runtime) Now(ctx context.Context) (time.Time, error) {
+	info, err := r.cli.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		return time.Time{}, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
+	}
+	now, err := time.Parse(time.RFC3339Nano, info.Info.SystemTime)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("the container runtime did not say what time it is: %w", err)
+	}
+	return now.UTC(), nil
+}
+
 // Inventory lists everything this runtime holds.
 func (r *Runtime) Inventory(ctx context.Context) ([]provider.Resource, error) {
 	var out []provider.Resource
@@ -755,11 +1012,14 @@ func (r *Runtime) Inventory(ctx context.Context) ([]provider.Resource, error) {
 				"name":    dockerutil.FirstName(c.Names),
 				"service": c.Labels[dockerutil.LabelService],
 				"state":   string(c.State),
+				// What it was made from, so a reader can tell it from the code.
+				"image": c.Image,
 				// Carried through so the reaper reads one shape of resource
 				// rather than talking to each runtime's own client. Empty when
 				// the resource states no lifetime, which the reaper reads as
 				// "leave it alone".
 				"expires": c.Labels[dockerutil.LabelExpires],
+				"owner":   c.Labels[dockerutil.LabelOwner],
 			},
 		})
 	}
@@ -772,6 +1032,7 @@ func (r *Runtime) Inventory(ctx context.Context) ([]provider.Resource, error) {
 		labels := map[string]string{
 			"name":    n.Name,
 			"expires": n.Labels[dockerutil.LabelExpires],
+			"owner":   n.Labels[dockerutil.LabelOwner],
 		}
 		// How many containers are attached, so that af env prune --orphaned
 		// can tell a network nothing uses from one an environment is running
@@ -834,6 +1095,16 @@ func (r *Runtime) Logs(ctx context.Context, envID, service string, tail int) ([]
 		name := c.Labels[dockerutil.LabelService]
 		if service != "" && name != service {
 			continue
+		}
+		if !sidecarByName {
+			inspected, inspectErr := r.cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+			if inspectErr != nil {
+				return nil, fmt.Errorf("reading service configuration for log redaction: %w", inspectErr)
+			}
+			if inspected.Container.Config == nil {
+				return nil, fmt.Errorf("missing service configuration for log redaction")
+			}
+			r.hideDatabasePassword(inspected.Container.Config.Env)
 		}
 		rc, logErr := r.cli.ContainerLogs(ctx, c.ID, client.ContainerLogsOptions{
 			ShowStdout: true, ShowStderr: true, Tail: strconv.Itoa(tail),
