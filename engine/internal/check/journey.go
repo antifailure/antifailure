@@ -29,6 +29,7 @@ type observation struct {
 type branch struct {
 	path   []string
 	before []observation
+	turn   int
 }
 
 // This order is also the tie breaker. Only these literals or generated actor turns may enter argv
@@ -302,6 +303,25 @@ func selectionReason(o observation, next []string) string {
 
 const maxPrefixes = 64
 
+// Once the queue exceeds a batch, follow the preferred action toward an
+// ending. Yield after eight calls even if a path keeps offering more work.
+// All siblings keep their queue positions. Replaying the observations
+// rebuilds the same turns without consulting the remaining run budget.
+func (b branch) expand(frontier []branch, history []observation, next []string) []branch {
+	const turnLimit = 8
+	follow := len(frontier)+len(next) > maxPrefixes && b.turn+1 < turnLimit
+	for i, action := range next {
+		child := branch{path: append(slices.Clone(b.path), action), before: history}
+		if i == 0 && follow {
+			child.turn = b.turn + 1
+			frontier = slices.Insert(frontier, 0, child)
+		} else {
+			frontier = append(frontier, child)
+		}
+	}
+	return frontier
+}
+
 // A service journey can inspect the live effects of the tasks. Reorder
 // only the two offered reads. Never drop an alternative or override a
 // required action selected by nextActions.
@@ -336,7 +356,14 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			return r.finish(s, outcome{blocked: err.Error()}, start)
 		}
 	}
-	checkpoint := r.checkpoint(s, files, plan.DecisionRun)
+	if s.Service != "" && plan.RebuildFrom != "" {
+		if digest, ok := r.keyDigest(ctx, s); ok {
+			plan.RebuildFrom += ":" + digest
+		} else {
+			plan.RebuildFrom = ""
+		}
+	}
+	checkpoint := r.checkpoint(s, files, plan)
 	if checkpoint != nil && plan.retain != nil {
 		plan.retain(checkpoint)
 	}
@@ -360,7 +387,8 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		}
 		args = slices.Delete(slices.Clone(args), len(args)-2, len(args)-1)
 	}
-	resumed := 0
+	resumed, rebuilt, unverified := 0, 0, 0
+	service := s.Service != "" && checkpoint != nil
 	frontier := []branch{{}}
 	completed, started, generated, skipped, interrupted := 0, 0, 1, 0, 0
 	distinct := map[string]bool{}
@@ -372,25 +400,41 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		res.Timeline = append(res.Timeline, Step{"Stop branch", reason})
 	}
 	for len(frontier) > 0 {
+		if service && checkpoint != nil && checkpoint.changed {
+			checkpoint.clear()
+			checkpoint = nil
+			gap("the browser or an earlier check changed before service work")
+			break
+		}
 		if started+resumed >= maxJourneyPrefixes {
 			gap(fmt.Sprintf("hard limit of %d prefixes left %d branches unexplored. Split this check into smaller journeys", maxJourneyPrefixes, len(frontier)))
 			break
 		}
-		if started >= maxPrefixes || ctx.Err() != nil {
+		if started-rebuilt >= maxPrefixes || ctx.Err() != nil {
 			gap(fmt.Sprintf("budget or cancellation left %d branches unexplored", len(frontier)))
 			break
 		}
 		b := frontier[0]
 		frontier = frontier[1:]
-		history, deliveries, restored := checkpoint.restore(resumed+started, b)
-		if restored {
+		verifying := service && checkpoint != nil && started < len(checkpoint.saved)
+		index := resumed + started
+		history, deliveries, restored := checkpoint.restore(index, b)
+		if verifying && !restored {
+			checkpoint.clear()
+			checkpoint = nil
+			frontier = append([]branch{b}, frontier...)
+			gap("service path changed before the next action")
+			break
+		}
+		var raw outcome
+		if restored && !service {
+			raw.exitCode = checkpoint.saved[index].Exit
 			resumed++
 		} else {
 			request := s
 			request.journeyPrefix = true
 			request.Args = append(slices.Clone(args), b.path...)
 			started++
-			var raw outcome
 			if direct {
 				raw, deliveries = r.runWithSink(ctx, request)
 			} else {
@@ -405,26 +449,55 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			if ctx.Err() != nil {
 				raw = outcome{timedOut: true}
 			}
-			if raw.blocked != "" || raw.signal != "" || raw.timedOut || raw.exitCode != 0 {
-				interrupted++
-				// Preserve normal command semantics without reporting adapter output.
-				raw.output, raw.seam, raw.setupNote = "", "", ""
-				failure := r.finish(s, raw, start)
-				if failure.Verdict == VerdictFail && res.Verdict != VerdictFail {
-					res.Verdict, res.Detail, res.ExitCode = failure.Verdict, failure.Detail, failure.ExitCode
-				}
-				if failure.Verdict == VerdictBlocked && raw.blocked != dockerUnavailable {
-					gap("the adapter could not run")
-				} else {
-					gap(failure.Detail)
-				}
-				if raw.timedOut {
-					frontier = append([]branch{b}, frontier...)
-					break
-				}
-				continue
+		}
+		// A nonzero process exit ends this branch without a JSON observation.
+		// Preserve the exit alone so later siblings can occupy their slots.
+		if raw.blocked != "" || raw.signal != "" || raw.timedOut || raw.exitCode != 0 {
+			interrupted++
+			// Preserve normal command semantics without reporting adapter output.
+			raw.output, raw.seam, raw.setupNote = "", "", ""
+			failure := r.finish(s, raw, start)
+			if failure.Verdict == VerdictFail && res.Verdict != VerdictFail {
+				res.Verdict, res.Detail, res.ExitCode = failure.Verdict, failure.Detail, failure.ExitCode
 			}
+			if failure.Verdict == VerdictBlocked && raw.blocked != dockerUnavailable {
+				gap("the adapter could not run")
+			} else {
+				gap(failure.Detail)
+			}
+			if ctx.Err() != nil {
+				frontier = append([]branch{b}, frontier...)
+				break
+			}
+			if raw.exitCode > 0 && raw.blocked == "" && raw.signal == "" && !raw.timedOut {
+				if !restored {
+					if len(frontier) > 0 {
+						checkpoint.save(index, savedPrefix{Path: b.path, Exit: raw.exitCode})
+					}
+					continue
+				}
+				if !service || checkpoint.saved[index].Exit == raw.exitCode {
+					if service {
+						rebuilt++
+					}
+					continue
+				}
+			}
+			if verifying {
+				checkpoint.clear()
+				checkpoint = nil
+				frontier = append([]branch{b}, frontier...)
+				break
+			}
+			continue
+		}
+		if !restored || service {
 			var why string
+			if verifying {
+				// Verify the current step as well as its parents. Never skip a
+				// service action: it may have changed this copy's database.
+				b.before = history
+			}
 			history, why = observe(raw.output, b)
 			if why != "" {
 				// The copy could not confirm its ancestry. Never use that
@@ -433,7 +506,17 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				checkpoint = nil
 				interrupted++
 				gap(why)
+				if verifying {
+					frontier = append([]branch{b}, frontier...)
+					break
+				}
+				if service {
+					unverified++
+				}
 				continue
+			}
+			if verifying {
+				rebuilt++
 			}
 		}
 		current := history[len(b.path)]
@@ -502,14 +585,14 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			if !slices.Contains(current.Facts, contention) {
 				skipped += len(current.availableActions()) - len(next)
 			}
+			generated += len(next)
 			for _, action := range next {
-				generated++
 				distinct[action] = true
-				frontier = append(frontier, branch{append(slices.Clone(b.path), action), history})
 			}
+			frontier = b.expand(frontier, history, next)
 		}
-		if !restored && len(frontier) > 0 {
-			checkpoint.save(resumed+started-1, b.path, history[len(b.path)], deliveries)
+		if !restored && (len(frontier) > 0 || service) {
+			checkpoint.save(index, savedPrefix{Path: b.path, Result: history[len(b.path)], Deliveries: deliveries})
 		}
 	}
 	if resumed > 0 {
@@ -522,11 +605,13 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 	res.Duration = r.now().Sub(start)
 	res.Journey = &JourneyCounts{
 		Completed: completed, Actions: len(distinct), Generated: generated,
-		Started: started, Restored: resumed, Interrupted: interrupted,
-		Skipped: skipped, Pending: len(frontier),
+		Started: started - rebuilt, Rebuilt: rebuilt, Restored: resumed, Interrupted: interrupted,
+		Skipped: skipped, Pending: len(frontier) + unverified,
 	}
-	if len(frontier) > 0 {
+	if res.Journey.Pending > 0 {
 		switch {
+		case service && checkpoint == nil:
+			res.Journey.Next = "Could not verify the fresh copy. Repeat to start over."
 		case started+resumed >= maxJourneyPrefixes:
 			res.Journey.Next = "Split this journey into smaller checks. It reached the total call limit."
 		case checkpoint == nil || !checkpoint.persisted:
@@ -535,7 +620,9 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			res.Journey.Next = "Repeat the same command to continue on fresh copies."
 		}
 	}
-	res.Timeline = append(res.Timeline, Step{"Finish journey", res.Journey.Summary()})
+	total := *res.Journey
+	total.Started += rebuilt
+	res.Timeline = append(res.Timeline, Step{"Finish journey", total.Summary()})
 	return res
 }
 
@@ -546,6 +633,7 @@ type JourneyCounts struct {
 	Generated   int    `json:"generated"`
 	Started     int    `json:"started"`
 	Restored    int    `json:"restored"`
+	Rebuilt     int    `json:"rebuilt"`
 	Interrupted int    `json:"interrupted"`
 	Skipped     int    `json:"skipped"`
 	Pending     int    `json:"pending"`

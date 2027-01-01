@@ -29,7 +29,7 @@ checks:
   - name: profile-save
     command: sh
     args: [adapter, --af-journey-v1]
-    inputs: [adapter]
+    inputs: [adapter, "*.auto.tfvars.json"]
   - name: profile-view
     command: sh
     args: [view, --af-journey-v1]
@@ -43,6 +43,7 @@ case "$#" in
 3) echo "[$node,$node,{\"facts\":[\"saved\"],\"verdict\":\"pass\"}]" ;;
 esac`
 	write("adapter", adapter)
+	write("gateway.auto.tfvars.json", `{"timeout_ms":100}`)
 	write("view", `case "$#" in
 1) echo '[{"facts":["ready"],"offers":["reload"]}]' ;;
 2) echo '[{"facts":["ready"],"offers":["reload"]},{"facts":["unchanged"],"verdict":"pass"}]' ;;
@@ -85,6 +86,10 @@ esac`)
 			require.Equal(t, "Decisions match", summary.Comparison)
 		}
 	}
+	run("--save-decisions", 9, 0)
+	require.NoFileExists(t, record)
+	// A changed infrastructure input invalidates the unfinished frontier.
+	write("gateway.auto.tfvars.json", `{"timeout_ms":200}`)
 	run("--save-decisions", 9, 0)
 	require.NoFileExists(t, record)
 	run("--save-decisions", 0, 64)
