@@ -970,7 +970,7 @@ func environmentState(ctx context.Context, e *Env, m *schema.Manifest, p startPr
 		return waitingOnManifest("an environment")
 	}
 	s := stage{name: "an environment", command: "af up"}
-	branch, err := currentBranch(e.WorkDir)
+	branch, err := environmentBranch(e, e.WorkDir)
 	if err != nil {
 		s.state, s.command = StageBlocked, "af up --branch <name>"
 		s.detail = "af cannot tell which branch this is"

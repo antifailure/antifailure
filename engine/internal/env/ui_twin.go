@@ -74,8 +74,9 @@ func leftBehind(td *Teardown, err error) []Leftover {
 	return left
 }
 
-// plainBranch is a name no shell and no Markdown reads anything into.
-var plainBranch = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/+-]*$`)
+// plainBranch is a name no shell and no Markdown reads anything into. The first form
+// is what codehost makes of a pull request's number.
+var plainBranch = regexp.MustCompile(`^(?:pr:[0-9]+|[A-Za-z0-9][A-Za-z0-9._/+-]*)$`)
 
 // finishTeardown says how to take this environment down by hand. The command is
 // spelled out only for a plain branch name. Whoever opened a pull request chose

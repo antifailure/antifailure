@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -49,6 +50,20 @@ type Project struct {
 	// arrive from a call because there is no argument that carries one and no
 	// field on this struct that a call can reach.
 	Gate report.Policy
+	// Getenv reads this process' environment, which in a CI job names the pull
+	// request and with it the environment. Nil means there is nothing to read.
+	Getenv func(string) string
+}
+
+// Branch is the name this project's environment is keyed on: the pull request in a
+// CI job, and the branch that is checked out anywhere else. The commands key it the
+// same way, so this server and a terminal in one checkout mean one environment.
+func (p *Project) Branch() (string, error) {
+	branch, err := currentBranch(p.Root)
+	if err != nil {
+		return "", err
+	}
+	return codehost.ReadIn(p.Getenv, p.Root).EnvironmentBranch(branch), nil
 }
 
 // noProjectFault says why there is no project and what to do about it.
