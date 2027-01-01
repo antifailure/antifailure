@@ -108,6 +108,29 @@ A model that cannot be reached mid run falls back to the deterministic planner
 rather than ending the workflow, because a model being down is not evidence
 about the application.
 
+## Check checkout decisions against the orders API
+
+From the repository root, with Node 24, Go 1.26 and the Postgres server
+tools (including pg_config) installed, run as a non-root user:
+
+```sh
+sh runner/scripts/checkout/orders.sh
+```
+
+This runs six paths twice. Buy one, two or three items at a dollar each.
+The payment either succeeds immediately or the bank is unavailable once
+and the retry succeeds. The test calls the Go example's customer and order
+handlers in memory. It supplies payment replies without contacting a bank.
+The labels describe API results, not screens seen in a browser.
+
+The test starts a temporary Postgres server on a private Unix socket,
+applies the example migration and clears orders before each path. After
+each action, Antifailure runs the database checks from the example's
+manifest. The runner also checks that a failed payment saved nothing and
+that success saved exactly one order for the right customer and amount.
+It compares actions, state changes and the final result on replay.
+A mismatch or a database check that cannot run fails the command.
+
 ## Replay checkout decisions offline
 
 From the runner directory with Node 24, install dependencies with `npm ci`
