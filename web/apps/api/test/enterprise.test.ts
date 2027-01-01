@@ -884,6 +884,40 @@ describe(
         await dropOrg(h.admin, org.orgId)
       })
 
+      it('keeps repository files separate from organization rules and preserves version order', async (t) => {
+        const org = await seedOrg(h.admin, 'grouping')
+        t.after(() => dropOrg(h.admin, org.orgId))
+        const owner = await signInAs(h, org, 'owner')
+        await h.admin`
+          INSERT INTO masking_rules (org_id, repository_id, table_name, column_name, transform)
+          VALUES (${org.orgId}, ${org.repoId}, 'users', 'email', 'email')`
+        await h.admin`
+          INSERT INTO network_rules (org_id, repository_id, host, mode)
+          VALUES (${org.orgId}, ${org.repoId}, 'api.stripe.com', 'mock')`
+        const other = org.slug + '/other'
+        const [repo] = await h.admin<{ id: string }[]>`
+          INSERT INTO repositories (org_id, full_name) VALUES (${org.orgId}, ${other}) RETURNING id`
+        await h.admin`
+          INSERT INTO golden_versions (org_id, repository_id, version, created_at)
+          VALUES (${org.orgId}, ${repo!.id}, 'old', now() - interval '1 day'),
+                 (${org.orgId}, ${repo!.id}, 'new', now())`
+        await h.admin`
+          INSERT INTO network_rules (org_id, host, mode) VALUES (${org.orgId}, 'shared.example.test', 'mock')`
+
+        const { body } = await callProcedure(h, owner, 'exports.organization', 'mutation', {})
+        const doc = data<{
+          files: Record<string, string>
+          repositories: { fullName: string; goldenVersions: { version: string }[] }[]
+        }>(body)
+        assert.match(doc.files['egress.yaml']!, /shared.example.test/)
+        assert.doesNotMatch(doc.files['egress.yaml']!, /api.stripe.com/)
+        assert.doesNotMatch(doc.files[`repositories/${org.repository}/egress.yaml`]!, /shared.example.test/)
+        assert.equal(doc.files[`repositories/${other}/egress.yaml`], undefined)
+        assert.equal(doc.files[`repositories/${other}/masking.yaml`], undefined)
+        assert.deepEqual(doc.repositories.find((r) => r.fullName === other)!.goldenVersions.map((g) => g.version), ['new', 'old'])
+        assert.deepEqual(doc.repositories.find((r) => r.fullName === org.repository)!.goldenVersions, [])
+      })
+
       it('names everything the way a person does, and carries no internal identifier', async () => {
         const { body } = await callProcedure(h, owner, 'exports.organization', 'mutation', {})
         const doc = data<Record<string, unknown>>(body)
