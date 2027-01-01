@@ -168,6 +168,7 @@ export async function recoverCheckout(
   orgId: string,
   session: StripeCheckoutState,
   subscription: StripeSubscription,
+  readStarted: Date,
   analytics: Analytics,
 ): Promise<boolean> {
   if (
@@ -191,7 +192,10 @@ export async function recoverCheckout(
       )
     FOR UPDATE OF a`)
   if (!match.length) return false
-  const written = await writeSubscription(db, clock, config, orgId, subscription, clock.now(), analytics)
+  // This is the first observation, not an update to an existing row. A
+  // cancellation during the lookup can arrive after this transaction.
+  const observed = new Date(Math.floor(readStarted.getTime() / 1000) * 1000)
+  const written = await writeSubscription(db, clock, config, orgId, subscription, observed, analytics)
   return written.outcome === 'applied'
 }
 
@@ -285,6 +289,7 @@ export async function reconcile(
     : undefined
   // The customer listing can lag behind a completed checkout. Only ask
   // about the subscription named by this organization's recorded page.
+  const readStarted = clock.now()
   const missing = !subscriptions.error && session?.status === 'complete' &&
     session.customerId === customerId && session.attemptId === recorded?.attempt_id &&
     session.subscriptionId && !subscriptions.list.some((sub) => sub.id === session.subscriptionId)
@@ -324,7 +329,9 @@ export async function reconcile(
       notes.push(`${subscription.id}: ${subscription.status}, ${written.detail}`)
     }
 
-    if (session && missing && await recoverCheckout(db, clock, config, orgId, session, missing, analytics)) {
+    if (session && missing && await recoverCheckout(
+      db, clock, config, orgId, session, missing, readStarted, analytics,
+    )) {
       changed += 1
       notes.push('recovered the subscription from the completed checkout')
     }

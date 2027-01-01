@@ -52,7 +52,7 @@ import type { Clock } from '../clock.ts'
 import type { Analytics } from '../analytics/record.ts'
 import { planName, subscriptionStatus } from '../analytics/normalize.ts'
 import { DEFAULT_PLAN } from '../limits.ts'
-import { ENTITLING_STATUSES, planForPrice, planForStatus, type StripeConfig } from './plans.ts'
+import { ENTITLING_STATUSES, TERMINAL_STATUSES, planForPrice, planForStatus, type StripeConfig } from './plans.ts'
 import { invoiceOf, subscriptionOf, type StripeInvoice, type StripeSubscription } from './stripe.ts'
 
 /** How far out of step a delivery's timestamp may be before it is refused.
@@ -428,6 +428,7 @@ export async function writeSubscription(
   // still decide one organization plan, so locking only the final update lets
   // concurrent writers each compute from a snapshot missing the other's row.
   await db.execute(sql`SELECT id FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`)
+  const terminal = sql.join(TERMINAL_STATUSES.map((status) => sql`${status}`), sql`, `)
   const entitled = planForPrice(config, subscription.priceId)
   const now = clock.now().toISOString()
 
@@ -464,7 +465,12 @@ export async function writeSubscription(
     -- The watermark. An event created before the one this row was last written
     -- from updates nothing, so a late delivery cannot resurrect a cancelled
     -- subscription or undo an upgrade that has already landed.
-    WHERE subscriptions.last_event_at < excluded.last_event_at
+    -- Stripe timestamps are whole seconds. A final status wins a tie,
+    -- and a later snapshot cannot reopen the same ended subscription.
+    WHERE (subscriptions.last_event_at < excluded.last_event_at
+           AND (subscriptions.status NOT IN (${terminal}) OR excluded.status IN (${terminal})))
+       OR (subscriptions.last_event_at = excluded.last_event_at
+           AND subscriptions.status NOT IN (${terminal}) AND excluded.status IN (${terminal}))
     RETURNING stripe_subscription_id`)
 
   if (rows.length === 0) {
