@@ -481,7 +481,7 @@ export class Session {
   /** When this session's video began, on the clock performance.now reads.
    *  Undefined when that is not known closely enough. */
   #filmFrom: number | undefined;
-  #option: ((value: string) => boolean) | undefined;
+  #option: ((value: string, label: string) => boolean) | undefined;
   #unrecorded = false;
   /** What the egress rules kept this session from. */
   #refusals: Refusals | undefined;
@@ -572,7 +572,7 @@ export class Session {
     /** unrecorded makes no video, no trace and no picture, for a session that opens
      *  what belongs to somebody and would leave it in a file. */
     readonly unrecorded?: boolean;
-    readonly option?: (value: string) => boolean;
+    readonly option?: (value: string, label: string) => boolean;
     readonly reply?: (method: string, url: string, status: number) => void;
     /** answered is called each time the application answers anything. */
     readonly answered?: () => void;
@@ -1127,14 +1127,15 @@ export class Session {
           // <optgroup>, since nobody could choose it.
           const values = await found.evaluate((el) => (el.tagName !== 'SELECT' ? undefined
             : [...(el as HTMLSelectElement).options]
-              .filter((o) => !o.matches(':disabled') && o.value !== '').map((o) => o.value)));
+              .filter((o) => !o.matches(':disabled') && o.value !== '').map((o) => ({ value: o.value, label: o.label }))));
           if (values === undefined) {
             await found.check({ timeout });
             return;
           }
           if (values.length === 0) throw new Error(`The dropdown ${field.source} offers no option to choose.`);
-          if (self.#option && !self.#option(values[0]!)) throw new Error('Saved option differs.');
-          await found.selectOption({ value: values[0]! }, { timeout });
+          const { value, label } = values[0]!;
+          if (self.#option && !self.#option(value, label)) throw new Error('Saved option differs.');
+          await found.selectOption({ value }, { timeout });
         });
       },
       async has(field: RegExp, timeoutMs: number) {

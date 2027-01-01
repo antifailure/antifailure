@@ -120,3 +120,11 @@ test('reordering dropdown choices stops before selecting the new first value', (
   assert.equal(new DecisionPath(save.events).option('private-second'), false);
   assert.equal(new DecisionPath(save.events).option('private-first'), true);
 });
+
+test('a dropdown with new IDs compares the choice shown to the user', () => {
+  const save = new DecisionPath();
+  save.option('00112233-4455-6677-8899-aabbccddeeff', 'Dark');
+  const fresh = '00112233-4455-6677-8899-aabbccddeefa';
+  assert.ok(new DecisionPath(save.events).option(fresh, 'Dark'));
+  assert.equal(new DecisionPath(save.events).option(fresh, 'Light'), false);
+});

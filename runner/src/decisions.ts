@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { reduceURL } from './observe.ts';
+import { looksMinted, reduceURL } from './observe.ts';
 import { anchored, answerFor, namedControls, quotedParts, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
 
 // Local to one workflow and agent. Keep neither page text nor answers. A
@@ -103,9 +103,10 @@ export class DecisionPath {
     this.#replies.push(`reply ${verb} ${status} ${fingerprint(reduceURL(new URL(url).pathname, []))}`);
   };
 
-  readonly option = (value: string): boolean => {
+  readonly option = (value: string, label = ''): boolean => {
     this.#flush();
-    return this.#note(`option ${fingerprint(value)}`);
+    const stable = label && looksMinted(value) ? null : value;
+    return this.#note(`option ${fingerprint(JSON.stringify([stable, label]))}`);
   };
 
   choose(action: Action): boolean {
