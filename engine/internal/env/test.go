@@ -86,6 +86,7 @@ const loadOverlapNote = "load ran at the same time as the agents, so an invented
 
 // TestReport is what a run produced.
 type TestReport struct {
+	VerifiedCopies  int              `json:"verifiedCopies,omitempty"`
 	AgentRunID      string           `json:"-"`
 	Journeys        []Journey        `json:"journeys,omitempty"`
 	ObservedBrowser []string         `json:"observedBrowser,omitempty"`
@@ -429,10 +430,11 @@ type DecisionPath struct {
 
 // jobDocument is what the runner reads.
 type jobDocument struct {
-	Decisions *DecisionPath `json:"decisions,omitempty"`
-	BaseURL   string        `json:"base_url"`
-	Artifacts string        `json:"artifacts"`
-	Workflows []workflowDoc `json:"workflows"`
+	ChoiceService string        `json:"choiceService,omitempty"`
+	Decisions     *DecisionPath `json:"decisions,omitempty"`
+	BaseURL       string        `json:"base_url"`
+	Artifacts     string        `json:"artifacts"`
+	Workflows     []workflowDoc `json:"workflows"`
 	// Goals are the exploratory runs, empty for 'af test'. One document shape
 	// rather than two, because everything around the planner is identical.
 	Goals []goalDoc `json:"goals,omitempty"`
@@ -777,7 +779,8 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		watch = o.watchInvariants(ctx, opts)
 		defer watch.stop()
 		r, err := o.driveTasks(ctx, runnerJob{
-			Decisions: opts.Decisions, Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
+			ChoiceService: choiceService(o.opts.Manifest, status),
+			Decisions:     opts.Decisions, Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
 			Workflows: workflows, Personas: o.personaDocs(provisioned),
 			Terminal: terminals, Surface: surfaceFor(workflows, terminals),
 			Desktop:   o.desktopApp(workflows),
@@ -1144,8 +1147,9 @@ func window(startedAt, finishedAt string) (time.Time, time.Time, bool) {
 // check drives a second environment running the PREVIOUS release, with that
 // release's own workflows and personas rather than this one's.
 type runnerJob struct {
-	Decisions *DecisionPath
-	Runner    string
+	ChoiceService string
+	Decisions     *DecisionPath
+	Runner        string
 	// EnvID is the environment being driven, when it is not the orchestrator's own.
 	EnvID     string
 	BaseURL   string
@@ -1180,7 +1184,8 @@ type runnerJob struct {
 // the runner as nothing, silently, which is the phone surface's defect again.
 func documentFor(job runnerJob, self string) jobDocument {
 	return jobDocument{
-		Decisions: job.Decisions, envID: job.EnvID,
+		ChoiceService: job.ChoiceService,
+		Decisions:     job.Decisions, envID: job.EnvID,
 		BaseURL: job.BaseURL, Artifacts: job.Artifacts,
 		Workflows: job.Workflows, Personas: job.Personas,
 		Terminal: job.Terminal, Surface: job.Surface,
@@ -1222,7 +1227,7 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 	if err != nil {
 		return nil, err
 	}
-	if !job.coveredChoices(report.Results, report.PathEvents) {
+	if !job.coveredChoices(report.Results, report.PathEvents, report.VerifiedCopies) {
 		return nil, aferrors.Coded(aferrors.AFAGT003, "detail", "the runner did not verify every approved opening choice; use a runner that supports alternative_controls")
 	}
 	report.Duration = o.opts.Clock.Since(started)
@@ -1232,7 +1237,7 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 
 // Older runners ignore unknown job fields. A single pass from one of
 // them cannot stand in for all the approved controls.
-func (job runnerJob) coveredChoices(results []WorkflowResult, events []string) bool {
+func (job runnerJob) coveredChoices(results []WorkflowResult, events []string, verified int) bool {
 	// Replay stops dispatching later tasks at the first differing event.
 	diverged := false
 	if job.Decisions != nil && len(job.Decisions.Expected) > 0 {
@@ -1248,11 +1253,19 @@ func (job runnerJob) coveredChoices(results []WorkflowResult, events []string) b
 			return true
 		}
 		for _, r := range results {
-			if r.Workflow == name {
-				return r.Outcome.Verdict != "pass" || len(r.ControlVerdicts) == 1+len(extra) && !slices.ContainsFunc(r.ControlVerdicts, func(v string) bool { return v != "pass" })
+			if r.Workflow == name && r.Outcome.Verdict == "pass" {
+				if len(r.ControlVerdicts) != 1+len(extra) || slices.ContainsFunc(r.ControlVerdicts, func(v string) bool { return v != "pass" }) {
+					return false
+				}
+				if job.ChoiceService != "none" {
+					if job.ChoiceService != "local-v1" || verified < len(r.ControlVerdicts) {
+						return false
+					}
+					verified -= len(r.ControlVerdicts)
+				}
 			}
 		}
-		return diverged
+		return diverged || slices.ContainsFunc(results, func(r WorkflowResult) bool { return r.Workflow == name })
 	}
 	for _, w := range job.Workflows {
 		if !covered(w.Name, w.AlternativeControls) {

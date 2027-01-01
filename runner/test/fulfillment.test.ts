@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { withChoiceService } from '../src/choice-service.ts';
 import { DecisionPath } from '../src/decisions.ts';
 import { run } from '../src/execute.ts';
 
@@ -14,7 +16,31 @@ test('Chromium presses only the approved button and judges its receipt on replay
   writeFileSync(orders, '');
   let repaired = false;
   let extra = '';
+  let active: string | undefined;
+  let cart = '';
   const server = createServer((req, res) => {
+    const id = req.headers['af-choice-copy'];
+    if (req.method === 'POST' && typeof id === 'string') {
+      if (req.url === '/.well-known/af/choices/open' && !active) {
+        active = id;
+        cart = join(mkdtempSync(join(artifacts, 'choice-')), 'cart');
+        writeFileSync(cart, '', { flag: 'wx' });
+      } else if (req.url === '/.well-known/af/choices/seal' && active === id) {
+        active = undefined;
+      } else {
+        res.writeHead(409).end();
+        return;
+      }
+      res.writeHead(204, {
+        'AF-Choice-Copy': id,
+        'AF-Choice-Digest': createHash('sha256').update(readFileSync(cart)).digest('hex'),
+      }).end();
+      return;
+    }
+    if (!active || readFileSync(cart, 'utf8')) {
+      res.writeHead(409).end();
+      return;
+    }
     res.setHeader('Content-Type', 'text/html');
     if (req.url === '/') {
       res.end(`<button>Pickup</button><button>Delivery</button><button>Cancel</button>${extra}
@@ -29,6 +55,7 @@ test('Chromium presses only the approved button and judges its receipt on replay
         </script>`);
       return;
     }
+    writeFileSync(cart, req.url ?? '');
     appendFileSync(orders, req.url + ' ' + req.headers.cookie + '\n');
     res.end(!repaired && req.url?.startsWith('/Delivery/') ? 'Order declined' : 'Order confirmed');
   });
@@ -44,10 +71,10 @@ test('Chromium presses only the approved button and judges its receipt on replay
   const baseURL = 'http://127.0.0.1:' + addr.port;
   async function check(expected?: string[], control = 'Pickup', alternative = 'Delivery') {
     const path = new DecisionPath(expected);
-    const results = await run({
+    const results = await withChoiceService({ base_url: baseURL, choiceService: 'local-v1' }, () => run({
       baseURL, artifacts, personas: [], path,
       workflows: [{ ...goal, control, alternativeControls: [alternative] }],
-    });
+    }));
     assert.equal(results.length, 1);
     const [result] = results;
     assert.ok(result);
@@ -67,8 +94,11 @@ test('Chromium presses only the approved button and judges its receipt on replay
   repaired = true;
   const changed = await check(failure.events);
   assert.equal(changed.different, true);
-  assert.equal(changed.verdict, 'pass');
-  assert.deepEqual(changed.choices, ['pass', 'pass']);
+  assert.equal(changed.verdict, 'blocked');
+  assert.match(changed.detail, /Delivery: Replay stopped at a changed observation/);
+  assert.equal(readFileSync(orders, 'utf8').trim().split('\n').length, 8);
+  assert.deepEqual(changed.choices, ['pass', 'blocked']);
+  assert.deepEqual((await check()).choices, ['pass', 'pass']);
   assert.equal((await check(failure.events, 'Delivery', 'Pickup')).different, true);
   extra = '<button>Delivery</button>';
   assert.equal((await check()).verdict, 'blocked');
@@ -78,5 +108,5 @@ test('Chromium presses only the approved button and judges its receipt on replay
   assert.equal((await check(undefined, 'Pickup', 'Express')).verdict, 'blocked');
   const pickup = '/Pickup/clean order=Pickup\n';
   const delivery = '/Delivery/clean order=Delivery\n';
-  assert.equal(readFileSync(orders, 'utf8'), (pickup + delivery).repeat(2) + delivery + pickup + pickup + delivery);
+  assert.equal(readFileSync(orders, 'utf8'), (pickup + delivery).repeat(2) + delivery + pickup + (pickup + delivery).repeat(2));
 });

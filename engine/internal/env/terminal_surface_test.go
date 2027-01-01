@@ -387,7 +387,8 @@ console.log('PrivateMarker\n' + pickup + '. Pickup\n' + delivery + '. Delivery\n
 		})
 		o := orchestratorFor(t, root, m)
 		out, err := o.invokeRunner(context.Background(), runner, jobDocument{
-			BaseURL: "http://127.0.0.1:45999", Artifacts: filepath.Join(root, "artifacts"),
+			ChoiceService: "none",
+			BaseURL:       "http://127.0.0.1:45999", Artifacts: filepath.Join(root, "artifacts"),
 			Terminal: o.terminalDocs([]string{"fulfillment"}), Surface: "terminal", WorkDir: root,
 			Decisions: &DecisionPath{Expected: expected},
 		})
@@ -432,13 +433,18 @@ func TestOpeningChoicesRequireEvidenceForEveryPass(t *testing.T) {
 	require.False(t, visitorJourney(m, job.Workflows[0]))
 	results := []WorkflowResult{{Workflow: "shop"}}
 	results[0].Outcome.Verdict = "pass"
-	require.False(t, job.coveredChoices(nil, nil))
+	require.False(t, job.coveredChoices(nil, nil, 0))
 	job.Decisions = &DecisionPath{Expected: []string{"original"}}
-	require.False(t, job.coveredChoices(nil, []string{"original"}))
-	require.True(t, job.coveredChoices(nil, []string{"changed"}))
-	require.False(t, job.coveredChoices(results, []string{"changed"}))
+	require.False(t, job.coveredChoices(nil, []string{"original"}, 0))
+	require.True(t, job.coveredChoices(nil, []string{"changed"}, 0))
+	require.False(t, job.coveredChoices(results, []string{"changed"}, 0))
 	results[0].ControlVerdicts = []string{"pass", "blocked"}
-	require.False(t, job.coveredChoices(results, nil))
+	require.False(t, job.coveredChoices(results, nil, 0))
 	results[0].ControlVerdicts = []string{"pass", "pass"}
-	require.True(t, job.coveredChoices(results, nil))
+	require.False(t, job.coveredChoices(results, nil, 0))
+	job.ChoiceService = "local-v1"
+	require.False(t, job.coveredChoices(results, nil, 1))
+	require.True(t, job.coveredChoices(results, nil, 2))
+	job.ChoiceService = "none"
+	require.True(t, job.coveredChoices(results, nil, 0))
 }

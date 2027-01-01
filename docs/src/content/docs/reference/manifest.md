@@ -347,9 +347,19 @@ The driver starts the program once per label, in the order listed, and
 reads the current digit each time. Every approved label must appear
 exactly once on each opening menu. Only new output counts toward success.
 Choose up to seven extra labels. Omit `input` and `follow_controls`.
-All choices share the time budget, files and services. Restarting the
-program does not reset saved data. Use only disposable programs that are
-safe to run repeatedly. Replay stops before input if the screen changes.
+All choices share the time budget. Restarting a program does not reset
+its files. Use only disposable programs that are safe to run repeatedly.
+Replay stops before input if the screen changes.
+
+Chromium and Electron can also try approved opening buttons in separate
+browser sessions or profiles. A new client does not reset the server.
+For any platform, the engine must confirm there is no service or verify
+a fresh copy for each choice. Unknown setups and databases block the check.
+The only supported service is one disposable local web service with all
+state in a single synthetic file. Use the Go `choicecopy.File` handler,
+set `database.provider: none` and add `{name: AF_CHOICE_COPIES, value: local-v1}`
+to the service's `env`. Do not share it with other clients or background
+writers. The handler must read and write only the file it receives.
 
 To follow menus in the same process, add `follow_controls: [Index, History]`
 beside `control: Contents`. This is a set of permitted labels, not a script.

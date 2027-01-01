@@ -1,3 +1,4 @@
+import { withChoiceService } from '../src/choice-service.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ActionTree, DecisionPath, exploreControls } from '../src/decisions.ts';
@@ -334,10 +335,13 @@ test('a sequence keeps a complete opening label with a purpose phrase', async ()
   assert.ok(!action.control.test('Orders'));
 });
 
+const serviceFree = (...args: Parameters<typeof exploreControls>) =>
+  withChoiceService({ base_url: '', choiceService: 'none' }, () => exploreControls(...args));
+
 test('a sibling pass cannot erase a failure and no choice runs past the shared budget', async () => {
   const path = new DecisionPath();
   const labels = ['Delivery', 'Pickup'];
-  const result = await exploreControls('example', labels, Date.now() + 5000, path, async choice => {
+  const result = await serviceFree('example', labels, Date.now() + 5000, path, async choice => {
     assert.equal(choice.ordinal, labels.indexOf(choice.label) + 1);
     const item = choice.resolve([{ label: 'Delete' }, ...labels.map(label => ({ label }))]);
     assert.equal(item?.label, choice.label);
@@ -347,13 +351,13 @@ test('a sibling pass cannot erase a failure and no choice runs past the shared b
   });
   assert.equal(result.outcome.cause, 'expectation-not-met');
   assert.deepEqual(result.controlVerdicts, ['fail', 'pass']);
-  const incomplete = await exploreControls('example', labels, Date.now() + 5000, undefined,
+  const incomplete = await serviceFree('example', labels, Date.now() + 5000, undefined,
     async choice => ({ cause: choice.ordinal === 1 ? 'page-unreadable' : 'environment-incomplete', detail: '', output: '' }));
   assert.deepEqual(incomplete.controlVerdicts, ['unverified', 'blocked']);
   assert.equal(incomplete.outcome.cause, 'environment-incomplete');
   assert.doesNotMatch(path.events.join(' '), /Delivery|Pickup|private/);
   for (const invalid of [labels, ['Pickup', 'Pickup'], Array.from('123456789')]) {
-    const stopped = await exploreControls('example', invalid, invalid === labels ? 0 : Date.now() + 5000,
+    const stopped = await serviceFree('example', invalid, invalid === labels ? 0 : Date.now() + 5000,
       undefined, async () => assert.fail('must not launch'));
     assert.equal(stopped.outcome.cause, invalid === labels ? 'budget-exhausted' : 'environment-incomplete');
   }

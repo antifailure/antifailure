@@ -1,3 +1,4 @@
+import { withChoiceService } from '../src/choice-service.ts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -161,6 +162,9 @@ test('a new receipt above a stationary repeated line survives a redraw', async t
   assert.equal(result.outcome.verdict, 'pass', result.outcome.detail);
 });
 
+const serviceFree = (...args: Parameters<typeof runTerminal>) =>
+  withChoiceService({ base_url: '', choiceService: 'none' }, () => runTerminal(...args));
+
 test('opening choices require fresh, unambiguous approval and never use a saved key', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'af-open-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -168,7 +172,7 @@ test('opening choices require fresh, unambiguous approval and never use a saved 
     writeFileSync(join(cwd, 'screens'), JSON.stringify([screen]));
     writeFileSync(join(cwd, 'keys'), '');
     const path = new DecisionPath(expected);
-    const [result] = await runTerminal({ cwd, path, workflows: [{
+    const [result] = await serviceFree({ cwd, path, workflows: [{
       name: 'fulfillment', command: process.execPath, args: ['-e', reader],
       control: 'Pickup', alternativeControls, expect: [JSON.stringify(receipt)], never: ['FATAL'],
       screen: { rows: 24, cols: 80 }, maxMs: 8000,

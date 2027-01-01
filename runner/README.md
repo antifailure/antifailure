@@ -19,6 +19,24 @@ results, not instructions. The runner rejects it with exit code 2, even
 if you add an output directory. The separate `af replay` command takes
 a saved agent scenario, not a runner report.
 
+## Independent opening choices
+
+Restarting the client does not undo orders or other writes. When a workflow
+uses `alternative_controls`, the engine must confirm either no service
+(`choiceService: "none"`) or a supported copy. Missing information blocks
+the check. A single opening control needs no adapter.
+
+For one disposable local Go service with all state in a synthetic file, use
+`engine/pkg/choicecopy.File` as the HTTP handler. Pass the initial bytes,
+a private scratch directory, the ordinary handler, and a handler that reads
+and writes only the supplied copy. Set `database.provider: none` and declare
+`{name: AF_CHOICE_COPIES, value: local-v1}` in that web service's `env`.
+Do not share the instance with other clients or use background writers.
+Every choice, including the first, gets a new file. The runner compares the
+starting and ending fingerprints on replay. It never sends the file contents
+to the report or deletes a copy. If interrupted, discard the disposable
+instance rather than reusing it.
+
 ## No build step
 
 Node runs the TypeScript directly by stripping the types. That rules out

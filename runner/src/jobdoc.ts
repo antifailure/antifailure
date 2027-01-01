@@ -19,6 +19,7 @@ import type { DesktopApp } from './drivers/desktop.ts';
 import type { PagesDoc } from './pages/read.ts';
 
 export interface JobDocument {
+  readonly choiceService?: 'none' | 'local-v1';
   readonly decisions?: { readonly expected?: readonly string[] };
   readonly base_url: string;
   readonly artifacts: string;

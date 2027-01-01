@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { looksMinted, reduceURL } from './observe.ts';
 import { anchored, answerFor, meetsAll, namedControls, quotedParts, type Action, type Planner, type Snapshot, type Workflow } from './workflow.ts';
 import { verdictFor, type Cause, type Verdict } from './verdict.ts';
+import { serviceForChoices } from './choice-service.ts';
 
 export interface ApprovedChoice {
   readonly ordinal: number;
@@ -30,6 +31,7 @@ export async function exploreControls(
     return { outcome: blocked('Expected two to eight distinct opening choices.'), controlVerdicts };
   }
   let worst: Observation | undefined;
+  const service = serviceForChoices(surface, deadline, path);
   for (const label of labels) {
     if (path?.different) break;
     const remaining = deadline - Date.now();
@@ -40,7 +42,10 @@ export async function exploreControls(
         return visible.find(item => item.label === label);
       },
     };
-    const result = remaining <= 0 ? blocked('The shared time budget ran out.', 'budget-exhausted') : await drive(choice, remaining);
+    const result = remaining <= 0 ? blocked('The shared time budget ran out.', 'budget-exhausted')
+      : await service(choice, drive) ?? blocked(path?.different
+        ? 'Replay stopped at a changed observation. Run again without replay to check the new result.'
+        : 'Could not verify a fresh service copy and its effects for this choice.');
     const verdict = verdictFor(result.cause);
     controlVerdicts.push(verdict);
     if (!worst || verdict === 'fail' || verdictFor(worst.cause) === 'pass' ||

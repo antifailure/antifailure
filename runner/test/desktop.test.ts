@@ -1,3 +1,4 @@
+import { withChoiceService } from '../src/choice-service.ts';
 // The desktop surface: the adapter that turns an accessibility tree into the
 // snapshot the planner already consumes, the loop that drives it, and both of
 // the real applications it was built against.
@@ -1047,10 +1048,23 @@ test('a flaky desktop workflow reports the steps of the attempt that failed', as
     `the steps are not the failing attempt's: ${JSON.stringify(r.steps)}`);
 });
 
+const serviceFree = (...args: Parameters<typeof runDesktop>) =>
+  withChoiceService({ base_url: '', choiceService: 'none' }, () => runDesktop(...args));
+
 const fulfillment = {
   name: 'Fulfill order', description: 'Place an order.', expect: ['"Order confirmed"'],
   control: 'Pickup', alternativeControls: ['Delivery'],
 };
+
+test('direct Electron calls without a service selection stop before launch', async () => {
+  let opened = false;
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, workflows: [fulfillment],
+    open: async () => { opened = true; return scripted([]); },
+  });
+  assert.equal(opened, false);
+  assert.equal(result!.outcome.verdict, 'blocked');
+});
 
 test('Electron refuses missing or ambiguous alternatives before pressing anything', async () => {
   for (const menu of [
@@ -1058,7 +1072,7 @@ test('Electron refuses missing or ambiguous alternatives before pressing anythin
     screen({ controls: ['Pickup', 'Delivery'], ambiguous: ['Delivery'] }),
   ]) {
     const surface = scripted([menu]);
-    const [result] = await runDesktop({
+    const [result] = await serviceFree({
       app: { kind: 'electron', executablePath: 'unused' }, workflows: [fulfillment],
       open: async () => surface, settle: FAST,
     });
@@ -1069,7 +1083,7 @@ test('Electron refuses missing or ambiguous alternatives before pressing anythin
 
 test('an explicit Electron profile cannot override choice isolation', async () => {
   let opened = false;
-  const [result] = await runDesktop({
+  const [result] = await serviceFree({
     app: { kind: 'electron', executablePath: 'unused', args: ['--user-data-dir=shared'] },
     workflows: [fulfillment], open: async () => { opened = true; return scripted([]); },
   });
@@ -1086,7 +1100,7 @@ test('a different second menu stops Electron replay before a second click', asyn
       screen({ text: 'Order confirmed' }),
     ]));
     let opened = 0;
-    const [result] = await runDesktop({
+    const [result] = await serviceFree({
       app: { kind: 'electron', executablePath: 'unused' }, path, workflows: [fulfillment],
       open: async () => surfaces[opened++]!, settle: FAST,
     });
@@ -1109,7 +1123,7 @@ test('Electron alternatives use separate profiles, replay the failure and notice
   const { DecisionPath } = await import('../src/decisions.ts');
   const run = async (repaired: boolean, expected?: string[]) => {
     const path = new DecisionPath(expected);
-    const results = await runDesktop({
+    const results = await serviceFree({
       path, workflows: [fulfillment], attempts: 3,
       app: {
         kind: 'electron', executablePath: binary.path,

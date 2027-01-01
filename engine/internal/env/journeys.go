@@ -62,6 +62,31 @@ func localJourneys(m *schema.Manifest, base string) bool {
 	return true
 }
 
+// A service can keep state in a file even without a database. Only the
+// selected, single local service can opt in to making independent copies.
+func choiceService(m *schema.Manifest, status *Result) string {
+	if m == nil || status == nil || m.HasPostgres() || len(m.Datastores) != 0 {
+		return ""
+	}
+	if len(m.Services) == 0 && len(status.Services) == 0 && status.URL == "" {
+		return "none"
+	}
+	if len(m.Services) != 1 || len(status.Services) != 1 || !localJourneys(m, status.URL) {
+		return ""
+	}
+	name, url := openedService(m, status.Services)
+	s := status.Services[0]
+	if name == "" || name != m.OpenedService() || url != status.URL || !s.Ready || s.Instances > 1 {
+		return ""
+	}
+	for _, v := range m.Services[0].Env {
+		if v.Name == "AF_CHOICE_COPIES" && v.Value == "local-v1" {
+			return "local-v1"
+		}
+	}
+	return ""
+}
+
 func (o *Orchestrator) driveTasks(ctx context.Context, job runnerJob, alternatives bool) (*TestReport, error) {
 	m := o.opts.Manifest
 	local := alternatives && localJourneys(m, job.BaseURL)
