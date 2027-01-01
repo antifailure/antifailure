@@ -1073,3 +1073,13 @@ test('approved desktop goals reopen the menu and compare the chosen result', asy
   assert.deepEqual(broken.verdicts, ['pass', 'fail']);
   assert.notDeepEqual(broken.events, good.events);
 });
+
+test('a missing named opening button blocks a written desktop task', async () => {
+  const surface = scripted([screen({ controls: ['Cancel'] })]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface,
+    workflows: [{ name: 'save', description: 'Press Save.', expect: ['"Saved"'] }],
+  });
+  assert.equal(result!.outcome.verdict, 'blocked');
+  assert.deepEqual(surface.acted, []);
+});

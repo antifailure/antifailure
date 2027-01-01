@@ -353,7 +353,11 @@ on the host or test device. The local service copy is fresh on replay.
 Reset any persistent device or desktop data in the test fixture.
 
 An `expect` list makes the result required. Otherwise the observation
-is advisory. Missing tools leave coverage blocked. Use
+is advisory. Missing tools leave coverage blocked. Replay identifies an
+unavailable Appium server before launching a phone session. A written
+task that starts with an explicit button instruction also blocks if
+the runner cannot identify a unique opening action. Once the runner
+performs the action, a missing required result fails the task. Use
 `af test --save-decisions ../run.json` and
 `af test --replay-decisions ../run.json` to compare the choices and
 observed results. Platform events use fingerprints in the shared

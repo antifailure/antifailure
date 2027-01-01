@@ -798,5 +798,19 @@ test('Appium disappearing on replay retains a blocked result and the first diffe
     assert.ok(path.different);
     assert.equal(path.events.length, 1);
     assert.deepEqual(path.events, path.observed);
+    assert.match(path.events[0]!, /^platform appium-unavailable /);
+  }
+});
+
+test('a missing named opening button blocks a written phone task', async () => {
+  const server = await appium(0, PHONE_LOADING, phoneJournal('other'));
+  try {
+    const [result] = await runMobile({
+      platform: fixturePhone, serverURL: server.url, artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')),
+      workflows: [{ ...READ_ON_PHONE, description: 'Press Save.' }],
+    });
+    assert.equal(result!.outcome.verdict, 'blocked');
+  } finally {
+    server.close();
   }
 });

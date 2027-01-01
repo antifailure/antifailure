@@ -162,7 +162,7 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
 
   const results: WorkflowResult[] = [];
   for (const workflow of job.workflows) {
-    const matched = job.path?.platform(job.platform.surface, 'goal', workflow.name, workflow.control, workflow.expect, reachable);
+    const matched = job.path?.platform(surface, reachable ? 'goal' : 'appium-unavailable', workflow.name, workflow.control, workflow.expect, reachable);
     if (matched === false && reachable) {
       results.push(blockedMobile(surface, workflow, sink, {
         cause: 'runner-failure', detail: 'The recorded task or Appium availability changed before launch.', durationMs: 0,
@@ -307,6 +307,10 @@ async function runOneMobile(
         // decides whether that is a pass, so both surfaces reach a verdict
         // through exactly one function.
         stopped = finalJudgement(workflow, snapshot, action.why, steps);
+        break;
+      }
+      if (action.kind === 'stuck' && action.missingControl) {
+        stopped = { cause: 'runner-failure', detail: action.why };
         break;
       }
       if (action.kind === 'stuck') {

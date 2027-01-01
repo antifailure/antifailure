@@ -152,12 +152,19 @@ export class DecisionPath {
     return this.#note(`option ${fingerprint(JSON.stringify([stable, label]))}`);
   };
 
-  platform(surface: string, stage: 'goal' | 'choice' | 'result' | 'setup', ...observation: unknown[]): boolean {
+  platform(surface: string, stage: 'goal' | 'choice' | 'result' | 'setup' | 'appium-unavailable', ...observation: unknown[]): boolean {
     // Older traces stored only the fingerprint. Preserve their comparison
     // while labelling new events with a bounded, non-sensitive stage.
     const legacy = this.#expected?.some(event => /^platform [a-f0-9]{64}$/.test(event));
+    const digest = fingerprint(JSON.stringify([surface, ...observation]));
+    if (stage === 'appium-unavailable') {
+      // Old blocked recordings already hashed readiness into the goal.
+      const prior = this.#expected?.[this.#events.length];
+      if (prior === `platform ${digest}` || prior === `platform goal ${digest}`) return this.#note(prior);
+      return this.#note(`platform appium-unavailable ${digest}`);
+    }
     const prefix = legacy ? 'platform' : `platform ${stage}`;
-    return this.#note(`${prefix} ${fingerprint(JSON.stringify([surface, ...observation]))}`);
+    return this.#note(`${prefix} ${digest}`);
   }
 
   platformStep(surface: string, page: Snapshot, action: Action): boolean {

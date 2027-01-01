@@ -49,7 +49,7 @@ const digest = "[a-f0-9]{64}"
 var browserEvent = regexp.MustCompile("^(task " + digest + " attempt [12]|open " + digest +
 	"|reply (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|OTHER) [1-5][0-9]{2} " + digest +
 	"|option " + digest +
-	"|(platform( (goal|choice|result|setup))?|goal|screen|discover (click|goto|fill)) " + digest +
+	"|(platform( (goal|choice|result|setup|appium-unavailable))?|goal|screen|discover (click|goto|fill)) " + digest +
 	"|fill (workflow-answer|known-field|required-field) " + digest +
 	"|check (required-radio|required-option|required-box) " + digest +
 	"|click (submit-form|named-control|progress-control|retry) " + digest +
@@ -530,6 +530,12 @@ func firstEvent(name string, a, b []string) string {
 		if a[i] != b[i] {
 			if name == "browser" {
 				if strings.HasPrefix(b[i], "platform ") || strings.HasPrefix(a[i], "platform ") {
+					if strings.HasPrefix(b[i], "platform appium-unavailable ") {
+						return fmt.Sprintf("platform event %d: Appium unavailable or not ready before launch", i+1)
+					}
+					if strings.HasPrefix(a[i], "platform appium-unavailable ") && strings.HasPrefix(b[i], "platform goal ") {
+						return fmt.Sprintf("platform event %d: Appium is now ready", i+1)
+					}
 					goal := 0
 					for _, event := range b[:i+1] {
 						if strings.HasPrefix(event, "platform goal ") {

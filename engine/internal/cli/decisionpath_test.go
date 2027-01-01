@@ -283,3 +283,11 @@ func TestOutboxCountsReplay(t *testing.T) {
 	}
 	require.NotContains(t, before.difference(trace("pending=private delivered=2")), "private")
 }
+
+func TestAppiumReadinessMismatch(t *testing.T) {
+	blocked := []string{"platform appium-unavailable " + pathID("hidden")}
+	require.True(t, validBrowser(blocked))
+	for _, prefix := range []string{"platform ", "platform goal "} {
+		require.Equal(t, "platform event 1: Appium unavailable or not ready before launch", firstEvent("browser", []string{prefix + pathID("ready")}, blocked))
+	}
+}

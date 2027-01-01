@@ -325,6 +325,7 @@ async function attemptOnce(
         if (!workflow.control && !planner.read) return { cause: 'succeeded', detail: action.why };
         return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
       case 'stuck': {
+        if (action.missingControl) return { cause: 'runner-failure', detail: action.why };
         // Not yet a verdict. A planner that finds nothing to press may be
         // looking at a screen that has not finished drawing, and that looks
         // exactly like a screen that offers nothing. Given what patience is
