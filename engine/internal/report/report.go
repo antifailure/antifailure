@@ -754,7 +754,7 @@ func (r Run) NothingVerified() bool {
 // EvidenceSource describes who observed effects, independently of the verdict.
 func (r Run) EvidenceSource() string {
 	var sources []string
-	if slices.ContainsFunc(r.Checks, func(c Check) bool { return c.AdapterReported }) {
+	if r.hasAdapterEvidence() {
 		sources = append(sources, "Journey checks rely on adapter-reported effects. A matching report can miss an incorrect delivery.")
 	}
 	if len(r.MustHappen) > 0 {

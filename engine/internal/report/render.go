@@ -34,7 +34,7 @@ func (r Run) Markdown() string {
 	answer := r.readiness()
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", answer, r.because(answer)+r.toRead())
+	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", r.heading(answer), r.because(answer)+r.toRead())
 
 	for _, d := range r.Decisions {
 		fmt.Fprintf(&b, "%s because %s.\n\n", prose(d.Action), prose(d.Why))

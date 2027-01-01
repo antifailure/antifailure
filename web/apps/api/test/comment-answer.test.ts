@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { commentBody, reachable, type CommentInput } from '../src/github/render.ts'
 
+const ADAPTER = 'Merge checks rely on adapter-reported effects'
 const READY = 'Ready to merge'
 const NOT_READY = 'Not ready to merge'
 const UNKNOWN = 'Could not tell if this is ready to merge'
@@ -33,7 +34,7 @@ const headings = (text: string) => text.match(/^### .*$/gm) ?? []
 
 describe('the pull request comment', () => {
   it('has the report answer as its only heading when the check is green', () => {
-    for (const answer of [READY, NOT_READY, UNKNOWN]) {
+    for (const answer of [READY, ADAPTER, NOT_READY, UNKNOWN]) {
       const text = body('passed', answer)
       assert.deepEqual(headings(text), [`### Antifailure: ${answer}`])
       assert.doesNotMatch(text, /Every check passed|Nothing here blocks the merge/)
@@ -56,7 +57,7 @@ describe('the pull request comment', () => {
   })
 
   it('does not lead with an answer while a newer run is going', () => {
-    for (const answer of [READY, NOT_READY, UNKNOWN]) {
+    for (const answer of [READY, ADAPTER, NOT_READY, UNKNOWN]) {
       assert.match(headings(body('running', answer))[0]!, /Building the environment/)
     }
   })
@@ -69,7 +70,7 @@ describe('the pull request comment', () => {
   // A new wording in the engine would quietly bring the second heading back.
   it('knows the answers the engine writes', () => {
     const engine = readFileSync(new URL('../../../../engine/internal/report/readiness.go', import.meta.url), 'utf8')
-    for (const answer of [READY, NOT_READY, UNKNOWN]) {
+    for (const answer of [READY, ADAPTER, NOT_READY, UNKNOWN]) {
       assert.ok(engine.includes(`readiness = "${answer}"`), answer)
     }
   })
