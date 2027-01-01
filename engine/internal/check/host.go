@@ -66,7 +66,9 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	// nobody can answer is a hang, not a finding.
 	cmd.Stdin = nil
 	cmd.Stdout = &out
-	cmd.Stderr = &out
+	if !s.journeyPrefix {
+		cmd.Stderr = &out
+	}
 	cmd.WaitDelay = killGrace
 	configureProcessGroup(cmd)
 

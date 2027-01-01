@@ -95,3 +95,18 @@ func TestJourneyCommandFailure(t *testing.T) {
 		require.NotContains(t, got.Detail, "private")
 	}
 }
+
+func TestJourneyHostDiagnostic(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	r := Runner{Root: t.TempDir()}
+	script := `echo private >&2
+ case "$2" in
+ "") echo '[{"facts":["ready"],"offers":["save"]}]' ;;
+ save) echo '[{"facts":["ready"],"offers":["save"]},{"facts":["consistent"],"verdict":"pass"}]' ;;
+ esac`
+	got := r.Run(t.Context(), []Spec{{Command: "sh", Args: []string{"-c", script, "adapter", "--af-journey-v1"}, Timeout: time.Minute}})[0]
+	require.Equal(t, VerdictPass, got.Verdict)
+	require.Empty(t, got.Output)
+}

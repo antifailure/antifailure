@@ -39,9 +39,10 @@ const (
 // the manifest's schema.Check by FromSchema so the two cannot drift apart in
 // the fields they share.
 type Spec struct {
-	Name    string
-	Command string
-	Args    []string
+	journeyPrefix bool
+	Name          string
+	Command       string
+	Args          []string
 	// Cwd is relative to the repository root, or relative to the service's
 	// working directory when Service is set. Empty is the root or the service's
 	// own working directory.

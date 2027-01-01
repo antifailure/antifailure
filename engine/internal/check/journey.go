@@ -171,6 +171,7 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 		b := frontier[0]
 		frontier = frontier[1:]
 		request := s
+		request.journeyPrefix = true
 		request.Args = append(slices.Clone(s.Args), b.path...)
 		started++
 		raw := r.runOne(ctx, request)
