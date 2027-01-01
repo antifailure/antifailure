@@ -100,6 +100,8 @@ export interface Snapshot {
   readonly ambiguous?: readonly string[];
   /** Fingerprints of the declared method and destination of visible submitters. */
   readonly submissions?: Readonly<Record<string, string>>;
+  /** Unambiguous links within the app that can lead away from a server error. */
+  readonly recoveryLinks?: readonly string[];
   /** submits are the controls that submit a form, by accessible name.
    *
    *  A subset of `controls`, kept apart so a planner has an answer on a form
