@@ -68,6 +68,15 @@ export function setupResults(runs: readonly TeamRun[], watchedId: string | null)
   if (!current || (!watchedId && !runIsInFlight(current.state))) {
     return { watched: null, result: teamResult(runs), older: null };
   }
+  if (index > 0 && current.pull_request !== null) {
+    const saved = current;
+    const newer = runs.slice(0, index).findIndex((run) =>
+      run.repository === saved.repository && run.pull_request === saved.pull_request);
+    if (newer >= 0) {
+      index = newer;
+      current = runs[index]!;
+    }
+  }
   if (index > 0 && !runIsInFlight(current.state) && !teamResult([current])) {
     // An interrupted attempt must not hide a retry between polls.
     index = 0;

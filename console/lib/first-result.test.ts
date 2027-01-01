@@ -33,6 +33,16 @@ test("reloading setup keeps passing retry #304 above earlier failure #202", () =
   }
 });
 
+test("a new push to the saved PR takes priority over its previous pass", () => {
+  const queued = { ...run, id: "push", state: "queued", proved: "0" };
+  const unrelated = { ...queued, id: "other", repository: "team/other" };
+  const restored = setupResults([unrelated, queued, run], run.id);
+  assert.equal(restored.watched?.id, queued.id);
+  assert.equal(restored.result, null);
+  assert.equal(restored.older?.run.id, run.id);
+  assert.equal(setupResults([unrelated, run], run.id).result?.run.id, run.id);
+});
+
 test("show the most recent actual failure and link to that run, not just a PR number", () => {
   const broken = { ...run, id: "two", failing: "1", state: "failed" };
   assert.deepEqual(teamResult([run, broken, { ...broken, id: "three" }]), {
