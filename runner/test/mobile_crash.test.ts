@@ -224,3 +224,11 @@ test('an Android workflow without a launch time never reads a previous crash', a
   assert.equal(r.verdict, 'pass', r.detail);
   assert.equal(reads, 0);
 });
+
+test('a slow Android crash probe cannot hide a wrong receipt', async t => {
+  const result = await phone(t, android, ANDROID('Place order'), {
+    after: { source: ANDROID('Orders: 2') }, state: 1, maxMs: 900,
+  }, 'Place order', '"Orders: 1"');
+  assert.equal(result.cause, 'expectation-not-met');
+  assert.equal(result.asked.length, 1);
+});

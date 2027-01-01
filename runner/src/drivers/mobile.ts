@@ -395,6 +395,7 @@ async function runOneMobile(
     };
     outcome.detail = messages[outcome.cause] ?? 'The Android result could not be verified.';
   }
+  const decidedInTime = !expired() && ['pass', 'fail'].includes(verdictFor(outcome.cause));
   try {
     // A phone whose application crashed shows its home screen, so what comes of it is
     // nothing to press or an error of the driver's, and neither says crash. The driver
@@ -409,7 +410,7 @@ async function runOneMobile(
           'which is what an app that crashed looks like.',
       };
     }
-    if (expired() && outcome.cause !== 'application-error') {
+    if (!decidedInTime && expired() && outcome.cause !== 'application-error') {
       outcome = { cause: 'budget-exhausted', detail: `Android reached its budget.duration of ${budget} ms.` };
     }
   } finally {
