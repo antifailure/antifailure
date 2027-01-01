@@ -102,9 +102,9 @@ payments or database. Each button replaces the shop with a receipt. A switch
 on the test activity makes it show the wrong receipt after the same press.
 For example, **Place order** should show **Orders: 1**, not **Orders: 2**.
 
-Start Appium with UiAutomator2 on localhost port 4723. Set `ANDROID_HOME` to
-the SDK folder and put its platform tools on your path. With the emulator
-running, start in the repository root:
+Start Appium with the `UiAutomator2` driver on localhost port 4723.
+Set `ANDROID_HOME` to the SDK folder and put its platform tools on your
+path. With the emulator running, start in the repository root:
 
 ```sh
 adb devices
