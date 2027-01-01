@@ -460,3 +460,12 @@ func TestNestedPassNeedsEveryPathAndCopy(t *testing.T) {
 	require.False(t, job.coveredChoices(r, nil, 2))
 	require.True(t, job.coveredChoices(r, nil, 3))
 }
+
+func TestNestedFailureRequiresPathEvidence(t *testing.T) {
+	job := runnerJob{Terminal: []terminalDoc{{Name: "shop", Control: "Delivery", NestedControls: &schema.NestedControls{After: "Delivery", Controls: []string{"Standard", "Express"}}}}}
+	r := []WorkflowResult{{Workflow: "shop"}}
+	r[0].Outcome.Verdict = "fail"
+	require.False(t, job.coveredChoices(r, nil, 0))
+	r[0].ControlLeaves = []ControlLeaf{{Status: "fail"}, {Status: "not-run"}}
+	require.True(t, job.coveredChoices(r, nil, 0))
+}

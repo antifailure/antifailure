@@ -1260,11 +1260,17 @@ func (job runnerJob) coveredChoices(results []WorkflowResult, events []string, v
 			return true
 		}
 		for _, r := range results {
-			if r.Workflow == name && r.Outcome.Verdict == "pass" {
+			if r.Workflow != name {
+				continue
+			}
+			if nested && r.Outcome.Verdict == "fail" && !slices.ContainsFunc(r.ControlLeaves, func(leaf ControlLeaf) bool { return leaf.Status == "fail" }) {
+				return false
+			}
+			if nested && (r.Outcome.Verdict == "fail" || r.Outcome.Verdict == "pass") && len(r.ControlLeaves) != count {
+				return false
+			}
+			if r.Outcome.Verdict == "pass" {
 				if nested {
-					if len(r.ControlLeaves) != count {
-						return false
-					}
 					for _, leaf := range r.ControlLeaves {
 						if leaf.Status != "pass" {
 							return false
