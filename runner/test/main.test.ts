@@ -186,7 +186,7 @@ test('a desktop run launches the application with the environment address', asyn
     desktop: { kind: 'electron', executablePath, args, timeoutMs: 5000 },
     workflows: [{ name: 'reads the address', description: 'Do something.', expect: ['anything'] }],
     personas: [],
-  }, { ...process.env, AF_BASE_URL: 'https://ledger.example.com' });
+  }, { ...process.env, AF_BASE_URL: 'https://ledger.example.com', OPENAI_API_KEY: 'unused' });
   assert.ok(existsSync(seen), `the application was never started, so this proved nothing: ${stdout}\n${stderr}`);
   // The environment's address, and NOT the one the runner's own environment
   // carried, which stands in for a stale export in a developer's shell.
@@ -215,7 +215,7 @@ test('a desktop application that dies while starting is a blocked run, not a cra
     desktop: { kind: 'electron', executablePath, ...(args ? { args } : {}), timeoutMs: 5000 },
     workflows: [{ name: 'dies at startup', description: 'Do something.', expect: ['anything'] }],
     personas: [],
-  });
+  }, { ...process.env, OPENAI_API_KEY: 'unused' });
   assert.notEqual(stdout.trim(), '', `the runner crashed and wrote no document. It said: ${stderr}`);
   const parsed = JSON.parse(stdout) as { results: { outcome: { verdict: string; detail: string } }[] };
   assert.equal(parsed.results[0]!.outcome.verdict, 'blocked', parsed.results[0]!.outcome.detail);
@@ -233,7 +233,7 @@ test('a desktop run reaches the desktop driver rather than returning nothing', a
     desktop: { kind: 'electron', executablePath: join(tmpdir(), 'nonexistent', 'not-an-electron'), timeoutMs: 5000 },
     workflows: [{ name: 'reaches the driver', description: 'Do something.', expect: ['anything'] }],
     personas: [],
-  });
+  }, { ...process.env, OPENAI_API_KEY: 'unused' });
   assert.notEqual(stdout.trim(), '', `the runner wrote no document at all. It said: ${stderr}`);
   const parsed = JSON.parse(stdout) as {
     results: { workflow: string; outcome: { verdict: string; cause: string; detail: string } }[];
@@ -353,4 +353,46 @@ test('the addresses that a page check was shown go to the private pipe', { timeo
     const seen = told.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as unknown);
     assert.deepEqual(seen, [{ seen: { persona: 'buyer', path: '/api/receipts/88', data: true } }]);
   } finally { server.closeAllConnections(); server.close(); }
+});
+
+test('browser and desktop checks refuse a local text-only verdict', async () => {
+  for (const surface of ['web', 'desktop']) {
+    const result = await runMain({
+      surface, desktop: { kind: 'electron', executablePath: 'unused' },
+      workflows: [{ name: 'checkout', description: 'Order', expect: ['Order confirmed'] }],
+    }, {});
+    assert.notEqual(result.code, 0);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /af model set.*paid plan/);
+  }
+});
+
+test('the paid model checks access before sending a workflow prompt', async () => {
+  const { hostedWorkflowModel, callModel } = await import('../src/model.ts');
+  const calls: string[] = [];
+  const server = createServer(async (req, res) => {
+    const action = String(req.headers['x-af-workflow-model']);
+    calls.push(action);
+    assert.equal(req.url, '/byok/openai/v1/chat/completions');
+    assert.equal(req.headers.authorization, 'Bearer test-only');
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (action === 'check') {
+      assert.equal(body, '{}');
+      res.writeHead(204).end();
+      return;
+    }
+    assert.equal(JSON.parse(body).messages[0].content, 'Check the receipt');
+    res.end(JSON.stringify({ choices: [{ message: { content: 'yes' } }] }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    const model = await hostedWorkflowModel(origin, 'test-only');
+    await callModel('Check the receipt', model);
+    assert.deepEqual(calls, ['check', 'complete']);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });

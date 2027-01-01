@@ -17979,14 +17979,13 @@ Write each ` + "`" + `expect` + "`" + ` line about the page where the workflow e
 welcome message arrives in the inbox" is checked against
 [the inbox](/docs/guides/inbox).
 
-**Put the text your page shows in double quotes.** That check needs no model key.
-Without a key, the runner looks for the whole phrase, even a single word like
-` + "`" + `Dashboard` + "`" + `. Sharing some words is not enough. It cannot infer that an order shipped from a message that says a parcel left
-the warehouse. Quote the words you want to see, or use a model key for a sentence
-that needs interpretation.
+Browser and desktop workflows require a model. Run ` + "`" + `af model set anthropic` + "`" + `
+or ` + "`" + `af model set openai` + "`" + ` to use your own key. With no local key, sign in
+with ` + "`" + `af login` + "`" + ` on a paid plan that includes the Azure workflow model.
+The runner checks access before sending page text to the control plane.
 
-**With a model key**, the runner asks the model to read the screen and check the
-sentences that have no quotes. For each yes or no, it asks the same model to look
+Put literal text in double quotes to check for that exact phrase.
+The model reads the screen to check sentences without quotes. For each yes or no, it asks the same model to look
 again for a mistake. The second request contains one sentence and the screen.
 It leaves out the first answer.
 
@@ -24019,12 +24018,9 @@ af mcp -C /path/to/your-project
 
 Manage the AI model key the agents use on this machine.
 
-The agents use an AI model to decide what to do on a page. You bring your own
-key. It is stored on this machine, and calls go straight to the provider.
-
-Without a key, the agents follow fixed rules. Tasks (workflows in antifailure.yaml)
-still run in a real browser and still pass or fail. With a key, an agent can
-follow a task you wrote as a plain sentence.
+Browser and desktop workflows require a model. Use 'af model set' to store
+your own key on this machine. Calls go straight to the provider. With no local
+key, sign in with 'af login' on a paid plan that includes the Azure model.
 
 If you use a control plane, store the key there with 'af provider'. It encrypts
 the key and limits what you spend on it each month.
@@ -25333,6 +25329,9 @@ has the order for the four features whose credential Terraform must not hold.
 | ` + "`" + `AF_SITE_ORIGIN` + "`" + ` | unset | Every browser origin allowed to post to the routes a page on the marketing site calls: ` + "`" + `POST /v1/leads` + "`" + `, ` + "`" + `POST /v1/applications` + "`" + ` and ` + "`" + `POST /v1/site/events` + "`" + `. One whole origin such as ` + "`" + `https://example.com` + "`" + `, or several separated by commas, such as ` + "`" + `https://example.com,https://www.example.com` + "`" + `. A site served on both an apex and a ` + "`" + `www` + "`" + ` hostname needs both, because the browser sends the hostname the visitor is standing on and the comparison is exact. These are the only routes on the server that answer a cross-origin browser, and this is the only variable that widens them. Unset means no other origin may post, so a contact form on a separate marketing host cannot submit and reports a network error; the routes still answer ` + "`" + `curl` + "`" + ` and a page on this origin. Never a wildcard: there is no value meaning "any origin". A value carrying a path, a query or a fragment stops the process, because a browser sends only scheme, host and port and such a value could never match, which would allow nobody while looking configured. An empty entry, from a stray comma, stops it too. |
 | ` + "`" + `AF_LEAD_NOTIFY_EMAIL` + "`" + ` | unset | Where an enterprise lead is announced. Unset means leads are recorded and nobody is mailed, which the startup log says and which the form itself tells the person who filled it in. Setting it **without** a mailer, meaning ` + "`" + `AF_RESEND_API_KEY` + "`" + ` and ` + "`" + `AF_MAIL_FROM` + "`" + `, is called out at startup as its own state: that deployment believes it is announcing leads and cannot. Read the queue in either case with ` + "`" + `af-control-plane-backup leads` + "`" + `. |
 | ` + "`" + `AF_GITHUB_API_BASE` + "`" + ` | ` + "`" + `https://api.github.com` + "`" + ` | Where the GitHub API lives. For GitHub Enterprise Server, and for tests. |
+| ` + "`" + `AF_AZURE_OPENAI_ENDPOINT` + "`" + ` | unset | HTTPS Azure OpenAI resource origin, such as ` + "`" + `https://example.openai.azure.com` + "`" + `. Set all three Azure values together to include workflow checks for paid plans. |
+| ` + "`" + `AF_AZURE_OPENAI_DEPLOYMENT` + "`" + ` | unset | Azure deployment name for workflow chat completions. |
+| ` + "`" + `AF_AZURE_OPENAI_KEY` + "`" + ` | unset | Azure resource key held by the control plane. |
 | ` + "`" + `AF_MODEL_PRICES` + "`" + ` | unset | What a model costs, as ` + "`" + `model=input/output` + "`" + ` in US dollars per million tokens, comma separated: ` + "`" + `claude-sonnet-5=2/10,gpt-4.1=2/8` + "`" + `. Adds to the built-in defaults rather than replacing them. A model with no price is **refused** rather than charged nothing, because a request that spends money and adds nothing to the total is a spend cap that does not cap spending. A malformed entry stops the process at startup rather than being skipped, since a skipped entry is a model silently falling back to another price. |
 | ` + "`" + `AF_PROVIDER_KEY_SECRET` + "`" + ` | unset | 32 bytes of base64, the secret that seals customers' Anthropic and OpenAI keys, and the sealing key for version ` + "`" + `v1` + "`" + `. Generate one with ` + "`" + `openssl rand -base64 32` + "`" + `. Unset means keys cannot be stored at all: saving one is refused rather than written in the clear. It must not live in the same place as the database, or a database dump carries both halves. Anything other than 32 bytes stops the process at startup rather than failing later on the one action the feature exists for. Anything that is not canonical base64 stops it too, because Buffer decoding drops characters it does not recognise and a truncated paste would otherwise decode to a short key. On its own it is the whole configuration and no other variable here is needed. |
 | ` + "`" + `AF_PROVIDER_KEY_SECRETS` + "`" + ` | unset | More sealing keys, as ` + "`" + `v2=<32 bytes of base64>` + "`" + `, comma separated, in the same ` + "`" + `identifier=key` + "`" + ` grammar as ` + "`" + `AF_LICENSE_PUBLIC_KEYS` + "`" + ` and for the same reason: something holding exactly one key cannot rotate without invalidating everything in the field. **Merged with** ` + "`" + `AF_PROVIDER_KEY_SECRET` + "`" + ` rather than replacing it, so a rotation adds one new value and never has to read the old one back out of a vault to compose a combined string. Every key named here can OPEN a stored credential; which one new credentials are sealed under is ` + "`" + `AF_PROVIDER_KEY_VERSION` + "`" + `. Two different keys under one version stops the process, because rows filed under that version were sealed with one of them and there is no safe choice between them. A version is up to 32 characters of lower case letters, digits, dot, dash or underscore. The start-up log prints the versions held, which is the only way to confirm a new revision picked a new key up without decrypting somebody's credential. |

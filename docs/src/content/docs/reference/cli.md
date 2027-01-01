@@ -1745,12 +1745,9 @@ af mcp -C /path/to/your-project
 
 Manage the AI model key the agents use on this machine.
 
-The agents use an AI model to decide what to do on a page. You bring your own
-key. It is stored on this machine, and calls go straight to the provider.
-
-Without a key, the agents follow fixed rules. Tasks (workflows in antifailure.yaml)
-still run in a real browser and still pass or fail. With a key, an agent can
-follow a task you wrote as a plain sentence.
+Browser and desktop workflows require a model. Use 'af model set' to store
+your own key on this machine. Calls go straight to the provider. With no local
+key, sign in with 'af login' on a paid plan that includes the Azure model.
 
 If you use a control plane, store the key there with 'af provider'. It encrypts
 the key and limits what you spend on it each month.

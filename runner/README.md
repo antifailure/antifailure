@@ -77,23 +77,19 @@ Five verdicts, and the distinction that matters is between `fail` and
 password: none of those is evidence about the application, and charging them to
 it is how people learn to ignore the results.
 
-A quoted expectation asks for the text itself. Without a key the runner
-can match plain labels. Only browser and desktop workflows ask a model. Both readings
+A quoted expectation asks for the text itself. Only browser and desktop workflows ask a model. Both readings
 must agree and the first must quote visible text. A planner saying it is finished proves nothing by
 itself. A check without enough evidence is `unverified`.
 
-## Bring your own key
+## Workflow model access
 
-With `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` set, a model reads the page and
-decides what a person would do next. Without one, the deterministic planner
-runs and the workflows that depend on reading a page come back `unverified`
-rather than guessed at.
+Browser and desktop workflows require a model. Use `af model set` or set
+`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. A local key takes precedence.
+`AF_MODEL` pins a model and `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` selects a gateway.
 
-The key is yours. Nothing here ships one, the engine never stores one, and the
-key is read from the runner's own environment rather than sent in the job
-document, so it never passes through a file the engine wrote or a document
-anybody logged. `AF_MODEL` pins a model; `ANTHROPIC_BASE_URL` and
-`OPENAI_BASE_URL` point at a gateway.
+With no local key, use `af login` on a paid plan. The runner checks access
+before sending guarded workflow prompts through the control plane to Azure.
+The Azure key stays on the server. Replaying recorded model answers works offline.
 
 Two properties matter more than the prompt. The model chooses from a fixed set
 of actions against names that are actually on the page, so it cannot invent a

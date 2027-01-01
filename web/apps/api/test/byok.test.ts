@@ -233,6 +233,7 @@ describe('spending a key against a budget', {
     api = await startApi({
       keyring,
       modelPrices: PRICES,
+      workflowModel: { endpoint: stubUrl, deployment: 'workflow-test', key: 'test-only' },
       providerBases: { anthropic: stubUrl, openai: stubUrl },
       // The REAL sink with a fake transport, so what is asserted below is the
       // payload this process would actually send rather than a double's
@@ -621,6 +622,32 @@ describe('spending a key against a budget', {
     const token = await engineToken()
     const res = await call(token, { model: 'test-model', messages: [] }, 'authorization')
     assert.equal(res.status, 200, res.text)
+  })
+
+  test('included workflows check the paid plan again on each Azure call', async () => {
+    const token = await engineToken()
+    const request = (action: string) => api.fetch('/byok/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'x-af-workflow-model': action, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'other', n: 5, messages: [{ role: 'user', content: 'Check the receipt' }] }),
+    })
+    try {
+      await api.admin`UPDATE organizations SET plan = 'team' WHERE id = ${org.orgId}`
+      assert.equal((await request('check')).status, 204)
+      assert.equal(seen.length, 0)
+      reply = { status: 200, body: { choices: [{ message: { content: 'yes' } }] } }
+      assert.equal((await request('complete')).status, 200)
+      assert.equal(seen[0]!.headers['api-key'], 'test-only')
+      assert.equal(seen[0]!.headers.authorization, undefined)
+      assert.deepEqual(JSON.parse(seen[0]!.body), {
+        model: 'workflow-test', max_completion_tokens: 4096, messages: [{ role: 'user', content: 'Check the receipt' }],
+      })
+    } finally {
+      await api.admin`UPDATE organizations SET plan = 'free' WHERE id = ${org.orgId}`
+    }
+    assert.equal((await request('check')).status, 402)
+    assert.equal((await request('complete')).status, 402)
+    assert.equal(seen.length, 1)
   })
 
   test('no token is refused, and a made-up one too', async () => {

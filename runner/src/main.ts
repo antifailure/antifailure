@@ -21,7 +21,7 @@ import { readPages, type PagesRead } from './pages/read.ts';
 import type { UIReport } from './ui/types.ts';
 import { engineInbox } from './inbox.ts';
 import { exitCodeFor } from './verdict.ts';
-import { callModel, fromEnvironment, type Complete, type ModelConfig } from './model.ts';
+import { callModel, fromEnvironment, hostedWorkflowModel, type Complete, type ModelConfig } from './model.ts';
 import { PromptGuard } from './promptguard.ts';
 import { cassetteFromEnvironment } from './cassette.ts';
 import { emit } from './emit.ts';
@@ -187,6 +187,15 @@ async function main(): Promise<number> {
     model = replayOnlyConfig(process.env);
   }
 
+  const surface: Surface = doc.surface ?? 'web';
+  const token = process.env.AF_WORKFLOW_TOKEN;
+  delete process.env.AF_WORKFLOW_TOKEN;
+  if (!model && doc.workflows?.length && (surface === 'web' || (surface === 'desktop' && doc.desktop))) {
+    model = token
+      ? await hostedWorkflowModel(process.env.AF_WORKFLOW_ORIGIN, token)
+      : await hostedWorkflowModel(process.env.AF_CONTROL_PLANE_URL, process.env.AF_CONTROL_PLANE_TOKEN);
+  }
+
   // In replay the network is not merely unused, it is unreachable: a miss
   // throws rather than falling through to this, and this exists so that a
   // future edit which removes that guard fails loudly instead of spending.
@@ -260,7 +269,6 @@ async function main(): Promise<number> {
   // of the three means anything without a page. Desktop is declared and not
   // built, and a run that asks for it is refused here rather than returning an
   // empty, misleadingly green result.
-  const surface: Surface = doc.surface ?? 'web';
   let results: WorkflowResult[] = [];
   let explorations: Exploration[] = [];
   let ui: UIReport | undefined;

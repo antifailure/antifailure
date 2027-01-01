@@ -121,6 +121,7 @@ import { mountConsole } from './console/index.ts'
 import type { ConsoleBuild } from './console/static.ts'
 import { MissingSealingKeyError, PROVIDERS, type Keyring, type Provider } from './providers/seal.ts'
 import { verifySignature } from './github/app.ts'
+import { paidWorkflowPlan, workflowCompletion, type WorkflowModel } from './providers/workflow.ts'
 import { forward, ProxyError } from './providers/proxy.ts'
 import { PricingError, type Price } from './providers/pricing.ts'
 import { handleDelivery } from './github/webhook.ts'
@@ -337,6 +338,7 @@ export interface ServerOptions {
   signupUrl?: string
   /** What each model costs, for charging a budget. */
   modelPrices?: Record<string, Price>
+  workflowModel?: WorkflowModel | undefined
   /** Where the providers live. Overridden in tests so nothing reaches a real
    *  one; unset means the real addresses. */
   providerBases?: Record<string, string>
@@ -2622,11 +2624,11 @@ export function createServer(options: ServerOptions) {
   // Authorization bearer. Insisting on one shape would mean editing both
   // callers to satisfy a preference of ours.
 
-  async function byokCaller(c: Context, provider: string): Promise<string | Response> {
+  async function byokCaller(c: Context, provider: string, included: boolean): Promise<string | Response> {
     if (!(PROVIDERS as string[]).includes(provider)) {
       return c.json({ error: { message: `Unknown provider ${provider}.` } }, 404)
     }
-    if (!options.keyring) {
+    if (!included && !options.keyring) {
       return c.json(
         { error: { message: 'This control plane cannot hold provider keys: AF_PROVIDER_KEY_SECRET is not set.' } },
         503,
@@ -2644,28 +2646,31 @@ export function createServer(options: ServerOptions) {
     // and no person attached; a terminal has a personal one. Both are asking
     // the same organization to spend its own money, so both are accepted, and
     // the organization comes from the token rather than from the request.
-    const engine = await authenticateEngine(options.pool, clock, token)
-    if (engine) {
-      if (!hasHostedAccess(engine.plan, hostedRequiredPlan)) {
-        return c.json({ error: { message: HOSTED_ACCESS_MESSAGE } }, 402)
-      }
-      return engine.orgId
+    const caller = await authenticateEngine(options.pool, clock, token)
+      ?? await identify(options.pool, clock, token)
+    if (!caller) return c.json({ error: { message: 'That token is not valid.' } }, 401)
+    if (!hasHostedAccess(caller.plan, hostedRequiredPlan)) {
+      return c.json({ error: { message: HOSTED_ACCESS_MESSAGE } }, 402)
     }
-    const who = await identify(options.pool, clock, token)
-    if (who) {
-      if (!hasHostedAccess(who.plan, hostedRequiredPlan)) {
-        return c.json({ error: { message: HOSTED_ACCESS_MESSAGE } }, 402)
-      }
-      return who.orgId
+    if (included && !paidWorkflowPlan(caller.plan)) {
+      return c.json({ error: { message: 'Workflow model access requires a paid plan.' } }, 402)
     }
-
-    return c.json({ error: { message: 'That token is not valid.' } }, 401)
+    return caller.orgId
   }
 
   async function byok(c: Context, provider: string): Promise<Response> {
-    const caller = await byokCaller(c, provider)
+    const action = c.req.header('x-af-workflow-model')
+    if (action !== undefined && (provider !== 'openai' || !['check', 'complete'].includes(action))) {
+      return c.body(null, 400)
+    }
+    const caller = await byokCaller(c, provider, action !== undefined)
     if (caller instanceof Response) return caller
 
+    if (action) {
+      if (!options.workflowModel) return c.body(null, 503)
+      if (action === 'check') return c.body(null, 204)
+      return workflowCompletion(options.workflowModel, await c.req.text())
+    }
     const body = await c.req.text()
     try {
       const result = await forward(

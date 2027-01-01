@@ -969,11 +969,7 @@ func checkProxyEnvironment(_ context.Context, _ *Env, p Prober) CheckResult {
 // the deterministic planner. Somebody with a typo in a variable name got a
 // green doctor and a run that quietly planned deterministically.
 //
-// No key is a PASS and not a warning. Running without one is a supported mode:
-// workflows still run, still drive a real browser and still produce a verdict.
-// A warning would say the opposite, and the whole reason this product works
-// with no credential at all is worth stating rather than flagging.
-//
+// A paid plan can provide the model when there is no local key.
 // It does not make a call. Doctor is run constantly, often on a laptop with no
 // network, and a check that spent money every time would be a check people
 // turn off. 'af model test' is the one that proves the key, and this names it.
@@ -987,14 +983,14 @@ func checkModelKey(ctx context.Context, env *Env, _ Prober) CheckResult {
 		// those look identical from here and only one of them is a problem.
 		r.Status = CheckWarn
 		r.Detail = "a configured source could not be read: " + err.Error()
-		r.Remediation = "Run 'af model show' to see which source failed. Until you fix it, a key stored there cannot be found and runs use the built-in planner, with no model."
+		r.Remediation = "Run 'af model show' to see which source failed."
 		return r
 	}
 
 	if cfg == nil {
 		r.Status = CheckPass
-		r.Detail = "none set, so agents use the built-in planner, with no model"
-		r.Remediation = "No action needed. You can run without a model key. Tasks still use a real browser and still give a result. To have agents read pages and decide what a person would do next, store your own key with 'af model set anthropic'."
+		r.Detail = "no local key. Browser and desktop workflows require a model key or a paid plan"
+		r.Remediation = "Run 'af model set anthropic' or sign in with 'af login'."
 		return r
 	}
 

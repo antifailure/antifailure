@@ -349,14 +349,18 @@ func (o *Orchestrator) goalDocs(opts ExploreOptions, steer explore.Resolved) []g
 // and a browser cache. The rule that a service gets only what the manifest
 // declares is about isolating the application under test and does not apply to
 // the tool driving it.
-func (o *Orchestrator) runnerEnvironment(ctx context.Context) []string {
+func (o *Orchestrator) runnerEnvironment(ctx context.Context, workflow bool) []string {
 	env := os.Environ()
 
 	cfg, err := model.Resolve(ctx, o.secretChain())
-	if err != nil || cfg == nil {
-		// A key that cannot be resolved is not a reason to fail a run. With no
-		// key the deterministic planner runs, which is a supported mode, and
-		// stopping here would turn a locked keyring into a failed test suite.
+	if err != nil {
+		return env
+	}
+	if cfg == nil {
+		if origin, token := o.ControlPlane(); workflow && origin != "" && token != "" {
+			o.opts.Redactor.Register(token)
+			return append(env, "AF_WORKFLOW_ORIGIN="+origin, "AF_WORKFLOW_TOKEN="+token)
+		}
 		return env
 	}
 	// Registered before it is handed over, so that nothing the runner prints
@@ -487,7 +491,8 @@ func (o *Orchestrator) runRunner(
 	// engine looked and then never reached the one process that needed it, so
 	// 'af model set' would have been a command that stored a key and changed
 	// nothing about a run.
-	cmd.Env = o.runnerEnvironment(ctx)
+	needsModel := len(job.Workflows) > 0 && (job.Surface == "" || job.Surface == "web" || job.Surface == "desktop")
+	cmd.Env = o.runnerEnvironment(ctx, needsModel)
 
 	// A non zero exit with a readable document is a result the caller decides
 	// about, so the error is deliberately dropped. Only silence is fatal.

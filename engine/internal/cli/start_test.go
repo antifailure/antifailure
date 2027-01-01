@@ -785,7 +785,7 @@ func TestNoModelKeyIsDoneAndOptionalAndNeverTheNextStep(t *testing.T) {
 	if !k.optional {
 		t.Error("the model key rung is not marked optional, so it reads as an unfinished step forever")
 	}
-	if !strings.Contains(k.detail, "built-in planner") {
+	if !strings.Contains(k.detail, "paid plan") {
 		t.Errorf("the detail %q does not say what happens without a key", k.detail)
 	}
 	if next, _ := nextStep(stages); next != nil && next.name == "a model key" {

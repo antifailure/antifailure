@@ -1079,15 +1079,9 @@ func modelState(ctx context.Context, e *Env) stage {
 		return s
 	}
 	if cfg == nil {
-		// Done rather than pending. There is nothing outstanding here: the
-		// deterministic planner is a supported mode, not a degraded one, and a
-		// rung that reads as unfinished forever is a rung people learn to
-		// ignore.
 		s.state = StageDone
-		s.detail = "none set, so agents use the built-in planner, with no model"
-		s.prose = "Optional. Tasks run and give real results without one. A key lets " +
-			"the agents read a page they have not seen before. af model set takes the key " +
-			"without putting it on a command line or in a file."
+		s.detail = "no local key. Workflow checks require a model key or a paid plan"
+		s.prose = "Use af model set or sign in with af login on a paid plan."
 		return s
 	}
 	s.state, s.command = StageDone, ""

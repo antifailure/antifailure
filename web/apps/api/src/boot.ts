@@ -57,6 +57,7 @@ import { RealRepositoryApi } from './github/api.ts'
 import { sweepGenerations, sweepTeardowns, type LifecycleDeps } from './github/lifecycle.ts'
 import { sweepSetups } from './github/setup.ts'
 import { RealAppHooks, redeliverFrom, sweepFailedDeliveries } from './github/redeliver.ts'
+import { workflowModelFrom } from './providers/workflow.ts'
 import { pricesFrom } from './providers/pricing.ts'
 import { retentionFromEnv, startMaintenance } from './maintenance.ts'
 import { freshness, recordingStopped } from './analytics/read.ts'
@@ -651,6 +652,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
     githubAppInstallUrl,
     signupUrl,
     modelPrices,
+    workflowModel: workflowModelFrom(process.env),
     consoleBuild,
     analyticsSecret,
     analyticsOperatorOrgSlug,
