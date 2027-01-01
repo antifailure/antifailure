@@ -34118,9 +34118,11 @@ docker run --rm \
   -e AF_DATABASE_URL=postgres://af_app:...@db:5432/antifailure \
   ghcr.io/antifailure/control-plane:main-fa6c8aa node bootstrap.mjs
 
-# 2. Serve. Note what is absent: no migration credential, and no AF_MIGRATE.
+# 2. Serve. Use the public address people open in their browser.
+# No migration credential and no AF_MIGRATE.
 docker run \
   -e AF_DATABASE_URL=postgres://af_app:...@db:5432/antifailure \
+  -e AF_APP_BASE_URL=https://cp.example.com \
   -e AF_GITHUB_CLIENT_ID=... \
   -e AF_GITHUB_CLIENT_SECRET=... \
   -e AF_GITHUB_REDIRECT_URI=https://cp.example.com/auth/github/callback \
@@ -34141,7 +34143,14 @@ node apps/api/src/backup-cli.ts break-glass \
   --org acme --github-login you --role owner --reason "first owner"
 ` + "`" + "`" + "`" + `
 
-Both run inside the image, from its working directory, so reach them with
+If the browser says GitHub refused sign-in even though the account exists,
+check ` + "`" + `AF_APP_BASE_URL` + "`" + `. The server needs it to send the browser back after
+sign-in. Use the same origin for the GitHub callback as in step 2.
+
+After step 4, sign in again to enter the organization as its owner. Then
+[connect the engine](#connecting-an-engine) to record your first result.
+
+Run the commands in steps 3 and 4 from the image's working directory with
 ` + "`" + `docker exec` + "`" + ` on the running container or ` + "`" + `docker run --rm ... node
 apps/api/src/backup-cli.ts` + "`" + `. Installed on a host they are on the path as
 ` + "`" + `af-control-plane-backup` + "`" + `, which is how the [operations
@@ -34282,11 +34291,51 @@ repository and nothing has to be rotated. The rest of this section is for an
 engine running somewhere GitHub will not vouch for it: a developer's machine, a
 self-hosted runner outside Actions, or another CI system.
 
-Mint one from a terminal.
+### Record the first result
+
+On your machine, set the address **before** signing in. Use the public
+address you set as ` + "`" + `AF_APP_BASE_URL` + "`" + ` on the server. Approve the code in your
+browser. The login saves a credential for that address, but it does not
+select the address for later commands. Omit ` + "`" + `--scope tokens.manage` + "`" + ` if you
+only want to run tests here and won't create a token for another runner.
 
 ` + "`" + "`" + "`" + `sh
-af login --control-plane https://cp.example.com --scope tokens.manage
-af token create ci
+export AF_CONTROL_PLANE_URL=https://cp.example.com
+af login --control-plane "$AF_CONTROL_PLANE_URL" --scope tokens.manage
+` + "`" + "`" + "`" + `
+
+Keep the address set in every shell that runs tests. Without it, a saved
+self-hosted login alone leaves the result on your machine without warning.
+If you set ` + "`" + `AF_CONTROL_PLANE_TOKEN` + "`" + ` but omit the address, the engine tries
+the hosted service instead. Set the address and token together.
+
+In a [project with a runner](/docs/getting-started/quickstart) and at least
+one workflow, check that the Git remote ` + "`" + `origin` + "`" + ` identifies the repository.
+If the checkout has no remote, supply the owner and repository name yourself.
+Without that information the server can store events without showing a run.
+
+` + "`" + "`" + "`" + `sh
+# Only if origin is missing. Replace acme/orders with your repository.
+export GITHUB_REPOSITORY=acme/orders
+` + "`" + "`" + "`" + `
+
+Run this in the same shell. Your saved login is enough for this test.
+
+` + "`" + "`" + "`" + `sh
+af ci --report-json report.json
+` + "`" + "`" + "`" + `
+
+In the console, open **Runs** in your organization. Open the new run for
+your repository and compare the workflow name and verdict with
+` + "`" + `report.json` + "`" + `. A local report or a successful ` + "`" + `/health` + "`" + ` check alone does
+not show that the server recorded the result.
+
+### Give a separate runner an engine token
+
+From the same signed-in shell, create a token for the runner:
+
+` + "`" + "`" + "`" + `sh
+af token create ci --control-plane "$AF_CONTROL_PLANE_URL"
 ` + "`" + "`" + "`" + `
 
 The scope has to be asked for by name because minting produces a credential, and
@@ -34295,7 +34344,8 @@ the words appear on the screen where the login is approved. A token from a plain
 and neither is an engine token: only a person who is an owner or an admin right
 now can mint.
 
-` + "`" + `af token create` + "`" + ` prints the token once and the export lines to put it in:
+` + "`" + `af token create` + "`" + ` prints the token once. Set both variables on the runner.
+Store the token as a CI secret, not in the repository:
 
 ` + "`" + "`" + "`" + `sh
 export AF_CONTROL_PLANE_URL=https://cp.example.com
