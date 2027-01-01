@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DeterministicPlanner, answerFor, failureSentence, firstShown, freshIdentity, judge, judgeAll,
+  DeterministicPlanner, newPlatformError, answerFor, failureSentence, firstShown, freshIdentity, judge, judgeAll,
   keywords, notFound, observed, undecidedAdvice, unmatchable,
   type Action, type Snapshot, type Workflow,
 } from '../src/workflow.ts';
@@ -701,4 +701,11 @@ test('a later field instruction cannot skip an intervening click or accept a sta
   const fill = await next(task, { ...receipt, fields: [{ name: 'Email', type: 'email', required: true, filled: false }] }, [save, close]);
   assert.equal(fill.kind, 'fill');
   assert.equal((await next(task, receipt, [save, close, fill])).kind, 'done');
+});
+
+test('an expected error and a separate button can satisfy the same expectation', () => {
+  const task = { ...review, expect: ['"Payment declined" and "Retry"'] };
+  const text = 'Payment declined.\nRetry';
+  assert.equal(newPlatformError(task, page({ text }), page()), false);
+  assert.equal(newPlatformError(task, page({ text: text + '\nNetwork error.' }), page()), true);
 });

@@ -636,7 +636,16 @@ export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Sn
     // A payment status can be an entry in the history the user requested.
     if (/\bpayment (failed|declined)\b/i.test(line) && workflow.expect.some(e => /\bhistory\b/i.test(e))
         && judgeAll(workflow.expect, page.text) === 'met') return false;
-    return !workflow.expect.some(e => expectsFailure(e) && judge(e, line) === 'met');
+    return !workflow.expect.some(e => {
+      if (!expectsFailure(e)) return false;
+      if (judge(e, line) === 'met') return true;
+      // The rest of an expected message can be elsewhere, such as a Retry button.
+      // Require the failure itself on this line so another outage still counts.
+      return judge(e, page.text) === 'met' && FAILURE_SIGNALS.some(signal => {
+        const phrase = signal.exec(e)?.[0];
+        return phrase !== undefined && shows(line, phrase);
+      });
+    });
   });
 }
 
