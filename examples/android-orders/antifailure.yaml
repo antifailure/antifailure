@@ -30,16 +30,16 @@ workflows:
 checks:
   - name: order-received
     service: shop
-    command: /orders
-    args: [received]
+    command: /orders-for-run
+    args: [received, CHECKOUT_KEY, --af-evidence-v1]
   - name: order-not-repeated
     service: shop
-    command: /orders
-    args: [not-repeated]
+    command: /orders-for-run
+    args: [not-repeated, CHECKOUT_KEY, --af-evidence-v1]
   - name: order-contents
     service: shop
-    command: /orders
-    args: [contents]
+    command: /orders-for-run
+    args: [contents, CHECKOUT_KEY, --af-evidence-v1]
 ui:
   enabled: false
 load:

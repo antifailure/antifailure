@@ -15,8 +15,16 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
+    private String runId;
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        String[] ids = getFilesDir().list((dir, name) -> name.matches("run-[a-f0-9]{32}"));
+        if (ids == null || ids.length != 1) {
+            show("Missing checkout identity");
+            return;
+        }
+        runId = ids[0].substring(4);
         Button review = new Button(this);
         review.setText("Review basket");
         review.setAllCaps(false);
@@ -75,6 +83,7 @@ public class MainActivity extends Activity {
             c.setReadTimeout(2000);
             if (body != null) {
                 c.setRequestMethod("POST");
+                c.setRequestProperty("X-Checkout-Run", runId);
                 c.setDoOutput(true);
                 try (OutputStream out = c.getOutputStream()) {
                     out.write(body.getBytes(StandardCharsets.UTF_8));

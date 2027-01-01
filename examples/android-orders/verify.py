@@ -1,7 +1,9 @@
 """Run only on a disposable local Android emulator with Appium already running."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -21,22 +23,29 @@ def run(*command, **kwargs):
 def verify(root, case, replay=None, difference=None):
     verdict = "pass" if case == "ok" else "blocked" if case == "unavailable" else "fail"
     run(*ADB, "shell", "pm", "clear", PACKAGE, stdout=subprocess.DEVNULL)
+    run_id = secrets.token_hex(16)
+    run(*ADB, "shell", "run-as", PACKAGE, "mkdir", "-p", "files")
+    run(*ADB, "shell", "run-as", PACKAGE, "touch", "files/run-" + run_id)
     if case in ("missing", "duplicate", "wrong"):
-        run(*ADB, "shell", "run-as", PACKAGE, "mkdir", "-p", "files")
         run(*ADB, "shell", "run-as", PACKAGE, "touch", "files/" + case)
-    manifest = MANIFEST
+    key = hashlib.sha256(run_id.encode()).hexdigest()
+    manifest = MANIFEST.replace("/orders-for-run", "/orders").replace("CHECKOUT_KEY", key)
     if case == "unavailable":
         manifest = manifest.replace("command: /orders", "command: /absent", 1)
-    (root / "antifailure.yaml").write_text(manifest)
     path = root.parent / ((replay or case) + ".json")
     command = [os.environ.get("AF", "af"), "test", "--runner", os.environ["AF_RUNNER"],
                "--attempts", "1", "--output", "json",
                "--replay-decisions" if replay else "--save-decisions", path]
-    result = subprocess.run(command, cwd=root, capture_output=True, text=True,
-                            env=dict(os.environ, AF_ARTIFACTS="local"))
+    project = root / "antifailure.yaml"
+    project.write_text(manifest)
+    try:
+        result = subprocess.run(command, cwd=root, capture_output=True, text=True,
+                                env=dict(os.environ, AF_ARTIFACTS="local"))
+    finally:
+        project.write_text(MANIFEST)
     label = f"{replay} -> {case}" if replay else f"save {case}"
     raw = path.read_text() if path.exists() else ""
-    if any(token.lower() in (result.stdout + result.stderr + raw).lower() for token in PRIVATE):
+    if any(token.lower() in (result.stdout + result.stderr + raw).lower() for token in (*PRIVATE, run_id, key)):
         raise RuntimeError(f"{label}: private data in output")
     expected_exit = 8 if difference else {"pass": 0, "fail": 8, "blocked": 9}[verdict]
     if result.returncode != expected_exit:
@@ -90,6 +99,7 @@ def main():
             for case, index in FAILURES.items():
                 verify(root, case)
                 verify(root, case, "ok", index)
+                verify(root, case, case)
             verify(root, "wrong", "missing", 1)
             verify(root, "wrong", "duplicate", 2)
             verify(root, "ok", "ok")
