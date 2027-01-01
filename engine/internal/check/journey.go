@@ -318,12 +318,18 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			label = strings.Join(b.path, " / ")
 		}
 		evidence := current.summary()
-		if expected > 0 && current.Verdict == VerdictPass {
+		if expected > 0 && current.Verdict != "" {
 			rows, saved := current.State["rows"]
 			posts, sent := current.State["posts"]
 			evidence += fmt.Sprintf(", expected one row and one notification for each of %d events", expected)
 			switch {
-			case slices.Contains(current.Facts, "duplicate") || saved && uint64(rows) != expected || sent && uint64(posts) != expected:
+			// A third receipt for two events proves excess even when a
+			// later inspection blocks. A partial count cannot prove loss.
+			case slices.Contains(current.Facts, "duplicate") || uint64(rows) > expected || uint64(posts) > expected:
+				current.Verdict = VerdictFail
+			case current.Verdict != VerdictPass:
+				// Preserve the adapter's failure or incomplete inspection.
+			case saved && uint64(rows) != expected || sent && uint64(posts) != expected:
 				current.Verdict = VerdictFail
 			case !saved || !sent:
 				current.Verdict = VerdictBlocked
