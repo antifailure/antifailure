@@ -722,7 +722,7 @@ export class Session {
     let batch = 0;
     const started = new WeakMap<PWRequest, number>();
     context.on('request', (r) => {
-      if (/^(POST|PUT|PATCH|DELETE)$/.test(r.method())) options.onWrite?.();
+      if ((r.isNavigationRequest() || CALLS.has(r.resourceType())) && /^(POST|PUT|PATCH|DELETE)$/.test(r.method())) options.onWrite?.();
       if (options.reply) started.set(r, batch);
       session.#noteElsewhere(r);
     });
