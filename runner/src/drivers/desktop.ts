@@ -313,7 +313,7 @@ async function attemptOnce(
     if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
     const action = workflow.control
       ? goalChoice(workflow.control, snapshot, history)
-      : nextPlatformChoice(workflow.description, snapshot, history) ?? await planner.next(workflow, snapshot, history);
+      : await nextPlatformChoice(workflow, snapshot, history, planner) ?? await planner.next(workflow, snapshot, history);
     // The opening screen can load before its controls. Wait before
     // recording an unavailable choice so replay observes the settled screen.
     if (!action || (action.kind === 'stuck' && action.missingControl)) {

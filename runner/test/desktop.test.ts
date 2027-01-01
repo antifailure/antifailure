@@ -1125,3 +1125,19 @@ test('an early receipt cannot skip a second named desktop choice', async () => {
     assert.equal(result!.outcome.verdict, present ? 'pass' : 'blocked');
   }
 });
+
+test('named desktop choices fill required fields before both clicks', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'], fields: [{ name: 'City', type: 'textbox', required: true, filled: false }] }),
+    screen({ controls: ['Finalize purchase'], fields: [{ name: 'Street', type: 'textbox', required: true, filled: false }],
+      text: 'Order completed' }),
+    screen({ text: 'Order completed' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'order', description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'],
+      answers: { City: 'Bath', Street: 'Park' } }],
+  });
+  assert.equal(result!.outcome.verdict, 'pass');
+  assert.deepEqual(surface.acted, ['fill ^City$ Bath', 'click ^Review basket$', 'fill ^Street$ Park', 'click ^Finalize purchase$']);
+});

@@ -292,7 +292,7 @@ async function runOneMobile(
       }
       if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
       const action = workflow.control ? goalChoice(approved, snapshot, history)
-        : nextPlatformChoice(workflow.description, snapshot, history) ?? (choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
+        : await nextPlatformChoice(workflow, snapshot, history, planner) ?? (choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
         ? await planner.next(workflow, choices, history, true)
         : await planner.next(workflow, choices, history));
       // The opening screen can load before its controls. Wait before

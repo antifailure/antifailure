@@ -570,7 +570,10 @@ export function answerFor(workflow: Workflow, field: string): string | undefined
 
 /** Keep a written sequence of platform labels ahead of a stale receipt.
  * Only enter the sequence after matching its first label exactly. */
-export function nextPlatformChoice(description: string, page: Snapshot, history: readonly Action[]): Action | undefined {
+export async function nextPlatformChoice(
+  workflow: Workflow, page: Snapshot, history: readonly Action[], planner: Planner,
+): Promise<Action | undefined> {
+  const { description } = workflow;
   const labels = description.trim().replace(/\.$/, '').split(/\s+then\s+/i)
     .map(part => part.replace(/^(?:press|click|tap)\s+/i, '').trim());
   if (labels.length < 2 || labels.some(label => !label || /[.!?\n]/.test(label) ||
@@ -580,6 +583,14 @@ export function nextPlatformChoice(description: string, page: Snapshot, history:
   if (clicks.some((action, i) => !labels[i] || !action.control.test(labels[i]!))) return undefined;
   const label = labels[clicks.length];
   if (!label) return undefined;
+  // Run the usual field rules before an enabled submitter. The sequence
+  // owns the click, even when a receipt is already visible.
+  if (page.fields.some(field => !field.filled)) {
+    const answer = planner instanceof DeterministicPlanner
+      ? await planner.next(workflow, page, history, true)
+      : await planner.next(workflow, page, history);
+    if (answer.kind === 'fill' || answer.kind === 'check') return answer;
+  }
   const control = anchored(label);
   if (!uniqueControl(page, control)) {
     return { kind: 'stuck', reason: 'no-control', missingControl: true,
