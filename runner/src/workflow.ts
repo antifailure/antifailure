@@ -641,10 +641,8 @@ export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Sn
       if (judge(e, line) === 'met') return true;
       // The rest of an expected message can be elsewhere, such as a Retry button.
       // Require the failure itself on this line so another outage still counts.
-      return judge(e, page.text) === 'met' && FAILURE_SIGNALS.some(signal => {
-        const phrase = signal.exec(e)?.[0];
-        return phrase !== undefined && shows(line, phrase);
-      });
+      const errors = quotedParts(e).filter(part => failureSentence(part));
+      return judge(e, page.text) === 'met' && errors.some(part => shows(line, part));
     });
   });
 }
