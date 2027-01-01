@@ -677,3 +677,15 @@ test('a complete label containing then wins before the purpose clause', async ()
     page({ controls: ['Save', 'Save then close'] }));
   assert.ok(action.kind === 'click' && action.control.test('Save then close'));
 });
+
+test('a follow-up purpose identifies Close and a field instruction allows filling', async () => {
+  const save = await next({ ...review, description: 'Click Save.' }, page({ controls: ['Save'] }));
+  assert.equal(save.kind, 'click');
+  const close = await next({ ...review, description: 'Click Save then click Close to confirm your changes.' },
+    page({ controls: ['Close', 'Close to confirm your changes'], submitForms: {} }), [save]);
+  assert.equal(close.kind, 'click');
+  assert.match('Close', close.control);
+  const email = await next({ ...review, description: 'Click Save then enter your email.' },
+    page({ submitForms: {}, fields: [{ name: 'Email', type: 'email', required: true, filled: false }] }), [save]);
+  assert.equal(email.kind, 'fill');
+});

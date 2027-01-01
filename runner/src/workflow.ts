@@ -301,11 +301,13 @@ export class DeterministicPlanner implements Planner {
       if (pending) history = history.slice(lastClick + 1);
       // Keep "to" in labels like Send to review. Only strip an explicit
       // purpose clause after trying the entire unquoted label.
-      const purpose = target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|confirm\s+(?:your|the|a|an)\s+\S+).*$/i, '');
+      const first = target.split(/\s+(?:and see|then)\s+/i, 1)[0]!;
+      const purpose = target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|(?:confirm|view)\s+(?:your|the|a|an)\s+\S+).*$/i, '');
       const submitters = Object.keys(snapshot.submitForms ?? {});
-      const label = pending || quoted ? target : [target, purpose].find(candidate =>
+      const candidates = pending ? [purpose, target] : [target, first, purpose].sort((a, b) => b.length - a.length);
+      const label = !pending && quoted ? target : candidates.find(candidate =>
         [...snapshot.controls, ...submitters].some(name => anchored(candidate).test(name))) ??
-        purpose.split(/\s+(?:and see|then)\s+/i, 1)[0]!;
+        (first.length < purpose.length ? first : purpose);
       const matches = anchored(label);
       const buttons = snapshot.controls.filter(name => matches.test(name));
       const forms = submitters.filter(name => matches.test(name));
@@ -590,6 +592,10 @@ export function pendingPlatformLabel(
   const actions = description.split(/\s+and see\s+/i, 1)[0]!;
   const labels = actions.trim().replace(/\.$/, '').split(/\s+then\s+/i)
     .map(part => part.replace(/^(?:press|click|tap)\s+/i, '').trim());
+  // A browser instruction to enter a value belongs to the field planner.
+  if (page.submitForms && labels.slice(1).some(label =>
+    /^(?:enter|fill(?: in)?|type)\s+(?:your|the|a|an)\s+/i.test(label) &&
+    !page.controls.some(name => anchored(label).test(name)))) return undefined;
   if (labels.length < 2 || labels.some(label => !label || /[.!?\n]/.test(label) ||
     /^(?:see|check|expect|verify|wait for|make sure)\b/i.test(label))) return undefined;
   const clicks = history.filter(action => action.kind === 'click');
