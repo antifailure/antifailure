@@ -319,3 +319,13 @@ func TestSubmissionEvidenceDifference(t *testing.T) {
 	require.True(t, validBrowser(b))
 	require.Contains(t, firstEvent("browser", a, b), "Save new decisions")
 }
+
+func TestAlternativeDestinationReplay(t *testing.T) {
+	file := func(why string) decisionFile {
+		return decisionFile{Follow: []report.Decision{{Action: "Task 1 alternative 1: HTTP 200", Why: why}}}
+	}
+	saved := file("view, destination " + pathID("/maps"))
+	changed := file("view, destination " + pathID("/places"))
+	require.Equal(t, "Task 1 alternative 1: alternative destination changed", saved.difference(changed))
+	require.Contains(t, file("view").difference(changed), "no destination evidence")
+}

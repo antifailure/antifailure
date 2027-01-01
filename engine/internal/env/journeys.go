@@ -2,6 +2,8 @@ package env
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -18,9 +20,14 @@ import (
 // Journey records one extra navigation, not a second verdict on the task.
 // Parent is a one-based index, zero for a choice on the original task.
 type Journey struct {
-	Task   int `json:"task"`
-	Parent int `json:"parent"`
-	Status int `json:"status"`
+	Task        int    `json:"task"`
+	Parent      int    `json:"parent"`
+	Status      int    `json:"status"`
+	Destination string `json:"destination,omitempty"`
+}
+
+func viewDigest(path string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(path)))
 }
 
 var (
@@ -188,7 +195,7 @@ func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflow
 		}
 		status, children := readView(step, base+b.path, w)
 		stop()
-		r.Journeys = append(r.Journeys, Journey{b.index + 1, b.parent, status})
+		r.Journeys = append(r.Journeys, Journey{b.index + 1, b.parent, status, viewDigest(b.path)})
 		if status >= 500 {
 			result.ServerErrors = append(result.ServerErrors, ServerError{Page: o.hide(b.path), Status: status})
 		}

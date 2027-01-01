@@ -45,10 +45,10 @@ func TestAlternativeJourneysDependOnReplies(t *testing.T) {
 			run, err := decodeTestReport([]byte(`{"results":[{"workflow":"calendar","outcome":{"verdict":"pass"},"visited":["` + copy.URL + `/calendar/month?source"],"alternatives":["month","week","week","other-view"]},{"workflow":"outside","outcome":{"verdict":"pass"},"alternatives":["agenda"]}]}`))
 			require.NoError(t, err)
 			orchestratorFor(t, t.TempDir(), &schema.Manifest{Name: "app"}).followJourneys(t.Context(), copy.URL, tasks, run)
-			want := []Journey{{1, 0, status}}
+			want := []Journey{{1, 0, status, viewDigest("/calendar/week")}}
 			paths := []string{"/calendar/week"}
 			if status == 200 {
-				want = append(want, Journey{1, 1, 200})
+				want = append(want, Journey{1, 1, 200, viewDigest("/calendar/agenda")})
 				paths = append(paths, "/calendar/agenda")
 			}
 			mu.Lock()
@@ -77,7 +77,7 @@ func TestJourneyLimits(t *testing.T) {
 	}
 	require.Len(t, run(t.Context(), w), 8)
 	w.MaxSteps = 2
-	require.Equal(t, []Journey{{1, 0, 204}}, run(t.Context(), w))
+	require.Equal(t, []Journey{{1, 0, 204, viewDigest("/maps")}}, run(t.Context(), w))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	require.Empty(t, run(ctx, w))
@@ -184,7 +184,7 @@ func TestJourneyFromBrowserToNewView(t *testing.T) {
 				return
 			}
 			require.Equal(t, []string{"/guide", "/guide/maps", "/guide/places", "/guide/gardens"}, paths)
-			require.Equal(t, []Journey{{1, 0, 200}, {1, 1, 503}}, report.Journeys)
+			require.Equal(t, []Journey{{1, 0, 200, viewDigest("/guide/places")}, {1, 1, 503, viewDigest("/guide/gardens")}}, report.Journeys)
 			require.Equal(t, []ServerError{{Page: "/guide/gardens", Status: 503}}, report.Results[0].ServerErrors)
 		})
 	}

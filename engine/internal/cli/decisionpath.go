@@ -512,6 +512,16 @@ func (f decisionFile) difference(g decisionFile) string {
 		if a != nil && b != nil && a[1] == b[1] && a[2] != b[2] {
 			return fmt.Sprintf("%s: expected %s, got %s", b[1], a[2], b[2])
 		}
+		if a != nil && b != nil && a[1] == b[1] {
+			_, oldDestination, saved := strings.Cut(before.Why, ", destination ")
+			_, newDestination, current := strings.Cut(after.Why, ", destination ")
+			if !saved && current {
+				return b[1] + ": saved alternative has no destination evidence. Save new decisions on the original checkout"
+			}
+			if saved && current && oldDestination != newDestination {
+				return b[1] + ": alternative destination changed"
+			}
+		}
 		oldView, newView := outboxView.FindStringSubmatch(before.Why), outboxView.FindStringSubmatch(after.Why)
 		if oldView != nil && newView != nil && oldView[1] != newView[1] {
 			return fmt.Sprintf("PostgreSQL delivery view definition changed at follow-up %d", i+1)
