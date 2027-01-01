@@ -70,7 +70,7 @@ export interface Workflow {
 }
 
 /** One thing to do next. */
-export type Action = { readonly reason?: string } & (
+export type Action = { readonly reason?: string; readonly openingAction?: boolean } & (
   | { readonly kind: 'fill'; readonly field: RegExp; readonly formIndex?: number; readonly value: string; readonly why: string }
   /** check chooses a checkbox or a radio. Separate from `fill` because the
    *  browser refuses to type into either, and because the two are different
@@ -302,7 +302,7 @@ export class DeterministicPlanner implements Planner {
       const buttons = snapshot.controls.filter(name => matches.test(name));
       const forms = submitters.filter(name => matches.test(name));
       const choice = goalChoice(label, snapshot, []);
-      opening = choice ? { ...choice, reason: 'named-control' } : {
+      opening = choice ? { ...choice, openingAction: true, reason: 'named-control' } : {
         kind: 'stuck', reason: 'no-control', missingControl: true,
         why: 'The requested opening control is missing or ambiguous. Check the label and availability.',
       };
@@ -343,6 +343,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
+        ...(opening ? { openingAction: true } : {}),
         field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         value: answer, reason: 'workflow-answer',
         why: `${field.name} is answered by this workflow.`,
@@ -365,6 +366,7 @@ export class DeterministicPlanner implements Planner {
       if (already) continue;
       return {
         kind: 'fill',
+        ...(opening ? { openingAction: true } : {}),
         field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         value: rule.pick(this.#identity), reason: 'known-field',
         why: `${field.name} is empty and this workflow needs it filled.`,
@@ -383,6 +385,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
+        ...(opening ? { openingAction: true } : {}),
         field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         value: this.#identity.statement, reason: 'required-field',
         why:
@@ -405,6 +408,7 @@ export class DeterministicPlanner implements Planner {
         (a) => a.kind === 'check' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'check',
+        ...(opening ? { openingAction: true } : {}),
         field: anchored(field.name), ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),
         reason: field.type === 'radio' ? 'required-radio' : field.type.startsWith('select') ? 'required-option' : 'required-box',
         why: field.type === 'radio'
