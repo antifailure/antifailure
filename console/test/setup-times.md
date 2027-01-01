@@ -75,7 +75,8 @@ includes only observed results, even helped or late ones.
 ### Setup: matched hands-on time
 
 Randomly assign five people to start on each system. Record actual order
-in `first` as `hosted` or `selfManaged`. Keep both attempts. Use clean
+in `first` as `hosted` or `selfManaged`. If neither attempt starts, keep
+the row with both attempts and `first` null and `comparable` false. Use clean
 teams without earlier runs or reused settings. Mark `comparable` true only
 after checking equivalent machines, network, caches, team size, permissions,
 base tools, revision, workflow, runner versions, trigger and verified

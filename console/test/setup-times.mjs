@@ -25,8 +25,10 @@ function unaided(attempt, time) {
 function validRow(row) {
   const { group, hosted, selfManaged } = row;
   if (group === "setup") {
-    return validAttempt(hosted, true) && validAttempt(selfManaged, true) &&
-      typeof row.comparable === "boolean" && ["hosted", "selfManaged"].includes(row.first);
+    if (!validAttempt(hosted, true) || !validAttempt(selfManaged, true) ||
+        typeof row.comparable !== "boolean") return false;
+    if (!hosted && !selfManaged) return row.first == null;
+    return row.first === "hosted" ? !!hosted : row.first === "selfManaged" && !!selfManaged;
   }
   if (group !== "onboarding" || !seconds(row.accessWait) || selfManaged != null ||
       !validAttempt(hosted, false)) return false;
@@ -72,7 +74,8 @@ function setupTimes(rows) {
   });
   return {
     hosted: counts("hosted"), selfManaged: counts("selfManaged"),
-    hostedFirst, selfManagedFirst: rows.length - hostedFirst,
+    hostedFirst, selfManagedFirst: rows.filter((row) => row.first === "selfManaged").length,
+    neitherStarted: rows.filter((row) => !row.hosted && !row.selfManaged).length,
     completedPairs: pairs.length, unpaired: rows.length - pairs.length,
     eligiblePairs: eligible.length, descriptiveOnly: !ready,
     hostedMedianHandsOnSeconds: hosted, selfManagedMedianHandsOnSeconds: self,

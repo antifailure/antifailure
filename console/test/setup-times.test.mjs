@@ -60,13 +60,30 @@ test("one helped pair and nine unfinished attempts cannot earn either target", (
   assert.equal(report.metChecklist, null);
 });
 
+test("people who never start stay on the roster without an invented order", () => {
+  const rows = setup();
+  rows[0] = { participant: "0", group: "setup", comparable: false, hosted: null, selfManaged: null };
+  for (const first of [undefined, null]) {
+    rows[0].first = first;
+    const report = summarize(rows);
+    assert.equal(report.neitherStarted, 1);
+    assert.equal(report.hostedFirst, 4);
+    assert.equal(report.selfManagedFirst, 5);
+    assert.equal(report.unpaired, 1);
+    assert.equal(report.metChecklist, null);
+    assert.equal(report.metBrief, null);
+  }
+  rows[0].first = "hosted";
+  assert.throws(() => summarize(rows));
+});
+
 test("only ten matched unaided pairs in balanced order can qualify", () => {
   for (const change of [
     (rows) => rows.pop(),
     (rows) => { rows[0].first = "selfManaged"; },
     (rows) => { rows[0].hosted.helpAt = 900; },
     (rows) => { rows[0].selfManaged.helpAt = 1200; },
-    (rows) => { rows[0].hosted = null; },
+    (rows) => { rows[5].hosted = null; },
     (rows) => { rows[0].selfManaged = null; },
     (rows) => { rows[0].hosted.handsOn = 0; },
     (rows) => { rows[0].selfManaged.handsOn = 0; },
