@@ -316,8 +316,35 @@ func TestBankPreferencesKeepBothChoices(t *testing.T) {
 		next, why := nextActions([]observation{current})
 		require.Equal(t, want, next)
 		require.Contains(t, why, "first")
+		current.Facts = []string{"timeout", "unavailable"}
+		next, _ = nextActions([]observation{current})
+		require.Equal(t, []string{"retry", "wait"}, next)
 		current.Offers = []string{"wait"}
 		next, _ = nextActions([]observation{current})
 		require.Equal(t, []string{"wait"}, next)
+	}
+}
+
+func TestDeclaredOncePerEvent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX adapter")
+	}
+	r := Runner{Root: t.TempDir()}
+	for _, tc := range []struct{ fact, state, want string }{
+		{"ordered", `{"rows":2,"posts":2}`, VerdictPass},
+		{"ordered", `{"rows":2,"posts":3}`, VerdictFail},
+		{"duplicate", `{"rows":2,"posts":2}`, VerdictFail},
+		{"ordered", `{"rows":2}`, VerdictBlocked},
+	} {
+		script := `test "$1" = --af-journey-v1 || exit 1
+if test -z "$2"; then
+ echo '[{"facts":["ready"],"offers":["deliver"]}]'
+else
+ echo '[{"facts":["ready"],"offers":["deliver"]},{"facts":["` + tc.fact + `"],"state":` + tc.state + `,"verdict":"pass"}]'
+fi`
+		s := Spec{Name: "delivery", Command: "sh", Args: []string{"-c", script, "adapter", "--af-expect-once=2", "--af-journey-v1"}, Timeout: time.Minute}
+		require.Equal(t, tc.want, r.Run(context.Background(), []Spec{s})[0].Verdict)
+		s.Args = append(s.Args[:3], "--af-journey-v1")
+		require.Equal(t, VerdictPass, r.Run(context.Background(), []Spec{s})[0].Verdict)
 	}
 }
