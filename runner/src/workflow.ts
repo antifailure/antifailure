@@ -593,6 +593,10 @@ export async function nextPlatformChoice(
   }
   const control = anchored(label);
   if (!uniqueControl(page, control)) {
+    if (clicks.length && (failureSentence(page.text) !== undefined || (page.status ?? 0) >= 400)) {
+      // Let the driver judge the settled error screen against the expectation.
+      return { kind: 'stuck', reason: 'no-control', why: 'An error appeared before the next named control.' };
+    }
     return { kind: 'stuck', reason: 'no-control', missingControl: true,
       why: 'The next named control is missing or ambiguous.' };
   }

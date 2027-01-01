@@ -1141,3 +1141,16 @@ test('named desktop choices fill required fields before both clicks', async () =
   assert.equal(result!.outcome.verdict, 'pass');
   assert.deepEqual(surface.acted, ['fill ^City$ Bath', 'click ^Review basket$', 'fill ^Street$ Park', 'click ^Finalize purchase$']);
 });
+
+test('a missing second choice leaves an application error visible to the judge', async () => {
+  const surface = scripted([
+    screen({ controls: ['Review basket'] }),
+    screen({ text: 'Could not connect to the ledger service.' }),
+  ]);
+  const [result] = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, open: async () => surface, settle: FAST,
+    workflows: [{ name: 'order', description: 'Review basket then Finalize purchase.', expect: ['"Order completed"'] }],
+  });
+  assert.equal(result!.outcome.cause, 'expectation-not-met');
+  assert.deepEqual(surface.acted, ['click ^Review basket$']);
+});
