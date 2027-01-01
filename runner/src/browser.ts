@@ -1321,7 +1321,7 @@ export class Session {
       const out: string[] = [];
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
-      const submitForms = new Map<string, number | null>();
+      const submitForms = new Map<string, { index: number; skipsValidation: boolean }>();
       const also = new Map<string, string[]>();
       const links = new Map<string, string>();
       let unnamed = 0;
@@ -1344,7 +1344,10 @@ export class Session {
         else ambiguous.add(name);
         if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
             (el.type === 'submit' || el.type === 'image') && el.form) {
-          submitForms.set(name, el.formNoValidate || el.form.noValidate ? null : Array.from(document.forms).indexOf(el.form));
+          submitForms.set(name, {
+            index: Array.from(document.forms).indexOf(el.form),
+            skipsValidation: el.formNoValidate || el.form.noValidate,
+          });
           const method = el.hasAttribute('formmethod') ? el.formMethod : el.form.method;
           const destination = el.hasAttribute('formaction') ? el.formAction : el.form.action;
           const url = URL.parse(destination, location.href);
@@ -1388,7 +1391,7 @@ export class Session {
       for (const el of document.querySelectorAll(
         'button[type="submit"], input[type="submit"], form button:not([type]), button[form]:not([type])')) {
         const input = el as HTMLInputElement;
-        if (input.disabled) continue;
+        if (!input.form || input.matches(':disabled')) continue;
         if (typeof input.checkVisibility === 'function' && !input.checkVisibility({ visibilityProperty: true })) continue;
         const name = called(el);
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);

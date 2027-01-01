@@ -98,8 +98,8 @@ export interface Snapshot {
   }[];
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
-  /** A null form skips browser validation, as for a draft save. */
-  readonly submitForms?: Readonly<Record<string, number | null>>;
+  /** Keep the owner even when the application handles validation. */
+  readonly submitForms?: Readonly<Record<string, { index: number; skipsValidation: boolean }>>;
   readonly ambiguous?: readonly string[];
   /** Fingerprints of the declared method and destination of visible submitters. */
   readonly submissions?: Readonly<Record<string, string>>;
@@ -287,7 +287,7 @@ export class DeterministicPlanner implements Planner {
       // Keep "to" in labels like Send to review. Only strip an explicit
       // purpose clause after trying the entire unquoted label.
       const label = quoted || snapshot.controls.some(name => anchored(target).test(name))
-        ? target : target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|\w+\s+(?:your|the|a|an)\s+\S+).*$/i, '');
+        ? target : target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|confirm\s+(?:your|the|a|an)\s+\S+).*$/i, '');
       opening = goalChoice(label, snapshot, []);
       if (!opening) {
         return {
@@ -299,9 +299,12 @@ export class DeterministicPlanner implements Planner {
       const submit = snapshot.controls.find(name => anchored(label).test(name));
       if (!submit) return opening;
       const form = snapshot.submitForms?.[submit];
-      if (form === null) return opening;
-      if (typeof form === 'number') {
-        snapshot = { ...snapshot, fields: snapshot.fields.filter(field => field.formIndex === form) };
+      if (form && typeof form.index === 'number') {
+        // A draft may skip required uploads. Custom validators can still
+        // require the user's answers on a form with novalidate.
+        const fields = snapshot.fields.filter(field =>
+          field.formIndex === form.index && !(form.skipsValidation && field.type === 'file'));
+        snapshot = { ...snapshot, fields };
       } else if (!snapshot.submits.includes(submit)) {
         return opening;
       }
