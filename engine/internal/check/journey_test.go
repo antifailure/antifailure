@@ -172,7 +172,10 @@ esac`
 			r.NoCache = false
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			require.Equal(t, VerdictBlocked, r.Run(ctx, []Spec{s})[0].Verdict)
+			stopped := r.Run(ctx, []Spec{s})[0]
+			require.Equal(t, VerdictBlocked, stopped.Verdict)
+			require.Equal(t, 1, stopped.Journey.Interrupted)
+			require.Equal(t, 1, stopped.Journey.Pending)
 			require.NoError(t, os.Remove(filepath.Join(root, "pause")))
 			write("calls", "")
 			switch mode {
@@ -262,7 +265,7 @@ func TestJourneyHardLimitDoesNotRepeatLastCall(t *testing.T) {
 	s := Spec{Name: "limit", Command: "unused", Args: []string{"--af-journey-v1"}, Inputs: []string{"input"}, Timeout: time.Minute}
 	files, err := inputFiles(root, s.Inputs)
 	require.NoError(t, err)
-	c := r.checkpoint(s, files)
+	c := r.checkpoint(s, files, "")
 	var path []string
 	o := observation{Facts: []string{"ready"}, Offers: []string{"wait"}}
 	for i := 0; i < maxJourneyPrefixes-1; i++ {
@@ -410,9 +413,9 @@ func TestCheckpointPreservesConsumerEvidence(t *testing.T) {
 	r := Runner{CacheDir: t.TempDir(), CacheKey: make([]byte, cacheKeySize), RepoID: "test", ReadCache: true}
 	s := Spec{Name: "sink", Inputs: []string{"input"}}
 	for _, slots := range [][]uint16{nil, {}, {1, 1}, {1, 2}} {
-		c := r.checkpoint(s, nil)
+		c := r.checkpoint(s, nil, "")
 		c.save(0, nil, observation{Facts: []string{"ready"}, Verdict: VerdictPass}, slots)
-		_, got, ok := r.checkpoint(s, nil).restore(0, branch{})
+		_, got, ok := r.checkpoint(s, nil, "").restore(0, branch{})
 		require.True(t, ok)
 		require.Equal(t, slots, got)
 		c.clear()

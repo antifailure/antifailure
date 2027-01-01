@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -113,6 +114,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		return replayError(err)
 	}
 	var expected decisionFile
+	var baseline string
 	guard := &env.DecisionPath{}
 	if read != "" {
 		body, err := readReplayFile(read)
@@ -132,6 +134,19 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			return replayError(fmt.Errorf("scope or attempt count differs from the saved run"))
 		}
 		guard.Expected = expected.Browser
+		baseline = pathID(string(body))
+	}
+	if m.ChecksOnly() && !opts.NoCache && !opts.Fresh {
+		// Never share work between an ordinary check, a recording and a replay.
+		file := save
+		if read != "" {
+			file = read
+		}
+		abs, err := filepath.Abs(file)
+		if err != nil {
+			return replayError(err)
+		}
+		plan.decisionRun = pathID(fmt.Sprintf("%s\x00%s\x00%d\x00%s", abs, baseline, opts.Attempts, opts.Scope))
 	}
 	root := repoRoot(path)
 	offline := func(string) string { return "" }
@@ -165,9 +180,19 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	if err != nil {
 		return replayError(err)
 	}
+	var journeys []check.JourneyCounts
+	pending := false
+	for _, c := range out.Checks {
+		if c.Journey != nil {
+			journeys = append(journeys, *c.Journey)
+			pending = pending || c.Journey.Pending > 0
+		}
+	}
 	result := "Saved decisions"
 	difference, incomplete := "", ""
-	if read != "" {
+	if pending {
+		result = "Unfinished journey. No decisions saved or compared"
+	} else if read != "" {
 		difference = expected.difference(got)
 		result = "Decisions match"
 		if difference != "" {
@@ -196,6 +221,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	source = strings.TrimSpace(source + " " + desktopBuildNote(m, out.Test) + replayCoverage(out))
 	if e.Out.Format == FormatJSON {
 		summary := map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}
+		if len(journeys) > 0 {
+			summary["journeys"] = journeys
+		}
 		if difference != "" {
 			summary["firstDifference"] = difference
 		} else if incomplete != "" {
@@ -214,9 +242,21 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			result = "Comparison unverified: " + incomplete
 		}
 		e.Out.Printf("%s. App result: %s.\n", result, got.Verdict)
+		for i, c := range journeys {
+			e.Out.Printf("Journey %d: %s, %d restored.\n", i+1, c.Summary(), c.Restored)
+			if c.Next != "" {
+				e.Out.Printf("%s\n", c.Next)
+			}
+		}
 		if source != "" {
 			e.Out.Printf("%s\n", source)
 		}
+	}
+	if pending {
+		if err := ciExit(out.Run); err != nil {
+			return err
+		}
+		return silent(aferrors.Coded(aferrors.AFAGT007, "detail", "journey paths are pending"))
 	}
 	if difference != "" {
 		return replayExit(&replay.Report{Verdict: "FAIL"})
@@ -344,7 +384,7 @@ func driveDecisions(ctx context.Context, e *Env, o checkTarget, m *schema.Manife
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	return runChangeCheck(ctx, e, o, m, checkOptions{command: "af test", plan: p, runner: opts.Runner, timeout: budget, decisions: guard,
-		throwaway: true, fresh: true, noCache: true, oneAtATime: true, quietRows: true, attempts: opts.Attempts, concurrency: 1})
+		throwaway: true, fresh: true, noCache: p.decisionRun == "", oneAtATime: true, quietRows: true, attempts: opts.Attempts, concurrency: 1})
 }
 
 // Keep the policy exit separate from the application result. Missing
@@ -379,6 +419,15 @@ func commandRecord(out *checked, attempts int) (decisionFile, error) {
 		id := pathID(c.Name)
 		f.Start = append(f.Start, report.Decision{Action: "Run journey", Why: id})
 		for _, step := range c.Timeline {
+			// A fresh comparison may take a different number of invocations.
+			if c.Journey != nil && step.Action == "Resume journey" {
+				continue
+			}
+			if c.Journey != nil && step.Action == "Finish journey" {
+				counts := *c.Journey
+				counts.Started += counts.Restored
+				step.Why = counts.Summary()
+			}
 			f.Follow = append(f.Follow, report.Decision{Action: id + ": " + step.Action, Why: step.Why})
 		}
 		f.Checks = append(f.Checks, fmt.Sprintf("%s %s %d", id, c.Verdict, c.ExitCode))
