@@ -59,8 +59,9 @@ func (h HealedBreak) Text() string {
 // invariant, the control plane included, takes "not held" for broken data, and
 // a run that never refunded an order has not broken anything.
 type MustHappenResult struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
+	Evidence    invariant.WriteEvidence `json:"-"`
+	Name        string                  `json:"name"`
+	Description string                  `json:"description,omitempty"`
 	// Happened is true when a row was seen that was not there before the
 	// workflows, and At is when it was first seen.
 	Happened bool       `json:"happened"`
@@ -301,7 +302,8 @@ func mustHappenResults(in []invariant.Expected, red *redact.Redactor) []MustHapp
 	out := make([]MustHappenResult, 0, len(in))
 	for _, e := range in {
 		r := MustHappenResult{
-			Name: e.Invariant.Name, Description: e.Invariant.Description,
+			Evidence: e.Evidence(),
+			Name:     e.Invariant.Name, Description: e.Invariant.Description,
 			Happened: e.Met, Columns: e.Columns, Rows: e.Rows, WasThere: e.WasThere,
 		}
 		if e.Met {

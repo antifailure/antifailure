@@ -49,6 +49,18 @@ func TestDecisionFileSameScreenMissingWrite(t *testing.T) {
 	var saved decisionFile
 	require.NoError(t, replay.Decode(body, &saved))
 	require.Empty(t, saved.difference(record()))
+	write := &out.Test.MustHappen[0]
+	write.Evidence.Before = pathID("previous")
+	require.Contains(t, saved.difference(record()), "starting row evidence changed")
+	write.Evidence.Definition = pathID("changed")
+	require.Contains(t, saved.difference(record()), "rule definition changed")
+	write.Evidence = saved.Writes[0]
+	write.Evidence.Observed = pathID("other result")
+	require.Contains(t, saved.difference(record()), "observed row evidence changed")
+	older := saved
+	older.Writes = nil
+	require.Contains(t, older.difference(record()), "Save new decisions")
+	write.Evidence = saved.Writes[0]
 	out.Checks[0].Verdict = "fail"
 	require.Contains(t, saved.difference(record()), "service check 1")
 	out.Test.MustHappen[0].Happened = false
