@@ -242,6 +242,15 @@ if (has("sitemap.xml")) {
   );
 }
 
+for (const study of ["agentrail", "checkout"]) {
+  const route = `/case-studies/${study}`;
+  assert(read("case-studies.html").includes(`href="${route}"`), `case studies links to ${route}`);
+}
+const checkout = read("case-studies/checkout.md");
+for (const version of ["duplicate", "correct", "manual"]) {
+  assert(checkout.includes(`sh examples/checkout/run.sh ${version}`), `checkout includes the ${version} command`);
+}
+
 if (has("404.html") && has("404.md")) {
   const notFound = read("404.html");
   const recovery = read("404.md");

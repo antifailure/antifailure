@@ -432,8 +432,8 @@ export const ROUTES: readonly Route[] = [
     path: "/case-studies",
     title: pageTitle("Case studies"),
     description:
-      "How a customer uses Antifailure on its own code, with the numbers it gave us and the problems it ran into.",
-    summary: "Customer case studies. Currently one: Agentrail.",
+      "Read how Agentrail found database mistakes before shipping, or run a local checkout example that saves two orders after one click.",
+    summary: "Agentrail’s experience and a separate checkout demo you can run locally.",
     section: "company",
     indexable: true,
     priority: 0.7,
@@ -446,6 +446,18 @@ export const ROUTES: readonly Route[] = [
       "Agentrail ran Antifailure across about 7,000 commits in four weeks and caught database mistakes between its open source and closed source versions before they shipped.",
     summary:
       "What Agentrail used Antifailure for, what it caught, the four problems found in rollout, and what Agentrail asked for next.",
+    section: "company",
+    indexable: true,
+    priority: 0.6,
+    parent: "/case-studies",
+  },
+
+  {
+    path: "/case-studies/checkout",
+    title: pageTitle("One click, two orders"),
+    description:
+      "A checkout page says Order confirmed even when it saves two orders. Run the local demo to see how Antifailure caught the extra order.",
+    summary: "Compare the same checkout with one and two saved orders, then run both versions locally.",
     section: "company",
     indexable: true,
     priority: 0.6,
