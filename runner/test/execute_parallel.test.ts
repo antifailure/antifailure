@@ -406,3 +406,19 @@ test('the last page chooses the next independent task, without moving a dependen
     }
   }
 });
+
+test('a choice task holds the service exclusively even when marked independent', async () => {
+  const h = harness();
+  const { job, artifacts } = jobFor(h, [
+    workflow('first', { independent: true, control: 'Pickup', alternativeControls: ['Delivery'] }),
+    workflow('second', { independent: true }),
+  ], { concurrency: 2, delayMs: 15, planner: new ScriptedPlanner({}, done) });
+  try {
+    const { withChoiceService } = await import('../src/choice-service.ts');
+    await withChoiceService({ base_url: '', choiceService: 'none' }, () => run(job));
+    assert.ok(spanOf(h.events, 'first').end >= 0);
+    assert.ok(spanOf(h.events, 'first').end < spanOf(h.events, 'second').start);
+  } finally {
+    rmSync(artifacts, { recursive: true, force: true });
+  }
+});

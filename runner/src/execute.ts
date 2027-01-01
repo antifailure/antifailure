@@ -242,7 +242,7 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
   try {
     return await schedule(
       tasks,
-      job.path ? 1 : concurrencyFor(job.concurrency, process.env, availableParallelism()),
+      job.path || job.workflows.some(w => w.alternativeControls !== undefined) ? 1 : concurrencyFor(job.concurrency, process.env, availableParallelism()),
     );
   } finally {
     // After every workflow, and on a thrown error too, so the browser never
