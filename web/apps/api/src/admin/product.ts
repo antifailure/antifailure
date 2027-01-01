@@ -39,7 +39,7 @@
 // the object store that answers no question this page asks, and
 // pr_generations.callback_hash, which is a credential digest.
 //
-// It computes no total. pageOf in router.ts avoids count queries because a
+// It computes no total. pageOf avoids count queries because a
 // count over a cross tenant table is the expensive half of every page, and
 // these are the largest tables in the product. The console says how many rows
 // it is showing and whether there are more, which is the honest form of the
@@ -57,6 +57,7 @@ import { z } from 'zod'
 import { sql } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { router } from '../trpc.ts'
+import { cursorTime, pageOf } from './pagination.ts'
 import { adminProcedure, type AdminContext } from './trpc.ts'
 
 const uuid = z.string().uuid()
@@ -144,8 +145,7 @@ export interface RunListRow {
 /**
  * A keyset cursor over more than one column.
  *
- * `pageOf` in router.ts takes a single string because every list it pages is
- * ordered by a unique column. These are ordered by a timestamp, which is not
+ * These lists are ordered by a timestamp, which is not
  * unique, so the tiebreak column has to travel with it or two rows sharing a
  * millisecond fall in the gap between pages. JSON in base64url rather than a
  * delimiter, because one of the values these carry is a git branch name and a
@@ -184,18 +184,6 @@ function iso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
 }
 
-/**
- * The timestamp half of a page cursor, exactly as the database printed it.
- *
- * Not `iso()`, which goes through a JavaScript date and so drops the
- * microseconds the column holds. A cursor a fraction of a millisecond earlier
- * than its own row skips every unseen row that shared that millisecond. The
- * whole argument is beside the same function in operations.ts.
- */
-function cursorTime(value: Date | string): string {
-  return typeof value === 'string' ? value : value.toISOString()
-}
-
 function isoOrNull(value: Date | string | null | undefined): string | null {
   return value === null || value === undefined ? null : iso(value)
 }
@@ -207,21 +195,6 @@ function durationMs(start: Date | string | null, end: Date | string | null): num
   if (start === null || end === null) return null
   const ms = new Date(end).getTime() - new Date(start).getTime()
   return Number.isFinite(ms) ? ms : null
-}
-
-/** Turns one extra row into a cursor, the same way `pageOf` does. */
-function pageOf<Row, Out>(
-  rows: Row[],
-  limit: number,
-  cursorOf: (row: Row) => string,
-  map: (row: Row) => Out,
-): { rows: Out[]; nextCursor: string | null } {
-  const more = rows.length > limit
-  const visible = more ? rows.slice(0, limit) : rows
-  return {
-    rows: visible.map(map),
-    nextCursor: more && visible.length > 0 ? cursorOf(visible[visible.length - 1]!) : null,
-  }
 }
 
 // ---------------------------------------------------------------------------

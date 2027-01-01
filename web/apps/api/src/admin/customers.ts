@@ -64,6 +64,7 @@ import type { ApiEnv } from '../env.ts'
 import type { AdminPool, Db, Pool } from '@antifailure/db'
 import { appendAdminAudit } from '@antifailure/db'
 import { router } from '../trpc.ts'
+import { cursorTime, pageOf } from './pagination.ts'
 import { adminProcedure, adminAudit, type AdminContext } from './trpc.ts'
 import { adminRoleHas } from './permissions.ts'
 import {
@@ -968,36 +969,6 @@ function splitCursor(cursor: string | null): { at: string; id: string } | null {
   return { at: cursor.slice(0, bar), id: cursor.slice(bar + 1) }
 }
 
-/** Asking for limit + 1 and returning limit is how "is there more" is answered
- *  without a second count query. The same helper router.ts keeps, copied rather
- *  than exported across the lane boundary because it is six lines and the
- *  import would be the only thing tying the two files together. */
-function pageOf<Row, Out>(
-  rows: Row[],
-  limit: number,
-  cursorOf: (row: Row) => string,
-  map: (row: Row) => Out,
-): { rows: Out[]; nextCursor: string | null } {
-  const more = rows.length > limit
-  const visible = more ? rows.slice(0, limit) : rows
-  return {
-    rows: visible.map(map),
-    nextCursor: more && visible.length > 0 ? cursorOf(visible[visible.length - 1]!) : null,
-  }
-}
-
 function iso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
-}
-
-/**
- * The timestamp half of a page cursor, exactly as the database printed it.
- *
- * Not `iso()`, which goes through a JavaScript date and so drops the
- * microseconds the column holds. A cursor a fraction of a millisecond earlier
- * than its own row skips every unseen row that shared that millisecond. The
- * whole argument is beside the same function in operations.ts.
- */
-function cursorTime(value: Date | string): string {
-  return typeof value === 'string' ? value : value.toISOString()
 }
