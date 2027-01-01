@@ -3,10 +3,13 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/ghevent"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -64,6 +67,9 @@ type forkDecision struct {
 	// Relabel says that the label is there and does not count for this commit, so
 	// the way forward is to add it again.
 	Relabel bool
+	// NoLabel says that no label can approve on this CI system. Reason then says
+	// what a maintainer does instead.
+	NoLabel bool
 }
 
 // forkGate decides whether this process may bring an environment up.
@@ -73,7 +79,23 @@ type forkDecision struct {
 // providers, reaches the Docker daemon and names an environment, and a
 // refusal that happens after all of that is a refusal that already did some of
 // what it was refusing.
+//
+// A job can carry the variables of GitHub's event and those of another system, for
+// one when the first starts the second. Then both are asked, and either can refuse.
 func forkGate(e *Env) forkDecision {
+	d := forkGateGitHub(e)
+	job := codehost.Read(e.Getenv)
+	if d.Refused || !job.Known() || job.System == codehost.GitHubActions {
+		return d
+	}
+	if other := forkGateElsewhere(e, job); other.Refused || d.Policy == "" {
+		return other
+	}
+	return d
+}
+
+// forkGateGitHub is the decision by the event that GitHub started the run for.
+func forkGateGitHub(e *Env) forkDecision {
 	pr, err := ghevent.Read(e.Getenv)
 	if err != nil {
 		// A pull request event whose payload could not be read. This is the
@@ -144,6 +166,79 @@ func checkedOut(e *Env, sha string) bool {
 	return len(parents) == 2 && parents[1] == sha
 }
 
+// forkGateElsewhere is the same decision for a job that GitHub Actions did not
+// start. The CI system says in its variables whose code it is, and one that does
+// not say leaves the pull request to be treated as a fork's.
+func forkGateElsewhere(e *Env, job codehost.Job) forkDecision {
+	if !job.MayBeFork() {
+		return forkDecision{}
+	}
+	policy, source, notes := targetForkPolicy(e, job)
+	reason := job.Refusal(policy)
+	return forkDecision{
+		Decision: ghevent.Decision{Refused: reason != "", Reason: reason},
+		Policy:   policy, Source: source, Notes: notes, NoLabel: true,
+	}
+}
+
+// targetForkPolicy reads the policy from the branch the pull request merges into,
+// where the system names no commit of it. The branch is the one the checkout
+// fetched from the repository, by its full name, because a tag can have the short
+// one.
+//
+// Only a checkout of the repository that the pull request goes to has the owner's
+// word. A pipeline can also run in the fork, where origin is the fork and everything
+// on it is the fork's. Then the policy is the default, which waits for a person.
+func targetForkPolicy(e *Env, job codehost.Job) (schema.ForkPolicy, string, []string) {
+	if job.Base == "" {
+		return unreadForkPolicy(string(job.System) + " did not name the base branch")
+	}
+	if !originIsTarget(e, job) {
+		return unreadForkPolicy("this checkout is not of the repository that the " + job.Noun() + " goes to")
+	}
+	name := "the base branch " + job.Base
+	return forkPolicyAt(e, change.FullBranch("origin/"+job.Base), name, job.FullHistory())
+}
+
+// originIsTarget reports whether origin is the repository the pull request goes to.
+// Jenkins has no variable that says it, and some of its branch sources fetch a
+// fork's code from the fork, so there the address of the remote is compared with the
+// address of the pull request.
+func originIsTarget(e *Env, job codehost.Job) bool {
+	if job.System != codehost.Jenkins {
+		return job.InTarget
+	}
+	out, err := projectgit.Output(context.Background(), e.WorkDir, "remote", "get-url", "origin")
+	return err == nil && job.Repository != "" &&
+		strings.EqualFold(remotePath(strings.TrimSpace(string(out)), job.Host), job.Repository)
+}
+
+// remotePath is the whole path of a repository in the address of a remote. The last
+// two parts are not enough here, because evil/acme/shop ends like acme/shop.
+func remotePath(remote string, host codehost.Host) string {
+	path := ""
+	if u, err := url.Parse(remote); err == nil && u.Host != "" {
+		path = u.Path
+	} else if _, after, ok := strings.Cut(remote, ":"); ok {
+		path = after // git@host:owner/name.git
+	}
+	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	// Bitbucket Data Center serves its repositories over https below scm, which can
+	// itself be below a folder of the server. On every other host scm is a name that
+	// somebody can take, and then it belongs to the path.
+	if host == codehost.BitbucketDataCenter {
+		if _, after, ok := strings.Cut("/"+path, "/scm/"); ok {
+			return after
+		}
+	}
+	return path
+}
+
+func unreadForkPolicy(why string) (schema.ForkPolicy, string, []string) {
+	return schema.ForkLabel, "the safe default",
+		[]string{why + ", so the fork policy is the default, `label`"}
+}
+
 // baseForkPolicy reads github.fork_policy from the commit GitHub named as the base
 // of the pull request, and from nowhere else.
 //
@@ -156,6 +251,16 @@ func checkedOut(e *Env, sha string) bool {
 // label is the answer that asks a person and every other answer decides on
 // their behalf with less information than they have.
 func baseForkPolicy(e *Env, base string) (schema.ForkPolicy, string, []string) {
+	if !fullHash.MatchString(base) {
+		return unreadForkPolicy("the event names no base commit")
+	}
+	return forkPolicyAt(e, base, "the base commit "+base[:12], "`fetch-depth: 0`")
+}
+
+// forkPolicyAt reads the policy from the manifest of one revision. name is what a
+// person is told that revision is, and history the setting of the CI system that
+// brings it into the checkout.
+func forkPolicyAt(e *Env, rev, name, history string) (schema.ForkPolicy, string, []string) {
 	path, err := manifest.Find(e.WorkDir)
 	if err != nil {
 		return schema.ForkLabel, "the safe default",
@@ -175,28 +280,20 @@ func baseForkPolicy(e *Env, base string) (schema.ForkPolicy, string, []string) {
 		rel = filepath.ToSlash(r)
 	}
 
-	unread := func(why string) (schema.ForkPolicy, string, []string) {
-		return schema.ForkLabel, "the safe default",
-			[]string{why + ", so the fork policy is the default, `label`"}
-	}
-	if !fullHash.MatchString(base) {
-		return unread("the event names no base commit")
-	}
-	name := "the base commit " + base[:12]
-	if _, err := projectgit.Output(context.Background(), root, "cat-file", "-e", base+"^{commit}"); err != nil {
+	if _, err := projectgit.Output(context.Background(), root, "cat-file", "-e", rev+"^{commit}"); err != nil {
 		// The usual cause is a shallow clone, which is why the workflow template
 		// sets fetch-depth: 0.
-		return unread(name + " is not in this checkout, which `fetch-depth: 0` brings in")
+		return unreadForkPolicy(name + " is not in this checkout, which " + history + " brings in")
 	}
-	body, err := projectgit.Output(context.Background(), root, "show", base+":./"+rel)
+	body, err := projectgit.Output(context.Background(), root, "show", rev+":./"+rel)
 	if err != nil {
-		return unread("there is no " + rel + " in " + name)
+		return unreadForkPolicy("there is no " + rel + " in " + name)
 	}
-	m, err := manifest.Parse(body, base+":"+rel, root)
+	m, err := manifest.Parse(body, rev+":"+rel, root)
 	if err != nil {
 		// A base manifest this build cannot parse is not a licence to use the
 		// fork's.
-		return unread("antifailure.yaml in " + name + " could not be read (" + err.Error() + ")")
+		return unreadForkPolicy("antifailure.yaml in " + name + " could not be read (" + err.Error() + ")")
 	}
 	if m.GitHub == nil {
 		return schema.ForkLabel, name, nil
@@ -230,6 +327,8 @@ func forkRun(e *Env, branch, docsBase string, d forkDecision) report.Run {
 	case d.Policy == schema.ForkNever:
 		skipped += " Nothing in this pull request was tested. The check does not fail for that, " +
 			"because this policy is the owner's choice for every fork."
+	case d.NoLabel:
+		// The reason says what a maintainer does. No label is part of it.
 	case d.Relabel:
 		skipped = fmt.Sprintf("To have this commit checked, a maintainer removes the `%s` label and adds it again. ",
 			ghevent.ApprovalLabel) + skipped
@@ -304,12 +403,14 @@ func forksAreNotChecked(e *Env) bool {
 // wrote the file whatever the manifest said and the workflow's own step posted
 // whatever it found.
 //
-// Scoped to a run inside GitHub Actions on purpose. The setting is about a
-// comment on a pull request, and on a workstation `af ci --report out.md` is
-// somebody asking for a file with a flag, which is a different question that
-// this must not answer. GITHUB_ACTIONS is the runner's own marker.
+// Scoped to a CI job on purpose. The setting is about a comment on a pull
+// request, and on a workstation `af ci --report out.md` is somebody asking for a
+// file with a flag, which is a different question that this must not answer.
+// GITHUB_ACTIONS is the runner's own marker, so GitHub's other variables in a
+// shell do not make it a job.
 func commentEnabled(e *Env) bool {
-	if e.Getenv("GITHUB_ACTIONS") == "" {
+	job := codehost.Read(e.Getenv)
+	if !job.Known() || (job.System == codehost.GitHubActions && e.Getenv("GITHUB_ACTIONS") == "") {
 		return true
 	}
 	path, err := manifest.Find(e.WorkDir)

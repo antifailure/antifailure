@@ -230,6 +230,17 @@ export async function launchContained<T>(launch: () => Promise<T>): Promise<T> {
   }
 }
 
+/** How long an application whose window is gone may take to end. */
+const EXIT_MS = 2_000;
+
+/** crashOf is how a program crashed, or undefined when it did not. One that exits
+ *  with 0 quit. One that got SIGKILL, SIGTERM, SIGINT or SIGHUP was stopped by
+ *  somebody else: a person, or a machine that ran out of memory. */
+function crashOf(code: number | null, signal: NodeJS.Signals | null): string | undefined {
+  if (signal !== null) return /^SIG(?:KILL|TERM|INT|HUP)$/.test(signal) ? undefined : `it was ended by ${signal}`;
+  return code ? `it exited with code ${code}` : undefined;
+}
+
 /** openElectron launches an Electron application and returns a surface. */
 export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
   let app: ElectronApplication;
@@ -252,10 +263,18 @@ export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
     );
   }
 
+  // Held now, because the application is no longer known once it is gone.
+  const child = app.process();
   let page: Page;
+  // A window whose process crashed leaves what it was asked unanswered for ever.
+  let windowCrashed = false;
+  let crash!: (err: Error) => void;
+  const crashed = new Promise<never>((_, reject) => { crash = reject; });
+  crashed.catch(() => undefined);
   try {
     page = await app.firstWindow({ timeout: target.timeoutMs ?? DEFAULT_TIMEOUT_MS });
     limitCalls(page);
+    page.on('crash', () => { windowCrashed = true; crash(new ElectronError('The window crashed.')); });
     await page.waitForLoadState('domcontentloaded');
   } catch (err) {
     await app.close().catch(() => undefined);
@@ -292,7 +311,7 @@ export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
   };
 
   const read = async (): Promise<AxNode> => {
-    const response = await cdp.send('Accessibility.getFullAXTree') as unknown as {
+    const response = await Promise.race([cdp.send('Accessibility.getFullAXTree'), crashed]) as unknown as {
       readonly nodes: readonly CdpAxNode[];
     };
     tree = treeFrom(response.nodes ?? [], await submitNames());
@@ -352,6 +371,19 @@ export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
     },
     async click(control: RegExp): Promise<void> {
       await act(control, 'control', (locator) => locator.click({ timeout }));
+    },
+    async ended(): Promise<string | undefined> {
+      const over = () => child.exitCode !== null || child.signalCode !== null;
+      // The connection to a program that ends breaks a moment before the exit is seen.
+      if (!over() && page.isClosed()) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, EXIT_MS);
+          child.once('exit', () => { clearTimeout(timer); resolve(); });
+        });
+      }
+      const how = crashOf(child.exitCode, child.signalCode);
+      if (how) return `The application crashed while it was being used: ${how}.`;
+      return windowCrashed && !over() ? 'The application\'s window crashed while it was being used.' : undefined;
     },
     async close(): Promise<void> {
       await app.close().catch(() => undefined);

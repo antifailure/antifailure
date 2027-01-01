@@ -127,6 +127,9 @@ export interface Snapshot {
    *  wording, on an application that was never given a chance to show
    *  anything at all. */
   readonly status?: number | undefined;
+  /** answered is the request that status is of. The page can show another address by
+   *  itself since. Absent where the surface does not know. */
+  readonly answered?: { readonly url: string; readonly method: string };
   /** busy is true when the platform itself says the screen is still working:
    *  aria-busy in Chromium's accessibility tree, AXElementBusy on macOS.
    *  Absent means the platform said nothing, which is what most screens and
@@ -137,6 +140,10 @@ export interface Snapshot {
 
 /** Decides what to do next. */
 export interface Planner {
+  /** lost is why the model gave no decision when it was last asked, and undefined
+   *  when it gave one. What was behind it then drove the page by common words, so
+   *  where that ended says nothing about the application. */
+  readonly lost?: string | undefined;
   read?(workflow: Workflow, snapshot: Snapshot): Promise<Reading>;
   next(workflow: Workflow, snapshot: Snapshot, history: readonly Action[]): Promise<Action>;
 }

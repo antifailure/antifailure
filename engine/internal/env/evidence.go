@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/codehost"
 	"github.com/antifailure/antifailure/engine/internal/controlplane"
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/ghevent"
@@ -124,6 +125,15 @@ func (o *Orchestrator) uploadEvidence(
 	}
 	if pr != nil && pr.FromFork() {
 		return []string{"the run's recordings stayed on this machine, because this pull request comes from a fork"}
+	}
+	// The event is GitHub's alone. On GitHub Actions it has answered already, and
+	// the variables there never say whose code it is.
+	if job := codehost.Read(o.getenv); job.System != codehost.GitHubActions && job.MayBeFork() {
+		if job.Origin == codehost.OriginUnknown {
+			return []string{fmt.Sprintf("the run's recordings stayed on this machine, because %s did not say "+
+				"whether this %s comes from a fork", job.System, job.Noun())}
+		}
+		return []string{fmt.Sprintf("the run's recordings stayed on this machine, because this %s comes from a fork", job.Noun())}
 	}
 
 	files, skipped := collectEvidence(artifactsDir, report.Results)

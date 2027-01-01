@@ -23,7 +23,7 @@ import { ReachedLog, reduceURL } from './observe.ts';
 import { sameHouse } from './house.ts';
 import { cleanTrace } from './tracezip.ts';
 import {
-  MEASURES, SPARE, file, gateArgs, gateSecrets, introduce, refusedByGate, savePages, throughGate, watchRefusals,
+  MEASURES, SPARE, file, gateArgs, gateSecrets, insideApp, introduce, refusedByGate, savePages, throughGate, watchRefusals,
   type Refusals, type RefusedRequest,
 } from './gate.ts';
 
@@ -273,6 +273,42 @@ async function quiet(
   }
 }
 
+/** Fault is a page the application did not serve: it answered with an error of its
+ *  own, or the connection was refused, or taken and closed with no answer. */
+export interface Fault {
+  readonly url: string;
+  /** why is the browser's own short name for it. */
+  readonly why: string;
+  /** status is the error it answered with, 500 or above. */
+  readonly status?: number;
+  /** taken is that the connection was accepted first, so something was there. */
+  readonly taken: boolean;
+  /** asked is where the browser was going before the application sent it on to url. */
+  readonly asked: string;
+  readonly method: string;
+}
+
+/** Asked is what came of opening an address once more. Empty when nothing can be said,
+ *  as after a slow answer. */
+export interface Asked {
+  readonly url?: string;
+  readonly status?: number;
+  /** later is that the answer says when to come back. */
+  readonly later?: boolean;
+  /** hungUp is that the connection was refused, or closed without an answer. */
+  readonly hungUp?: boolean;
+}
+
+function faultOf(r: PWRequest, rest: Pick<Fault, 'why' | 'taken'> & Partial<Fault>): Fault {
+  let first = r;
+  for (let from = r.redirectedFrom(); from; from = from.redirectedFrom()) first = from;
+  return { url: r.url(), asked: first.url(), method: r.method(), ...rest };
+}
+
+/** The ways a connection to a program that has ended goes wrong. A timeout is not
+ *  one: a busy machine does that too. */
+const HUNG_UP = /net::(ERR_(?:EMPTY_RESPONSE|CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_CLOSED|SOCKET_NOT_CONNECTED))/;
+
 /** placeOf is the host and port of a web address, as the gate names a place. */
 function placeOf(url: string): string {
   const u = new URL(url);
@@ -433,6 +469,15 @@ export class Session {
    *  exists at all. */
   #lastStatus: number | undefined;
   readonly #documents = new Set<string>();
+  /** The first page the application hung up on, since the sign in. */
+  #fault: Fault | undefined;
+  /** Whether it is a phone, which has another name for itself. */
+  #phone = false;
+  /** The pages it answered with an error of its own, since the sign in. */
+  #errors: Fault[] = [];
+  /** answered is the document that lastStatus is of. A page can put another address
+   *  in the bar without asking the server for it. */
+  #answered: { readonly url: string; readonly method: string } | undefined;
   /** When this session's video began, on the clock performance.now reads.
    *  Undefined when that is not known closely enough. */
   #filmFrom: number | undefined;
@@ -526,6 +571,8 @@ export class Session {
     /** unrecorded makes no video, no trace and no picture, for a session that opens
      *  what belongs to somebody and would leave it in a file. */
     readonly unrecorded?: boolean;
+    /** answered is called each time the application answers anything. */
+    readonly answered?: () => void;
   }): Promise<Session> {
     const host = options.host;
     if (host && options.headless !== undefined && options.headless !== host.headless) {
@@ -691,6 +738,7 @@ export class Session {
     });
     page.on('response', (r) => {
       session.#noteNavigation(r);
+      if (originOf(r.url()) === session.#baseOrigin) options.answered?.();
       void session.#record(r);
     });
     page.on('requestfinished', (r) => {
@@ -709,6 +757,7 @@ export class Session {
         const why = r.failure()?.errorText ?? '';
         if (MACHINE.test(why)) session.#lost = why;
       }
+      session.#noteFault(r);
       // The egress policy is the usual cause, and naming the request is the
       // difference between a mystery and a one line fix.
       if (!keepLine(session.#failed, `${r.method()} ${r.url()}: ${r.failure()?.errorText ?? 'failed'}`)) {
@@ -728,6 +777,7 @@ export class Session {
       );
       session.#pump.start();
     }
+    session.#phone = options.mobile === true;
     options.stop?.removeEventListener('abort', stopped);
     return session;
   }
@@ -820,11 +870,56 @@ export class Session {
       if (req.frame() !== this.#page.mainFrame()) return;
       this.#document = { url: resp.url(), status: resp.status() };
       this.#lastStatus = resp.status();
+      this.#answered = { url: req.url(), method: req.method() };
+      // A 4xx can be the right answer: a page behind a sign in says 401 first.
+      if (resp.status() >= 500 && this.#baseOrigin !== undefined && insideApp(this.#baseOrigin, req.url())) {
+        if (this.#errors.length < 20) this.#errors.push(faultOf(req, { why: `HTTP ${resp.status()}`, status: resp.status(), taken: true }));
+      }
       if (req.method() === 'GET' && this.#documents.size < MAX_REACHED) this.#documents.add(req.url());
     } catch {
       // A response that raced teardown says nothing about the document.
     }
   }
+
+  /** noteFault keeps the first page the application hung up on. A page of somebody
+   *  else's says nothing about this application. */
+  #noteFault(r: PWRequest): void {
+    const why = HUNG_UP.exec(r.failure()?.errorText ?? '')?.[1];
+    if (!why || this.#fault || this.#baseOrigin === undefined) return;
+    try {
+      if (!r.isNavigationRequest() || r.frame() !== this.#page.mainFrame()) return;
+    } catch {
+      return;
+    }
+    if (insideApp(this.#baseOrigin, r.url())) this.#fault = faultOf(r, { why, taken: why === 'ERR_EMPTY_RESPONSE' });
+  }
+
+  /** fault is the first page the application hung up on, or undefined. */
+  fault(): Fault | undefined { return this.#fault; }
+
+  /** ask opens an address once more, in a window of its own without the sign in, and
+   *  nothing of it is recorded. A program can hang up on what is no browser, so a
+   *  browser asks. Undefined when this one cannot open a window. */
+  async ask(url: string): Promise<Asked | undefined> {
+    const browser = this.#context.browser();
+    if (!browser) return undefined;
+    const window = await browser.newContext({
+      ignoreHTTPSErrors: true, ...(this.#phone ? { userAgent: PHONE_USER_AGENT } : {}), ...throughGate(),
+    }).catch(() => undefined);
+    if (!window) return undefined;
+    try {
+      const page = await window.newPage();
+      const r = await page.goto(url, { waitUntil: 'commit', timeout: 5_000 });
+      return r ? { url: r.url(), status: r.status(), later: r.headers()['retry-after'] !== undefined } : {};
+    } catch (err) {
+      return HUNG_UP.test(String(err)) ? { hungUp: true } : {};
+    } finally {
+      await window.close().catch(() => undefined);
+    }
+  }
+
+  /** errors are the pages it answered with 500 or above. */
+  errors(): readonly Fault[] { return this.#errors; }
 
   /** record folds one response into the run's evidence: the request that
    *  reached the server, so a POST or fetch route can be fuzzed and not only a
@@ -912,6 +1007,8 @@ export class Session {
     this.#reached.clear();
     this.#opened.clear();
     this.#documents.clear();
+    this.#fault = undefined;
+    this.#errors = [];
   }
 
   /** opened are the addresses that answered well since the sign in. */
@@ -1269,6 +1366,7 @@ export class Session {
       unnamed: interactive.unnamed,
       text,
       status: this.#lastStatus,
+      ...(this.#answered ? { answered: this.#answered } : {}),
     };
   }
 
