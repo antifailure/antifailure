@@ -307,6 +307,28 @@ func TestApplied_ReadsTheNumbersOfAPlainDirectory(t *testing.T) {
 		done()
 	}
 
+	// 1.2 is a version of its own, and no 1. dbmate only reads what stands before the dot.
+	for _, c := range []struct{ line, rows, pending string }{
+		{"", "('1'), ('1.1')", "1.2_c.sql"},
+		{"-- migrate:up\n", "('1')", ""},
+	} {
+		db, done := requireDatabase(t, "dotted")
+		_, err := db.conn.Exec(t.Context(), "CREATE TABLE schema_migrations (version varchar); INSERT INTO schema_migrations VALUES "+c.rows)
+		require.NoError(t, err)
+		files := fstest.MapFS{}
+		for _, name := range []string{"1_a.sql", "1.1_b.sql", "1.2_c.sql"} {
+			files["migrations/"+name] = file(c.line + "SELECT 1;\n")
+			if c.line != "" {
+				files["migrations/"+name].Data = append(files["migrations/"+name].Data, "-- migrate:down\nSELECT 2;\n"...)
+			}
+		}
+		set := insights.Declared(files, &schema.Migrations{Dir: "migrations"})
+		applied, err := set.Applied(t.Context(), db.conn)
+		require.NoError(t, err)
+		require.Equal(t, c.pending, strings.Join(namesOf(set.Pending(applied)), " "), c.rows)
+		done()
+	}
+
 	// The lines in the files say more than the table. goose and sql-migrate can give it another
 	// name, and dbmate can go on with the one of golang-migrate.
 	for _, c := range []struct{ up, down, table, rows, pending string }{

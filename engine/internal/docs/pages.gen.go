@@ -3348,6 +3348,10 @@ can tell who did it, and the answer is ` + "`" + `7` + "`" + `. A command that i
 tool also keeps no list of its migrations that Antifailure can read, because nobody can tell that
 the command changed anything.
 
+The answer is also ` + "`" + `7` + "`" + ` when the whole file ran together with the part that undoes it, or when
+nothing shows whether your deploy runs what undoes a migration. [Where the migrations are
+found](#where-the-migrations-are-found) lists these cases.
+
 The outgoing calls of that release follow the same [egress rules](/docs/concepts/egress) as in
 every other run. The copy and everything else is removed at the end.
 
@@ -3486,6 +3490,8 @@ and the report names the file and does not say "ready to merge". That is so when
 
 - your script has a history table and the base branch cannot be read,
 - your script writes only numbers down, which does not say which of the two files has run,
+- your script has passed over a ` + "`" + `.down.sql` + "`" + `, and your change adds or edits one. The old file can
+  also be merged and not deployed yet, and then the next deploy runs both,
 - node-pg-migrate keeps the history, because how it is started decides about a ` + "`" + `.down.sql` + "`" + `,
 - the copy has tables and no history of migrations, although each of these tools keeps one,
 - the copy has a second history next to the one of the tool, or another table with the names of

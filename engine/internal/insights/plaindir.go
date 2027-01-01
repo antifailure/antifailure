@@ -352,14 +352,19 @@ func (s MigrationSet) upRecorded(m Migration, applied map[string]bool) bool {
 // none of its files is one that golang-migrate and sqlx pass over, the project had such files
 // before or brings them with their migrations, and the database was empty. A file with only a
 // comment does nothing.
+//
+// A script that seems to have passed over a file is no proof for one that the change brings.
+// The file can have been merged for an old migration and not deployed yet, and then the next
+// deploy runs both.
 func (s MigrationSet) mayRun(applied map[string]bool) []Migration {
 	may := slices.DeleteFunc(slices.Clone(s.undoing), func(m Migration) bool { return len(m.Statements()) == 0 })
 	if hasHistory(applied) || s.mixed || s.unkept(applied) {
-		if !applied[keptTwice] && (applied[keptProven] || hasHistory(applied) && s.passedOver(applied, nameRecorded)) {
+		if !applied[keptTwice] && applied[keptProven] {
 			return nil
 		}
+		passed := !applied[keptTwice] && hasHistory(applied) && s.passedOver(applied, nameRecorded)
 		return slices.DeleteFunc(may, func(m Migration) bool {
-			return s.base != nil && s.base.has(m) && (!hasHistory(applied) || s.upRecorded(m, applied))
+			return s.base != nil && s.base.has(m) && (passed || !hasHistory(applied) || s.upRecorded(m, applied))
 		})
 	}
 	if s.base == nil {
@@ -433,6 +438,34 @@ func (s MigrationSet) undoNote(pending []Migration, applied map[string]bool) str
 	return ""
 }
 
+// OnBase gives the set what the base branch has, for a copy on which nothing was rehearsed.
+func (s MigrationSet) OnBase(b *Base) MigrationSet {
+	if b != nil && b.Unreadable == "" {
+		s.base = b
+	}
+	return s
+}
+
+// UndoDoubt says that a deploy may run more or less than these pending migrations, or nothing.
+func (s MigrationSet) UndoDoubt(pending []Migration, applied map[string]bool) string {
+	if note := s.undoNote(pending, applied); note != UndoLeftOut {
+		return note
+	}
+	return ""
+}
+
+// UndoBrought names the files of this change that undo a migration and hold SQL. Without the
+// database nobody knows whether a deploy leaves them out. Flyway always does.
+func (s MigrationSet) UndoBrought(changed []string) string {
+	brought := slices.DeleteFunc(slices.Clone(s.undoing), func(m Migration) bool {
+		return !slices.Contains(changed, m.Path) || len(m.Statements()) == 0
+	})
+	if s.Tool != ToolSQLDir || len(brought) == 0 {
+		return ""
+	}
+	return mayRunNote(brought)
+}
+
 func mayRunNote(files []Migration) string {
 	others := ""
 	if len(files) > 1 {
@@ -493,7 +526,13 @@ func numberKey(name string) string {
 	return strings.Repeat("0", max(0, 3-len(digits))) + digits
 }
 
+// dotted is a version such as 1.2 in front of a name. Only dbmate reads that as a 1.
+var dotted = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)+`)
+
 func numberRecorded(m Migration, applied map[string]bool) bool {
+	if v := dotted.FindString(m.Name); v != "" && !applied[keptProven] {
+		return applied[v]
+	}
 	return leadingDigits(m.Name) != "" && applied[numberKey(m.Name)]
 }
 

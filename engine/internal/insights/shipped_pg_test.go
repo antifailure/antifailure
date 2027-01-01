@@ -202,6 +202,7 @@ func TestRehearse_AScriptRunsAFileThatUndoesAMigration(t *testing.T) {
 	}{
 		"the first one":                {byName(up), "", only(up), []string{late, down}, "", 0},
 		"it has passed over one":       {byName(up), "", only(up, down), []string{late}, passes, 0},
+		"an old one is merged only":    {byName(up, "8_older.up.sql"), "", map[string]string{up: oldUsers, "8_older.up.sql": "SELECT 1;", "8_older.down.sql": "SELECT 1;"}, []string{late}, unknown, 0},
 		"it has run one":               {byName(up, "8_older.up.sql", "8_older.down.sql"), "", only(up, "8_older.up.sql", "8_older.down.sql"), []string{late, down}, "", 0},
 		"it has not met the last ones": {byName(up), "", only(up, "8_older.up.sql", "8_older.down.sql"), []string{late, "8_older.down.sql", "8_older.up.sql", down}, "", 0},
 		"it has run this one":          {byName(up, down), "", map[string]string{up: oldUsers, down: "SELECT 1;"}, []string{late}, "", 1},
