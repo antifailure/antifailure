@@ -14,7 +14,7 @@ import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import { environmentGone, type RefusedRequest } from './gate.ts';
 import {
-  DeterministicPlanner, pendingPlatformLabel, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
+  DeterministicPlanner, pendingPlatformLabel, newPlatformError, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
 import { ExpectationReader, contradiction, openQuestions, proof, type Reading } from './expect.ts';
@@ -911,13 +911,16 @@ export function unlessLost(planner: Planner, snapshot: Snapshot, judged: Attempt
 /** A receipt can predate a required click. Judge the interruption first. */
 export function interruptedSequence(
   workflow: Workflow, snapshot: Snapshot, history: readonly Action[], taken: readonly string[],
-  limit?: number,
+  opening: Snapshot, limit?: number,
 ): AttemptResult | undefined {
-  if (!pendingPlatformLabel(workflow, snapshot, history)) return undefined;
+  const pending = pendingPlatformLabel(workflow, snapshot, history);
   if ((snapshot.status ?? 0) >= 400) return finalJudgement(workflow, snapshot, '', taken);
-  if (failureSentence(snapshot.text) !== undefined) {
-    return { cause: 'expectation-not-met', detail: 'An error appeared before the next named control.', taken };
+  if (history.some(a => a.kind === 'click')
+      && (pending || judgeAll(workflow.expect, snapshot.text) === 'met')
+      && newPlatformError(workflow, snapshot, opening)) {
+    return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
   }
+  if (!pending) return undefined;
   if (limit !== undefined) {
     return { cause: 'budget-exhausted', detail: `The budget of ${limit} steps ended before the next named action.`, taken };
   }

@@ -21,6 +21,7 @@ const queryStatistics = "what af insights reads (the slowest queries, queries in
 // part it leaves out is in Skipped with the reason, so that a part nobody ran is
 // never read as a part that passed.
 type checkPlan struct {
+	decisionRun    string
 	Scope, Feature string
 	Priority       []string
 	// App is what drives the running application: the workflows, the exploration,

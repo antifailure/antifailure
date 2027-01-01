@@ -82,8 +82,9 @@ func FromSchema(c schema.Check) Spec {
 
 // Result is the outcome of one check.
 type Result struct {
-	DirectOutbox     bool `json:",omitempty"`
-	DeliveryRequired bool `json:",omitempty"`
+	Journey          *JourneyCounts `json:",omitempty"`
+	DirectOutbox     bool           `json:",omitempty"`
+	DeliveryRequired bool           `json:",omitempty"`
 	Timeline         []Step
 	Name             string
 	Verdict          string
@@ -154,7 +155,8 @@ type ServiceExecer interface {
 
 // Runner runs checks against a repository.
 type Runner struct {
-	ReadOutbox func(context.Context) (Outbox, error)
+	ReadOutbox       func(context.Context) (Outbox, error)
+	ReadNotification func(context.Context) (Outbox, error)
 	// Root is the repository root. Every check's working directory must resolve
 	// inside it.
 	Root string
@@ -249,11 +251,18 @@ func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
 // cleanup. Observe runs before dispatching the next command and can require
 // fresh evidence for the rest of this batch.
 type Plan struct {
+	// DecisionRun separates unfinished recordings and comparisons from ordinary checks.
+	DecisionRun string
+	// RebuildFrom fingerprints verified browser evidence and preceding service results.
+	RebuildFrom string
+	retain      func(*checkpoint)
 	// Writes maps a service check to whether the selected tasks made
 	// all its feature's expected writes. Absence means unknown.
 	Writes   map[string]bool
 	Priority []string
-	Observe  func(Result) bool
+	// Fresh bypasses saved command results without discarding unfinished journeys.
+	Fresh   map[string]bool
+	Observe func(Result) bool
 }
 
 // Order keeps declaration order within both groups.
@@ -273,6 +282,14 @@ func (p Plan) Order(specs []Spec) []Spec {
 }
 
 func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result {
+	var clearCheckpoints []func()
+	waiting := false
+	if p.DecisionRun != "" {
+		p.retain = func(c *checkpoint) {
+			dir, name := c.dir, c.entry.Name
+			clearCheckpoints = append(clearCheckpoints, func() { forgetEntry(dir, name) })
+		}
+	}
 	previous := r.NoCache
 	// A failure invalidates saved passes. Independent journeys still need
 	// their unfinished frontier. An explicit no-cache applies to both.
@@ -284,20 +301,38 @@ func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result 
 	for _, s := range p.Order(specs) {
 		var result Result
 		switch {
+		case waiting:
+			result = r.finish(s, outcome{blocked: "an earlier service journey is unfinished"}, r.now())
 		case ctx.Err() != nil:
 			result = r.finish(s, outcome{blocked: "was not run: " + ctx.Err().Error()}, r.now())
+			if IsJourney(s.Args) && !FollowsOutbox(s.Args) {
+				result.Journey = &JourneyCounts{Generated: 1, Pending: 1}
+			}
 		case FollowsOutbox(s.Args):
 			result = r.followOutbox(ctx, s)
 		case IsJourney(s.Args):
 			r.NoCache = previous
 			result = r.journey(ctx, s, p)
 		default:
-			r.NoCache = fresh
+			r.NoCache = fresh || p.Fresh[s.Name]
 			result = r.runSpec(ctx, s)
+		}
+		if p.RebuildFrom != "" && !waiting {
+			waiting = result.Journey != nil && result.Journey.Pending > 0
+			p.RebuildFrom = afterService(p.RebuildFrom, result)
 		}
 		results = append(results, result)
 		if p.Observe != nil && p.Observe(result) {
 			fresh = true
+		}
+	}
+	// Keep the shorter journeys until the longest one finishes. Each
+	// still reruns at least its last path to verify the copy.
+	if len(clearCheckpoints) > 0 && ctx.Err() == nil && !slices.ContainsFunc(results, func(r Result) bool {
+		return r.Journey != nil && r.Journey.Pending > 0
+	}) {
+		for _, remove := range clearCheckpoints {
+			remove()
 		}
 	}
 	return results

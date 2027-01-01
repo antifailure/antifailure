@@ -288,6 +288,7 @@ async function attemptOnce(
   const patience = new Patience(job.settle);
   const read = () => surface.snapshot();
   let snapshot: Snapshot = (await patience.first(read)).snapshot;
+  const opening = snapshot;
   const record = (text: string, action?: string) => {
     taken.push(text);
     emit(text, snapshot.url, action);
@@ -313,7 +314,7 @@ async function attemptOnce(
     if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
     const action = workflow.control
       ? goalChoice(workflow.control, snapshot, history)
-      : await nextPlatformChoice(workflow, snapshot, history, planner) ?? await planner.next(workflow, snapshot, history);
+      : await nextPlatformChoice(workflow, snapshot, history, planner, opening) ?? await planner.next(workflow, snapshot, history);
     // The opening screen can load before its controls. Wait before
     // recording an unavailable choice so replay observes the settled screen.
     if (!action || (action.kind === 'stuck' && action.missingControl)) {
@@ -333,9 +334,12 @@ async function attemptOnce(
     history.push(action);
 
     switch (action.kind) {
-      case 'done':
+      case 'done': {
+        const interrupted = interruptedSequence(workflow, snapshot, history, taken, opening);
+        if (interrupted) return interrupted;
         if (!workflow.control && !planner.read) return { cause: 'succeeded', detail: action.why };
         return unlessLost(planner, snapshot, finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide));
+      }
       case 'stuck': {
         if (action.missingControl) return { cause: 'runner-failure', detail: action.why };
         // Not yet a verdict. A planner that finds nothing to press may be
@@ -348,7 +352,7 @@ async function attemptOnce(
           snapshot = settled.snapshot;
           continue;
         }
-        return withSettling(interruptedSequence(workflow, settled.snapshot, history, taken)
+        return withSettling(interruptedSequence(workflow, settled.snapshot, history, taken, opening)
           ?? unlessLost(planner, settled.snapshot, finalJudgement(
           workflow, settled.snapshot, action.why, taken,
           await planner.read?.(workflow, settled.snapshot), job.hide)), settled);
@@ -385,7 +389,7 @@ async function attemptOnce(
   // The same patience before the budget's verdict: the last press is the one
   // whose effect has had the least time to draw.
   const settled = await patience.beforeVerdict(read, snapshot);
-  return withSettling(interruptedSequence(workflow, settled.snapshot, history, taken, limit)
+  return withSettling(interruptedSequence(workflow, settled.snapshot, history, taken, opening, limit)
       ?? stepsExhausted(
     workflow, settled.snapshot, limit, taken,
     await planner.read?.(workflow, settled.snapshot), job.hide), settled);

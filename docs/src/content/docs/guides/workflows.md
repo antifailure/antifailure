@@ -143,6 +143,11 @@ choice. A receipt can already be visible before any action. A browser
 POST shows a request. A service check can read a file that records the
 order. A database rule checks the selected rows directly. Calls from a
 native app remain unobserved even when a separate check verifies a result.
+A test that forwards a tap to a service shows what the service received.
+With the default warning policy, a missing row can leave the command
+with exit code zero. Set `policy.must_happen: fail` to fail the run when
+a successful query confirms the row is missing. If the query cannot run,
+the report marks the check as unavailable.
 
 An advisory `af explore` command can exit zero with a blocked goal.
 Check each goal's result and whether it was reached. A plain `af test`
@@ -171,6 +176,15 @@ Use local Docker, no database or a new local PostgreSQL database, users with
 services are supported. Run checks inside services, not on the host. The
 limit is 32 web tasks, 64 steps per attempt, two attempts and five minutes
 for the run. Tasks run one at a time without a model or browser recording.
+
+## Follow a change without a screen
+
+Suppose a queue worker reads a setting in `infra/broker.tf`. List that file in
+the worker check's `inputs` and name the worker in `service`. If a sender depends
+on the worker through `depends_on`, changing the setting makes the default
+`af test` run both commands without reusing saved passes. This works even
+when the sender's own files have not changed. The commands keep their order.
+Antifailure does not apply the Terraform plan.
 
 ## Follow a result
 

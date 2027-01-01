@@ -5937,6 +5937,23 @@ af workload promote   <report.json> --only --persona --seed --against
 af workload compare   <baseline.json> <candidate.json>
 ` + "`" + "`" + "`" + `
 
+## Starting Tasks from the console
+
+Choose **Tasks** to run the same checks as ` + "`" + `af test` + "`" + `. By default, the changed
+files decide what to test. If the engine cannot read or classify the change,
+or finds no changed files, it tests the whole app and explains why.
+You can choose **Whole app** directly or pick a feature such as ` + "`" + `profile` + "`" + ` to include both ` + "`" + `profile` + "`" + ` and ` + "`" + `profile-save` + "`" + `.
+You can also name individual tasks or checks. **Overall checks** shows the
+scope and why the engine chose the work. A browser pass does not cancel a
+failed database check.
+
+The console sends ` + "`" + `agents` + "`" + ` without a run ID. An empty selection means
+` + "`" + `--scope change` + "`" + `. The other selections are ` + "`" + `scope:app` + "`" + `, ` + "`" + `scope:feature:NAME` + "`" + `,
+or a list of names separated by commas. The result file includes the command
+to repeat the run, its limits and a bounded list of decisions. Saved and
+scheduled runs with a run ID keep their workload settings. Pull requests
+still run the full ` + "`" + `af ci` + "`" + ` check.
+
 ## Five kinds, and they stay separate
 
 | Kind | Runs through | Measures |
@@ -5997,7 +6014,7 @@ when, the command this kind runs has no flag for it.
 | ` + "`" + `--duration` + "`" + ` | yes | refused | refused | refused | yes |
 | ` + "`" + `--scale` + "`" + ` | yes | refused | refused | refused | refused |
 | ` + "`" + `--seed` + "`" + ` | yes, a number | yes, a number | refused | yes, free text | yes, a number |
-| ` + "`" + `--concurrency` + "`" + ` | refused | yes | accepted, with no effect yet | refused | yes, as a client count |
+| ` + "`" + `--concurrency` + "`" + ` | refused | yes | limits parallel tasks for console Tasks | refused | yes, as a client count |
 
 An empty selection is refused for ` + "`" + `http_scenario` + "`" + ` and ` + "`" + `exploration` + "`" + `, because
 those commands would then run everything the manifest declares, and a manifest
@@ -11921,6 +11938,20 @@ produce the same plan. The engine needs a task or a check to submit an order.
 It cannot infer a checkout from a deadline alone.
 App scope uses manifest order. Feature scope selects the named group.
 
+On a fresh local copy, a successful visitor task can lead to more reads.
+For example, a task starts at ` + "`" + `/guide` + "`" + ` and asks for Maps or Places. The
+visitor opens Maps. The same menu also shows a Trails link to
+` + "`" + `/guide/trails` + "`" + `. If ` + "`" + `load.safe_routes` + "`" + ` includes ` + "`" + `GET /guide/*` + "`" + `, the engine
+can check Trails without a step naming it. The default permission for the
+whole app does not allow that extra choice. Unsafe routes still take priority.
+
+An explorer or edge case personality tries newly discovered views first.
+Other visitors try the views named in the task first. They take turns
+within a shared limit of eight extra reads and three seconds. These reads
+send no cookies and follow no redirects. A successful HTML reply can
+offer one more level of links. A server error stops that branch and appears
+in the task's results. These reads do not repeat the task or submit forms.
+
 A check inside a running service can inspect the results of browser tasks.
 For example, name the check ` + "`" + `order-receipt` + "`" + ` and the expected write
 ` + "`" + `order-created` + "`" + `. In app scope the first word before the dash groups them.
@@ -11954,6 +11985,14 @@ For the allowed words and selection rules see ` + "`" + `engine/internal/check/j
 A run stops after 64 calls per check or at its timeout. The timeline
 counts completed paths separately from the calls that built them.
 
+When more than 64 branches are waiting, the engine follows the first
+allowed action for up to eight calls in a row, counting the current call.
+It then returns to the oldest waiting branch. This lets some paths finish
+without spending the whole run on one choice. Other branches stay pending.
+The pending count is not a count of all possible endings. After upgrading,
+start a new recording because the order can change and older checkpoints
+will not be used.
+
 To resume a local host check, list its adapter, settings and synthetic
 data in ` + "`" + `inputs` + "`" + `. For example, use ` + "`" + `inputs: [adapter.py, settings.json]` + "`" + `
 for the queue. After an interruption, repeat the same command in the
@@ -11974,6 +12013,31 @@ the engine stops with any remaining work marked unexplored. Split a larger
 job into smaller checks. A finished journey clears its checkpoint.
 Use ` + "`" + `--no-cache` + "`" + ` for a fresh run. Without inputs or with cache reads off,
 every call runs again.
+
+For a project with only local journey checks, use
+` + "`" + `af test --scope app --save-decisions ../run.json` + "`" + ` to record the paths.
+Compare them with ` + "`" + `af test --scope app --replay-decisions ../run.json` + "`" + `.
+You can also use the same feature scope on both commands. With work
+pending, neither command saves a result or claims a match. Repeat the
+same command with the same file and attempt count to continue. The
+input and cache requirements above still apply. Recording and replay
+keep separate checkpoints. A changed recording starts a new comparison.
+Use ` + "`" + `-o json` + "`" + ` to see completed paths, new calls, restored prefixes,
+interruptions and pending branches for each journey under ` + "`" + `journeys` + "`" + `.
+
+For a browser task followed by a service journey, both commands start
+a fresh app and database. With cache reads on, a passing browser task
+and verified expected writes can establish the same starting point.
+The service image, browser events and earlier checks must match. Each
+saved call runs again in order on this copy. The engine checks each
+observation before continuing. A difference stops the journey.
+Only use this with isolated services. The engine can check reported
+effects, not changes the adapter leaves out.
+
+For example, after 64 calls with nine left, ` + "`" + `rebuilt` + "`" + ` counts the 64
+verified calls and ` + "`" + `started` + "`" + ` counts the nine new ones. A completed path
+counts once, even if it ran on both copies. This does not resume an
+outbox inspection or an unverified browser task.
 
 The example verifier records each case and compares two more fresh runs.
 Run it again with the same directory to finish interrupted cases. Use
@@ -11997,6 +12061,21 @@ before offering both actions. A value of 1 tries a retry first and 2 tries
 waiting first. The engine keeps the other choice for comparison. A timeout
 alone does not establish that the payment is still pending. Without both
 facts the default order is retry, then wait.
+
+A synthetic adapter can let the engine generate the choices instead. Start
+with the ` + "`" + `synthetic` + "`" + ` fact and report a delayed service reply like this
+after the first action, with no offers or verdict:
+
+` + "`" + "`" + "`" + `json
+{"facts":["unavailable","pending","simulate-pending"],
+ "state":{"actor":1,"goal":2,"pending":1,"permission":1,"personality":2}}
+` + "`" + "`" + "`" + `
+
+Use positive numbers for the actor, goal and pending count. Permission 0
+allows only waiting. Permission 1 allows both outcomes, in the order set
+by personality 1 or 2 above. The adapter must simulate both outcomes
+locally, never send a real request. If the same actor and goal reach this
+delay again on one path, the engine stops that path as incomplete.
 
 For a queue with two distinct events, put ` + "`" + `--af-expect-once=2` + "`" + ` immediately
 before ` + "`" + `--af-journey-v1` + "`" + ` in the check arguments. The engine consumes this
@@ -12102,6 +12181,28 @@ A global count can hide delivery to the wrong recipient. Count only
 records for the selected order. The view defines which
 queue and consumer the engine observes. Separate Redis probes have no
 implicit link to browser orders.
+
+To check a stored notification as well as the counts, replace
+` + "`" + `--af-follow-outbox` + "`" + ` with ` + "`" + `--af-follow-notification` + "`" + `. Use a disposable
+copy with one synthetic order and a notification table dedicated to that
+order. Keep the same queue view and worker. The engine also reads two
+ordinary PostgreSQL tables without row security or inheritance:
+
+- ` + "`" + `public.orders(id, recipient)` + "`" + ` holds the source order.
+- ` + "`" + `public.notifications(id, recipient)` + "`" + ` holds the notifications. Here
+  ` + "`" + `id` + "`" + ` is the order slot in both tables. Use a nonempty synthetic text
+  key for each recipient.
+
+The engine reads the intended recipient before calling the worker.
+It checks the entire destination table, so a row for another order
+cannot disappear behind a filter. A wrong order or recipient fails
+even if the view reports one delivery. Missing keys or unreadable tables
+block verification. Count checks still work without these tables.
+
+Replay compares the result of the match, not the recipient keys.
+If both keys change together between runs, replay cannot tell.
+The project writes both tables. The engine checks their stored rows
+directly, not whether a message reached an outside provider or inbox.
 
 Browser discovery records observed outcomes for comparison. A matching
 screen and a verified order write can still hide a lost or repeated
@@ -18313,6 +18414,11 @@ choice. A receipt can already be visible before any action. A browser
 POST shows a request. A service check can read a file that records the
 order. A database rule checks the selected rows directly. Calls from a
 native app remain unobserved even when a separate check verifies a result.
+A test that forwards a tap to a service shows what the service received.
+With the default warning policy, a missing row can leave the command
+with exit code zero. Set ` + "`" + `policy.must_happen: fail` + "`" + ` to fail the run when
+a successful query confirms the row is missing. If the query cannot run,
+the report marks the check as unavailable.
 
 An advisory ` + "`" + `af explore` + "`" + ` command can exit zero with a blocked goal.
 Check each goal's result and whether it was reached. A plain ` + "`" + `af test` + "`" + `
@@ -18341,6 +18447,15 @@ Use local Docker, no database or a new local PostgreSQL database, users with
 services are supported. Run checks inside services, not on the host. The
 limit is 32 web tasks, 64 steps per attempt, two attempts and five minutes
 for the run. Tasks run one at a time without a model or browser recording.
+
+## Follow a change without a screen
+
+Suppose a queue worker reads a setting in ` + "`" + `infra/broker.tf` + "`" + `. List that file in
+the worker check's ` + "`" + `inputs` + "`" + ` and name the worker in ` + "`" + `service` + "`" + `. If a sender depends
+on the worker through ` + "`" + `depends_on` + "`" + `, changing the setting makes the default
+` + "`" + `af test` + "`" + ` run both commands without reusing saved passes. This works even
+when the sender's own files have not changed. The commands keep their order.
+Antifailure does not apply the Terraform plan.
 
 ## Follow a result
 

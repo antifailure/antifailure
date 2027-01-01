@@ -324,6 +324,10 @@ func TestMissingOpeningControlDifference(t *testing.T) {
 	missing := []string{goal, "platform missing-control " + pathID("missing")}
 	require.Equal(t, "platform event 2: configured goal 1, opening control missing or ambiguous before click", firstEvent("browser", healthy, missing))
 	require.Contains(t, firstEvent("browser", missing, healthy), "opening control now available")
+	both := []string{goal, healthy[1], healthy[1]}
+	partial := []string{goal, healthy[1], missing[1]}
+	require.Contains(t, firstEvent("browser", both, partial), "next control missing")
+	require.Contains(t, firstEvent("browser", partial, both), "next control now available")
 }
 
 func TestSubmissionEvidenceDifference(t *testing.T) {
@@ -366,15 +370,18 @@ func TestReplayCoverageCounts(t *testing.T) {
 func TestDecisionFileRejectsPartialWriteMatch(t *testing.T) {
 	var f decisionFile
 	f.Writes = append(f.Writes, invariant.WriteEvidence{Before: "count-only:20001", Observed: "count-only:20002"})
-	require.Contains(t, f.difference(f), "comparison incomplete")
+	require.Empty(t, f.difference(f))
+	require.Contains(t, f.incompleteWrites(f), "comparison incomplete")
 	extra := f
 	extra.Writes = append([]invariant.WriteEvidence(nil), f.Writes...)
 	extra.Writes[0].Observed = "count-only:20003"
 	require.Contains(t, f.difference(extra), "observed row evidence changed")
 	f.Writes[0].Before = "full"
-	require.Contains(t, f.difference(f), "comparison incomplete")
+	require.Empty(t, f.difference(f))
+	require.Contains(t, f.incompleteWrites(f), "comparison incomplete")
 	f.Writes[0].Observed = "unavailable"
-	require.Contains(t, f.difference(f), "evidence unavailable")
+	require.Empty(t, f.difference(f))
+	require.Contains(t, f.incompleteWrites(f), "evidence unavailable")
 }
 
 func TestDecisionWriteFormat(t *testing.T) {
@@ -385,4 +392,19 @@ func TestDecisionWriteFormat(t *testing.T) {
 	require.False(t, current.hasSampledWrites())
 	current.Writes = append(current.Writes, invariant.Expected{}.Evidence())
 	require.False(t, current.hasSampledWrites())
+}
+
+func TestNotificationReplayWithIdenticalCounts(t *testing.T) {
+	trace := func(detail string) decisionFile {
+		return decisionFile{Follow: []report.Decision{{Action: "receipt: inspect-worker", Why: "direct PostgreSQL outbox event=" + pathID("order") + " pending=0 delivered=1 view=" + pathID("view") + detail + " (pass)"}}}
+	}
+	good := trace(", notification=matched")
+	missing := trace(", notification=unverified")
+	require.Contains(t, missing.incompleteWrites(missing), "evidence unavailable")
+	for _, label := range []string{"wrong order", "wrong recipient", "unverified"} {
+		bad := trace(", notification=" + label)
+		require.Equal(t, "notification at follow-up 1: expected matched, got "+label, good.difference(bad))
+	}
+	require.Equal(t, "notification at follow-up 1: expected counts only, got matched", trace("").difference(good))
+	require.NotContains(t, good.difference(trace(", notification=private-value")), "private-value")
 }

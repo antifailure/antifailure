@@ -10,7 +10,7 @@ runner = Path.cwd() / "runner/src/main.ts"
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     project = root / "receipts"
-    shutil.copytree(Path(__file__).parent / "testdata/receipts", project)
+    shutil.copytree(Path(__file__).parent / "internal/testdata/receipts", project)
     mode = project / "mode"
     mode.write_text("working")
     for args in [["init", "-qb", "main"], ["add", "."], ["commit", "-qm", "Synthetic orders"], ["switch", "-qc", "check-receipts"]]:
@@ -42,6 +42,7 @@ with tempfile.TemporaryDirectory() as directory:
         ("working","one",True,0), ("working","one",False,0),
         ("nested","wrapper",True,0), ("nested-global","wrapper",False,8),
         ("exit17","failed",True,8), ("committed17","failed",False,8),
+        ("blind17","blind-worker",True,8), ("blind-commit17","blind-worker",False,8),
         ("exit127","started",True,8), ("noexe","missing-program",True,9),
         ("global","one",False,8), ("divert","one",False,8),
         ("noworker","one",False,8),
@@ -52,15 +53,22 @@ with tempfile.TemporaryDirectory() as directory:
         # Keep the browser and adapter observations identical while changing
         # only the recipient or the scope of the configured delivery view.
         source_code = original
-        manifest.write_text(config.replace("command: python3\n    args: [/app/app.py, --af-follow-outbox",
-                                           "command: absent-worker\n    args: [/app/app.py, --af-follow-outbox")
+        manifest.write_text(config.replace("command: python3\n    args: [/app/app.py, --af-follow-notification",
+                                           "command: absent-worker\n    args: [/app/app.py, --af-follow-notification")
                             if case == "noexe" else config)
         if case in ("exit17", "exit127"):
             source_code = original.replace("slot = int(sys.argv[2])", f"sys.exit({case[4:]})")
         if case == "committed17":
             source_code = original.replace("    elif len(sys.argv) == 1:", "        sys.exit(17)\n    elif len(sys.argv) == 1:")
+        if case in ("blind17", "blind-commit17"):
+            # The view can still count rows after recipient proof becomes unreadable.
+            failure = 'sql("alter table notifications drop column recipient"); sys.exit(17)'
+            if case == "blind17":
+                source_code = original.replace("slot = int(sys.argv[2])", failure)
+            else:
+                source_code = original.replace("    elif len(sys.argv) == 1:", f"        {failure}\n    elif len(sys.argv) == 1:")
         if case in ("global", "divert", "nested-global"):
-            source_code = original.replace("notifications select id from claimed", "notifications select 81 from claimed")
+            source_code = original.replace("notifications select id, recipient", "notifications select 81, recipient")
         if case.startswith("nested"):
             source_code = source_code.replace("view af_delivery_state", "view inner_delivery").replace(
                 "from orders o where id=37", "from orders o where id=37; create or replace view af_delivery_state as select * from inner_delivery")
@@ -118,12 +126,12 @@ with tempfile.TemporaryDirectory() as directory:
         if not save:
             report = json.loads(result.stdout)
             comparison = report["comparison"]
-            if case == "committed17":
+            if case in ("committed17", "blind-commit17"):
                 assert report["verdict"] == "fail", report
                 assert "expected pending=1 delivered=0, got pending=0 delivered=1" in report["firstDifference"], report
             if case in ("global", "nested-global"):
                 assert comparison == "different", report
-                assert report["verdict"] == "pass", report
+                assert report["verdict"] == "fail", report
                 assert "delivery view definition changed" in report["firstDifference"], report
             if case == "divert":
                 assert report["verdict"] == "fail", report
@@ -140,4 +148,4 @@ with tempfile.TemporaryDirectory() as directory:
                 assert comparison == "different" and report["verdict"] == "pass", report
                 assert "POST 504" in report["firstDifference"] and "POST 303" in report["firstDifference"]
                 continue
-            assert comparison == ("different" if record in ("one", "wrapper", "failed") and case != "working" else "Decisions match")
+            assert comparison == ("different" if record in ("one", "wrapper", "failed", "blind-worker") and case != "working" else "Decisions match")

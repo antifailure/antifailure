@@ -86,6 +86,7 @@ const loadOverlapNote = "load ran at the same time as the agents, so an invented
 
 // TestReport is what a run produced.
 type TestReport struct {
+	AgentRunID      string           `json:"-"`
 	Journeys        []Journey        `json:"journeys,omitempty"`
 	ObservedBrowser []string         `json:"observedBrowser,omitempty"`
 	PathEvents      []string         `json:"pathEvents,omitempty"`
@@ -517,6 +518,7 @@ type jobDocument struct {
 type workflowDoc struct {
 	Control        string `json:"control,omitempty"`
 	Alternatives   bool   `json:"alternatives,omitempty"`
+	DiscoverViews  bool   `json:"discoverViews,omitempty"`
 	defaultPersona bool
 	// surface is unexported and never marshalled. The runner dispatches ONE
 	// driver per run from the job document's own `surface`, so a per workflow
@@ -865,6 +867,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// Only publish the answer the caller receives. The runner's pass can
 	// become unverified after the proxy log is read, and a completed run must
 	// not be announced while its database checks are still running.
+	report.AgentRunID = id
 	o.reportVerdicts(rs, id, report.Results)
 	o.reportRunFinished(rs, id, runStartedAt, report, "complete")
 	// After the run is finished and reported, so the recordings are filed

@@ -49,6 +49,7 @@ export interface Workflow {
   /** The change touches the page where this task starts. */
   readonly changedPage?: boolean;
   readonly alternatives?: boolean;
+  readonly discoverViews?: boolean;
   /** answers are what to type into fields this workflow names, keyed by any
    *  part of a field's accessible name and matched case insensitively.
    *
@@ -575,7 +576,8 @@ export function pendingPlatformLabel(
 ): string | undefined {
   if (workflow.control) return undefined;
   const { description } = workflow;
-  const labels = description.trim().replace(/\.$/, '').split(/\s+then\s+/i)
+  const actions = description.split(/\s+and see\s+/i, 1)[0]!;
+  const labels = actions.trim().replace(/\.$/, '').split(/\s+then\s+/i)
     .map(part => part.replace(/^(?:press|click|tap)\s+/i, '').trim());
   if (labels.length < 2 || labels.some(label => !label || /[.!?\n]/.test(label) ||
     /^(?:see|check|expect|verify|wait for|make sure)\b/i.test(label))) return undefined;
@@ -585,11 +587,29 @@ export function pendingPlatformLabel(
   return labels[clicks.length];
 }
 
+export function newPlatformError(workflow: Workflow, page: Snapshot, opening: Snapshot): boolean {
+  const split = /\n+|(?<=[.!?])\s+/;
+  const original = new Set(opening.text.split(split).map(line => line.trim()));
+  return page.text.split(split).some(line => {
+    if (original.has(line.trim()) || !failureSentence(line)) return false;
+    // A payment status can be an entry in the history the user requested.
+    if (/\bpayment (failed|declined)\b/i.test(line) && workflow.expect.some(e => /\bhistory\b/i.test(e))
+        && judgeAll(workflow.expect, page.text) === 'met') return false;
+    return !workflow.expect.some(e => expectsFailure(e) && judge(e, line) === 'met');
+  });
+}
+
 export async function nextPlatformChoice(
-  workflow: Workflow, page: Snapshot, history: readonly Action[], planner: Planner,
+  workflow: Workflow, page: Snapshot, history: readonly Action[], planner: Planner, opening: Snapshot,
 ): Promise<Action | undefined> {
   const label = pendingPlatformLabel(workflow, page, history);
   if (!label) return undefined;
+  // Do not let a later click erase an unexpected failure. A retry must
+  // itself be named in this sequence, even when a generic button is visible.
+  if (history.some(action => action.kind === 'click') && newPlatformError(workflow, page, opening)
+      && !/^(?:retry|try again|reconnect)\b/i.test(label)) {
+    return { kind: 'stuck', reason: 'no-control', why: 'An error interrupted the named actions.' };
+  }
   // Run the usual field rules before an enabled submitter. The sequence
   // owns the click, even when a receipt is already visible.
   if (page.fields.some(field => !field.filled)) {
