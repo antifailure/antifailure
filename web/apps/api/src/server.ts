@@ -2671,7 +2671,7 @@ export function createServer(options: ServerOptions) {
     if (action) {
       if (!options.workflowModel) return c.body(null, 503)
       if (action === 'check') return c.body(null, 204)
-      return workflowCompletion(options.workflowModel, await c.req.text())
+      return workflowCompletion(options.workflowModel, await c.req.text(), options.pool, caller, clock.now())
     }
     const body = await c.req.text()
     try {

@@ -233,7 +233,7 @@ describe('spending a key against a budget', {
     api = await startApi({
       keyring,
       modelPrices: PRICES,
-      workflowModel: { endpoint: stubUrl, deployment: 'workflow-test', key: 'test-only' },
+      workflowModel: { dailyLimit: 1, endpoint: stubUrl, deployment: 'workflow-test', key: 'test-only' },
       providerBases: { anthropic: stubUrl, openai: stubUrl },
       // The REAL sink with a fake transport, so what is asserted below is the
       // payload this process would actually send rather than a double's
@@ -657,7 +657,8 @@ describe('spending a key against a budget', {
       assert.equal((await request('check')).status, 204)
       assert.equal(seen.length, 0)
       reply = { status: 200, body: { choices: [{ message: { content: 'yes' } }] } }
-      assert.equal((await request('complete')).status, 200)
+      const results = await Promise.all([request('complete'), request('complete')])
+      assert.deepEqual(results.map((r) => r.status).sort(), [200, 429])
       assert.equal(seen[0]!.headers['api-key'], 'test-only')
       assert.equal(seen[0]!.headers.authorization, undefined)
       assert.deepEqual(JSON.parse(seen[0]!.body), {
