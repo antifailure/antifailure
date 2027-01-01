@@ -373,6 +373,9 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 
 	res.Log = log
 	res.Duration = b.clock.Since(started)
+	if buildErr != nil && ctx.Err() != nil {
+		return res, stopped(ctx.Err(), req, res.Duration, log)
+	}
 	if buildErr != nil {
 		return res, buildFailure(buildErr, req, res.Duration.Round(time.Second).String(), log...)
 	}
@@ -387,6 +390,11 @@ func (b *DockerBuilder) buildWithBuildx(
 	extra map[string]string, ref string, res *Result, started time.Time, dockerPath string,
 ) (bool, error) {
 	log, buildErr, err := b.attemptBuildx(ctx, dockerPath, req, opts, extra, ref)
+	if ctx.Err() != nil && lastStep(log) != "" {
+		res.Log = log
+		res.Duration = b.clock.Since(started)
+		return true, stopped(ctx.Err(), req, res.Duration, log)
+	}
 	if err != nil {
 		// A CLI infrastructure failure must not break a build the daemon's
 		// legacy builder could still complete.
@@ -426,6 +434,51 @@ func (b *DockerBuilder) startFailure(err error, req Request) error {
 	detail := b.redactor.String(raw)
 	cause := sanitizedBuildCause{message: detail, original: err}
 	return aferrors.Wrap(cause, code, "service", req.Service, "detail", detail)
+}
+
+// stopped reports a build that was cancelled, or ran out of time, after it had begun. A
+// build that is slow says nothing wrong in its log, so the step it was in is the answer to
+// what took so long.
+func stopped(err error, req Request, after time.Duration, log []string) error {
+	step := lastStep(log)
+	if step == "" {
+		step = "before its first step"
+	} else {
+		step = "in this step: " + step
+	}
+	e := aferrors.Wrap(err, aferrors.AFBLD007, "service", req.Service,
+		"duration", after.Round(time.Second).String(), "detail", step)
+	e.Entry.Message = "The build for {service} was stopped after {duration}, {detail}"
+	e.Entry.NextStep = "Run 'af up' again if you stopped it. If it ran out of time, look at what that step downloads or builds."
+	return e
+}
+
+// buildStep is the first line of a step: "#5 [build 1/5] FROM golang:1.23" from BuildKit,
+// or "Step 1/5 : FROM golang:1.23" from Docker's old builder.
+var buildStep = regexp.MustCompile(`^(?:(#\d+) \[|Step \d+/\d+ : )`)
+
+// lastStep is the step a build was in when its log ended, and how far that step had come
+// if it said so. Steps run beside each other, so the last line can belong to an earlier one.
+func lastStep(log []string) string {
+	last := ""
+	for i := len(log) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(log[i])
+		m := buildStep.FindStringSubmatch(line)
+		if number, _, _ := strings.Cut(line, " "); last == "" && strings.HasPrefix(number, "#") {
+			last = line
+		}
+		if m == nil {
+			continue
+		}
+		number, said, _ := strings.Cut(last, " ")
+		switch {
+		case m[1] == "" || last == line:
+			return line
+		case number == m[1]:
+			return line + " (" + said + ")"
+		}
+	}
+	return last
 }
 
 // sanitizedBuildCause keeps cancellation identity without making the
