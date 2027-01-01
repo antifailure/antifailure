@@ -155,6 +155,7 @@ var notShipped = map[string]string{
 		"build context for the egress sidecar image. What that image carries is " +
 		"engine/cmd/af-proxy, listed in shipped; this program is not in the image, not in a " +
 		"release archive, and no customer runs it.",
+	"examples/android-orders/service": "the Android example's local shop. It runs only in the disposable copy and imports no engine code.",
 	"examples/go-api": "the example application the walkthroughs rehearse. It is a " +
 		"customer's application in miniature rather than the product, and it imports " +
 		"nothing from the engine.",
