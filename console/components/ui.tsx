@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ApiError } from "@/lib/api";
 import { ago, when } from "@/lib/format";
+import { PATIENCE_MS } from "@/lib/patience";
 import { LogoMark } from "@/components/icons";
 import { runKindWord, toneFor, wordFor, type Tone } from "@/lib/tone";
 
@@ -64,11 +65,6 @@ export function Page({
   );
 }
 
-/** How long a placeholder may hold back what is under it. A slow answer
- *  arrives within it on an ordinary bad connection. A request that hangs costs
- *  the reader this long and no longer. */
-const HOLD_MS = 3_000;
-
 /**
  * Around whatever stands in for an answer that can be another height, so that
  * what follows it waits. TableSkeleton and CardSkeleton are inside one already;
@@ -86,6 +82,9 @@ const HOLD_MS = 3_000;
  * reader either: nobody lands on a control that is about to move. And it holds
  * back only what has not been on screen, so a filter, a retry or a card that
  * opens above a list takes nothing away from somebody who is using it.
+ *
+ * It holds for PATIENCE_MS. A request that hangs costs the reader that long and
+ * no longer.
  */
 export function Placeholder({
   className,
@@ -98,7 +97,7 @@ export function Placeholder({
 }) {
   const [holds, setHolds] = useState(true);
   useEffect(() => {
-    const timer = setTimeout(() => setHolds(false), HOLD_MS);
+    const timer = setTimeout(() => setHolds(false), PATIENCE_MS);
     return () => clearTimeout(timer);
   }, []);
   return (

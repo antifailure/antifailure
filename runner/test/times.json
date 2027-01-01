@@ -1,6 +1,6 @@
 {
   "about": "Seconds each test file took on 4 processors. scripts/part.mjs deals the files out by it. npm run test:times writes it again.",
-  "from": "the CI run of 2026-12-30 of #1472, all three parts",
+  "from": "the CI run of 2026-12-30 of #1472, all three parts. lost_page and ui_lost_requests were measured on a build machine on 2026-12-30, and ui_refused_fields and ui_refused_silent are estimates from that run",
   "seconds": {
     "test/access.test.ts": 0,
     "test/app_error_on_the_way.test.ts": 8.4,
@@ -104,6 +104,7 @@
     "test/ui_kept.test.ts": 197.6,
     "test/ui_limit.test.ts": 223.3,
     "test/ui_looks.test.ts": 2.1,
+    "test/ui_lost_requests.test.ts": 95,
     "test/ui_map.test.ts": 65,
     "test/ui_opening.test.ts": 81.8,
     "test/ui_outage.test.ts": 122.4,

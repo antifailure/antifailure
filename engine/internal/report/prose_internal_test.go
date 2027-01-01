@@ -1,6 +1,7 @@
 package report
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -44,4 +45,11 @@ func TestForSharing_KeepsTheDetailAndSaysWhereTheRestIs(t *testing.T) {
 		require.Equal(t, "Nothing quoted.", shared.Findings[1].Says())
 	}
 	require.Equal(t, "private", run.Findings[0].Quoted)
+}
+
+func TestRedactedNameCannotBeCopiedAsAnotherName(t *testing.T) {
+	run := Run{Findings: []Finding{{Rule: "migration_record_loss", Level: LevelFail,
+		FixLine: "-- antifailure: removes records from public.private_table because <reason>"}}}
+	got := run.Redacted(func(s string) string { return strings.ReplaceAll(s, "private_table", "[redacted]") })
+	require.NotContains(t, got.Comment(), "antifailure: removes")
 }

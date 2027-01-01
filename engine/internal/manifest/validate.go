@@ -3652,6 +3652,93 @@ func looksLikeCredentialValue(v string) bool {
 	return false
 }
 
+// addressWithPassword is an address that carries a user and a password, with the
+// password as the group.
+var addressWithPassword = regexp.MustCompile(`://[^\s/@:'"]*:([^\s/@'"]+)@`)
+
+// assignedWord is NAME=value or --name=value, optionWord is --name value, with the
+// name and the value as the groups. They are two patterns because a bare word takes
+// no value: in "mysql --password=x" the name is password and not mysql.
+var (
+	assignedWord = regexp.MustCompile(`(?:^|[\s;&|?('"])-{0,2}([A-Za-z][A-Za-z0-9_-]*)\s*=\s*["']?([^\s"';&|]+)`)
+	optionWord   = regexp.MustCompile(`(?:^|[\s;&|('"])--([A-Za-z][A-Za-z0-9_-]*)\s+["']?([^\s"';&|-][^\s"';&|]*)`)
+)
+
+// shortSecret is a password or a key that a well known program takes without a name
+// that says so: mysql -psecret, curl -u user:secret, a header of curl, and the
+// options of redis-cli, sqlcmd and supabase.
+var shortSecret = []*regexp.Regexp{
+	regexp.MustCompile(`\b(?:mysql|mariadb)(?:-?(?:dump|admin|import))?\s(?:[^|;&]*?\s)?-p["']?[^\s"'$]`),
+	regexp.MustCompile(`\bcurl\s(?:[^|;&]*?\s)?(?:-u|--user)[\s=]*["']?[^\s"':]+:[^\s"'$]`),
+	regexp.MustCompile(`(?i)\b(?:authorization:\s*(?:bearer|basic)|(?:api-key|token):)\s+[^\s"'$]`),
+	regexp.MustCompile(`\b(?:redis-cli\s(?:[^|;&]*?\s)?-a|sqlcmd\s(?:[^|;&]*?\s)?-P|supabase\s(?:[^|;&]*?\s)?-p)\s*["']?[^\s"'$-]`),
+}
+
+// fetchedSecret asks a store for a secret by its name, which is no secret.
+var fetchedSecret = regexp.MustCompile(`\$\((?:gcloud secrets|aws secretsmanager|aws ssm|vault|op)\s[^()]*\)`)
+
+// holdsSecret reports whether a value given to this name in a command is a secret.
+func holdsSecret(name, value string) bool {
+	name = strings.ToLower(strings.ReplaceAll(name, "-", "_"))
+	value = strings.TrimRight(value, ",)")
+	if value == "" || strings.ContainsAny(value[:1], "$`-") || strings.HasSuffix(name, "_file") || strings.HasPrefix(name, "no_") {
+		return false
+	}
+	switch strings.ToLower(value) {
+	case "true", "false", "null":
+		return false
+	}
+	if strings.HasSuffix(name, "credentials") && strings.ContainsAny(value, "/.") {
+		return false // the path of a file
+	}
+	for _, end := range []string{"password", "_pass", "_pwd"} {
+		if strings.HasSuffix(name, end) {
+			return true
+		}
+	}
+	if _, err := strconv.Atoi(value); err == nil {
+		return false
+	}
+	return looksLikeSecretName(name) || strings.HasSuffix(name, "_master_key") || strings.HasSuffix(name, "_signature")
+}
+
+// CommandHoldsCredential reports whether a shell command carries a password or a key
+// in its text. A variable, as in $PASSWORD, is no secret. It knows the common ways to
+// write one, and not every way.
+//
+// It is for a command that somebody is about to save. The validator does not ask it:
+// a project that already has postgres:postgres@localhost in its command has to load.
+func CommandHoldsCredential(command string) bool {
+	command = fetchedSecret.ReplaceAllString(command, "$$FETCHED")
+	if len(livekey.Scan(command, "the command")) > 0 {
+		return true
+	}
+	for _, m := range addressWithPassword.FindAllStringSubmatch(command, -1) {
+		if !strings.HasPrefix(m[1], "$") {
+			return true
+		}
+	}
+	for _, pattern := range []*regexp.Regexp{assignedWord, optionWord} {
+		for _, m := range pattern.FindAllStringSubmatch(command, -1) {
+			if holdsSecret(m[1], m[2]) {
+				return true
+			}
+		}
+	}
+	for _, pattern := range shortSecret {
+		if pattern.MatchString(command) {
+			return true
+		}
+	}
+	for _, word := range strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(" \t\n\"'=;&|()", r) }) {
+		// An address was looked at above, where a variable for the password counts.
+		if !strings.Contains(word, "://") && looksLikeCredentialValue(word) {
+			return true
+		}
+	}
+	return false
+}
+
 // validateReadOnlySQL rejects a statement that could write.
 //
 // This is belt and braces: invariants also run inside a read only transaction,

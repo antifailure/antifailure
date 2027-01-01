@@ -8,16 +8,18 @@ import { controlPlaneUrl } from "@/lib/control-plane-routes";
 import { ctaEngaged } from "@/lib/analytics";
 
 /**
- * The sign-in screen. It used to serve sign-up too, on a `mode` prop, until
- * the site stopped marketing self-serve sign-up and made /request-demo the
- * front door, so this screen is only for operators who already have an
- * organization. NOT because a stranger cannot create one: `AF_SELF_SERVE_SIGNUP`
- * is ON, from `self_serve_signup` in
+ * The sign-in and the sign-up screen. Both lead to the same GitHub exchange,
+ * which makes an account for somebody new and opens the one that is there for
+ * somebody who has one. They are two pages because a stranger looks for "Sign
+ * up", and the sign-in page talks to people who have an account.
+ *
+ * A stranger can create an organization: `AF_SELF_SERVE_SIGNUP` is ON, from
+ * `self_serve_signup` in
  * `infra/terraform/stacks/control-plane/staging.tfvars` and
  * `production.tfvars`, both `true` since 61f8578c6 on 2026-09-02. The
  * `variables.tf` default of `false` is what made this comment and six others
- * say the opposite, because a default is not a value. The funnel is the
- * decision; see app/request-demo/page.tsx. The frame around this screen, the
+ * say the opposite, because a default is not a value.
+ * .github/workflows/signup.yml checks it every morning. The frame around this screen, the
  * cover with the mark on the honeycomb ground and the single column beside it,
  * is components/pages/signin/auth-shell.jsx.
  *
@@ -53,7 +55,8 @@ import { ctaEngaged } from "@/lib/analytics";
  * one button is a link. The screen that DOES take something from a stranger is
  * the enterprise form on /contact, and the states live there.
  */
-export function AuthScreen() {
+export function AuthScreen({ mode = "signin" }: { mode?: "signin" | "signup" }) {
+  const signup = mode === "signup";
   const { openSheet } = useChrome();
 
   // One engagement per time this screen is reached. It moved here when the
@@ -79,10 +82,12 @@ export function AuthScreen() {
             They differed by one word and the twin check caught it: a
             reader arriving from a search result should land on the
             heading they clicked. */}
-        Sign in
+        {signup ? "Sign up" : "Sign in"}
       </h1>
       <p className="mt-4 text-base leading-snug tracking-extra-tight text-gray-new-30">
-        Use the GitHub account you signed up with.
+        {signup
+          ? "Start on the free plan. No card needed. Next, you choose which repositories Antifailure checks."
+          : "Use the GitHub account you signed up with."}
       </p>
 
       {/* An anchor, not a form: .github/workflows/signup.yml checks the built
@@ -93,19 +98,19 @@ export function AuthScreen() {
         Continue with GitHub
       </a>
 
-      {/* One paragraph, the same shape as the two below it. It names the
-          two things somebody who cannot sign in yet needs: the hosted
-          plane is sold by talking to somebody, which is a decision about
-          the funnel rather than a closed door, and an invitation link puts
-          you in somebody else's organization rather than one of your own.
-          The rendered sentence claims neither, which is why it did not go
-          stale with the comment that used to sit here. */}
+      {/* The other page, for somebody who took the wrong one, and the two
+          other ways in: a person to talk to, and an invitation link, which
+          puts you in your team's organization and not one of your own. */}
       <p className="mt-7 text-[15px] leading-normal tracking-extra-tight text-gray-new-30">
-        New here?{" "}
+        {signup ? "Already have an account?" : "New here?"}{" "}
+        <a className={linkClass} href={signup ? "/signin" : "/signup"}>
+          {signup ? "Sign in" : "Sign up"}
+        </a>
+        . Joining your team? Open your invitation link. To see it with somebody first,{" "}
         <a className={linkClass} href="/request-demo">
-          Book a demo
-        </a>{" "}
-        to see Antifailure with your team. Joining your team? Open your invitation link.
+          book a demo
+        </a>
+        .
       </p>
 
       {/* The two cases the button above does not serve, named rather

@@ -160,6 +160,9 @@ func (r interfaceResult) apply(e *Env, run *report.Run, ui *schema.UI) []report.
 		for _, s := range uiinspect.Summaries(r.report, ui) {
 			run.Notes = append(run.Notes, report.AsText(e.Redactor.String(s)))
 		}
+		for _, s := range uiinspect.StillLoading(r.report) {
+			run.Notes = append(run.Notes, report.AsText(e.Redactor.String(s)))
+		}
 		for _, u := range uiinspect.Unfinished(r.report) {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{Check: e.Redactor.String(u)})
 		}

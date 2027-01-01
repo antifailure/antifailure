@@ -5,12 +5,14 @@ export type NavItem = {
   description: string;
   /** The small drawing on a card-style item: "agents" or "platforms". */
   graphic?: string;
+  /** The logo of a tool, a file in public/home/tools. */
+  icon?: string;
 };
 export type NavSection = {
   id: string;
   title: string;
   items: NavItem[];
-  /** "cards" draws the items as two illustrated cards instead of a list. */
+  /** "cards" draws the items as two illustrated cards instead of a list, "tools" as names without a description. */
   variant?: string;
 };
 export type HeaderMenu = {
@@ -18,6 +20,12 @@ export type HeaderMenu = {
   text: string;
   href?: string;
   sections?: NavSection[];
+};
+
+/** A tool that Antifailure is compared with. Its page is named after it: /compare/qa-wolf for "QA Wolf". */
+const tool = (title: string, icon: string): NavItem => {
+  const id = title.toLowerCase().replaceAll(" ", "-");
+  return { id, title, href: `/compare/${id}`, description: "", icon };
 };
 
 export const HEADER_MENUS: HeaderMenu[] = [
@@ -71,6 +79,51 @@ export const HEADER_MENUS: HeaderMenu[] = [
         items: [
           { id: "case-studies", title: "Case studies", href: "/case-studies", description: "Agentrail: about 7,000 commits in four weeks", graphic: "agents" },
           { id: "demo", title: "Book a demo", href: "/request-demo", description: "See Antifailure on a change from your team", graphic: "platforms" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "compare",
+    text: "Compare",
+    sections: [
+      {
+        id: "pages",
+        title: "Tests your pages",
+        items: [
+          { ...tool("Momentic", "momentic.webp"), title: "Why not Momentic?", description: "It needs an app that is running. We make one to test" },
+          { ...tool("QA Wolf", "qawolf.webp"), title: "Why not QA Wolf?", description: "You set up its test site. We make a new one each time" },
+          { ...tool("Cypress", "cypress.svg"), title: "Why not Cypress?", description: "You write its tests. Many of our checks need nothing" },
+          { ...tool("Meticulous", "meticulous.webp"), title: "Why not Meticulous?", description: "It plays back old visits. We run your app for real" },
+        ],
+      },
+      {
+        id: "rest",
+        title: "Checks code, data or speed",
+        items: [
+          { ...tool("CodeRabbit", "coderabbit.svg"), title: "Why not CodeRabbit?", description: "It reads the code. We try it on a copy of your data" },
+          { ...tool("Greptile", "greptile.webp"), title: "Why not Greptile?", description: "It mainly reviews code. We also show what gets slower" },
+          { ...tool("Neon", "neon.svg"), title: "Why not Neon?", description: "It copies your database. We copy your whole app" },
+          { ...tool("Signadot", "signadot.webp"), title: "Why not Signadot?", description: "It shares one test setup. We copy it for each change" },
+        ],
+      },
+      {
+        id: "more",
+        title: "More tools",
+        variant: "tools",
+        items: [
+          tool("k6", "k6.svg"),
+          tool("mabl", "mabl.webp"),
+          tool("Autosana", "autosana.webp"),
+          tool("Playwright", "playwright.webp"),
+          tool("Selenium", "selenium.svg"),
+          tool("Puppeteer", "puppeteer.svg"),
+          tool("Snyk", "snyk.svg"),
+          tool("GitGuardian", "gitguardian.webp"),
+          tool("Tonic", "tonic.webp"),
+          tool("LocalStack", "localstack.webp"),
+          tool("Testcontainers", "testcontainers.webp"),
+          { id: "all", title: "All comparisons", href: "/compare", description: "" },
         ],
       },
     ],

@@ -12,11 +12,12 @@
 //
 // WHAT IT DOES. Serves the static export with a control plane whose every
 // answer can be late on its own. Each page is opened with all answers together,
-// from the top down, from the bottom up, with each one last, with each one
-// first, and with each one last and failing, for an organization with rows
-// everywhere and for one with none. It adds up layout-shift entries the way
-// runner/src/ui/watch.ts does and fails over the same 0.1. Then it walks from
-// page to page as a person does, because that total is kept across a link.
+// from the top down, from the bottom up, as late as a busy control plane gives
+// them, with each one last, with each one first, and with each one last and
+// failing, for an organization with rows everywhere and for one with none. It
+// adds up layout-shift entries the way runner/src/ui/watch.ts does and fails
+// over the same 0.1. Then it walks from page to page as a person does, because
+// that total is kept across a link.
 //
 // Holding a section back until it can stay put is only right if it comes back,
 // so it also checks that nothing is left hidden, that a request which never
@@ -39,6 +40,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect, findBrowser, launch, sleep } from "./browser.mjs";
 import { sendFile } from "./export.mjs";
+import { PATIENCE_MS } from "../lib/patience.ts";
 import { organizations, session } from "./steady-fixture.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -48,9 +50,11 @@ const why = process.env.AF_STEADY_WHY === "1";
 
 /** The most movement a reader does not notice, as in runner/src/ui/watch.ts. */
 const LIMIT = 0.1;
-/** HOLD_MS in components/ui.tsx, and what a slow machine may add to it. */
-const HOLD_MS = 3_000;
+/** What a slow machine may add to the time a placeholder holds the page. */
 const SLACK_MS = 1_500;
+/** An answer of a busy control plane, and how much later the next one is. */
+const BUSY_MS = 3_500;
+const BUSY_STEP_MS = 900;
 /** Chrome forgives a shift within this long of a click, so an answer that is
  *  to be counted after one has to be slower. */
 const AFTER_INPUT_MS = 650;
@@ -72,7 +76,7 @@ const FROM_A_ROW = { [ENVIRONMENT]: "/environments", [RUN]: "/runs", [CHECKS]: "
 /** The checks are another view of the runs, and a button leads there. */
 const BY_CHECK = `document.querySelectorAll('[aria-label="What to list"] button')[1]`;
 const PAGES = [
-  "/environments", ENVIRONMENT, "/runs", RUN, PULL_REQUEST, CHECKS, "/load", WORKLOAD, "/alerts", "/masking",
+  "/changes", "/cli", "/environments", ENVIRONMENT, "/runs", RUN, PULL_REQUEST, CHECKS, "/load", WORKLOAD, "/alerts", "/masking",
   "/network", "/audit", "/members", "/plan", "/keys", "/settings",
 ];
 
@@ -88,8 +92,9 @@ function fail(message) {
 // ---------------------------------------------------------------------------
 
 /** One per browser, because what it answers and when is changed per visit.
- *  `plan`: `data`, the organization; `rest`, how long an answer takes; `late`,
- *  how long one procedure takes instead; `fail`, the one that answers 500. */
+ *  `plan`: `data`, the organization; `me`, what is different about the session; `rest`, how long an answer takes; `late`,
+ *  how long one procedure takes instead; `session`, how long the session takes;
+ *  `fail`, the one that answers 500. */
 async function serve() {
   const plane = { plan: {}, asked: new Set(), open: 0, last: 0 };
   const server = createServer((req, res) => {
@@ -102,7 +107,7 @@ async function serve() {
     }
     const trpc = pathname.startsWith("/trpc/");
     const name = trpc ? pathname.slice("/trpc/".length) : pathname;
-    const data = name === "/auth/session" ? session : plane.plan.data?.[name];
+    const data = name === "/auth/session" ? { ...session, ...plane.plan.me } : plane.plan.data?.[name];
     if (!trpc && data === undefined) {
       sendFile(out, pathname, res);
       return;
@@ -123,7 +128,7 @@ async function serve() {
         return;
       }
       res.end(JSON.stringify(trpc ? { result: { data } } : data));
-    }, plan.late?.[name] ?? (name === "/auth/session" ? 0 : (plan.rest ?? 0)));
+    }, plan.late?.[name] ?? (name === "/auth/session" ? (plan.session ?? 0) : (plan.rest ?? 0)));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { plane, base: `http://127.0.0.1:${server.address().port}`, close: () => (server.close(), server.closeAllConnections()) };
@@ -215,7 +220,9 @@ async function reader(binary) {
        *  long enough to be sure that nothing more is coming. So does one where
        *  an answer fails, because the question it leads to is never asked. */
       settled: async (expected = null) => {
-        const until = Date.now() + 20_000;
+        // Alerts asks three questions, each after the answer to the one before,
+        // and a busy control plane takes seconds for every one of them.
+        const until = Date.now() + 40_000;
         const quiet = expected === null ? 1_000 : 100;
         const missing = () => plane.asked.size === 0 || (expected ?? []).some((name) => !plane.asked.has(name));
         while (missing() || plane.open > 0 || Date.now() - plane.last < quiet) {
@@ -265,6 +272,9 @@ function orders(asked) {
     ["together", { rest: 50 }],
     ["from the top down", { late: each((i) => 50 + i * 90) }],
     ["from the bottom up", { late: each((i) => 50 + (asked.length - i) * 90) }],
+    // Longer than a reader of a fast control plane ever waits, and it did answer.
+    ["busy, from the top down", { session: 1_500, late: each((i) => BUSY_MS + Math.min(i, 4) * BUSY_STEP_MS) }],
+    ["busy, from the bottom up", { session: 1_500, late: each((i) => BUSY_MS + Math.max(4 - i, 0) * BUSY_STEP_MS) }],
     ...asked.flatMap((name) => [
       [`${name} last`, { rest: 50, late: { [name]: 300 } }],
       [`${name} first`, { rest: 300, late: { [name]: 50 } }],
@@ -361,12 +371,12 @@ async function hung(browser, size) {
     })`);
     if (dialogs.length === 0) throw new Error("/members has no dialog to open");
     if (dialogs.some((visibility) => visibility !== "visible")) fail(`${size[0]} /members: a dialog opened while the page behind it loads is not shown: ${dialogs.join(", ")}`);
-    await sleep(HOLD_MS - 1_000 + SLACK_MS);
+    await sleep(PATIENCE_MS - 1_000 + SLACK_MS);
     const late = await tab.read();
     await tab.shot(`${size[0]}-members-2-gave-up-waiting`);
     if (late.placeholders === 0) throw new Error("/members had its answer, so this never looked at a request that hangs");
-    if (late.hidden > 0) fail(`${size[0]} /members: a request that never answers still hides ${late.hidden} elements after ${HOLD_MS + SLACK_MS} ms`);
-    else console.log(`steady: ${size[0]} a request that never answers hides the rest for ${HOLD_MS} ms and no longer`);
+    if (late.hidden > 0) fail(`${size[0]} /members: a request that never answers still hides ${late.hidden} elements after ${PATIENCE_MS + SLACK_MS} ms`);
+    else console.log(`steady: ${size[0]} a request that never answers hides the rest for ${PATIENCE_MS} ms and no longer`);
   } finally {
     await tab.close();
   }
@@ -449,6 +459,32 @@ async function keepsItsHeight(browser, size) {
   }
 }
 
+/** A card that is swapped for another one is not a layout shift to the browser,
+ *  and it jumps all the same to somebody looking at it. So where the first card
+ *  begins is compared, before and after the list of changes has answered. */
+async function changesStays(browser, size) {
+  const free = { "/enterprise/changes": { entitled: false, latest: null, total: 0 } };
+  const top = `Math.round(document.querySelector(".af-sections section, .af-sections > div:not(:has(section))").getBoundingClientRect().top)`;
+  for (const [who, plan] of [
+    ["with rows", { data: organizations.busy }],
+    ["on the free plan", { data: { ...organizations.fresh, ...free }, me: { plan: "free" } }],
+  ]) {
+    const tab = await browser.open("/changes", size, { ...plan, rest: 1_500 });
+    try {
+      for (const until = Date.now() + 10_000; !(await tab.evaluate(`document.querySelector("[data-placeholder]") !== null`)); await sleep(25)) {
+        if (Date.now() > until) throw new Error(`/changes ${who} never waited, so nothing was compared`);
+      }
+      const before = await tab.evaluate(top);
+      await tab.settled();
+      const after = await tab.evaluate(top);
+      if (Math.abs(after - before) > 40) fail(`${size[0]} /changes ${who}: the first card was at ${before}px while it waited and is at ${after}px now`);
+      else console.log(`steady: ${size[0]} /changes ${who} begins at ${before}px and stays at ${after}px`);
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 /** The instrument has to be able to say no. */
 async function control(browser) {
   const tab = await browser.open("/control", SIZES[1], {});
@@ -505,7 +541,7 @@ async function main() {
     ...wide.flatMap((size) => pages.filter((page) => page !== "/environments" && page !== PULL_REQUEST).map((page) => (b) => walk(b, size, page))),
     // On a phone the links are behind the menu. A row in the list is not.
     ...pages.filter((page) => page in FROM_A_ROW).map((page) => (b) => walk(b, SIZES[0], page)),
-    ...SIZES.flatMap((size) => [(b) => hung(b, size), ...PRESSES.flatMap((press) => [false, true].map((loading) => (b) => seenStays(b, size, press, loading))), (b) => keepsItsHeight(b, size)]),
+    ...SIZES.flatMap((size) => [(b) => hung(b, size), ...PRESSES.flatMap((press) => [false, true].map((loading) => (b) => seenStays(b, size, press, loading))), (b) => keepsItsHeight(b, size), (b) => changesStays(b, size)]),
     ...(shots ? SIZES.flatMap((size) => pages.map((page) => (b) => photograph(b, page, size))) : []),
   ];
   const total = work.length;

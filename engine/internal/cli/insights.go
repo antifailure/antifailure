@@ -193,7 +193,7 @@ func insightsBreaks(full insights.Full) error {
 	if r := full.Rehearsal; r != nil {
 		for _, c := range r.Records {
 			if c.Kind == insights.RecordLoss {
-				return aferrors.Coded(aferrors.AFDB031, "rule", gate.RuleRecordLoss, "detail", coverage.Flatten(c.Detail))
+				return aferrors.Coded(aferrors.AFDB031, "rule", gate.RuleRecordLoss, "detail", c.Summary())
 			}
 		}
 	}

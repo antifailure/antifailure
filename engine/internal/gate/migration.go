@@ -47,6 +47,10 @@ const (
 	// a name of its own so that a gap never reads as a break.
 	RuleRollingBreak      = "rolling_compatibility"
 	RuleRollingUnverified = "rolling_compatibility_unverified"
+
+	// RuleMigrationTimeLimit is a statement that takes longer than production allows, or
+	// nearly as long. policy.migration_failed decides, because production would stop it.
+	RuleMigrationTimeLimit = "migration_time_limit"
 )
 
 // migrationFindings turns an insights run into findings and the section that
@@ -105,6 +109,15 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			}
 		}
 
+		for _, s := range r.Slow {
+			level := p.MigrationFailed
+			if !s.Certain() && level == report.LevelFail {
+				level = report.LevelWarn
+			}
+			out = append(out, report.Finding{Rule: RuleMigrationTimeLimit, Level: level, FromPage: true,
+				Title: s.Title(), Detail: s.Detail(), Fix: s.Fix()})
+		}
+
 		if r.Tool == insights.ToolCommand {
 			if !slices.Contains(m.Notes, insights.NoMigrationFiles) {
 				m.Notes = append(m.Notes, insights.NoMigrationFiles)
@@ -126,6 +139,9 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 				f.Rule, f.Fix = RuleRecordLoss, "Check whether your change removes these records, or a cleanup that runs by itself."
 			case insights.RecordLoss:
 				f.Rule, f.Level, f.Fix = RuleRecordLoss, p.MigrationFailed, "Keep the original records until you have verified the replacement."
+			}
+			if c.Fix != "" {
+				f.Fix, f.FixLine = c.Fix, c.FixLine
 			}
 			out = append(out, f)
 		}
