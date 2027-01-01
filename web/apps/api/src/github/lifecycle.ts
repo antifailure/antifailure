@@ -1816,11 +1816,6 @@ export interface IncomingReport {
   report: unknown
 }
 
-export interface ReportOutcome {
-  state: GenerationState
-  detail: string
-}
-
 /**
  * Records what a job said about one commit.
  *

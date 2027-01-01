@@ -28,7 +28,7 @@
 // sign in and a customer's MCP client. A vendor having a bad day is not a
 // reason for either to fail.
 
-import { createProcessors, type AgentrailNode, type CaptureError } from 'agentrail-node'
+import { createProcessors, type CaptureError } from 'agentrail-node'
 import { mcp } from 'agentrail-node/mcp'
 import { context, propagation, trace } from '@opentelemetry/api'
 import { logs } from '@opentelemetry/api-logs'
@@ -293,7 +293,3 @@ export function agentrailSummary(facade: AgentrailFacade): string {
     : 'nothing is reported to Agentrail from this process: AF_AGENTRAIL_SECRET or ' +
         'AF_AGENTRAIL_HASH_KEY is not set'
 }
-
-/** Kept for the type the facade is built from, so a change to the client's
- *  identify signature is a compile error here rather than at a call site. */
-export type AgentrailClient = AgentrailNode

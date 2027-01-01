@@ -337,8 +337,6 @@ export const ENTITLEMENTS: Record<string, EntitlementSpec> = {
   },
 }
 
-export type EntitlementKey = string
-
 // ---------------------------------------------------------------------------
 // Resolution
 // ---------------------------------------------------------------------------
