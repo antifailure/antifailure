@@ -18,19 +18,26 @@ export function bytes(value: string | number | null | undefined): string {
   return `${shown(v)} ${units[i]}`;
 }
 
+let timestamp: Intl.DateTimeFormat | undefined;
+
 /** An absolute timestamp, in the reader's own zone. Never "3 days ago" on its
  *  own: a relative time cannot be compared with a log line or a git commit. */
 export function when(value: string | Date | null | undefined): string {
   if (!value) return "--";
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return "--";
-  return d.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  if (!timestamp) {
+    timestamp = new Intl.DateTimeFormat(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    // Reuse across rows, but pick up a new local time zone on the next render.
+    queueMicrotask(() => { timestamp = undefined; });
+  }
+  return timestamp.format(d);
 }
 
 /**
@@ -61,9 +68,20 @@ export function ago(value: string | Date | null | undefined): string {
   return say(Math.round(h / 24), "d");
 }
 
+// Keep only the last currency, not a growing cache of provider-supplied codes.
+let lastCurrency: { code: string; formatter: Intl.NumberFormat } | undefined;
+
+export function formatCurrency(value: number, code: string): string {
+  if (lastCurrency?.code !== code) {
+    const formatter = new Intl.NumberFormat(undefined, { style: "currency", currency: code });
+    lastCurrency = { code, formatter };
+  }
+  return lastCurrency.formatter.format(value);
+}
+
 export function usd(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "--";
-  return value.toLocaleString(undefined, { style: "currency", currency: "USD" });
+  return formatCurrency(value, "USD");
 }
 
 /**
