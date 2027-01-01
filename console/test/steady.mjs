@@ -91,12 +91,12 @@ function fail(message) {
 // The origin: the export, and a control plane that answers when it is told to.
 // ---------------------------------------------------------------------------
 
-/** One per browser, because what it answers and when is changed per visit.
+/** One per visit, because simultaneous visits need independent answers and clocks.
  *  `plan`: `data`, the organization; `me`, what is different about the session; `rest`, how long an answer takes; `late`,
  *  how long one procedure takes instead; `session`, how long the session takes;
  *  `fail`, the one that answers 500. */
-async function serve() {
-  const plane = { plan: {}, asked: new Set(), open: 0, last: 0 };
+async function serve(plan) {
+  const plane = { plan, asked: new Set(), open: 0, last: Date.now() };
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://fixture");
     if (pathname === "/control") {
@@ -171,25 +171,35 @@ const READ = `(() => {
 
 const DRAWN = `document.querySelector("h1") !== null && document.querySelector("[data-placeholder]") === null`;
 
-/** A browser with its own control plane, visiting one page at a time. Every
- *  visit is a new profile, so nothing is cached, as for a first visit. */
+/** Every visit is a new profile, so nothing is cached, as for a first visit. */
 async function reader(binary) {
-  const origin = await serve();
-  const { plane, base } = origin;
   let browser;
   let client;
   try {
     browser = await launch(binary);
     client = await connect(browser.endpoint);
   } catch (error) {
-    origin.close();
     await browser?.close();
     throw error;
   }
 
-  async function open(page, [width, height], plan) {
-    Object.assign(plane, { plan, asked: new Set(), open: 0, last: Date.now() });
-    const { browserContextId } = await client.send("Target.createBrowserContext");
+  async function open(page, size, plan) {
+    const origin = await serve(plan);
+    let browserContextId;
+    const close = async () => {
+      origin.close();
+      if (browserContextId) await client.send("Target.disposeBrowserContext", { browserContextId });
+    };
+    try {
+      ({ browserContextId } = await client.send("Target.createBrowserContext"));
+      return { ...await navigate(page, size, origin, browserContextId), close };
+    } catch (error) {
+      await close();
+      throw error;
+    }
+  }
+
+  async function navigate(page, [width, height], { plane, base }, browserContextId) {
     const { targetId } = await client.send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await client.send("Target.attachToTarget", { targetId, flatten: true });
     const send = (method, params) => client.send(method, params, sessionId);
@@ -248,14 +258,12 @@ async function reader(binary) {
         mkdirSync(shots, { recursive: true });
         writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, "base64"));
       },
-      close: () => client.send("Target.disposeBrowserContext", { browserContextId }),
     };
   }
   return {
     open,
     close: async () => {
       client.close();
-      origin.close();
       await browser.close();
     },
   };
@@ -306,8 +314,19 @@ async function measure(browser, page, size, org) {
   let worst = null;
   let over = 0;
   const all = orders(asked);
-  for (const [order, plan] of all) {
-    const seen = await visit(browser, page, size, { data, ...plan }, plan.fail ? null : asked);
+  // Overlap the two slow session responses with the serial short visits.
+  // Drain every visit before reusing the reader, even when one rejects.
+  let previous = Promise.resolve();
+  const results = await Promise.allSettled(all.map(([, plan]) => {
+    const run = () => visit(browser, page, size, { data, ...plan }, plan.fail ? null : asked);
+    if (plan.session) return run();
+    previous = previous.then(run);
+    return previous;
+  }));
+  for (const [i, result] of results.entries()) {
+    if (result.status === "rejected") throw result.reason;
+    const [order] = all[i];
+    const seen = result.value;
     if (seen.hidden > 0) fail(`${where}, ${order}: ${seen.hidden} elements were still hidden after everything had answered, with ${seen.placeholders} placeholders on the page`);
     if (seen.total > LIMIT) over += 1;
     if (worst === null || seen.total > worst.total) worst = { ...seen, order };

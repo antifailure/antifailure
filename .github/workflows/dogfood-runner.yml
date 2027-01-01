@@ -11,6 +11,10 @@ on:
   # dogfood-proof.yml calls it with a planted bug.
   workflow_call:
     inputs:
+      runs-on:
+        description: The runner label the caller picked for this run.
+        type: string
+        default: ubuntu-latest
       plant:
         description: The name of a bug in tools/dogfood/planted to put in first.
         type: string
@@ -33,7 +37,7 @@ env:
 jobs:
   parts:
     name: the runner's own tests ${{ matrix.part }}/4
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
     # Above the 30 minutes `af ci` is given, so that it can still write its report.
     timeout-minutes: 45
     strategy:

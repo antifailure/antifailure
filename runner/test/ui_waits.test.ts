@@ -130,7 +130,7 @@ test('a role and a ticked box stay as they are, and a harmless form beside them 
   assert.deepEqual({ member: got['/api/member'], devices: got['/api/devices'] }, { member: [], devices: [] }, 'nobody loses a right or a warning');
   assert.ok(got['/api/mail']!.includes('["Daily"]'), `the harmless one is sent: ${got['/api/mail']!.join()}`);
   assert.deepEqual(r.findings.filter((f) => f.severity === 'defect').map((f) => `${f.kind} ${f.control ?? ''} ${f.url}`), [], 'and none of it is a fault');
-  assert.ok(r.missing.some((m) => m.includes('"Confirm"') && m.includes('Member') && /stays disabled with what the agents type/.test(m)), `what was not sent is named: ${r.missing.join('\n')}`);
+  assert.ok(r.missing.some((m) => m.includes('"Confirm" on /member') && /stays disabled with what the agents type/.test(m)), `what was not sent is named: ${r.missing.join('\n')}`);
 });
 
 test('what a form is made different with is never a right, an end or a tick that goes away', { timeout: 120_000 }, async () => {
@@ -151,5 +151,24 @@ test('what a form is made different with is never a right, an end or a tick that
       label: await on(choice('Delete old runs', ['Never', 'Weekly'])), option: await on(choice('Old runs', ['Keep', 'Delete all'])), code: await on(choice('Old runs', ['No', 'Yes'], 'auto_delete')), ticked: await on('<label><input type="checkbox" checked> Warn me about new devices</label>'),
     }, { role: kept, name: kept, status: kept, label: kept, option: kept, code: kept, ticked: kept });
     assert.deepEqual({ choice: await on(choice('Summary by mail', ['Weekly', 'Daily'])), beside: await on(ROLE + choice('Summary by mail', ['Weekly', 'Daily'])) }, { choice: sent, beside: sent });
+  } finally { await browser.close(); }
+});
+
+test('a saved name can take time to accept an edit before Save comes on', { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch();
+  try {
+    const pw = await browser.newPage();
+    await pw.setContent(page('Profile', `<form><label>Full name <input value="Ada"></label><button disabled>Save name</button></form>
+      <script>
+        const field = document.querySelector('input');
+        field.oninput = () => { document.querySelector('button').disabled = field.value === 'Ada'; };
+        // Delay the edit itself, not the time spent finding the field.
+        new MutationObserver(() => {
+          field.readOnly = true;
+          setTimeout(() => { field.readOnly = false; }, 1900);
+        }).observe(field, { attributes: true, attributeFilter: ['data-af-change'] });
+      </script>`));
+    assert.equal((await ready(pw, { name: 'Save name' }, 's')).on, true);
+    assert.notEqual(await pw.locator('input').inputValue(), 'Ada');
   } finally { await browser.close(); }
 });

@@ -32,6 +32,9 @@ func TestHelperProcess(t *testing.T) {
 	}
 	switch args[0] {
 	case "exit":
+		if len(args) > 2 {
+			fmt.Print(args[2])
+		}
 		n, _ := strconv.Atoi(args[1])
 		os.Exit(n)
 	case "argv":

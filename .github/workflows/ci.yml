@@ -92,58 +92,17 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: '30'
 
 jobs:
-  # Where the heavy jobs of this run go. A pull request from a branch of this
-  # repository runs on our own large machine, where dependencies and build
-  # caches are already in place. The machine is off until a pull request needs
-  # it, and this job turns it on.
-  #
-  # Everything else stays on GitHub's machines: a fork, because its code is not
-  # ours to run there, Dependabot, because it installs packages nobody has read
-  # yet, and main, so the verdict on main never depends on what a branch left
-  # behind on a shared machine. When ours cannot be started the run goes to
-  # GitHub's as well, so a broken machine makes CI slower and never stops it.
-  #
-  # The repository variable AF_CI_MACHINE turns it off when it is not `on`.
+  # Where the heavy jobs of this run go: our own large machine or GitHub's.
+  # machine.yml says which pull request gets which, and turns ours on.
   machine:
     name: machine
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
     permissions:
+      contents: read
       id-token: write
-    outputs:
-      label: ${{ steps.pick.outputs.label }}
-    env:
-      OURS: >-
-        ${{ vars.AF_CI_MACHINE == 'on'
-        && github.event_name == 'pull_request'
-        && github.event.pull_request.head.repo.full_name == github.repository
-        && github.actor != 'dependabot[bot]'
-        && github.event.pull_request.user.login != 'dependabot[bot]' }}
-    steps:
-      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
-        id: login
-        if: env.OURS == 'true'
-        continue-on-error: true
-        with:
-          client-id: ${{ vars.AF_CI_WAKE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Pick the machine, and start ours if it is off
-        id: pick
-        env:
-          LOGIN: ${{ steps.login.outcome }}
-        run: |
-          set -uo pipefail
-          label=ubuntu-latest
-          if [ "$OURS" = true ]; then
-            if [ "$LOGIN" = success ] && timeout 200 az vm start -g af-ci-runner -n af-ci -o none; then
-              label=af-ci
-            else
-              echo "::warning title=Our CI machine did not start::this run uses GitHub's machines instead, which is slower and otherwise the same."
-            fi
-          fi
-          echo "label=$label" | tee -a "$GITHUB_OUTPUT"
+    uses: ./.github/workflows/machine.yml
+    secrets:
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
   # What this pull request changes. One that holds nothing but the website does not
   # wait for the engine's tests, which no file under www/ can reach. Those jobs are
@@ -421,9 +380,11 @@ jobs:
   # The same tests again, run and judged by Antifailure itself.
   own-engine-tests:
     name: dogfood
-    needs: changes
+    needs: [machine, changes]
     if: needs.changes.outputs.answer != 'website-only'
     uses: ./.github/workflows/dogfood-engine.yml
+    with:
+      runs-on: ${{ needs.machine.outputs.label }}
 
   # The static stages are split over two jobs that run side by side, so neither
   # is the second longest job of the run. This one holds the generators, the
@@ -1390,7 +1351,10 @@ jobs:
   # The same tests again, run and judged by Antifailure itself.
   own-runner-tests:
     name: dogfood
+    needs: machine
     uses: ./.github/workflows/dogfood-runner.yml
+    with:
+      runs-on: ${{ needs.machine.outputs.label }}
 
   www:
     name: www

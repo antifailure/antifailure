@@ -20,13 +20,15 @@ import type { Workflow } from '../src/workflow.ts';
 const APP = `
 require('node:http').createServer((q, r) => {
   if (q.url === '/crash') process.exit(1);
+  if (q.url === '/reset-crash') { q.socket.resetAndDestroy(); process.exit(1); }
+  if (q.url === '/reset') { q.socket.resetAndDestroy(); return; }
   r.writeHead(200, { 'content-type': 'text/html' });
   r.end({
     '/shop': '<h1>Shop</h1><a href="/crash">Checkout</a>',
     '/call': '<h1>Shop</h1><button onclick="fetch(\\'/crash\\').catch(() => {})">Checkout</button>',
     '/orders': '<h1>Orders</h1><p>paid</p>',
   }[q.url] ?? '');
-}).listen(0, '127.0.0.1', function () { console.log(this.address().port); });`;
+}).listen(Number(process.argv[1] ?? 0), '127.0.0.1', function () { console.log(this.address().port); });`;
 
 // What publishes a container's port: it takes every connection, and drops the ones
 // nobody behind it wants.
@@ -104,6 +106,38 @@ test('a page that crashes the application when it is opened fails', async () => 
   assert.match(opened!.detail, /no answer for \/crash/);
 });
 
+test('a reset on the first page followed by a refused connection identifies the crashing workflow', async () => {
+  const [opened, after] = await drive([{ startPath: '/reset-crash' }, { startPath: '/orders' }], { concurrency: 1 });
+  assert.equal(opened!.verdict, 'fail', opened!.detail);
+  assert.equal(opened!.cause, 'application-error');
+  assert.match(opened!.detail, /no answer for \/reset-crash \(ERR_CONNECTION_RESET\)/);
+  assert.equal(after!.verdict, 'blocked', after!.detail);
+  assert.match(after!.detail, /went away while the task w0 ran/);
+});
+
+test('a reset alone is not evidence that the first workflow crashed the application', async () => {
+  const [reset] = await drive([{ startPath: '/reset' }]);
+  assert.equal(reset!.verdict, 'blocked', reset!.detail);
+  const [published] = await drive([{ startPath: '/orders' }], { published: true, ended: true });
+  assert.equal(published!.verdict, 'blocked', published!.detail);
+});
+
+test('after a healthy workflow only the workflow whose reset ends the application fails', async () => {
+  const orders = { startPath: '/orders', expect: ['"paid"'] };
+  const all = await drive([orders, { startPath: '/reset-crash' }, orders], { concurrency: 1 });
+  assert.deepEqual(all.map((o) => o.verdict), ['pass', 'fail', 'blocked']);
+  assert.equal(all[1]!.cause, 'application-error');
+  assert.match(all[1]!.detail, /no answer for \/reset-crash/);
+  assert.match(all[2]!.detail, /went away while the task w1 ran/);
+});
+
+test('after a healthy workflow a reset alone does not count as a crash', async () => {
+  const orders = { startPath: '/orders', expect: ['"paid"'] };
+  const all = await drive([orders, { startPath: '/reset' }, orders], { concurrency: 1 });
+  assert.deepEqual(all.map((o) => o.verdict), ['pass', 'blocked', 'pass']);
+  assert.notEqual(all[1]!.cause, 'application-error');
+});
+
 test('a call that crashes the application behind a page that stays fails on the first attempt', async () => {
   const [called] = await drive([{ startPath: '/call' }], { attempts: 1 });
   assert.equal(called!.verdict, 'fail', called!.detail);
@@ -140,15 +174,28 @@ test('of workflows that run side by side only the one that ended the application
 /** started runs workflows one after the other on an application that something starts
  *  again, so many milliseconds after each crash. */
 async function started(after: number, workflows: readonly Partial<Workflow>[]) {
-  const again = `const { spawn } = require('node:child_process'); const run = (port) => { const one = spawn(process.execPath, ['-e', process.argv[1].replace('listen(0', 'listen(' + port)], { stdio: ['ignore', 'pipe', 'inherit'] });
-    one.stdout.once('data', (d) => { const at = Number(String(d)); if (!port) console.log(at); one.once('exit', () => setTimeout(() => run(at), Number(process.argv[2]))); }); process.once('SIGTERM', () => { one.kill('SIGKILL'); process.exit(); }); }; run(0);`;
-  const keeper = spawn(process.execPath, ['-e', again, APP, String(after)], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let restart: NodeJS.Timeout | undefined;
+  const start = (port: number) => spawn(process.execPath, ['-e', APP, String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let app = start(0);
+  let at: number;
+  function again() {
+    restart = setTimeout(() => {
+      app = start(at);
+      app.once('exit', again);
+    }, after);
+  }
   const artifacts = mkdtempSync(join(tmpdir(), 'af-gone-'));
   try {
-    const at = Number(String((await once(keeper.stdout, 'data') as [Buffer])[0]));
+    at = Number(String((await once(app.stdout, 'data') as [Buffer])[0]));
+    app.once('exit', again);
     return (await run({ baseURL: `http://127.0.0.1:${at}`, artifacts, personas: [], headless: true, attempts: 1, concurrency: 1,
       workflows: workflows.map((w, i) => ({ name: `w${i}`, description: 'Check out', expect: ['"placed"'], ...w })) })).map((r) => r.outcome);
-  } finally { keeper.kill('SIGTERM'); rmSync(artifacts, { recursive: true, force: true }); }
+  } finally {
+    clearTimeout(restart);
+    app.off('exit', again);
+    if (app.kill('SIGKILL')) await once(app, 'exit');
+    rmSync(artifacts, { recursive: true, force: true });
+  }
 }
 
 // A development server starts again when a file changed, and whoever asks meanwhile
@@ -192,11 +239,12 @@ test('an application that only talks to browsers is asked by one', async () => {
     r.end(q.url === '/orders' ? '<h1>Orders</h1><p>nothing</p>' : '<h1>Shop</h1><a href="/orders">Orders</a>');
   });
   const away = http((q) => { q.socket.destroy(); });
+  let stopped = false;
   up = http((q, r) => {
     if (q.url === '/orders' && !done) {
       done = true; q.socket.destroy(); up.close(); up.closeAllConnections();
       away.listen(port, '127.0.0.1');
-      over = setTimeout(() => { away.close(() => { up = start(); up.listen(port, '127.0.0.1'); }); away.closeAllConnections(); }, 2_500);
+      over = setTimeout(() => { away.close(() => { if (!stopped) { up = start(); up.listen(port, '127.0.0.1'); } }); away.closeAllConnections(); }, 2_500);
       return;
     }
     r.writeHead(200, { 'content-type': 'text/html', connection: 'close' }); r.end('<h1>Shop</h1><a href="/orders">Orders</a>');
@@ -208,7 +256,13 @@ test('an application that only talks to browsers is asked by one', async () => {
       workflows: [{ name: 'orders', description: 'Press Orders', expect: ['"paid"'], startPath: '/' }] });
     assert.notEqual(one!.outcome.cause, 'application-error', one!.outcome.detail);
     assert.doesNotMatch(one!.outcome.detail, /did not answer/);
-  } finally { clearTimeout(over); up.closeAllConnections(); up.close(); rmSync(artifacts, { recursive: true, force: true }); }
+  } finally {
+    stopped = true;
+    clearTimeout(over);
+    away.closeAllConnections(); away.close();
+    up.closeAllConnections(); up.close();
+    rmSync(artifacts, { recursive: true, force: true });
+  }
 });
 
 test('an application that was never there is still blocked, and one that is there is not blamed', async () => {
