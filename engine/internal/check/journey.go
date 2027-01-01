@@ -350,7 +350,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		}
 		args = slices.Delete(slices.Clone(args), len(args)-2, len(args)-1)
 	}
-	resumed, rebuilt := 0, 0
+	resumed, rebuilt, unverified := 0, 0, 0
 	service := s.Service != "" && checkpoint != nil
 	frontier := []branch{{}}
 	completed, started, generated, skipped, interrupted := 0, 0, 1, 0, 0
@@ -363,7 +363,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		res.Timeline = append(res.Timeline, Step{"Stop branch", reason})
 	}
 	for len(frontier) > 0 {
-		if service && checkpoint.changed {
+		if service && checkpoint != nil && checkpoint.changed {
 			checkpoint.clear()
 			checkpoint = nil
 			gap("the browser or an earlier check changed before service work")
@@ -379,7 +379,7 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 		}
 		b := frontier[0]
 		frontier = frontier[1:]
-		verifying := service && started < len(checkpoint.saved)
+		verifying := service && checkpoint != nil && started < len(checkpoint.saved)
 		index := resumed + started
 		history, deliveries, restored := checkpoint.restore(index, b)
 		if verifying && !restored {
@@ -428,6 +428,10 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 			} else {
 				gap(failure.Detail)
 			}
+			if ctx.Err() != nil {
+				frontier = append([]branch{b}, frontier...)
+				break
+			}
 			if raw.exitCode > 0 && raw.blocked == "" && raw.signal == "" && !raw.timedOut {
 				if !restored {
 					if len(frontier) > 0 {
@@ -465,9 +469,12 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 				checkpoint = nil
 				interrupted++
 				gap(why)
-				if service {
+				if verifying {
 					frontier = append([]branch{b}, frontier...)
 					break
+				}
+				if service {
+					unverified++
 				}
 				continue
 			}
@@ -553,9 +560,9 @@ func (r *Runner) journey(parent context.Context, s Spec, plan Plan) Result {
 	res.Journey = &JourneyCounts{
 		Completed: completed, Actions: len(distinct), Generated: generated,
 		Started: started - rebuilt, Rebuilt: rebuilt, Restored: resumed, Interrupted: interrupted,
-		Skipped: skipped, Pending: len(frontier),
+		Skipped: skipped, Pending: len(frontier) + unverified,
 	}
-	if len(frontier) > 0 {
+	if res.Journey.Pending > 0 {
 		switch {
 		case service && checkpoint == nil:
 			res.Journey.Next = "Could not verify the fresh copy. Repeat to start over."

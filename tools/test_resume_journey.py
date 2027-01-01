@@ -31,8 +31,8 @@ runner = Path.cwd() / "runner/src/main.ts"
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     project = root / "receipts"
-    fixture, = Path(__file__).parent.rglob("receipts/antifailure.yaml")
-    shutil.copytree(fixture.parent, project)
+    fixture = Path(__file__).parent / "internal/testdata/receipts"
+    shutil.copytree(fixture, project)
     manifest = project / "antifailure.yaml"
     manifest.write_text(manifest.read_text().split("  - name: order-delivery")[0] + "ui: {enabled: false}\nload: {enabled: false}\n")
     app = project / "app.py"
