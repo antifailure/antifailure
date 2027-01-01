@@ -229,13 +229,8 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			shape.Scope = "app"
 		}
 		if name, selectErr := selectedAdapter(m, shape); selectErr == nil {
-			if plan.Scope == "change" && plan.pathChange == "" {
-				plan.pathChange, _, err = copiedChange(ctx, root, m)
-				if err != nil {
-					return replayError(err)
-				}
-				plan.pathRoot = root
-			}
+			// Full decisions cover every selected check even on a clean tree.
+			// Only exporting a single change path needs service ownership.
 			adapter = name
 			plan.pathSelection = &check.PathSelection{Number: journey.number, Collect: true}
 			tree = routeFingerprint(ctx, root)
