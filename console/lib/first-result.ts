@@ -66,7 +66,7 @@ export function setupResults(runs: readonly TeamRun[], watchedId: string | null)
   let index = watchedId ? runs.findIndex((run) => run.id === watchedId) : 0;
   let current = runs[index];
   if (!current || (!watchedId && !runIsInFlight(current.state))) {
-    return { watched: null, result: teamResult(runs), older: null };
+    return { watched: null, result: teamResult(runs), older: null, other: null };
   }
   if (index > 0) {
     const saved = current;
@@ -79,9 +79,11 @@ export function setupResults(runs: readonly TeamRun[], watchedId: string | null)
       current = runs[index]!;
     }
   }
+  const result = teamResult([current]);
   return {
     watched: { ...runLink(current), id: current.id, state: current.state },
-    result: teamResult([current]),
+    result,
+    other: !result && !runIsInFlight(current.state) ? teamResult(runs.slice(0, index)) : null,
     older: teamResult(runs.slice(index + 1)),
   };
 }

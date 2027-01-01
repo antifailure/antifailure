@@ -33,6 +33,17 @@ test("reloading setup keeps passing retry #304 above earlier failure #202", () =
   }
 });
 
+test("a stopped check links to the team's first failure while waiting for its own retry", () => {
+  const stopped = { ...run, state: "failed", proved: "0" };
+  const failure = { ...run, id: "other", pull_request: 8, failing: "1" };
+  const setup = setupResults([failure, stopped], stopped.id);
+  assert.equal(setup.watched?.id, stopped.id);
+  assert.equal(setup.result, null);
+  assert.equal(setup.older, null);
+  assert.equal(setup.other?.href, "/runs?run=other");
+  assert.equal(setup.other?.failed, true);
+});
+
 test("an inconclusive retry and another PR cannot replace a saved failure", () => {
   const failure = { ...run, failing: "1" };
   const stopped = { ...run, id: "stopped", state: "failed", proved: "0" };

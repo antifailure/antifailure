@@ -799,6 +799,7 @@ function FirstResult({ orgId, installUrl, watching }: {
   }, [orgId]);
   const watched = recent.data?.watched;
   const older = recent.data?.older;
+  const other = recent.data?.other;
   useEffect(() => {
     if (recent.status !== "ready") return;
     const id = watched?.id ?? null;
@@ -847,6 +848,9 @@ function FirstResult({ orgId, installUrl, watching }: {
           <LinkButton href="/runs" variant="secondary">Open Runs</LinkButton>
         </>
       )}
+      {other ? (
+        <p>Another team result: <a className="underline" href={other.href}>{other.label}{other.failed ? " failed" : ""}</a></p>
+      ) : null}
       {older ? (
         <p>Earlier result: <a className="underline" href={older.href}>{older.label}</a></p>
       ) : null}
