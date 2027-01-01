@@ -918,9 +918,9 @@ async function driveOnAScreen(
   // Do not count a receipt that was already on the opening screen.
   const evidence = (current: string) => {
     if (!following) return [...shown, current].join('\n');
-    const opening = shown[0]!;
-    return [...shown.slice(1), current].map(text =>
-      text.startsWith(opening) ? text.slice(opening.length) : text).join('\n');
+    const opening = shown[0]!.split('\n');
+    return [...shown.slice(1), current].map(text => text.split('\n')
+      .map((row, index) => row === opening[index] ? '' : row).join('\n')).join('\n');
   };
   const lastWord = async (lookForMenu = false): Promise<LastWord> => {
     for (;;) {

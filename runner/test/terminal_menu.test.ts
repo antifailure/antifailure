@@ -45,7 +45,7 @@ function fixture(t: TestContext) {
 
 test('discover and replay newly drawn menus without restarting the reader', async t => {
   const run = fixture(t);
-  const screens = ['Finished\n1. Open', '2. Delete\n8. History', '3. Index'];
+  const screens = ['Finished\n1. Open', 'Finished\n2. Delete\n8. History', '3. Index'];
   const first = await run(screens, ['Index', 'History']);
   assert.equal(first.keys, '183');
   assert.equal(first.outcome.verdict, 'pass', first.outcome.detail);
@@ -54,7 +54,7 @@ test('discover and replay newly drawn menus without restarting the reader', asyn
   const replay = await run(screens, ['History', 'Index'], first.path.events);
   assert.equal(replay.keys, '183');
   assert.deepEqual(replay.path.events, first.path.events);
-  const changed = await run(['Finished\n1. Open', '2. Delete\n9. History', '3. Index'], ['Index', 'History'], first.path.events);
+  const changed = await run(['Finished\n1. Open', 'Finished\n2. Delete\n9. History', '3. Index'], ['Index', 'History'], first.path.events);
   assert.equal(changed.keys, '1');
   assert.equal(changed.path.different, true);
   const changedPermission = await run(screens, ['Index'], first.path.events);
