@@ -102,9 +102,9 @@ payments or database. Each button replaces the shop with a receipt. A switch
 on the test activity makes it show the wrong receipt after the same press.
 For example, **Place order** should show **Orders: 1**, not **Orders: 2**.
 
-Start Appium with UiAutomator2 on localhost port 4723. Set `ANDROID_HOME` to
-the SDK folder and put its platform tools on your path. With the emulator
-running, start in the repository root:
+Start Appium with the `UiAutomator2` driver on localhost port 4723.
+Set `ANDROID_HOME` to the SDK folder and put its platform tools on your
+path. With the emulator running, start in the repository root:
 
 ```sh
 adb devices
@@ -125,9 +125,13 @@ The first test runs the same ten cases as the web test in three rounds.
 Each case restarts the app and opens the shop. Only setup uses adb to pick
 the version. Appium finds and presses the button by name. The test checks
 the reported step and the receipt, so a missing button cannot count as a
-caught bug. A correct run has 15 passes and 15 expected failures. The test
-prints the folder for any videos the emulator could record. The second test
-points to a port without Appium and checks for a blocked result.
+caught bug. A correct run has 15 passes and 15 expected failures.
+If a result changes, the test
+and new verdicts and reasons.
+It also runs three extra checkouts. Only the middle checkout is broken.
+The test must flag both the failure and the recovery. Screen text and
+recordings stay local. The second command points to a port without Appium
+and checks for a blocked result.
 
 ### Discover and replay the shop buttons
 
