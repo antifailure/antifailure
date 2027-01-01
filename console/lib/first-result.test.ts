@@ -65,6 +65,28 @@ test("a new push to the saved PR takes priority over its previous pass", () => {
   assert.equal(setupResults([unrelated, run], run.id).result?.run.id, run.id);
 });
 
+test("Orders setup identifies the review job even when a newer comparison passes", () => {
+  const review = { ...run, repository: "acme/orders", branch: "review", pull_request: null,
+    id: "c2ef55b4-ba02-55ae-a948-1a3cff0d7a96", failing: "1" };
+  const comparison = { ...review, id: "46b69a03-9b14-569d-95ea-622ba928f768",
+    branch: "review (side-effect baseline)", failing: "0" };
+  for (const state of ["running", "complete"]) {
+    const runs = [{ ...comparison, state }, review];
+    for (const id of [null, review.id, comparison.id]) {
+      const selected = setupResults(runs, id);
+      assert.equal(selected.result?.href, "/runs?run=" + review.id);
+      assert.equal(selected.result?.label, "acme/orders · review");
+      assert.equal(selected.result?.failed, true);
+    }
+  }
+  assert.equal(setupResults([comparison], null).result, null);
+  const pass = { ...review, failing: "0" };
+  assert.equal(setupResults([comparison, pass], null).result?.run.id, review.id);
+  const oracle = { ...comparison, branch: "review (oracle baseline)", pull_request: 42 };
+  const queued = { ...review, pull_request: 42, state: "queued" };
+  assert.equal(setupResults([oracle, queued], queued.id).watched?.id, review.id);
+});
+
 test("show the most recent actual failure and link to that run, not just a PR number", () => {
   const broken = { ...run, id: "two", failing: "1", state: "failed" };
   assert.deepEqual(teamResult([run, broken, { ...broken, id: "three" }]), {

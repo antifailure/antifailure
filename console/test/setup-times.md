@@ -1,12 +1,26 @@
-# How long does it take to see a result and explain a failure?
+# Observer only: How long does it take to see a result and explain a failure?
+
+Give each person only a filled-in copy of the [participant card](setup-participant.md).
+Use a separate copy for each attempt. Replace every bracketed field and
+check that the team, repository, check and branches match the assignment.
+Supply the exact revisions, not just branch names. Keep this guide, answer
+key, practice steps, comparison output and scoring rules private. If you
+cannot supply the assigned access or resources, record the wait or stop.
 
 On the first screen after sign-in, look for **See what failed**. It opens
 the exact run, even if another repository has the same pull request number.
-If the newest run is queued or running, leave the tab open. It follows
+If the newest change is queued or running, leave the tab open. It follows
 that run to completion and lists an earlier result separately. Otherwise,
 the screen prefers the newest failure among the last 50 runs. If no check
 failed, **Open result** shows a recent result instead. A job that stopped
 before testing the app is not proof that the app broke.
+
+**Runs** can list a newer comparison first. A branch ending in
+` (side-effect baseline)` or ` (oracle baseline)` is not the assigned
+change. Setup skips these comparisons. Match the run link, repository,
+branch or pull request, check and verdict to the new job. Verify its commit
+in the job output or report, especially after workflow installation. If
+you cannot tie the run to that revision, don't score it.
 
 For a new team with no results, choose **Connect GitHub** if available.
 Select the test repository, review and merge the workflow GitHub proposes,
@@ -30,8 +44,7 @@ evidence that anyone met either target. Use seconds, not minutes. Use null
 for a milestone never reached or an attempt never started. Old rows with
 only a yes/no help flag need the original observation notes. Don't guess.
 
-Give everyone the same prompt: "Run this check on this change, show its
-recorded result, then explain what happened and where you saw it." Don't
+Use the same prompt on every participant card. Don't
 show the answer or these instructions. Use a known broken change and a
 check that passes on its parent. Verify the new run on the intended server,
 team, repository and change against the job output. Record first sight of

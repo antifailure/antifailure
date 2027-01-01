@@ -62,7 +62,11 @@ export function teamResult(runs: readonly TeamRun[]) {
 
 // runs.recent is newest first. Only a pending or conclusive retry of the
 // same change can replace the saved run.
-export function setupResults(runs: readonly TeamRun[], watchedId: string | null) {
+export function setupResults(recent: readonly TeamRun[], watchedId: string | null) {
+  // The engine gives comparison copies these branch suffixes in env/oracle.go.
+  const runs = recent.filter(({ branch }) =>
+    !branch.endsWith(" (side-effect baseline)") && !branch.endsWith(" (oracle baseline)"));
+  if (watchedId && !runs.some((run) => run.id === watchedId)) watchedId = null;
   let index = watchedId ? runs.findIndex((run) => run.id === watchedId) : 0;
   let current = runs[index];
   if (!current || (!watchedId && !runIsInFlight(current.state))) {
