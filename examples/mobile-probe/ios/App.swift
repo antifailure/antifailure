@@ -15,7 +15,31 @@ import SwiftUI
 /// which is the point the `unnamed` count in a snapshot exists to make.
 @main
 struct ProbeApp: App {
-  var body: some Scene { WindowGroup { ContentView() } }
+  var body: some Scene {
+    WindowGroup {
+      let environment = ProcessInfo.processInfo.environment
+      if let action = environment["AF_SHOP_ACTION"], let result = environment["AF_SHOP_RESULT"] {
+        ShopView(action: action, result: result)
+      } else {
+        ContentView()
+      }
+    }
+  }
+}
+
+struct ShopView: View {
+  let action: String
+  let result: String
+  @State private var submitted = false
+
+  var body: some View {
+    if submitted {
+      Text(result).accessibilityLabel(Text(result))
+    } else {
+      Button(action) { submitted = true }
+        .accessibilityLabel(Text(action))
+    }
+  }
 }
 
 struct ContentView: View {
