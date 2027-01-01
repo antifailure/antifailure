@@ -182,6 +182,13 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	}
 	var adapter string
 	if journey.save != "" || journey.read != "" {
+		if opts.Scope == "change" && !m.ChecksOnly() {
+			plan.pathRoot = root
+			plan.pathChange, plan.Priority, err = copiedChange(ctx, root, m)
+			if err != nil {
+				return replayError(err)
+			}
+		}
 		adapter, err = selectedAdapter(m, plan)
 		if err != nil {
 			return replayError(err)
@@ -204,7 +211,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		}
 		plan.pathSelection = &check.PathSelection{Number: journey.number}
 	}
-	if opts.Scope == "change" {
+	if opts.Scope == "change" && plan.pathChange == "" {
 		profile, _ := target.Change(ctx, env.ChangeOptions{Getenv: target.getenv})
 		selected := planForChange(m, os.DirFS(root), profile)
 		plan.Priority = selected.Priority

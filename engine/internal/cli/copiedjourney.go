@@ -29,6 +29,7 @@ type copyEvidence struct {
 	Attempts int      `json:"attempts"`
 	Browser  []string `json:"browser"`
 	Anchor   string   `json:"anchor"`
+	Change   string   `json:"change,omitempty"`
 	Setup    string   `json:"setup"`
 }
 
@@ -64,7 +65,7 @@ func (f *journeyFile) confirmCopy(ctx context.Context, e *Env, root string, m *s
 		return err
 	}
 	f.Format = copiedFormat
-	f.Copy = &copyEvidence{Attempts: opts.Attempts, Browser: full.Test.PathEvents, Anchor: anchor, Setup: setup}
+	f.Copy = &copyEvidence{Attempts: opts.Attempts, Browser: full.Test.PathEvents, Anchor: anchor, Setup: setup, Change: plan.pathChange}
 	selection, result, err := f.runCopy(ctx, e, target, m, plan, opts)
 	if err != nil {
 		return err
@@ -82,8 +83,8 @@ func replayCopiedJourney(ctx context.Context, e *Env, target checkTarget, m *sch
 		return replayError(err)
 	}
 	var saved journeyFile
-	if replay.Decode(body, &saved) != nil || !saved.validCopy(m, opts, adapter) {
-		return replayError(fmt.Errorf("expected a completed copied journey for this manifest, scope and attempt count"))
+	if replay.Decode(body, &saved) != nil || !saved.validCopy(m, opts, adapter) || saved.Copy.Change != plan.pathChange {
+		return replayError(fmt.Errorf("path unverified: expected a completed copied journey for this manifest, scope, change and attempt count"))
 	}
 	selection, result, err := saved.runCopy(ctx, e, target, m, plan, opts)
 	if err != nil {
@@ -105,6 +106,12 @@ func (f journeyFile) runCopy(ctx context.Context, e *Env, target checkTarget, m 
 	out := driveDecisions(ctx, e, target, m, plan, opts, &env.DecisionPath{Expected: f.Copy.Browser})
 	if err := couldNotCheck(out); err != nil {
 		return nil, copyResult{}, err
+	}
+	if plan.pathChange != "" {
+		current, _, err := copiedChange(ctx, plan.pathRoot, m)
+		if err != nil || current != plan.pathChange {
+			return nil, copyResult{}, replayError(fmt.Errorf("path unverified: change or baseline moved during the run"))
+		}
 	}
 	got, err := decisionRecord(out, opts.Attempts)
 	if err != nil {

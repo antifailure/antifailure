@@ -44,11 +44,12 @@ func selectedAdapter(m *schema.Manifest, plan checkPlan) (string, error) {
 		}
 		return selected[0].Name, nil
 	}
-	if plan.Scope != "app" && plan.Feature == "" || len(plan.Only) != len(selected)+1 ||
+	supported := plan.Scope == "app" || plan.Feature != "" || plan.Scope == "change" && evidenceDigest.MatchString(plan.pathChange)
+	if !supported || len(plan.Only) != len(selected)+1 ||
 		!slices.ContainsFunc(m.Workflows, func(w schema.Workflow) bool {
 			return w.Name == plan.Only[0] && w.Surface == schema.SurfaceWeb
 		}) {
-		return "", fmt.Errorf("select one web task with --scope app or --scope feature:NAME")
+		return "", fmt.Errorf("select exactly one web task in this scope")
 	}
 	service := selected[0].Service
 	for _, c := range selected[1:] {
