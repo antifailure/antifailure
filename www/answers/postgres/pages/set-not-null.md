@@ -57,8 +57,12 @@ Step 1 above stops that for you: from then on, a write without a value is refuse
 ## Does the column now require a value?
 
 ```sql
-SELECT attnotnull FROM pg_attribute
-WHERE attrelid = 'orders'::regclass AND attname = 'email' AND NOT attisdropped;
+SELECT attnotnull
+FROM pg_attribute
+WHERE attrelid =
+      'orders'::regclass
+  AND attname = 'email'
+  AND NOT attisdropped;
 ```
 
 After the last step, expect one row with `true`. A count of zero nulls only describes today's rows.

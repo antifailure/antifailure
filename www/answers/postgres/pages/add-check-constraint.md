@@ -62,7 +62,10 @@ There is no statement that changes the condition of a `CHECK`. Add the new rule 
 ```sql
 SELECT convalidated
 FROM pg_constraint
-WHERE conrelid = 'orders'::regclass AND conname = 'quantity_positive';
+WHERE conrelid =
+      'orders'::regclass
+  AND conname =
+      'quantity_positive';
 ```
 
 After step 2, look for one row with `true`. If it says `false`, the rule applies to new writes but

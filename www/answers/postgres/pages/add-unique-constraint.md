@@ -68,9 +68,14 @@ refuses a second equal value before the build is even finished. So handle that e
 ## Did the index become a constraint?
 
 ```sql
-SELECT conindid::regclass AS backing_index
+SELECT conindid::regclass
+         AS backing_index
 FROM pg_constraint
-WHERE conrelid = 'orders'::regclass AND contype = 'u' AND conname = 'orders_reference_key';
+WHERE conrelid =
+      'orders'::regclass
+  AND contype = 'u'
+  AND conname =
+      'orders_reference_key';
 ```
 
 After step 2, look for one row naming `orders_reference_key`.

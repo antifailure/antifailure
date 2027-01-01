@@ -28,6 +28,9 @@ test("each schema guide gives readers a check and explains the result in both fo
       const check = body.split(/^## /m).find((section) => /^.+\?\n/.test(section) && section.includes("```sql\nSELECT "));
       assert.ok(check, `${page.slug}: missing diagnostic query`);
       assert.match(check, /;\n```\n\n\S/, `${page.slug}: explain what the result means`);
+      // At 320px the code block fits 31 characters between its margins and padding.
+      const sql = check.split("```sql\n")[1].split("\n```")[0];
+      for (const line of sql.split("\n")) assert.ok(line.length <= 31, `${page.slug}: long SQL line: ${line}`);
     }
   }
 });

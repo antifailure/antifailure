@@ -58,7 +58,11 @@ Add the index as its own step after the fill, with `CREATE UNIQUE INDEX CONCURRE
 ## Did the fill miss any orders?
 
 ```sql
-SELECT id FROM orders WHERE public_id IS NULL ORDER BY id LIMIT 10;
+SELECT id
+FROM orders
+WHERE public_id IS NULL
+ORDER BY id
+LIMIT 10;
 ```
 
 After step 3, expect no rows. If you see an ID of 0, for example, the loop never reached it.

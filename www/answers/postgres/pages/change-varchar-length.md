@@ -48,7 +48,12 @@ You can change the limit later without a rewrite by adding the new rule and drop
 ## Will a 20-character limit work?
 
 ```sql
-SELECT id, length(status) AS characters FROM orders WHERE length(status) > 20 LIMIT 10;
+SELECT id,
+       length(status)
+         AS characters
+FROM orders
+WHERE length(status) > 20
+LIMIT 10;
 ```
 
 Expect no rows before validation. A 21-character status breaks the rule even if its last character

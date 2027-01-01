@@ -65,7 +65,11 @@ took {{took bigint-key@1m}} here. Set `lock_timeout` so that it does not sit beh
 ## Do the keys match before the swap?
 
 ```sql
-SELECT id, id_new FROM orders WHERE id_new IS DISTINCT FROM id LIMIT 10;
+SELECT id, id_new
+FROM orders
+WHERE id_new
+      IS DISTINCT FROM id
+LIMIT 10;
 ```
 
 Pause before step 8. Expect no rows. Unlike `<>`, this comparison also finds a missing copy.

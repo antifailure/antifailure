@@ -65,9 +65,15 @@ key to each partition first, or upgrade.
 ## Which tables did the key connect?
 
 ```sql
-SELECT confrelid::regclass AS parent, convalidated
+SELECT confrelid::regclass
+         AS parent,
+       convalidated
 FROM pg_constraint
-WHERE conrelid = 'orders'::regclass AND conname = 'orders_customer_fk' AND contype = 'f';
+WHERE conrelid =
+      'orders'::regclass
+  AND conname =
+      'orders_customer_fk'
+  AND contype = 'f';
 ```
 
 Expect `customers` and `true` after step 2. If the parent is right but the flag is `false`, run the

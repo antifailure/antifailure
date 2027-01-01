@@ -76,7 +76,10 @@ ALTER TABLE orders ADD COLUMN region text NOT NULL DEFAULT 'eu';
 ## Which region did old orders get?
 
 ```sql
-SELECT id, region FROM orders ORDER BY id LIMIT 5;
+SELECT id, region
+FROM orders
+ORDER BY id
+LIMIT 5;
 ```
 
 In the constant example, the first five orders should all show `eu`. If some old orders came from

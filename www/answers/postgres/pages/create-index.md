@@ -64,9 +64,16 @@ Here two rows had the same value, so the unique index could not be built:
 ## Is the index ready to use?
 
 ```sql
-SELECT indexrelid::regclass AS name, indisvalid, indisready
+SELECT indexrelid::regclass
+         AS name,
+       indisvalid, indisready
 FROM pg_index
-WHERE indrelid = 'orders'::regclass AND indexrelid = to_regclass('orders_reference_idx');
+WHERE indrelid =
+      'orders'::regclass
+  AND indexrelid =
+      to_regclass(
+        'orders_reference_idx'
+      );
 ```
 
 Use `orders_created_at_idx` for the timestamp example. A finished build should show two true flags.

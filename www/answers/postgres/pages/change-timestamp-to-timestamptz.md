@@ -72,8 +72,12 @@ Pick an order whose time you can verify from a receipt. Suppose order 1 was plac
 on January 1, 2024. After the conversion, compare the actual instant, not the time your session displays:
 
 ```sql
-SELECT created_at = timestamptz '2024-01-01 00:00:05+00' AS matches_receipt
-FROM orders WHERE id = 1;
+SELECT created_at =
+       timestamptz
+       '2024-01-01 00:00:05+00'
+       AS matches_receipt
+FROM orders
+WHERE id = 1;
 ```
 
 Expect `true` even in a Berlin session. If it is `false`, check the original time zone before
