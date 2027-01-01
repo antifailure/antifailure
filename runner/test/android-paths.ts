@@ -1,8 +1,19 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { walk, type AxNode } from '../src/drivers/ax.ts';
 import { cases } from './platform-cases.ts';
 
 const working = cases.filter(item => !item.injectBug);
+
+// The mobile snapshot folds adjacent buttons with the same name into one.
+export function checkShopButtons(root: AxNode) {
+  const names = new Set<string>();
+  for (const { node } of walk(root)) {
+    if (node.role !== 'button') continue;
+    if (names.has(node.name)) throw new Error('Ambiguous shop button');
+    names.add(node.name);
+  }
+}
 
 export function fingerprint(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');

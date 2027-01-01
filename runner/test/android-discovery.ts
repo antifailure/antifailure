@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { adbPath, androidPlatform } from '../src/drivers/android.ts';
 import { mobileSnapshot } from '../src/drivers/mobile.ts';
 import { ping, WebDriverSession } from '../src/drivers/webdriver.ts';
-import { fingerprint, loadShop, saveShop, shopPaths, validateShop } from './android-paths.ts';
+import { checkShopButtons, fingerprint, loadShop, saveShop, shopPaths, validateShop } from './android-paths.ts';
 import { rounds } from './platform-cases.ts';
 
 const serverURL = 'http://127.0.0.1:4723';
@@ -25,7 +25,9 @@ test('Android shop: discover buttons, then replay each from a fresh start', asyn
   t.after(() => session.quit().catch(() => assert.fail('Could not close Appium')));
 
   async function screen() {
-    return mobileSnapshot(app.parse(await session.source()), app.context());
+    const root = app.parse(await session.source());
+    checkShopButtons(root);
+    return mobileSnapshot(root, app.context());
   }
 
   async function openShop(broken: boolean) {
@@ -72,7 +74,6 @@ test('Android shop: discover buttons, then replay each from a fresh start', asyn
     const start = fingerprint(shop);
     const receipts = new Map<string, string>();
     for (const label of shop.controls) {
-      assert.ok(!receipts.has(label), 'Ambiguous shop button');
       receipts.set(label, await press(label, false, start));
     }
     const record = shopPaths(start, receipts);

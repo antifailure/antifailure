@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fingerprint, loadShop, saveShop, shopPaths, validateShop } from './android-paths.ts';
+import { fromAndroid } from '../src/drivers/axsource.ts';
+import { checkShopButtons, fingerprint, loadShop, saveShop, shopPaths, validateShop } from './android-paths.ts';
 import { cases } from './platform-cases.ts';
 
 const working = cases.filter(item => !item.injectBug).reverse();
@@ -44,4 +45,11 @@ test('reject incomplete, repeated or changed shop paths before replay', () => {
     assert.throws(() => validateShop({ ...record, paths }));
   }
   assert.throws(() => validateShop({ ...record, version: 2 }));
+});
+
+test('reject adjacent duplicate buttons before the snapshot combines them', () => {
+  const button = '<android.widget.Button text="fixture" enabled="true" />';
+  checkShopButtons(fromAndroid(`<hierarchy>${button}</hierarchy>`));
+  const duplicate = fromAndroid(`<hierarchy>${button}${button}</hierarchy>`);
+  assert.throws(() => checkShopButtons(duplicate), /Ambiguous shop button/);
 });
