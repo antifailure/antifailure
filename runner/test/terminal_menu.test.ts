@@ -96,7 +96,8 @@ test('an updating clock does not hide stable numbered choices', async () => {
     process.stdin.setRawMode(true);
     console.log('1. Open');
     process.stdin.once('data', () => {
-      console.log('\\x1b[2J\\x1b[H2. Index');
+      console.log('\\x1b[2J\\x1b[H1. Loading');
+      setTimeout(() => console.log('\\x1b[2J\\x1b[H2. Index'), 1250);
       setInterval(() => process.stdout.write('\\r' + Date.now()), 100);
       process.stdin.once('data', key => {
         console.log('\\nSelected ' + key);

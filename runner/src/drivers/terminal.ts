@@ -943,7 +943,8 @@ async function driveOnAScreen(
           candidate = menu;
           stableSince = Date.now();
         }
-        stableMenu = menu !== '' && menu !== previousMenu && Date.now() - stableSince >= EXIT_GRACE_MS;
+        stableMenu = menu !== '' && menu !== previousMenu && Date.now() - stableSince >= EXIT_GRACE_MS
+          && (silent || entries.some(entry => remaining.has(entry.label)));
       }
       if (stableMenu || (silent && judgedFor !== lastDataAt)) {
         judgedFor = lastDataAt;
