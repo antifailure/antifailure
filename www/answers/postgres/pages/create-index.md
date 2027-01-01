@@ -84,7 +84,8 @@ writes still maintain it. `IF NOT EXISTS` skips an existing name, even when the 
 Once the build has stopped, drop the failed index outside a transaction, fix the duplicates and retry:
 
 ```sql
-DROP INDEX CONCURRENTLY orders_reference_idx;
+DROP INDEX CONCURRENTLY
+  orders_reference_idx;
 ```
 
 ## Find out before you merge
