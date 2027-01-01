@@ -163,6 +163,19 @@ export function* walk(
   for (const child of root.children ?? []) yield* walk(child, root);
 }
 
+// Check before snapshotFrom collapses controls that share a name.
+export function onlyDistinctButtons(root: AxNode): boolean {
+  const names = new Set<string>();
+  for (const { node } of walk(root)) {
+    const role = normalizeRole(node.role);
+    if (!CONTROL_ROLES.has(role) && !FIELD_ROLES.has(role)) continue;
+    const name = node.name.trim();
+    if (role !== 'button' || !enabledOf(node) || !name || names.has(name)) return false;
+    names.add(name);
+  }
+  return names.size > 0;
+}
+
 /** filledOf decides whether a field has been answered.
  *
  * Answered rather than non-empty, exactly as the browser adapter means it: a

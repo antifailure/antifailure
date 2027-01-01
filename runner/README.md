@@ -155,19 +155,29 @@ not the npm launcher. On Linux use a display or put `xvfb-run -a` before `node`.
 
 ```sh
 AF_ELECTRON_BINARY=/path/to/electron AF_REQUIRE_DESKTOP=1 \
-  node --test --test-name-pattern='Electron shop|desktop run reaches' test/desktop.test.ts test/main.test.ts
+  node --test --test-name-pattern='Electron discovery|Electron shop|desktop run reaches' test/desktop.test.ts test/main.test.ts
 ```
 
 Each case opens the same local shop as the web test in a fresh Electron
 window. The test checks that the shop received the form and that the runner
 reported the right result. The separate missing executable test expects
-one blocked check and no app failures. The runner only starts automatic
-discovery for web, so none of these results measure discovery.
+one blocked check and no app failures.
+
+The discovery test starts with all five buttons in one window. It reads
+their names in screen order without pressing them. Each replay opens a fresh
+window, checks that the menu still matches and presses one approved button.
+The test supplies the expected receipt. A button alone cannot tell us what
+the right total is.
+
+This is for isolated test apps only. The shop uses a temporary browser
+session and only allows requests to its local server. The saved menu holds
+button names and a hash of the screen, not launch instructions or expected
+results. This does not enable `af explore` for desktop apps.
 
 | What to check | Written Electron tests | Automatic Electron discovery |
 | --- | --- | --- |
-| Find actions | Find and press the button by its accessible name. | Untested. |
-| Try alternatives | Only the named action is tested. | Untested. |
-| Detect a problem | Fail if the expected text is missing after submission. | Untested. |
-| Explain it | Report the action and missing text. No screenshot or trace. | Untested. |
-| Replay it | Follow the steps in the failure report or rerun the written check. | Untested. |
+| Find actions | Find and press the button by its accessible name. | Read the names of distinct, enabled buttons. |
+| Try alternatives | Only the named action is tested. | Try each approved choice in a fresh window. |
+| Detect a problem | Fail if the expected text is missing after submission. | Check the receipt against the test’s expected text. |
+| Explain it | Report the action and missing text. No screenshot or trace. | Report which button was pressed and what text was missing. |
+| Replay it | Follow the steps in the failure report or rerun the written check. | Reuse the saved menu. Stop before pressing if the screen changed. |

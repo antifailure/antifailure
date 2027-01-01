@@ -18,7 +18,7 @@
 
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright';
 import {
-  locate, normalizeRole, snapshotFrom, chosen, isChosenRole, type AxNode,
+  locate, normalizeRole, onlyDistinctButtons, snapshotFrom, chosen, isChosenRole, type AxNode,
 } from './ax.ts';
 import { submitters, withNames } from '../names.ts';
 import { limitCalls } from '../ui/limit.ts';
@@ -242,7 +242,7 @@ function crashOf(code: number | null, signal: NodeJS.Signals | null): string | u
 }
 
 /** openElectron launches an Electron application and returns a surface. */
-export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
+export async function openElectron(target: ElectronTarget, mode: 'workflow' | 'menu' = 'workflow'): Promise<AxSurface> {
   let app: ElectronApplication;
   try {
     app = await launchContained(() => electron.launch({
@@ -328,9 +328,8 @@ export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
    * Resolved against the tree FIRST rather than handed straight to the role
    * engine, so a name that is not on the screen is a sentence about what the
    * screen offers instead of a ten second locator timeout, and so the node's
-   * own role decides which engine query is made. `.first()` because two
-   * controls may honestly share a name and a strict-mode error about that is
-   * a runner failure reported as an application one.
+   * own role decides which engine query is made. Written workflows take
+   * the first match. A discovered button must be unique.
    */
   const act = async (
     pattern: RegExp, kind: 'field' | 'control',
@@ -347,14 +346,19 @@ export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
     const locator = page.getByRole(
       ariaRoleFor(node.role) as Parameters<Page['getByRole']>[0],
       { name: node.name.trim(), exact: true },
-    ).first();
-    await how(locator, node);
+    );
+    await how(mode === 'menu' ? locator : locator.first(), node);
   };
 
+  let pressed = false;
   return {
     async snapshot(): Promise<Snapshot> {
       const root = await read();
-      return snapshotFrom(root, await where());
+      const snapshot = snapshotFrom(root, await where());
+      // While the window is loading, offer no actions until the menu is unambiguous.
+      return mode === 'menu' && !pressed && !onlyDistinctButtons(root)
+        ? { ...snapshot, controls: [], submits: [] }
+        : snapshot;
     },
     async fill(field: RegExp, value: string): Promise<void> {
       await act(field, 'field', (locator) => locator.fill(value, { timeout }));
@@ -371,6 +375,7 @@ export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
     },
     async click(control: RegExp): Promise<void> {
       await act(control, 'control', (locator) => locator.click({ timeout }));
+      pressed = true;
     },
     async ended(): Promise<string | undefined> {
       const over = () => child.exitCode !== null || child.signalCode !== null;
