@@ -1,0 +1,38 @@
+{
+ "hash": "6bb7d1623de4c241",
+ "ran": "2027-01-01",
+ "names": {
+  "42602": "invalid_name",
+  "58P01": "undefined_file"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  could not open file \"/home/ada/export/products.csv\" for writing: No such file or directory\nHINT:  COPY TO instructs the PostgreSQL server process to write a file. You may want a client-side facility such as psql's \\copy.",
+    "code": "58P01",
+    "from": "BeginCopyTo, copyto.c"
+   },
+   {
+    "out": "ERROR:  relative path not allowed for COPY to file",
+    "code": "42602",
+    "from": "BeginCopyTo, copyto.c"
+   },
+   {
+    "out": "id,name\n1,Lamp\n2,Chair"
+   },
+   {
+    "out": "COPY 2"
+   }
+  ]
+ }
+}

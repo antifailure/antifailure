@@ -1,0 +1,51 @@
+{
+ "hash": "580002dab896cc02",
+ "ran": "2027-01-01",
+ "names": {
+  "2BP01": "dependent_objects_still_exist"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE VIEW\nCREATE VIEW\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot drop table users because other objects depend on it\nDETAIL:  constraint orders_user_id_fkey on table orders depends on table users\nview german_users depends on table users\nview german_emails depends on view german_users\nHINT:  Use DROP ... CASCADE to drop the dependent objects too.",
+    "code": "2BP01",
+    "from": "reportDependentObjects, dependency.c"
+   },
+   {
+    "out": "ERROR:  cannot drop column country of table users because other objects depend on it\nDETAIL:  view german_users depends on column country of table users\nview german_emails depends on view german_users\nHINT:  Use DROP ... CASCADE to drop the dependent objects too.",
+    "code": "2BP01",
+    "from": "reportDependentObjects, dependency.c"
+   },
+   {
+    "out": "BEGIN\nNOTICE:  drop cascades to 3 other objects\nDETAIL:  drop cascades to constraint orders_user_id_fkey on table orders\ndrop cascades to view german_users\ndrop cascades to view german_emails\nDROP TABLE\n id | user_id \n----+---------\n  1 |       1\n(1 row)\n\nROLLBACK"
+   },
+   {
+    "out": "BEGIN\nDROP VIEW\nDROP VIEW\nALTER TABLE\nUPDATE 1\nALTER TABLE\nCREATE VIEW\nCOMMIT"
+   },
+   {
+    "out": "DROP VIEW\nALTER TABLE\nDROP TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE VIEW"
+   },
+   {
+    "out": "ERROR:  cannot drop desired object(s) because other objects depend on them\nDETAIL:  view product_ids depends on table products\nHINT:  Use DROP ... CASCADE to drop the dependent objects too.",
+    "code": "2BP01",
+    "from": "reportDependentObjects, dependency.c"
+   },
+   {
+    "out": "DROP VIEW\nDROP TABLE"
+   }
+  ]
+ }
+}

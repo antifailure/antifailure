@@ -1,0 +1,45 @@
+{
+ "hash": "30c8f6e8d5ba0205",
+ "ran": "2027-01-01",
+ "names": {
+  "22003": "numeric_value_out_of_range"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  integer out of range",
+    "code": "22003",
+    "from": "int4mul, int.c"
+   },
+   {
+    "out": "ERROR:  integer out of range",
+    "code": "22003",
+    "from": "int4mul, int.c"
+   },
+   {
+    "out": "   bytes    \n------------\n 4915200000\n(1 row)"
+   },
+   {
+    "out": " pg_typeof \n-----------\n bigint\n(1 row)"
+   },
+   {
+    "out": "ERROR:  integer out of range",
+    "code": "22003",
+    "from": "int84, int8.c"
+   },
+   {
+    "out": "ALTER TABLE\nINSERT 0 1"
+   }
+  ]
+ }
+}

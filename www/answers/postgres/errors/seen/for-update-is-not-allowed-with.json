@@ -1,0 +1,43 @@
+{
+ "hash": "fcd57e47bfd0e758",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  FOR UPDATE is not allowed with DISTINCT clause",
+    "code": "0A000",
+    "from": "CheckSelectLocking, analyze.c"
+   },
+   {
+    "out": "ERROR:  FOR UPDATE is not allowed with aggregate functions",
+    "code": "0A000",
+    "from": "CheckSelectLocking, analyze.c"
+   },
+   {
+    "out": "BEGIN\n count \n-------\n     2\n(1 row)"
+   },
+   {
+    "out": " id \n----\n  1\n(1 row)"
+   },
+   {
+    "out": "COMMIT"
+   },
+   {
+    "out": " id | section | taken_by \n----+---------+----------\n  1 | A       | Grace\n(1 row)\n\nUPDATE 1"
+   }
+  ]
+ }
+}

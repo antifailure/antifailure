@@ -1,0 +1,126 @@
+{
+ "hash": "caa2c3cec1afbd74",
+ "ran": "2027-01-01",
+ "names": {
+  "55P03": "lock_not_available"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\n status \n--------\n paid\n(1 row)"
+   },
+   {
+    "out": "SET\nERROR:  canceling statement due to lock timeout",
+    "code": "55P03",
+    "from": "ProcessInterrupts, postgres.c"
+   },
+   {
+    "out": "        state        |      mode       |         last_query         \n---------------------+-----------------+----------------------------\n idle in transaction | AccessShareLock | SELECT status FROM orders;\n(1 row)"
+   },
+   {
+    "out": "COMMIT"
+   },
+   {
+    "out": "ALTER TABLE"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\n status \n--------\n paid\n(1 row)"
+   },
+   {
+    "out": "SET\nERROR:  canceling statement due to lock timeout",
+    "code": "55P03",
+    "from": "ProcessInterrupts, postgres.c"
+   },
+   {
+    "out": "        state        |      mode       |         last_query         \n---------------------+-----------------+----------------------------\n idle in transaction | AccessShareLock | SELECT status FROM orders;\n(1 row)"
+   },
+   {
+    "out": "COMMIT"
+   },
+   {
+    "out": "ALTER TABLE"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\n status \n--------\n paid\n(1 row)"
+   },
+   {
+    "out": "SET\nERROR:  canceling statement due to lock timeout",
+    "code": "55P03",
+    "from": "ProcessInterrupts, postgres.c"
+   },
+   {
+    "out": "        state        |      mode       |         last_query         \n---------------------+-----------------+----------------------------\n idle in transaction | AccessShareLock | SELECT status FROM orders;\n(1 row)"
+   },
+   {
+    "out": "COMMIT"
+   },
+   {
+    "out": "ALTER TABLE"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\n status \n--------\n paid\n(1 row)"
+   },
+   {
+    "out": "SET\nERROR:  canceling statement due to lock timeout",
+    "code": "55P03",
+    "from": "ProcessInterrupts, postgres.c"
+   },
+   {
+    "out": "        state        |      mode       |         last_query         \n---------------------+-----------------+----------------------------\n idle in transaction | AccessShareLock | SELECT status FROM orders;\n(1 row)"
+   },
+   {
+    "out": "COMMIT"
+   },
+   {
+    "out": "ALTER TABLE"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\n status \n--------\n paid\n(1 row)"
+   },
+   {
+    "out": "SET\nERROR:  canceling statement due to lock timeout\nCONTEXT:  waiting for AccessExclusiveLock on relation 16529 of database 16528",
+    "code": "55P03",
+    "from": "ProcessInterrupts, postgres.c"
+   },
+   {
+    "out": "        state        |      mode       |         last_query         \n---------------------+-----------------+----------------------------\n idle in transaction | AccessShareLock | SELECT status FROM orders;\n(1 row)"
+   },
+   {
+    "out": "COMMIT"
+   },
+   {
+    "out": "ALTER TABLE"
+   }
+  ]
+ }
+}

@@ -1,0 +1,51 @@
+{
+ "hash": "128a7fbfd91cf3e5",
+ "ran": "2027-01-01",
+ "names": {
+  "25006": "read_only_sql_transaction"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "SET\nERROR:  cannot execute INSERT in a read-only transaction",
+    "code": "25006",
+    "from": "PreventCommandIfReadOnly, utility.c"
+   },
+   {
+    "out": " replica | read_only \n---------+-----------\n f       | on\n(1 row)"
+   },
+   {
+    "out": " setting | source  \n---------+---------\n on      | session\n(1 row)"
+   },
+   {
+    "out": "SET\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nERROR:  cannot execute UPDATE in a read-only transaction",
+    "code": "25006",
+    "from": "PreventCommandIfReadOnly, utility.c"
+   },
+   {
+    "out": "ROLLBACK\nBEGIN\nUPDATE 1\nCOMMIT"
+   },
+   {
+    "out": "BEGIN\nERROR:  cannot execute SELECT FOR UPDATE in a read-only transaction",
+    "code": "25006",
+    "from": "PreventCommandIfReadOnly, utility.c"
+   },
+   {
+    "out": "ROLLBACK"
+   }
+  ]
+ }
+}

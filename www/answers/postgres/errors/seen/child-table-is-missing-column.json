@@ -1,0 +1,186 @@
+{
+ "hash": "e4d0f2a972471c9a",
+ "ran": "2027-01-01",
+ "names": {
+  "42804": "datatype_mismatch"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  table \"orders_2026_02\" contains column \"note\" not found in parent \"orders\"\nDETAIL:  The new partition may contain only the columns present in parent.",
+    "code": "42804",
+    "from": "ATExecAttachPartition, tablecmds.c"
+   },
+   {
+    "out": " column_name | in_parent | required | in_table | required_too \n-------------+-----------+----------+----------+--------------\n id          | bigint    | t        | integer  | f\n note        |           |          | text     | f\n total       | numeric   | f        |          | \n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  child table \"orders_2026_02\" has different type for column \"id\"",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  column \"id\" in child table must be marked NOT NULL",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  child table is missing column \"total\"",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nALTER TABLE"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  table \"orders_2026_02\" contains column \"note\" not found in parent \"orders\"\nDETAIL:  The new partition may contain only the columns present in parent.",
+    "code": "42804",
+    "from": "ATExecAttachPartition, tablecmds.c"
+   },
+   {
+    "out": " column_name | in_parent | required | in_table | required_too \n-------------+-----------+----------+----------+--------------\n id          | bigint    | t        | integer  | f\n note        |           |          | text     | f\n total       | numeric   | f        |          | \n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  child table \"orders_2026_02\" has different type for column \"id\"",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  column \"id\" in child table must be marked NOT NULL",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  child table is missing column \"total\"",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nALTER TABLE"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  table \"orders_2026_02\" contains column \"note\" not found in parent \"orders\"\nDETAIL:  The new partition may contain only the columns present in parent.",
+    "code": "42804",
+    "from": "ATExecAttachPartition, tablecmds.c"
+   },
+   {
+    "out": " column_name | in_parent | required | in_table | required_too \n-------------+-----------+----------+----------+--------------\n id          | bigint    | t        | integer  | f\n note        |           |          | text     | f\n total       | numeric   | f        |          | \n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  child table \"orders_2026_02\" has different type for column \"id\"",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  column \"id\" in child table must be marked NOT NULL",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  child table is missing column \"total\"",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nALTER TABLE"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  table \"orders_2026_02\" contains column \"note\" not found in parent \"orders\"\nDETAIL:  The new partition may contain only the columns present in parent.",
+    "code": "42804",
+    "from": "ATExecAttachPartition, tablecmds.c"
+   },
+   {
+    "out": " column_name | in_parent | required | in_table | required_too \n-------------+-----------+----------+----------+--------------\n id          | bigint    | t        | integer  | f\n note        |           |          | text     | f\n total       | numeric   | f        |          | \n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  child table \"orders_2026_02\" has different type for column \"id\"",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  column \"id\" in child table \"orders_2026_02\" must be marked NOT NULL",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  child table is missing column \"total\"",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nALTER TABLE"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  table \"orders_2026_02\" contains column \"note\" not found in parent \"orders\"\nDETAIL:  The new partition may contain only the columns present in parent.",
+    "code": "42804",
+    "from": "ATExecAttachPartition, tablecmds.c"
+   },
+   {
+    "out": " column_name | in_parent | required | in_table | required_too \n-------------+-----------+----------+----------+--------------\n id          | bigint    | t        | integer  | f\n note        |           |          | text     | f\n total       | numeric   | f        |          | \n(3 rows)"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  child table \"orders_2026_02\" has different type for column \"id\"",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  column \"id\" in child table \"orders_2026_02\" must be marked NOT NULL",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nERROR:  child table is missing column \"total\"",
+    "code": "42804",
+    "from": "MergeAttributesIntoExisting, tablecmds.c"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE"
+   },
+   {
+    "out": "CREATE TABLE\nALTER TABLE"
+   }
+  ]
+ }
+}

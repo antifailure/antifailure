@@ -1,0 +1,40 @@
+{
+ "hash": "62af748bca5abe8b",
+ "ran": "2027-01-01",
+ "names": {
+  "22023": "invalid_parameter_value"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "ERROR:  new collation (C) is incompatible with the collation of the template database (en_US.utf8)\nHINT:  Use the same collation as in the template database, or use template0 as template.",
+    "code": "22023",
+    "from": "createdb, dbcommands.c"
+   },
+   {
+    "out": "CREATE DATABASE\n  datname  | datcollate \n-----------+------------\n shop      | C\n template1 | en_US.utf8\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  new encoding (LATIN1) is incompatible with the encoding of the template database (UTF8)\nHINT:  Use the same encoding as in the template database, or use template0 as template.",
+    "code": "22023",
+    "from": "createdb, dbcommands.c"
+   },
+   {
+    "out": "CREATE DATABASE"
+   },
+   {
+    "out": "       with_c       |     with_en_us     \n--------------------+--------------------\n Zebra apple banana | apple banana Zebra\n(1 row)"
+   },
+   {
+    "out": "DROP DATABASE\nDROP DATABASE"
+   }
+  ]
+ }
+}

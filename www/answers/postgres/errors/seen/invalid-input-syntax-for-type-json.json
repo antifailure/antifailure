@@ -1,0 +1,146 @@
+{
+ "hash": "b99ebb2b87f40a8a",
+ "ran": "2027-01-01",
+ "names": {
+  "22P02": "invalid_text_representation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (1, '{''name'': ''Ada''}');\n                                      ^\nDETAIL:  Token \"'\" is invalid.\nCONTEXT:  JSON data, line 1: {'...",
+    "code": "22P02",
+    "from": "json_ereport_error, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (1, 'hello');\n                                      ^\nDETAIL:  Token \"hello\" is invalid.\nCONTEXT:  JSON data, line 1: hello",
+    "code": "22P02",
+    "from": "json_ereport_error, jsonfuncs.c"
+   },
+   {
+    "out": "INSERT 0 2\n id | payload \n----+---------\n  1 | \"hello\"\n  2 | \"hello\"\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (3, '');\n                                      ^\nDETAIL:  The input string ended unexpectedly.\nCONTEXT:  JSON data, line 1:",
+    "code": "22P02",
+    "from": "json_ereport_error, jsonfuncs.c"
+   },
+   {
+    "out": "               jsonb_build_object                \n-------------------------------------------------\n {\"age\": 85, \"name\": \"Grace \\\"Amazing\\\" Hopper\"}\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (1, '{''name'': ''Ada''}');\n                                      ^\nDETAIL:  Token \"'\" is invalid.\nCONTEXT:  JSON data, line 1: {'...",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (1, 'hello');\n                                      ^\nDETAIL:  Token \"hello\" is invalid.\nCONTEXT:  JSON data, line 1: hello",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "INSERT 0 2\n id | payload \n----+---------\n  1 | \"hello\"\n  2 | \"hello\"\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (3, '');\n                                      ^\nDETAIL:  The input string ended unexpectedly.\nCONTEXT:  JSON data, line 1:",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "               jsonb_build_object                \n-------------------------------------------------\n {\"age\": 85, \"name\": \"Grace \\\"Amazing\\\" Hopper\"}\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (1, '{''name'': ''Ada''}');\n                                      ^\nDETAIL:  Token \"'\" is invalid.\nCONTEXT:  JSON data, line 1: {'...",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (1, 'hello');\n                                      ^\nDETAIL:  Token \"hello\" is invalid.\nCONTEXT:  JSON data, line 1: hello",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "INSERT 0 2\n id | payload \n----+---------\n  1 | \"hello\"\n  2 | \"hello\"\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (3, '');\n                                      ^\nDETAIL:  The input string ended unexpectedly.\nCONTEXT:  JSON data, line 1:",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "               jsonb_build_object                \n-------------------------------------------------\n {\"age\": 85, \"name\": \"Grace \\\"Amazing\\\" Hopper\"}\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (1, '{''name'': ''Ada''}');\n                                      ^\nDETAIL:  Token \"'\" is invalid.\nCONTEXT:  JSON data, line 1: {'...",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (1, 'hello');\n                                      ^\nDETAIL:  Token \"hello\" is invalid.\nCONTEXT:  JSON data, line 1: hello",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "INSERT 0 2\n id | payload \n----+---------\n  1 | \"hello\"\n  2 | \"hello\"\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (3, '');\n                                      ^\nDETAIL:  The input string ended unexpectedly.\nCONTEXT:  JSON data, line 1:",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "               jsonb_build_object                \n-------------------------------------------------\n {\"age\": 85, \"name\": \"Grace \\\"Amazing\\\" Hopper\"}\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (1, '{''name'': ''Ada''}');\n                                      ^\nDETAIL:  Token \"'\" is invalid.\nCONTEXT:  JSON data, line 1: {'...",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (1, 'hello');\n                                      ^\nDETAIL:  Token \"hello\" is invalid.\nCONTEXT:  JSON data, line 1: hello",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "INSERT 0 2\n id | payload \n----+---------\n  1 | \"hello\"\n  2 | \"hello\"\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type json\nLINE 1: INSERT INTO events VALUES (3, '');\n                                      ^\nDETAIL:  The input string ended unexpectedly.\nCONTEXT:  JSON data, line 1:",
+    "code": "22P02",
+    "from": "json_errsave_error, jsonfuncs.c"
+   },
+   {
+    "out": "               jsonb_build_object                \n-------------------------------------------------\n {\"age\": 85, \"name\": \"Grace \\\"Amazing\\\" Hopper\"}\n(1 row)"
+   }
+  ]
+ }
+}

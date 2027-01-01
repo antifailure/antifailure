@@ -34,6 +34,7 @@
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "marked": "18.4.5",
     "tailwindcss": "^4.3.5",
     "tailwindcss-safe-area": "^0.8.0",
     "typescript": "^5.9.2"

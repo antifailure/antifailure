@@ -1,0 +1,161 @@
+{
+ "hash": "3d93079033aebac9",
+ "ran": "2027-01-01",
+ "names": {
+  "42P13": "invalid_function_definition"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return integer\nDETAIL:  Function's final statement must be SELECT or INSERT/UPDATE/DELETE RETURNING.\nCONTEXT:  SQL function \"add_user\"",
+    "code": "42P13",
+    "from": "check_sql_fn_retval_ext, functions.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n add_user \n----------\n        1\n(1 row)"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return integer\nDETAIL:  Actual return type is text.\nCONTEXT:  SQL function \"first_name\"",
+    "code": "42P13",
+    "from": "check_sql_fn_retval_ext, functions.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n price \n-------\n     3\n(1 row)"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return record\nDETAIL:  Final statement returns too few columns.\nCONTEXT:  SQL function \"all_users\"",
+    "code": "42P13",
+    "from": "check_sql_fn_retval_ext, functions.c"
+   },
+   {
+    "out": "SET\nCREATE FUNCTION"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return integer\nDETAIL:  Function's final statement must be SELECT or INSERT/UPDATE/DELETE RETURNING.\nCONTEXT:  SQL function \"add_user\"",
+    "code": "42P13",
+    "from": "check_sql_fn_retval_ext, functions.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n add_user \n----------\n        1\n(1 row)"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return integer\nDETAIL:  Actual return type is text.\nCONTEXT:  SQL function \"first_name\"",
+    "code": "42P13",
+    "from": "check_sql_fn_retval_ext, functions.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n price \n-------\n     3\n(1 row)"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return record\nDETAIL:  Final statement returns too few columns.\nCONTEXT:  SQL function \"all_users\"",
+    "code": "42P13",
+    "from": "check_sql_fn_retval_ext, functions.c"
+   },
+   {
+    "out": "SET\nCREATE FUNCTION"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return integer\nDETAIL:  Function's final statement must be SELECT or INSERT/UPDATE/DELETE/MERGE RETURNING.\nCONTEXT:  SQL function \"add_user\"",
+    "code": "42P13",
+    "from": "check_sql_fn_retval, functions.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n add_user \n----------\n        1\n(1 row)"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return integer\nDETAIL:  Actual return type is text.\nCONTEXT:  SQL function \"first_name\"",
+    "code": "42P13",
+    "from": "check_sql_fn_retval, functions.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n price \n-------\n     3\n(1 row)"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return record\nDETAIL:  Final statement returns too few columns.\nCONTEXT:  SQL function \"all_users\"",
+    "code": "42P13",
+    "from": "check_sql_fn_retval, functions.c"
+   },
+   {
+    "out": "SET\nCREATE FUNCTION"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return integer\nDETAIL:  Function's final statement must be SELECT or INSERT/UPDATE/DELETE/MERGE RETURNING.\nCONTEXT:  SQL function \"add_user\"",
+    "code": "42P13",
+    "from": "check_sql_stmt_retval, functions.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n add_user \n----------\n        1\n(1 row)"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return integer\nDETAIL:  Actual return type is text.\nCONTEXT:  SQL function \"first_name\"",
+    "code": "42P13",
+    "from": "check_sql_stmt_retval, functions.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n price \n-------\n     3\n(1 row)"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return record\nDETAIL:  Final statement returns too few columns.\nCONTEXT:  SQL function \"all_users\"",
+    "code": "42P13",
+    "from": "check_sql_stmt_retval, functions.c"
+   },
+   {
+    "out": "SET\nCREATE FUNCTION"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return integer\nDETAIL:  Function's final statement must be SELECT or INSERT/UPDATE/DELETE/MERGE RETURNING.\nCONTEXT:  SQL function \"add_user\"",
+    "code": "42P13",
+    "from": "check_sql_stmt_retval, functions.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n add_user \n----------\n        1\n(1 row)"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return integer\nDETAIL:  Actual return type is text.\nCONTEXT:  SQL function \"first_name\"",
+    "code": "42P13",
+    "from": "check_sql_stmt_retval, functions.c"
+   },
+   {
+    "out": "CREATE FUNCTION\n price \n-------\n     3\n(1 row)"
+   },
+   {
+    "out": "ERROR:  return type mismatch in function declared to return record\nDETAIL:  Final statement returns too few columns.\nCONTEXT:  SQL function \"all_users\"",
+    "code": "42P13",
+    "from": "check_sql_stmt_retval, functions.c"
+   },
+   {
+    "out": "SET\nCREATE FUNCTION"
+   }
+  ]
+ }
+}

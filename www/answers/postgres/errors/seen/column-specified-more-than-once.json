@@ -1,0 +1,45 @@
+{
+ "hash": "b5739d308f14fb69",
+ "ran": "2027-01-01",
+ "names": {
+  "42701": "duplicate_column"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 1\nINSERT 0 1"
+   },
+   {
+    "out": " id | customer_id | total | id | name \n----+-------------+-------+----+------\n 10 |           1 |    40 |  1 | Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  column \"id\" specified more than once",
+    "code": "42701",
+    "from": "MergeAttributes, tablecmds.c"
+   },
+   {
+    "out": "CREATE VIEW\n id | customer_id | total | customer_name \n----+-------------+-------+---------------\n 10 |           1 |    40 | Ada\n(1 row)"
+   },
+   {
+    "out": "ERROR:  column \"name\" specified more than once\nLINE 1: INSERT INTO customers (id, name, name) VALUES (2, 'Grace', '...\n                                         ^",
+    "code": "42701",
+    "from": "checkInsertTargets, parse_target.c"
+   },
+   {
+    "out": "ERROR:  column \"email\" specified more than once",
+    "code": "42701",
+    "from": "MergeAttributes, tablecmds.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   }
+  ]
+ }
+}

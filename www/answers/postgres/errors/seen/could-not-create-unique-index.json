@@ -1,0 +1,126 @@
+{
+ "hash": "bb599d6f36c648f9",
+ "ran": "2027-01-01",
+ "names": {
+  "23505": "unique_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  could not create unique index \"users_email_key\"\nDETAIL:  Key (email)=(ada@example.com) is duplicated.",
+    "code": "23505",
+    "from": "comparetup_index_btree, tuplesort.c"
+   },
+   {
+    "out": "      email      | count |  ids  \n-----------------+-------+-------\n ada@example.com |     2 | {3,1}\n(1 row)"
+   },
+   {
+    "out": "DELETE 1"
+   },
+   {
+    "out": "ALTER TABLE\n id |       email       \n----+-------------------\n  2 | grace@example.com\n  3 | ada@example.com\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  could not create unique index \"users_email_key\"\nDETAIL:  Key (email)=(ada@example.com) is duplicated.",
+    "code": "23505",
+    "from": "comparetup_index_btree, tuplesortvariants.c"
+   },
+   {
+    "out": "      email      | count |  ids  \n-----------------+-------+-------\n ada@example.com |     2 | {3,1}\n(1 row)"
+   },
+   {
+    "out": "DELETE 1"
+   },
+   {
+    "out": "ALTER TABLE\n id |       email       \n----+-------------------\n  2 | grace@example.com\n  3 | ada@example.com\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  could not create unique index \"users_email_key\"\nDETAIL:  Key (email)=(ada@example.com) is duplicated.",
+    "code": "23505",
+    "from": "comparetup_index_btree_tiebreak, tuplesortvariants.c"
+   },
+   {
+    "out": "      email      | count |  ids  \n-----------------+-------+-------\n ada@example.com |     2 | {3,1}\n(1 row)"
+   },
+   {
+    "out": "DELETE 1"
+   },
+   {
+    "out": "ALTER TABLE\n id |       email       \n----+-------------------\n  2 | grace@example.com\n  3 | ada@example.com\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  could not create unique index \"users_email_key\"\nDETAIL:  Key (email)=(ada@example.com) is duplicated.",
+    "code": "23505",
+    "from": "comparetup_index_btree_tiebreak, tuplesortvariants.c"
+   },
+   {
+    "out": "      email      | count |  ids  \n-----------------+-------+-------\n ada@example.com |     2 | {3,1}\n(1 row)"
+   },
+   {
+    "out": "DELETE 1"
+   },
+   {
+    "out": "ALTER TABLE\n id |       email       \n----+-------------------\n  2 | grace@example.com\n  3 | ada@example.com\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  could not create unique index \"users_email_key\"\nDETAIL:  Key (email)=(ada@example.com) is duplicated.",
+    "code": "23505",
+    "from": "comparetup_index_btree_tiebreak, tuplesortvariants.c"
+   },
+   {
+    "out": "      email      | count |  ids  \n-----------------+-------+-------\n ada@example.com |     2 | {3,1}\n(1 row)"
+   },
+   {
+    "out": "DELETE 1"
+   },
+   {
+    "out": "ALTER TABLE\n id |       email       \n----+-------------------\n  2 | grace@example.com\n  3 | ada@example.com\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX"
+   }
+  ]
+ }
+}

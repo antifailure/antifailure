@@ -1,0 +1,126 @@
+{
+ "hash": "e4bc8c6025813a41",
+ "ran": "2027-01-01",
+ "names": {
+  "53400": "configuration_limit_exceeded"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 100000\nANALYZE\nSET"
+   },
+   {
+    "out": "SET\nERROR:  temporary file size exceeds temp_file_limit (2048kB)",
+    "code": "53400",
+    "from": "FileWrite, fd.c"
+   },
+   {
+    "out": "  id   |               body               \n-------+----------------------------------\n  5329 | 00003e3b9e5336685200ae85d21b4f5e\n 79042 | 000053b1e684c9e7ea73727b2238ce18\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX\n count  \n--------\n 100000\n(1 row)"
+   },
+   {
+    "out": "DROP INDEX\nBEGIN\nSET\n count  \n--------\n 100000\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "CREATE ROLE\nALTER ROLE\n  rolname  |       rolconfig        \n-----------+------------------------\n reporting | {temp_file_limit=20GB}\n(1 row)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 100000\nANALYZE\nSET"
+   },
+   {
+    "out": "SET\nERROR:  temporary file size exceeds temp_file_limit (2048kB)",
+    "code": "53400",
+    "from": "FileWrite, fd.c"
+   },
+   {
+    "out": "  id   |               body               \n-------+----------------------------------\n  5329 | 00003e3b9e5336685200ae85d21b4f5e\n 79042 | 000053b1e684c9e7ea73727b2238ce18\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX\n count  \n--------\n 100000\n(1 row)"
+   },
+   {
+    "out": "DROP INDEX\nBEGIN\nSET\n count  \n--------\n 100000\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "CREATE ROLE\nALTER ROLE\n  rolname  |       rolconfig        \n-----------+------------------------\n reporting | {temp_file_limit=20GB}\n(1 row)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 100000\nANALYZE\nSET"
+   },
+   {
+    "out": "SET\nERROR:  temporary file size exceeds temp_file_limit (2048kB)",
+    "code": "53400",
+    "from": "FileWriteV, fd.c"
+   },
+   {
+    "out": "  id   |               body               \n-------+----------------------------------\n  5329 | 00003e3b9e5336685200ae85d21b4f5e\n 79042 | 000053b1e684c9e7ea73727b2238ce18\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX\n count  \n--------\n 100000\n(1 row)"
+   },
+   {
+    "out": "DROP INDEX\nBEGIN\nSET\n count  \n--------\n 100000\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "CREATE ROLE\nALTER ROLE\n  rolname  |       rolconfig        \n-----------+------------------------\n reporting | {temp_file_limit=20GB}\n(1 row)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 100000\nANALYZE\nSET"
+   },
+   {
+    "out": "SET\nERROR:  temporary file size exceeds \"temp_file_limit\" (2048kB)",
+    "code": "53400",
+    "from": "FileWriteV, fd.c"
+   },
+   {
+    "out": "  id   |               body               \n-------+----------------------------------\n  5329 | 00003e3b9e5336685200ae85d21b4f5e\n 79042 | 000053b1e684c9e7ea73727b2238ce18\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX\n count  \n--------\n 100000\n(1 row)"
+   },
+   {
+    "out": "DROP INDEX\nBEGIN\nSET\n count  \n--------\n 100000\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "CREATE ROLE\nALTER ROLE\n  rolname  |       rolconfig        \n-----------+------------------------\n reporting | {temp_file_limit=20GB}\n(1 row)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 100000\nANALYZE\nSET"
+   },
+   {
+    "out": "SET\nERROR:  temporary file size exceeds \"temp_file_limit\" (2048kB)",
+    "code": "53400",
+    "from": "FileWriteV, fd.c"
+   },
+   {
+    "out": "  id   |               body               \n-------+----------------------------------\n  5329 | 00003e3b9e5336685200ae85d21b4f5e\n 79042 | 000053b1e684c9e7ea73727b2238ce18\n(2 rows)"
+   },
+   {
+    "out": "CREATE INDEX\n count  \n--------\n 100000\n(1 row)"
+   },
+   {
+    "out": "DROP INDEX\nBEGIN\nSET\n count  \n--------\n 100000\n(1 row)\n\nCOMMIT"
+   },
+   {
+    "out": "CREATE ROLE\nALTER ROLE\n  rolname  |       rolconfig        \n-----------+------------------------\n reporting | {temp_file_limit=20GB}\n(1 row)"
+   }
+  ]
+ }
+}

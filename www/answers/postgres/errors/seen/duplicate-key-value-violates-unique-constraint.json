@@ -1,0 +1,43 @@
+{
+ "hash": "a5547d39cc6bce7e",
+ "ran": "2027-01-01",
+ "names": {
+  "23505": "unique_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  duplicate key value violates unique constraint \"users_pkey\"\nDETAIL:  Key (id)=(1) already exists.",
+    "code": "23505",
+    "from": "_bt_check_unique, nbtinsert.c"
+   },
+   {
+    "out": " highest_id | last_value \n------------+------------\n          2 |          1\n(1 row)"
+   },
+   {
+    "out": " setval \n--------\n      2\n(1 row)\n\n id \n----\n  3\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  duplicate key value violates unique constraint \"users_email_key\"\nDETAIL:  Key (email)=(ada@example.com) already exists.",
+    "code": "23505",
+    "from": "_bt_check_unique, nbtinsert.c"
+   },
+   {
+    "out": "INSERT 0 0"
+   },
+   {
+    "out": " id \n----\n  1\n(1 row)\n\nINSERT 0 1"
+   }
+  ]
+ }
+}

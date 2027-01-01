@@ -1,0 +1,40 @@
+{
+ "hash": "3a9fce66b3ca318a",
+ "ran": "2027-01-01",
+ "names": {
+  "42704": "undefined_object"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE FUNCTION\nCREATE TRIGGER\nCREATE POLICY"
+   },
+   {
+    "out": "ERROR:  trigger \"set_updated_at\" for table \"invoices\" does not exist",
+    "code": "42704",
+    "from": "get_trigger_oid, trigger.c"
+   },
+   {
+    "out": "ERROR:  policy \"only_mine\" for table \"invoices\" does not exist",
+    "code": "42704",
+    "from": "get_relation_policy_oid, policy.c"
+   },
+   {
+    "out": " table_name |     tgname     \n------------+----------------\n orders     | set_updated_at\n(1 row)\n\n schemaname | tablename | policyname \n------------+-----------+------------\n public     | orders    | only_mine\n(1 row)"
+   },
+   {
+    "out": "DROP TRIGGER\nDROP POLICY"
+   },
+   {
+    "out": "CREATE TRIGGER\nCREATE TABLE\n triggers_on_the_copy \n----------------------\n                    0\n(1 row)"
+   }
+  ]
+ }
+}

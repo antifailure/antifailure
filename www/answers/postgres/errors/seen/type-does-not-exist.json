@@ -1,0 +1,54 @@
+{
+ "hash": "861935872ad1fab9",
+ "ran": "2027-01-01",
+ "names": {
+  "42704": "undefined_object"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "ERROR:  type \"datetime\" does not exist\nLINE 1: ...E TABLE orders (id integer PRIMARY KEY, placed_at datetime);\n                                                             ^",
+    "code": "42704",
+    "from": "typenameType, parse_type.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "DO"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  type \"citext\" does not exist\nLINE 1: CREATE TABLE users (id integer PRIMARY KEY, email citext);\n                                                          ^",
+    "code": "42704",
+    "from": "typenameType, parse_type.c"
+   },
+   {
+    "out": "CREATE EXTENSION\nCREATE TABLE"
+   },
+   {
+    "out": " typname | schema \n---------+--------\n citext  | public\n(1 row)"
+   },
+   {
+    "out": "CREATE TYPE"
+   },
+   {
+    "out": "ERROR:  type \"orderstatus\" does not exist\nLINE 1: ALTER TABLE orders ADD COLUMN status OrderStatus;\n                                             ^",
+    "code": "42704",
+    "from": "typenameType, parse_type.c"
+   },
+   {
+    "out": "ALTER TABLE"
+   }
+  ]
+ }
+}

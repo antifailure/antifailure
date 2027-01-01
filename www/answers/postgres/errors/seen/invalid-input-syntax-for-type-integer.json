@@ -1,0 +1,229 @@
+{
+ "hash": "10a0eca1bd046ccc",
+ "ran": "2027-01-01",
+ "names": {
+  "22P02": "invalid_text_representation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"\"\nLINE 1: INSERT INTO products VALUES (1, '');\n                                        ^",
+    "code": "22P02",
+    "from": "pg_strtoint32, numutils.c"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"12.0\"\nLINE 1: SELECT '12.0'::integer;\n               ^",
+    "code": "22P02",
+    "from": "pg_strtoint32, numutils.c"
+   },
+   {
+    "out": " whole | rounded \n-------+---------\n    12 |      13\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type numeric: \"1,250.00\"\nLINE 1: SELECT '1,250.00'::numeric;\n               ^",
+    "code": "22P02",
+    "from": "numeric_in, numeric.c"
+   },
+   {
+    "out": " replace \n---------\n 1250.00\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"n/a\"",
+    "code": "22P02",
+    "from": "pg_strtoint32, numutils.c"
+   },
+   {
+    "out": " line | amount \n------+--------\n    2 | n/a\n    4 | \n(2 rows)"
+   },
+   null
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"\"\nLINE 1: INSERT INTO products VALUES (1, '');\n                                        ^",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"12.0\"\nLINE 1: SELECT '12.0'::integer;\n               ^",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " whole | rounded \n-------+---------\n    12 |      13\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type numeric: \"1,250.00\"\nLINE 1: SELECT '1,250.00'::numeric;\n               ^",
+    "code": "22P02",
+    "from": "numeric_in, numeric.c"
+   },
+   {
+    "out": " replace \n---------\n 1250.00\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"n/a\"",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " line | amount \n------+--------\n    2 | n/a\n    4 | \n(2 rows)"
+   },
+   {
+    "out": " line | amount \n------+--------\n    2 | n/a\n    4 | \n(2 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"\"\nLINE 1: INSERT INTO products VALUES (1, '');\n                                        ^",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"12.0\"\nLINE 1: SELECT '12.0'::integer;\n               ^",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " whole | rounded \n-------+---------\n    12 |      13\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type numeric: \"1,250.00\"\nLINE 1: SELECT '1,250.00'::numeric;\n               ^",
+    "code": "22P02",
+    "from": "numeric_in, numeric.c"
+   },
+   {
+    "out": " replace \n---------\n 1250.00\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"n/a\"",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " line | amount \n------+--------\n    2 | n/a\n    4 | \n(2 rows)"
+   },
+   {
+    "out": " line | amount \n------+--------\n    2 | n/a\n    4 | \n(2 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"\"\nLINE 1: INSERT INTO products VALUES (1, '');\n                                        ^",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"12.0\"\nLINE 1: SELECT '12.0'::integer;\n               ^",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " whole | rounded \n-------+---------\n    12 |      13\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type numeric: \"1,250.00\"\nLINE 1: SELECT '1,250.00'::numeric;\n               ^",
+    "code": "22P02",
+    "from": "numeric_in, numeric.c"
+   },
+   {
+    "out": " replace \n---------\n 1250.00\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"n/a\"",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " line | amount \n------+--------\n    2 | n/a\n    4 | \n(2 rows)"
+   },
+   {
+    "out": " line | amount \n------+--------\n    2 | n/a\n    4 | \n(2 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"\"\nLINE 1: INSERT INTO products VALUES (1, '');\n                                        ^",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"12.0\"\nLINE 1: SELECT '12.0'::integer;\n               ^",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " whole | rounded \n-------+---------\n    12 |      13\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type numeric: \"1,250.00\"\nLINE 1: SELECT '1,250.00'::numeric;\n               ^",
+    "code": "22P02",
+    "from": "numeric_in, numeric.c"
+   },
+   {
+    "out": " replace \n---------\n 1250.00\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type integer: \"n/a\"",
+    "code": "22P02",
+    "from": "pg_strtoint32_safe, numutils.c"
+   },
+   {
+    "out": " line | amount \n------+--------\n    2 | n/a\n    4 | \n(2 rows)"
+   },
+   {
+    "out": " line | amount \n------+--------\n    2 | n/a\n    4 | \n(2 rows)"
+   }
+  ]
+ }
+}

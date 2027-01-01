@@ -1443,6 +1443,17 @@ jobs:
         run: npm run check:seo
         working-directory: www
 
+      - name: The pages under /answers say what the servers said
+        # www/answers has a page for each error message and schema change, and
+        # every one shows output that a script recorded on real servers. This
+        # needs no server: it refuses a page whose SQL changed after the run,
+        # whose fix failed, which is nearly the same as another one, or which
+        # gives no answer in its first lines. It then writes the pages from the
+        # site built above and plants mistakes in them, to see that the check in
+        # tools/site/assemble.sh finds each one. Neither can tell whether an
+        # explanation is right. People have to read those.
+        run: node --test www/answers/*.test.mjs www/answers/postgres/*.test.mjs
+
       - name: The site beacon's own unit tests
         # The beacon decides what is measured, how long a session lasts, when a
         # failed request is retried and who is a crawler, and until these tests

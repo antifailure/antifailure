@@ -1,0 +1,35 @@
+{
+ "hash": "c76a8492ececf850",
+ "ran": "2027-01-01",
+ "names": {
+  "23514": "check_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 3"
+   },
+   {
+    "out": "ERROR:  partition constraint of relation \"orders_2026_01\" is violated by some row",
+    "code": "23514",
+    "from": "ATRewriteTable, tablecmds.c"
+   },
+   {
+    "out": " id | placed_on  \n----+------------\n  2 | 2026-02-01\n  3 | \n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1\nUPDATE 1"
+   },
+   {
+    "out": "ALTER TABLE\nALTER TABLE\nALTER TABLE\nALTER TABLE"
+   }
+  ]
+ }
+}

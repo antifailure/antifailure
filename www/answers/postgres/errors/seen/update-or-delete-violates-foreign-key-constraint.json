@@ -1,0 +1,137 @@
+{
+ "hash": "deef5a7b7f425f9c",
+ "ran": "2027-01-01",
+ "names": {
+  "23001": "restrict_violation",
+  "23503": "foreign_key_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  update or delete on table \"users\" violates foreign key constraint \"orders_user_id_fkey\" on table \"orders\"\nDETAIL:  Key (id)=(1) is still referenced from table \"orders\".",
+    "code": "23503",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   },
+   {
+    "out": " from_table |       conname       |                    rule                    \n------------+---------------------+--------------------------------------------\n orders     | orders_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id)\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\nDELETE 1\n id | user_id \n----+---------\n 10 |        \n 11 |        \n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  update or delete on table \"users\" violates foreign key constraint \"invoices_user_id_fkey\" on table \"invoices\"\nDETAIL:  Key (id)=(2) is still referenced from table \"invoices\".",
+    "code": "23503",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  update or delete on table \"users\" violates foreign key constraint \"orders_user_id_fkey\" on table \"orders\"\nDETAIL:  Key (id)=(1) is still referenced from table \"orders\".",
+    "code": "23503",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   },
+   {
+    "out": " from_table |       conname       |                    rule                    \n------------+---------------------+--------------------------------------------\n orders     | orders_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id)\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\nDELETE 1\n id | user_id \n----+---------\n 10 |        \n 11 |        \n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  update or delete on table \"users\" violates foreign key constraint \"invoices_user_id_fkey\" on table \"invoices\"\nDETAIL:  Key (id)=(2) is still referenced from table \"invoices\".",
+    "code": "23503",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  update or delete on table \"users\" violates foreign key constraint \"orders_user_id_fkey\" on table \"orders\"\nDETAIL:  Key (id)=(1) is still referenced from table \"orders\".",
+    "code": "23503",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   },
+   {
+    "out": " from_table |       conname       |                    rule                    \n------------+---------------------+--------------------------------------------\n orders     | orders_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id)\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\nDELETE 1\n id | user_id \n----+---------\n 10 |        \n 11 |        \n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  update or delete on table \"users\" violates foreign key constraint \"invoices_user_id_fkey\" on table \"invoices\"\nDETAIL:  Key (id)=(2) is still referenced from table \"invoices\".",
+    "code": "23503",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  update or delete on table \"users\" violates foreign key constraint \"orders_user_id_fkey\" on table \"orders\"\nDETAIL:  Key (id)=(1) is still referenced from table \"orders\".",
+    "code": "23503",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   },
+   {
+    "out": " from_table |       conname       |                    rule                    \n------------+---------------------+--------------------------------------------\n orders     | orders_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id)\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\nDELETE 1\n id | user_id \n----+---------\n 10 |        \n 11 |        \n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  update or delete on table \"users\" violates RESTRICT setting of foreign key constraint \"invoices_user_id_fkey\" on table \"invoices\"\nDETAIL:  Key (id)=(2) is referenced from table \"invoices\".",
+    "code": "23001",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nINSERT 0 2\nINSERT 0 2"
+   },
+   {
+    "out": "ERROR:  update or delete on table \"users\" violates foreign key constraint \"orders_user_id_fkey\" on table \"orders\"\nDETAIL:  Key (id)=(1) is still referenced from table \"orders\".",
+    "code": "23503",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   },
+   {
+    "out": " from_table |       conname       |                    rule                    \n------------+---------------------+--------------------------------------------\n orders     | orders_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id)\n(1 row)"
+   },
+   {
+    "out": "ALTER TABLE\nDELETE 1\n id | user_id \n----+---------\n 10 |        \n 11 |        \n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  update or delete on table \"users\" violates RESTRICT setting of foreign key constraint \"invoices_user_id_fkey\" on table \"invoices\"\nDETAIL:  Key (id)=(2) is referenced from table \"invoices\".",
+    "code": "23001",
+    "from": "ri_ReportViolation, ri_triggers.c"
+   }
+  ]
+ }
+}

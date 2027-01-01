@@ -1,0 +1,160 @@
+{
+ "hash": "a24a126c66cd4db6",
+ "ran": "2027-01-01",
+ "names": {
+  "55P04": "unsafe_new_enum_value_usage"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nALTER TYPE\nERROR:  unsafe use of new value \"refunded\" of enum type order_status\nLINE 1: UPDATE orders SET status = 'refunded' WHERE id = 1;\n                                   ^\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "ALTER TYPE\nUPDATE 1\n id |  status  \n----+----------\n  1 | refunded\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nALTER TYPE\nERROR:  unsafe use of new value \"lost\" of enum type order_status\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   null,
+   {
+    "out": "BEGIN\nCREATE TYPE\nALTER TYPE\nERROR:  unsafe use of new value \"high\" of enum type priority\nLINE 1: ... TABLE tasks (id integer, priority priority DEFAULT 'high');\n                                                               ^\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nALTER TYPE\nERROR:  unsafe use of new value \"refunded\" of enum type order_status\nLINE 1: UPDATE orders SET status = 'refunded' WHERE id = 1;\n                                   ^\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "ALTER TYPE\nUPDATE 1\n id |  status  \n----+----------\n  1 | refunded\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nALTER TYPE\nERROR:  unsafe use of new value \"lost\" of enum type order_status\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   null,
+   {
+    "out": "BEGIN\nCREATE TYPE\nALTER TYPE\nERROR:  unsafe use of new value \"high\" of enum type priority\nLINE 1: ... TABLE tasks (id integer, priority priority DEFAULT 'high');\n                                                               ^\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nALTER TYPE\nERROR:  unsafe use of new value \"refunded\" of enum type order_status\nLINE 1: UPDATE orders SET status = 'refunded' WHERE id = 1;\n                                   ^\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "ALTER TYPE\nUPDATE 1\n id |  status  \n----+----------\n  1 | refunded\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nALTER TYPE\nERROR:  unsafe use of new value \"lost\" of enum type order_status\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "BEGIN\nCREATE TYPE\nALTER TYPE\nCREATE TABLE\nCOMMIT"
+   },
+   null
+  ],
+  "18": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nALTER TYPE\nERROR:  unsafe use of new value \"refunded\" of enum type order_status\nLINE 1: UPDATE orders SET status = 'refunded' WHERE id = 1;\n                                   ^\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "ALTER TYPE\nUPDATE 1\n id |  status  \n----+----------\n  1 | refunded\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nALTER TYPE\nERROR:  unsafe use of new value \"lost\" of enum type order_status\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "BEGIN\nCREATE TYPE\nALTER TYPE\nCREATE TABLE\nCOMMIT"
+   },
+   null
+  ],
+  "19": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "BEGIN\nALTER TYPE\nERROR:  unsafe use of new value \"refunded\" of enum type order_status\nLINE 1: UPDATE orders SET status = 'refunded' WHERE id = 1;\n                                   ^\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "ALTER TYPE\nUPDATE 1\n id |  status  \n----+----------\n  1 | refunded\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nALTER TYPE\nERROR:  unsafe use of new value \"lost\" of enum type order_status\nHINT:  New enum values must be committed before they can be used.",
+    "code": "55P04",
+    "from": "check_safe_enum_use, enum.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "BEGIN\nCREATE TYPE\nALTER TYPE\nCREATE TABLE\nCOMMIT"
+   },
+   null
+  ]
+ }
+}

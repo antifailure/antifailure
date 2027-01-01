@@ -1,0 +1,46 @@
+{
+ "hash": "457ff8ba0cc6d2e9",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "ERROR:  cannot create index on partitioned table \"orders\" concurrently",
+    "code": "0A000",
+    "from": "DefineIndex, indexcmds.c"
+   },
+   {
+    "out": "CREATE INDEX\nCREATE INDEX\nCREATE INDEX"
+   },
+   {
+    "out": "ALTER INDEX\n   index_name    | indisvalid \n-----------------+------------\n orders_customer | f\n(1 row)"
+   },
+   {
+    "out": "ALTER INDEX\n   index_name    | indisvalid \n-----------------+------------\n orders_customer | t\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE\n   tablename    |          indexname          \n----------------+-----------------------------\n orders_2026_01 | orders_2026_01_customer\n orders_2026_02 | orders_2026_02_customer\n orders_2026_03 | orders_2026_03_customer_idx\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  cannot drop partitioned index \"orders_customer\" concurrently",
+    "code": "0A000",
+    "from": "RemoveRelations, tablecmds.c"
+   },
+   {
+    "out": "SET\nDROP INDEX"
+   }
+  ]
+ }
+}

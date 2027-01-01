@@ -1,0 +1,192 @@
+{
+ "hash": "111cf49b4d392200",
+ "ran": "2027-01-01",
+ "names": {
+  "22023": "invalid_parameter_value",
+  "22P02": "invalid_text_representation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "ERROR:  invalid hexadecimal digit: \"x\"",
+    "code": "22023",
+    "from": "get_hex, encode.c"
+   },
+   {
+    "out": "   decode   \n------------\n \\xdeadbeef\n(1 row)"
+   },
+   {
+    "out": "   decode   \n------------\n \\xdeadbeef\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid hexadecimal data: odd number of digits",
+    "code": "22023",
+    "from": "hex_decode, encode.c"
+   },
+   {
+    "out": " decode \n--------\n \\x0f00\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type bytea\nLINE 1: INSERT INTO files VALUES (2, 'C:\\temp');\n                                     ^",
+    "code": "22P02",
+    "from": "byteain, varlena.c"
+   },
+   {
+    "out": "INSERT 0 1\n id |      content       | length \n----+--------------------+--------\n  1 | \\xdeadbeef         |      4\n  3 | \\x6465616462656566 |      8\n(2 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "ERROR:  invalid hexadecimal digit: \"x\"",
+    "code": "22023",
+    "from": "hex_decode_safe, encode.c"
+   },
+   {
+    "out": "   decode   \n------------\n \\xdeadbeef\n(1 row)"
+   },
+   {
+    "out": "   decode   \n------------\n \\xdeadbeef\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid hexadecimal data: odd number of digits",
+    "code": "22023",
+    "from": "hex_decode_safe, encode.c"
+   },
+   {
+    "out": " decode \n--------\n \\x0f00\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type bytea\nLINE 1: INSERT INTO files VALUES (2, 'C:\\temp');\n                                     ^",
+    "code": "22P02",
+    "from": "byteain, varlena.c"
+   },
+   {
+    "out": "INSERT 0 1\n id |      content       | length \n----+--------------------+--------\n  1 | \\xdeadbeef         |      4\n  3 | \\x6465616462656566 |      8\n(2 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "ERROR:  invalid hexadecimal digit: \"x\"",
+    "code": "22023",
+    "from": "hex_decode_safe, encode.c"
+   },
+   {
+    "out": "   decode   \n------------\n \\xdeadbeef\n(1 row)"
+   },
+   {
+    "out": "   decode   \n------------\n \\xdeadbeef\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid hexadecimal data: odd number of digits",
+    "code": "22023",
+    "from": "hex_decode_safe, encode.c"
+   },
+   {
+    "out": " decode \n--------\n \\x0f00\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type bytea\nLINE 1: INSERT INTO files VALUES (2, 'C:\\temp');\n                                     ^",
+    "code": "22P02",
+    "from": "byteain, varlena.c"
+   },
+   {
+    "out": "INSERT 0 1\n id |      content       | length \n----+--------------------+--------\n  1 | \\xdeadbeef         |      4\n  3 | \\x6465616462656566 |      8\n(2 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "ERROR:  invalid hexadecimal digit: \"x\"",
+    "code": "22023",
+    "from": "hex_decode_safe, encode.c"
+   },
+   {
+    "out": "   decode   \n------------\n \\xdeadbeef\n(1 row)"
+   },
+   {
+    "out": "   decode   \n------------\n \\xdeadbeef\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid hexadecimal data: odd number of digits",
+    "code": "22023",
+    "from": "hex_decode_safe, encode.c"
+   },
+   {
+    "out": " decode \n--------\n \\x0f00\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type bytea\nLINE 1: INSERT INTO files VALUES (2, 'C:\\temp');\n                                     ^",
+    "code": "22P02",
+    "from": "byteain, varlena.c"
+   },
+   {
+    "out": "INSERT 0 1\n id |      content       | length \n----+--------------------+--------\n  1 | \\xdeadbeef         |      4\n  3 | \\x6465616462656566 |      8\n(2 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "ERROR:  invalid hexadecimal digit: \"x\"",
+    "code": "22023",
+    "from": "hex_decode_safe_scalar, encode.c"
+   },
+   {
+    "out": "   decode   \n------------\n \\xdeadbeef\n(1 row)"
+   },
+   {
+    "out": "   decode   \n------------\n \\xdeadbeef\n(1 row)"
+   },
+   {
+    "out": "ERROR:  invalid hexadecimal data: odd number of digits",
+    "code": "22023",
+    "from": "hex_decode_safe_scalar, encode.c"
+   },
+   {
+    "out": " decode \n--------\n \\x0f00\n(1 row)"
+   },
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "INSERT 0 1"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type bytea\nLINE 1: INSERT INTO files VALUES (2, 'C:\\temp');\n                                     ^",
+    "code": "22P02",
+    "from": "byteain, bytea.c"
+   },
+   {
+    "out": "INSERT 0 1\n id |      content       | length \n----+--------------------+--------\n  1 | \\xdeadbeef         |      4\n  3 | \\x6465616462656566 |      8\n(2 rows)"
+   }
+  ]
+ }
+}

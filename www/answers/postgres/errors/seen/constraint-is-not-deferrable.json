@@ -1,0 +1,47 @@
+{
+ "hash": "5242438e1863cb3e",
+ "ran": "2027-01-01",
+ "names": {
+  "42809": "wrong_object_type"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE"
+   },
+   {
+    "out": "BEGIN\nERROR:  constraint \"orders_user_id_fkey\" is not deferrable",
+    "code": "42809",
+    "from": "AfterTriggerSetState, trigger.c"
+   },
+   {
+    "out": "ROLLBACK"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "BEGIN\nSET CONSTRAINTS\nINSERT 0 1\nINSERT 0 1\nCOMMIT"
+   },
+   {
+    "out": "BEGIN\nSET CONSTRAINTS\nCOMMIT"
+   },
+   {
+    "out": "       conname       | condeferrable | condeferred \n---------------------+---------------+-------------\n orders_pkey         | f             | f\n orders_user_id_fkey | t             | f\n(2 rows)"
+   },
+   {
+    "out": "CREATE TABLE\nINSERT 0 2"
+   },
+   {
+    "out": "ALTER TABLE\nUPDATE 2\n id | position \n----+----------\n  1 |        2\n  2 |        1\n(2 rows)"
+   }
+  ]
+ }
+}

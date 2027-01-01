@@ -1,0 +1,40 @@
+{
+ "hash": "504fec7301afb8fc",
+ "ran": "2027-01-01",
+ "names": {
+  "42P20": "windowing_error"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 5"
+   },
+   {
+    "out": "ERROR:  window functions are not allowed in WHERE\nLINE 2: WHERE row_number() OVER (PARTITION BY customer ORDER BY tota...\n              ^",
+    "code": "42P20",
+    "from": "transformWindowFuncCall, parse_agg.c"
+   },
+   {
+    "out": " id | customer | total \n----+----------+-------\n  3 | Ada      |    70\n  1 | Ada      |    40\n  4 | Grace    |    90\n  5 | Grace    |    15\n(4 rows)"
+   },
+   {
+    "out": " customer | place \n----------+-------\n Ada      |     2\n Ada      |     3\n Grace    |     2\n(3 rows)"
+   },
+   {
+    "out": "ERROR:  window functions are not allowed in UPDATE\nLINE 1: UPDATE orders SET total = row_number() OVER (ORDER BY id);\n                                  ^",
+    "code": "42P20",
+    "from": "transformWindowFuncCall, parse_agg.c"
+   },
+   {
+    "out": "UPDATE 5\n id | total \n----+-------\n  1 |     1\n  2 |     2\n  3 |     3\n  4 |     4\n  5 |     5\n(5 rows)"
+   }
+  ]
+ }
+}

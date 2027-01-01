@@ -1,0 +1,40 @@
+{
+ "hash": "48a45f1101c4494f",
+ "ran": "2027-01-01",
+ "names": {
+  "23514": "check_violation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nCREATE TABLE\nCREATE TABLE\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  new row for relation \"events_2026_01\" violates partition constraint\nDETAIL:  Failing row contains (2, 2026-02-03).",
+    "code": "23514",
+    "from": "ExecPartitionCheckEmitError, execMain.c"
+   },
+   {
+    "out": "INSERT 0 1\n   stored_in    | id |    day     \n----------------+----+------------\n events_2026_01 |  1 | 2026-01-10\n events_2026_02 |  2 | 2026-02-03\n(2 rows)"
+   },
+   {
+    "out": "ERROR:  new row for relation \"events_2026_01\" violates partition constraint\nDETAIL:  Failing row contains (1, 2026-02-10).",
+    "code": "23514",
+    "from": "ExecPartitionCheckEmitError, execMain.c"
+   },
+   {
+    "out": "UPDATE 1\n   stored_in    | id |    day     \n----------------+----+------------\n events_2026_02 |  1 | 2026-02-10\n events_2026_02 |  2 | 2026-02-03\n(2 rows)"
+   },
+   {
+    "out": "                           pg_get_partition_constraintdef                           \n------------------------------------------------------------------------------------\n ((day IS NOT NULL) AND (day >= '2026-01-01'::date) AND (day < '2026-02-01'::date))\n(1 row)"
+   }
+  ]
+ }
+}

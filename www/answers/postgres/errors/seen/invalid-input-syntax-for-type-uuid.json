@@ -1,0 +1,40 @@
+{
+ "hash": "b5cb5ee6eac84de2",
+ "ran": "2027-01-01",
+ "names": {
+  "22P02": "invalid_text_representation"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 10000\nANALYZE"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type uuid: \"42\"\nLINE 1: SELECT name FROM users WHERE id = '42';\n                                          ^",
+    "code": "22P02",
+    "from": "string_to_uuid, uuid.c"
+   },
+   {
+    "out": "ERROR:  invalid input syntax for type uuid: \"\"\nLINE 1: SELECT name FROM users WHERE id = '';\n                                          ^",
+    "code": "22P02",
+    "from": "string_to_uuid, uuid.c"
+   },
+   {
+    "out": "                              QUERY PLAN                               \n-----------------------------------------------------------------------\n Seq Scan on users\n   Filter: ((id)::text = 'c4ca4238-a0b9-2382-0dcc-509a6f75849b'::text)\n(2 rows)\n\n                            QUERY PLAN                             \n-------------------------------------------------------------------\n Index Scan using users_pkey on users\n   Index Cond: (id = 'c4ca4238-a0b9-2382-0dcc-509a6f75849b'::uuid)\n(2 rows)"
+   },
+   {
+    "out": "                  a                   |                  b                   \n--------------------------------------+--------------------------------------\n c4ca4238-a0b9-2382-0dcc-509a6f75849b | c4ca4238-a0b9-2382-0dcc-509a6f75849b\n(1 row)"
+   },
+   {
+    "out": " name \n------\n(0 rows)"
+   }
+  ]
+ }
+}

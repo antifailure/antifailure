@@ -1,0 +1,48 @@
+{
+ "hash": "d5486a8c660ddff3",
+ "ran": "2027-01-01",
+ "names": {
+  "428C9": "generated_always"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  cannot insert a non-DEFAULT value into column \"id\"\nDETAIL:  Column \"id\" is an identity column defined as GENERATED ALWAYS.\nHINT:  Use OVERRIDING SYSTEM VALUE to override.",
+    "code": "428C9",
+    "from": "rewriteTargetListIU, rewriteHandler.c"
+   },
+   {
+    "out": " id | net | gross \n----+-----+-------\n  1 | 100 |   120\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " id | net | gross \n----+-----+-------\n 50 | 200 |   240\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": " setval \n--------\n     50\n(1 row)\n\n id \n----\n 51\n(1 row)\n\nINSERT 0 1"
+   },
+   {
+    "out": "ERROR:  cannot insert a non-DEFAULT value into column \"gross\"\nDETAIL:  Column \"gross\" is a generated column.",
+    "code": "428C9",
+    "from": "rewriteTargetListIU, rewriteHandler.c"
+   },
+   {
+    "out": "ERROR:  column \"gross\" can only be updated to DEFAULT\nDETAIL:  Column \"gross\" is a generated column.",
+    "code": "428C9",
+    "from": "rewriteTargetListIU, rewriteHandler.c"
+   },
+   {
+    "out": " id | net | gross \n----+-----+-------\n  1 | 110 |   132\n(1 row)\n\nUPDATE 1"
+   }
+  ]
+ }
+}

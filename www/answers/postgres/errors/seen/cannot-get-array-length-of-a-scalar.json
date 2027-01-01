@@ -1,0 +1,40 @@
+{
+ "hash": "121a297ddb1a2f50",
+ "ran": "2027-01-01",
+ "names": {
+  "22023": "invalid_parameter_value"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 4"
+   },
+   {
+    "out": "ERROR:  cannot get array length of a scalar",
+    "code": "22023",
+    "from": "jsonb_array_length, jsonfuncs.c"
+   },
+   {
+    "out": "ERROR:  cannot get array length of a non-array",
+    "code": "22023",
+    "from": "jsonb_array_length, jsonfuncs.c"
+   },
+   {
+    "out": " id | lines \n----+-------\n  1 |     2\n  2 |     0\n  3 |     0\n  4 |     2\n(4 rows)"
+   },
+   {
+    "out": " id \n----\n  1\n(1 row)"
+   },
+   {
+    "out": " cardinality | array_length | jsonb_array_length \n-------------+--------------+--------------------\n           0 |              |                  0\n(1 row)"
+   }
+  ]
+ }
+}

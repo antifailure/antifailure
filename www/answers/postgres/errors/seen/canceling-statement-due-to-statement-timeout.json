@@ -1,0 +1,35 @@
+{
+ "hash": "162eb0bf702e4dc4",
+ "ran": "2027-01-01",
+ "names": {
+  "57014": "query_canceled"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TABLE\nINSERT 0 1000"
+   },
+   {
+    "out": "SET\nERROR:  canceling statement due to statement timeout",
+    "code": "57014",
+    "from": "ProcessInterrupts, postgres.c"
+   },
+   {
+    "out": " setting | unit | source  \n---------+------+---------\n 200     | ms   | session\n(1 row)"
+   },
+   {
+    "out": "BEGIN\nSET\n count \n-------\n  1000\n(1 row)\n\nCOMMIT\n statement_timeout \n-------------------\n 200ms\n(1 row)"
+   },
+   {
+    "out": "      QUERY PLAN       \n-----------------------\n Seq Scan on orders\n   Filter: (total = 5)\n(2 rows)"
+   }
+  ]
+ }
+}

@@ -1,0 +1,46 @@
+{
+ "hash": "ac433ae23002d6ce",
+ "ran": "2027-01-01",
+ "names": {
+  "42710": "duplicate_object"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "all": [
+   {
+    "out": "CREATE TYPE\nCREATE TABLE"
+   },
+   {
+    "out": "DROP TABLE"
+   },
+   {
+    "out": "ERROR:  type \"order_status\" already exists",
+    "code": "42710",
+    "from": "DefineEnum, typecmds.c"
+   },
+   {
+    "out": " enum_range  \n-------------\n {open,paid}\n(1 row)"
+   },
+   {
+    "out": "DROP TYPE\nCREATE TYPE"
+   },
+   {
+    "out": "NOTICE:  order_status is there already\nDO\nNOTICE:  enum label \"refunded\" already exists, skipping\nALTER TYPE"
+   },
+   {
+    "out": "ERROR:  type \"order_status\" already exists\nHINT:  A relation has an associated type of the same name, so you must use a name that doesn't conflict with any existing type.",
+    "code": "42710",
+    "from": "heap_create_with_catalog, heap.c"
+   },
+   {
+    "out": "CREATE TABLE"
+   }
+  ]
+ }
+}

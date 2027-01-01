@@ -1,0 +1,111 @@
+{
+ "hash": "546ab7cd3c45c714",
+ "ran": "2027-01-01",
+ "names": {
+  "0A000": "feature_not_supported"
+ },
+ "servers": {
+  "15": "15.20",
+  "16": "16.16",
+  "17": "17.12",
+  "18": "18.7",
+  "19": "19.0"
+ },
+ "results": {
+  "15": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  CHECK constraints cannot be marked DEFERRABLE",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "BEGIN\nINSERT 0 1\nINSERT 0 1\nCOMMIT\n transfer | account | amount \n----------+---------+--------\n        1 | savings |    -50\n        1 | daily   |     50\n(2 rows)"
+   }
+  ],
+  "16": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  CHECK constraints cannot be marked DEFERRABLE",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "BEGIN\nINSERT 0 1\nINSERT 0 1\nCOMMIT\n transfer | account | amount \n----------+---------+--------\n        1 | savings |    -50\n        1 | daily   |     50\n(2 rows)"
+   }
+  ],
+  "17": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  CHECK constraints cannot be marked DEFERRABLE",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "BEGIN\nINSERT 0 1\nINSERT 0 1\nCOMMIT\n transfer | account | amount \n----------+---------+--------\n        1 | savings |    -50\n        1 | daily   |     50\n(2 rows)"
+   }
+  ],
+  "18": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  CHECK constraints cannot be marked DEFERRABLE\nLINE 1: ...tries ADD CONSTRAINT not_zero CHECK (amount <> 0) DEFERRABLE...\n                                                             ^",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "BEGIN\nINSERT 0 1\nINSERT 0 1\nCOMMIT\n transfer | account | amount \n----------+---------+--------\n        1 | savings |    -50\n        1 | daily   |     50\n(2 rows)"
+   }
+  ],
+  "19": [
+   {
+    "out": "CREATE TABLE"
+   },
+   {
+    "out": "ERROR:  CHECK constraints cannot be marked DEFERRABLE\nLINE 1: ...tries ADD CONSTRAINT not_zero CHECK (amount <> 0) DEFERRABLE...\n                                                             ^",
+    "code": "0A000",
+    "from": "processCASbits, gram.y"
+   },
+   {
+    "out": "ALTER TABLE"
+   },
+   {
+    "out": "CREATE FUNCTION\nCREATE TRIGGER"
+   },
+   {
+    "out": "BEGIN\nINSERT 0 1\nINSERT 0 1\nCOMMIT\n transfer | account | amount \n----------+---------+--------\n        1 | savings |    -50\n        1 | daily   |     50\n(2 rows)"
+   }
+  ]
+ }
+}
