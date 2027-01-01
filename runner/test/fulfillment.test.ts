@@ -69,10 +69,11 @@ test('Chromium presses only the approved button and judges its receipt on replay
   assert.ok(addr && typeof addr !== 'string');
   const goal = { name: 'fulfillment', description: 'Place an order', expect: ['"Order confirmed"'] };
   const baseURL = 'http://127.0.0.1:' + addr.port;
-  async function check(expected?: string[], control = 'Pickup', alternative = 'Delivery') {
+  async function check(expected?: string[], control = 'Pickup', alternative = 'Delivery', approvals?: string) {
     const path = new DecisionPath(expected);
     const results = await withChoiceService({ base_url: baseURL, choiceService: 'local-v1' }, () => run({
       baseURL, artifacts, personas: [], path,
+      ...(approvals && { advice: { approvals, model: undefined } }),
       workflows: [{ ...goal, control, alternativeControls: [alternative] }],
     }));
     assert.equal(results.length, 1);
@@ -81,6 +82,10 @@ test('Chromium presses only the approved button and judges its receipt on replay
     return { verdict: result.outcome.verdict, detail: result.outcome.detail, steps: result.steps,
       choices: result.controlVerdicts, events: path.events, different: path.different };
   }
+  const conflict = await check(undefined, 'Pickup', 'Delivery',
+    JSON.stringify({ fulfillment: [{ name: 'Apply', path: '/apply' }] }));
+  assert.equal(conflict.verdict, 'blocked');
+  assert.equal(readFileSync(orders, 'utf8'), '');
   const failure = await check();
   assert.equal(failure.verdict, 'fail');
   assert.deepEqual(failure.choices, ['pass', 'fail']);

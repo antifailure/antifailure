@@ -873,6 +873,29 @@ async function attemptOnce(
   await page.goto(join(job.baseURL, workflow.startPath ?? '/'));
   observed.visit(page.url());
   record(`Open ${join(job.baseURL, workflow.startPath ?? '/')}`, 'goto');
+  const links = approvedLinks(job.advice?.approvals, workflow);
+  if (job.path && (links || job.path.expectsAdvice)) {
+    const blocked = (): AttemptResult => {
+      job.path!.choose({ kind: 'stuck', reason: 'no-control', why: 'No approved link.' });
+      return { cause: 'runner-failure', detail: 'No unique approved link matched the decision.', taken };
+    };
+    if (!links?.length || workflow.openOnly || workflow.control) return blocked();
+    const opening = await session.snapshot(true);
+    const origin = new URL(job.baseURL).origin;
+    if (!opening.url.startsWith(origin + '/') || opening.url !== join(job.baseURL, workflow.startPath ?? '/')) return blocked();
+    const required = await new DeterministicPlanner(identity).next(workflow, opening, []);
+    if (required.kind === 'stuck' && required.missingControl) return blocked();
+    if (required.openingAction && required.kind !== 'click') return blocked();
+    const link = await job.path.advisedLink(workflow, opening, links, names =>
+      requestLink(workflow, names, job.advice?.model, job.complete, meter),
+      required.openingAction && required.kind === 'click' ? required.control : undefined);
+    if (!link) return blocked();
+    await page.click(anchored(link.name), true, link.path);
+    record('Follow the approved link.', 'click');
+    const result = await session.snapshot();
+    observed.visit(result.url);
+    return finalJudgement(workflow, result, '', taken);
+  }
   // A selected alternative authorizes one button, not form completion,
   // a different control suggested by the planner, or a second click.
   if (approved) {
@@ -912,29 +935,6 @@ async function attemptOnce(
     }
     const reading = await (job.planner?.read?.(workflow, after) ?? reader?.read(workflow.expect, after.text));
     return finalJudgement(workflow, after, choice.why, taken, reading, job.hide);
-  }
-  const links = approvedLinks(job.advice?.approvals, workflow);
-  if (job.path && (links || job.path.expectsAdvice)) {
-    const blocked = (): AttemptResult => {
-      job.path!.choose({ kind: 'stuck', reason: 'no-control', why: 'No approved link.' });
-      return { cause: 'runner-failure', detail: 'No unique approved link matched the decision.', taken };
-    };
-    if (!links?.length || workflow.openOnly || workflow.control) return blocked();
-    const opening = await session.snapshot(true);
-    const origin = new URL(job.baseURL).origin;
-    if (!opening.url.startsWith(origin + '/') || opening.url !== join(job.baseURL, workflow.startPath ?? '/')) return blocked();
-    const required = await new DeterministicPlanner(identity).next(workflow, opening, []);
-    if (required.kind === 'stuck' && required.missingControl) return blocked();
-    if (required.openingAction && required.kind !== 'click') return blocked();
-    const link = await job.path.advisedLink(workflow, opening, links, names =>
-      requestLink(workflow, names, job.advice?.model, job.complete, meter),
-      required.openingAction && required.kind === 'click' ? required.control : undefined);
-    if (!link) return blocked();
-    await page.click(anchored(link.name), true, link.path);
-    record('Follow the approved link.', 'click');
-    const result = await session.snapshot();
-    observed.visit(result.url);
-    return finalJudgement(workflow, result, '', taken);
   }
   // Opening the start page does not ask us to submit a form on it.
   if (workflow.openOnly && workflow.expect.length === 0) {
