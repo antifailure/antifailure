@@ -297,10 +297,12 @@ export class DeterministicPlanner implements Planner {
     const fieldName = pending && fieldInstruction.exec(pending)?.[1];
     if (pending && fieldName && !snapshot.controls.some(name => anchored(pending).test(name))) {
       const fields = snapshot.fields.filter(field => anchored(fieldName).test(field.name) && !field.filled);
-      if (fields.length === 1 && !CHOSEN_TYPES.has(fields[0]!.type)) {
+      if (fields.length === 1) {
         const field = fields[0]!;
         const answer = answerFor(workflow, field.name);
-        const value = answer ?? FIELD_VALUES.find(rule => rule.match.test(field.name))?.pick(this.#identity);
+        const value = field.type.startsWith('select') ? answer
+          : CHOSEN_TYPES.has(field.type) ? undefined
+          : answer ?? FIELD_VALUES.find(rule => rule.match.test(field.name))?.pick(this.#identity);
         if (value !== undefined) {
           return { kind: 'fill', openingAction: true, field: anchored(field.name), value,
             ...(field.formIndex === undefined ? {} : { formIndex: field.formIndex }),

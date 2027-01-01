@@ -716,3 +716,16 @@ test('an expected failure does not excuse another failure with the same prefix',
   assert.equal(newPlatformError(task, page({ text }), page()), false);
   assert.equal(newPlatformError(task, page({ text: text + '\nFailed to load checkout.' }), page()), true);
 });
+
+test('a named dropdown requires an explicit option', async () => {
+  const task = { ...review, description: 'Click Save then enter your country.' };
+  const save = await next(task, page({ controls: ['Save'] }));
+  const form = page({ submitForms: {}, fields: [
+    { name: 'Country', type: 'select-one', required: true, filled: false, formIndex: 1 },
+  ] });
+  assert.equal((await next(task, form, [save])).kind, 'stuck');
+  const choice = await next({ ...task, answers: { Country: 'France' } }, form, [save]);
+  assert.equal(choice.kind, 'fill');
+  assert.equal(choice.value, 'France');
+  assert.equal(choice.formIndex, 1);
+});
