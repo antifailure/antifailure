@@ -40,6 +40,7 @@ cp package-lock.json node_modules/db
 		"overriding lock":         "web/npm-shrinkwrap.json",
 		"escaping link":           "web/package-lock.json",
 		"installed local package": "console/node_modules/db",
+		"overlapping locks":       "web/apps/api/package-lock.json",
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := pullRequest(t)
@@ -47,6 +48,7 @@ cp package-lock.json node_modules/db
 			p.write("console/package.json", local)
 			p.write("deploy/users.mjs", "base")
 			p.write("web/package.json", "{}")
+			p.write("web/apps/api/package.json", "{}")
 			p.write("web/package-lock.json", lock)
 			p.write("sdk/typescript/package.json", "{}")
 			p.write("sdk/typescript/package-lock.json", lock)

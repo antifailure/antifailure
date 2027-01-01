@@ -66,8 +66,8 @@ func (o *Orchestrator) oldPackages(ctx context.Context, from, tree, command, bin
 }
 
 func (o *Orchestrator) npmRoots(ctx context.Context, tree string) (map[string]bool, error) {
-	// Only the install locations come from this checkout. Use the outermost
-	// archived lock so a workspace's nested modules share its install.
+	// Only the install locations come from this checkout. A workspace can
+	// share one archived lock, but overlapping locks are ambiguous.
 	out, err := o.askGit(ctx, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", "--", ".")
 	if err != nil {
 		return nil, err
@@ -85,8 +85,10 @@ func (o *Orchestrator) npmRoots(ctx context.Context, tree string) (map[string]bo
 					return nil, fs.ErrInvalid
 				}
 				if _, err := os.Lstat(filepath.Join(tree, dir, "package-lock.json")); err == nil {
+					if root != "" {
+						return nil, fs.ErrInvalid
+					}
 					root = dir
-					break
 				} else if !os.IsNotExist(err) {
 					return nil, err
 				}
