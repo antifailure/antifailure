@@ -76,6 +76,8 @@ import { sql } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import type { OrgContext } from '../trpc.ts'
 import type { Billing } from './index.ts'
+import { recoverCheckout } from './store.ts'
+import { recomputePlan } from './webhook.ts'
 import { TERMINAL_STATUSES } from './plans.ts'
 import { StripeError, type StripeCheckoutState } from './stripe.ts'
 
@@ -189,7 +191,7 @@ export async function checkoutOnce(
     if (session.status === 'complete') {
       // Somebody paid. The only thing that permits another purchase is the
       // subscription it created being over for good.
-      await refuseUnlessOver(billing, session)
+      await refuseUnlessOver(c, billing, session)
       retire = attempt.attempt_id
       continue
     }
@@ -388,7 +390,7 @@ async function expireOrRefuse(billing: Billing, session: StripeCheckoutState): P
  * subscription Stripe will not talk about, is a refusal: the direction that
  * costs a customer a retry is better than the direction that charges them twice.
  */
-async function refuseUnlessOver(billing: Billing, session: StripeCheckoutState): Promise<void> {
+async function refuseUnlessOver(c: OrgContext, billing: Billing, session: StripeCheckoutState): Promise<void> {
   if (!session.subscriptionId) {
     refuse(
       'A checkout for this organization has completed and Stripe has not yet named the ' +
@@ -402,7 +404,15 @@ async function refuseUnlessOver(billing: Billing, session: StripeCheckoutState):
   // not an answer about this purchase, whatever status it carries.
   if (subscription.id !== session.subscriptionId) refuse(ALREADY_PAID)
   if (subscription.customerId !== session.customerId) refuse(ALREADY_PAID)
-  if (!TERMINAL_STATUSES.includes(subscription.status)) refuse(ALREADY_PAID)
+  if (!TERMINAL_STATUSES.includes(subscription.status)) {
+    // The purchase stays blocked even if repairing the missing row fails.
+    await c.pool.withTenant(c.tenant, async (db) => {
+      if (await recoverCheckout(db, c.clock, billing.config, c.actor.orgId, session, subscription, c.analytics)) {
+        await recomputePlan(db, c.clock, c.actor.orgId, c.analytics)
+      }
+    }).catch(() => undefined)
+    refuse(ALREADY_PAID)
+  }
 }
 
 /** Opens the page, and records it. Null when the attempt was retired while
