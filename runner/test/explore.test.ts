@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeClock } from '../src/clock.ts';
 import {
-  explore, pursue, allKinds, destructive, outsideApplication, reproduction, signature,
+  Explorer, explore, pursue, allKinds, destructive, outsideApplication, reproduction, signature,
   type Goal, type Kind, type Move, type Surface,
 } from '../src/explore.ts';
 import type { Snapshot } from '../src/workflow.ts';
@@ -1088,4 +1088,27 @@ test('an exploration does not reach a different order count', async () => {
   assert.match(note ?? '', /Seen on no page: 3\.$/); assert.deepEqual(more, []);
   assert.match(goalNote((await shows('Show 30 orders and 3.5 stars')).missing)[0] ?? '', /Seen on no page: 3\.$/);
   assert.equal((await shows('Show 3 orders')).reached, true);
+});
+
+test('revisits keep the first visit order and offer each control once', async () => {
+  const explorer = new Explorer(goal());
+  const site = new Site({
+    '/': { title: 'Home', text: '', controls: ['First', 'First'] },
+    '/other': { title: 'Other', text: '', controls: ['Other'] },
+    '/empty': { title: 'Empty', text: '' },
+  }, new FakeClock());
+  const home = await site.snapshot();
+  explorer.observe(home, 1);
+  await site.goto('/other');
+  explorer.observe(await site.snapshot(), 2);
+  const again = { ...home, controls: ['Second'] };
+  explorer.observe(again, 3);
+  await site.goto('/empty');
+  const empty = await site.snapshot();
+  explorer.observe(empty, 4);
+  assert.deepEqual(explorer.visited, ['/', '/other', '/empty']);
+  assert.deepEqual(explorer.decide(empty, 4), { kind: 'goto', url: '/' });
+  const moves = [explorer.decide(again, 5), explorer.decide(again, 6)];
+  assert.deepEqual(moves.map((m) => m?.kind === 'click' && m.control).sort(), ['First', 'Second']);
+  assert.deepEqual(explorer.decide(again, 7), { kind: 'goto', url: '/other' });
 });

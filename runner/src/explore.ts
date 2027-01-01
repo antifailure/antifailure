@@ -342,7 +342,7 @@ export class Explorer {
   readonly #subject: readonly string[];
 
   /** controlsAt is every control seen at a URL, unioned across visits. */
-  readonly #controlsAt = new Map<string, string[]>();
+  readonly #controlsAt = new Map<string, Set<string>>();
   readonly #pressed = new Set<string>();
   readonly #filled = new Set<string>();
   readonly #exhausted = new Set<string>();
@@ -370,7 +370,6 @@ export class Explorer {
   /** everSeen is the goal's words that appeared on some page, so a run that
    *  did not arrive can say which of them were nowhere at all. */
   readonly #everSeen = new Set<string>();
-  readonly #visited: string[] = [];
 
   readonly #findings: Finding[] = [];
   readonly #missing: string[] = [];
@@ -417,7 +416,7 @@ export class Explorer {
 
   get findings(): readonly Finding[] { return this.#findings; }
   get missing(): readonly string[] { return this.#missing; }
-  get visited(): readonly string[] { return this.#visited.map((u) => this.redact(u)); }
+  get visited(): readonly string[] { return Array.from(this.#controlsAt.keys(), (u) => this.redact(u)); }
   get reached(): boolean { return this.#reached; }
 
   /** lacks says what the current page asked for outside the application and did
@@ -467,11 +466,10 @@ export class Explorer {
    * Returns true when the goal is visibly satisfied, which ends the run. */
   observe(snapshot: Snapshot, step: number): boolean {
     const url = snapshot.url;
-    if (!this.#visited.includes(url)) this.#visited.push(url);
 
-    const seen = this.#controlsAt.get(url) ?? [];
+    const seen = this.#controlsAt.get(url) ?? new Set<string>();
     for (const control of snapshot.controls) {
-      if (!seen.includes(control)) seen.push(control);
+      seen.add(control);
       if (endsBy(snapshot, control) !== undefined) this.#alone.add(`${url}|${control}`);
     }
     this.#controlsAt.set(url, seen);
@@ -584,7 +582,7 @@ export class Explorer {
     // the same seed produces the same backtrack. Navigation is by URL rather
     // than by the browser's history, because history depends on how the page
     // was reached and a replay would not reproduce it.
-    for (const previous of this.#visited) {
+    for (const previous of this.#controlsAt.keys()) {
       if (previous === url) continue;
       if (this.#candidates(previous).length === 0) continue;
       return { kind: 'goto', url: previous };
@@ -809,7 +807,7 @@ export class Explorer {
    * `exhausted` is true when the run stopped because nothing was left to try,
    * rather than because its budget ran out. */
   finish(step: number, lastURL: string, exhausted: boolean): void {
-    if (this.#reached || this.#visited.length === 0) return;
+    if (this.#reached || this.#controlsAt.size === 0) return;
     const never = this.#subject.filter((w) => !this.#everSeen.has(w));
 
     const [broken] = this.#broken;
@@ -860,7 +858,7 @@ export class Explorer {
   /** offered is every control at a URL an exploration is willing to press,
    *  whether or not it has pressed it yet. */
   #offered(url: string): string[] {
-    return (this.#controlsAt.get(url) ?? []).filter((c) => !destructive(c) && !this.#alone.has(`${url}|${c}`));
+    return [...(this.#controlsAt.get(url) ?? [])].filter((c) => !destructive(c) && !this.#alone.has(`${url}|${c}`));
   }
 
   #candidates(url: string): string[] {
