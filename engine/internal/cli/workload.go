@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -157,7 +158,7 @@ When there is none, it starts one and removes it at the end.`),
 				BringUp:        bringUpIfNone(e, o, plan.Kind == workload.SQLWorkload),
 				Teardown:       teardown,
 			}
-			if kind == "agents" && runID == "" {
+			if kind == "agents" {
 				hostedTasks(&options, e, liveTarget{Orchestrator: o, getenv: e.Getenv, workingTree: branch == ""}, m, branch)
 			}
 			res, err := workload.Execute(work, options)
@@ -179,7 +180,7 @@ When there is none, it starts one and removes it at the end.`),
 			// non-zero exit, cannot be the reason a run reads as abandoned.
 			reporter.Finish(cmd.Context(), res)
 			if res.Check != nil {
-				o.ReportTaskPlan(cmd.Context(), res.Check.AgentRunID, res.Verdict, res.Check.Detail, res.StartedAt)
+				o.ReportTaskPlan(cmd.Context(), res.Check.AgentRunID, taskScopeLabel(res.Check.Scope, plan.Select), res.Verdict, res.Check.Detail, res.StartedAt)
 			}
 
 			if writeErr := writeWorkloadResult(e, res, result); writeErr != nil {
@@ -757,4 +758,19 @@ func numberOf(v *float64) string {
 		return "none"
 	}
 	return fmt.Sprintf("%.3g", *v)
+}
+
+// Alerts match the workflow name. A narrower pass cannot clear a broader
+// failure, and two different lists of named checks are different scopes.
+func taskScopeLabel(scope string, names []string) string {
+	if len(names) > 0 {
+		names = slices.Clone(names)
+		slices.Sort(names)
+		names = slices.Compact(names)
+		scope += ": " + strings.Join(names, ", ")
+	}
+	if len(scope) > 400 {
+		return fmt.Sprintf("selection %x", sha256.Sum256([]byte(scope)))
+	}
+	return scope
 }

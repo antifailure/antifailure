@@ -40,6 +40,10 @@ func broadenReason(p *change.Profile, err error) string {
 // selector fits older dispatch files without adding a required workflow input.
 func hostedTasks(opts *workload.Options, e *Env, target checkTarget, m *schema.Manifest, branch string) {
 	p := opts.Plan
+	// Saved starts and retries can acquire their ID only when claimed.
+	if p.RunID != "" {
+		return
+	}
 	switch {
 	case len(p.Select) == 0:
 		p.Scope = "change"
@@ -51,7 +55,7 @@ func hostedTasks(opts *workload.Options, e *Env, target checkTarget, m *schema.M
 	start := opts.BringUp
 	opts.BringUp = func(ctx context.Context) (bool, string, error) {
 		if args.Scope == "" && len(args.Only) == 0 {
-			return false, "", fmt.Errorf("provide a scope after scope:")
+			return false, "", fmt.Errorf("choose a scope such as scope:app")
 		}
 		plan, err := scopePlan(m, args)
 		if err != nil {

@@ -311,7 +311,7 @@ func quoteJSON(s string) string {
 
 // ReportTaskPlan adds the overall result after the last check, including work
 // that finished after the browser. A checks-only plan has no browser run.
-func (o *Orchestrator) ReportTaskPlan(ctx context.Context, id, verdict, summary string, started time.Time) {
+func (o *Orchestrator) ReportTaskPlan(ctx context.Context, id, scope, verdict, summary string, started time.Time) {
 	rs := o.openReporting(ctx)
 	if rs == nil {
 		return
@@ -323,7 +323,7 @@ func (o *Orchestrator) ReportTaskPlan(ctx context.Context, id, verdict, summary 
 		o.reportRunStarted(rs, id, "workflows", started, 1)
 	}
 	fields := append(o.runFields(id, "workflows"),
-		events.F("workflow", "Overall checks"), events.F("value", verdict), events.F("summary", summary))
+		events.F("workflow", "Overall checks ("+scope+")"), events.F("value", verdict), events.F("summary", summary))
 	o.event(rs, events.AgentVerdict, "Overall checks: "+verdict, fields...)
 	if standalone {
 		o.reportRunFinished(rs, id, started, nil, "complete")

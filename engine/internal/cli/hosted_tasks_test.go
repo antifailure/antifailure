@@ -128,6 +128,8 @@ func TestHostedTasksDefaultToChange(t *testing.T) {
 	res = dispatchTasks(t, f, "")
 	require.Equal(t, "app", res.Check.Scope)
 	require.Contains(t, res.Detail, "no changed files")
+	require.Contains(t, res.Reproduce.Command, "--scope app")
+	require.Contains(t, res.Reproduce.Argv, "app")
 	require.True(t, f.didIt("migrations"))
 	f = newFakeCopy()
 	f.changeErr = errors.New("private-branch")
@@ -135,4 +137,22 @@ func TestHostedTasksDefaultToChange(t *testing.T) {
 	require.Equal(t, "app", res.Check.Scope)
 	require.Contains(t, res.Detail, "could not be read")
 	require.NotContains(t, res.Detail, "private-branch")
+}
+
+func TestHostedTasksLeaveClaimedWorkloadsAlone(t *testing.T) {
+	plan, err := workload.Parse(workload.Request{Kind: "agents"})
+	require.NoError(t, err)
+	plan.RunID = "claimed-saved-run"
+	opts := workload.Options{Plan: plan}
+	hostedTasks(&opts, nil, nil, nil, "")
+	require.Nil(t, opts.Check)
+	require.Empty(t, plan.Scope)
+}
+
+func TestHostedScopesHaveSeparateAlerts(t *testing.T) {
+	require.Equal(t, taskScopeLabel("named tasks", []string{"lint", "build"}), taskScopeLabel("named tasks", []string{"build", "lint", "build"}))
+	named := taskScopeLabel("named tasks", []string{"build"})
+	require.NotEqual(t, taskScopeLabel("app", nil), named)
+	require.NotEqual(t, taskScopeLabel("named tasks", []string{"lint"}), named)
+	require.NotEqual(t, taskScopeLabel("feature:pay", nil), taskScopeLabel("feature:profile", nil))
 }
