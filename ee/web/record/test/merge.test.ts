@@ -189,6 +189,22 @@ describe('approval before merge', { skip: await available() ? false : 'no Postgr
     assert.equal((await approve()).status, 402)
   })
 
+  it('keeps the default Free preview separate from a grant to require approvals', async () => {
+    await h.admin`UPDATE organizations SET plan = 'free' WHERE id = ${org.orgId}`
+    await h.admin`INSERT INTO entitlement_overrides
+      (scope, scope_id, org_id, feature, value, reason, created_by_label)
+      VALUES ('organization', ${org.orgId}, ${org.orgId}, 'merge_rule', 'true'::jsonb,
+              'Allow approvals on Free', 'ops@antifailure.test')`
+    await put('admin')
+    await publish()
+    const preview = await request('/enterprise/changes')
+    assert.equal(preview.status, 200)
+    assert.equal((await preview.json() as { entitled: boolean }).entitled, false)
+    assert.deepEqual(Object.keys(await (await request(record())).json() as object), ['approvalOnly'])
+    assert.equal((await request(record() + '/export')).status, 402)
+    assert.equal((await request('/enterprise/changes/export.csv')).status, 402)
+  })
+
   it('offers only the current approval to eligible reviewers without history or exports', async () => {
     await h.admin`INSERT INTO entitlement_overrides
       (scope, scope_id, org_id, feature, value, reason, created_by_label)
