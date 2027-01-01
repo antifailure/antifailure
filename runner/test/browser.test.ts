@@ -1795,6 +1795,10 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   assert.equal((await visit()).verdict, 'fail');
   assert.deepEqual(posts, ['/pickup']);
   receipt = 'Delivery: pickup';
+  external = '<form method="post" id="draft" action="/draft"><input type="file" name="file" required></form>' +
+    '<button form="draft" formnovalidate>Save draft</button>';
+  assert.equal((await visit(undefined, 'Press Save draft.')).verdict, 'pass');
+  assert.deepEqual(posts, ['/draft']);
   external = '';
   const second = pickup.replace('/pickup', '/pickup2');
   for (choice of ['', pickup + second, second + pickup, pickup.replace('<button', '<button disabled')]) {

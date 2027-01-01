@@ -98,7 +98,8 @@ export interface Snapshot {
   }[];
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
-  readonly submitForms?: Readonly<Record<string, number>>;
+  /** A null form skips browser validation, as for a draft save. */
+  readonly submitForms?: Readonly<Record<string, number | null>>;
   readonly ambiguous?: readonly string[];
   /** Fingerprints of the declared method and destination of visible submitters. */
   readonly submissions?: Readonly<Record<string, string>>;
@@ -298,6 +299,7 @@ export class DeterministicPlanner implements Planner {
       const submit = snapshot.controls.find(name => anchored(label).test(name));
       if (!submit) return opening;
       const form = snapshot.submitForms?.[submit];
+      if (form === null) return opening;
       if (typeof form === 'number') {
         snapshot = { ...snapshot, fields: snapshot.fields.filter(field => field.formIndex === form) };
       } else if (!snapshot.submits.includes(submit)) {

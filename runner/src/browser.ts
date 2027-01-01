@@ -1321,7 +1321,7 @@ export class Session {
       const out: string[] = [];
       const ambiguous = new Set<string>();
       const submissions = new Map<string, string>();
-      const submitForms = new Map<string, number>();
+      const submitForms = new Map<string, number | null>();
       const also = new Map<string, string[]>();
       const links = new Map<string, string>();
       let unnamed = 0;
@@ -1344,7 +1344,7 @@ export class Session {
         else ambiguous.add(name);
         if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
             (el.type === 'submit' || el.type === 'image') && el.form) {
-          submitForms.set(name, Array.from(document.forms).indexOf(el.form));
+          submitForms.set(name, el.formNoValidate || el.form.noValidate ? null : Array.from(document.forms).indexOf(el.form));
           const method = el.hasAttribute('formmethod') ? el.formMethod : el.form.method;
           const destination = el.hasAttribute('formaction') ? el.formAction : el.form.action;
           const url = URL.parse(destination, location.href);
