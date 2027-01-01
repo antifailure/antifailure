@@ -10,7 +10,7 @@ runner = Path.cwd() / "runner/src/main.ts"
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     project = root / "receipts"
-    shutil.copytree(Path(__file__).parent / "testdata/receipts", project)
+    shutil.copytree(Path(__file__).parent / "internal/testdata/receipts", project)
     mode = project / "mode"
     mode.write_text("working")
     for args in [["init", "-qb", "main"], ["add", "."], ["commit", "-qm", "Synthetic orders"], ["switch", "-qc", "check-receipts"]]:
