@@ -10,6 +10,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCompletedPathsCollectSharedPrefixAndBindProgress(t *testing.T) {
+	p := &PathSelection{Collect: true, Number: 2}
+	for _, path := range [][]string{nil, {"option-1"}, {"option-1", "option-1"}, {"option-1", "option-2"}, {"option-1", "option-3"}} {
+		verdict := ""
+		if len(path) == 2 {
+			verdict = VerdictPass
+		}
+		p.visit(branch{path: path}, observation{}, nil, Step{}, verdict, nil)
+	}
+	require.Len(t, p.Endings, 3)
+	require.Equal(t, p.Endings[1], *p.Saved)
+	for _, ending := range p.Endings {
+		require.True(t, ending.Valid())
+	}
+	p.progress = &checkpoint{dir: t.TempDir(), persisted: true, key: testMACKey(), entry: cacheEntry{V: cacheVersion, Name: "run", Repo: "repo", Key: "browser"}}
+	require.True(t, p.SaveCopies("source", []byte("progress")))
+	require.Nil(t, p.ResumeCopies("changed"))
+	require.Equal(t, []byte("progress"), p.ResumeCopies("source"))
+	p.FinishCopies()
+	require.Nil(t, p.ResumeCopies("source"))
+}
+
 func TestCompletedPathCountsRootAgainstReplayLimit(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	path := CompletedPath{Verdict: VerdictPass, Observations: []string{digest}}

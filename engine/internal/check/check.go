@@ -312,6 +312,10 @@ func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result 
 	waiting := false
 	if p.DecisionRun != "" && p.Part == nil {
 		p.retain = func(c *checkpoint) {
+			if p.Path != nil && p.Path.Collect {
+				p.Path.progress = c
+				return
+			}
 			dir, name := c.dir, c.entry.Name
 			clearCheckpoints = append(clearCheckpoints, func() { forgetEntry(dir, name) })
 		}

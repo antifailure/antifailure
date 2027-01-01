@@ -32,6 +32,7 @@ import (
 // The file supplies no commands, addresses, answers or policy. Recompute the
 // choices on this checkout. Only the browser prefix may veto an action.
 type decisionFile struct {
+	Routes                  []journeyFile             `json:"routes,omitempty"`
 	Health                  *decisionHealth           `json:"serviceHealth,omitempty"`
 	Migration               string                    `json:"migration,omitempty"`
 	Writes                  []invariant.WriteEvidence `json:"writes,omitempty"`
@@ -221,6 +222,30 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			plan.Migration = selected.Migration
 		}
 	}
+	var tree string
+	if !m.ChecksOnly() && len(plan.Only) >= 3 {
+		shape := plan
+		if shape.Scope == "change" {
+			shape.Scope = "app"
+		}
+		if name, selectErr := selectedAdapter(m, shape); selectErr == nil {
+			if plan.Scope == "change" && plan.pathChange == "" {
+				plan.pathChange, _, err = copiedChange(ctx, root, m)
+				if err != nil {
+					return replayError(err)
+				}
+				plan.pathRoot = root
+			}
+			adapter = name
+			plan.pathSelection = &check.PathSelection{Number: journey.number, Collect: true}
+			tree = routeFingerprint(ctx, root)
+		}
+	}
+	for _, record := range expected.Routes {
+		if !record.validCopy(m, opts, adapter) {
+			return replayError(fmt.Errorf("invalid isolated route evidence"))
+		}
+	}
 	out := driveDecisions(ctx, e, target, m, plan, opts, guard)
 	if err := couldNotCheck(out); err != nil {
 		if out.UpErr == nil && out.stopped != nil && plan.part == nil {
@@ -257,8 +282,39 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	}
 	var pathNote string
 	var pathErr error
-	if selection := plan.pathSelection; selection != nil {
+	var copies *copyProgress
+	selection := plan.pathSelection
+	if selection != nil && selection.Collect {
+		copies = &copyProgress{Pending: len(selection.Endings), Next: "Finish service exploration before confirming routes."}
+		if !pending {
+			var key string
+			if tree != "" && plan.decisionRun != "" {
+				body, err := json.Marshal([]any{tree, setupID(m), opts.Runner, got, selection.Endings})
+				if err != nil || routeFingerprint(ctx, root) != tree {
+					return replayError(fmt.Errorf("checkout changed during exploration"))
+				}
+				key = pathID(string(body))
+			}
+			copies.run(selection.Endings, selection, key, adapter, opts, m, func(record *journeyFile) error {
+				return record.confirmCopy(ctx, e, root, m, plan, opts, out)
+			})
+			if tree != "" && routeFingerprint(ctx, root) != tree {
+				return replayError(fmt.Errorf("checkout changed during route confirmation"))
+			}
+			copies.apply(&got)
+			pending = copies.Pending > 0
+			if !pending {
+				selection.FinishCopies()
+			}
+			if got.Verdict == report.VerdictFail {
+				pathErr = replayExit(&replay.Report{Verdict: "FAIL"})
+			}
+		}
+	}
+	if selection != nil && journey.save != "" {
 		switch {
+		case copies != nil && pending:
+			pathNote = "Waiting for isolated route evidence"
 		case pending && selection.Saved == nil:
 			pathNote = "No path saved: the selected journey has not completed"
 		case selection.Saved == nil || !selection.Saved.Valid():
@@ -269,7 +325,20 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			pathErr = silent(aferrors.Coded(aferrors.AFAGT007, "detail", pathNote))
 		default:
 			record := journeyFile{Format: "single-journey-v1", Scope: pathID(opts.Scope), Check: pathID(adapter), Path: *selection.Saved}
-			if !m.ChecksOnly() {
+			if copies != nil {
+				for _, candidate := range copies.Results {
+					if journey.number == 0 && candidate.Copy.Verdict == report.VerdictFail {
+						record = candidate
+						break
+					}
+					if sameEnding(candidate.Path, *selection.Saved) {
+						record = candidate
+					}
+				}
+				if record.Copy == nil {
+					return replayError(fmt.Errorf("missing selected route evidence"))
+				}
+			} else if !m.ChecksOnly() {
 				pathErr = record.confirmCopy(ctx, e, root, m, plan, opts, out)
 				if pathErr != nil {
 					pathNote = "No path saved: the isolated copy could not verify this ending"
@@ -334,6 +403,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		events = len(got.Follow)
 	}
 	source := out.Run.EvidenceSource()
+	if copies != nil {
+		source = strings.TrimSpace(source + " Journey counts describe service paths. Only completed isolated copies repeated the browser, data and delivery checks on their own.")
+	}
 	if got.Health != nil {
 		source = strings.TrimSpace(source + " Service watch: " + got.Health.summary() + ".")
 	}
@@ -355,6 +427,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	source = strings.TrimSpace(source + " " + desktopBuildNote(m, out.Test) + replayCoverage(out))
 	if e.Out.Format == FormatJSON {
 		summary := map[string]any{"comparison": result, "verdict": got.Verdict, "events": events}
+		if copies != nil {
+			summary["isolatedCopies"] = copies
+		}
 		if part != nil {
 			summary["part"] = part
 			summary["partVerdict"] = out.Checks[0].Verdict
@@ -383,6 +458,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 			result = "Comparison unverified: " + incomplete
 		}
 		e.Out.Printf("%s. App result: %s.\n", result, got.Verdict)
+		if copies != nil {
+			e.Out.Printf("Isolated copies: %d completed (%d resumed), %d started, %d known pending. %s\n", copies.Completed, copies.Resumed, copies.Started, copies.Pending, copies.Next)
+		}
 		if pathNote != "" {
 			e.Out.Printf("%s.\n", pathNote)
 		}
@@ -1186,6 +1264,9 @@ func (f decisionFile) difference(g decisionFile) string {
 		return diff
 	}
 	if diff := firstEvent("service check", f.Checks, g.Checks); diff != "" {
+		return diff
+	}
+	if diff := copyDifference(f.Routes, g.Routes); diff != "" {
 		return diff
 	}
 	if f.Verdict != g.Verdict {

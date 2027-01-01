@@ -43,6 +43,9 @@ func (p CompletedPath) Valid() bool {
 // PathSelection is scoped to one local adapter. Without an explicit number
 // retain the first failure, falling back to the first completed path.
 type PathSelection struct {
+	Collect      bool
+	Endings      []CompletedPath
+	progress     *checkpoint
 	Number       int
 	Expected     *CompletedPath
 	Saved        *CompletedPath
@@ -92,17 +95,52 @@ func (p *PathSelection) visit(b branch, o observation, deliveries []uint16, step
 		return frontier
 	}
 	p.completed++
-	if p.Number > 0 {
-		if p.completed != p.Number {
-			return frontier
-		}
-	} else if p.Saved != nil && (p.Saved.Verdict == VerdictFail || verdict != VerdictFail) {
-		return frontier
-	}
 	path := &CompletedPath{Actions: b.path, Verdict: verdict}
 	for i := range depth + 1 {
 		path.Observations = append(path.Observations, p.fingerprints[strings.Join(b.path[:i], " ")])
 	}
-	p.Saved = path
+	if p.Collect {
+		p.Endings = append(p.Endings, *path)
+	}
+	if p.Number > 0 {
+		if p.completed == p.Number {
+			p.Saved = path
+		}
+	} else if p.Saved == nil || p.Saved.Verdict != VerdictFail && verdict == VerdictFail {
+		p.Saved = path
+	}
 	return frontier
+}
+
+// Bind isolated results to the same authenticated local recording as the
+// rebuilt service prefixes, but never treat them as service observations.
+func (p *PathSelection) ResumeCopies(key string) []byte {
+	c := p.progress
+	if c == nil {
+		return nil
+	}
+	entry, status := readEntry(c.dir, "copies:"+c.entry.Name, c.entry.Repo, c.key)
+	if status == entryHit && entry.Key == c.entry.Key+":"+key {
+		return []byte(entry.Prefixes)
+	}
+	return nil
+}
+
+func (p *PathSelection) SaveCopies(key string, data []byte) bool {
+	c := p.progress
+	if c == nil || c.writeFailed || !c.persisted {
+		return false
+	}
+	entry := c.entry
+	entry.Name = "copies:" + entry.Name
+	entry.Key += ":" + key
+	entry.Prefixes = string(data)
+	return writeEntry(c.dir, entry, c.key) == nil
+}
+
+func (p *PathSelection) FinishCopies() {
+	if c := p.progress; c != nil {
+		forgetEntry(c.dir, "copies:"+c.entry.Name)
+		c.clear()
+	}
 }
