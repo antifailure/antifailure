@@ -16,7 +16,6 @@
 
 import type { Page as PWPage, Request } from 'playwright';
 import { destructive, otherwise } from '../explore.ts';
-import { reduceURL } from '../observe.ts';
 import { click, everyControl, find, ranOut, reach, StaysOff, type Control } from './control.ts';
 import { fnv1a } from '../random.ts';
 import { ready, settle } from './conditions.ts';
@@ -87,11 +86,12 @@ export interface FlowMap {
   readonly more?: (maxMs: number) => Promise<FlowMap>;
 }
 
-/** Keep record IDs, but compare the reduced query names as a set. */
+/** Private replay key only: keep filter values, independent of query name order. */
 export function errorPage(url: string): string {
-  const address = reduceURL(url, []);
-  const query = address.indexOf('?');
-  return query < 0 ? address : address.slice(0, query + 1) + address.slice(query + 1).split('&').sort().join('&');
+  const page = URL.parse(url, 'http://page.invalid');
+  if (!page) return url;
+  page.searchParams.sort();
+  return page.pathname + page.search;
 }
 
 /** template turns the parts of a path that name one record into a stand-in. */

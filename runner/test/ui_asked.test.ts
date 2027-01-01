@@ -140,6 +140,7 @@ test('reordering query names during a visit does not hide an existing error', ()
   const error = (query: string) => met(o('uncaught_error', 'boom', 'boom', { url: state.url + '?' + query, spot: 'app.js:2:3' }), { origin });
   const ask = asked(error('sort=date&page=2'));
   assert.ok(there(ask, error('page=2&sort=date')));
+  assert.ok(!there(ask, error('page=3&sort=date')));
   assert.ok(!there(ask, error('page=2')));
 });
 
