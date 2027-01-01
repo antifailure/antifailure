@@ -52,11 +52,11 @@ HAVING count(*) <> 1;`}</code></pre>
           lead="Use Git, Go 1.26 and Node 24 with Docker running. These commands fetch the version we tested and install Chromium. The browser clicks Place order once per test, five times per version, each time with a fresh database."
         >
           <Board>
-            <pre className="shell"><code>{`git init checkout-demo
-cd checkout-demo
-git fetch ${repo}.git ${revision}
-git checkout FETCH_HEAD
-sh examples/checkout/run.sh duplicate
+            <pre className="shell"><code>{`git init checkout-demo &&
+cd checkout-demo &&
+git fetch ${repo}.git ${revision} &&
+git checkout FETCH_HEAD &&
+sh examples/checkout/run.sh duplicate &&
 sh examples/checkout/run.sh correct`}</code></pre>
             <Cell
               title="Why both tests should pass"
