@@ -417,7 +417,9 @@ func (r TestReport) NothingVerified() bool {
 // DecisionPath asks for deterministic browser decisions. Expected events
 // can stop a different choice, never tell the browser what to do.
 type DecisionPath struct {
-	Expected []string `json:"expected,omitempty"`
+	Discovered []string `json:"-"`
+	Observed   []string `json:"-"`
+	Expected   []string `json:"expected,omitempty"`
 }
 
 // jobDocument is what the runner reads.

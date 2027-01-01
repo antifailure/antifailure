@@ -126,6 +126,19 @@ export class DecisionPath {
     return this.#note(`option ${fingerprint(JSON.stringify([stable, label]))}`);
   };
 
+  goal(name: string, seed: string, description: string): boolean {
+    return this.#note(`goal ${fingerprint(JSON.stringify([name, seed, description]))}`);
+  }
+
+  discover(kind: 'click' | 'goto' | 'fill', target: string): boolean {
+    return this.#note(`discover ${kind} ${fingerprint(kind === 'goto' ? route(target) : target)}`);
+  }
+
+  screen(page: Snapshot): boolean {
+    // Keep the full screen out of the trace, including URLs and form values.
+    return this.#note(`screen ${fingerprint(JSON.stringify([route(page.url), page.title, page.text]))}`);
+  }
+
   choose(action: Action): boolean {
     const target = action.kind === 'click' ? action.control.source
       : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
@@ -138,7 +151,7 @@ function fingerprint(value: string): string {
 }
 
 function route(url: string): string {
-  const address = new URL(url);
+  const address = new URL(url, 'http://copy.invalid');
   address.search = '';
   address.hash = '';
   return reduceURL(address.href, []);

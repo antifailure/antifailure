@@ -17997,6 +17997,19 @@ supply commands or answers. The runner chooses again and stops before taking
 a different browser action. A difference exits with code 8. A match means
 the decisions and results repeated, not that the app passed.
 
+If your app has exploration goals and no written tasks, use the same commands
+with ` + "`" + `--scope app` + "`" + `. The runner compares the goal, seed, actions, replies and
+fingerprints of the visible screens. Changing a receipt can change the
+comparison even when both requests return 200. A matching or changed screen
+leaves the goal ` + "`" + `unverified` + "`" + `. Only a task with an explicit expectation can
+prove the receipt was wrong. Changing dates or other live text can also
+change a screen. Keep the file private. Someone who knows the rest of a
+screen could guess a short value by comparing fingerprints.
+
+After a task sends a write and receives a reply, the browser stops automatic
+attempts on failure. A timeout can arrive after the write took effect. Use
+an explicit recovery step to try again.
+
 In version 2, ` + "`" + `observedBrowser` + "`" + ` gives the callback order. For comparison,
 ` + "`" + `browser` + "`" + ` sorts only adjacent GET replies from requests that started before
 the first reply in their group. Redirects, writes and choices end a group.

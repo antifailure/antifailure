@@ -46,13 +46,14 @@ const digest = "[a-f0-9]{64}"
 var browserEvent = regexp.MustCompile("^(task " + digest + " attempt [12]|open " + digest +
 	"|reply (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|OTHER) [1-5][0-9]{2} " + digest +
 	"|option " + digest +
+	"|(goal|screen|discover (click|goto|fill)) " + digest +
 	"|fill (workflow-answer|known-field|required-field) " + digest +
 	"|check (required-radio|required-option|required-box) " + digest +
 	"|click (submit-form|named-control|progress-control|retry) " + digest +
 	"|done expectation-met|stuck (no-control|server-error|unchanged-form))$")
 
 func validBrowser(events []string) bool {
-	return len(events) > 0 && len(events) <= 2048 && strings.HasPrefix(events[0], "task ") &&
+	return len(events) > 0 && len(events) <= 2048 && (strings.HasPrefix(events[0], "task ") || strings.HasPrefix(events[0], "goal ")) &&
 		!slices.ContainsFunc(events, func(s string) bool { return !browserEvent.MatchString(s) })
 }
 
@@ -124,6 +125,14 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	if err := couldNotCheck(out); err != nil {
 		return err
 	}
+	if out.Test != nil && out.Run.Exploration != nil {
+		// A goal observes a copy without declaring a required task.
+		out.Run.Findings = slices.DeleteFunc(out.Run.Findings, func(f report.Finding) bool {
+			return f.Rule == ruleWorkflowsUnverified
+		})
+		out.Test.PathEvents = guard.Discovered
+		out.Test.ObservedBrowser = guard.Observed
+	}
 	got, err := decisionRecord(out, opts.Attempts)
 	if err != nil {
 		return replayError(err)
@@ -150,6 +159,9 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 		}
 	} else {
 		e.Out.Printf("%s. App result: %s.\n", result, got.Verdict)
+	}
+	if out.Run.Exploration != nil && got.Verdict == report.VerdictUnverified {
+		return ciExit(out.Run)
 	}
 	if err := testVerdict(out.Test, nil, false); err != nil {
 		return err
@@ -193,7 +205,15 @@ func decisionPlan(m *schema.Manifest, opts CheckOptions) (checkPlan, error) {
 		names = append(names, w.Name)
 	}
 	if len(names) == 0 {
-		return p, fmt.Errorf("no browser tasks in this scope")
+		if len(m.Workflows) != 0 || p.Feature != "" || m.Explore == nil || !m.Explore.Enabled || len(m.Explore.Goals) == 0 || len(m.Explore.Goals) > 32 {
+			return p, fmt.Errorf("no browser tasks in this scope or unsupported number of exploration goals")
+		}
+		for _, goal := range m.Explore.Goals {
+			if goal.Budget != nil && goal.Budget.Steps > 64 {
+				return p, fmt.Errorf("use exploration goals of at most 64 steps")
+			}
+			names = append(names, goal.Name)
+		}
 	}
 	for _, c := range m.Checks {
 		if p.Feature != "" && !env.InFeature(c.Name, p.Feature) {
@@ -242,7 +262,7 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 	if run.Cleanup == nil || run.Cleanup.Error != "" || len(run.Cleanup.Pending) > 0 {
 		return f, fmt.Errorf("could not confirm removal of the app copy")
 	}
-	if r == nil || !validBrowser(r.PathEvents) || out.pathStart < 1 || out.pathStart > len(run.Decisions) || len(r.Results) == 0 {
+	if r == nil || !validBrowser(r.PathEvents) || out.pathStart < 1 || out.pathStart > len(run.Decisions) || (len(r.Results) == 0 && run.Exploration == nil) {
 		return f, fmt.Errorf("missing or unsupported decisions; use the matching runner and at most 2048 events")
 	}
 	if len(r.ObservedBrowser) == 0 {
@@ -252,6 +272,22 @@ func decisionRecord(out *checked, attempts int) (decisionFile, error) {
 		return f, fmt.Errorf("invalid observed browser events")
 	}
 	f = decisionFile{Version: 2, ObservedBrowser: r.ObservedBrowser, Scope: pathID(run.Scope), Attempts: attempts, Start: run.Decisions[:out.pathStart], Browser: r.PathEvents, Follow: run.Decisions[out.pathStart:], Verdict: decisionVerdict(run)}
+	if x := run.Exploration; x != nil {
+		complete := len(x.Results) > 0 && len(x.Results) == len(x.Declared) && x.Unavailable == ""
+		for _, goal := range x.Results {
+			complete = complete && goal.Outcome.Verdict == report.VerdictPass
+			f.Outcomes = append(f.Outcomes, fmt.Sprintf("goal %s %s reached=%t", pathID(goal.Name), pathID(goal.Outcome.Verdict), goal.Reached))
+		}
+		if !complete && len(f.Outcomes) == 0 {
+			f.Outcomes = append(f.Outcomes, "no goal finished")
+		}
+		if f.Verdict != report.VerdictFail {
+			f.Verdict = report.VerdictBlocked
+			if complete && len(r.Results) == 0 {
+				f.Verdict = report.VerdictUnverified
+			}
+		}
+	}
 	for _, s := range out.pathServices {
 		f.Services = append(f.Services, fmt.Sprintf("%s %d blocked=%t error=%t", pathID(fmt.Sprintf("%s %s:%d %s %s", s.Method, s.Host, s.Port, s.Path, s.Mode)), s.Status, !s.Allowed, s.Error != ""))
 	}
@@ -353,6 +389,9 @@ func firstEvent(name string, a, b []string) string {
 	for i := range min(len(a), len(b)) {
 		if a[i] != b[i] {
 			if name == "browser" {
+				if strings.HasPrefix(a[i], "screen ") && strings.HasPrefix(b[i], "screen ") {
+					return fmt.Sprintf("browser event %d: observed screen changed during exploration", i+1)
+				}
 				show := func(s string) string { return regexp.MustCompile(digest).ReplaceAllString(s, "[target]") }
 				if show(a[i]) != show(b[i]) {
 					return fmt.Sprintf("browser event %d: expected %s, got %s", i+1, show(a[i]), show(b[i]))

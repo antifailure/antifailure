@@ -382,6 +382,7 @@ async function main(): Promise<number> {
           baseURL: doc.base_url,
           artifacts: doc.artifacts,
           goals: doc.goals,
+          ...(path ? { path } : {}),
           personas,
           live,
           ...(job.inbox ? { inbox: job.inbox } : {}),

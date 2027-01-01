@@ -442,7 +442,7 @@ func runPhases(
 	// whole is a run that answers for the change. A run of named workflows does
 	// not, so nothing that judges the whole of it is asked.
 	whole := len(plan.Only) == 0
-	if plan.App && whole {
+	if plan.App && (whole || opts.decisions != nil && len(m.Workflows) == 0) {
 		run.Exploration = declaredExploration(m)
 	}
 	switch {
@@ -918,7 +918,7 @@ func runPhases(
 	if run.Exploration != nil {
 		_ = rec.Run("explore", func() error {
 			e.Out.Section("Exploring your goals")
-			exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: opts.runner}, run.Exploration)
+			exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: opts.runner, Decisions: opts.decisions}, run.Exploration)
 			if run.Exploration.VisitorOnly {
 				run.VisitorsOnly()
 			}
