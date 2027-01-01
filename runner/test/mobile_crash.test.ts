@@ -232,3 +232,14 @@ test('a slow Android crash probe cannot hide a wrong receipt', async t => {
   assert.equal(result.cause, 'expectation-not-met');
   assert.equal(result.asked.length, 1);
 });
+
+test('an Android crash reported after the deadline cannot replace a timeout', async t => {
+  const platform = { ...android, async crashed() {
+    await new Promise(resolve => setTimeout(resolve, 900));
+    return true;
+  } };
+  const result = await phone(t, platform, ANDROID('Pay'), {
+    after: { source: ANDROID('Phone') }, state: 4, maxMs: 900,
+  });
+  assert.equal(result.cause, 'budget-exhausted');
+});
