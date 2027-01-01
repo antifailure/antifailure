@@ -48,7 +48,7 @@ const digest = "[a-f0-9]{64}"
 
 var browserEvent = regexp.MustCompile("^(task " + digest + " attempt [12]|open " + digest +
 	"|reply (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|OTHER) [1-5][0-9]{2} " + digest +
-	"|reply POST [1-5][0-9]{2} " + digest + " presence " + digest +
+	"|reply POST [1-5][0-9]{2} " + digest + " presence (unavailable|" + digest + ")" +
 	"|ownership-unrecorded|option " + digest +
 	"|(platform( (goal|choice|result|setup|appium-unavailable|missing-control))?|goal|screen|discover (click|goto|fill)) " + digest +
 	"|fill (workflow-answer|known-field|required-field) " + digest +
@@ -598,6 +598,9 @@ func firstEvent(name string, a, b []string) string {
 				oldRoute, _, oldPresence := strings.Cut(a[i], " presence ")
 				newRoute, _, newPresence := strings.Cut(b[i], " presence ")
 				if oldPresence && newPresence && oldRoute == newRoute {
+					if strings.HasSuffix(a[i], " unavailable") || strings.HasSuffix(b[i], " unavailable") {
+						return fmt.Sprintf("browser event %d: availability of submitted field evidence changed after POST", i+1)
+					}
 					return fmt.Sprintf("browser event %d: submitted field presence changed after POST (empty or nonempty in submission order)", i+1)
 				}
 				if !oldPresence && newPresence && strings.HasPrefix(a[i], "reply POST ") {
