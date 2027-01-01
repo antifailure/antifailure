@@ -11933,12 +11933,20 @@ counts completed paths separately from the calls that built them.
 To resume a local host check, list its adapter, settings and synthetic
 data in ` + "`" + `inputs` + "`" + `. For example, use ` + "`" + `inputs: [adapter.py, settings.json]` + "`" + `
 for the queue. After an interruption, repeat the same command in the
-same checkout. The private check cache holds the initial choices up to
-the first final result. The engine checks the declared inputs and rebuilds
-the next path in a fresh process. Each new path must confirm all earlier
-observations on that path. A difference blocks the path. A final result
-always needs a fresh run. Use ` + "`" + `--no-cache` + "`" + ` to start from the beginning.
-Without inputs or with cache reads off, every call runs again.
+same checkout. The private check cache holds the paths and observations
+of unfinished journeys, including completed siblings. Declare every input
+that can affect a result. Use this only for repeatable checks with no
+outside state. Each new process checks all earlier observations on its
+own path. A difference blocks that path. A saved failure still counts.
+The timeline says how many prefixes were restored. Completed paths include
+the restored paths. Started calls count only the current invocation.
+
+Each invocation can make 64 new calls. A journey with 73 prefixes needs
+two invocations, with nine new calls on the second. At 256 total prefixes
+the engine stops with any remaining work marked unexplored. Split a larger
+job into smaller checks. A finished journey clears its checkpoint.
+Use ` + "`" + `--no-cache` + "`" + ` for a fresh run. Without inputs or with cache reads off,
+every call runs again.
 
 The example verifier records each case and compares two more fresh runs.
 Run it again with the same directory to finish interrupted cases. Use

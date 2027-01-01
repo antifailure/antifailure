@@ -212,7 +212,7 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 		res.Timeline = append(res.Timeline, Step{"Stop branch", reason})
 	}
 	for len(frontier) > 0 {
-		if started+resumed >= maxPrefixes || ctx.Err() != nil {
+		if started >= maxPrefixes || started+resumed >= maxJourneyPrefixes || ctx.Err() != nil {
 			gap(fmt.Sprintf("budget or cancellation left %d branches unexplored", len(frontier)))
 			break
 		}
@@ -273,10 +273,6 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 			evidence = "simulation, " + evidence
 		}
 		res.Timeline = append(res.Timeline, Step{label, evidence})
-		if current.Verdict != "" {
-			checkpoint.clear()
-			checkpoint = nil
-		}
 		switch current.Verdict {
 		case VerdictBlocked:
 			interrupted++
@@ -302,9 +298,6 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 				continue
 			}
 			res.Timeline[len(res.Timeline)-1].Why += ". Next " + strings.Join(next, ", ") + " because " + reason
-			if !restored && interrupted == 0 {
-				checkpoint.expand(current)
-			}
 			skipped += len(current.Offers) - len(next)
 			for _, action := range next {
 				generated++
@@ -312,12 +305,15 @@ func (r *Runner) journey(parent context.Context, s Spec) Result {
 				frontier = append(frontier, branch{append(slices.Clone(b.path), action), history})
 			}
 		}
+		if !restored && interrupted == 0 && len(frontier) > 0 {
+			checkpoint.save(b.path, current)
+		}
 	}
 	if resumed > 0 {
-		res.CacheNote = fmt.Sprintf("Resumed %d branching decisions. Each new copy rechecks its own prefix.", resumed)
+		res.CacheNote = fmt.Sprintf("Resumed %d recorded prefixes including completed paths. Each new copy rechecks its own prefix.", resumed)
 		res.Timeline = append([]Step{{"Resume journey", res.CacheNote}}, res.Timeline...)
 	}
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && (len(frontier) == 0 || interrupted > 0) {
 		checkpoint.clear()
 	}
 	res.Duration = r.now().Sub(start)

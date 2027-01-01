@@ -6,21 +6,29 @@ import (
 	"slices"
 )
 
-// A checkpoint records the initial stretch of branching decisions, never
-// terminal evidence. A child must reproduce its entire ancestry before
-// its own result counts. Keep a separate namespace from passing checks.
+// At most four full batches can contribute to one report. Rebuild the
+// breadth-first frontier in order, including completed siblings. Only
+// unfinished runs can leave a checkpoint and every new call checks its
+// entire ancestry before contributing fresh evidence.
+const maxJourneyPrefixes = 4 * maxPrefixes
+
+type savedPrefix struct {
+	Path   []string
+	Result observation
+}
+
 type checkpoint struct {
 	dir   string
 	entry cacheEntry
 	key   []byte
-	saved []observation
+	saved []savedPrefix
 }
 
 func (r *Runner) checkpoint(s Spec, files []inputFile) *checkpoint {
 	if !r.ReadCache || r.NoCache || !r.cacheOn() || len(s.Inputs) == 0 || s.Service != "" || s.Image != "" || r.envRefusal(s) != "" {
 		return nil
 	}
-	key := cacheKey(s, files, "", r.envPrints(s))
+	key := cacheKey(s, files, "journey-bfs-v2", r.envPrints(s))
 	c := &checkpoint{
 		dir:   filepath.Join(r.CacheDir, "journey-v1"),
 		entry: cacheEntry{V: cacheVersion, Name: s.Name, Repo: r.RepoID, Key: key, At: r.now()},
@@ -30,9 +38,9 @@ func (r *Runner) checkpoint(s Spec, files []inputFile) *checkpoint {
 		return nil
 	}
 	old, status := readEntry(c.dir, s.Name, r.RepoID, r.CacheKey)
-	if status == entryHit && old.Key == key && json.Unmarshal([]byte(old.Prefixes), &c.saved) == nil && len(c.saved) < maxPrefixes {
-		for _, o := range c.saved {
-			if !o.valid() || o.Verdict != "" {
+	if status == entryHit && old.Key == key && json.Unmarshal([]byte(old.Prefixes), &c.saved) == nil && len(c.saved) < maxJourneyPrefixes {
+		for _, prefix := range c.saved {
+			if !prefix.Result.valid() || prefix.Result.Verdict == VerdictBlocked {
 				c.saved = nil
 				break
 			}
@@ -47,16 +55,21 @@ func (c *checkpoint) restore(index int, b branch) ([]observation, bool) {
 	if c == nil || index >= len(c.saved) {
 		return nil, false
 	}
-	return append(slices.Clone(b.before), c.saved[index]), true
+	prefix := c.saved[index]
+	if !slices.Equal(prefix.Path, b.path) {
+		c.saved = c.saved[:index]
+		return nil, false
+	}
+	return append(slices.Clone(b.before), prefix.Result), true
 }
 
-// Write after each expansion so even a killed process leaves an atomic
-// checkpoint. Once a branch ends, further calls must run normally.
-func (c *checkpoint) expand(o observation) {
-	if c == nil || len(c.saved) >= maxPrefixes-1 {
+// Write after each validated prefix so even a killed process leaves an atomic
+// checkpoint. Never save a gap or shift a sibling across a gap.
+func (c *checkpoint) save(path []string, o observation) {
+	if c == nil || len(c.saved) >= maxJourneyPrefixes-1 {
 		return
 	}
-	c.saved = append(c.saved, o)
+	c.saved = append(c.saved, savedPrefix{Path: path, Result: o})
 	data, err := json.Marshal(c.saved)
 	if err != nil {
 		return
