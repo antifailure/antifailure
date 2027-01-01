@@ -4122,6 +4122,11 @@ empty the rows that point at it, the column is refused and the key is named. Thi
 is the case for a key at a single partition, and before Postgres 15 for a key at
 the whole table.
 
+` + "`" + `DETACH PARTITION ... CONCURRENTLY` + "`" + ` can be cancelled before it ends. Postgres then
+hides the partition from its table, and masking the table would leave its rows as they
+are. So the plan and the run are refused, and the message has the ` + "`" + `FINALIZE` + "`" + ` statement
+that ends it. The partition is then a table of its own.
+
 Some rows are out of reach for a key:
 
 - rows of a table that inherits from the child
@@ -4136,8 +4141,8 @@ only through another table, the run goes on. The plan and the run then name the 
 that nobody could look at.
 
 A ` + "`" + `NOT VALID` + "`" + ` key can have rows without a parent, and the triggers of a key can be
-switched off. The child column then needs a rule of its own, with the same transform
-and the same link.
+switched off, for the whole table or for one partition. The child column then needs a
+rule of its own, with the same transform and the same link.
 
 After masking, Antifailure checks every affected foreign key for rows that lost
 their parent. A login that cannot read both tables can still mask them while Postgres
