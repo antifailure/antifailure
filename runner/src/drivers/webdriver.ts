@@ -202,10 +202,13 @@ async function request(
   base: string, method: string, path: string, body: unknown, timeoutMs: number,
 ): Promise<unknown> {
   const url = `${base}${path}`;
+  // Appium 4 requires a JSON object even for a click or clear.
+  if (method === 'POST' && body === undefined) body = {};
   let response: Response;
   try {
     response = await fetch(url, {
       method,
+      redirect: 'error',
       headers: { 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(timeoutMs),

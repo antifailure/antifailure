@@ -209,7 +209,7 @@ test('another Android process or an unreadable crash log cannot turn a pass into
       return log;
     });
     const r = await phone(t, platform, ANDROID('Pay'), reopened);
-    assert.equal(r.verdict, 'pass', r.detail);
+    assert.equal(r.verdict, log === undefined ? 'blocked' : 'pass', r.detail);
   }
 });
 
@@ -242,4 +242,11 @@ test('an Android crash reported after the deadline cannot replace a timeout', as
     after: { source: ANDROID('Phone') }, state: 4, maxMs: 900,
   });
   assert.equal(result.cause, 'budget-exhausted');
+});
+
+test('an empty embedded Android page cannot disprove an expectation', async t => {
+  const source = '<hierarchy><page class="android.webkit.WebView" package="com.example.shop"></page></hierarchy>';
+  const r = await phone(t, android, ANDROID('Pay'), { after: { source }, state: 4 }, 'Pay', '"Receipt"');
+  assert.equal(r.verdict, 'unverified');
+  assert.equal(r.cause, 'page-unreadable');
 });

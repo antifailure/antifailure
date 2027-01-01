@@ -33,7 +33,7 @@ import { runDesktop } from './drivers/desktop.ts';
 import { runMobile, type MobilePlatform } from './drivers/mobile.ts';
 import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './drivers/ios.ts';
 import {
-  androidPlatform, avds, bootEmulator, devices, emulatorSerial, installApk, toolsPresent,
+  avds, devices, emulatorSerial, prepareAndroid, toolsPresent,
 } from './drivers/android.ts';
 import { gateAnswer, useGate } from './gate.ts';
 import { openAsOthers, type OthersReport } from './others.ts';
@@ -100,7 +100,7 @@ async function mobilePlatformFor(
     );
   }
 
-  let serial = emulatorSerial(await devices(), doc.device);
+  const serial = emulatorSerial(await devices(), doc.device);
   if (!serial) {
     // Nothing attached, so boot one. Named by the job, or the only one
     // installed: a machine with a single emulator image does not need to be
@@ -116,15 +116,9 @@ async function mobilePlatformFor(
             'Start the emulator you want to use.'),
       );
     }
-    serial = await bootEmulator(avd);
+    return prepareAndroid(doc, { avd }, baseURL);
   }
-  if (doc.app) await installApk(serial, doc.app);
-  return androidPlatform({
-    serial,
-    appPackage: doc.id,
-    ...(doc.activity ? { appActivity: doc.activity } : {}),
-    ...(doc.app ? { app: doc.app } : {}),
-  });
+  return prepareAndroid(doc, { serial }, baseURL);
 }
 
 /** The document the engine reads back. */

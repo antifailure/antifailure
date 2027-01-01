@@ -23,8 +23,8 @@ import { stays, finalJudgement, stepsExhausted, type WorkflowResult } from '../e
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { nullSink, type LiveSink } from '../live.ts';
-import { snapshotFrom, type AxLocation, type AxNode } from './ax.ts';
-import { Patience, withSettling, type SettleOptions } from './settle.ts';
+import { locate, snapshotFrom, walk, type AxLocation, type AxNode } from './ax.ts';
+import { fingerprint, Patience, withSettling, type SettleOptions } from './settle.ts';
 import {
   WebDriverSession, ping,
   type Locator,
@@ -38,7 +38,10 @@ export interface MobilePlatform {
   /** Turn a page source into a normalized accessibility tree. */
   parse(source: string): AxNode;
   /** How to find the element whose accessible name is exactly this. */
-  locator(name: string): Locator;
+  locator(name: string, node?: AxNode): Locator;
+  further?(session: WebDriverSession, source: string): Promise<boolean>;
+  typed?(session: WebDriverSession): Promise<void>;
+  release?(): Promise<readonly string[]>;
   /** What a snapshot's url and title say on this surface. */
   context(): AxLocation;
   /** Begin recording the screen, or return undefined when this platform
@@ -111,12 +114,33 @@ export function mobileSnapshot(root: AxNode, at: AxLocation): Snapshot {
   return snapshotFrom(root, at, MOBILE_AX);
 }
 
+export function localEndpoint(address: string): URL {
+  const url = new URL(address);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.port === '0') {
+    throw new Error('Use a local Android test endpoint.');
+  }
+  return url;
+}
+
 const DEFAULT_MAX_STEPS = 40;
 const DEFAULT_SESSION_TIMEOUT_MS = 600_000;
 
 /** runMobile drives every workflow and returns a result for each, in the same
  *  shape the web and terminal drivers produce. */
 export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
+  let results: WorkflowResult[];
+  let left: readonly string[] | undefined;
+  try {
+    results = await driveMobile(job);
+  } finally {
+    left = await job.platform.release?.();
+  }
+  if (left?.length) throw new Error('Android cleanup incomplete: ' + left.join(', '));
+  return results;
+}
+
+async function driveMobile(job: MobileJob): Promise<WorkflowResult[]> {
   // A RUN WITH NOTHING TO DRIVE IS REFUSED, LOUDLY, BEFORE ANY DEVICE IS
   // TOUCHED. This is the single most dangerous line in the file and it is one
   // `if`, so it is worth saying exactly what it prevents.
@@ -157,6 +181,7 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
   // must be BLOCKED by it, never failed: reporting an application broken
   // because our own tooling was not started is the precise mistake that makes
   // a report worthless.
+  if (surface === 'android') localEndpoint(job.serverURL);
   const reachable = await ping(job.serverURL);
 
   const results: WorkflowResult[] = [];
@@ -175,7 +200,7 @@ function unreachable(job: MobileJob, workflow: Workflow, sink: LiveSink): Workfl
   const attempt: Attempt = {
     cause: 'runner-failure',
     detail:
-      `No Appium server is listening at ${job.serverURL}, so the ${job.platform.surface} ` +
+      `No Appium server is listening at ${job.platform.surface === 'android' ? new URL(job.serverURL).origin : job.serverURL}, so the ${job.platform.surface} ` +
       `surface could not be driven at all. This is the runner's own tooling missing, not ` +
       `evidence about the application, so it is blocked rather than failed. Start one with ` +
       `"appium server --port 4723".`,
@@ -233,6 +258,8 @@ async function runOneMobile(
     sink.agent(desc, 'live');
     // Every workflow starts from the application's launch state. See the
     // restart docstring on MobilePlatform for what happens without this.
+    const recording = `${job.artifacts}/${recordingName(workflow.name)}`;
+    if (android) recorder = await platform.record(recording);
     await platform.restart(session);
     launched = true;
     record(`Launch the ${platform.surface} application`, 'launch');
@@ -240,7 +267,7 @@ async function runOneMobile(
     // Started after the session exists, so the recording covers the run rather
     // than the session's own startup, and so a session that never opened does
     // not leave a recorder behind.
-    recorder = await platform.record(`${job.artifacts}/${recordingName(workflow.name)}`);
+    if (!android) recorder = await platform.record(recording);
 
     const history: Action[] = [];
     let stopped: { cause: Cause; detail: string } | undefined;
@@ -250,9 +277,13 @@ async function runOneMobile(
     // passed only because the app happened to finish before the first read.
     // See runner/src/drivers/settle.ts.
     const opened = session;
+    let tree: AxNode | undefined;
+    let source = '';
     const read = async () => {
       checkTime();
-      return mobileSnapshot(platform.parse(await opened.source()), platform.context());
+      source = await opened.source();
+      tree = platform.parse(source);
+      return mobileSnapshot(tree, platform.context());
     };
     const patience = new Patience(job.settle);
     let snapshot = (await patience.first(read)).snapshot;
@@ -310,6 +341,22 @@ async function runOneMobile(
           continue;
         }
         stopped = withSettling(finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
+        if (platform.further && stopped.cause !== 'application-error' && stopped.cause !== 'succeeded') {
+          checkTime();
+          if (await platform.further(session, source)) {
+            const next = await read();
+            if (fingerprint(next) !== fingerprint(settled.snapshot)) {
+              stopped = undefined;
+              snapshot = next;
+              record('Scroll down', 'scroll');
+              continue;
+            }
+          }
+          if (tree && [...walk(tree)].some(({ node }) =>
+            node.role === 'webview' && !node.children?.length && !node.name)) {
+            stopped = { cause: 'page-unreadable', detail: 'Android could not read the embedded page.' };
+          }
+        }
         break;
       }
 
@@ -341,7 +388,8 @@ async function runOneMobile(
       }
 
       checkTime();
-      const element = await session.findElement(platform.locator(target));
+      const node = android && tree ? locate(tree, anchored(target), action.kind === 'click' ? 'control' : 'field') : undefined;
+      const element = await session.findElement(platform.locator(target, node));
       if (!element) {
         // The name was in the snapshot a moment ago and the element is not
         // there now. That is a screen that changed under us, not a fault.
@@ -360,7 +408,9 @@ async function runOneMobile(
         // clearing produces a value nobody typed and a validation error that
         // looks like the application rejecting a correct answer.
         await session.clear(element);
+        checkTime();
         await session.sendKeys(element, action.value);
+        await platform.typed?.(session);
         record(android ? 'Fill a field' : `Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
       } else {
         pressed = target;
@@ -400,7 +450,10 @@ async function runOneMobile(
     // A phone whose application crashed shows its home screen, so what comes of it is
     // nothing to press or an error of the driver's, and neither says crash. The driver
     // knows. One that is gone too cannot answer, and then nothing is said of the app.
-    if (!expired() && session && await platform.crashed?.(session).catch(() => false) && !expired()) {
+    const crash = !expired() && launched && session && await platform.crashed?.(session).catch(() => 'unknown');
+    if (crash === 'unknown' && verdictFor(outcome.cause) === 'pass' && !expired()) {
+      outcome = { cause: 'runner-failure', detail: 'Could not check the Android crash log.' };
+    } else if (crash === true && !expired()) {
       outcome = { cause: 'application-error', detail: 'The device recorded an application crash during this workflow.' };
     } else if (!expired() && launched && session && verdictFor(outcome.cause) !== 'pass' && outcome.cause !== 'application-error'
       && !MAY_END.test(pressed) && platform.ended && await stays(async () => !expired() && platform.ended!(session!).catch(() => false), [0, 1_000, 2_000, 3_000]) && !expired()) {
@@ -506,20 +559,7 @@ export function recordingName(name: string): string {
   return `${safe(name)}-${tag}`;
 }
 
-/** xpathLiteral quotes a string for an XPath expression.
- *
- *  XPath 1.0 has no escape character inside a string literal, so a name
- *  carrying both a single and a double quote cannot be written as one literal
- *  at all and has to be assembled with concat(). An accessible name is
- *  application text and genuinely contains apostrophes ("Don't save"), so this
- *  is a correctness requirement rather than a nicety: the naive version builds
- *  a malformed expression and the server answers with a syntax error that
- *  reads like the app is missing the control. */
-export function xpathLiteral(value: string): string {
-  if (!value.includes("'")) return `'${value}'`;
-  if (!value.includes('"')) return `"${value}"`;
-  return `concat(${value.split("'").map((part) => `'${part}'`).join(`, "'", `)})`;
-}
+export { xpathLiteral } from './axsource.ts';
 
 /** isPlayable answers whether a QuickTime or MP4 file carries its index.
  *

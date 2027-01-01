@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { deflateRawSync } from 'node:zlib';
+import { installApk, requireEmulator, scrollAreas, prepareAndroid } from '../src/drivers/android.ts';
+import { apkPackage } from '../src/drivers/apk.ts';
+import { fromAndroid } from '../src/drivers/axsource.ts';
+import { walk } from '../src/drivers/ax.ts';
+import { mobileSnapshot } from '../src/drivers/mobile.ts';
+import { WebDriverSession as RealSession } from '../src/drivers/webdriver.ts';
+
+test('reject phones, remote endpoints and mismatched packages before setup', async () => {
+  const id = 'dev.antifailure.probe';
+  const device = { serial: 'phone' };
+  await assert.rejects(requireEmulator(device.serial), /emulator/);
+  for (const server of ['ftp://localhost', 'https://remote.invalid', 'http://user@localhost']) {
+    await assert.rejects(prepareAndroid({ id, server }, device));
+    await assert.rejects(prepareAndroid({ id }, device, server));
+  }
+  await assert.rejects(prepareAndroid({ id, app: apk('dev.other') }, device), /differ/);
+});
+
+test('another package cannot supply Android controls or scroll targets', () => {
+  const source = '<hierarchy><a package="other" text="Private" clickable="true" scrollable="true" bounds="[0,0][500,500]"/></hierarchy>';
+  assert.deepEqual(scrollAreas(source, 'dev.probe'), []);
+  assert.ok(!JSON.stringify(fromAndroid(source, 'dev.probe')).includes('Private'));
+});
+
+/** apk writes a file with a manifest in it that names a package, in either way
+ *  the strings of one are written, packed or not. */
+function apk(name: string, how: { utf16?: boolean; stored?: boolean; twice?: boolean; method?: number } = {}): string {
+  const words = ['package', 'manifest', name];
+  const encoded = words.map((word) => (how.utf16
+    ? Buffer.concat([u16(word.length), Buffer.from(word, 'utf16le'), u16(0)])
+    : Buffer.concat([Buffer.from([word.length, Buffer.byteLength(word)]), Buffer.from(word), Buffer.from([0])])));
+  let at = 0;
+  const offsets = encoded.map((one) => { const here = at; at += one.length; return u32(here); });
+  const data = Buffer.concat(encoded);
+  const pool = Buffer.concat([
+    u16(1), u16(28), u32(28 + 12 + data.length), u32(3), u32(0), u32(how.utf16 ? 0 : 0x100), u32(40), u32(0),
+    ...offsets, data,
+  ]);
+  const element = Buffer.concat([
+    u16(0x102), u16(16), u32(56), u32(1), u32(0xffffffff),
+    u32(0xffffffff), u32(1), u16(20), u16(20), u16(1), u16(0), u16(0), u16(0),
+    u32(0xffffffff), u32(0), u32(2), u16(8), Buffer.from([0, 3]), u32(2),
+  ]);
+  const xml = Buffer.concat([u16(3), u16(8), u32(8 + pool.length + element.length), pool, element]);
+  const packed = how.stored ? xml : deflateRawSync(xml);
+  const file = Buffer.from('AndroidManifest.xml');
+  const method = how.method ?? (how.stored ? 0 : 8);
+  const local = Buffer.concat([
+    u32(0x04034b50), u16(20), u16(0), u16(method), u32(0), u32(0), u32(packed.length), u32(xml.length),
+    u16(file.length), u16(0), file, packed,
+  ]);
+  const one = Buffer.concat([
+    u32(0x02014b50), u16(20), u16(20), u16(0), u16(method), u32(0), u32(0), u32(packed.length), u32(xml.length),
+    u16(file.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(0), file,
+  ]);
+  const listed = how.twice ? Buffer.concat([one, one]) : one;
+  const end = Buffer.concat([
+    u32(0x06054b50), u16(0), u16(0), u16(1), u16(1), u32(listed.length), u32(local.length), u16(0),
+  ]);
+  const path = join(mkdtempSync(join(tmpdir(), 'af-apk-')), 'app.apk');
+  writeFileSync(path, Buffer.concat([local, listed, end]));
+  return path;
+}
+function u16(n: number): Buffer { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; }
+function u32(n: number): Buffer { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; }
+
+test('the name is read from an apk however it is written, and from nothing else', async () => {
+  for (const how of [{}, { utf16: true }, { stored: true }, { utf16: true, stored: true }]) {
+    assert.equal(await apkPackage(apk('com.example.ledger', how)), 'com.example.ledger', JSON.stringify(how));
+  }
+  await assert.rejects(apkPackage(apk('com.example.ledger', { twice: true })), /it has 2 files called AndroidManifest\.xml/);
+  await assert.rejects(apkPackage(apk('com.example.ledger', { method: 14 })), /packed in a way Android does not use \(14\)/);
+  await assert.rejects(apkPackage(apk("x'; rm -rf /")), /package name is not one Android accepts/);
+  const junk = join(mkdtempSync(join(tmpdir(), 'af-apk-')), 'junk.apk');
+  writeFileSync(junk, 'not a zip at all');
+  await assert.rejects(apkPackage(junk), /could not be read as an apk/);
+  // Cut anywhere, it is refused and never misread.
+  const whole = readFileSync(apk('com.example.ledger'));
+  for (let length = 0; length < whole.length; length += 1) {
+    writeFileSync(junk, whole.subarray(0, length));
+    await assert.rejects(apkPackage(junk), Error, `${length} of ${whole.length} bytes`);
+  }
+});
+test('what is owed is paid when the runner is killed, newest first', async () => {
+  const at = mkdtempSync(join(tmpdir(), 'af-keeper-'));
+  const note = (word: string) => ({ name: word, run: [process.execPath, '-e',
+    `require('fs').appendFileSync(${JSON.stringify(join(at, 'paid'))}, ${JSON.stringify(`${word}\n`)})`] });
+  const script = join(at, 'runner.ts');
+  writeFileSync(script, `
+import { spawn } from 'node:child_process';
+import { Keeper } from ${JSON.stringify(new URL('../src/drivers/keeper.ts', import.meta.url).href)};
+const keeper = await Keeper.start();
+const started = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
+await keeper.owe({ name: 'a process', end: started.pid });
+await keeper.owe(${JSON.stringify(note('first'))});
+await keeper.owe(${JSON.stringify(note('second'))});
+process.stdout.write(started.pid + '\\n');
+setInterval(() => {}, 1000);
+`);
+  const runner = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const [line] = await once(runner.stdout, 'data') as [Buffer];
+  const pid = Number(String(line).trim());
+  process.kill(pid, 0);
+  runner.kill('SIGKILL');
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (const until = Date.now() + 30_000; alive() && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(alive(), false, 'a process the killed runner had started is still running');
+  assert.equal(readFileSync(join(at, 'paid'), 'utf8'), 'second\nfirst\n');
+});
+
+test('a press sends a JSON object, because a current Appium refuses a POST without one', async () => {
+  // Found on a real emulator: with Appium 4 every press was refused with "HTTP
+  // request body must be a JSON object", so nothing on a phone could be tapped.
+  const { createServer } = await import('node:http');
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const refused = req.method === 'POST' && !body.startsWith('{');
+      res.writeHead(refused ? 400 : 200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        value: refused
+          ? { error: 'invalid argument', message: 'HTTP request body must be a JSON object' }
+          : req.url === '/session' ? { sessionId: 'fixture' } : null,
+      }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const { port } = server.address() as { port: number };
+    const session = await RealSession.create({ serverURL: `http://127.0.0.1:${port}` }, {}, 5_000);
+    await session.click('button');
+    await session.clear('field');
+  } finally {
+    server.close();
+  }
+});
+
+// What an API 36 emulator returned, from the runs that drove the probe on it.
+function captured(name: 'launch' | 'typed' | 'list'): string {
+  if (name === 'list') return '<hierarchy><list class="android.widget.ListView" scrollable="true" bounds="[0,0][1080,2400]"/></hierarchy>';
+  const empty = name === 'launch';
+  return `<hierarchy>
+    <field class="android.widget.EditText" content-desc="Email" text="${empty ? 'Email' : 'Núñez'}" hint="Email" showing-hint="${empty}" enabled="true"/>
+    <button class="android.widget.Button" text="SIGN IN" content-desc="Sign In" clickable="true" enabled="true"/>
+    <row class="android.widget.LinearLayout" clickable="true" enabled="true">
+      <label class="android.widget.TextView" text="Check Connection" enabled="true"/>
+    </row>
+  </hierarchy>`;
+}
+
+const seen = (source: string) => mobileSnapshot(fromAndroid(source), { url: 'android://probe', title: 'probe' });
+
+test('an empty Android field that reports its hint as its text reads as empty', () => {
+  assert.match(captured('launch'), /text="Email"[^>]*showing-hint="true"/, 'the capture no longer shows the case');
+  assert.deepEqual(seen(captured('launch')).fields.map((f) => [f.name, f.filled]), [['Email', false]]);
+  assert.deepEqual(seen(captured('typed')).fields.map((f) => [f.name, f.filled]), [['Email', true]]);
+});
+
+test('an Android field with only a hint keeps its name, and what is typed is never on the screen', () => {
+  const bare = captured('typed').replace('content-desc="Email" ', '');
+  assert.notEqual(bare, captured('typed'));
+  const screen = seen(bare);
+  assert.deepEqual(screen.fields.map((f) => [f.name, f.filled]), [['Email', true]]);
+  assert.ok(!screen.text.includes('Núñez'), `typed words counted as the application's: ${screen.text}`);
+});
+
+test('an Android row that can be pressed is a button named by the words inside it', () => {
+  // What a Compose or a React Native button is on a device.
+  const screen = seen(captured('launch'));
+  assert.ok(screen.controls.includes('Check Connection'), JSON.stringify(screen.controls));
+});
+
+test('a control inside a pressable row keeps its own name and is left out of the row', () => {
+  const row = `<hierarchy><a class="android.view.ViewGroup" clickable="true" enabled="true">
+    <b class="android.widget.TextView" text="Order 5" clickable="false" enabled="true"/>
+    <c class="android.view.View" clickable="true" enabled="true"><d class="android.widget.TextView" text="Cancel" clickable="false" enabled="true"/></c>
+    <e class="android.widget.ImageView" content-desc="More" clickable="true" enabled="true"/></a></hierarchy>`;
+  assert.deepEqual(seen(row).controls, ['Order 5', 'Cancel', 'More']);
+});
+
+test('visible Android words are kept beside a description that says something else', () => {
+  const price = '<hierarchy><a class="android.widget.TextView" text="$12.00" content-desc="twelve dollars" enabled="true"/></hierarchy>';
+  assert.equal(seen(price).text, 'twelve dollars\n$12.00');
+  assert.ok(!seen(captured('launch')).text.includes('SIGN IN'), 'a button in capitals was read twice');
+});
+
+test('an Android radio group is one choice', () => {
+  const group = (on: string) => `<hierarchy><g class="android.widget.RadioGroup" enabled="true">
+    <r class="android.widget.RadioButton" text="Monthly" checkable="true" checked="${on}" enabled="true"/>
+    <r class="android.widget.RadioButton" text="Yearly" checkable="true" checked="false" enabled="true"/></g></hierarchy>`;
+  assert.deepEqual(seen(group('true')).fields.map((f) => f.filled), [true, true]);
+  assert.deepEqual(seen(group('false')).fields.map((f) => f.filled), [false, false]);
+});
+
+test('every Android node is found by its place and by what was read there', () => {
+  const refs = [...walk(fromAndroid(captured('launch')))].map(({ node }) => node.ref!);
+  assert.equal(new Set(refs).size, refs.length, 'two nodes share one address');
+  assert.ok(refs.every((ref) => ref.startsWith('/hierarchy')));
+  const email = refs.find((ref) => ref.includes('EditText'))!;
+  assert.match(email, /@content-desc='Email'/);
+  // A field with no description has only its contents to tell it by, and typing
+  // changes those.
+  const bare = captured('typed').replace('content-desc="Email" ', '');
+  const field = [...walk(fromAndroid(bare))].map(({ node }) => node.ref!).find((ref) => ref.includes('EditText'))!;
+  assert.ok(!field.includes('@text'), field);
+  assert.match(refs.find((ref) => ref.includes('LinearLayout') && ref.includes("'Check Connection'"))!,
+    /\.\/\/\*\[normalize-space\(@text\)='Check Connection'/);
+});
+
+test('a scroll stays away from the edge that leaves the application', () => {
+  // The list runs to the bottom of a 1080 by 2400 screen. A swipe from there
+  // opened the recent applications on a real device.
+  const [area] = scrollAreas(captured('list'));
+  assert.ok(area, 'the list was not found');
+  assert.ok(area.top + area.height < 2400 * 0.9, JSON.stringify(area));
+  assert.ok(area.left > 50 && area.left + area.width < 1030, JSON.stringify(area));
+  assert.deepEqual(scrollAreas(captured('launch')), []);
+  assert.deepEqual(scrollAreas(captured('list').replaceAll('android.widget.ListView', 'androidx.viewpager.widget.ViewPager')), []);
+});
+
+test('a row cannot take a typed value as its accessible name', () => {
+  const screen = seen('<hierarchy><row class="android.view.View" clickable="true" enabled="true">' +
+    '<field class="android.widget.EditText" text="Private" enabled="true"/></row></hierarchy>');
+  assert.ok(!screen.text.includes('Private'));
+  assert.ok(!screen.controls.includes('Private'));
+});
+
+test('an Android 11 cold start retries while storage is not ready', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const sdk = mkdtempSync(join(tmpdir(), 'af-cold-'));
+  const previous = process.env['ANDROID_HOME'];
+  t.after(() => {
+    if (previous === undefined) delete process.env['ANDROID_HOME'];
+    else process.env['ANDROID_HOME'] = previous;
+    rmSync(sdk, { recursive: true, force: true });
+  });
+  process.env['ANDROID_HOME'] = sdk;
+  mkdirSync(join(sdk, 'platform-tools'));
+  writeFileSync(join(sdk, 'platform-tools', 'adb'), `#!/bin/sh
+if [ ! -f "$ANDROID_HOME/started" ]; then
+  touch "$ANDROID_HOME/started"
+  echo "PackageManagerInternal.freeStorage on a null object reference" >&2
+  exit 1
+fi
+echo Success
+`, { mode: 0o755 });
+  await installApk('emulator-5554', 'probe.apk', { timeoutMs: 10_000 });
+});

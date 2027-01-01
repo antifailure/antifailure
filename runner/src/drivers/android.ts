@@ -23,8 +23,11 @@ import { access, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { Keeper } from './keeper.ts';
+import { apkPackage, fileSha256 } from './apk.ts';
+import type { MobileDoc } from '../jobdoc.ts';
 import { fromAndroid } from './axsource.ts';
-import { isPlayable, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
+import { isPlayable, localEndpoint, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
 import type { SurfaceDriver } from './driver.ts';
 import type { AxLocation, AxNode } from './ax.ts';
 import type { Locator, WebDriverSession } from './webdriver.ts';
@@ -42,10 +45,11 @@ export const android: SurfaceDriver = {
 
 /** What an Android run needs to know about the device and the app. */
 export interface AndroidTarget {
-  /** The adb serial, "emulator-5554" or a device's own. */
+  /** The serial of the selected emulator. */
   readonly serial: string;
-  /** The built .apk to install. Absent drives an app already installed. */
-  readonly app?: string;
+  readonly installedHash?: string;
+  readonly keeper?: Keeper;
+  readonly baseURL?: string;
   readonly appPackage: string;
   /** The launchable activity. Absent lets the driver resolve it from the
    *  package's manifest, which is what an apk installed out of band needs. */
@@ -70,7 +74,7 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
         'appium:udid': target.serial,
         'appium:appPackage': target.appPackage,
         ...(target.appActivity ? { 'appium:appActivity': target.appActivity } : {}),
-        ...(target.app ? { 'appium:app': target.app } : {}),
+        'appium:autoLaunch': false,
         'appium:noReset': true,
         'appium:newCommandTimeout': 300,
         // UiAutomator2's own helper apks have to be installed on the device
@@ -83,18 +87,34 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
     },
 
     parse(source: string): AxNode {
-      return fromAndroid(source);
+      return fromAndroid(source, target.appPackage);
     },
 
-    locator(name: string): Locator {
-      // XPath, matching exactly the two attributes fromAndroid builds a name
-      // out of and in the same order of preference, so the element acted on is
-      // the element that was read. See the same note on the iOS locator.
+    locator(name: string, node?: AxNode): Locator {
+      if (node?.ref && node.owner === target.appPackage) return { using: 'xpath', value: node.ref };
       const literal = xpathLiteral(name);
       return {
         using: 'xpath',
-        value: `//*[@content-desc=${literal} or @text=${literal}]`,
+        value: `//*[@package=${xpathLiteral(target.appPackage)} and (@content-desc=${literal} or @text=${literal} or @hint=${literal})]`,
       };
+    },
+
+    async typed(session) {
+      await session.execute('mobile: hideKeyboard').catch(() => undefined);
+    },
+
+    async further(session, source) {
+      for (const area of scrollAreas(source, target.appPackage).slice(0, 3)) {
+        try {
+          await session.execute('mobile: scrollGesture', [{ ...area, direction: 'down', percent: 1 }]);
+          return true;
+        } catch { /* Try another scrollable area. */ }
+      }
+      return false;
+    },
+
+    async release() {
+      return await target.keeper?.settle() ?? [];
     },
 
     context(): AxLocation {
@@ -103,7 +123,7 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
     },
 
     async record(into: string): Promise<Recorder | undefined> {
-      return startRecording(target.serial, `${into}.mp4`);
+      return startRecording(target.serial, `${into}.mp4`, target.keeper);
     },
 
     async ended(session: WebDriverSession): Promise<boolean> {
@@ -112,7 +132,10 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
 
     async crashed(session: WebDriverSession): Promise<boolean> {
       const since = launches.get(session);
-      if (!since) return false;
+      if (!since) {
+        if (target.keeper) throw new Error('No device clock.');
+        return false;
+      }
       // Android 11 has no --uid filter. Require ActivityManager’s system UID here.
       // The third field identifies the process. Never report the payload.
       const events = await read(target.serial, [
@@ -125,13 +148,23 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
     },
 
     async restart(session: WebDriverSession): Promise<void> {
-      // Same reason as the iOS driver: a session attaches to a running app,
-      // so without this the second workflow starts on the first one's screen.
-      // UiAutomator2 spells the argument `appId`, not `bundleId`.
       await session.execute('mobile: terminateApp', [{ appId: target.appPackage }]);
+      if (target.keeper) {
+        await requireEmulator(target.serial);
+        if (target.installedHash) {
+          await assertInstalled(target.serial, target.appPackage, target.installedHash);
+          const cleared = await adb(target.serial, ['shell', 'pm', 'clear', shellQuote(target.appPackage)]);
+          if (cleared.trim() !== 'Success') throw new Error('Could not reset the test app.');
+        }
+      }
       // Use the device clock, not the host's. A crash during activation counts too.
       const since = (await read(target.serial, ['shell', 'date', '+%s.%N']).catch(() => '')).trim();
       if (/^\d+\.\d{9}$/.test(since)) launches.set(session, since);
+      if (target.keeper) {
+        const result = await adb(target.serial, launchArgs(await launcherOf(target), target.baseURL));
+        if (/^\s*(Error|Exception|SecurityException)|Status: (?!ok)/m.test(result)) throw new Error('Android could not launch the app.');
+        return;
+      }
       await session.execute('mobile: activateApp', [{ appId: target.appPackage }]);
     },
   };
@@ -145,7 +178,18 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
 export function sdkRoot(): string {
   return process.env['ANDROID_HOME']
     ?? process.env['ANDROID_SDK_ROOT']
-    ?? join(homedir(), 'Library', 'Android', 'sdk');
+    ?? defaultSdkRoot(process.platform, homedir());
+}
+
+/** defaultSdkRoot is where the Android installer puts the SDK, per system.
+ *
+ *  It used to be the macOS path on every system, which is a path that does
+ *  not exist on Linux or Windows, so a machine that had installed the SDK the
+ *  normal way was told the SDK was missing. */
+export function defaultSdkRoot(platform: NodeJS.Platform, home: string): string {
+  if (platform === 'darwin') return join(home, 'Library', 'Android', 'sdk');
+  if (platform === 'win32') return join(home, 'AppData', 'Local', 'Android', 'Sdk');
+  return join(home, 'Android', 'Sdk');
 }
 
 /** adbPath is the adb binary, whether or not the SDK is on PATH.
@@ -239,6 +283,7 @@ export async function bootEmulator(
     readonly wipe?: boolean;
     /** Megabytes of guest RAM, overriding the AVD's own setting. */
     readonly memoryMb?: number;
+    readonly keeper?: Keeper;
   } = {},
 ): Promise<string> {
   const before = new Set((await devices()).map((d) => d.serial));
@@ -264,13 +309,22 @@ export async function bootEmulator(
     ],
     { stdio: ['ignore', 'ignore', 'ignore'], detached: true },
   );
+  await once(child, 'spawn');
   child.unref();
+  if (child.pid !== undefined) await options.keeper?.owe({ name: 'the test emulator', end: child.pid });
 
   const deadline = Date.now() + (options.timeoutMs ?? 300_000);
   let serial: string | undefined;
   while (Date.now() < deadline) {
     if (!serial) {
-      serial = (await devices()).map(d => d.serial).find(s => EMULATOR.test(s) && !before.has(s));
+      for (const device of await devices()) {
+        if (before.has(device.serial) || device.state !== 'device' || !EMULATOR.test(device.serial)) continue;
+        const name = await deviceOutput(device.serial, ['emu', 'avd', 'name']).catch(() => '');
+        if (name.split(/\s*\r?\n/)[0] === avd) {
+          serial = device.serial;
+          break;
+        }
+      }
     }
     if (serial) {
       if (await packageManagerReady(serial)) return serial;
@@ -310,9 +364,11 @@ export async function packageManagerReady(serial: string): Promise<boolean> {
  *  and be gone again when its process is restarted. Treating either as a
  *  permanent failure turns a device that is nearly ready into a run that
  *  reports it could not install. */
-const STILL_SETTLING = /device is still booting|Can't find service: package|closed/i;
+// On an Android 11 cold boot the package list can be ready before the
+// storage service can reserve space for the installation.
+const STILL_SETTLING = /device is still booting|Can't find service: package|closed|PackageManagerInternal\.freeStorage/i;
 
-/** installApk installs, replacing any previous copy.
+/** installApk installs the test application without granting runtime permissions.
  *
  *  Retried, because the refusals above are timing rather than truth. The
  *  alternative is to wait longer before the first attempt, which cannot work:
@@ -328,15 +384,17 @@ export async function installApk(
   let last = '';
   for (;;) {
     try {
-      // -r replaces, -t allows a test-only build, -g grants the manifest's
-      // runtime permissions so a run is not stopped by a permission dialog
-      // nobody wrote a workflow step for.
-      await run(adbPath(), ['-s', serial, 'install', '-r', '-t', '-g', apk], { timeout: 180_000 });
+      const { stdout } = await run(adbPath(), ['-s', serial, 'install', '--no-incremental', '-t', apk], { timeout: 180_000 });
+      if (!/^Success\s*$/m.test(stdout)) {
+        if (STILL_SETTLING.test(stdout)) throw new Error('Android device is still booting.');
+        throw new Error('Android refused the install.');
+      }
       return;
     } catch (err) {
       last = err instanceof Error ? err.message : String(err);
+      if (err instanceof Error && 'stdout' in err) last += String(err.stdout);
       if (!STILL_SETTLING.test(last) || Date.now() >= deadline) {
-        throw new Error(`could not install ${apk} on ${serial}: ${last}`);
+        throw new Error('Android could not install the test APK.');
       }
       await new Promise((resolve) => setTimeout(resolve, 5_000));
     }
@@ -349,8 +407,16 @@ export async function installApk(
  *  the same reason the iOS one does: a recording is evidence about a run, and
  *  a run that produced a verdict must not become a failure because the camera
  *  did not work. */
-async function startRecording(serial: string, path: string): Promise<Recorder | undefined> {
-  const remote = `/sdcard/af-${Date.now()}.mp4`;
+async function startRecording(
+  serial: string, path: string, keeper: Keeper | undefined,
+): Promise<Recorder | undefined> {
+  const file = `af-${Date.now()}.mp4`;
+  const remote = `/sdcard/${file}`;
+  await keeper?.owe({
+    name: `the screen recording ${file} on ${serial}`,
+    run: [adbPath(), '-s', serial, 'shell', `${stopOnDevice(remote)}; rm -f ${remote}`],
+    still: { run: [adbPath(), '-s', serial, 'shell', 'ls', '/sdcard/'], says: file },
+  });
   let child;
   try {
     child = spawn(
@@ -379,6 +445,14 @@ async function startRecording(serial: string, path: string): Promise<Recorder | 
   return { stop: () => stopRecording(serial, child, remote, path, startedAt) };
 }
 
+/** stopOnDevice ends this recording and no other: a person can be recording their
+ *  own screen. It asks the processes named screenrecord and never searches command
+ *  lines, because Android's pkill then ends the shell it runs in, and whatever
+ *  comes after it in the same command is not done. */
+function stopOnDevice(remote: string): string {
+  return `for p in $(pidof screenrecord); do grep -q ${remote} /proc/$p/cmdline && kill -INT $p; done`;
+}
+
 /** The shortest recording worth finalizing, for the reason above. */
 const RECORDER_MINIMUM_MS = 2_500;
 
@@ -405,7 +479,7 @@ async function stopRecording(
     const short = RECORDER_MINIMUM_MS - (Date.now() - startedAt);
     if (short > 0) await new Promise((resolve) => setTimeout(resolve, short));
 
-    await run(adbPath(), ['-s', serial, 'shell', 'pkill', '-INT', '-f', 'screenrecord'])
+    await run(adbPath(), ['-s', serial, 'shell', stopOnDevice(remote)])
       .catch(() => undefined);
 
     if (child.exitCode === null) {
@@ -434,5 +508,183 @@ async function stopRecording(
     return (await isPlayable(path)) ? path : undefined;
   } catch {
     return undefined;
+  }
+}
+
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** launchArgs is the adb arguments, after `-s serial`, that launch one activity.
+ *
+ *  Exported so a unit test can read the exact words the device will receive.
+ *  `am start` rather than Appium's activateApp, because the extra that carries
+ *  the environment address has to arrive with the launch: activating a running
+ *  app would keep whatever it was started with.
+ *
+ *  The activity is always named with -n. Naming the package alone, with -p,
+ *  looks like it would do and does not: Android only starts an unnamed activity
+ *  that declares the DEFAULT category, and a launcher activity does not, so on
+ *  a real device every launch was refused. */
+export function launchArgs(component: string, baseURL?: string): string[] {
+  return [
+    'shell', 'am', 'start', '-W',
+    '-a', shellQuote('android.intent.action.MAIN'),
+    '-c', shellQuote('android.intent.category.LAUNCHER'),
+    '-n', shellQuote(component),
+    ...(baseURL ? ['--es', shellQuote('AF_BASE_URL'), shellQuote(baseURL)] : []),
+  ];
+}
+
+/** launcherOf is the component a person's tap on the app's icon starts: the one
+ *  the job named, or the one the device's package manager answers with. */
+async function launcherOf(target: AndroidTarget): Promise<string> {
+  if (target.appActivity) return `${target.appPackage}/${target.appActivity}`;
+  const said = await adb(target.serial, [
+    'shell', 'cmd', 'package', 'resolve-activity', '--brief',
+    '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER',
+    shellQuote(target.appPackage),
+  ]);
+  const ours = (text: string) => text.split('\n').map((line) => line.trim())
+    .filter((line) => line.startsWith(`${target.appPackage}/`));
+  const [only] = ours(said);
+  if (only) return only;
+  // More than one icon, and the device answers with its own chooser. A debug
+  // build with LeakCanary in it is the common case. The application's own
+  // screens are preferred to one a library brought.
+  const all = ours(await adb(target.serial, [
+    'shell', 'cmd', 'package', 'query-activities', '--brief',
+    '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER',
+    shellQuote(target.appPackage),
+  ]));
+  const first = all.find((line) => {
+    const name = line.slice(target.appPackage.length + 1);
+    return name.startsWith('.') || name.startsWith(`${target.appPackage}.`);
+  }) ?? all[0];
+  if (first) return first;
+  throw new Error('No launcher activity for the Android app.');
+}
+
+async function adb(serial: string, args: string[]): Promise<string> {
+  const { stdout } = await run(adbPath(), ['-s', serial, ...args], { timeout: 60_000 });
+  return stdout;
+}
+
+export async function requireEmulator(serial: string): Promise<void> {
+  if (!EMULATOR.test(serial) || !(await adb(serial, ['shell', 'getprop ro.boot.qemu; getprop ro.kernel.qemu'])).split(/\s+/).includes('1')) {
+    throw new Error('Only an Android emulator can be used.');
+  }
+}
+
+export function mappedTo(listed: string, port: number): string | undefined {
+  for (const line of listed.split('\n')) {
+    const at = /(\S+)\s+(\S+)\s*$/.exec(line);
+    if (at && at[1] === `tcp:${port}`) return at[2];
+  }
+  return undefined;
+}
+
+async function assertInstalled(serial: string, id: string, hash: string): Promise<void> {
+  const said = await adb(serial, ['shell', 'pm', 'path', shellQuote(id)]).catch(() => '');
+  const path = said.split('\n').map((line) => line.trim())
+    .find((line) => line.startsWith('package:'))?.slice('package:'.length);
+  if (path) {
+    const theirs = /^[0-9a-f]{64}/m.exec(await adb(serial, ['shell', 'sha256sum', shellQuote(path)]))?.[0];
+    if (theirs === hash) return;
+  }
+  throw new Error('The installed Android app does not match the supplied APK.');
+}
+
+export function scrollAreas(source: string, owner?: string): readonly {
+  left: number; top: number; width: number; height: number;
+}[] {
+  return [...source.matchAll(/<[^>]*\bscrollable="true"[^>]*>/g)]
+    .map(([tag]) => tag)
+    .filter(tag => !owner || tag.includes(` package="${owner}"`))
+    .filter((tag) => !/\bclass="[^"]*(ViewPager|HorizontalScrollView)/.test(tag))
+    .flatMap((tag) => {
+      const at = /\bbounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"/.exec(tag);
+      if (!at) return [];
+      const [left, top, right, bottom] = at.slice(1).map(Number) as [number, number, number, number];
+      return right > left && bottom > top
+        ? [{
+            left: Math.round(left + (right - left) * 0.1),
+            top: Math.round(top + (bottom - top) * 0.15),
+            width: Math.round((right - left) * 0.8),
+            height: Math.round((bottom - top) * 0.7),
+          }] : [];
+    })
+    .sort((a, b) => b.width * b.height - a.width * a.height);
+}
+
+export async function prepareAndroid(
+  doc: MobileDoc, device: { serial: string } | { avd: string }, baseURL?: string,
+): Promise<MobilePlatform> {
+  if (!/^[A-Za-z]\w*(\.[A-Za-z]\w*)+$/.test(doc.id)) throw new Error('Invalid application ID.');
+  if (doc.activity && !/^\.?[a-zA-Z_$][\w$]*(\.[a-zA-Z_$][\w$]*)*$/.test(doc.activity)) {
+    throw new Error('Invalid Android activity.');
+  }
+  if (doc.server !== undefined) localEndpoint(doc.server);
+  const endpoint = baseURL ? localEndpoint(baseURL) : undefined;
+  if (endpoint?.hostname === 'localhost') endpoint.hostname = '127.0.0.1';
+  if (doc.app && await apkPackage(doc.app) !== doc.id) throw new Error('APK and application ID differ.');
+
+  let stage = 'start the emulator';
+  const keeper = await Keeper.start();
+  try {
+    const serial = 'serial' in device ? device.serial : await bootEmulator(device.avd, { keeper });
+    stage = 'verify the emulator';
+    await requireEmulator(serial);
+    const on = (...args: string[]): [string, ...string[]] => [adbPath(), '-s', serial, ...args];
+    const list = ['shell', 'pm', 'list', 'packages', '-u'];
+    stage = 'list installed apps';
+    const packages = (await adb(serial, list)).split(/\s+/).filter(line => line.startsWith('package:'));
+    if (!packages.length) throw new Error('Cannot check installed packages.');
+    const missing = !packages.includes('package:' + doc.id);
+    if (missing && !doc.app) throw new Error('The app is missing.');
+    const hash = doc.app && await fileSha256(doc.app);
+    if (doc.app && hash) {
+      if (missing) {
+        await requireEmulator(serial);
+        await keeper.owe({
+          name: 'test APK', run: on('shell',
+            `path=$(pm path ${doc.id} | head -1); ` +
+            `case "$path" in package:*) sum=$(sha256sum "\${path#package:}") || exit 1; ` +
+            `[ "\${sum%% *}" = ${hash} ] && pm uninstall ${doc.id};; esac`),
+          still: { run: on(...list), says: 'package:' + doc.id + '\n' },
+        });
+        stage = 'install the APK';
+        await installApk(serial, doc.app);
+      }
+      stage = 'verify the installed APK';
+      await assertInstalled(serial, doc.id, hash);
+    }
+    stage = 'connect the local test port';
+    if (endpoint) {
+      const port = Number(endpoint.port || (endpoint.protocol === 'https:' ? 443 : 80));
+      const local = 'tcp:' + port;
+      const existing = mappedTo(await adb(serial, ['reverse', '--list']), port);
+      if (existing && existing !== local) throw new Error('Test port already in use.');
+      if (!existing) {
+        await keeper.owe({
+          name: 'test port', run: on('reverse', '--remove', local),
+          still: { run: on('reverse', '--list'), says: ' ' + local + ' ' },
+        });
+        await adb(serial, ['reverse', '--no-rebind', local, local]);
+      }
+    }
+    const target = {
+      serial, keeper, appPackage: doc.id,
+      ...(missing && hash ? { installedHash: hash } : {}),
+      ...(doc.activity ? { appActivity: doc.activity } : {}),
+      ...(endpoint ? { baseURL: endpoint.href } : {}),
+    };
+    stage = 'find the launcher activity';
+    const component = await launcherOf(target);
+    return androidPlatform({ ...target, appActivity: component.slice(doc.id.length + 1) });
+  } catch {
+    const left = await keeper.settle();
+    throw new Error(left.length ? 'Android setup failed and cleanup was incomplete.' :
+      `Android setup failed: could not ${stage}.`);
   }
 }

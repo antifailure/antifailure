@@ -95,6 +95,28 @@ The first iOS run on a machine builds WebDriverAgent with `xcodebuild`, which
 takes minutes. Later runs reuse the build and take seconds. The driver's default
 timeout allows for it, because a short one reads exactly like a broken driver.
 
+## Check the Android driver
+
+Use a disposable emulator without the probe installed. Start Appium with
+`UiAutomator2` on localhost port 4723. Set `ANDROID_HOME` to the SDK folder and
+`ANDROID_SERIAL` to the emulator serial shown by `adb devices`. From the repo root:
+
+```sh
+bash examples/mobile-probe/android/build.sh
+node --test runner/test/android-probe.ts
+```
+
+The check installs the probe, signs in, checks that the next workflow starts
+signed out, and tests a failed deletion and missing order history. It also
+contacts a local server, scrolls to the last transfer and opens a report that
+deliberately crashes. The driver removes its installation and port forwarding.
+Recordings stay in a temporary folder on this machine.
+
+For your own app, the driver passes the local server address in the
+`AF_BASE_URL` launch extra. It resets data between workflows only for apps it
+installed. An app already on the emulator keeps its data, so use a fresh
+emulator if a test must start signed out.
+
 ## Check the Android shop on an emulator
 
 Use a disposable emulator, not a personal phone. The probe has no accounts,
@@ -102,7 +124,8 @@ payments or database. Each button replaces the shop with a receipt. A switch
 on the test activity makes it show the wrong receipt after the same press.
 For example, **Place order** should show **Orders: 1**, not **Orders: 2**.
 
-Start Appium with UiAutomator2 on localhost port 4723. Set `ANDROID_HOME` to
+Start Appium with the `UiAutomator2` driver on localhost port 4723.
+Set `ANDROID_HOME` to
 the SDK folder and put its platform tools on your path. With the emulator
 running, start in the repository root:
 
