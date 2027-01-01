@@ -319,3 +319,20 @@ Run it again with the same directory to finish interrupted cases. Use
 failure counts as a match. A changed observation reports the first differing
 decision. Keep the checkout with the record. The record contains file
 digests and decisions, so it cannot restore source files by itself.
+
+Use `option-1` through `option-32` for project actions. For example, bind
+one slot to an employee checking a balance and another to a customer reading
+a receipt. Offer only the actions the current person can take. Built-in
+actions have priority, then the numbered slots run in numeric order.
+The engine tries shorter paths first. Each path starts with a fresh copy.
+
+An observation can include a `state` object with whole numbers from 0 to
+65535. Use stable synthetic numbers for `actor`, `permission`, `goal`,
+`personality`, `tick`, `pending`, `seed`, `response`, `rule`, `service`,
+`job` and `revision`. Keep the mapping with the adapter. A clock tick
+cannot go backwards. The engine compares these values on each rebuilt
+prefix, so two identical screens can lead to different checks. Leave
+customer identifiers, response bodies and credentials out of observations.
+
+In a mixed project, checks keep their declared order. If a command fails
+or lacks evidence, later checks run again even if the cache holds a pass.

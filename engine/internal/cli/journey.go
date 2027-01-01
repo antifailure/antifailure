@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -44,36 +45,40 @@ func (t runTree) executeChecks(ctx context.Context, o copyTarget, opts env.Chang
 	// Mixed manifests can depend on command order. Only move independent
 	// journeys, each of which promises to rebuild its own copy.
 	checks := t.manifest.Checks
-	if len(checks) == 0 || slices.ContainsFunc(checks, func(c schema.Check) bool { return !check.IsJourney(c.Args) }) {
-		return o.RunChecks(ctx, t.plan.Checks)
-	}
-	var priority []string
-	if byChange && t.plan.Checks == nil {
+	plan := check.Plan{}
+	independent := len(checks) > 0 && !slices.ContainsFunc(checks, func(c schema.Check) bool { return !check.IsJourney(c.Args) })
+	if independent && byChange && t.plan.Checks == nil {
 		profile, err := o.Change(ctx, opts)
 		if err == nil {
-			priority = affectedJourneys(profile, checks)
+			plan.Priority = affectedJourneys(profile, checks)
 		}
-		if len(priority) == 0 {
+		if len(plan.Priority) == 0 {
 			t.choose("Run all journeys", "the diff cannot isolate the affected consumers")
 		} else {
-			t.choose("Start with "+strings.Join(priority, ", "), "the change matches these features and other journeys may consume their results")
+			t.choose("Start with "+strings.Join(plan.Priority, ", "), "the change matches these features and other journeys may consume their results")
 		}
 	}
-	var results []check.Result
-	for _, first := range []bool{true, false} {
-		for _, c := range checks {
-			if (t.plan.Checks != nil && !slices.Contains(t.plan.Checks, c.Name)) || slices.Contains(priority, c.Name) != first {
-				continue
-			}
-			got, err := o.RunChecks(ctx, []string{c.Name})
-			if err != nil {
-				return results, err
-			}
-			if len(got) == 0 {
-				got = []check.Result{{Name: c.Name, Verdict: check.VerdictBlocked, Detail: "journey returned no result"}}
-			}
-			results = append(results, got...)
+	remaining := map[string]bool{}
+	for _, c := range checks {
+		if len(c.Inputs) > 0 && (t.plan.Checks == nil || slices.Contains(t.plan.Checks, c.Name)) {
+			remaining[c.Name] = true
 		}
 	}
-	return results, nil
+	fresh := false
+	plan.Observe = func(result check.Result) bool {
+		for _, step := range result.Timeline {
+			t.choose(result.Name+": "+step.Action, step.Why)
+		}
+		delete(remaining, result.Name)
+		if !fresh && len(remaining) > 0 && result.Verdict != check.VerdictPass && ctx.Err() == nil {
+			fresh = true
+			t.choose("Run remaining checks without saved passes", "an earlier check failed or could not supply evidence")
+		}
+		return fresh
+	}
+	results, err := o.RunPlannedChecks(ctx, t.plan.Checks, plan)
+	if err == nil && independent && len(results) == 0 {
+		return nil, fmt.Errorf("no selected journey returned a result")
+	}
+	return results, err
 }

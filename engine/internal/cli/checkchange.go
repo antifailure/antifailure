@@ -167,7 +167,7 @@ type copyTarget interface {
 	CountsRecords() bool
 	CountRecords(ctx context.Context, schema bool) *insights.Records
 	CompareStartRecords(ctx context.Context, rev, golden string, ttl time.Duration) (env.StartRecords, error)
-	RunChecks(context.Context, []string) ([]check.Result, error)
+	RunPlannedChecks(context.Context, []string, check.Plan) ([]check.Result, error)
 	RunChaos(context.Context, report.Policy) (*env.ChaosRun, error)
 	Decisions(context.Context, int) ([]local.Decision, error)
 	BrowserNotes() []string
@@ -679,11 +679,6 @@ func runPhases(
 			return
 		}
 		out.Checks, out.ChecksErr = tree.executeChecks(ctx, o, env.ChangeOptions{Head: head, Getenv: e.Getenv}, opts.command == "af ci" || plan.Scope == "")
-		for _, result := range out.Checks {
-			for _, step := range result.Timeline {
-				tree.choose(result.Name+": "+step.Action, step.Why)
-			}
-		}
 		if out.ChecksErr != nil {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{
 				Check: "The checks did not run", Reason: redact.Log(clean(out.ChecksErr.Error()))})

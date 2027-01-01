@@ -29,3 +29,19 @@ unlisted tasks work.
 Test both sides of each decision with the same project. Change the reply,
 not the task. See the runner decision and parallel execution tests and
 `TestDecisionsUseTheCopyNotJustTheDiff` in the CLI tests.
+
+## Command observations
+
+Keep command selection in `runTree.executeChecks`. Pass one plan to
+`RunPlannedChecks` so the environment prepares redaction and checks declared
+credentials across the selection before dispatch. Run ordinary commands in
+manifest order. Only reorder a batch consisting entirely of independent
+journey adapters. After each command, `Plan.Observe` records the adapter's
+steps and can require the rest of the batch to ignore saved passes. Collect
+query statistics after the last command to include writes from that batch.
+
+To extend a journey, map additional actions to stable slots and implement
+their transitions in the project adapter. Add facts to the engine only for
+observations that need a shared selection rule. Test the choice and the
+case where the observation is missing. Recreating an earlier prefix must
+give the same facts, offers and state before the new action can count.

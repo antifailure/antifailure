@@ -49,3 +49,14 @@ func TestCommandQueriesIncludePriorWrite(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, fmt.Sprint(f.calls), "check worker queries")
 }
+
+func TestCommandOnlyFeedback(t *testing.T) {
+	f := newFakeCopy("worker/config.yaml")
+	f.m = &schema.Manifest{Checks: []schema.Check{{Name: "worker", Command: "false"}, {Name: "consumer", Command: "true", Inputs: []string{"src/**"}}}}
+	f.checkSays = "failed"
+	_, out, err := afTest(t, t.Context(), f, CheckOptions{})
+	require.Error(t, err)
+	require.True(t, f.checksFresh)
+	require.Contains(t, fmt.Sprint(out.Run.Decisions), "Run remaining checks without saved passes")
+	require.Equal(t, []string{"check worker", "check consumer"}, f.calls)
+}

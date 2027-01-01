@@ -84,6 +84,11 @@ func (o *Orchestrator) MarkFreshDatabase() { o.opts.FreshDatabase, o.opts.goOn =
 // that service's container. A check with an image gets its own container.
 // A project with only host checks never touches Docker.
 func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Result, error) {
+	return o.RunPlannedChecks(ctx, only, check.Plan{})
+}
+
+// RunPlannedChecks registers the entire selection before any command starts.
+func (o *Orchestrator) RunPlannedChecks(ctx context.Context, only []string, plan check.Plan) ([]check.Result, error) {
 	if _, err := os.Stat(o.opts.Root); err != nil {
 		return nil, fmt.Errorf("checks: the repository root cannot be read: %w", err)
 	}
@@ -104,7 +109,7 @@ func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Re
 	r.Refused = append(r.Refused, baseNames...)
 	r.RefusedBy = base
 	r.EnvBlocked = baseReason
-	return r.Run(ctx, specs), nil
+	return r.RunPlanned(ctx, specs, plan), nil
 }
 
 // registerCheckSecrets gives the redactor every credential value the process
