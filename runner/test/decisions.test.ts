@@ -228,3 +228,18 @@ test('implicit form ownership follows a stable form without a submit button', ()
   assert.ok(new DecisionPath(saved.events).choose({ ...fill, formIndex: 1 }, reordered));
   assert.equal(new DecisionPath(saved.events).choose(fill, reordered), false);
 });
+
+test('an opening receipt cannot replace filling and submitting the requested form', async () => {
+  const tree = new ActionTree();
+  const workflow = { ...task, description: 'Press Apply.' };
+  const adviser: Planner = { async next() { return { kind: 'done', why: 'Already visible' }; } };
+  const form = {
+    ...page, text: 'saved', controls: [], submits: [],
+    submitForms: { Apply: { index: 0, skipsValidation: false } },
+    fields: [{ name: 'Email', type: 'email', required: true, filled: false, formIndex: 0 }],
+  };
+  const fill = await tree.next(workflow, form, [], rules, adviser);
+  assert.equal(fill.kind, 'fill');
+  const ready = { ...form, controls: ['Apply'], submits: ['Apply'], fields: [] };
+  assert.equal((await tree.next(workflow, ready, [fill], rules, adviser)).kind, 'click');
+});

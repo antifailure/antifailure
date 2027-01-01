@@ -43,6 +43,7 @@ export class ActionTree {
 }
 
 function decided(task: Workflow, page: Snapshot, action: Action, named: readonly string[]): boolean {
+  if (action.openingAction) return true;
   switch (action.kind) {
     case 'done': return task.expect.every((e) => quotedParts(e).length > 0);
     case 'fill': return page.fields.some((f) =>
