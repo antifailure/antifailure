@@ -72,6 +72,11 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 		cmd.Stderr = &out
 	}
 	cmd.WaitDelay = killGrace
+	if s.journeyPrefix {
+		// A helper can inherit stderr after the adapter returns. Bound the drain
+		// per invocation because all prefixes share the timeout.
+		cmd.WaitDelay = 25 * time.Millisecond
+	}
 	configureProcessGroup(cmd)
 
 	if err := cmd.Start(); err != nil {
