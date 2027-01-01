@@ -388,10 +388,32 @@ func New(opts Options) (*Orchestrator, error) {
 		defer lineMu.Unlock()
 		unlocked(line)
 	}
-	return &Orchestrator{opts: opts, envID: EnvID(opts.Manifest.Name, opts.Branch), progress: progress, seeds: &seedAnswer{}, seen: &seenAddresses{}}, nil
+	return &Orchestrator{opts: opts, envID: opts.EnvironmentID(), progress: progress, seeds: &seedAnswer{}, seen: &seenAddresses{}}, nil
 }
 
-// EnvID returns the identifier for a project and branch.
+// EnvironmentID identifies the copy used by lifecycle commands and af start.
+// A cluster or CI job can be torn down from a different checkout. A local
+// Docker copy belongs to the folder containing the manifest.
+func (opts Options) EnvironmentID() string {
+	m := opts.Manifest
+	getenv := opts.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if r := m.Runtime; r != nil && (len(r.Targets) > 0 || (r.Provider != "" && r.Provider != schema.RuntimeLocal)) {
+		return EnvID(m.Name, opts.Branch)
+	}
+	if ciRepository(getenv) != "" {
+		return EnvID(m.Name, opts.Branch)
+	}
+	legacy := EnvID(m.Name, opts.Branch)
+	if opts.ownsLegacyCopy(legacy) {
+		return legacy
+	}
+	return LocalEnvID(opts.Root, m.Name, opts.Branch)
+}
+
+// EnvID returns the identifier for a project and branch shared across checkouts.
 //
 // Deterministic, so running af up twice on one branch addresses the same
 // environment rather than making a second one. Short and lowercase, because it
@@ -400,10 +422,19 @@ func New(opts Options) (*Orchestrator, error) {
 // names collide once they are cut to fit: feature/add-billing-to-the-checkout
 // and feature/add-billing-to-the-cart share their first twenty characters.
 func EnvID(project, branch string) string {
+	return LocalEnvID("", project, branch)
+}
+
+// LocalEnvID includes the canonical workspace in the hash, never the visible name.
+func LocalEnvID(root, project, branch string) string {
 	if branch == "" {
 		branch = "default"
 	}
-	sum := sha256.Sum256([]byte(project + "\x00" + branch))
+	key := project + "\x00" + branch
+	if root != "" {
+		key += "\x00" + dockerutil.ProjectScope(root)
+	}
+	sum := sha256.Sum256([]byte(key))
 	return trimForName(project, 12) + "-" + trimForName(branch, 16) + "-" + hex.EncodeToString(sum[:])[:6]
 }
 

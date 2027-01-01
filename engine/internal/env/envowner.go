@@ -8,11 +8,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/fault"
 	"github.com/antifailure/antifailure/engine/internal/lock"
+	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
@@ -48,6 +52,58 @@ func (o *Orchestrator) Owner() *dockerutil.Owner {
 		owner.Hash = digest12("cirepo|" + repository)
 	}
 	return owner
+}
+
+// A pre-upgrade copy keeps its ID until it is removed. Local state is only
+// a hint to look: even a copied journal must not grant access. Require a
+// positive owner match on every resource, without take-over privileges.
+func (opts Options) ownsLegacyCopy(id string) bool {
+	if opts.Root == "" {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(opts.Root, StateDir, state.FileName)); err != nil {
+		return false
+	}
+	cli, err := dockerutil.Client()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = cli.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	filter := dockerutil.EnvFilter(id)
+	containers, err := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filter})
+	if err != nil {
+		return false
+	}
+	networks, err := cli.NetworkList(ctx, client.NetworkListOptions{Filters: filter})
+	if err != nil {
+		return false
+	}
+	volumes, err := cli.VolumeList(ctx, client.VolumeListOptions{Filters: filter})
+	if err != nil || len(containers.Items)+len(networks.Items)+len(volumes.Items) == 0 {
+		return false
+	}
+	owner := (&Orchestrator{opts: opts}).Owner()
+	ours := func(labels map[string]string) bool {
+		return labels[dockerutil.LabelEnv] == id && dockerutil.IsOurs(labels) && owner.Check(ctx, labels, id) == nil
+	}
+	for _, c := range containers.Items {
+		if !ours(c.Labels) {
+			return false
+		}
+	}
+	for _, n := range networks.Items {
+		if !ours(n.Labels) {
+			return false
+		}
+	}
+	for _, v := range volumes.Items {
+		if !ours(v.Labels) {
+			return false
+		}
+	}
+	return true
 }
 
 // ciRepository names the repository of a hosted CI job, and is empty elsewhere.

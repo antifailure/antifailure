@@ -17,7 +17,7 @@ func TestDown_TakesAnEnvironmentFromAnOlderAfOnlyWhenAsked(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "antifailure.yaml"),
 		[]byte("version: 1\nname: shop\nservices:\n  - name: web\n    kind: web\n    path: .\n    port: 3000\n"), 0o600))
-	labels := dockerutil.Managed(dockerutil.KindNetwork, env.EnvID("shop", "main"), time.Now())
+	labels := dockerutil.Managed(dockerutil.KindNetwork, env.LocalEnvID(dir, "shop", "main"), time.Now())
 	d := fakes.NewDaemon(t, fakes.Held{Kind: "networks", Name: "af-shop", Labels: labels})
 	t.Setenv("DOCKER_HOST", "tcp"+d.URL[len("http"):])
 

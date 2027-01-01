@@ -48,7 +48,7 @@ func environmentOf(o *Orchestrator, owned bool) []fakes.Held {
 		return labels
 	}
 	return []fakes.Held{
-		{Kind: "containers", Name: "web", Labels: mark(dockerutil.KindService)},
+		{Kind: "containers", Name: "web-" + o.envID, Labels: mark(dockerutil.KindService)},
 		{Kind: "containers", Name: "af-db-" + o.envID, Labels: mark(dockerutil.KindBranch)},
 		{Kind: "networks", Name: "af-" + o.envID, Labels: mark(dockerutil.KindNetwork)},
 	}
@@ -67,12 +67,82 @@ func isolatedOwners(t *testing.T) {
 	t.Setenv("GITLAB_CI", "")
 }
 
+// Force a name collision to exercise the ownership checks independently of naming.
+func collidingCheckouts(t *testing.T) (*Orchestrator, *Orchestrator) {
+	t.Helper()
+	ours, clone := checkoutAt(t, t.TempDir()), checkoutAt(t, t.TempDir())
+	clone.envID = ours.envID
+	return ours, clone
+}
+
+func TestSharedEnvironmentIDsDoNotDependOnTheCheckout(t *testing.T) {
+	opts := checkoutAt(t, t.TempDir()).opts
+	want := EnvID(opts.Manifest.Name, opts.Branch)
+	opts.Manifest.Runtime = &schema.Runtime{Provider: schema.RuntimeKubernetes}
+	require.Equal(t, want, opts.EnvironmentID())
+	opts.Manifest.Runtime = nil
+	vars := map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "acme/shop", "GITHUB_REF": "refs/heads/main"}
+	opts.Getenv = func(k string) string { return vars[k] }
+	require.Equal(t, want, opts.EnvironmentID())
+}
+
+func TestUpgradeUsesOnlyThisCheckoutsStandingCopy(t *testing.T) {
+	isolatedOwners(t)
+	a, b := checkoutAt(t, t.TempDir()), checkoutAt(t, t.TempDir())
+	for _, o := range []*Orchestrator{a, b} {
+		db, err := state.Open(t.Context(), filepath.Join(o.opts.Root, StateDir))
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+	}
+	a.envID = EnvID("shop", "main")
+	b.opts.TakeOver = true
+	daemon := func(resources ...fakes.Held) *fakes.Daemon {
+		d := fakes.NewDaemon(t, resources...)
+		t.Setenv("DOCKER_HOST", "tcp"+d.URL[len("http"):])
+		return d
+	}
+	daemon(environmentOf(a, false)...)
+	require.NotEqual(t, a.envID, a.opts.EnvironmentID(), "no owner")
+	mixed := environmentOf(a, true)
+	b.Owner().Mark(mixed[1].Labels)
+	daemon(mixed...)
+	require.NotEqual(t, a.envID, a.opts.EnvironmentID(), "foreign database")
+	require.Equal(t, b.envID, b.opts.EnvironmentID(), "foreign app")
+	d := daemon(append(environmentOf(a, true), environmentOf(b, true)...)...)
+	require.Equal(t, b.envID, b.opts.EnvironmentID())
+	upgraded := checkoutAt(t, a.opts.Root)
+	require.Equal(t, a.envID, upgraded.envID)
+	td, err := upgraded.Down(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, td.Pending)
+	require.ElementsMatch(t, []string{"web-" + b.envID, "af-db-" + b.envID, "af-" + b.envID}, d.Names())
+	require.Equal(t, LocalEnvID(a.opts.Root, "shop", "main"), a.opts.EnvironmentID(), "fresh starts use scoped IDs")
+}
+
+func TestLocalCopiesOnOneDaemon(t *testing.T) {
+	isolatedOwners(t)
+	a, b := checkoutAt(t, t.TempDir()), checkoutAt(t, t.TempDir())
+	require.NotEqual(t, a.envID, b.envID)
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(a.opts.Root, link))
+	require.Equal(t, a.envID, checkoutAt(t, link).envID)
+	for _, pair := range [][2]*Orchestrator{{a, b}, {b, a}} {
+		stop, keep := pair[0], pair[1]
+		first, second := environmentOf(stop, true), environmentOf(keep, true)
+		d := fakes.NewDaemon(t, append(first, second...)...)
+		t.Setenv("DOCKER_HOST", "tcp"+d.URL[len("http"):])
+		td, err := checkoutAt(t, stop.opts.Root).Down(t.Context())
+		require.NoError(t, err)
+		require.Empty(t, td.Pending)
+		require.ElementsMatch(t, []string{second[0].Name, second[1].Name, second[2].Name}, d.Names())
+	}
+}
+
 // The clone of a stranger that uses the same project name, on the same branch.
 func TestACloneWithTheSameProjectAndBranchDoesNotTouchTheEnvironment(t *testing.T) {
 	isolatedOwners(t)
 	ctx := context.Background()
-	ours, clone := checkoutAt(t, t.TempDir()), checkoutAt(t, t.TempDir())
-	require.Equal(t, ours.envID, clone.envID)
+	ours, clone := collidingCheckouts(t)
 	d := fakes.NewDaemon(t, environmentOf(ours, true)...)
 	t.Setenv("DOCKER_HOST", "tcp"+d.URL[len("http"):])
 	require.NoError(t, os.MkdirAll(filepath.Join(ours.opts.Root, StateDir), 0o755))
@@ -133,7 +203,7 @@ func TestAnEnvironmentFromAnOlderAfIsRemovedOnRequest(t *testing.T) {
 func TestTheCleanupLogDoesNotReachAnotherCheckoutsResource(t *testing.T) {
 	isolatedOwners(t)
 	ctx := context.Background()
-	ours, clone := checkoutAt(t, t.TempDir()), checkoutAt(t, t.TempDir())
+	ours, clone := collidingCheckouts(t)
 	d := fakes.NewDaemon(t, environmentOf(ours, true)...)
 	t.Setenv("DOCKER_HOST", "tcp"+d.URL[len("http"):])
 	cli, err := dockerutil.Client()
@@ -246,7 +316,7 @@ func TestASweepWaitsForTheCheckoutThatWorksOnTheEnvironment(t *testing.T) {
 
 func TestAFaultDoesNotReachAnotherCheckoutsEnvironment(t *testing.T) {
 	isolatedOwners(t)
-	ours, clone := checkoutAt(t, t.TempDir()), checkoutAt(t, t.TempDir())
+	ours, clone := collidingCheckouts(t)
 	d := fakes.NewDaemon(t, environmentOf(ours, true)...)
 	t.Setenv("DOCKER_HOST", "tcp"+d.URL[len("http"):])
 	cli, err := dockerutil.Client()
@@ -441,7 +511,7 @@ func TestADaemonThatStopsAnsweringLosesNothing(t *testing.T) {
 func TestOneResourceOfAnotherCheckoutIsEnough(t *testing.T) {
 	isolatedOwners(t)
 	ctx := context.Background()
-	ours, clone := checkoutAt(t, t.TempDir()), checkoutAt(t, t.TempDir())
+	ours, clone := collidingCheckouts(t)
 	empty := fakes.NewDaemon(t)
 	t.Setenv("DOCKER_HOST", "tcp"+empty.URL[len("http"):])
 	_, err := ours.Up(ctx)
