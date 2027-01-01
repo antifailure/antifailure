@@ -32,6 +32,7 @@ interface Phone {
   readonly back?: number;
   readonly maxMs?: number;
   readonly slowQuit?: boolean;
+  readonly control?: string;
 }
 
 /** phone runs one workflow that presses Pay. */
@@ -74,7 +75,7 @@ async function phone(t: TestContext, platform: MobilePlatform, before: string, a
     serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
     artifacts: mkdtempSync(join(tmpdir(), 'af-mob-crash-')),
     settle: { budgetMs: 200, quietMs: 10 },
-    workflows: [{ ...(at.maxMs ? { maxMs: at.maxMs } : {}), name: 'pay', description: `Press ${press} and see the order.`, expect: [expect] }],
+    workflows: [{ ...(at.maxMs ? { maxMs: at.maxMs } : {}), control: at.control, name: 'pay', description: `Press ${press} and see the order.`, expect: [expect] }],
   });
   return { ...r!.outcome, steps: r!.steps, asked, clicks };
 }
@@ -260,4 +261,13 @@ test('iOS lookup excludes disabled buttons and plain labels with the same name',
   assert.ok(query.includes('self::XCUIElementTypeButton'));
   assert.ok(!query.includes('StaticText'));
   assert.ok(query.includes('not(normalize-space(@label)) and normalize-space(@name)'));
+});
+
+test('configured mobile goals match repeated spaces in the accessible name', async t => {
+  for (const [platform, source] of [[ios, IOS], [android, ANDROID]] as const) {
+    const result = await phone(t, platform, source('Pay   now'), {
+      control: 'Pay   now', state: 4, after: { source: source('The order is on its way') },
+    });
+    assert.deepEqual(result.clicks, [platform.locator('Pay now').value]);
+  }
 });

@@ -250,7 +250,7 @@ function withoutKeyboard(root: XmlElement): XmlElement {
 }
 
 // Match XPath normalize-space so equivalent names also block as duplicates.
-function accessibleText(value?: string): string {
+export function accessibleText(value?: string): string {
   return (value ?? '').replace(/[ \t\n\r]+/g, ' ').replace(/^ | $/g, '');
 }
 

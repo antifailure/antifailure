@@ -16,6 +16,7 @@
 // thing on a web page and in an app, and the report does not have to explain
 // which surface produced which kind of verdict.
 
+import { accessibleText } from './axsource.ts';
 import { judgeAll, DeterministicPlanner, freshIdentity, anchored, namedControls,
   goalChoice, uniqueControl, type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, verdictFor, type Attempt, type Cause } from '../verdict.ts';
@@ -269,6 +270,7 @@ async function runOneMobile(
       return mobileSnapshot(platform.parse(await opened.source()), platform.context());
     };
     const patience = new Patience(job.settle);
+    const approved = accessibleText(workflow.control);
     let snapshot = (await patience.first(read)).snapshot;
 
     for (let step = 0; step < limit; step += 1) {
@@ -285,11 +287,11 @@ async function runOneMobile(
           choices = { ...snapshot, controls: controls.slice(0, 1) };
         }
       }
-      if (workflow.control && !history.length && snapshot.controls.length > 1 && snapshot.controls.includes(workflow.control)) {
+      if (workflow.control && !history.length && snapshot.controls.length > 1 && snapshot.controls.includes(approved)) {
         record(`Other visible controls outside this goal: ${snapshot.controls.length - 1}.`, 'note');
       }
       if (workflow.control && history.length) snapshot = (await patience.beforeVerdict(read, snapshot)).snapshot;
-      const action = workflow.control ? goalChoice(workflow.control, snapshot, history)
+      const action = workflow.control ? goalChoice(approved, snapshot, history)
         : choices !== snapshot && choices.controls.length && planner instanceof DeterministicPlanner
         ? await planner.next(workflow, choices, history, true)
         : await planner.next(workflow, choices, history);
