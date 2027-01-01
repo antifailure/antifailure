@@ -81,7 +81,7 @@ run "partial_workflow_model_is_rejected" {
 run "workflow_model_uses_a_vault_reference" {
   command = plan
   variables {
-    azure_openai_endpoint    = "https://example.openai.azure.com"
+    azure_openai_endpoint    = " https://example.openai.azure.com "
     azure_openai_deployment  = "workflow"
     azure_openai_secret_name = "workflow-key"
     workflow_daily_limit     = "30"

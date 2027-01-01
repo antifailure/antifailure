@@ -1193,7 +1193,7 @@ resource "azurerm_container_app" "this" {
         var.azure_openai_deployment == "",
         var.azure_openai_secret_name == "",
         ]) || (
-        can(regex("(?i)^https://[a-z0-9.-]+/?$", var.azure_openai_endpoint)) &&
+        can(regex("(?i)^https://[a-z0-9.-]+/?$", trimspace(var.azure_openai_endpoint))) &&
         trimspace(var.azure_openai_deployment) != "" &&
         trimspace(var.azure_openai_secret_name) != ""
       )
