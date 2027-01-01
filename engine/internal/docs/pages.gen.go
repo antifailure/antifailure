@@ -5937,6 +5937,23 @@ af workload promote   <report.json> --only --persona --seed --against
 af workload compare   <baseline.json> <candidate.json>
 ` + "`" + "`" + "`" + `
 
+## Starting Tasks from the console
+
+Choose **Tasks** to run the same checks as ` + "`" + `af test` + "`" + `. By default, the changed
+files decide what to test. If the engine cannot read or classify the change,
+or finds no changed files, it tests the whole app and explains why.
+You can choose **Whole app** directly or pick a feature such as ` + "`" + `profile` + "`" + ` to include both ` + "`" + `profile` + "`" + ` and ` + "`" + `profile-save` + "`" + `.
+You can also name individual tasks or checks. **Overall checks** shows the
+scope and why the engine chose the work. A browser pass does not cancel a
+failed database check.
+
+The console sends ` + "`" + `agents` + "`" + ` without a run ID. An empty selection means
+` + "`" + `--scope change` + "`" + `. The other selections are ` + "`" + `scope:app` + "`" + `, ` + "`" + `scope:feature:NAME` + "`" + `,
+or a list of names separated by commas. The result file includes the command
+to repeat the run, its limits and a bounded list of decisions. Saved and
+scheduled runs with a run ID keep their workload settings. Pull requests
+still run the full ` + "`" + `af ci` + "`" + ` check.
+
 ## Five kinds, and they stay separate
 
 | Kind | Runs through | Measures |
@@ -5997,7 +6014,7 @@ when, the command this kind runs has no flag for it.
 | ` + "`" + `--duration` + "`" + ` | yes | refused | refused | refused | yes |
 | ` + "`" + `--scale` + "`" + ` | yes | refused | refused | refused | refused |
 | ` + "`" + `--seed` + "`" + ` | yes, a number | yes, a number | refused | yes, free text | yes, a number |
-| ` + "`" + `--concurrency` + "`" + ` | refused | yes | accepted, with no effect yet | refused | yes, as a client count |
+| ` + "`" + `--concurrency` + "`" + ` | refused | yes | limits parallel tasks for console Tasks | refused | yes, as a client count |
 
 An empty selection is refused for ` + "`" + `http_scenario` + "`" + ` and ` + "`" + `exploration` + "`" + `, because
 those commands would then run everything the manifest declares, and a manifest
@@ -11921,6 +11938,20 @@ produce the same plan. The engine needs a task or a check to submit an order.
 It cannot infer a checkout from a deadline alone.
 App scope uses manifest order. Feature scope selects the named group.
 
+On a fresh local copy, a successful visitor task can lead to more reads.
+For example, a task starts at ` + "`" + `/guide` + "`" + ` and asks for Maps or Places. The
+visitor opens Maps. The same menu also shows a Trails link to
+` + "`" + `/guide/trails` + "`" + `. If ` + "`" + `load.safe_routes` + "`" + ` includes ` + "`" + `GET /guide/*` + "`" + `, the engine
+can check Trails without a step naming it. The default permission for the
+whole app does not allow that extra choice. Unsafe routes still take priority.
+
+An explorer or edge case personality tries newly discovered views first.
+Other visitors try the views named in the task first. They take turns
+within a shared limit of eight extra reads and three seconds. These reads
+send no cookies and follow no redirects. A successful HTML reply can
+offer one more level of links. A server error stops that branch and appears
+in the task's results. These reads do not repeat the task or submit forms.
+
 A check inside a running service can inspect the results of browser tasks.
 For example, name the check ` + "`" + `order-receipt` + "`" + ` and the expected write
 ` + "`" + `order-created` + "`" + `. In app scope the first word before the dash groups them.
@@ -12022,6 +12053,21 @@ before offering both actions. A value of 1 tries a retry first and 2 tries
 waiting first. The engine keeps the other choice for comparison. A timeout
 alone does not establish that the payment is still pending. Without both
 facts the default order is retry, then wait.
+
+A synthetic adapter can let the engine generate the choices instead. Start
+with the ` + "`" + `synthetic` + "`" + ` fact and report a delayed service reply like this
+after the first action, with no offers or verdict:
+
+` + "`" + "`" + "`" + `json
+{"facts":["unavailable","pending","simulate-pending"],
+ "state":{"actor":1,"goal":2,"pending":1,"permission":1,"personality":2}}
+` + "`" + "`" + "`" + `
+
+Use positive numbers for the actor, goal and pending count. Permission 0
+allows only waiting. Permission 1 allows both outcomes, in the order set
+by personality 1 or 2 above. The adapter must simulate both outcomes
+locally, never send a real request. If the same actor and goal reach this
+delay again on one path, the engine stops that path as incomplete.
 
 For a queue with two distinct events, put ` + "`" + `--af-expect-once=2` + "`" + ` immediately
 before ` + "`" + `--af-journey-v1` + "`" + ` in the check arguments. The engine consumes this
@@ -18327,14 +18373,13 @@ change a screen. Keep the file private. Someone who knows the rest of a
 screen could guess a short value by comparing fingerprints.
 
 Chromium can go back and try another choice. It can also stop as soon as
-the goal words appear. Each platform goal allows one input, even if the
-result falls short. If Pickup and Delivery both matter, give each its own
+the goal words appear. By default each platform goal allows one input. If Pickup and Delivery both matter, give each its own
 goal and expectation. A matching replay covers only the choices tried.
 
 For two choices in one desktop or phone session, omit ` + "`" + `control` + "`" + ` and
 name the buttons in order, as in “Review basket then Finalize purchase.”
-Separate tasks start separate sessions. In a terminal, list the keys in
-one task. A runner that recognises Confirm may miss another unnamed
+Separate tasks start separate sessions. In a terminal, use ` + "`" + `follow_controls` + "`" + ` to allow
+more menu labels after ` + "`" + `control` + "`" + `, or list fixed keys in ` + "`" + `input` + "`" + `. A runner that recognises Confirm may miss another unnamed
 choice. A receipt can already be visible before any action. A browser
 POST shows a request. A service check can read a file that records the
 order. A database rule checks the selected rows directly. Calls from a
@@ -18367,6 +18412,15 @@ Use local Docker, no database or a new local PostgreSQL database, users with
 services are supported. Run checks inside services, not on the host. The
 limit is 32 web tasks, 64 steps per attempt, two attempts and five minutes
 for the run. Tasks run one at a time without a model or browser recording.
+
+## Follow a change without a screen
+
+Suppose a queue worker reads a setting in ` + "`" + `infra/broker.tf` + "`" + `. List that file in
+the worker check's ` + "`" + `inputs` + "`" + ` and name the worker in ` + "`" + `service` + "`" + `. If a sender depends
+on the worker through ` + "`" + `depends_on` + "`" + `, changing the setting makes the default
+` + "`" + `af test` + "`" + ` run both commands without reusing saved passes. This works even
+when the sender's own files have not changed. The commands keep their order.
+Antifailure does not apply the Terraform plan.
 
 ## Follow a result
 
@@ -29767,7 +29821,17 @@ The driver reads the numbered menu on a fresh screen and sends the
 single digit beside the approved label. For example, it sends 3 for
 ` + "`" + `3. Contents` + "`" + `. Repeated keys or a missing or ambiguous label prevent
 selection. If the opening screen shows text listed in ` + "`" + `never` + "`" + `, the
-check fails before sending a menu key. Use ` + "`" + `input` + "`" + ` for a longer sequence.
+check fails before sending a menu key. Without further permission, the driver sends no more keys.
+
+To follow menus in the same process, add ` + "`" + `follow_controls: [Index, History]` + "`" + `
+beside ` + "`" + `control: Contents` + "`" + `. This is a set of permitted labels, not a script.
+If the next screen offers History and the one after that offers Index,
+the driver follows them in that order, using the digit on each new screen.
+It stops when the expected text appears or a forbidden message appears.
+It blocks rather than guessing if a menu offers no permitted label,
+more than one, or repeated digits. Each label may be used once, with
+at most 32 further choices within the task budget. Use ` + "`" + `input` + "`" + ` instead
+for a fixed sequence of keys.
 
 Use a local emulator and Appium for an Android run.
 
@@ -32438,6 +32502,7 @@ Names are unique across both lists, because a name is what ` + "`" + `--only` + 
 | ` + "`" + `cwd` + "`" + ` | string | no | Where to run it. Relative paths are resolved against the directory holding the manifest. Defaults to that directory. Max length 512. |
 | ` + "`" + `description` + "`" + ` | string | **yes** | What a person would do and what proves it happened, in sentences. It is what a reader of the report is told this workflow was for. Min length 10, max length 4000. |
 | ` + "`" + `expect` + "`" + ` | list of string | **yes** | What the terminal must show, written as sentences about what a person would read. Judged against every screen the program drew and the scrollback it left behind, not against the bytes it wrote.  At least one is required here, unlike a browser workflow. A terminal workflow with nothing to expect can only ever report that nothing confirmed or contradicted it, which is blocked, so a manifest that declares one has written a workflow that cannot pass.  A sentence in double quotes is required on the screen character for character. Prefer that form here: a screen is small and its words repeat, so the sense of a sentence is matched far more easily on eighty columns than on a page. Min items 1, max items 50. |
+| ` + "`" + `follow_controls` + "`" + ` | list of string | no | After control, allow these visible labels on later numbered menus in the same process. Order does not matter. Each label can be used once. Stop if more than one matches. Min items 1, max items 32. |
 | ` + "`" + `input` + "`" + ` | list of string | no | What a person types, in order.  Without ` + "`" + `screen` + "`" + ` each entry is a line written to standard input, followed by a newline.  With ` + "`" + `screen` + "`" + ` each entry is keystrokes sent to the program as a keyboard would send them. Text is typed as written, and a name in angle brackets becomes that key: ` + "`" + `<enter>` + "`" + `, ` + "`" + `<tab>` + "`" + `, ` + "`" + `<esc>` + "`" + `, ` + "`" + `<space>` + "`" + `, ` + "`" + `<backspace>` + "`" + `, ` + "`" + `<delete>` + "`" + `, ` + "`" + `<insert>` + "`" + `, ` + "`" + `<up>` + "`" + `, ` + "`" + `<down>` + "`" + `, ` + "`" + `<left>` + "`" + `, ` + "`" + `<right>` + "`" + `, ` + "`" + `<home>` + "`" + `, ` + "`" + `<end>` + "`" + `, ` + "`" + `<pageup>` + "`" + `, ` + "`" + `<pagedown>` + "`" + `, ` + "`" + `<f1>` + "`" + ` through ` + "`" + `<f12>` + "`" + `, ` + "`" + `<backtab>` + "`" + `, and ` + "`" + `<ctrl-a>` + "`" + ` through ` + "`" + `<ctrl-z>` + "`" + `. Anything else between angle brackets is typed literally, so a workflow that types ` + "`" + `<html>` + "`" + ` into a field gets ` + "`" + `<html>` + "`" + ` and there is no escape syntax to learn. After every entry the driver waits for the program to redraw and reads the screen, so an expectation may name something that was only on screen in the middle of the workflow. Max items 200. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | What the report calls it and what the ` + "`" + `--only` + "`" + ` flag selects. Unique across this list and ` + "`" + `workflows` + "`" + ` together. Max length 64, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$` + "`" + `. |
 | ` + "`" + `never` + "`" + ` | list of string | no | What the terminal must never show, at any point while the program runs: the error it prints when it goes wrong, the warning that means data was lost. One appearing fails the workflow even when every expectation was met, because a program that printed the right thing and then contradicted it did not do what the workflow says.  Each entry is matched character for character, ignoring case and runs of whitespace, exactly as a quoted expectation is, and the double quotes are optional. It is never matched by its sense the way an unquoted expectation is. A sense match leans towards finding things, which is the safe direction for an expectation and the wrong one here: a healthy screen reading ` + "`" + `No deploy has failed` + "`" + ` shares every meaningful word with ` + "`" + `Error: deploy failed` + "`" + ` and would fail a correct program.  DECLARING ANY CHANGES HOW LONG A PROGRAM IS WATCHED, and the cost is yours to set. Without ` + "`" + `never` + "`" + `, a program whose expectations are met is accepted once it goes quiet, even if it has not exited, so a full screen program that never exits passes in well under a second. With ` + "`" + `never` + "`" + `, a met expectation is no longer the end, because the contradiction this exists to catch comes after it: a program is watched until it exits or until ` + "`" + `budget.duration` + "`" + ` is spent, so a program that never exits is watched for the whole of it. Set the duration to the window you mean. A forbidden string ends the watch the moment it appears, because nothing printed afterwards could take it back.  It is judged against every byte the program wrote as well as every screen it drew, so a warning drawn and erased between two snapshots is still caught, and so is one the screen had not finished drawing when the budget ran out. Each screen is judged on its own, so the end of one and the start of the next never read as one phrase. A watch the budget cut short with keys still to send is reported as blocked rather than passed, even with every expectation met, because those keys are exactly where a forbidden string could have come from.  An entry is refused if a quoted expectation requires it, because the workflow could then never pass, and on a screen if the workflow types it, because a terminal echoes what is typed and the workflow would fail itself. Max items 50. |

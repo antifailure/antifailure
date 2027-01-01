@@ -64,6 +64,8 @@ type Options struct {
 	// because "it did not finish in time" is a finding and losing it would be
 	// the same silence the hosted teardown used to produce.
 	Timeout time.Duration
+	// Check runs ordinary hosted Tasks through the same plan as af test.
+	Check func(context.Context) (*env.TestReport, *CheckSummary, error)
 	// BringUp makes sure there is an environment before the work, when it is set.
 	// mine says that this run made it, also when it failed half way, and then it is
 	// removed when the work ends. left names a part that was there before and stays.
@@ -155,6 +157,12 @@ func Execute(ctx context.Context, opts Options) (*Result, error) {
 			tearDown(ctx, opts, res)
 			return res, nil
 		}
+	}
+
+	if opts.Check != nil && p.Kind == BrowserWorkflow {
+		runWorkflows(work, opts, res)
+		tearDown(ctx, opts, res)
+		return res, nil
 	}
 
 	status, err := opts.Runner.Status(work)

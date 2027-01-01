@@ -63,14 +63,14 @@ func dispatched(t *testing.T, env ...string) []string {
 	return strings.Split(strings.TrimSpace(string(calls)), "\n")
 }
 
-// The machine of a dispatch is new. A run that a person starts needs an
-// environment first, and a run of the timer starts its own.
+// The machine of a dispatch is new. Ordinary Tasks decide whether an
+// environment is needed. A run of the timer starts its own.
 func TestOurOwnWorkflowStartsAnEnvironmentOnce(t *testing.T) {
 	for _, c := range []struct {
 		name, command, runID string
 		up                   bool
 	}{
-		{"agents, from the button", "agents", "", true},
+		{"agents, from the button", "agents", "", false},
 		{"load, from the button", "load", "", true},
 		{"agents, for a saved run", "agents", "7f0c1b9e", true},
 		{"agents, from the timer", "agents", "scheduled-7f0c1b9e", false},

@@ -65,8 +65,10 @@ func localJourneys(m *schema.Manifest, base string) bool {
 func (o *Orchestrator) driveTasks(ctx context.Context, job runnerJob, alternatives bool) (*TestReport, error) {
 	m := o.opts.Manifest
 	local := alternatives && localJourneys(m, job.BaseURL)
+	safe, _ := o.SafeRoutes()
 	for i, w := range job.Workflows {
 		job.Workflows[i].Alternatives = local && visitorJourney(m, w)
+		job.Workflows[i].DiscoverViews = job.Workflows[i].Alternatives && sectionAllowed(w, safe)
 	}
 	r, err := o.driveRunner(ctx, job)
 	if err == nil && alternatives {
@@ -92,6 +94,7 @@ func visitorJourney(m *schema.Manifest, w workflowDoc) bool {
 }
 
 const journeyLimit = 8
+const viewCandidateLimit = 32 // Match the browser menu before ranking allowed reads.
 
 // Only a plain navigation label can extend the task start path.
 // Never use an address from a document as a request target.
@@ -100,6 +103,30 @@ func destination(w workflowDoc, name string) string {
 		return ""
 	}
 	return strings.TrimSuffix(w.StartPath, "/") + "/" + name
+}
+
+func sectionAllowed(w workflowDoc, safe []string) bool {
+	prefix := strings.TrimSuffix(w.StartPath, "/")
+	return prefix != "" && slices.Contains(safe, "GET "+prefix+"/*")
+}
+
+// Preference changes which permitted reads fit the budget, never the
+// permission itself. Preserve observation order within each group.
+func actorViews(w workflowDoc, personality string, views []string) []string {
+	var named, discovered []string
+	for _, view := range views {
+		if namedView(w, view) {
+			named = append(named, view)
+		} else {
+			discovered = append(discovered, view)
+		}
+	}
+	switch personality {
+	case "explorer", "edge_case":
+		return append(discovered, named...)
+	default:
+		return append(named, discovered...)
+	}
 }
 
 func namedView(w workflowDoc, name string) bool {
@@ -151,11 +178,8 @@ func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflow
 		}
 		// An explicit permission for this section also covers a new view
 		// only the reply revealed. A project-wide default does not.
-		if !namedView(w, name) {
-			prefix := strings.TrimSuffix(w.StartPath, "/")
-			if parent == 0 || prefix == "" || !slices.Contains(safe, "GET "+prefix+"/*") {
-				return
-			}
+		if !namedView(w, name) && (!sectionAllowed(w, safe) || parent == 0 && !w.DiscoverViews) {
+			return
 		}
 		seen[path] = true
 		scheduled[result]++
@@ -168,6 +192,7 @@ func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflow
 			seen[path] = true
 		}
 	}
+	candidates := make([][]string, len(r.Results))
 	for i := range r.Results {
 		result := &r.Results[i]
 		choices := result.Alternatives
@@ -175,8 +200,20 @@ func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflow
 		if _, ok := allowed[result.Workflow]; !ok || result.Outcome.Verdict != "pass" || len(result.ServerErrors) > 0 {
 			continue
 		}
-		for _, choice := range choices[:min(len(choices), journeyLimit)] {
-			add(i, 0, choice)
+		w := allowed[result.Workflow]
+		candidates[i] = actorViews(w, result.Personality, choices[:min(len(choices), viewCandidateLimit)])
+	}
+	// Give each actor a turn before one actor spends the shared budget.
+	for more := true; more && len(queue) < journeyLimit; {
+		more = false
+		for i, views := range candidates {
+			before := len(queue)
+			for len(views) > 0 && len(queue) == before {
+				add(i, 0, views[0])
+				views = views[1:]
+			}
+			candidates[i] = views
+			more = more || len(views) > 0
 		}
 	}
 	for i := 0; i < len(queue); i++ {
@@ -200,7 +237,7 @@ func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflow
 			result.ServerErrors = append(result.ServerErrors, ServerError{Page: o.hide(b.path), Status: status})
 		}
 		if b.parent == 0 {
-			for _, name := range children {
+			for _, name := range actorViews(w, result.Personality, children) {
 				add(b.index, i+1, name)
 			}
 		}
@@ -247,7 +284,7 @@ func readView(ctx context.Context, address string, w workflowDoc) (int, []string
 		path := destination(w, name)
 		if path != "" && n.Attr[0].Val == path && !slices.Contains(choices, name) {
 			choices = append(choices, name)
-			if len(choices) == journeyLimit {
+			if len(choices) == viewCandidateLimit {
 				break
 			}
 		}

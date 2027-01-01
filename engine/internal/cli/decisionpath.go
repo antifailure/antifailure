@@ -216,7 +216,7 @@ func runDecisions(ctx context.Context, e *Env, opts CheckOptions, save, read str
 	}
 	if slices.ContainsFunc(m.Workflows, func(w schema.Workflow) bool { return w.Control != "" && slices.Contains(plan.Only, w.Name) }) ||
 		slices.ContainsFunc(m.TerminalWorkflows, func(w schema.TerminalWorkflow) bool { return w.Control != "" && slices.Contains(plan.Only, w.Name) }) {
-		source = strings.TrimSpace(source + " Each platform goal authorizes one input. Other visible choices remain outside that goal.")
+		source = strings.TrimSpace(source + " Each platform goal authorizes one input unless the terminal task lists follow_controls. Other visible choices remain outside that goal.")
 	}
 	source = strings.TrimSpace(source + " " + desktopBuildNote(m, out.Test) + replayCoverage(out))
 	if e.Out.Format == FormatJSON {

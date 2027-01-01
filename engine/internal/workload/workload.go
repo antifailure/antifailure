@@ -178,6 +178,8 @@ type Plan struct {
 	// Select is the names passed to --only. Empty means every one, which is
 	// legal for browser_workflow alone.
 	Select []string
+	// Scope is set by ordinary hosted Tasks, never saved browser workloads.
+	Scope string
 	// Duration and Scale are observed_load's.
 	Duration time.Duration
 	Scale    float64

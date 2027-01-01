@@ -259,7 +259,9 @@ type Plan struct {
 	// all its feature's expected writes. Absence means unknown.
 	Writes   map[string]bool
 	Priority []string
-	Observe  func(Result) bool
+	// Fresh bypasses saved command results without discarding unfinished journeys.
+	Fresh   map[string]bool
+	Observe func(Result) bool
 }
 
 // Order keeps declaration order within both groups.
@@ -311,7 +313,7 @@ func (r *Runner) RunPlanned(ctx context.Context, specs []Spec, p Plan) []Result 
 			r.NoCache = previous
 			result = r.journey(ctx, s, p)
 		default:
-			r.NoCache = fresh
+			r.NoCache = fresh || p.Fresh[s.Name]
 			result = r.runSpec(ctx, s)
 		}
 		if p.RebuildFrom != "" && !waiting {
