@@ -463,7 +463,10 @@ without another delivery. One delivery is required. A different source,
 missing delivery or duplicate fails. An unreadable or ambiguous source,
 stalled queue or remaining work after 64 actions blocks the check.
 
-The decision file stores counts and a fingerprint of the slot. Replay
+The decision file stores counts and fingerprints of the slot and the
+PostgreSQL view definition. Replay compares the top-level view even
+when counts match. It cannot detect a change inside a referenced
+function or another view from this fingerprint alone. Replay
 rebuilds the copy and repeats the decisions. A global count can hide delivery to the wrong recipient. Count only
 records for the selected order. The view defines which
 queue and consumer the engine observes. Separate Redis probes have no
