@@ -131,7 +131,7 @@ func TestCreateInterrupted_LateContainerIsRemovedBeforeTheCallerReturns(t *testi
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := p.startWithRetry(ctx, createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+		_, err := p.startWithRetry(ctx, createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0, "")
 		errCh <- err
 	}()
 
@@ -166,7 +166,7 @@ func TestCreateInterrupted_ContainerThatNeverAppearsIsNotDeletedAndReturnsWithin
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := p.startWithRetry(ctx, createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+		_, err := p.startWithRetry(ctx, createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0, "")
 		errCh <- err
 	}()
 
@@ -207,7 +207,7 @@ func TestCreateInterrupted_AContainerThatAppearsFourSecondsLateIsStillRemoved(t 
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := p.startWithRetry(ctx, createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+		_, err := p.startWithRetry(ctx, createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0, "")
 		errCh <- err
 	}()
 
@@ -245,7 +245,7 @@ func TestCreateInterrupted_ACreateThatWasNeverSentDoesNotWait(t *testing.T) {
 	start := time.Now()
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := p.startWithRetry(ctx, createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+		_, err := p.startWithRetry(ctx, createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0, "")
 		errCh <- err
 	}()
 
@@ -284,7 +284,7 @@ func TestCreateInterrupted_OrdinaryCreateFailureDoesNotPollForAContainer(t *test
 	t.Cleanup(func() { _ = p.Close() })
 
 	start := time.Now()
-	_, err = p.startWithRetry(context.Background(), createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+	_, err = p.startWithRetry(context.Background(), createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0, "")
 	elapsed := time.Since(start)
 
 	require.Error(t, err)
