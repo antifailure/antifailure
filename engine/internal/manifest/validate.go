@@ -1762,6 +1762,14 @@ func (v *validator) terminalWorkflows(m *schema.Manifest) {
 	for i := range m.TerminalWorkflows {
 		w := &m.TerminalWorkflows[i]
 		base := fmt.Sprintf("terminal_workflows[%d]", i)
+		approved := map[string]bool{w.Control: true}
+		for _, label := range w.FollowControls {
+			if w.Control == "" || strings.TrimSpace(label) == "" || approved[label] {
+				v.add(base+".follow_controls", fmt.Sprintf("Task %q needs distinct menu labels after its opening control.", w.Name), "Set control and list each additional label once.")
+				break
+			}
+			approved[label] = true
+		}
 		if w.Control != "" && (strings.TrimSpace(w.Control) == "" || len(w.Input) > 0) {
 			v.add(base+".control", fmt.Sprintf("Task %q cannot select this control.", w.Name), "Give a visible menu label and omit input when choosing a menu entry.")
 		}

@@ -53,6 +53,7 @@ export interface TerminalScreen {
  *  output must show for the workflow to have passed. */
 export interface TerminalWorkflow {
   readonly control?: string;
+  readonly followControls?: readonly string[];
   readonly name: string;
   readonly command: string;
   readonly args?: readonly string[];
@@ -201,7 +202,7 @@ export const EXIT_GRACE_MS = 600;
  *  `still-writing` is the budget running out with output still arriving, which
  *  is not a verdict about the program at all and must never be reported as
  *  one. */
-type LastWord = 'exited' | 'quiet' | 'still-writing';
+type LastWord = 'menu' | 'exited' | 'quiet' | 'still-writing';
 
 /** runTerminal drives every terminal workflow and returns a result for each,
  *  in the same shape the web driver produces so the counting and the report do
@@ -242,7 +243,8 @@ async function runOneTerminal(
   sink.agent(desc, 'connecting');
   const invocation = [workflow.command, ...(workflow.args ?? [])].join(' ');
   const changed = job.path && !job.path.platform('terminal', 'goal', workflow.name, workflow.control,
-    workflow.command, workflow.args, workflow.input, workflow.screen, workflow.expect, workflow.never);
+    workflow.command, workflow.args, workflow.input, workflow.screen, workflow.expect, workflow.never,
+    ...(workflow.followControls?.length ? [[...workflow.followControls].sort()] : []));
   if (!changed) record(`Run ${invocation}`, 'spawn');
 
   const cwd = workflow.cwd ?? job.cwd;
@@ -562,21 +564,21 @@ async function executable(command: string, cwd: string, path?: string): Promise<
   return false;
 }
 
-export function menuKey(opening: string, control: string): string | undefined {
-  const keys = new Set<string>();
-  let selected: string | undefined;
-  for (const line of opening.split('\n')) {
+function menuEntries(screen: string) {
+  return screen.split('\n').flatMap(line => {
     const match = /^([1-9])\. (.+)$/.exec(line.trim());
-    if (!match) continue;
-    const key = match[1]!;
-    if (keys.has(key)) return undefined;
-    keys.add(key);
-    if (match[2] === control) {
-      if (selected) return undefined;
-      selected = key;
-    }
-  }
-  return selected;
+    return match ? [{ key: match[1]!, label: match[2]! }] : [];
+  });
+}
+
+function menuChoice(entries: ReturnType<typeof menuEntries>, allowed: ReadonlySet<string>) {
+  if (new Set(entries.map(entry => entry.key)).size !== entries.length) return undefined;
+  const matches = entries.filter(entry => allowed.has(entry.label));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function menuKey(opening: string, control: string): string | undefined {
+  return menuChoice(menuEntries(opening), new Set([control]))?.key;
 }
 
 async function driveOnAScreen(
@@ -909,8 +911,18 @@ async function driveOnAScreen(
     }
     return undefined;
   };
+  const seenMenus = new Set<string>();
+  let previousMenu = '';
   let judgedFor = 0;
-  const lastWord = async (): Promise<LastWord> => {
+  const following = !!workflow.control && !!workflow.followControls?.length;
+  // Do not count a receipt that was already on the opening screen.
+  const evidence = (current: string) => {
+    if (!following) return [...shown, current].join('\n');
+    const opening = shown[0]!;
+    return [...shown.slice(1), current].map(text =>
+      text.startsWith(opening) ? text.slice(opening.length) : text).join('\n');
+  };
+  const lastWord = async (lookForMenu = false): Promise<LastWord> => {
     for (;;) {
       if (exited) return 'exited';
       const silent = Date.now() - lastDataAt >= EXIT_GRACE_MS;
@@ -919,7 +931,16 @@ async function driveOnAScreen(
         judgedFor = lastDataAt;
         await drawn(deadline);
         if (forbiddenIn() !== undefined) return 'quiet';
-        if (!watching && meetsAll(workflow.expect, [...shown, screen.everything()].join('\n'))) return 'quiet';
+        if (exited) return 'exited';
+        if (judgedFor !== lastDataAt) continue;
+        if (meetsAll(workflow.expect, evidence(screen.everything()))) {
+          if (!watching) return 'quiet';
+          if (lookForMenu) capture();
+          lookForMenu = false;
+        } else if (lookForMenu) {
+          const entries = menuEntries(screen.screen());
+          if (entries.length && JSON.stringify(entries) !== previousMenu) return 'menu';
+        }
       }
       await sleep(10);
     }
@@ -929,14 +950,29 @@ async function driveOnAScreen(
   capture();
 
   let ranOutOfTime = false;
-  let stepsSent = false;
-  const key = workflow.control ? menuKey(screen.screen(), workflow.control) : undefined;
-  if (key) {
-    const choices = screen.screen().split('\n').filter(line => /^[1-9]\. .+/.test(line.trim())).length;
-    if (choices > 1) record(`Other menu entries outside this goal: ${choices - 1}.`, 'note');
-  }
-  const input = workflow.control ? (key ? [key] : []) : workflow.input ?? [];
-  for (const entry of input) {
+  let stepsSent = 0;
+  let blockedMenu = false;
+  let stillWriting = false;
+  const remaining = new Set(workflow.followControls);
+  if (workflow.control) remaining.delete(workflow.control);
+  for (;;) {
+    let entry = workflow.input?.[stepsSent];
+    if (workflow.control) {
+      const allowed = stepsSent ? remaining : new Set([workflow.control]);
+      const entries = menuEntries(screen.screen());
+      const choice = menuChoice(entries, allowed);
+      previousMenu = JSON.stringify(entries);
+      if (!choice || seenMenus.has(previousMenu) || stepsSent > 32) {
+        blockedMenu = true;
+        break;
+      }
+      seenMenus.add(previousMenu);
+      remaining.delete(choice.label);
+      entry = choice.key;
+      const others = entries.length - 1;
+      if (others) record(`Other menu entries outside this goal: ${others}.`, 'note');
+    }
+    if (entry === undefined) break;
     if (Date.now() >= deadline) {
       ranOutOfTime = true;
       break;
@@ -959,13 +995,26 @@ async function driveOnAScreen(
     // and encodes a key event for the program itself; see win32KeyPress.
     const sentAt = Date.now();
     child.write(encodeKeys(entry, screen.cursorKeys(), screen.keyProtocol()));
-    stepsSent = true;
-    await settle(sentAt, KEY_RESPONSE_MS);
-    capture();
+    stepsSent++;
+    if (!following) {
+      await settle(sentAt, KEY_RESPONSE_MS);
+      capture();
+      if (workflow.control) break;
+    } else {
+      // Wait past intermediate loading screens. A later menu may first
+      // appear long after the ordinary key response window.
+      const result = await lastWord(true);
+      stillWriting = result === 'still-writing';
+      if (result !== 'menu') {
+        blockedMenu = result === 'quiet' && !exited && menuEntries(screen.screen()).length > 0
+          && !meetsAll(workflow.expect, evidence(screen.everything()));
+        break;
+      }
+      capture();
+    }
   }
 
-  let stillWriting = false;
-  if (!exited && !ranOutOfTime) {
+  if (!following && !exited && !ranOutOfTime && !path?.different) {
     // The last key may have been the one that quits. Give the program the
     // moment it needs to actually go, so a workflow that ends by quitting
     // reports the exit code it chose rather than the signal we sent it.
@@ -985,7 +1034,7 @@ async function driveOnAScreen(
   const behind = received - queue.parsedBytes;
   const written = received;
   const everything = screen.everything();
-  const transcript = [...shown, everything].join('\n');
+  const transcript = evidence(everything);
   capture();
   const forbidden = forbiddenIn();
 
@@ -1013,7 +1062,7 @@ async function driveOnAScreen(
   if (forbidden !== undefined) {
     return { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'screen'), output: transcript };
   }
-  if (workflow.control && (!key || ranOutOfTime || !stepsSent)) {
+  if (workflow.control && (blockedMenu || ranOutOfTime || !stepsSent)) {
     return { cause: 'environment-incomplete', detail: 'Could not select a unique approved menu entry.', output: transcript };
   }
   if (workflow.control && !workflow.expect.length) {

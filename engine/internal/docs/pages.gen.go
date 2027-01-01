@@ -18302,14 +18302,13 @@ change a screen. Keep the file private. Someone who knows the rest of a
 screen could guess a short value by comparing fingerprints.
 
 Chromium can go back and try another choice. It can also stop as soon as
-the goal words appear. Each platform goal allows one input, even if the
-result falls short. If Pickup and Delivery both matter, give each its own
+the goal words appear. By default each platform goal allows one input. If Pickup and Delivery both matter, give each its own
 goal and expectation. A matching replay covers only the choices tried.
 
 For two choices in one desktop or phone session, omit ` + "`" + `control` + "`" + ` and
 name the buttons in order, as in “Review basket then Finalize purchase.”
-Separate tasks start separate sessions. In a terminal, list the keys in
-one task. A runner that recognises Confirm may miss another unnamed
+Separate tasks start separate sessions. In a terminal, use ` + "`" + `follow_controls` + "`" + ` to allow
+more menu labels after ` + "`" + `control` + "`" + `, or list fixed keys in ` + "`" + `input` + "`" + `. A runner that recognises Confirm may miss another unnamed
 choice. A receipt can already be visible before any action. A browser
 POST shows a request. A service check can read a file that records the
 order. A database rule checks the selected rows directly. Calls from a
@@ -29742,7 +29741,17 @@ The driver reads the numbered menu on a fresh screen and sends the
 single digit beside the approved label. For example, it sends 3 for
 ` + "`" + `3. Contents` + "`" + `. Repeated keys or a missing or ambiguous label prevent
 selection. If the opening screen shows text listed in ` + "`" + `never` + "`" + `, the
-check fails before sending a menu key. Use ` + "`" + `input` + "`" + ` for a longer sequence.
+check fails before sending a menu key. Without further permission, the driver sends no more keys.
+
+To follow menus in the same process, add ` + "`" + `follow_controls: [Index, History]` + "`" + `
+beside ` + "`" + `control: Contents` + "`" + `. This is a set of permitted labels, not a script.
+If the next screen offers History and the one after that offers Index,
+the driver follows them in that order, using the digit on each new screen.
+It stops when the expected text appears or a forbidden message appears.
+It blocks rather than guessing if a menu offers no permitted label,
+more than one, or repeated digits. Each label may be used once, with
+at most 32 further choices within the task budget. Use ` + "`" + `input` + "`" + ` instead
+for a fixed sequence of keys.
 
 Use a local emulator and Appium for an Android run.
 
@@ -32413,6 +32422,7 @@ Names are unique across both lists, because a name is what ` + "`" + `--only` + 
 | ` + "`" + `cwd` + "`" + ` | string | no | Where to run it. Relative paths are resolved against the directory holding the manifest. Defaults to that directory. Max length 512. |
 | ` + "`" + `description` + "`" + ` | string | **yes** | What a person would do and what proves it happened, in sentences. It is what a reader of the report is told this workflow was for. Min length 10, max length 4000. |
 | ` + "`" + `expect` + "`" + ` | list of string | **yes** | What the terminal must show, written as sentences about what a person would read. Judged against every screen the program drew and the scrollback it left behind, not against the bytes it wrote.  At least one is required here, unlike a browser workflow. A terminal workflow with nothing to expect can only ever report that nothing confirmed or contradicted it, which is blocked, so a manifest that declares one has written a workflow that cannot pass.  A sentence in double quotes is required on the screen character for character. Prefer that form here: a screen is small and its words repeat, so the sense of a sentence is matched far more easily on eighty columns than on a page. Min items 1, max items 50. |
+| ` + "`" + `follow_controls` + "`" + ` | list of string | no | After control, allow these visible labels on later numbered menus in the same process. Order does not matter. Each label can be used once. Stop if more than one matches. Min items 1, max items 32. |
 | ` + "`" + `input` + "`" + ` | list of string | no | What a person types, in order.  Without ` + "`" + `screen` + "`" + ` each entry is a line written to standard input, followed by a newline.  With ` + "`" + `screen` + "`" + ` each entry is keystrokes sent to the program as a keyboard would send them. Text is typed as written, and a name in angle brackets becomes that key: ` + "`" + `<enter>` + "`" + `, ` + "`" + `<tab>` + "`" + `, ` + "`" + `<esc>` + "`" + `, ` + "`" + `<space>` + "`" + `, ` + "`" + `<backspace>` + "`" + `, ` + "`" + `<delete>` + "`" + `, ` + "`" + `<insert>` + "`" + `, ` + "`" + `<up>` + "`" + `, ` + "`" + `<down>` + "`" + `, ` + "`" + `<left>` + "`" + `, ` + "`" + `<right>` + "`" + `, ` + "`" + `<home>` + "`" + `, ` + "`" + `<end>` + "`" + `, ` + "`" + `<pageup>` + "`" + `, ` + "`" + `<pagedown>` + "`" + `, ` + "`" + `<f1>` + "`" + ` through ` + "`" + `<f12>` + "`" + `, ` + "`" + `<backtab>` + "`" + `, and ` + "`" + `<ctrl-a>` + "`" + ` through ` + "`" + `<ctrl-z>` + "`" + `. Anything else between angle brackets is typed literally, so a workflow that types ` + "`" + `<html>` + "`" + ` into a field gets ` + "`" + `<html>` + "`" + ` and there is no escape syntax to learn. After every entry the driver waits for the program to redraw and reads the screen, so an expectation may name something that was only on screen in the middle of the workflow. Max items 200. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | What the report calls it and what the ` + "`" + `--only` + "`" + ` flag selects. Unique across this list and ` + "`" + `workflows` + "`" + ` together. Max length 64, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$` + "`" + `. |
 | ` + "`" + `never` + "`" + ` | list of string | no | What the terminal must never show, at any point while the program runs: the error it prints when it goes wrong, the warning that means data was lost. One appearing fails the workflow even when every expectation was met, because a program that printed the right thing and then contradicted it did not do what the workflow says.  Each entry is matched character for character, ignoring case and runs of whitespace, exactly as a quoted expectation is, and the double quotes are optional. It is never matched by its sense the way an unquoted expectation is. A sense match leans towards finding things, which is the safe direction for an expectation and the wrong one here: a healthy screen reading ` + "`" + `No deploy has failed` + "`" + ` shares every meaningful word with ` + "`" + `Error: deploy failed` + "`" + ` and would fail a correct program.  DECLARING ANY CHANGES HOW LONG A PROGRAM IS WATCHED, and the cost is yours to set. Without ` + "`" + `never` + "`" + `, a program whose expectations are met is accepted once it goes quiet, even if it has not exited, so a full screen program that never exits passes in well under a second. With ` + "`" + `never` + "`" + `, a met expectation is no longer the end, because the contradiction this exists to catch comes after it: a program is watched until it exits or until ` + "`" + `budget.duration` + "`" + ` is spent, so a program that never exits is watched for the whole of it. Set the duration to the window you mean. A forbidden string ends the watch the moment it appears, because nothing printed afterwards could take it back.  It is judged against every byte the program wrote as well as every screen it drew, so a warning drawn and erased between two snapshots is still caught, and so is one the screen had not finished drawing when the budget ran out. Each screen is judged on its own, so the end of one and the start of the next never read as one phrase. A watch the budget cut short with keys still to send is reported as blocked rather than passed, even with every expectation met, because those keys are exactly where a forbidden string could have come from.  An entry is refused if a quoted expectation requires it, because the workflow could then never pass, and on a screen if the workflow types it, because a terminal echoes what is typed and the workflow would fail itself. Max items 50. |
