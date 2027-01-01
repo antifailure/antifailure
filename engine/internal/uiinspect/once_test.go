@@ -61,6 +61,19 @@ func TestOneErrorOnSeveralPagesIsSaidOnceAndNamesEveryPage(t *testing.T) {
 	require.NotContains(t, twice[0].Detail, "The same error")
 }
 
+func TestSharedErrorCommentKeepsLongPageListsAndTheError(t *testing.T) {
+	var many []uiinspect.Finding
+	for i := range 20 {
+		many = append(many, thrown(fmt.Sprintf("/orders/awaiting-confirmation/%d", i), "x", isNew))
+	}
+	run := report.Run{InterfaceInspected: true, Findings: said(t, many...)}
+	comment := run.Comment()
+	for _, f := range many {
+		require.Contains(t, comment, f.URL)
+	}
+	require.Contains(t, comment, "The page threw an error")
+}
+
 func TestTwoErrorsAreNeverOne(t *testing.T) {
 	require.Len(t, said(t, thrown("/a", "x", isNew), thrown("/b", "y", isNew)), 2)
 	require.Len(t, said(t, thrown("/a", "", isNew), thrown("/b", "", isNew)), 2, "the same words alone are not the same error")
@@ -85,7 +98,7 @@ func TestAnErrorThatIsNewOnOnePageStaysNew(t *testing.T) {
 		require.Equal(t, "/b", got[0].Where)
 		require.False(t, got[0].Older)
 		require.False(t, got[0].NotChecked)
-		require.Contains(t, got[0].Detail, "It is new on /b. Nobody could tell whether it is new on /c. It was there before this change on /a. ")
+		require.Contains(t, got[0].Detail, "It is new on /b. Nobody could tell whether it is new on /c. It was there before this change on /a.\n")
 		run := report.Run{InterfaceInspected: true, Findings: got}
 		require.Equal(t, report.MayMergeNo, run.Answer().MayMerge)
 	}
@@ -105,7 +118,7 @@ func TestAnErrorThatIsNewOnOnePageStaysNew(t *testing.T) {
 
 	// The same page shows it as new once. That is what is said of the page.
 	got = said(t, a, thrown("/a", "x", isNew), thrown("/d", "x", older))
-	require.Contains(t, got[0].Detail, "It is new on /a. It was there before this change on /d. ")
+	require.Contains(t, got[0].Detail, "It is new on /a. It was there before this change on /d.\n")
 }
 
 // A page the project accepts is not named, and does not take the others along.
