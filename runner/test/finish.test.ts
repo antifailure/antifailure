@@ -48,7 +48,7 @@ test('a short secret is hidden where it stands by itself, and not inside a word'
   const out = finish(result(`pin ${PIN}, x${PIN} (${PIN})`, [`is ${PIN}`]), known); assert.equal(out.outcome.detail, `pin [redacted], x${PIN} ([redacted])`); assert.deepEqual(out.steps, ['is [redacted]']);
 });
 test('every field of a result comes through, and each that holds text is hidden', () => {
-  const full: Required<WorkflowResult> = { ...result(`key ${KEY} end`, ['s']), scheduling: { start: 2, rank: 0 }, personality: 'calm', usage: { calls: 1 } as never, visited: [`http://a.test/${KEY}/x`], requests: [{ method: 'GET', path: `/v/${PASS}` }], refused: [{ host: 'pay.test', port: 443, kind: 'script', needed: 'yes' }], serverErrors: [{ page: `/r/${KEY}`, status: 500 }] };
+  const full: Required<WorkflowResult> = { ...result(`key ${KEY} end`, ['s']), scheduling: { start: 2, rank: 0 }, alternatives: [KEY], personality: 'calm', usage: { calls: 1 } as never, visited: [`http://a.test/${KEY}/x`], requests: [{ method: 'GET', path: `/v/${PASS}` }], refused: [{ host: 'pay.test', port: 443, kind: 'script', needed: 'yes' }], serverErrors: [{ page: `/r/${KEY}`, status: 500 }] };
   const out = finish(full, known); assert.deepEqual(Object.keys(out).sort(), Object.keys(full).sort()); assert.equal(readable(JSON.stringify(out)), undefined, JSON.stringify(out));
   assert.deepEqual(out.scheduling, full.scheduling);
   assert.deepEqual(out.refused, full.refused, 'the engine looks the host up as it was asked for');

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -385,7 +386,7 @@ func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestRep
 	if f.testErr != nil {
 		return nil, f.testErr
 	}
-	rep := &env.TestReport{Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}},
+	rep := &env.TestReport{Journeys: f.asked.Journeys, Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}},
 		Notes:      slices.Concat(f.browserNotes, f.unwatched),
 		Invariants: f.asked.Invariants, MustHappen: f.asked.MustHappen, InvariantFindings: f.asked.InvariantFindings}
 	for _, r := range f.results {
@@ -2201,4 +2202,36 @@ func TestOrderReasonsUseOnlyPositionsAndKnownRanks(t *testing.T) {
 	require.Len(t, tree.run.Decisions, 1)
 	require.Contains(t, tree.run.Decisions[0].Why, "visited")
 	require.Contains(t, tree.run.Decisions[0].Why, "before this group")
+}
+
+func TestJourneyScopeAndDatabaseDecisions(t *testing.T) {
+	for _, up := range []bool{false, true} {
+		f := newFakeCopy("app/main.go")
+		f.up = up
+		_, _, err := afTest(t, t.Context(), f, CheckOptions{Scope: "app"})
+		require.NoError(t, err)
+		require.Equal(t, !up, f.seenTest.Alternatives)
+	}
+	for _, status := range []int{200, 503, 0} {
+		f := newFakeCopy("app/main.go")
+		run := &report.Run{}
+		tree := runTree{manifest: f.m, run: run, plan: checkPlan{AutomaticLoad: true}}
+		next := tree.afterTasks(&env.TestReport{Journeys: []env.Journey{{Task: 1, Status: 200}, {Task: 1, Parent: 1, Status: status}}}, false)
+		require.Equal(t, status != 200, next.queries)
+		require.Equal(t, status != 200, next.skipTraffic != "")
+		require.Contains(t, run.Decisions[1].Why, "alternative 1")
+	}
+}
+
+func TestAlternativeReasonIdentifiesViewWithoutAddress(t *testing.T) {
+	reason := func(path string) string {
+		f := newFakeCopy("app/main.go")
+		run := &report.Run{}
+		tree := runTree{manifest: f.m, run: run}
+		id := fmt.Sprintf("%x", sha256.Sum256([]byte(path)))
+		tree.afterTasks(&env.TestReport{Journeys: []env.Journey{{Task: 1, Status: 200, Destination: id}}}, false)
+		require.Equal(t, "the task offered another named view, destination "+id, run.Decisions[0].Why)
+		return run.Decisions[0].Why
+	}
+	require.NotEqual(t, reason("/maps"), reason("/places"))
 }

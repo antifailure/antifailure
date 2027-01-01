@@ -109,6 +109,20 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 	}
 	if r != nil {
 		t.explainOrder(r.Results)
+		for i, j := range r.Journeys {
+			reason := "the task offered another named view"
+			if j.Parent > 0 {
+				reason = fmt.Sprintf("alternative %d offered another named view", j.Parent)
+			}
+			if j.Destination != "" {
+				reason += ", destination " + j.Destination
+			}
+			outcome := "no response"
+			if j.Status > 0 {
+				outcome = fmt.Sprintf("HTTP %d", j.Status)
+			}
+			t.choose(fmt.Sprintf("Task %d alternative %d: %s", j.Task, i+1, outcome), reason)
+		}
 	}
 	why := ""
 	uncertain := true
@@ -121,6 +135,8 @@ func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
 		why = "a data rule could not be checked"
 	case slices.ContainsFunc(r.Results, func(w env.WorkflowResult) bool { return len(w.ServerErrors) > 0 }):
 		why = "the app returned a server error"
+	case slices.ContainsFunc(r.Journeys, func(j env.Journey) bool { return j.Status == 0 || j.Status >= 400 }):
+		why = "an alternative view failed or gave no answer"
 	case r.Failed > 0 || r.Flaky > 0:
 		why = "a task failed at least once"
 	case slices.ContainsFunc(r.Results, func(w env.WorkflowResult) bool {

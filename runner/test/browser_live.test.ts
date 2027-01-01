@@ -110,3 +110,24 @@ test('a web run streams agent lifecycle and steps to a watcher', async () => {
     app.server.close();
   }
 });
+
+test('a visitor task returns only the other named views rendered by the local copy', async (t) => {
+  const server = createHTTP((req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    res.end(req.url === '/calendar' ? '<nav><a href="/calendar/month">Month</a>' +
+      '<a href="/calendar/week">Week</a><a hidden href="/calendar/agenda">Agenda</a></nav>' :
+      '<h1>Calendar ready</h1>');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const [result] = await run({
+    artifacts: mkdtempSync(join(tmpdir(), 'af-views-')), personas: [],
+    baseURL: 'http://127.0.0.1:' + address.port,
+    workflows: [{ name: 'calendar', startPath: '/calendar', alternatives: true,
+      description: 'View Month, Week or Agenda.', expect: ['"Calendar ready"'] }],
+  });
+  assert.equal(result?.outcome.verdict, 'pass', result?.outcome.detail);
+  assert.deepEqual(result?.alternatives, ['week']);
+});

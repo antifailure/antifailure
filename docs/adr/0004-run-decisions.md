@@ -29,3 +29,29 @@ unlisted tasks work.
 Test both sides of each decision with the same project. Change the reply,
 not the task. See the runner decision and parallel execution tests and
 `TestDecisionsUseTheCopyNotJustTheDiff` in the CLI tests.
+
+## Try another view after a visitor task
+
+When the engine starts a local copy for this run, the browser can keep
+other navigation links it saw on the way. For example, a visitor task at
+`/guide` says "View Maps or Places." Maps passes. If the page also offered
+a link called Places in a navigation bar pointing to `/guide/places`, the
+engine reads it while database checks are still watching. It does not
+submit the form again or count a second pass.
+
+A successful HTML reply can offer one more choice per path. A new view
+like Gardens need not be in the task if the project explicitly permits
+`GET /guide/*` in `load.safe_routes`. Otherwise the task must name it.
+The link must be a plain link in a nav element, under the same starting
+path, with a label matching the last part of the path. Unsafe routes,
+previous visits and duplicate paths are skipped. A redirect ends the path.
+An error can lead to query checks and a fresh run of command checks.
+The report shows which choice led to which reply, not page contents.
+
+This applies to signed-out web tasks on a new local copy with outside calls
+blocked or mocked, without concurrent load. It accepts no database or the default
+local Docker database. A configured source, hosted database or extra store
+skips the alternatives. The report notes the skip, not a pass. The engine makes at most eight extra reads in three
+seconds across the run, within the remaining task budgets. These are
+anonymous HTTP reads, not browser clicks: no cookies, scripts or redirects.
+Only the first 64 KiB of each reply can supply more links.

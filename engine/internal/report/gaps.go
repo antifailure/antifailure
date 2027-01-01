@@ -229,11 +229,17 @@ var expectedNotes = []struct {
 var namesFiles = regexp.MustCompile(`^(\d+ files are more than this report can name, so this is not a clean bill: )?` +
 	`(not read by the code review, because |not read, because change\.rules |links to files that the checks read |of a very large changed file at most |the code reviewer was not (shown every line that the change takes away|told of every file))`)
 
+// Alternative views are optional, not tasks the project asked to run.
+const AlternativeViewLimit = "Skipped alternative views. They need a local copy without a source database or extra stores. Outside calls must be blocked or mocked."
+
 // HoldsBack reports that a run with this note is not called ready to merge.
 func HoldsBack(note string) bool { return !gapRules[noteKind(note)].expected }
 
 func noteKind(note string) gapKind {
 	note = plainNote(note)
+	if note == AlternativeViewLimit {
+		return gapExpectedNote
+	}
 	if note == VisitorLimit {
 		return gapAccess
 	}
