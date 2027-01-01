@@ -352,6 +352,29 @@ function androidRole(className: string, clickable: boolean, checkable: boolean):
   return 'group';
 }
 
+// Use the same class precedence as androidRole when Appium looks up an
+// action. A clickable field or a label with matching text is not a button.
+export function androidRolePredicate(action: 'click' | 'fill' | 'check'): string {
+  const matches = (role: string) => action === 'click' ? role === 'button'
+    : action === 'fill' ? role === 'textbox' : ['checkbox', 'switch', 'radio'].includes(role);
+  const classes = ANDROID_ROLES.map(([suffix]) =>
+    `substring(@class, string-length(@class) - ${suffix.length - 1})='${suffix}'`);
+  const conditions: string[] = [];
+  for (const [i, [suffix, role]] of ANDROID_ROLES.entries()) {
+    if (!matches(role) && !(role === 'text' && action === 'click')) continue;
+    const earlier = classes.slice(0, i).filter((_, j) => ANDROID_ROLES[j]![0].endsWith(suffix));
+    const parts = [classes[i]!];
+    if (earlier.length) parts.push(`not(${earlier.join(' or ')})`);
+    if (role === 'text') parts.push("@clickable='true'");
+    conditions.push(parts.join(' and '));
+  }
+  if (action !== 'fill') {
+    const fallback = action === 'click' ? "@clickable='true' and not(@checkable='true')" : "@checkable='true'";
+    conditions.push(`not(${classes.join(' or ')}) and ${fallback}`);
+  }
+  return conditions.join(' or ');
+}
+
 /** fromAndroid turns a UiAutomator2 page source into a normalized tree.
  *
  *  The name is `content-desc` before `text`, which is the Android ordering a

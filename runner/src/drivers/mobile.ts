@@ -38,7 +38,7 @@ export interface MobilePlatform {
   /** Turn a page source into a normalized accessibility tree. */
   parse(source: string): AxNode;
   /** How to find the element whose accessible name is exactly this. */
-  locator(name: string): Locator;
+  locator(name: string, action?: 'click' | 'fill' | 'check'): Locator;
   /** What a snapshot's url and title say on this surface. */
   context(): AxLocation;
   /** Begin recording the screen, or return undefined when this platform
@@ -382,7 +382,7 @@ async function runOneMobile(
       }
 
       checkTime();
-      const element = await session.findElement(platform.locator(target));
+      const element = await session.findElement(platform.locator(target, action.kind));
       if (!element) {
         // The name was in the snapshot a moment ago and the element is not
         // there now. That is a screen that changed under us, not a fault.

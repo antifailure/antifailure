@@ -23,7 +23,7 @@ import { access, constants, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { fromAndroid } from './axsource.ts';
+import { androidRolePredicate, fromAndroid } from './axsource.ts';
 import { isPlayable, NOT_RUNNING, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
 import type { SurfaceDriver } from './driver.ts';
 import type { AxLocation, AxNode } from './ax.ts';
@@ -86,14 +86,16 @@ export function androidPlatform(target: AndroidTarget, read = deviceOutput): Mob
       return fromAndroid(source);
     },
 
-    locator(name: string): Locator {
+    locator(name: string, action: 'click' | 'fill' | 'check' = 'click'): Locator {
       // XPath, matching exactly the two attributes fromAndroid builds a name
       // out of and in the same order of preference, so the element acted on is
       // the element that was read. See the same note on the iOS locator.
       const literal = xpathLiteral(name);
+      const named = `@content-desc=${literal} or (not(normalize-space(@content-desc)) and @text=${literal})`;
+      const role = androidRolePredicate(action);
       return {
         using: 'xpath',
-        value: `//*[@content-desc=${literal} or @text=${literal}]`,
+        value: `//*[@enabled='true' and (${named}) and (${role})]`,
       };
     },
 
