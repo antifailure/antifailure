@@ -105,7 +105,9 @@ func TestLastCheck_ReadsTheRecordOfThisUserAndNeverOneFromTheRepository(t *testi
 
 	project, err := BindProject(root)
 	require.NoError(t, err)
-	o, err := (&orchestratorFactory{project: project, cfg: Config{Getenv: func(string) string { return "" }, RefuseFork: noFork}}).build()
+	cfg := Config{WorkDir: root, Getenv: func(string) string { return "" }, RefuseFork: noFork}
+	project.Getenv = cfg.Getenv
+	o, err := (&orchestratorFactory{project: project, cfg: cfg}).build()
 	require.NoError(t, err)
 	run := passingRun()
 	run.Environment = o.EnvID()
@@ -124,7 +126,7 @@ func TestLastCheck_ReadsTheRecordOfThisUserAndNeverOneFromTheRepository(t *testi
 	require.NoError(t, os.MkdirAll(filepath.Dir(planted), 0o755))
 	require.NoError(t, os.WriteFile(planted, body, 0o644))
 
-	s := connect(t, "tester", Config{WorkDir: root})
+	s := connect(t, "tester", cfg)
 	got, isError := s.call("get_rehearsal_run", map[string]any{})
 	require.False(t, isError, "%v", got)
 	require.Equal(t, string(VerdictPass), got["verdict"])
