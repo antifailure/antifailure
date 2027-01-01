@@ -619,20 +619,29 @@ export class RealRepositoryApi implements RepositoryApi {
     installationId: number, repository: string, ref: string, sha: string, since: string | null,
   ): Promise<Pushers> {
     const branch = encodeURIComponent(`refs/heads/${ref}`)
-    const res = await this.call(
-      installationId, 'GET', RealRepositoryApi.path(repository, `/activity?ref=${branch}&per_page=100`),
-      undefined, 'contents: read',
-    )
-    if (res.status === 404) return { head: null, all: [] }
-    if (!res.ok) await RealRepositoryApi.refuse(res, `read activity in ${repository}@${ref}`)
-    const entries: unknown = await res.json()
-    if (!Array.isArray(entries)) throw new GitHubApiError('GitHub returned invalid repository activity.', 502)
+    const path = RealRepositoryApi.path(repository, `/activity?ref=${branch}&per_page=100`)
+    const entries = []
+    const from = since === null ? NaN : Date.parse(since)
+    let cursor = ''
+    for (let page = 0; ; page++) {
+      const res = await this.call(installationId, 'GET', path + cursor, undefined, 'contents: read')
+      if (!page && res.status === 404) return { head: null, all: [] }
+      if (!res.ok) await RealRepositoryApi.refuse(res, `read activity in ${repository}@${ref}`)
+      const batch: unknown = await res.json()
+      if (!Array.isArray(batch)) throw new GitHubApiError('GitHub returned invalid repository activity.', 502)
+      entries.push(...batch)
+      const next = res.headers.get('link')?.match(/<([^>]+)>;\s*rel="next"/)?.[1]
+      if (!next || Date.parse(batch.at(-1)?.timestamp) < from) break
+      // Use only the cursor, never a URL supplied by a response. Fail closed on a partial history.
+      const after = new URL(next).searchParams.get('after')
+      if (!after || page >= 9) throw new GitHubApiError('Could not read all repository activity.', 502)
+      cursor = '&after=' + encodeURIComponent(after)
+    }
     const idOf = (entry: { actor?: { id?: unknown } } | null) => {
       const id = entry?.actor?.id
       return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null
     }
     // A push without a readable time counts: it may have happened since.
-    const from = since === null ? NaN : Date.parse(since)
     const all = entries.filter((entry) => !(Date.parse(entry?.timestamp) < from)).map(idOf)
     return {
       head: idOf(entries.find((entry) => entry?.after === sha)),

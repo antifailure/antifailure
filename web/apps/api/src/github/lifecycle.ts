@@ -2385,6 +2385,9 @@ async function publishCheck(
       return false
     }
     if (hold) {
+      // Schedule another try without marking the hold as published until GitHub accepts it.
+      await db.execute(sql`UPDATE pr_generations SET approval_review_at = ${nextReview}
+        WHERE id = ${state.generation.id} AND approval_review_at IS NULL`)
       const link = deps.consoleBase
         ? `[Open the change record](${trimTrailingSlashes(deps.consoleBase)}/changes/record?id=${state.pullRequest.id}).`
         : 'Open the change record in the console.'
