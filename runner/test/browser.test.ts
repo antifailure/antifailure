@@ -1827,6 +1827,10 @@ test('an explicit pickup goal never submits checkout on a changed menu', async t
   choice = choice.replace('<button', '<button onclick="this.form.elements.profile.value=String()"');
   assert.ok((await visit(filled.path.events)).path.different);
   assert.deepEqual(posts, ['/pickup']);
+  choice = '<label>Email<input type="email" required oninput="this.form.querySelector(&quot;[disabled]&quot;).disabled=false"></label>' +
+    pickup.replace('<button', '<button disabled');
+  assert.equal((await visit()).verdict, 'pass');
+  assert.deepEqual(posts, ['/pickup']);
   const second = pickup.replace('/pickup', '/pickup2');
   for (const disabled of [
     second.replace('<button', '<button disabled'),

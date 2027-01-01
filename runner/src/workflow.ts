@@ -294,19 +294,20 @@ export class DeterministicPlanner implements Planner {
       // Keep "to" in labels like Send to review. Only strip an explicit
       // purpose clause after trying the entire unquoted label.
       const purpose = target.replace(/\s+to\s+(?:(?:start|begin|finish)\s+\w+ing\b|confirm\s+(?:your|the|a|an)\s+\S+).*$/i, '');
+      const submitters = Object.keys(snapshot.submitForms ?? {});
       const label = quoted ? target : [target, purpose].find(candidate =>
-        snapshot.controls.some(name => anchored(candidate).test(name))) ??
+        [...snapshot.controls, ...submitters].some(name => anchored(candidate).test(name))) ??
         purpose.split(/\s+(?:and see|then)\s+/i, 1)[0]!;
-      opening = goalChoice(label, snapshot, []);
-      if (!opening) {
-        return {
-          kind: 'stuck', reason: 'no-control', missingControl: true,
-          why: 'The requested opening control is missing or ambiguous. Check the label and availability.',
-        };
-      }
-      opening = { ...opening, reason: 'named-control' };
-      const submit = snapshot.controls.find(name => anchored(label).test(name));
-      if (!submit) return opening;
+      const matches = anchored(label);
+      const buttons = snapshot.controls.filter(name => matches.test(name));
+      const forms = submitters.filter(name => matches.test(name));
+      const choice = goalChoice(label, snapshot, []);
+      opening = choice ? { ...choice, reason: 'named-control' } : {
+        kind: 'stuck', reason: 'no-control', missingControl: true,
+        why: 'The requested opening control is missing or ambiguous. Check the label and availability.',
+      };
+      const submit = buttons[0] ?? forms[0];
+      if (!submit || (!choice && (buttons.length || forms.length !== 1))) return opening;
       const form = snapshot.submitForms?.[submit];
       if (form && typeof form.index === 'number') {
         const formIndex = form.index;

@@ -1428,13 +1428,30 @@ export class Session {
       // document already knows which control submits; asking it is better
       // than adding another word to a list that can never be finished.
       const submits: string[] = [];
+      const disabled = new Set<string>();
       for (const el of document.querySelectorAll(
         'button[type="submit"], input[type="submit"], form button:not([type]), button[form]:not([type])')) {
         const input = el as HTMLInputElement;
-        if (!input.form || !enabled(input)) continue;
+        if (!input.form) continue;
         if (typeof input.checkVisibility === 'function' && !input.checkVisibility({ visibilityProperty: true })) continue;
         const name = called(el);
-        if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
+        if (!name || name.length >= 60) continue;
+        if (enabled(input)) {
+          if (!submits.includes(name)) submits.push(name);
+          continue;
+        }
+        // A unique disabled submitter can identify fields that unlock it.
+        // It never enters the list of controls available to press.
+        if (out.includes(name)) continue;
+        if (disabled.has(name)) {
+          submitForms.delete(name);
+          continue;
+        }
+        disabled.add(name);
+        submitForms.set(name, {
+          index: forms.indexOf(input.form),
+          skipsValidation: input.formNoValidate || input.form.noValidate,
+        });
       }
       // From entries, because a control may be called "__proto__".
       return { controls: out, formOwners, submitForms: Object.fromEntries(submitForms), recoveryLinks: [...links.values()].filter(Boolean), submissions: Object.fromEntries(submissions), ambiguous: [...ambiguous], unnamed, submits, navigation, also: Object.fromEntries(also) };
