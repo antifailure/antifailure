@@ -52,3 +52,9 @@ func TestDeliveryWorkerFailure(t *testing.T) {
 		require.Equal(t, result.ExitCode, got.ExitCode)
 	}
 }
+
+func TestMissingDeliveryInputBlocksBeforeReadingQueue(t *testing.T) {
+	r := Runner{Root: t.TempDir(), ReadOutbox: func(context.Context) (Outbox, error) { t.Fatal("read without the input"); return Outbox{}, nil }}
+	got := r.followOutbox(t.Context(), Spec{Service: "worker", Inputs: []string{"absent/*.sql"}, Timeout: time.Minute})
+	require.Equal(t, VerdictBlocked, got.Verdict)
+}

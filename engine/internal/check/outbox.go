@@ -42,6 +42,9 @@ func (r *Runner) followOutbox(parent context.Context, s Spec) Result {
 	if s.Service == "" || r.ReadOutbox == nil || s.ExpectExit != 0 {
 		return finish(VerdictBlocked, "outbox delivery requires a service and the local PostgreSQL copy")
 	}
+	if _, err := inputFiles(r.Root, s.Inputs); err != nil {
+		return finish(VerdictBlocked, err.Error())
+	}
 	var first Outbox
 	var previous int64
 	for step := 0; ; step++ {
