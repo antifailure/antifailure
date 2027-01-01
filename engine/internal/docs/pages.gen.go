@@ -2231,13 +2231,19 @@ codes.
 These rules read your migration and name statements that are risky on a real table.
 Each finding shows the table's row count. It also has a fixed identifier such as
 ` + "`" + `LINT-004` + "`" + `, listed in the [lint findings reference](/docs/reference/lint-findings).
+Nobody uses a table yet while the file that creates it runs. So an index, a new column, a constraint
+or another type is no finding when the same file creates the table. This is so in a file of plain
+statements. When the file also has a function, a trigger, a ` + "`" + `DO` + "`" + ` block, a ` + "`" + `SELECT` + "`" + `, a renamed table or
+a ` + "`" + `COMMIT` + "`" + ` before its end, the table counts as one in use. It does so too when the file changes rows
+and also locks a table in use, or points a foreign key to one, because that lock then lasts longer.
 
 | Rule | Why it matters | What to do |
 | --- | --- | --- |
 | **No ` + "`" + `lock_timeout` + "`" + `** | If the statement waits for a lock, every later query on that table waits behind it. | Run ` + "`" + `SET lock_timeout = '3s'` + "`" + ` before the first statement, and retry the deploy if it fails. |
 | **NOT NULL column added with no default** | Postgres refuses it on a table with any rows. | Add it nullable, backfill in batches, then add the constraint ` + "`" + `NOT VALID` + "`" + ` and validate it separately. From Postgres 11 a constant ` + "`" + `DEFAULT` + "`" + ` also works and does not rewrite. |
 | **NOT NULL set on a column that already exists** | Reads every row while an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock blocks all use of the table. | Add ` + "`" + `CHECK (col IS NOT NULL) NOT VALID` + "`" + `, run ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` separately, then ` + "`" + `SET NOT NULL` + "`" + `. Postgres 12 and later then skip the scan. |
-| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common case. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common case. When a ` + "`" + `CHECK` + "`" + ` names the column, Postgres reads every row again even if it keeps them. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Change that writes the whole table again** | A new ` + "`" + `serial` + "`" + `, identity or ` + "`" + `STORED` + "`" + ` column has a value of its own in every row. Postgres writes the whole table again under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. | Add a plain column, set its default in a second statement, and fill the old rows in small steps. |
 | **Index built without ` + "`" + `CONCURRENTLY` + "`" + `** | Blocks every insert, update and delete until the index is built. | ` + "`" + `CREATE INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. If it fails, drop the invalid index and try again. |
 | **Index dropped without ` + "`" + `CONCURRENTLY` + "`" + `** | Takes an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock on the table, and can wait a long time for it. | ` + "`" + `DROP INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. |
 | **Index rebuilt without ` + "`" + `CONCURRENTLY` + "`" + `** | ` + "`" + `REINDEX` + "`" + ` blocks writes to the table for the whole rebuild. | ` + "`" + `REINDEX CONCURRENTLY` + "`" + `, from Postgres 12. If it fails, drop the index that ends in ` + "`" + `_ccnew` + "`" + ` and try again. |
@@ -5319,7 +5325,7 @@ the verdict.
 | ` + "`" + `migration_lock` + "`" + ` | How long a migration held locks on one table. Both figures are milliseconds, compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. ` + "`" + `fail_ms` + "`" + ` must not be below ` + "`" + `warn_ms` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | The migrations did not apply or the [record comparison](/docs/concepts/insights) found fewer records or fewer filled values in a column. |
 | ` + "`" + `migration_rewrite` + "`" + ` | Postgres reported rewriting a table, which copies every row under a lock nothing can read through. |
-| ` + "`" + `migration_lint` + "`" + ` | Any of the seventeen migration lint rules. The finding names the rule it broke. |
+| ` + "`" + `migration_lint` + "`" + ` | Any of the eighteen migration lint rules. The finding names the rule it broke. |
 | ` + "`" + `plan_regression` + "`" + ` | A query plan got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. |
 | ` + "`" + `query_regression` + "`" + ` | A statement runs more often, or slower, than the saved baseline did. Without a saved baseline, ` + "`" + `af ci` + "`" + ` compares how often it runs on the base branch. |
 | ` + "`" + `load_regression` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
@@ -28691,6 +28697,7 @@ on the insights page, beside the rest of what a rehearsal measures.
 | ` + "`" + `LINT-020` + "`" + ` | ` + "`" + `broad_grant` + "`" + ` | Table privilege granted to PUBLIC, anon or authenticated. |
 | ` + "`" + `LINT-021` + "`" + ` | ` + "`" + `tenant_column_removed` + "`" + ` | Tenant scoping column dropped. |
 | ` + "`" + `LINT-022` + "`" + ` | ` + "`" + `db_role_privilege_broadened` + "`" + ` | Role given SUPERUSER, BYPASSRLS or CREATEROLE. |
+| ` + "`" + `LINT-023` + "`" + ` | ` + "`" + `rewrites_table` + "`" + ` | Change that writes the whole table again. |
 `,
 	"reference/manifest.md": `---
 title: Manifest reference
@@ -29430,7 +29437,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | The migrations did not apply to a branch of the golden. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `warn` + "`" + ` | Postgres rewrote a table. |
 | ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `fail` + "`" + ` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. ` + "`" + `ignore` + "`" + ` drops both. |
-| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the seventeen migration lint rules. |
+| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the eighteen migration lint rules. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A query plan got worse. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A statement runs more often or slower than the baseline. |
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
@@ -31473,7 +31480,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A load threshold from the load block being exceeded. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `masking` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The environment's own branch read back with something in it that still parses as real data. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A migration that did not apply to a branch with production's shape in it. A migration that fails here is one that would have failed in production. Defaults to ` + "`" + `fail` + "`" + `. |
-| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the seventeen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the eighteen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `migration_lock` + "`" + ` | object | no | How long a migration may hold locks on a table. Both figures are compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement Postgres reported as rewriting a table, which copies every row under a lock nothing can read through. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change. Defaults to ` + "`" + `warn` + "`" + `. |
