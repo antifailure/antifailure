@@ -39,7 +39,7 @@ func TestAlternativeJourneysDependOnReplies(t *testing.T) {
 			}))
 			defer copy.Close()
 			tasks := []workflowDoc{{Name: "calendar", Alternatives: true, Description: "View Month, Week, Agenda, Year or Other.", StartPath: "/calendar", MaxSteps: 60, MaxMs: 600000}}
-			run, err := decodeTestReport([]byte(`{"results":[{"workflow":"calendar","outcome":{"verdict":"pass"},"visited":["` + copy.URL + `/calendar/month"],"alternatives":["month","week","week","other-view"]},{"workflow":"outside","outcome":{"verdict":"pass"},"alternatives":["agenda"]}]}`))
+			run, err := decodeTestReport([]byte(`{"results":[{"workflow":"calendar","outcome":{"verdict":"pass"},"visited":["` + copy.URL + `/calendar/month?source"],"alternatives":["month","week","week","other-view"]},{"workflow":"outside","outcome":{"verdict":"pass"},"alternatives":["agenda"]}]}`))
 			require.NoError(t, err)
 			orchestratorFor(t, t.TempDir(), &schema.Manifest{Name: "app"}).followJourneys(t.Context(), copy.URL, tasks, run)
 			want := []Journey{{1, 0, status}}

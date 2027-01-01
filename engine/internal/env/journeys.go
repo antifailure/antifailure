@@ -132,7 +132,8 @@ func (o *Orchestrator) followJourneys(ctx context.Context, base string, workflow
 	for i := range r.Results {
 		result := &r.Results[i]
 		for _, u := range result.Visited {
-			seen[strings.TrimPrefix(u, base)] = true
+			path, _, _ := strings.Cut(strings.TrimPrefix(u, base), "?")
+			seen[path] = true
 		}
 	}
 	for i := range r.Results {
