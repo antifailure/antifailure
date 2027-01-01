@@ -27,6 +27,7 @@
 
 <p align="center">
   <a href="LICENSING.md"><img src="https://img.shields.io/badge/license-MIT%20except%20ee%2F-101014" alt="MIT licensed, except the ee directory" /></a>
+  <a href="https://www.tensorblock.co/mcp/servers/github-antifailure-antifailure-0c31ace2"><img src="https://mcp-index.tensorblock.co/v1/servers/github-antifailure-antifailure-0c31ace2/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 ## What it does
