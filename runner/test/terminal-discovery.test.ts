@@ -35,6 +35,9 @@ test('terminal discovery reads visible keys, not the order of the checks', () =>
 test('terminal replay refuses changed screens and untrusted instructions', async () => {
   const app = shop(80, false);
   const saved = await discoverMenu(app);
+  const checks = new Map(app.checks);
+  checks.set('Add another', 'add ANOTHER');
+  await assert.rejects(replayMenu({ ...app, checks }, saved), /already on the menu/);
   for (const extra of [{ command: 'other' }, { cols: 160 }, { opening: '1. Delete' }, { input: ['x'] }]) {
     await assert.rejects(replayMenu(app, { ...saved, ...extra }), /No key was sent/);
   }

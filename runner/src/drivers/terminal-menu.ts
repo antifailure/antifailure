@@ -1,4 +1,5 @@
 import { nullSink } from '../live.ts';
+import { judge } from '../workflow.ts';
 import type { WorkflowResult } from '../execute.ts';
 import type { TerminalJob, TerminalScreen, TerminalWorkflow } from './terminal.ts';
 
@@ -43,7 +44,9 @@ export async function discoverMenu(app: TestMenu) {
     },
     workflows: [{ name: 'Read menu', expect: [JSON.stringify(app.heading)] }],
   });
-  if (probe!.outcome.verdict !== 'pass') throw new Error(probe!.outcome.detail);
+  if (!probe || probe.outcome.verdict !== 'pass') {
+    throw new Error('Could not read the test menu. Check the app, heading and terminal setup.');
+  }
   menuChoices(app, opening);
   return { rows: app.screen.rows, cols: app.screen.cols, opening };
 }
@@ -57,6 +60,11 @@ export async function replayMenu(app: TestMenu, saved: unknown) {
     throw new Error('Invalid menu or terminal size. No key was sent.');
   }
   const choices = menuChoices(app, saved.opening);
+  for (const expected of app.checks.values()) {
+    if (judge(JSON.stringify(expected), saved.opening) === 'met') {
+      throw new Error('An expected result is already on the menu. No key was sent.');
+    }
+  }
   const results = await app.run({
     requiredOpening: saved.opening,
     workflows: choices.map(({ key, action }) => ({

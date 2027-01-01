@@ -177,3 +177,39 @@ A missing command should block the check. On Unix, check that the command
 is installed, executable and on the test program's PATH, or give its path
 relative to the working directory. A program that starts, exits with code 1
 and never shows the expected text still fails the check.
+
+### Discover and replay your own numbered menu
+
+Use `af-runner --terminal-menu` on Linux with Bubblewrap at `/usr/bin/bwrap`
+and permission to create private namespaces. Run it from a directory with a
+trusted, statically linked test build named `terminal-test-app` (not a link).
+Only that file is mounted, read-only. The app starts with a cleared environment
+and a separate network, with no host directories or services. If isolation
+is unavailable the runner does not fall back to starting the app directly.
+
+Here is a complete example from `runner/` after `npm ci`. It uses a C compiler
+with static libraries and `jq` to save and replay the result.
+
+```sh
+runner="$PWD/src/main.ts"
+folder=$(mktemp -d)
+cc -static test/fixtures/reader-menu.c -o "$folder/terminal-test-app"
+cd "$folder"
+echo '{"heading":"Reader","checks":{"Contents":"Chapter list","Next page":"Page two"}}' > checks.json
+node "$runner" --terminal-menu < checks.json > result.json
+jq '{passed,failed,blocked,replay}' result.json
+jq -s '.[0] + {replay: .[1].replay}' checks.json result.json | node "$runner" --terminal-menu
+```
+
+The first screen must show the heading followed by one to nine lines like
+`7. Contents`. Each choice must take one digit without Enter. Approve every
+choice by giving its exact label and the text you expect **after** pressing
+it. Use printable ASCII up to 72 characters without double quotes or backslashes.
+The default screen is 24 rows by 80 columns. Add `"cols":160` for a wider screen.
+Keep test data public: the report includes the screens and saved menu.
+
+The runner starts the app again for every choice. Check the counts as well as
+the exit code: a blocked check is not an app failure and does not by itself
+set a failing exit code. This mode does not support nested menus, commands,
+scripts, external data files or apps that need shared libraries. It is a
+runner option, not a setting in `antifailure.yaml`.
