@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/antifailure/antifailure/tools/internal/gitindex"
 )
 
 // repoRoot is this repository, which is what the last test in this file puts
@@ -402,7 +404,7 @@ func TestTheRepositoryItselfHasNoUnexcusedGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := tracked(repoRoot)
+	files, err := gitindex.Files(repoRoot)
 	if err != nil {
 		t.Fatalf("the index could not be read, so nothing was checked: %v", err)
 	}
