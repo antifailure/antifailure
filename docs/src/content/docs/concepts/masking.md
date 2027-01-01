@@ -307,7 +307,9 @@ A column that other tables reference can be masked in two cases:
 `RESTRICT`, `SET NULL`, keys over several columns, and children with a different
 rule are refused. You can make the constraint cascade, leave the rows out, or write
 a `preserve` rule. An integer or UUID key that nothing recognizes as personal is
-kept.
+kept. A primary key also needs a transform that
+[keeps values unique](/docs/reference/transforms#uniqueness), and no transform for
+integers does.
 
 The same holds for a key that points at a single partition, and for one that
 points at a column the database computes from a masked one.

@@ -17,9 +17,9 @@ class Customer(models.Model):
 class Order(models.Model):
     """An order, and the foreign key that makes the masking interesting.
 
-    customers.id and orders.customer_id have to be remapped to the same new
-    value or every join in this application returns nothing. `link: customer`
-    in masking.yaml is what keeps them together.
+    customers.id and orders.customer_id have to hold the same number in the
+    masked copy or every join in this application returns nothing. masking.yaml
+    keeps both as they are.
     """
 
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="orders")

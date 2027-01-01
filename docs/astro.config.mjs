@@ -137,7 +137,6 @@ export default defineConfig({
         Head: "./src/components/Head.astro",
         Header: "./src/components/Header.astro",
         Footer: "./src/components/Footer.astro",
-        PageTitle: "./src/components/PageTitle.astro",
         Pagination: "./src/components/Pagination.astro",
         Search: "./src/components/Search.astro",
         MobileMenuFooter: "./src/components/MobileMenuFooter.astro",
@@ -213,7 +212,7 @@ export default defineConfig({
       // directory, because Starlight breaks a tie on the FILE NAME and that is
       // invisible to somebody editing a page.
       //
-      // REFERENCE AND SELF-HOSTING ARE LISTED BY HAND AND THE OTHER EIGHT ARE
+      // REFERENCE AND SELF-HOSTING ARE LISTED BY HAND AND THE OTHER SEVEN ARE
       // NOT, and the difference is not a preference. `autogenerate` turns a
       // subdirectory into a nested group labelled with the directory name and
       // offers no way to override it: navigation.ts:334 is `label: dirName`.
@@ -277,9 +276,6 @@ export default defineConfig({
         },
         { label: "Enterprise", items: [{ autogenerate: { directory: "enterprise" } }] },
         { label: "Contributing", items: [{ autogenerate: { directory: "contributing" } }] },
-        // Closed until somebody opens it: it is nearly twenty pages, for people who are choosing and not for
-        // people who are using.
-        { label: "Compare", collapsed: true, items: [{ autogenerate: { directory: "compare" } }] },
       ],
     }),
     sitemapRootWithoutSlash,

@@ -621,7 +621,7 @@ func TestCopyPreservesConnectionOptions(t *testing.T) {
 	c := openAs(t, p, branchOf(t, p, g.ID, testRole()))
 	_, err = c.Exec(t.Context(), "ALTER TABLE orders ADD COLUMN note text")
 	require.NoError(t, err)
-	_, err = c.Exec(t.Context(), "ALTER ROLE CURRENT_USER SET statement_timeout = '5s'")
+	_, err = c.Exec(t.Context(), "ALTER ROLE CURRENT_USER SET search_path = 'app'")
 	require.NoError(t, err)
 }
 

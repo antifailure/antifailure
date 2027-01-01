@@ -98,6 +98,8 @@ var migrationWords = map[string]ruleWords{
 		"Run the check again. If it comes back, look for a migration that ends other database sessions."},
 	gate.RuleMigrationLock: {"A migration held a lock on a table for too long.",
 		"Split the statement, or take the lock in a transaction that does nothing else."},
+	gate.RuleMigrationTimeLimit: {"A statement takes longer than production's statement_timeout allows, or nearly as long.",
+		"Do the work in smaller steps, or set a longer statement_timeout in the migration, right before the statement."},
 	gate.RuleMigrationRewrite: {"Postgres rewrote a table, which copies every row under a lock.",
 		"Do the change in steps that do not rewrite: add, backfill, then swap."},
 	gate.RuleMigrationLint: {"A migration does something that is risky on a large table.", readInsights},
@@ -284,7 +286,7 @@ func chaosFindings(in []report.Finding) []report.Finding {
 		if !known {
 			words = ruleWords{unlistedRule, readChaos}
 		}
-		where, _ := safeIdentifierList(f.Where)
+		where, _ := safeWhere(f.Rule, f.Where)
 		out = append(out, report.Finding{
 			Rule: checkedRule(f.Rule), Level: f.Level, Count: f.Count,
 			Title: words.says, Detail: faultDetail(f, chaosHeld), Fix: words.do, Where: where,

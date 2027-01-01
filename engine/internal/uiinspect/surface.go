@@ -1,5 +1,7 @@
 package uiinspect
 
+import "strings"
+
 // Join makes one report of several inspections. The first that came back carries the
 // others, so a project with one web service has the report it always had. It answers
 // nil when none came back.
@@ -60,6 +62,38 @@ func (r *Report) NotChecked() []string {
 	}
 	for _, other := range r.Also {
 		out = append(out, other.NotChecked()...)
+	}
+	return out
+}
+
+// stillLoading opens the sentence the runner writes for a check of how a page looks that
+// was not made, because the page never had what it shows.
+const stillLoading = "Still loading after 30 seconds, so not measured: "
+
+// StillLoading is what was not measured for that reason, one line for each service. The
+// checks of longer and larger text only give advice, so the line is a limit of the run and
+// not an answer that is missing. Faint text in the dark colours can stop a merge where the
+// project says so, and is named the same way.
+func StillLoading(r *Report) []string {
+	if r == nil {
+		return nil
+	}
+	var names []string
+	for _, m := range r.Missing {
+		if name, ok := strings.CutPrefix(m, stillLoading); ok {
+			names = append(names, strings.TrimSuffix(name, "."))
+		}
+	}
+	var out []string
+	if len(names) > 0 {
+		service := "Interface"
+		if r.Service != "" {
+			service += " of " + r.Service
+		}
+		out = append(out, service+": s"+stillLoading[1:]+strings.Join(names, ", ")+".")
+	}
+	for _, other := range r.Also {
+		out = append(out, StillLoading(other)...)
 	}
 	return out
 }
