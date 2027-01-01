@@ -4,14 +4,19 @@ import { test } from 'node:test';
 import { adbPath, androidPlatform } from '../src/drivers/android.ts';
 import { mobileSnapshot } from '../src/drivers/mobile.ts';
 import { ping, WebDriverSession } from '../src/drivers/webdriver.ts';
-import { cases, rounds } from './platform-cases.ts';
+import { fingerprint, loadShop, saveShop, shopPaths, validateShop } from './android-paths.ts';
+import { rounds } from './platform-cases.ts';
 
 const serverURL = 'http://127.0.0.1:4723';
 const appPackage = 'dev.antifailure.probe';
 
 test('Android shop: discover buttons, then replay each from a fresh start', async t => {
+  const save = process.env['SHOP_SAVE'];
+  const replay = process.env['SHOP_REPLAY'];
+  assert.ok(save === undefined || replay === undefined, 'Choose save or replay, not both');
+  const saved = replay === undefined ? undefined : loadShop(replay);
   const serial = process.env['ANDROID_SERIAL'] ?? '';
-  assert.match(serial, /^emulator-\d+$/, 'Blocked: select a disposable emulator');
+  assert.ok(/^emulator-\d+$/.test(serial), 'Blocked: select a disposable emulator');
   assert.ok(await ping(serverURL), 'Blocked: Appium is not ready on localhost:4723');
   const app = androidPlatform({ serial, appPackage, appActivity: '.MainActivity' });
   const session = await WebDriverSession.create({ serverURL }, app.capabilities(), 180_000)
@@ -33,9 +38,10 @@ test('Android shop: discover buttons, then replay each from a fresh start', asyn
     }
   }
 
-  async function press(label: string, broken: boolean) {
+  async function press(label: string, broken: boolean, start: string) {
+    const shop = await openShop(broken);
+    assert.ok(fingerprint(shop) === start, 'Blocked: shop start changed before the press');
     try {
-      const shop = await openShop(broken);
       assert.ok(shop.controls.includes(label));
       const locator = app.locator(label);
       const element = await session.findElement({
@@ -55,25 +61,34 @@ test('Android shop: discover buttons, then replay each from a fresh start', asyn
     assert.fail('The button did not lead to a receipt');
   }
 
-  // Learn the paths from the working app. Neither a workflow nor the case
-  // list supplies a button to press. Keep labels and receipts in memory.
-  const paths = new Map<string, string>();
-  for (const label of (await openShop(false)).controls) {
-    paths.set(label, await press(label, false));
+  async function discover() {
+    const shop = await openShop(false);
+    const start = fingerprint(shop);
+    const receipts = new Map<string, string>();
+    for (const label of shop.controls) {
+      assert.ok(!receipts.has(label), 'Ambiguous shop button');
+      receipts.set(label, await press(label, false, start));
+    }
+    const record = shopPaths(start, receipts);
+    if (save !== undefined) {
+      saveShop(save, record);
+      return;
+    }
+    return { start, paths: validateShop(record) };
   }
 
-  const working = cases.filter(item => !item.injectBug);
-  assert.equal(paths.size, working.length, 'Unexpected number of shop buttons');
-  for (const [label, baseline] of paths) {
-    const flow = working.find(item => item.action === label);
-    assert.ok(flow, 'Unexpected shop button');
-    assert.ok(baseline === flow.expected, 'Wrong starting receipt for ' + flow.id);
+  const plan = saved ?? await discover();
+  if (!plan) return;
+  if (saved) {
+    assert.ok(fingerprint(await openShop(false)) === saved.start, 'Blocked: shop start changed before the press');
+  }
+  for (const { flow, receipt: baseline } of plan.paths) {
     for (const round of rounds) {
       for (const broken of [false, true]) {
         const name = [flow.id, round, broken ? 'broken' : 'working'].join(' ');
         await t.test(name, async t => {
-          const receipt = await press(label, broken);
-          const changed = receipt !== baseline;
+          const receipt = await press(flow.action, broken, plan.start);
+          const changed = fingerprint(receipt) !== baseline;
           t.diagnostic(changed ? 'Receipt changed after the same press' : 'Receipt matched');
           assert.equal(changed, broken, broken ? 'Missed a changed receipt' : 'False alarm');
           assert.ok(receipt === (broken ? flow.broken : flow.expected), 'Unexpected receipt');
