@@ -99,3 +99,57 @@ test('a button that waits does not stand for one of the same name that can be pr
     assert.equal((await ready(pw, { name: 'Add' }, 's')).on, false, 'nothing enables it');
   } finally { await browser.close(); }
 });
+
+// A button that waits for a change. What is changed is then saved, in the copy that every
+// later page is opened in. It is not called "Save" here, because the check that what was
+// saved stays saved sends every form with such a button by itself.
+const KEEPS = (path: string, fields: string) => `<form>${fields} <button disabled>Confirm</button></form><p id="said" role="status"></p><script>
+  const said = document.getElementById('said'), form = document.querySelector('form'), b = form.querySelector('button'); const now = () => JSON.stringify([...form.querySelectorAll('input, select')].map((i) => i.type === 'checkbox' ? i.checked : i.value)); let was = now(), busy = false;
+  form.oninput = form.onchange = () => { b.disabled = now() === was; };
+  form.onsubmit = async (e) => { e.preventDefault(); if (busy) return; busy = true; said.textContent = ''; const is = now(); const ok = await fetch('${path}', { method: 'POST', body: is }).then((r) => r.ok, () => false); busy = false; if (ok) { was = is; b.disabled = now() === was; } said.textContent = ok ? 'Saved.' : 'That did not work. Try again in a moment.'; };
+</script>`;
+const ROLE = '<label for="role">Your role</label> <select id="role"><option selected>Owner</option><option>Viewer</option></select>';
+const SAFE = '<label><input type="checkbox" checked> Warn me about new devices</label>';
+const DIGEST = '<label for="digest">Summary by mail</label> <select id="digest"><option selected>Weekly</option><option>Daily</option></select>';
+
+test('a role and a ticked box stay as they are, and a harmless form beside them is sent', { timeout: 240_000 }, async () => {
+  const got: Record<string, string[]> = { '/api/member': [], '/api/devices': [], '/api/mail': [] };
+  const all: Record<string, string> = {
+    '/': page('Home', '<p>Hello.</p><ul><li><a href="/member">Member</a></li><li><a href="/devices">Devices</a></li><li><a href="/mail">Mail</a></li></ul>'),
+    '/member': page('Member', KEEPS('/api/member', ROLE)), '/devices': page('Devices', KEEPS('/api/devices', SAFE)), '/mail': page('Mail', KEEPS('/api/mail', DIGEST)),
+  };
+  const server = createServer((q, r) => {
+    const path = new URL(q.url!, 'http://x').pathname; let body = '';
+    q.on('data', (d) => { body += d; }).on('end', () => {
+      if (path in got) { if (q.method === 'POST' && q.headers['sec-fetch-site'] === 'same-origin') got[path]!.push(body); setTimeout(() => { r.writeHead(200, { 'content-type': 'application/json' }); r.end('{"ok":true}'); }, 40); return; }
+      r.writeHead(path in all ? 200 : 404, { 'content-type': 'text/html' }); r.end(all[path] ?? page('Nothing here', '<p><a href="/">Home</a></p>'));
+    });
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok)); servers.push(server);
+  const r = await inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 2, maxMs: 120_000 } });
+  assert.deepEqual({ member: got['/api/member'], devices: got['/api/devices'] }, { member: [], devices: [] }, 'nobody loses a right or a warning');
+  assert.ok(got['/api/mail']!.includes('["Daily"]'), `the harmless one is sent: ${got['/api/mail']!.join()}`);
+  assert.deepEqual(r.findings.filter((f) => f.severity === 'defect').map((f) => `${f.kind} ${f.control ?? ''} ${f.url}`), [], 'and none of it is a fault');
+  assert.ok(r.missing.some((m) => m.includes('"Confirm"') && m.includes('Member') && /stays disabled with what the agents type/.test(m)), `what was not sent is named: ${r.missing.join('\n')}`);
+});
+
+test('what a form is made different with is never a right, an end or a tick that goes away', { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch();
+  try {
+    const choice = (label: string, options: readonly string[], name = 'x') => `<label for="c">${label}</label> <select id="c" name="${name}">${options.map((o) => `<option>${o}</option>`).join('')}</select>`;
+    const on = async (fields: string) => {
+      const pw = await browser.newPage();
+      try {
+        await pw.setContent(KEEPS('/api/none', fields)); const values = () => pw.evaluate(() => [...document.querySelectorAll<HTMLInputElement>('form input, form select')].map((i) => i.type === 'checkbox' ? i.checked : i.value));
+        const before = await values(); const is = (await ready(pw, { name: 'Confirm' }, 's')).on;
+        return { on: is, same: JSON.stringify(before) === JSON.stringify(await values()) };
+      } finally { await pw.close(); }
+    };
+    const kept = { on: false, same: true }; const sent = { on: true, same: false };
+    assert.deepEqual({
+      role: await on(choice('Your role', ['Owner', 'Viewer'])), name: await on(choice('Level', ['Full', 'Read'], 'accessLevel')), status: await on(choice('Status', ['Active', 'Paused'])),
+      label: await on(choice('Delete old runs', ['Never', 'Weekly'])), option: await on(choice('Old runs', ['Keep', 'Delete all'])), code: await on(choice('Old runs', ['No', 'Yes'], 'auto_delete')), ticked: await on('<label><input type="checkbox" checked> Warn me about new devices</label>'),
+    }, { role: kept, name: kept, status: kept, label: kept, option: kept, code: kept, ticked: kept });
+    assert.deepEqual({ choice: await on(choice('Summary by mail', ['Weekly', 'Daily'])), beside: await on(ROLE + choice('Summary by mail', ['Weekly', 'Daily'])) }, { choice: sent, beside: sent });
+  } finally { await browser.close(); }
+});

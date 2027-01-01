@@ -307,12 +307,17 @@ export async function fillForm(pw: PWPage, seed: string): Promise<string[]> {
 /** WANTED is what a form wants to see typed before it ends something. */
 const WANTED = /\b(?:re)?(?:type|enter|write) (?:in )?["\u201c\u2018'`]?(.{1,80}?)["\u201d\u2019'`]? (?:(?:below|here|again|in (?:the|this) (?:box|field)) )?to (?:confirm|delete|close|proceed|continue)\b/i;
 
+/** RIGHTS is what decides who may do what. Saved with another value it can lock the very
+ *  person out who is looking at the application, and every page after that refuses them. */
+const RIGHTS = /(?<![a-z])(?:roles?|permissions?|access|status|plans?|passwords?|sso|single sign[- ]?on|mfa|2fa|two[- ]?(?:factor|step)|admin(?:istrator)?|owner)(?![a-z])/i;
+
 /** changeable marks what can be made different in the form of a button, the plainest
  *  first: a text, a number, a box, a choice. Not what a page or a person is found by,
- *  nor what would turn the whole application around, and nothing at all in a form that
- *  wants something typed before it ends something. */
+ *  nor what would turn the whole application around, take a right from somebody or end
+ *  something, and nothing at all in a form that wants something typed before it ends
+ *  something. A box is ticked and never cleared, because a tick can be what keeps people safe. */
 async function changeable(pw: PWPage, want: Pick<Control, 'name'> & Partial<Pick<Control, 'role' | 'nth'>>): Promise<{ readonly at: string; readonly how: 'text' | 'number' | 'tick' | 'choose'; readonly value: string }[]> {
-  return pw.evaluate(({ want, wanted }) => {
+  const some = await pw.evaluate(({ want, wanted }) => {
     const af = (window as unknown as { __af: { list(): { e: HTMLElement; c: Control }[] } }).__af;
     const same = af.list().filter((x) => x.c.name === want.name && (want.role ? x.c.role === want.role : x.c.role !== 'link'));
     const e = (same.find((x) => x.c.nth === (want.nth ?? 0)) ?? same[0])?.e as HTMLButtonElement | undefined; if (!e) return [];
@@ -320,23 +325,26 @@ async function changeable(pw: PWPage, want: Pick<Control, 'name'> & Partial<Pick
     for (const old of document.querySelectorAll('[data-af-change]')) old.removeAttribute('data-af-change');
     const SOME = 'input, select, textarea'; let around: Element | null = e.type === 'submit' ? e.form : null;
     for (let c = e.parentElement; !around && c && c !== document.body; c = c.parentElement) if (c.querySelector(SOME)) around = c;
-    const out: { at: string; how: 'text' | 'number' | 'tick' | 'choose'; value: string; rank: number }[] = [];
+    const out: { at: string; how: 'text' | 'number' | 'tick' | 'choose'; value: string; rank: number; says: string }[] = [];
     for (const f of around?.querySelectorAll<HTMLInputElement | HTMLSelectElement>(SOME) ?? []) {
       if (f.matches(':disabled, [readonly]') || !f.checkVisibility({ visibilityProperty: true })) continue;
       const says = [...[...(f.labels ?? [])].map((l) => l.textContent), f.getAttribute('aria-label'), f.getAttribute('placeholder'), f.name, f.id].filter(Boolean).join(' ').replace(/\s+/g, ' ');
       if (new RegExp(wanted, 'i').test(`${says} ${around!.textContent?.replace(/\s+/g, ' ') ?? ''}`)) return [];
       if (/\b(?:slug|sub-?domain|domain|handle|user ?name|login|path|key|token|host|repo\w*|language|lang|locale|region|time ?zone|currency|theme|(?:web|site|page) ?(?:address|url)|url|id)\b/i.test(says)) continue;
-      const at = `c${out.length}`; let one: Omit<(typeof out)[number], 'at'> | undefined;
-      if (f instanceof HTMLSelectElement) { const other = [...f.options].find((o) => !o.selected && !o.disabled && o.value !== ''); if (other) one = { how: 'choose', value: other.value, rank: 3 }; }
+      const at = `c${out.length}`; let one: Omit<(typeof out)[number], 'at' | 'says'> | undefined; let chosen = '';
+      if (f instanceof HTMLSelectElement) { const other = [...f.options].find((o) => !o.selected && !o.disabled && o.value !== ''); if (other) { one = { how: 'choose', value: other.value, rank: 3 }; chosen = `${other.label} ${other.value}`; } }
       else if (f.type === 'number' || f.type === 'range') { if (f.type === 'number') one = { how: 'number', value: String(Number(f.value || 1) + (f.max !== '' && Number(f.value) >= Number(f.max) ? -1 : 1)), rank: 1 }; }
-      else if (f.type === 'checkbox') one = { how: 'tick', value: '', rank: 2 };
+      else if (f.type === 'checkbox' && !f.checked) one = { how: 'tick', value: '', rank: 2 };
       // The same letter comes and goes, or a name grows by one with every check.
       else if (/^(?:text|search|textarea)$/.test(f.type)) one = { how: 'text', value: /\S2$/.test(f.value) ? f.value.slice(0, -1) : `${f.value}2`, rank: 0 };
       if (!one) continue;
-      f.setAttribute('data-af-change', at); out.push({ at, ...one });
+      f.setAttribute('data-af-change', at); out.push({ at, ...one, says: `${says} ${chosen}` });
     }
-    return out.sort((a, b) => a.rank - b.rank).slice(0, 4).map(({ rank: _, ...rest }) => rest);
+    return out;
   }, { want: { name: want.name, ...(want.role ? { role: want.role } : {}), ...(want.nth === undefined ? {} : { nth: want.nth }) }, wanted: WANTED.source });
+  // "accessLevel" and "user_role" are names in the code of a page, and say it in two words.
+  const words = (says: string) => says.replace(/([a-z])(?=[A-Z])/g, '$1 ').replace(/_/g, ' ');
+  return some.filter((f) => !destructive(words(f.says)) && !RIGHTS.test(words(f.says))).sort((a, b) => a.rank - b.rank).slice(0, 4).map(({ at, how, value }) => ({ at, how, value }));
 }
 
 /** ready fills in the form a button belongs to and waits until the button can be
