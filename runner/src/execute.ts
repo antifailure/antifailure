@@ -852,6 +852,10 @@ async function attemptOnce(
     record('Follow the approved link.', 'click');
     const result = await session.snapshot();
     observed.visit(result.url);
+    if ((result.status ?? 0) < 400 && newPlatformError(workflow, result, opening)) {
+      job.path.screen(result);
+      return { cause: 'expectation-not-met', detail: 'A new error appeared after input.', taken };
+    }
     return finalJudgement(workflow, result, '', taken);
   }
   // Opening the start page does not ask us to submit a form on it.

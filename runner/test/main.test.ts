@@ -487,12 +487,12 @@ test('saved decisions replay only a currently approved link across fresh ports',
   }));
   const label = '<a href="/seats">View seats</a>';
   const approvals = JSON.stringify({ capacity: [{ name: target, path: '/seats' }] });
-  const run = async (html: string, setting?: string, expected?: string[]) => {
+  const run = async (html: string, setting?: string, expected?: string[], receipt?: string) => {
     const visits: string[] = [];
     const host = await listen(createServer((req, res) => {
       visits.push(req.url!);
-      res.writeHead(req.url === '/' ? 200 : 503, { 'Content-Type': 'text/html' });
-      res.end(req.url === '/' ? html + '<a href="/other">Other</a>' : 'Unavailable');
+      res.writeHead(req.url === '/' || receipt ? 200 : 503, { 'Content-Type': 'text/html' });
+      res.end(req.url === '/' ? html + '<a href="/other">Other</a>' : (receipt ?? 'Unavailable'));
     }));
     const { stdout, stderr } = await runMain({
       artifacts, base_url: 'http://' + host, attempts: 1, decisions: { expected },
@@ -529,9 +529,12 @@ test('saved decisions replay only a currently approved link across fresh ports',
     assert.equal(result.outcome.verdict, 'blocked');
   }
   assert.equal(calls, 1);
+  const stale = await run(label, approvals, undefined, '<p>Seats 5</p><p>Network error</p>');
+  assert.equal(stale.outcome.cause, 'expectation-not-met');
+  assert.equal(calls, 2);
   target = 'Other';
   const refused = await run(label, approvals);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   assert.deepEqual(refused.visits, ['/']);
   assert.equal(refused.outcome.verdict, 'blocked');
 });
