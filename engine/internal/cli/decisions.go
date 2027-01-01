@@ -1,0 +1,146 @@
+package cli
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
+)
+
+// A feature is a group, not a single --only task. A word boundary keeps
+// "pay" from selecting "payroll". The manifest still supplies every command.
+func scopePlan(m *schema.Manifest, opts CheckOptions) (checkPlan, error) {
+	scope := opts.Scope
+	if scope == "" {
+		scope = "change"
+	}
+	if scope == "change" {
+		if len(opts.Only) > 0 {
+			return planOnly(m, opts.Only)
+		}
+		return checkPlan{}, nil
+	}
+	if len(opts.Only) > 0 {
+		return checkPlan{}, &usageError{err: fmt.Errorf("choose either --only or --scope")}
+	}
+	if scope == "app" {
+		if m.ChecksOnly() {
+			return checkPlan{Scope: scope}, nil
+		}
+		p := everything(m, false)
+		p.Scope = scope
+		return p, nil
+	}
+	feature, ok := strings.CutPrefix(scope, "feature:")
+	if !ok || feature == "" || strings.HasSuffix(feature, "-") {
+		return checkPlan{}, &usageError{err: fmt.Errorf("use --scope change, app or feature:NAME")}
+	}
+	var names []string
+	add := func(name string) {
+		if env.InFeature(name, feature) {
+			names = append(names, name)
+		}
+	}
+	for _, w := range m.Workflows {
+		add(w.Name)
+	}
+	for _, w := range m.TerminalWorkflows {
+		add(w.Name)
+	}
+	for _, c := range m.Checks {
+		add(c.Name)
+	}
+	if len(names) == 0 {
+		return checkPlan{}, &usageError{err: fmt.Errorf("no task or check named %q or starting with %q", feature, feature+"-")}
+	}
+	p, err := planOnly(m, names)
+	p.Scope = scope
+	p.Feature = feature
+	return p, err
+}
+
+// Grow only the branch reached by this copy. No request paths, page text,
+// SQL or row values are needed to explain or repeat the choice.
+type runTree struct {
+	plan     checkPlan
+	run      *report.Run
+	manifest *schema.Manifest
+}
+
+func (t runTree) choose(action, why string) {
+	t.run.Decisions = append(t.run.Decisions, report.Decision{Action: action, Why: why})
+}
+
+func (t runTree) start() {
+	scope := t.plan.Scope
+	if scope == "" {
+		scope = "change"
+		if len(t.plan.Only) > 0 {
+			scope = "named tasks"
+		}
+	}
+	t.run.Scope = scope
+	if t.plan.App && !t.manifest.ChecksOnly() {
+		if len(t.manifest.Invariants) > 0 {
+			t.choose("Watch the database while tasks run and check it afterwards", "a screen can show success even when the saved data is wrong")
+		} else {
+			t.choose("Run tasks without data rules", "the project lists no data rules")
+		}
+	}
+}
+
+type followUp struct {
+	queries bool
+	fresh   bool
+}
+
+func (t runTree) afterTasks(r *env.TestReport, stopped bool) followUp {
+	var next followUp
+	if r == nil && !stopped {
+		return next
+	}
+	why := ""
+	switch {
+	case stopped:
+		why = "the task runner stopped"
+	case r.InvariantsViolated() > 0 || r.InvariantsFailed() != nil || slices.ContainsFunc(r.MustHappen, env.MustHappenResult.Never):
+		why = "the saved data did not match a rule"
+	case r.InvariantsBlocked() > 0:
+		why = "a data rule could not be checked"
+	case slices.ContainsFunc(r.Results, func(w env.WorkflowResult) bool { return len(w.ServerErrors) > 0 }):
+		why = "the app returned a server error"
+	case r.Failed > 0 || r.Flaky > 0:
+		why = "a task failed at least once"
+	case slices.ContainsFunc(r.Results, func(w env.WorkflowResult) bool {
+		return slices.ContainsFunc(w.Requests, func(req env.ObservedRequest) bool {
+			switch req.Method {
+			case "POST", "PUT", "PATCH", "DELETE":
+				return true
+			}
+			return false
+		})
+	}):
+		why = "a task sent a request that can change data"
+	}
+	if why == "" {
+		return next
+	}
+	if len(t.plan.Only) > 0 && t.plan.Feature == "" {
+		return next
+	}
+	if !t.plan.Migration && t.manifest.HasPostgres() && insights.Configure(t.manifest.Insights).Enabled {
+		next.queries = true
+		t.choose("Read query statistics without applying migrations", why)
+	}
+	if slices.ContainsFunc(t.manifest.Checks, func(c schema.Check) bool {
+		return len(c.Inputs) > 0 && (t.plan.Checks == nil || slices.Contains(t.plan.Checks, c.Name))
+	}) {
+		next.fresh = true
+		t.choose("Run checks without using saved passes", why)
+	}
+	return next
+}

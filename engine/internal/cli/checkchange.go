@@ -129,6 +129,7 @@ type checkTarget interface {
 // checkSteps are the steps this package builds from more than one question to the
 // copy.
 type checkSteps interface {
+	readQueries(context.Context, *report.Run) error
 	verifyMasking(context.Context, *Env, report.Policy, *report.Run) *report.Verification
 	readDatabase(context.Context, *Env, report.Policy, insights.Config, *report.Run, string, string, bool) []report.Finding
 	runLoad(ctx context.Context, p95Increase, errorRate float64) loadOutcome
@@ -248,6 +249,14 @@ func (l liveTarget) InspectInterface(
 
 func (l liveTarget) verifyMasking(ctx context.Context, e *Env, gate report.Policy, run *report.Run) *report.Verification {
 	return verifyMasking(ctx, e, l.Orchestrator, gate, run)
+}
+
+func (l liveTarget) readQueries(ctx context.Context, run *report.Run) error {
+	full, err := l.RunInsights(ctx, env.InsightsOptions{Limit: 20, SkipRehearsal: true})
+	if err == nil {
+		run.Insights = summariseInsights(full.Stats)
+	}
+	return err
 }
 
 func (l liveTarget) readDatabase(
@@ -424,6 +433,8 @@ func runPhases(
 		out.Plan = opts.planned(ctx)
 	}
 	plan := out.Plan
+	tree := runTree{plan, run, m}
+	tree.start()
 	// whole is a run that answers for the change. A run of named workflows does
 	// not, so nothing that judges the whole of it is asked.
 	whole := len(plan.Only) == 0
@@ -956,7 +967,7 @@ func runPhases(
 			offset := rec.Elapsed()
 			queries.count(ctx, o, func() {
 				out.Test, out.TestErr = o.Test(browserCtx, env.TestOptions{
-					Only: plan.Only, Attempts: opts.attempts, Concurrency: opts.concurrency,
+					Only: plan.Only, Feature: plan.Feature, Priority: plan.Priority, Attempts: opts.attempts, Concurrency: opts.concurrency,
 					Headed: opts.headed, RunnerPath: opts.runner, LoadOverlap: concurrentLoad,
 					InterfaceLater: true, Before: asked, LoadRunning: pending.sending.Load,
 				})
@@ -1011,6 +1022,19 @@ func runPhases(
 	}
 	if services != nil {
 		services.Look(ctx, partOfAgents(concurrentLoad))
+	}
+	next := tree.afterTasks(out.Test, out.TestErr != nil)
+	if next.queries {
+		_ = rec.Run("query-statistics", func() error {
+			err := steps.readQueries(ctx, run)
+			if err != nil {
+				run.Unfinished = append(run.Unfinished, report.Unfinished{Check: "Query statistics", Reason: clean(err.Error())})
+			}
+			return err
+		})
+	}
+	if next.fresh {
+		o.MarkNoCache()
 	}
 	runChecks()
 

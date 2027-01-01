@@ -24,6 +24,9 @@ export interface Task<T> {
   /** Keys this task holds while it runs. Two running tasks that share a key
    *  never overlap. A task with no keys never waits on one. */
   readonly locks: readonly string[];
+  /** Rank only against the last completed barrier, never whichever task
+   * happened to finish first. Lower ranks start first. */
+  rank?(previous: T | undefined): number;
   run(): Promise<T>;
 }
 
@@ -37,7 +40,7 @@ export interface Task<T> {
  *  after it starts until it has.
  *
  *  Inside a parallel segment at most `limit` tasks are in flight. Each time a
- *  slot opens, the earliest task not yet started whose locks are all free is
+ *  slot opens, the highest priority task not yet started whose locks are all free is
  *  started, so a task waiting on a persona does not hold up a task that is
  *  free to go.
  *
@@ -74,6 +77,9 @@ function runSegment<T>(
     for (let i = from; i < to; i++) pending.push(i);
     // How many running tasks hold each key. A count rather than a flag, so two
     // running tasks that both name a key release it only when both are done.
+    const previous = results[from - 1];
+    const ranks = new Map(pending.map((i) => [i, tasks[i]!.rank?.(previous) ?? 0]));
+    pending.sort((a, b) => ranks.get(a)! - ranks.get(b)!);
     const held = new Map<string, number>();
     let running = 0;
     let failure: { readonly error: unknown } | undefined;

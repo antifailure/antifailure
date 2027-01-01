@@ -19,6 +19,8 @@ import (
 // part it leaves out is in Skipped with the reason, so that a part nobody ran is
 // never read as a part that passed.
 type checkPlan struct {
+	Scope, Feature string
+	Priority       []string
 	// App is what drives the running application: the workflows, the exploration,
 	// the access probes, the invariants, the interface and the security families.
 	// They go together. A change that can reach the application can break any of
@@ -51,7 +53,7 @@ func (p checkPlan) copyNeeded() bool {
 // everything is the plan of af ci.
 func everything(m *schema.Manifest, withLoad bool) checkPlan {
 	db := m.HasPostgres()
-	return checkPlan{App: true, Masking: db, Migration: db, Faults: true, NewDatabase: db,
+	return checkPlan{Scope: "app", App: true, Masking: db, Migration: db, Faults: true, NewDatabase: db,
 		AutomaticLoad: !withLoad && m.AutomaticLoad(), Load: shouldRunLoad(m, withLoad)}
 }
 
@@ -110,6 +112,24 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 	calls := func(c change.Check) bool { return all || profile.Selects(c) }
 
 	p := checkPlan{App: true}
+	if !all {
+		files := map[string]bool{}
+		for _, f := range profile.Facts {
+			for _, part := range strings.Split(f.Path, "/") {
+				stem, _, _ := strings.Cut(part, ".")
+				files[stem] = true
+			}
+		}
+		for _, w := range m.Workflows {
+			route, _, _ := strings.Cut(w.StartPath, "?")
+			for _, part := range strings.Split(route, "/") {
+				if w.Independent && part != "" && files[part] {
+					p.Priority = append(p.Priority, w.Name)
+					break
+				}
+			}
+		}
+	}
 	// skip records a part this project has and this change does not call for. A
 	// part the project never set up is not something this run left out.
 	skip := func(check string, has bool, reason string) {
@@ -124,7 +144,7 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 		rehearses := cfg.Enabled && (cfg.MigrationRehearsal || cfg.PlanDiff)
 		if p.Migration = migrates && cfg.Enabled; !p.Migration {
 			skip("what af insights reads (the slowest queries, queries in a loop and unused indexes)",
-				cfg.Enabled, "af test reads that only with a migration")
+				cfg.Enabled, "there is no migration; a write or failure can still call for query statistics")
 		}
 		if migrates {
 			skip("the migration test", !rehearses, "insights turns it off in antifailure.yaml")

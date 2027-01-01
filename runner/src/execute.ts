@@ -221,6 +221,7 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
       tasks.push({
         independent: workflow.independent === true,
         locks: locksFor(workflow, job.personas),
+        rank: (previous) => taskRank(workflow, previous),
         run: () => runOne(job, workflow, assignment, host, seen),
       });
     }
@@ -235,6 +236,25 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
     // outlives the run that started it.
     await host?.close();
   }
+}
+
+// Observations can only choose between tasks already in this job. Never
+// open an address learned from a page or change the order of dependent tasks.
+export function taskRank(
+  task: Workflow,
+  previous?: Pick<WorkflowResult, 'visited' | 'requests' | 'serverErrors'>,
+): number {
+  const path = (value: string): string => {
+    try { return new URL(value, 'http://copy.invalid').pathname; }
+    catch { return ''; }
+  };
+  const start = path(task.startPath ?? '/');
+  if (previous && start && start !== '/') {
+    if (previous.serverErrors?.some((e) => path(e.page) === start)) return 0;
+    if (previous.requests?.some((r) => path(r.path) === start && /^(POST|PUT|PATCH|DELETE)$/.test(r.method))) return 1;
+    if (previous.visited?.some((url) => path(url) === start)) return 2;
+  }
+  return task.changedPage ? 3 : 4;
 }
 
 /** launchLimitFor is the limit the run's one shared browser starts under.

@@ -374,3 +374,33 @@ test('a workflow that fails once and passes on retry is flaky, while its concurr
     rmSync(artifacts, { recursive: true, force: true });
   }
 });
+
+test('the last page chooses the next independent task, without moving a dependent one', async () => {
+  for (const path of ['/profile', '/calendar']) {
+    const h = harness();
+    const { job, artifacts } = jobFor(h, [
+      workflow('first'),
+      workflow('news', { independent: true, startPath: '/news', changedPage: true }),
+      workflow('calendar', { independent: true, startPath: '/calendar' }),
+      workflow('profile', { independent: true, startPath: '/profile' }),
+      workflow('last'),
+    ], { concurrency: 1, planner: new ScriptedPlanner({}, done) });
+    const open = job.open!;
+    try {
+      const results = await run({ ...job, open: async (opts) => {
+        const session = await open(opts);
+        session.snapshot = async () => ({
+          url: 'http://127.0.0.1:1' + path, title: '', fields: [], controls: [],
+          submits: [], unnamed: 0, text: '',
+        });
+        return session;
+      } });
+      const starts = h.events.filter((s) => s.startsWith('start:'));
+      assert.deepEqual(starts.slice(0, 3), ['start:first', 'start:' + path.slice(1), 'start:news']);
+      assert.equal(starts.at(-1), 'start:last');
+      assert.deepEqual(results.map((r) => r.workflow), ['first', 'news', 'calendar', 'profile', 'last']);
+    } finally {
+      rmSync(artifacts, { recursive: true, force: true });
+    }
+  }
+});

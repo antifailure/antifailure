@@ -189,3 +189,21 @@ func TestAskAfterWorkflows_AlwaysHoldsInARunWithoutWorkflows(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, r.Invariants[0].Violated())
 }
+
+func TestFeatureWatchesOnlyItsExpectedWritesButEveryBadRow(t *testing.T) {
+	o := chaosInvOrchestrator(t, []schema.Invariant{
+		{Name: "profile-saved", SQL: "SELECT 1", MustHappen: true},
+		{Name: "profiles-created", SQL: "SELECT 2", MustHappen: true},
+		{Name: "unique-name", SQL: "SELECT 3"},
+	})
+	o.connectInvariants = func(context.Context) (invariant.Conn, func(), error) {
+		return nil, nil, errors.New("database unavailable")
+	}
+	r := &TestReport{}
+	o.askAfterWorkflows(t.Context(), r, o.watchInvariants(t.Context(), TestOptions{Only: []string{"profile-save"}, Feature: "profile"}))
+	require.Len(t, r.MustHappen, 1)
+	require.Equal(t, "profile-saved", r.MustHappen[0].Name)
+	require.NotEmpty(t, r.MustHappen[0].Error)
+	require.Len(t, r.Invariants, 1)
+	require.Equal(t, "unique-name", r.Invariants[0].Name)
+}

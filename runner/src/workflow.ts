@@ -45,6 +45,8 @@ export interface Workflow {
    *  in the same run. Absent or false means it runs alone, in its declared
    *  position. See pool.ts for the ordering and the persona locks. */
   readonly independent?: boolean;
+  /** The change touches the page where this task starts. */
+  readonly changedPage?: boolean;
   /** answers are what to type into fields this workflow names, keyed by any
    *  part of a field's accessible name and matched case insensitively.
    *

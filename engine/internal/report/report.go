@@ -27,8 +27,16 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
+// Decision is one step selected from the observations of this run.
+type Decision struct {
+	Action string `json:"action"`
+	Why    string `json:"why"`
+}
+
 // Run is everything one pull request check produced.
 type Run struct {
+	Scope       string     `json:"scope,omitempty"`
+	Decisions   []Decision `json:"decisions,omitempty"`
 	Environment string
 	URL         string
 	Branch      string
