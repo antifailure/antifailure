@@ -234,7 +234,7 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 // Array columns are written as text literals and must be cast to the array type
 // so that Postgres knows the element type (especially for empty arrays).
 // The cast uses ::text::array_type where array_type comes from the catalog's
-// BareType (format_type with no typmod), which is quoted and schema qualified
+// BareType (format_type with a typmod of -1), which is quoted and schema qualified
 // by Postgres itself. For a hand built Table without BareType, the bare
 // placeholder is used.
 func (d postgresDialect) Update(tp TablePlan) Statement {
@@ -247,8 +247,8 @@ func (d postgresDialect) Update(tp TablePlan) Statement {
 		// Array columns need an explicit cast from text to the array type.
 		if c.Column.Type == "ARRAY" {
 			if c.Column.BareType != "" {
-				// BareType from the catalog is format_type(att.atttypid, NULL),
-				// e.g. "character varying[]", "numeric[]", or a quoted domain
+				// BareType from the catalog is format_type(att.atttypid, -1),
+				// e.g. "bpchar[]", "character varying[]", "numeric[]", or a quoted domain
 				// array like "\"odd (name)\"[]". It is exactly what a cast needs.
 				placeholder += "::text::" + c.Column.BareType
 			}
@@ -273,7 +273,8 @@ func (d postgresDialect) Update(tp TablePlan) Statement {
 }
 
 // updateAtOnce is Update for many rows in one statement. Each parameter is the list of
-// what Update takes for one row, as text, so every value is cast to its column's type.
+// what Update takes for one row, as text, so every value is cast to its column's type
+// without the length, and the column refuses a value that is too long as it does in Update.
 func updateAtOnce(tp TablePlan) string {
 	d := postgresDialect{}
 	width := tp.AddressWidth()

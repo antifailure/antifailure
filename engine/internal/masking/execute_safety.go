@@ -90,8 +90,10 @@ type foreignKey struct {
 	// columns its rows are found by, and filled those of the key that are never NULL there.
 	childID         string
 	address, filled []string
-	// off says that the database does not enforce the key at all: its triggers are
-	// switched off. Nothing then carries a value to the rows behind it.
+	// off says that the database does not enforce the key, for the whole table or for one
+	// partition it points at: its triggers are switched off there. Nothing then carries a
+	// value to the rows behind it. A partition on the child side whose check alone is off
+	// counts as notValid: the value still arrives, and a row there can have no parent.
 	off bool
 	// unseen says that this login cannot read every row on both sides, so it cannot
 	// check the key itself.
@@ -135,7 +137,10 @@ func readForeignKeys(ctx context.Context, conn *pgx.Conn) ([]foreignKey, error) 
 		       (SELECT array_agg(a.attname ORDER BY k.ord)
 		          FROM unnest(con.confkey) WITH ORDINALITY k(attnum, ord)
 		          JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum),
-		       con.confupdtype::text, con.confdeltype::text, NOT con.convalidated,
+		       con.confupdtype::text, con.confdeltype::text,
+		       /* A partition that does not check its rows can hold some without a parent. */
+		       NOT con.convalidated OR EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgconstraint = ANY (copies.oids) AND t.tgconstraint <> con.oid
+		         AND t.tgenabled NOT IN ('O', 'A') AND t.tgfoid IN ('"RI_FKey_check_ins"'::regproc, '"RI_FKey_check_upd"'::regproc)),
 		       CASE WHEN cc.relispartition AND con.conparentid = 0 THEN
 		         (SELECT n.nspname || '.' || r.relname FROM pg_class r JOIN pg_namespace n ON n.oid = r.relnamespace WHERE r.oid = pg_partition_root(cc.oid)) ELSE '' END,
 		       CASE WHEN pc.relispartition AND con.conparentid = 0 THEN
@@ -160,7 +165,8 @@ func readForeignKeys(ctx context.Context, conn *pgx.Conn) ([]foreignKey, error) 
 		         AND NOT EXISTS (SELECT 1 FROM pg_constraint n WHERE n.conrelid = w.oid AND n.contype = 'n' AND NOT n.convalidated AND a.attnum = ANY (n.conkey))),
 		       /* conenforced is new in Postgres 18. */
 		       COALESCE(to_jsonb(con)->>'conenforced', 'true') <> 'true' OR EXISTS (
-		         SELECT 1 FROM pg_trigger t WHERE t.tgconstraint = con.oid AND t.tgenabled NOT IN ('O', 'A')),
+		         SELECT 1 FROM pg_trigger t WHERE t.tgconstraint = ANY (copies.oids) AND t.tgenabled NOT IN ('O', 'A')
+		           AND (t.tgconstraint = con.oid OR t.tgfoid NOT IN ('"RI_FKey_check_ins"'::regproc, '"RI_FKey_check_upd"'::regproc))),
 		       EXISTS (SELECT 1 FROM (VALUES (cc.oid, cn.oid, con.conkey), (pc.oid, pn.oid, con.confkey)) side(rel, ns, cols)
 		         WHERE NOT has_schema_privilege(side.ns, 'USAGE') OR row_security_active(side.rel)
 		           OR NOT has_table_privilege(side.rel, 'SELECT') AND EXISTS (
@@ -169,6 +175,11 @@ func readForeignKeys(ctx context.Context, conn *pgx.Conn) ([]foreignKey, error) 
 		JOIN pg_class cc ON cc.oid = con.conrelid JOIN pg_namespace cn ON cn.oid = cc.relnamespace
 		JOIN pg_class pc ON pc.oid = con.confrelid JOIN pg_namespace pn ON pn.oid = pc.relnamespace
 		CROSS JOIN LATERAL (SELECT CASE WHEN cc.relispartition THEN pg_partition_root(cc.oid)::oid ELSE cc.oid END) w(oid)
+		/* The key and every copy of it for a partition, however deep. Each copy has triggers of
+		   its own, and ALTER TABLE ... DISABLE TRIGGER ALL on a partition stops only those. */
+		CROSS JOIN LATERAL (WITH RECURSIVE copy(oid) AS (
+		  SELECT con.oid UNION ALL SELECT below.oid FROM copy JOIN pg_constraint below ON below.conparentid = copy.oid)
+		  SELECT array_agg(copy.oid) FROM copy) copies(oids)
 		WHERE con.contype = 'f'
 		ORDER BY cn.nspname, cc.relname, con.conname`)
 	if err != nil {
@@ -253,6 +264,43 @@ func readInheritance(ctx context.Context, conn *pgx.Conn) ([]inheritance, error)
 	return out, nil
 }
 
+// detachedPart is a partition that an ALTER TABLE ... DETACH PARTITION ... CONCURRENTLY
+// has not finished with. Postgres still lists it as a partition, so it is no table of its
+// own in the catalog, and a statement on the partitioned table no longer reaches its rows.
+// An ALTER that was cancelled leaves it like that until somebody finishes it.
+type detachedPart struct{ name, finish string }
+
+// readDetaching reads those, by the partitioned table at the top, as schema.table.
+func readDetaching(ctx context.Context, conn *pgx.Conn) (map[string][]detachedPart, error) {
+	// inhdetachpending is new in Postgres 14.
+	rows, err := conn.Query(ctx, `
+		SELECT rn.nspname || '.' || r.relname, pn.nspname || '.' || p.relname,
+		       format('ALTER TABLE %I.%I DETACH PARTITION %I.%I FINALIZE', un.nspname, u.relname, pn.nspname, p.relname)
+		FROM pg_inherits i
+		JOIN pg_class p ON p.oid = i.inhrelid JOIN pg_namespace pn ON pn.oid = p.relnamespace
+		JOIN pg_class u ON u.oid = i.inhparent JOIN pg_namespace un ON un.oid = u.relnamespace
+		JOIN pg_class r ON r.oid = pg_partition_root(u.oid)::oid JOIN pg_namespace rn ON rn.oid = r.relnamespace
+		WHERE to_jsonb(i)->>'inhdetachpending' = 'true'
+		ORDER BY 1, 2`)
+	if err != nil {
+		return nil, fmt.Errorf("masking: reading the partitions that are being detached: %s", sqlState(err))
+	}
+	defer rows.Close()
+	out := map[string][]detachedPart{}
+	for rows.Next() {
+		var root string
+		var part detachedPart
+		if err := rows.Scan(&root, &part.name, &part.finish); err != nil {
+			return nil, fmt.Errorf("masking: reading the partitions that are being detached: %s", sqlState(err))
+		}
+		out[root] = append(out[root], part)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("masking: reading the partitions that are being detached: %s", sqlState(err))
+	}
+	return out, nil
+}
+
 // rewrittenColumns is every column the plan rewrites, as schema.table -> column.
 func rewrittenColumns(plan Plan) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
@@ -320,8 +368,13 @@ func (e *Executor) prepareForeignKeys(ctx context.Context, conn *pgx.Conn, plan 
 	if e.orphansBefore, err = countOrphans(ctx, conn, fks, reachOf(rewritten, keyEdges(fks), computed)); err != nil {
 		return err
 	}
+	detaching, err := readDetaching(ctx, conn)
+	if err != nil {
+		return err
+	}
 	facts := keyFacts{
-		keys: keyEdges(fks), computed: computed, heirs: heirsOf(e.inherits), together: deferrable,
+		detaching: detaching,
+		keys:      keyEdges(fks), computed: computed, heirs: heirsOf(e.inherits), together: deferrable,
 		mayUseReplica: slices.ContainsFunc(fks, func(f foreignKey) bool { return f.unseen }) && mayUseReplica(ctx, conn),
 		anyRow: func(q string) bool {
 			// What cannot be read is not known to be safe.

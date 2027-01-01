@@ -177,6 +177,8 @@ type keyFacts struct {
 	computed computedColumns
 	// heirs are the tables that inherit from a table (heirsOf).
 	heirs map[string][]string
+	// detaching are the partitions of a table that a statement on it does not reach.
+	detaching map[string][]detachedPart
 	// together are the keys masked in one transaction with their tables.
 	together map[string]bool
 	// mayUseReplica says that the login may take the replica role.
@@ -337,8 +339,8 @@ func (f keyFacts) inReplica(rewritten map[string]map[string]bool) map[string]boo
 	return out
 }
 
-// obstacle is a foreign key that a rewrite cannot be carried out with, and the
-// rewritten column it comes from. heir is the column of a table that inherits and that
+// obstacle is a foreign key that a rewrite cannot be carried out with, or a partition that
+// it does not reach, and the rewritten column it comes from. key is empty for a partition. heir is the column of a table that inherits and that
 // the key does not reach, if it is that.
 type obstacle struct {
 	key  deferEdge
@@ -364,6 +366,14 @@ func obstacles(rewritten map[string]map[string]bool, f keyFacts) []obstacle {
 	changes := reachOf(rewritten, f.keys, f.computed)
 	replica := f.inReplica(rewritten)
 	var out []obstacle
+	for _, table := range slices.Sorted(maps.Keys(f.detaching)) {
+		for _, c := range slices.Sorted(maps.Keys(changes[table])) {
+			from, part := changes[table][c], f.detaching[table][0]
+			out = append(out, obstacle{from: from, why: fmt.Sprintf("the partition %s is being detached from %s and that has not finished, "+
+				"so masking %s.%s does not reach its rows, and they would keep the real values of %s.%s. "+
+				"Finish it with %s, and plan again: %s is then a table of its own", part.name, table, table, c, from.table, from.column, part.finish, part.name)})
+		}
+	}
 	for _, k := range f.keys {
 		name := fmt.Sprintf("%s on %s (%s)", k.name, k.holder, strings.Join(k.childCols, ", "))
 		stop := func(from columnRef, why string, args ...any) {
@@ -559,7 +569,7 @@ func maskAlike(c *Assignment, from Assignment, where string) bool {
 
 // plannedKeys is what the catalog knows of the foreign keys at the planned tables.
 func plannedKeys(out []Assignment) keyFacts {
-	facts := keyFacts{computed: computedColumns{}, heirs: map[string][]string{}}
+	facts := keyFacts{computed: computedColumns{}, heirs: map[string][]string{}, detaching: map[string][]detachedPart{}}
 	seen := map[string]bool{}
 	for _, a := range out {
 		name := a.Table.String()
@@ -572,6 +582,9 @@ func plannedKeys(out []Assignment) keyFacts {
 			continue
 		}
 		seen[name] = true
+		if len(a.Table.detaching) > 0 {
+			facts.detaching[name] = a.Table.detaching
+		}
 		facts.mayUseReplica = facts.mayUseReplica || a.Table.mayUseReplica
 		for column, by := range a.Table.computes {
 			facts.computed.add(name, column, by...)

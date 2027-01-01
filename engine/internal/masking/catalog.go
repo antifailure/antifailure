@@ -106,6 +106,8 @@ type Table struct {
 	partitionReferencedBy []Reference
 	// computes has the computed columns that read each column of this table.
 	computes map[string][]string
+	// detaching are the partitions of this table that a statement on it does not reach.
+	detaching []detachedPart
 	// mayUseReplica says that the login may take the replica role. It is only read when
 	// a key is there that the login cannot check.
 	mayUseReplica bool
@@ -190,8 +192,9 @@ type ColumnInfo struct {
 	// accepts either. It is what a key parameter is cast to, so the comparison
 	// is on the column as stored and the key's index serves it.
 	SQLType string
-	// BareType is format_type with no typmod, which is how a cast names an
-	// array's type and is quoted and schema qualified by Postgres itself.
+	// BareType is the type without its length or precision, as Postgres itself quotes
+	// and qualifies it, so that a cast to it changes no value: bpchar for character(6).
+	// For a domain that is no array it is the type under the domain.
 	BareType string
 	// Above names the tables this column is inherited from with INHERITS, as
 	// schema.table. A rule for one of them covers the column here as well.
@@ -287,7 +290,16 @@ SELECT ns.nspname, cl.relname, att.attname,
                    ELSE 'USER-DEFINED' END
        END AS data_type,
        format_type(att.atttypid, att.atttypmod) AS sql_type,
-       format_type(att.atttypid, NULL) AS bare_type,
+       -- A length of -1 and not NULL, which prints character for character(6) and bit for
+       -- bit(8). A cast reads those as one character and one bit, and cuts the rest off.
+       -- A cast to a domain cuts as well, so a single value gets the type under the domain,
+       -- and the column itself refuses what is too long.
+       CASE WHEN ty.typtype = 'd' AND NOT (bt.typelem <> 0 AND bt.typlen = -1) THEN (
+         WITH RECURSIVE under(oid, base, typtype) AS (
+           SELECT ty.oid, ty.typbasetype, ty.typtype
+           UNION ALL SELECT t.oid, t.typbasetype, t.typtype FROM under JOIN pg_type t ON under.typtype = 'd' AND t.oid = under.base)
+         SELECT format_type(under.oid, -1) FROM under WHERE under.typtype <> 'd')
+         ELSE format_type(att.atttypid, -1) END AS bare_type,
        NOT (att.attnotnull OR ty.typnotnull) AS nullable,
        att.attgenerated <> '' OR att.attidentity <> '' AS generated,
        att.attnum,
@@ -392,6 +404,10 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 	if err != nil {
 		return nil, err
 	}
+	detaching, err := readDetaching(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
 	stuck := ""
 	if err := refuseReplicaSession(ctx, conn); errors.Is(err, triggers.ErrStuckInReplica) {
 		stuck = strings.TrimPrefix(err.Error(), nothingWritten)
@@ -400,7 +416,7 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 	}
 	unseen := false
 	for name, t := range byTable {
-		t.computes, t.stuckInReplica = computed[name], stuck
+		t.computes, t.detaching, t.stuckInReplica = computed[name], detaching[name], stuck
 		unseen = unseen || slices.ContainsFunc(t.pointingHere(), func(r Reference) bool { return r.fk.unseen })
 	}
 	if unseen && mayUseReplica(ctx, conn) {

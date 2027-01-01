@@ -70,6 +70,15 @@ CREATE TABLE tickets (id int PRIMARY KEY, tenant_id int, person_id uuid, FOREIGN
 	const twoKids = ` CREATE TABLE kids (id int, email text) PARTITION BY RANGE (id); CREATE TABLE kids_1 PARTITION OF kids FOR VALUES FROM (0) TO (3);
 CREATE TABLE "Kids 2" PARTITION OF kids FOR VALUES FROM (3) TO (100); INSERT INTO kids SELECT * FROM people;`
 	keep := []masking.Rule{rule("people.email", "email"), rule("kids.email", "preserve")}
+	// A partition has triggers of its own for a key of the whole table.
+	const split = `CREATE TABLE people (id int, ref uuid, PRIMARY KEY (id, ref)) PARTITION BY RANGE (id);
+CREATE TABLE people_1 PARTITION OF people FOR VALUES FROM (0) TO (3); CREATE TABLE people_2 PARTITION OF people FOR VALUES FROM (3) TO (100);
+INSERT INTO people SELECT i, ('11111111-1111-4111-8111-' || (100000000000 + i))::uuid FROM generate_series(1, 5) i;
+CREATE TABLE kids (id int PRIMARY KEY, person int NOT NULL, ref uuid NOT NULL, FOREIGN KEY (person, ref) REFERENCES people (id, ref) ON UPDATE CASCADE);
+INSERT INTO kids SELECT id, id, ref FROM people;`
+	const splitKids = `CREATE TABLE people (id int PRIMARY KEY, email text UNIQUE); INSERT INTO people` + people5 + twoKids + `
+ALTER TABLE kids ADD FOREIGN KEY (email) REFERENCES people (email) ON UPDATE CASCADE; ALTER TABLE "Kids 2" DISABLE TRIGGER ALL;`
+	keepRef := []masking.Rule{refs[0], rule("kids.ref", "preserve")}
 	const low = ` low text GENERATED ALWAYS AS (lower(email)) STORED`
 
 	return []keySchema{
@@ -149,6 +158,17 @@ CREATE TABLE old_kids () INHERITS (kids); INSERT INTO old_kids SELECT id + 10, l
 		{"a key that is not valid and holds", loose + `ON UPDATE CASCADE NOT VALID; DELETE FROM kids WHERE id = 9;`, keep, always},
 		{"a key that is not valid, both sides masked", loose + `ON UPDATE CASCADE NOT VALID;`, emails, always},
 		{"a key that is switched off", loose + `ON UPDATE CASCADE NOT VALID; DELETE FROM kids WHERE id = 9; ALTER TABLE kids VALIDATE CONSTRAINT held; ALTER TABLE people DISABLE TRIGGER ALL;`, keep, never},
+
+		{"a key that is switched off at one partition of its parent", split + `ALTER TABLE people_1 DISABLE TRIGGER ALL;`, keepRef, never},
+		{"a key that is switched off at a partition below another one", split + `CREATE TABLE people_deep PARTITION OF people FOR VALUES FROM (100) TO (200) PARTITION BY RANGE (id);
+CREATE TABLE people_deep_1 PARTITION OF people_deep FOR VALUES FROM (100) TO (200); INSERT INTO people SELECT id + 100, ref FROM people; ALTER TABLE people_deep_1 DISABLE TRIGGER ALL;`, keepRef, never},
+		{"a key at a partitioned table that holds", split, keepRef, always},
+		{"a key that is switched off at one partition of its parent, and a child that the login cannot read", split + asLogin +
+			`ALTER TABLE people_1 OWNER TO af_masker_keys; ALTER TABLE people_2 OWNER TO af_masker_keys; ALTER TABLE people_1 DISABLE TRIGGER ALL;`, keepRef, never},
+		{"a key at a partitioned table that holds, and a child that the login cannot read", split + asLogin +
+			`ALTER TABLE people_1 OWNER TO af_masker_keys; ALTER TABLE people_2 OWNER TO af_masker_keys;`, keepRef, always},
+		{"a key that one partition of the child does not check, with a row without a parent", splitKids + `INSERT INTO kids VALUES (9, 'gone@realcorp.com');`, keep, never},
+		{"a key that one partition of the child does not check and that holds", splitKids, keep, always},
 
 		{"a key that follows, both sides masked, the child last", `CREATE TABLE people (id int PRIMARY KEY, email text UNIQUE); INSERT INTO people` + people5 + `
 CREATE TABLE z_kids (id int PRIMARY KEY, email text REFERENCES people (email) ON UPDATE CASCADE); INSERT INTO z_kids SELECT * FROM people;`, emails, always},
