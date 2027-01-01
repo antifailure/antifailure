@@ -83,3 +83,20 @@ test('a new run compares reasons and stops before a changed action without savin
     assert.equal(fresh.different, true);
   }
 });
+
+test('parallel responses compare within a choice, including repeats and the last response', () => {
+  const save = new DecisionPath();
+  save.reply('GET', 'http://local/a', 200);
+  save.reply('GET', 'http://local/b', 204);
+  for (const code of [200, 503]) {
+    const replay = new DecisionPath(save.events);
+    replay.reply('GET', 'http://local/b', 204);
+    replay.reply('GET', 'http://local/a', code);
+    assert.equal(replay.events.length, 2);
+    assert.equal(replay.different, code !== 200);
+  }
+  const extra = new DecisionPath(save.events);
+  extra.reply('GET', 'http://local/a', 200);
+  extra.reply('GET', 'http://local/a', 200);
+  assert.equal(extra.choose({ kind: 'done', why: 'finished' }), false);
+});

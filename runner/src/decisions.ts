@@ -56,7 +56,21 @@ function decided(task: Workflow, page: Snapshot, action: Action, named: readonly
 // Keep comparison data separate from the report, which can quote the page.
 // A saved event can veto a choice, but cannot supply an action or an answer.
 export class DecisionPath {
-  readonly events: string[] = [];
+  readonly #events: string[] = [];
+  readonly #replies: string[] = [];
+
+  get events(): string[] {
+    this.#flush();
+    return this.#events;
+  }
+
+  // Parallel requests can finish in either order between two choices.
+  #flush(): void {
+    for (const event of this.#replies.sort()) {
+      if (!this.#note(event)) break;
+    }
+    this.#replies.length = 0;
+  }
   readonly #expected: readonly string[] | undefined;
   different = false;
 
@@ -66,27 +80,30 @@ export class DecisionPath {
 
   #note(event: string): boolean {
     if (this.different) return false;
-    if (this.events.length >= 2048) {
-      this.events.push('overflow');
+    if (this.#events.length >= 2048) {
+      this.#events.push('overflow');
       this.different = true;
       return false;
     }
-    this.events.push(event);
-    this.different = !!this.#expected && this.#expected[this.events.length - 1] !== event;
+    this.#events.push(event);
+    this.different = !!this.#expected && this.#expected[this.#events.length - 1] !== event;
     return !this.different;
   }
 
   begin(task: Workflow, attempt: number): boolean {
+    this.#flush();
     return this.#note(`task ${fingerprint(task.name)} attempt ${attempt}`)
       && this.#note(`open ${fingerprint(task.startPath ?? '/')}`);
   }
 
   readonly reply = (method: string, url: string, status: number): void => {
     const verb = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER';
-    this.#note(`reply ${verb} ${status} ${fingerprint(new URL(url).pathname)}`);
+    if (this.different || this.#replies.length > 2048) return;
+    this.#replies.push(`reply ${verb} ${status} ${fingerprint(new URL(url).pathname)}`);
   };
 
   choose(action: Action): boolean {
+    this.#flush();
     const target = action.kind === 'click' ? action.control.source
       : action.kind === 'fill' || action.kind === 'check' ? action.field.source : '';
     return this.#note(`${action.kind} ${action.reason ?? 'unknown'}${target ? ' ' + fingerprint(target) : ''}`);
