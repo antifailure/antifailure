@@ -82,13 +82,13 @@ async function replay(context) {
   const results = [];
   for (const path of paths) {
     const { trace } = load('case-' + path.id);
-    if (!trace || trace.outcome === 'failed') throw Error('No passing trace for ' + path.id);
+    if (!trace) throw Error('No trace for ' + path.id);
     for (let repeat = 1; repeat <= 5; repeat++) {
       const actual = await run(await context.newPage(), path);
       const checks = compare(trace, actual);
       const matched = Object.values(checks).every(Boolean);
       results.push({ id: path.id, repeat, checks, matched, actual });
-      if (!matched) process.exitCode = 1;
+      if (!matched || actual.outcome === 'failed') process.exitCode = 1;
     }
   }
   save('replays', results);

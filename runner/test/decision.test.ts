@@ -66,3 +66,17 @@ test('replay detects action, intermediate state and outcome drift independently'
   copy.outcome = 'Cancelled';
   assert.deepEqual(compare(trace, copy), { actions: false, states: false, outcome: false });
 });
+
+test('failed traces can be reproduced without treating a fix as a match', async () => {
+  const duplicate = () => executePath(path, cart, checkout, async choice => ({
+    action: choice.action,
+    result: choice.reply ? { ...approved.expected, orders: [1, 1] } : buy.expected,
+  }));
+  const saved = await duplicate();
+  assert.equal(saved.outcome, 'failed');
+  assert.deepEqual(compare(saved, await duplicate()), { actions: true, states: true, outcome: true });
+  const fixed = await executePath(path, cart, checkout, async choice => ({
+    action: choice.action, result: choice.reply ? approved.expected : buy.expected,
+  }));
+  assert.deepEqual(compare(saved, fixed), { actions: true, states: false, outcome: false });
+});
