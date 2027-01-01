@@ -79,8 +79,9 @@ func FromSchema(c schema.Check) Spec {
 
 // Result is the outcome of one check.
 type Result struct {
-	Name    string
-	Verdict string
+	Timeline []Step
+	Name     string
+	Verdict  string
 	// Detail says why the check did not pass: the status it exited with for a
 	// failure, or the reason it could not start or was stopped. Empty for a pass.
 	// It is written by the engine and never contains what the command printed.
@@ -241,6 +242,10 @@ func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
 	for _, s := range specs {
 		if err := ctx.Err(); err != nil {
 			results = append(results, r.finish(s, outcome{blocked: "was not run: " + err.Error()}, r.now()))
+			continue
+		}
+		if IsJourney(s.Args) {
+			results = append(results, r.journey(ctx, s))
 			continue
 		}
 		results = append(results, r.runSpec(ctx, s))

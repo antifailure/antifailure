@@ -1,0 +1,69 @@
+package check
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestJourneyRebuildsEveryPrefix(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX test adapter")
+	}
+	root := t.TempDir()
+	script := `case "$2" in
+ "") printf '[{"facts":["ready"],"offers":["wait","retry"]}]' ;;
+ retry) printf '[{"facts":["ready"],"offers":["wait","retry"]},{"facts":["duplicate"],"verdict":"fail"}]' ;;
+ wait) printf '[{"facts":["ready"],"offers":["wait","retry"]},{"facts":["single"],"verdict":"pass"}]' ;;
+ esac`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte(script), 0600))
+	r := Runner{Root: root}
+	s := Spec{Name: "orders", Command: "sh", Args: []string{"adapter", "--af-journey-v1"}, Timeout: time.Minute}
+	got := r.Run(context.Background(), []Spec{s})[0]
+	require.Equal(t, VerdictFail, got.Verdict)
+	require.Equal(t, "retry", got.Timeline[1].Action)
+	require.Equal(t, "wait", got.Timeline[2].Action)
+	require.Empty(t, got.Output)
+	for _, body := range []string{"private text", `[{"facts":["ready"],"verdict":"pass"}]`, `[{"facts":["unavailable"],"verdict":"blocked"}]`, `[{"facts":["ready"],"offers":["private text"]}]`} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "adapter"), []byte("echo '"+body+"'"), 0600))
+		result := r.Run(context.Background(), []Spec{s})[0]
+		require.Equal(t, VerdictBlocked, result.Verdict)
+		require.NotContains(t, result.Detail, "private")
+		require.Empty(t, result.Output)
+	}
+}
+
+func TestJourneyRejectsChangedCopy(t *testing.T) {
+	b := branch{path: []string{"retry"}, before: []observation{{Facts: []string{"timeout"}, Offers: []string{"retry"}}}}
+	_, reason := observe(`[{"facts":["accepted"],"offers":["retry"]},{"facts":["single"],"verdict":"pass"}]`, b)
+	require.Equal(t, "copy changed at step 0", reason)
+}
+
+func TestGatewayJourney(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("needs Python 3")
+	}
+	root := t.TempDir()
+	app, err := os.ReadFile("../../../examples/stack-journeys/adapter.py")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "adapter.py"), app, 0600))
+	r := Runner{Root: root}
+	s := Spec{Name: "orders", Command: "python3", Args: []string{"adapter.py", "gateway", "--af-journey-v1"}, Timeout: time.Minute}
+	for _, timeout := range []string{"1000", "15", "1000"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "gateway.json"), []byte(`{"timeout_ms":`+timeout+"}"), 0600))
+		got := r.Run(context.Background(), []Spec{s})[0]
+		t.Log(got.Timeline)
+		if timeout == "15" {
+			require.Equal(t, VerdictFail, got.Verdict)
+			require.Contains(t, got.Detail, "retry")
+		} else {
+			require.Equal(t, VerdictPass, got.Verdict)
+		}
+	}
+}

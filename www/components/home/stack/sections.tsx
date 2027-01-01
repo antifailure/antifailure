@@ -46,8 +46,8 @@ export function FirstScreen() {
             <span>Stop your customers</span> from finding your bugs.
           </h1>
           <p className="lead">
-            Add one line to GitHub. Every code change is then tried on a private copy of your app, by AI agents and with
-            realistic data, before a customer sees it.
+            Test pull requests on a private copy of your app. Choose which services to start, which data to use and
+            which tasks agents should try.
           </p>
           <div className="acts">
             <Go to={LINKS.requestDemo}>Book a demo</Go>

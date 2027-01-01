@@ -11875,6 +11875,60 @@ than that is a job, not a check.
 
 Related: [terminal workflows](/docs/guides/terminal), [GitHub](/docs/guides/github),
 [the manifest reference](/docs/reference/manifest), [the CLI reference](/docs/reference/cli).
+
+## Follow a change through several checks
+
+A check can offer the engine a choice after each action. Try the example
+in ` + "`" + `examples/stack-journeys` + "`" + ` with Python 3.10 or later and a build of this
+branch. From the repository root on Linux, run
+
+` + "`" + "`" + "`" + `bash
+go build -o /tmp/af ./engine/cmd/af
+cd examples/stack-journeys
+/tmp/af test
+/tmp/af test --scope feature:gateway
+/tmp/af test --scope app
+/tmp/af ci --report /tmp/orders.md
+python3 verify.py /tmp/af /tmp/orders-runs
+python3 verify.py /tmp/af /tmp/orders-runs --replay --verbose
+` + "`" + "`" + "`" + `
+
+The gateway and service talk over local HTTP. A worker step copies events
+to receipts in SQLite. The other examples use SQLite with simulated clients,
+workers and bank replies. The commands run on the host. Only use a host check
+with code you trust. Each example creates its own data. No bank account,
+cloud account or running application is needed.
+
+In a project of independent journey checks, a changed file such as
+` + "`" + `gateway.tf` + "`" + ` moves checks like ` + "`" + `gateway-orders` + "`" + ` ahead of the other checks.
+The engine still runs the other checks because they may use the same data.
+A name match says nothing about what the cloud would do with that file.
+App scope uses manifest order. Feature scope selects the named group.
+
+The last argument ` + "`" + `--af-journey-v1` + "`" + ` opts a check into this protocol. Use
+zero as the expected exit status and leave out cache inputs. The engine
+adds action names after the marker. The adapter must rebuild the starting
+state, perform those actions in order and print one JSON array. Include
+the starting observation and one observation for each action. For example,
+the first call for a profile might return
+
+` + "`" + "`" + "`" + `json
+[{"facts":["synthetic","ready"],"offers":["save"]}]
+` + "`" + "`" + "`" + `
+
+The next call adds ` + "`" + `save` + "`" + `. Return the same starting observation followed
+by what happened. A final observation gives a verdict of ` + "`" + `pass` + "`" + `, ` + "`" + `fail` + "`" + `
+or ` + "`" + `blocked` + "`" + ` instead of offers. Use ` + "`" + `blocked` + "`" + ` when evidence is missing.
+For the allowed words and selection rules see ` + "`" + `engine/internal/check/journey.go` + "`" + `.
+A run stops after 64 calls per check or at its timeout. The timeline
+counts completed paths separately from the calls that built them.
+
+The example verifier records each case and compares two more fresh runs.
+Run it again with the same directory to finish interrupted cases. Use
+` + "`" + `--replay` + "`" + ` to compare a new build with the saved decisions. A repeated
+failure counts as a match. A changed observation reports the first differing
+decision. Keep the checkout with the record. The record contains file
+digests and decisions, so it cannot restore source files by itself.
 `,
 	"guides/dashboard.md": `---
 title: Watching a run
